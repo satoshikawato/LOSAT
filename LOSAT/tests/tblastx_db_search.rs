@@ -565,12 +565,14 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
         ("nucl_v5", "0", &messages[..], "none", 0),
         ("nucl_v5", "7", &refused[..], "none", 1),
         ("njoined", "6", &batches[..], "none", 0),
-        ("njoined", "0", &batches[..], "none", 1),
-        ("nrefuse_v5", "6", &batches[..], "none", 1),
+        // Two sequences with one Seq-id, and one whose first Seq-id NCBI's lookup does not find:
+        // each hit is its own record (line RG-ID E1).
+        ("njoined", "0", &batches[..], "none", 0),
+        ("nrefuse_v5", "6", &batches[..], "none", 0),
         // Formats 1 to 4 are written per batch as outfmt 0 (line RG T3c fix 1).
         ("nucl_v5", "1", &batches[..], "none", 0),
         ("nucl_v4", "4", &batches[..], "none", 0),
-        ("njoined", "2", &batches[..], "none", 1),
+        ("njoined", "2", &batches[..], "none", 0),
         ("nucl_v5", "5", &batches[..], "format", 0),
         (
             "nucl_v5",
@@ -591,8 +593,8 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
             assert!(streamed.stdout.len() > 1000, "{what}");
         }
     }
-    // The query without hits at -evalue 1 first: the subject that the reports refuse is reported
-    // by the second batch, whose refusal comes after the first batch's report.
+    // The query without hits at -evalue 1 first: the taxonomy record that LOSAT refuses is read for
+    // the second batch's subjects, and its refusal comes after the first batch's report.
     let dir = temp_dir("stream");
     let text = std::fs::read_to_string(&qnucl).unwrap();
     let second = text.find("\n>").unwrap() + 1;
@@ -600,10 +602,13 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
     std::fs::write(&reversed, format!("{}{}", &text[second..], &text[..second])).unwrap();
     let output = both(
         &reversed,
-        "nrefuse_v5",
+        "nucl_v5",
         "7",
         &["-evalue", "1"],
-        &[("BATCH_SIZE", "1")],
+        &[
+            ("BATCH_SIZE", "1"),
+            ("BLASTDB", "tests/seqdb/taxdb/btd_empty"),
+        ],
     );
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
@@ -611,11 +616,12 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
         format!(
             "# TBLASTX (LOSAT {})\n# Query: qn2 unrelated nucleotide (no hits expected)\n# Database: {}\n# 0 hits found\n",
             env!("CARGO_PKG_VERSION"),
-            ids("nrefuse_v5")
+            ids("nucl_v5")
         )
     );
-    assert!(String::from_utf8_lossy(&output.stderr)
-        .contains("by which NCBI BLAST+'s formatters do not find the sequence"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let refusal = "unsupported database: the taxonomy record of taxid";
+    assert!(stderr.contains(refusal), "{stderr}");
     // The first batch two letters long (no valid context: NCBI's warning and a report without
     // hits), then a batch that LOSAT refuses: the window that only the second batch's concatenated
     // query takes past 2^30. The first batch's report, the batch's warning, then the refusal (a
@@ -652,9 +658,9 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
             "{stderr:?}"
         );
     }
-    // Review of D-SO-5, H1 and M2: the run's record of the loads of the batches before is not
-    // empty at a later batch's stop or refusal. Two databases with parsed Seq-ids whose second
-    // sequence also holds the first's `gi|7001` (`pa`, `pb`).
+    // Review of D-SO-5, H1 and M2: batches whose hits have ids that lead NCBI's lookup elsewhere.
+    // Two databases with parsed Seq-ids whose second sequence also holds the first's `gi|7001`
+    // (`pa`, `pb`).
     let a = random_letters(7, 600);
     let b = random_letters(11, 600);
     let parsed_db = |name: &str, defline: &str, letters: &str| {
@@ -683,9 +689,8 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
     let second = mix2.find("\n>").unwrap() + 1;
     // H1: the batches of `qa` and `qb` report `pa` and `pb`, then the batch of the record whose
     // subject's lookup stops NCBI's prefetch (a list of version 5 databases with and without the
-    // accession table, `multidb`): NCBI's error after the reports of the three batches before, in
-    // both paths (the held path's walks of the batches before had read the stop's record of all
-    // of them, and refused `pa` for the load of `pb` of the batch after).
+    // accession table, `multidb`; NCBI: "DB contains no accession info.", exit status 2). LOSAT
+    // looks no id up and writes the reports of all four batches, in both paths.
     let stop = dir.join("stop.fna");
     std::fs::write(
         &stop,
@@ -711,20 +716,38 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
                 ("BLASTDB", "tests/seqdb/taxdb/bad_magic"),
             ],
         );
-        assert_eq!(output.status.code(), Some(2), "outfmt {outfmt}");
+        assert_eq!(output.status.code(), Some(0), "outfmt {outfmt}");
         let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(stdout.contains("qa") && stdout.contains("qb"), "{stdout}");
-        assert_eq!(
-            other_lines(&output.stderr).last().map(String::as_str),
-            Some("LOSAT database error: DB contains no accession info."),
-            "outfmt {outfmt}"
-        );
+        // The first query has the letters of `lddn` and `ldan`, the last those of `ldrn` and of the
+        // first record of `ldpn`.
+        let shown = if outfmt == "6" {
+            [
+                "qa\tXA_000001.1\t100.000\t",
+                "qb\tXB_000001.1\t100.000\t",
+                "mix2_u\tNM_000002.1\t100.000\t",
+                "mix2_u\tloadord\t100.000\t",
+                "ENST00000320868.9\tNM_000001.1\t100.000\t",
+                "ENST00000320868.9\tNM_000002.1\t100.000\t",
+            ]
+        } else {
+            [
+                "\n>XA_000001.1 seq A\n",
+                "\n>XB_000001.1 seq B\n",
+                "\n>NM_000002.1 loadord the accession of ldp",
+                "\n>loadord the unparsed hit at OID 0\n",
+                "\n>NM_000001.1 loadord an accession of packed number 1",
+                "\n>NM_000002.1 loadord packed number 2\n",
+            ]
+        };
+        for shown in shown {
+            assert!(stdout.contains(shown), "{shown}: {stdout}");
+        }
+        let stderr = other_lines(&output.stderr).join("\n");
+        assert!(!stderr.contains("accession info"), "{stderr}");
     }
-    // M2 and L6: rule 3 in a later batch. The batch of `qab` reports both, then the batch of `qa`
-    // reports `pa`, whose Seq-align id `gi|7001` the load of `pb` registered last in the batch
-    // before (its walk's order, review 2 of line DBID hr2b, M-2): NCBI writes `pb`'s letters for it
-    // (7.538 % identity; NCBI BLAST+ 2.17.0's bytes, line DBID hr3c4), as LOSAT now does; dev
-    // refused it after the first batch's report.
+    // M2 and L6: the batch of `qab` reports both, then the batch of `qa` reports `pa`, whose
+    // Seq-align id `gi|7001` the load of `pb` registered last in the batch before: NCBI writes
+    // `pb`'s letters for it (7.538 % identity); LOSAT writes `pa`'s own, which are the query's.
     let rule3 = dir.join("rule3.fna");
     std::fs::write(
         &rule3,
@@ -743,7 +766,7 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
         String::from_utf8_lossy(&output.stdout),
         "qab\tXB_000001.1\t100.000\t200\t0\t0\t601\t1200\t1\t600\t3.89e-141\t484\n\
          qab\tXA_000001.1\t100.000\t199\t0\t0\t599\t3\t599\t3\t5.36e-141\t484\n\
-         qa\tXA_000001.1\t7.538\t199\t184\t0\t599\t3\t599\t3\t2.59e-141\t484\n"
+         qa\tXA_000001.1\t100.000\t199\t0\t0\t599\t3\t599\t3\t2.59e-141\t484\n"
     );
     let stderr = other_lines(&output.stderr);
     assert!(

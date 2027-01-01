@@ -441,6 +441,23 @@ impl<'h> QueryGroup<'h> {
         first().unwrap_or_else(|| self.subject(key))
     }
 
+    /// The subject whose names hit `key` shows for `s_idx`, one of its subjects: in a program that
+    /// shows every hit as its own sequence, the copy of the record of the lowest ordinal id in the
+    /// hit, which NCBI's lookup gives first (copies can differ in their taxids).
+    pub(crate) fn named_subject(
+        &self,
+        key: HitKey,
+        s_idx: u32,
+        parsed: &[Option<std::sync::Arc<super::db_subject::ParsedSubject>>],
+    ) -> u32 {
+        let own = || parsed.get(s_idx as usize)?.as_ref()?.own_record();
+        if self.other_titles.is_empty() || own().is_none() {
+            return s_idx;
+        }
+        let subjects = self.subject_hits[&key].iter().map(|hit| hit.hit.s_idx);
+        subjects.min().unwrap_or(s_idx)
+    }
+
     /// The title of subject `s_idx`, one whose HSPs hit `key` shows (an HSP that has a heading has
     /// its own subject's, `AlignmentDisplay`): that of the hit's description line
     /// (`subject_titles`), or that of another subject the hit shows (`other_titles`).
@@ -2397,4 +2414,4 @@ fn write_parallel_with<S: QuerySections, W: ReportWrite>(
 
 #[cfg(test)]
 #[path = "x_pairwise_par_tests.rs"]
-mod tests;
+pub(crate) mod tests;

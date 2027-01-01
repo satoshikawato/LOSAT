@@ -1,38 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import { toProgramDescription } from 'losat';
 import DESCRIBE from '../../src/infra/fake/describe.json';
-import { SearchDraft } from '../../src/application/draft';
 import { normalizeBooleanDefault, writtenValue } from '../../src/domain/parameters';
 import type { ParameterField } from '../../src/domain/programs';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
-import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
-import { DataService } from '../../src/infra/data/data-service';
-import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { searchFormModel, type FormModel } from '../../src/ui/form-model';
 import { REFUSAL_ID } from '../../src/ui/refusal';
+import { testData, testDraft } from './support/services';
 
 function makeDraft() {
-  const engine = new FakeEngine();
-  const data = new DataService({
-    session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-    scanner: new FakeScanner(),
-    inflater: { open: async () => undefined },
-    checker: new FakeInputChecker(),
-    letters: new FakeLetterReader(),
-    digest: async () => '0'.repeat(64),
-    newToken: () => crypto.randomUUID(),
-  });
-  const draft = new SearchDraft({
-    engine,
-    data,
-    enqueueAll: async () => ({ ok: true, runIds: [] }),
-    runInput: (revisionIds) => data.buildRunInput(revisionIds),
-    digest: async () => '0'.repeat(64),
-    fetcher: { fetch: async () => ({ ok: false, reason: 'not-found' }) },
-    now: () => 0,
-    debounceMs: 0,
-  });
-  return draft;
+  return testDraft({ engine: new FakeEngine(), data: testData() });
 }
 
 describe('searchFormModel', () => {

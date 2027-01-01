@@ -58,9 +58,7 @@ const ROW_FIELDS: [TabularField; 8] = [
 /// Whether the custom tabular report of `fields` reads the alignment's two rows
 /// (`GetWholeAlnSeqString`): a field of `ROW_FIELDS`. Each of them but `nident` opens the block
 /// that reads them; `nident` alone opens it in NCBI where the Seq-align's identities are above 0,
-/// and LOSAT reads the rows for it always (`TabularSpec::shows_counts`) but those of another
-/// record's letters (`TabularSpec::keeps_engine_count`): the rows of a found query's
-/// Bioseq can throw (`report::query_bioseq::tblastx_rows_throw`).
+/// and LOSAT reads the rows for it always (`TabularSpec::shows_counts`).
 pub(crate) fn reads_rows(fields: &[TabularField]) -> bool {
     fields.iter().any(|field| ROW_FIELDS.contains(field))
 }
@@ -93,25 +91,6 @@ pub(super) fn write_tabular_prolog(
         app,
         sink,
         diagnostics,
-    )
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
-/// Whose letters the row of an HSP with the engine's count `engine_ident` shows: the query `found`
-/// whose Bioseq the scope finds for the subject (line RG item X7-2b, `TabularSubjects::seen_at`),
-/// but where NCBI leaves its alignment block closed (`nident` alone with a count of 0). That row
-/// reads the subject's own letters, which the run holds, so its count is the hit's. With it whether
-/// the row keeps the engine's count instead (`TabularSpec::keeps_engine_count`): only where the run
-/// holds another sequence's letters for the subject (`reads_holder`, `SubjectLetters::reads_holder`).
-fn row_letters<T>(
-    spec: &TabularSpec,
-    engine_ident: usize,
-    found: Option<T>,
-    reads_holder: impl FnOnce() -> bool,
-) -> (Option<T>, bool) {
-    (
-        found.filter(|_| spec.opens_counts(&engine_ident)),
-        spec.keeps_engine_count(engine_ident, reads_holder),
     )
 }
 
@@ -169,22 +148,24 @@ pub(super) fn write_tblastx_tabular(
     };
     // The records of a subject set whose ids `-parse_deflines` read, by subject index.
     let records_parsed = if run.args.parse_deflines && run.database.is_none() {
-        crate::report::db_subject::parsed_records(
+        crate::report::db_subject::own_records(crate::report::db_subject::parsed_records(
             run.subjects
                 .iter()
                 .map(|record| (record.believed(), record.title.as_slice())),
             run.args.show_gis,
-        )
+        ))
     } else {
         Vec::new()
     };
+    // Every subject is loaded as itself.
+    let loads = crate::report::db_subject::HitLoads::default();
     let subjects = match &run.database {
         None => TabularSubjects::Records {
             ids: tab.subject_ids,
             length: &record_length,
             parsed: &records_parsed,
             records: run.subjects,
-            seen: run.seen,
+            seen: Default::default(),
         },
         Some(database) => TabularSubjects::Database {
             ids: tab.subject_ids,
@@ -195,8 +176,8 @@ pub(super) fn write_tblastx_tabular(
             sources: &database.reported.sources,
             lengths: &lengths,
             taxonomy: run.tabular_taxonomy,
-            loads: &database.reported.loads,
-            seen: run.seen,
+            loads: &loads,
+            seen: Default::default(),
         },
     };
     let names = run.tabular_names;
@@ -223,6 +204,20 @@ pub(super) fn write_tblastx_tabular(
                     evalue: hsp.hit.e_value,
                     bit_score: hsp.hit.bit_score,
                 });
+            }
+        }
+        // The copies of a record that follow each other are one hit, with the names of the one
+        // that NCBI's lookup gives first.
+        if let Some(database) = &run.database {
+            let parsed = &database.reported.parsed;
+            for hsps in queries.iter_mut().filter_map(|query| query.hsps.as_mut()) {
+                let hits = hsps.chunk_by_mut(|a, b| {
+                    crate::report::db_subject::rank_joins_in_hit(parsed, a.subject, b.subject)
+                });
+                for hit in hits {
+                    let named = hit.iter().map(|hsp| hsp.subject).min().unwrap_or(0);
+                    hit.iter_mut().for_each(|hsp| hsp.subject = named);
+                }
             }
         }
         return crate::algorithm::common::tabular::write_tax_report(
@@ -472,35 +467,20 @@ pub(super) fn write_tblastx_tabular(
                         warnings.sink.flush()?;
                     }
                 }
-                let (found, closed) = row_letters(
-                    spec,
-                    engine_ident,
-                    subjects.seen_at(q_idx, hit.s_idx as usize),
-                    || run.subject_letters.reads_holder(hit.s_idx as usize),
-                );
-                // A row whose subject's load throws prints none of its letters.
-                let rows_read = reads_rows && !subject.throws() && !closed;
+                // `nident` alone shows the count of the hit's own letters, also where the engine
+                // counts none (`TabularSpec::shows_counts`): the run holds no other record's
+                // letters. A row whose subject's load throws prints none of its letters.
+                let rows_read = reads_rows && !subject.throws();
                 if rows_read {
-                    match found {
-                        Some(found) => super::report::found_rows_into(
-                            hsp,
-                            query_letters,
-                            found.letters(),
-                            &query_code,
-                            &db_code,
-                            &mut qrow,
-                            &mut srow,
-                        ),
-                        None => run.subject_letters.rows_into(
-                            hsp,
-                            query_letters,
-                            &query_code,
-                            &db_code,
-                            &mut window,
-                            &mut qrow,
-                            &mut srow,
-                        ),
-                    }
+                    run.subject_letters.rows_into(
+                        hsp,
+                        query_letters,
+                        &query_code,
+                        &db_code,
+                        &mut window,
+                        &mut qrow,
+                        &mut srow,
+                    );
                 }
                 let (q_low, q_high) = (hit.q_start.min(hit.q_end), hit.q_start.max(hit.q_end));
                 let (s_low, s_high) = (hit.s_start.min(hit.s_end), hit.s_start.max(hit.s_end));
@@ -515,20 +495,13 @@ pub(super) fn write_tblastx_tabular(
                     q_high as SubjectPos,
                     query_record_length as SubjectPos,
                 );
-                let s_frame = match found {
-                    Some(bioseq) => crate::report::query_bioseq::ncbi_frame(
-                        hsp.subject_frame > 0,
-                        hit.s_start as SubjectPos,
-                        bioseq.length(),
-                    ),
-                    None => translation_frame(
-                        hsp.subject_frame > 0,
-                        s_low as SubjectPos,
-                        s_high as SubjectPos,
-                        subject_record_length as SubjectPos,
-                    ),
-                };
-                let mut row = TabularHsp {
+                let s_frame = translation_frame(
+                    hsp.subject_frame > 0,
+                    s_low as SubjectPos,
+                    s_high as SubjectPos,
+                    subject_record_length as SubjectPos,
+                );
+                let row = TabularHsp {
                     // The record coordinates of the default row (`shift_to_records`).
                     q_start: i64::try_from(hit.q_start)?,
                     q_end: i64::try_from(hit.q_end)?,
@@ -555,9 +528,6 @@ pub(super) fn write_tblastx_tabular(
                         i32::try_from(q_high - q_low + 1)?,
                     ),
                 };
-                if closed {
-                    row = row.closed();
-                }
                 // One printed row is one HSP; the probe marks it without changing it.
                 if let Some(probe) = probe.as_deref_mut() {
                     writer.flush()?;

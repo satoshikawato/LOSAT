@@ -1,0 +1,55 @@
+BLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: a nucleotide database sequence that its query finds as its own
+Bioseq
+           1 sequences; 245 total letters
+
+
+
+Query= bself self record with three copies
+
+Length=80
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+bself self record with three copies                                   132     6e-36
+
+
+
+bself  1    GATCGCTCAACCCATCGGCGTGCATAGGGGTGACAATATT-----GACAAGGGAAGCGGC  55
+bself  166  .............C..........................-----...............  220
+bself  41   ........................................TTTGG...............  100
+
+bself  56   CGCCGGATGGATAATTCCCCGTATA  80
+bself  221  ..G.......T.....A........  245
+bself  101  .........................  125
+
+
+Lambda      K        H
+   0.634    0.408    0.912 
+
+Gapped
+Lambda      K        H
+   0.625    0.410    0.780 
+
+Effective search space used: 16756
+
+
+  Database: a nucleotide database sequence that its query finds as its own
+Bioseq
+    Posted date:  Dec 5, 2026  5:57 PM
+  Number of letters in database: 245
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 2 -3
+Gap Penalties: Existence: 5, Extension: 2

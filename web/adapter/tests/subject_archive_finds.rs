@@ -175,14 +175,13 @@ fn assert_each_format_is_as_alone(
 fn the_archive_and_the_three_reports_are_each_as_alone() {
     std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../LOSAT")).unwrap();
     let all = &["11", "0", "6", "7"][..];
-    let tables = &["11", "6", "7"][..];
     let archive = &["11"][..];
     for (name, written) in [
-        // TBLASTX: the pairwise report refuses the find, the tables write it.
-        ("db.x76.tblastx.own_lcl.p2.f11", tables),
-        ("db.x76.tblastx.weak_pir.p2.f11", tables),
-        ("db.x76.tblastx.weak_name.p2.f11", tables),
-        ("db.x76.tblastx.weak_alone.p1.f11", tables),
+        // TBLASTX writes the subject record that was hit, in every format.
+        ("db.x76.tblastx.own_lcl.p2.f11", all),
+        ("db.x76.tblastx.weak_pir.p2.f11", all),
+        ("db.x76.tblastx.weak_name.p2.f11", all),
+        ("db.x76.tblastx.weak_alone.p1.f11", all),
         // BLASTX and TBLASTN: NCBI's tables fail for the found query, of the other molecule type.
         ("db.x76.blastx.weak_pir.p1.f11", archive),
         ("db.x76.blastx.weak_pir.p2.f11", archive),
@@ -192,19 +191,19 @@ fn the_archive_and_the_three_reports_are_each_as_alone() {
         ("db.x76.tblastn.weak_pir.p2.f11", archive),
         ("db.x76.tblastn.own_nonbest.p1.f11", archive),
         ("db.x76.tblastn.batch_first.f11", archive),
-        // BLASTN writes it in every format.
+        // BLASTN too, the second batch's as the first's.
         ("db.x76.blastn.own_lcl.p1.f11", all),
         ("db.x76.blastn.batch_first.f11", all),
+        ("db.x76.blastn.batch_later.f6", all),
         // A find by the query's Seq-align id, which NCBI's mapper takes for one sequence.
         ("db.x76.blastx.own_lcl.p1.f11.reject", &[]),
         ("db.x76.tblastn.own_lcl.p1.f11.reject", &[]),
         // A find of the second batch, which LOSAT refuses in every format.
         ("db.x76.tblastn.batch_later.f6.reject", &[]),
-        ("db.x76.blastn.batch_later.f6.reject", &[]),
     ] {
         let search = row(name);
         let archive = assert_each_format_is_as_alone(name, &search, written);
-        if !name.ends_with(".reject") {
+        if name.ends_with(".f11") {
             let ncbi = std::fs::read(format!("tests/fixtures/db_search/{name}.out")).unwrap();
             assert!(
                 archive.as_deref() == Some(&*losat::web_adapter::losat_output_bytes(&ncbi)),

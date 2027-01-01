@@ -51,6 +51,7 @@ fn merged_rows(hsps: &Hsps, group: &[usize]) -> (Vec<MixSeq>, Result<(), MixErro
         contains_na: false,
         add_flags: AddFlags::PreserveRows,
         query_bioseq: hsps.query_bioseq,
+        copies: Vec::new(),
         single_refseq: true,
         independent_dss: false,
         merge_seg: None,

@@ -98,8 +98,87 @@ Length=577
 Sequences producing significant alignments:                          (Bits)  Value
 
 ENSTTEST0001.1 copy of record 1                                       1066    0.0  
-ENST00000320868.9 Unknown                                             1066    0.0  
-ENST00000251595.11 Unknown                                            953     0.0  
-ENST00000652335.1 Unknown                                             56.5    6e-11
+ENST00000320868.9 cdna chromosome:GRCh38:16:176680:177522:1 gene:...  1066    0.0  
+ENST00000251595.11 cdna chromosome:GRCh38:16:172876:173710:1 gene...  953     0.0  
+ENST00000652335.1 cdna chromosome:GRCh38:16:142728:153964:1 gene:...  56.5    6e-11
 
 
+
+Query_2             1    ACTCTTCTGGTCCCCACAGACTCAGAGAGAACCCACCATGGTGCTGTCTCCTGCCGACAA  60
+16                  1    ............................................................  60
+ENST00000320868.9   1    ............................................................  60
+ENST00000251595.11  1    ............................................................  60
+
+Query_2             61   GACCAACGTCAAGGCCGCCTGGGGTAAGGTCGGCGCGCACGCTGGCGAGTATGGTGCGGA  120
+16                  61   ............................................................  120
+ENST00000320868.9   61   ............................................................  120
+ENST00000251595.11  61   ............................................................  120
+ENST00000652335.1   461                                                            ..  462
+
+Query_2             121  GGCCCTGGAGAGGATGTTCCT-GTCCTTCCCCACCACCAAGACCTACTTCCCGCACTTCG  179
+16                  121  .....................-......................................  179
+ENST00000320868.9   121  .....................-......................................  179
+ENST00000251595.11  121  .....................-......................................  179
+ENST00000652335.1   463  .A.T.........C.C.....CAG..AC..G..-G.........................  521
+
+Query_2             180  ACCTGAGCCACGGCTCTGCCCAGGTTAAGGGCCACGGCAAGAAGGTGGCCGACGCGCTGA  239
+16                  180  ............................................................  239
+ENST00000320868.9   180  ............................................................  239
+ENST00000251595.11  180  ............................................................  239
+ENST00000652335.1   522  .....                                                         526
+
+Query_2             240  CCAACGCCGTGGCGCACGTGGACGACATGCCCAACGCGCTGTCCGCCCTGAGCGACCTGC  299
+16                  240  ............................................................  299
+ENST00000320868.9   240  ............................................................  299
+ENST00000251595.11  240  ............................................................  299
+
+Query_2             300  ACGCGCACAAGCTTCGGGTGGACCCGGTCAACTTCAAGCTCCTAAGCCACTGCCTGCTGG  359
+16                  300  ............................................................  359
+ENST00000320868.9   300  ............................................................  359
+ENST00000251595.11  300  ............................................................  359
+
+Query_2             360  TGACCCTGGCCGCCCACCTCCCCGCCGAGTTCACCCCTGCGGTGCACGCCTCCCTGGACA  419
+16                  360  ............................................................  419
+ENST00000320868.9   360  ............................................................  419
+ENST00000251595.11  360  ............................................................  419
+
+Query_2             420  AGTTCCTGGCTTCTGTGAGCACCGTGCTGACCTCCAAATACCGTTAAGCTGGAGCCTCGG  479
+16                  420  ............................................................  479
+ENST00000320868.9   420  ............................................................  479
+ENST00000251595.11  420  ............................................................  479
+
+Query_2             480  TGGCCATGCTTCTTGccccttgggcctccccccagcccctcctccccttcctgcacccgt  539
+16                  480  ............................................................  539
+ENST00000320868.9   480  ............................................................  539
+ENST00000251595.11  480  .A...G.T.C..C.....GC..........AA.G.G............C.T......G.C  539
+
+Query_2             540  acccccGTGGTCTTTGAATAAAGTCTGAGTGGGCGGCA  577
+16                  540  ......................................  577
+ENST00000320868.9   540  ......................................  577
+ENST00000251595.11  540  C.TT..-...........................A...  576
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 6327558
+
+
+  Database: multidb na
+    Posted date:  Nov 1, 2026  11:22 AM
+  Number of letters in database: 4,849
+  Number of sequences in database:  8
+
+  Database: multidb nnp
+    Posted date:  Nov 1, 2026  11:22 AM
+  Number of letters in database: 6,665
+  Number of sequences in database:  9
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

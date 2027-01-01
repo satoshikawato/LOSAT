@@ -596,12 +596,14 @@ fn expected_taxonomy_fixture(name: &str) -> Vec<u8> {
 // and `x7r/r4ntaxo1`: lcl|Query_1, the query's copy, has taxid 9606, the other two sequences
 // none). NCBI loads nothing of it, so with the damaged
 // `bad_magic` it writes no text of the taxonomy database: exit status 0, its rows
-// (`found.<program>.txt`), an empty standard error. BLASTP, TBLASTX and BLASTN write the same
-// (their prefetch leaves the found sequence out); BLASTX and TBLASTN, whose prefetch notes no
+// (`found.<program>.txt`), an empty standard error. BLASTP writes the same
+// (its prefetch leaves the found sequence out); BLASTX and TBLASTN, whose prefetch notes no
 // find, still refuse it, with no text of the taxonomy database
-// before the refusal (`common::database::batch_prefetch`).
+// before the refusal (`common::database::batch_prefetch`). BLASTN and TBLASTX load each hit's own record,
+// taxid 9606 too: the same rows, and the text of the damaged file that NCBI writes, once, where
+// the sequence's id is lcl|Quera_1 or lcl|Queru_1 (which are not the query's).
 #[test]
-fn a_found_sequence_with_a_taxid_writes_no_text_of_the_taxonomy_database() {
+fn a_sequence_with_a_query_s_id_and_a_taxid_is_looked_up_as_itself() {
     for (program, db, query) in [
         ("blastp", "r4ptaxo1", "r4qa.fa"),
         ("blastx", "r4ptaxo1", "r4nq.fa"),
@@ -636,7 +638,13 @@ fn a_found_sequence_with_a_taxid_writes_no_text_of_the_taxonomy_database() {
         }
         let expected = expected_taxonomy_fixture(&format!("found.{program}.txt"));
         assert_eq!(output.status.code(), Some(0), "{program}: {stderr}");
-        assert!(stderr.is_empty(), "{program}: {stderr}");
+        let posted = match program {
+            "blastn" | "tblastx" => {
+                format!("Error: [{program}] Error: Tax database file has wrong magic number.\n")
+            }
+            _ => String::new(),
+        };
+        assert_eq!(stderr, posted, "{program}");
         assert!(
             output.stdout == expected,
             "{program}:\n{}",

@@ -189,6 +189,9 @@ pub(crate) struct Hsps {
     /// Each HSP's `Hsp::query` once one is not `SeqKey::Query` (`push_dense_seg`); empty while
     /// every HSP's query row is the section's query (the search programs').
     query_rows: Vec<SeqKey>,
+    /// Each HSP's own subject once one is another copy of its Bioseq's record than the subject
+    /// that names the Bioseq (`set_copy`); empty while every HSP's subject is that one.
+    copies: Vec<u32>,
     /// The subject that is the query's own Bioseq (one record read as the query and as a subject
     /// with `-parse_deflines`), which `CAlnMix::Add` keeps on its own row (`fPreserveRows`).
     query_bioseq: Option<u32>,
@@ -246,6 +249,7 @@ impl Default for Hsps {
             wide_subjects: WidePositions::default(),
             hsps: Vec::new(),
             query_rows: Vec::new(),
+            copies: Vec::new(),
             query_bioseq: None,
             query_subjects: Vec::new(),
             query_width: 1,
@@ -355,6 +359,23 @@ impl Hsps {
             end: self.segments.len(),
             strands,
         });
+    }
+
+    /// Gives the last HSP's own subject `own`, a copy of the record whose Bioseq its subject
+    /// (`push_dense_seg`) names. The merge keeps the copies' rows together as one Bioseq's, and
+    /// each row, which holds one HSP (`fQuerySeqMergeOnly`), is that copy's: it shows the masks of
+    /// its own database.
+    pub(crate) fn set_copy(&mut self, own: u32) {
+        let before = self.copies.len();
+        (self.copies).extend(self.hsps[before..].iter().map(|meta| meta.subject));
+        *self.copies.last_mut().expect("an HSP") = own;
+    }
+
+    /// The own subject of HSP `index` (`set_copy`); `None` in a section where every HSP's is its
+    /// Bioseq's.
+    fn copy(&self, index: usize) -> Option<u32> {
+        (!self.copies.is_empty())
+            .then(|| (self.copies.get(index).copied()).unwrap_or(self.hsps[index].subject))
     }
 
     /// Marks subject `subject` as the query's own Bioseq (`query_bioseq`).
@@ -1162,6 +1183,12 @@ pub(crate) trait ReportSequences: Sync {
         unreachable!("no query row of another sequence")
     }
 
+    /// Whether the rows of two sequences whose Seq-ids match take each other's masks
+    /// (`Sequences::rows_match`), as in NCBI BLAST+.
+    fn rows_match_by_id(&self) -> bool {
+        true
+    }
+
     /// The Seq-id of query `q_idx` in the Seq-aligns (`FastaRecord::seq_id`), which its masks and
     /// its rows have (`Sequences::rows_match`).
     fn query_seq_id(&self, q_idx: usize) -> crate::report::seqid::SeqId<'_>;
@@ -1353,7 +1380,9 @@ impl Sequences for OfQuery<'_> {
             SeqKey::Subject(s_idx) => self.sequences.subject_seq_id(s_idx),
             SeqKey::Row(row) => self.sequences.row_seq_id(row),
         };
-        a == b || crate::seqid::relation::row_matches(id(a), id(b))
+        a == b
+            || (self.sequences.rows_match_by_id()
+                && crate::seqid::relation::row_matches(id(a), id(b)))
     }
 
     fn group_end(&self, group: usize) -> Option<GroupEnd> {

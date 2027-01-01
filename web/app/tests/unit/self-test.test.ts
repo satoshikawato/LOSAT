@@ -12,11 +12,9 @@ import { adviceSentence, problemSentence } from '../../src/application/self-test
 import type { RunStatus } from '../../src/domain/run';
 import { SMALL_EXAMPLE_DIGESTS } from '../../src/domain/small-example-digests';
 import { smallExampleSearches } from '../../src/domain/small-examples';
-import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
-import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
-import { NodeInflater } from './support/node-inflater';
+import { numbered, testCoordinator, testData } from './support/services';
 
 const MODES: readonly ProgramId[] = smallExampleSearches().map((search) => search.program);
 const encode = (text: string) => new TextEncoder().encode(text);
@@ -83,17 +81,8 @@ function writeOutputs(program: string, output: RunOutputSink, change: (format: O
 }
 
 function setup(options: { threads?: readonly number[]; unavailable?: string; load?: () => Promise<SelfTestRun>; dataWorkerEnded?: Promise<Error> } = {}) {
-  let token = 0;
   const store = new MemoryBlockStore();
-  const data = new DataService({
-    session: { store, cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-    scanner: new FakeScanner(),
-    inflater: new NodeInflater(),
-    checker: new FakeInputChecker(),
-    letters: new FakeLetterReader(),
-    digest: sha256Hex,
-    newToken: () => `token-${++token}`,
-  });
+  const data = testData({ store, newToken: numbered('token') });
   const sources = { added: [] as string[], dropped: [] as string[] };
   const [addSource, dropSource] = [data.addSource.bind(data), data.dropSource.bind(data)];
   data.addSource = async (file) => {
@@ -106,16 +95,8 @@ function setup(options: { threads?: readonly number[]; unavailable?: string; loa
     return dropSource(sourceId);
   };
   const engine = new TestEngine();
-  let [runs, selfTestRuns] = [0, 0];
-  const coordinator = new Coordinator({
-    engine,
-    data,
-    downloader: { save: () => undefined },
-    now: () => 0,
-    newRunId: () => `run-${++runs}`,
-    digest: sha256Hex,
-    ...(options.dataWorkerEnded === undefined ? {} : { dataWorkerEnded: options.dataWorkerEnded }),
-  });
+  let selfTestRuns = 0;
+  const coordinator = testCoordinator({ engine, data, ...(options.dataWorkerEnded === undefined ? {} : { dataWorkerEnded: options.dataWorkerEnded }) });
   let clock = 0;
   const parts: SelfTestParts = {
     coordinator,

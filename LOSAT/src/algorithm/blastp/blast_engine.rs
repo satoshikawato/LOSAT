@@ -134,10 +134,12 @@ mod phi_hooks;
 mod rps_hooks;
 // deltablast's domain search and conserved-domain PSSM (series PR, item PS13a).
 mod delta_hooks;
-pub(crate) use delta_hooks::{section_in_archive, DeltaRun, DomainFormatter};
+pub(crate) use delta_hooks::{section_in_archive, DeltaRun, DomainFormatter, DomainRun};
 // psiblast's rounds of FASTA queries (series PS, item PS5a): the round driver, reached from
 // `search_after_formatter`, and the round's outcome hook of `run_call`.
 mod psi_round;
+#[cfg(test)]
+pub(crate) use psi_round::run_delta_subjects;
 // The reads of the PSSMs at the boundaries between rounds, which decide whether psiblast's archive
 // goes on sharing another format's search (`LOSAT_X_PSIARCH`).
 pub(crate) mod archive_reads;
@@ -2119,9 +2121,9 @@ fn validate_requested_blastp_support(args: &ResolvedBlastpArgs) -> Result<()> {
     // frequency-ratios-only PSSMs, and the search's contexts, cutoffs, traceback, redo and later
     // rounds read them.
     // Unified P-values (a `u` after the mode, BLASTP only) run in the composition-based redo
-    // (`kappa::evalue_adjust_contexts`: each query's E-values take the lengths and the search
-    // space that NCBI 2.17.0 reads, the next query's of the batch; item X5 of line RG). A search
-    // that IDENTITY resets to mode 0 has none (`identity_cbs_reset`).
+    // (`kappa::evaluate_and_purge`: each query's E-values take the query's own lengths and search
+    // space, where NCBI 2.17.0 reads the next query's; PD-LOSAT-NCBI-DEFECTS). A search that
+    // IDENTITY resets to mode 0 has none (`identity_cbs_reset`).
     // Every composition mode runs (item SC5 of line NP). Mode 0 runs BLASTP's ordinary traceback
     // (`traceback.rs`), psiblast's first round of a FASTA query too (with psiblast's hit list
     // size, `traceback_hitlist_size`), and the PSSM's of psiblast `-in_pssm` and of its later
@@ -3229,7 +3231,7 @@ fn query_nomask_sequence(ctx: &QueryContext) -> &[u8] {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:936-951
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4305-4318
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2518-2521
-/// The outfmt 0 rows `hits` (the report's copies; the library API's records keep their letters)
+/// The outfmt 0 rows `hits` (the report's copies, or the library's: `report_write::RowMasks`)
 /// with their masks in lower case (`HspMasks::lower_row`): a query row's SEG masks of
 /// `query_masks` (`query_record_masks`), a subject row's runs of each list of `subject_masks`
 /// (the record's lower-case runs with `-lcase_masking`, `x_soft_subject::x_subject_masks`; a
@@ -4598,8 +4600,6 @@ fn preliminary_tree_hsp(
         subject_offset: preliminary_hsp.subject_start,
         subject_end: preliminary_hsp.subject_end,
         score: preliminary_hsp.raw_score,
-        query_frame: 1,
-        query_length: preliminary_hsp.query_length as i32,
         query_context_offset,
         subject_frame_sign: preliminary_hsp.subject_frame.signum(),
     }
@@ -5446,7 +5446,7 @@ fn answers_at_open(
 
 /// Whether a run of the arguments `args` that writes the reports of `outputs` looks the names of
 /// its subjects' taxids up (`TaxNameReads::of_formats`): asked for the database of `-db`
-/// (`open_search_database`) and for deltablast's domain database (`DeltaRun::set_settings`).
+/// (`open_search_database`) and for deltablast's domain database (`give_delta_settings`).
 fn looks_tax_names_up(
     args: &BlastpArgs,
     resolved: &ResolvedBlastpArgs,
@@ -5461,23 +5461,40 @@ fn looks_tax_names_up(
         .of_formats(outputs.formats.iter().map(|format| format.outfmt))
 }
 
+/// Gives deltablast the application's settings, with which it opens its domain database where its
+/// first domain search needs it, and whether the run looks names up (`DeltaRun::set_settings`), in
+/// a search of `-db` and of `-subject` alike: `settings`, or, in a search of records of the library
+/// (`run_local_formats`), those of its run's start (`DomainRun::with_settings`).
+fn give_delta_settings(
+    args: &BlastpArgs,
+    resolved: &ResolvedBlastpArgs,
+    settings: Option<&crate::blastinput::ncbi_environment::ApplicationSettings>,
+    outputs: &ReportOutputs<'_>,
+) {
+    let Some(delta) = resolved.delta.as_deref() else {
+        return;
+    };
+    let settings = settings.or_else(|| args.delta.as_ref()?.domain_run.settings());
+    if let Some(settings) = settings {
+        delta.set_settings(
+            settings.clone(),
+            looks_tax_names_up(args, resolved, outputs),
+        );
+    }
+}
+
 /// What the RPS programs of blastp's driver do between their options and the opening of the
 /// database (`open_search_database`), on the command line (`search_cli`) and in a search of the
-/// library (`search_database`) alike: deltablast gets the application's settings, with which it
-/// opens its domain database where its first domain search needs it, and rpsblast checks the
-/// database's frequency ratios (`rps_hooks::check_freq_ratio_file`).
+/// library (`search_database`) alike: deltablast gets the application's settings
+/// (`give_delta_settings`), and rpsblast checks the database's frequency ratios
+/// (`rps_hooks::check_freq_ratio_file`).
 fn before_database(
     args: &BlastpArgs,
     resolved: &mut ResolvedBlastpArgs,
     settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
-    if let Some(delta) = resolved.delta.as_deref() {
-        delta.set_settings(
-            settings.clone(),
-            looks_tax_names_up(args, resolved, outputs),
-        );
-    }
+    give_delta_settings(args, resolved, Some(settings), outputs);
     if resolved.rps_search.is_some() {
         rps_hooks::check_freq_ratio_file(resolved, settings, outputs.diagnostics)?;
     }
@@ -6216,6 +6233,7 @@ fn run_local_formats(
     // `-out` (`run_to_file`) is made where the command line opens it (`run`).
     outputs.open_out()?;
     let mut resolved = resolve_for_formats(&args, outputs)?;
+    give_delta_settings(&args, &resolved, None, outputs);
     // What the command line's search sets in the options handle (`open_search_database`).
     note_program_handle_sets(&args, &resolved)?;
     // The taxonomy database of the reports, where the command line asks (`open_search_database`).
@@ -9075,11 +9093,10 @@ impl AllQueriesSearch<'_> {
                 // search and of its reports (`rps_hooks::batch_report_error`: a refusal of a volume's
                 // search at the first batch with a valid query, the first one NCBI searches). LOSAT
                 // searches all batches together: the batches before are searched again alone. A
-                // failure that the first search meets before its redo (unified P-values refused for a batch,
-                // `redo_run::evalue_adjust_contexts`) may come after a batch whose failure only the
-                // redo finds (`-use_sw_tback`): the search again then fails at that earlier batch,
-                // which NCBI reached first, and the batches before it are searched again in turn
-                // (review R3 of line RG item X5, M1).
+                // failure that the first search meets before its redo (`split_steps::batch_failure`)
+                // may come after a batch whose failure only the redo finds (`-use_sw_tback`): the
+                // search again then fails at that earlier batch, which NCBI reached first, and the
+                // batches before it are searched again in turn.
                 // The failing batch is the one whose first query the error names (every step of
                 // this search names it: `split_steps::batch_failure`).
                 let as_failure = |result: Result<()>| match result {
@@ -9263,11 +9280,10 @@ fn write_failed_batch(
 // (`x_block_search_refuses_nothing`): a block search would have written the reports of the
 // blocks before. A failure of a batch after the reports of the batches before
 // (`ErrorAfterBatchReports`: a search space past NCBI's `Int8`, a setup count LOSAT refuses, a
-// definition line that does not read, `-use_sw_tback`'s failed or endless redo, unified P-values
-// refused for a batch) is the block's, written as the search of all queries
-// writes it (`run_one_block`, `XBlockFailure`). Both lookup tables
-// (`AaLookupTable`, and `CompressedAaLookupTable` of blastp-fast) take it, and so does rpsblast,
-// which builds neither (`x_block_table`; `x_query_blocks.rs`, "rpsblast").
+// definition line that does not read, `-use_sw_tback`'s failed or endless redo) is the block's,
+// written as the search of all queries writes it (`run_one_block`, `XBlockFailure`). Both lookup
+// tables (`AaLookupTable`, and `CompressedAaLookupTable` of blastp-fast) take it, and so does
+// rpsblast, which builds neither (`x_block_table`; `x_query_blocks.rs`, "rpsblast").
 // No NCBI counterpart: chooses LOSAT's path; it does not change any value NCBI computes.
 #[allow(clippy::too_many_arguments)]
 fn x_query_block_plan(
@@ -9294,21 +9310,16 @@ fn x_query_block_plan(
     // reported pair is checked against the scope of the run's queries (`check_subject_finds`),
     // which a block's call, that knows its own queries alone, would refuse where NCBI writes the
     // found query.
-    // A `-use_sw_tback` search and a search with unified P-values without a search space given
-    // (`-searchsp`) run in blocks. Their failures of a batch after the reports of the batches
-    // before are the block's (`ErrorAfterBatchReports` of the call, naming the call's first query
-    // of the batch): a later batch's Smith-Waterman redo that fails NCBI's traceback
-    // (`redo_run::sw_batch_failed`; NCBI's crash there is LOSAT's refusal), the redo that NCBI
-    // never ends (LOSAT's refusal, `redo_run::sw_endless`), and the unified P-values' refusal of a
-    // batch in which a query is followed by one without a search space
-    // (`kappa::evalue_adjust_contexts`, before the batch's redo). Each reads the state of its batch
+    // A `-use_sw_tback` search runs in blocks. Its failures of a batch after the reports of the
+    // batches before are the block's (`ErrorAfterBatchReports` of the call, naming the call's first
+    // query of the batch): a later batch's Smith-Waterman redo that fails NCBI's traceback
+    // (`redo_run::sw_batch_failed`; NCBI's crash there is LOSAT's refusal), and the redo that NCBI
+    // never ends (LOSAT's refusal, `redo_run::sw_endless`). Each reads the state of its batch
     // alone, and a block holds whole batches: the redo's status of a batch starts at 0 at each
-    // batch (`x_redo_par::XSwBatch`, `smith_waterman_match::SwBatchStatus`), an E-value context is
-    // the next query's of the same batch, and the refusal's text names the two queries by their
-    // ids. `run_one_block` writes the failure as the search of all queries does: the block's
-    // batches before the failed one are searched again, and where that search fails at an earlier
-    // batch of the block (the redo's failure, which the first search only meets after the
-    // unified P-values' refusal of a later batch), that batch is the failed one in turn.
+    // batch (`x_redo_par::XSwBatch`, `smith_waterman_match::SwBatchStatus`). `run_one_block` writes
+    // the failure as the search of all queries does: the block's batches before the failed one are
+    // searched again, and where that search fails at an earlier batch of the block, that batch is
+    // the failed one in turn.
     if args.subject_finds.is_some()
         || args.query_range.is_some()
         || args.window_size < 0
@@ -15175,13 +15186,6 @@ fn search_head<'a>(
     // Each query's batch (`redo_run::kappa_query_batches`): the heaps that its redo's early
     // termination test reads.
     let kappa_query_batches = redo_run::kappa_query_batches(query_ids.len(), &query_batches);
-    let evalue_adjust_contexts = redo_run::evalue_adjust_contexts(
-        &args,
-        &contexts,
-        &search_spaces,
-        &kappa_query_batches,
-        &query_ids,
-    )?;
     // What the redo's plan and its paths read (`redo_run::RedoInputs`).
     let redo = redo_run::RedoInputs {
         args: &args,
@@ -15193,7 +15197,6 @@ fn search_head<'a>(
         gapped_params: &gapped_params,
         gapped_gumbel: &gapped_gumbel,
         kappa_query_batches: &kappa_query_batches,
-        evalue_adjust_contexts: &evalue_adjust_contexts,
         build_redo_align_params: &build_redo_align_params,
         fetch_excluded: listed_subjects
             .as_ref()
@@ -15708,6 +15711,7 @@ fn prefetch_call<'a>(
         args,
         requested_formats,
         query_lengths,
+        query_frames,
         gapped_params,
         contexts,
         query_batches,
@@ -16326,7 +16330,24 @@ fn prefetch_call<'a>(
     // and its id and length are the query's (`FormatObserver::found_subjects`).
     if let (Some(hits_sink), Some(pairwise_hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref())
     {
-        hits_sink(std::sync::Arc::clone(pairwise_hits));
+        let parsed = listed_titles
+            .as_ref()
+            .map_or(records_parsed, |titles| titles.parsed.as_slice());
+        // With the lower case of outfmt 0's rows.
+        let row_masks = report_write::RowMasks {
+            args,
+            ranges,
+            query_records,
+            query_frames,
+            database,
+            names: report_write::subject_names(
+                (listed_subjects.as_ref(), database, parsed),
+                &[],
+                (shown_subjects, subject_records),
+            ),
+            shown_subjects,
+        };
+        hits_sink(row_masks.library_rows(pairwise_hits, phi_call.is_some())?);
         if let (Some(found), Some(observer)) = (found, outputs.observer.as_deref_mut()) {
             let subjects = crate::api::local_blast::FoundSubject::of_hits(pairwise_hits, |q, s| {
                 found(q, s).map(|(bioseq, _, _)| bioseq)
@@ -16336,9 +16357,6 @@ fn prefetch_call<'a>(
             }
         }
         if let Some(observer) = outputs.observer.as_deref_mut() {
-            let parsed = listed_titles
-                .as_ref()
-                .map_or(records_parsed, |titles| titles.parsed.as_slice());
             let hits = (&pairwise_hits[..], phi_occurrences.as_deref());
             post_subject_scores(
                 observer,

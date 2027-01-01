@@ -62,6 +62,7 @@ pub(crate) mod thread_wait_tests;
 pub mod threading;
 pub mod winmask;
 pub(crate) mod x87;
+pub(crate) mod x_block;
 pub(crate) mod x_frame;
 pub(crate) mod x_hint;
 pub mod x_logclone;

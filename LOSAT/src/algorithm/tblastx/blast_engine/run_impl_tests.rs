@@ -1050,16 +1050,29 @@ fn held_results_are_split_into_the_batches_the_stream_takes() {
         state ^= state << 5;
         state % bound
     };
-    for counts in [vec![1, 1], vec![3, 1, 2], vec![2, 4, 1, 3], vec![5, 5]] {
+    // The queries of each batch, and the batches without an HSP.
+    for (counts, empty) in [
+        (vec![1, 1], vec![]),
+        (vec![3, 1, 2], vec![]),
+        (vec![2, 4, 1, 3], vec![]),
+        (vec![5, 5], vec![]),
+        (vec![2, 3, 1, 4], vec![0, 2]),
+        (vec![1, 2], vec![0, 1]),
+    ] {
         let batches: Vec<(Vec<TblastxHsp>, Vec<bool>)> = counts
             .iter()
-            .map(|&count| {
+            .enumerate()
+            .map(|(batch, &count)| {
                 let mut hits = Vec::new();
                 for query in 0..count {
                     for _ in 0..next(4) {
                         hits.push(hsp(query, next(50), next(1000) as i32));
                     }
                 }
+                if empty.contains(&batch) {
+                    hits.clear();
+                }
+                assert_eq!(hits.is_empty(), empty.contains(&batch), "{counts:?}");
                 let searched = (0..count).map(|_| next(2) == 0).collect();
                 (hits, searched)
             })
@@ -1069,10 +1082,11 @@ fn held_results_are_split_into_the_batches_the_stream_takes() {
         let mut start = 0;
         for (hits, searched) in &batches {
             let count = searched.len();
-            done.hits.extend(hits.iter().cloned().map(|mut hsp| {
-                hsp.hit.q_idx += start as u32;
-                hsp
-            }));
+            let (hits, first) = (hits.clone(), done.hits.is_empty());
+            let made = hits.as_ptr();
+            done.add_hits(hits, start);
+            // The first batch's vector is held, not a copy of it.
+            assert!(!first || done.hits.as_ptr() == made, "{counts:?}");
             done.query_stats
                 .extend((0..count).map(|query| TblastxQueryStats {
                     eff_searchsp: (start + query) as i64,

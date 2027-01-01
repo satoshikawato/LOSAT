@@ -303,7 +303,8 @@ fn without_timing(stderr: &str) -> Vec<&str> {
 /// error outside the timing lines; the default's sides of the switch, the stages on the maps and
 /// the chunks sent to the chains because the search's ranges can step back (`back`) are `sides`,
 /// `stages` and `back` at every thread count, all in the stage without a pool of its own
-/// (`LOSAT_X_BNDCONE`): at two threads and more the subjects are tasks of the pool.
+/// (`LOSAT_X_BNDCONE`): at two threads and more the subjects are tasks of the pool, or, where the
+/// ranges can step back, searched in order by one thread, which shares no subject's stage out.
 fn check_db(query: &Path, args: &[&str], sides: (bool, bool), stages: u64, back: u64) {
     let db = edge1();
     let target = ("-db", db.as_path());

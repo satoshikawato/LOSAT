@@ -586,16 +586,16 @@ fn the_prefetch_reads_a_subject_by_its_seq_align_id_as_ncbis_loader_does() {
     )
     .unwrap();
     let headers = HeaderReader::new(&db, false);
-    let ReportedHeader::Parsed(subject) = read_header(&headers, 0, 0, "TBLASTX").unwrap() else {
+    let ReportedHeader::Parsed(subject) = read_header(&headers, 0, 0, "BLASTN").unwrap() else {
         panic!("nrefuse_v5 0: a sequence with parsed Seq-ids");
     };
     assert!(subject.unfetchable());
     assert_eq!(
-        prefetch_reads(&db, 0, &subject, true, false, "TBLASTX").unwrap(),
+        prefetch_reads(&db, 0, &subject, true, false, "BLASTN").unwrap(),
         Ok(Some(0))
     );
     let run = TaxdbRun::default();
-    let warning = b"Warning: [tblastx] Error pre-fetching sequence data\n".to_vec();
+    let warning = b"Warning: [blastn] Error pre-fetching sequence data\n".to_vec();
     let prefetch = |flipped: bool| {
         let subject = PrefetchSubject {
             ordinal: 0,
@@ -608,7 +608,7 @@ fn the_prefetch_reads_a_subject_by_its_seq_align_id_as_ncbis_loader_does() {
             &run,
             std::iter::empty(),
             [subject],
-            "TBLASTX",
+            "BLASTN",
             &stop_queries(0),
         )
         .unwrap()
@@ -1864,18 +1864,24 @@ fn the_record_before_a_stop_holds_only_what_ncbis_reports_and_prefetches_loaded(
         traceback: vec![1, holder],
         shown: vec![1],
     };
-    assert_eq!(record(&mts1, Some(1), XmlCuts::NONE), [1]);
+    assert_eq!(record(&mts1, Some(1), XmlCuts::of(false, &|_| false)), [1]);
     assert_eq!(
         native(stop(
-            &record(&mts1, Some(1), XmlCuts::NONE),
+            &record(&mts1, Some(1), XmlCuts::of(false, &|_| false)),
             &stop_queries(1)
         )),
         (1, error.clone())
     );
     // The prefetch on loads the whole traceback, the holder too: NCBI gives the holder for
     // the accession and goes on, which LOSAT refuses.
-    assert_eq!(record(&mts1, None, XmlCuts::NONE), [1, holder]);
-    refused(stop(&record(&mts1, None, XmlCuts::NONE), &stop_queries(1)));
+    assert_eq!(
+        record(&mts1, None, XmlCuts::of(false, &|_| false)),
+        [1, holder]
+    );
+    refused(stop(
+        &record(&mts1, None, XmlCuts::of(false, &|_| false)),
+        &stop_queries(1),
+    ));
     // H2: query 0's outfmt 5 report shows both, but NCBI's XML stream cuts its Iteration
     // before its hits: it loads neither, so the stop is sure; the texts of opening that the
     // model of its reads left go to no load before the stop (NCBI writes its error alone).

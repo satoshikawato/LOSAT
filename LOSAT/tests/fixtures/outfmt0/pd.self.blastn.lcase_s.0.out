@@ -107,11 +107,11 @@ Sbjct  961  CGAATGTA  968
 
 Query  485  GAAGTTGCCGTACTAAATTATGACAGCCGGGGATCTTCCCGCAAATAGGGAGGGTCGCAA  544
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  1    GAAGTTGCCGTACTAAATTATGACAGCCGGGGATCTTCCCGCAAATAGGGAGGGTCgcaa  60
+Sbjct  1    GAAGTTGCCGTACTAAATTATGACAGCCGGGGATCTTCCCGCAAATAGGGAGGGTCGCAA  60
 
 Query  545  TCGCATCTAATTACCACATAGATTCAAGTCTGCAACCGATCATGTCTACGTTGAGAACGT  604
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  61   tcgcatctaattaccacatagattcaagtctgcaaccgatcatgtctacgttgagaACGT  120
+Sbjct  61   TCGCATCTAATTACCACATAGATTCAAGTCTGCAACCGATCATGTCTACGTTGAGAACGT  120
 
 Query  605  CCAGACTTGAGTACTCACTTATGTCGGACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA  664
             ||||||||||||||||||||||||||||||||||||| ||||||| ||||||| ||||||
@@ -127,11 +127,11 @@ Sbjct  241  tagtaagactatagcgcactggacaacaccgtgaaagacgaccctgctgcgtcgtgattg  300
 
 Query  785  CCCGTTAAGTTCTGCGAGTCTGTATCTCTATATTGAATTGGCCATAATTCGAACCGGGGT  844
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  301  CCCGTTAAGTTCTGCGAGTCTGTATCTCTATATTGAATTGGCCATAATTCGAACCGgggt  360
+Sbjct  301  CCCGTTAAGTTCTGCGAGTCTGTATCTCTATATTGAATTGGCCATAATTCGAACCGGGGT  360
 
 Query  845  TGGA  848
             ||||
-Sbjct  361  tgga  364
+Sbjct  361  TGGA  364
 
 
  Score = 628 bits (340),  Expect = 0.0
@@ -156,7 +156,7 @@ Sbjct  665  AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATTATTGGTGGGGCTATTGGATCGCGA  724
 
 Query  241  TAGTAAGACTATAGCGCACTGGACAACACCGTGAAAGACGACCCTGCTGCGTCGTGATTG  300
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  725  tagtaagactatagcgcactggacaacaccgtgaaagacgaccctgctgcgtcgtgattg  784
+Sbjct  725  TAGTAAGACTATAGCGCACTGGACAACACCGTGAAAGACGACCCTGCTGCGTCGTGATTG  784
 
 Query  301  CCCGTTAAGTTCTGCGAGTCTGTATCTCTATATTGAATTGGCCATAATTCGAACCGGGGT  360
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
@@ -997,11 +997,11 @@ Sbjct  961  GGAAAATC  968
 
 Query  485  CGACAAACAACCATGTTAACAGTATCGAGCTGACGGGGCTCAAAGTTTCACCCTAATATG  544
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  1    CGACAAACAACCATGTTAACAGTATCGAGCTGACGGGGCTCAAAGTTTCACCCTAAtatg  60
+Sbjct  1    CGACAAACAACCATGTTAACAGTATCGAGCTGACGGGGCTCAAAGTTTCACCCTAATATG  60
 
 Query  545  ATACAGCTAGCCGCCCGTCTAACTCCGCTATCCTTAATGTGACGCGGCAGTGCCACAAGA  604
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  61   atacagctagccgcccgtctaactccgctatccttaatgtgacgcggcagtgccacAAGA  120
+Sbjct  61   ATACAGCTAGCCGCCCGTCTAACTCCGCTATCCTTAATGTGACGCGGCAGTGCCACAAGA  120
 
 Query  605  CAACTAGCGACGGCCTCGGAGTCCTGCCTTAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA  664
             ||||||||||||||||||||||||||||||||||||| ||||||| ||||||| ||||||
@@ -1017,11 +1017,11 @@ Sbjct  241  tgtccatcgattacatgacacggactgatctttactgtaactcagaagaacgctggccga  300
 
 Query  785  CGTATCCAATCTTGTAGCAAGATTCCCCCTAGGGTAAATGTGGCGACTTAATTAATGCCG  844
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  301  CGTATCCAATCTTGTAGCAAGATTCCCCCTAGGGTAAATGTGGCGACTTAATTAATgccg  360
+Sbjct  301  CGTATCCAATCTTGTAGCAAGATTCCCCCTAGGGTAAATGTGGCGACTTAATTAATGCCG  360
 
 Query  845  TAAA  848
             ||||
-Sbjct  361  taaa  364
+Sbjct  361  TAAA  364
 
 
  Score = 628 bits (340),  Expect = 0.0
@@ -1046,7 +1046,7 @@ Sbjct  665  AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATGCTATAAAAGCATCTGTGGTGGCTC  724
 
 Query  241  TGTCCATCGATTACATGACACGGACTGATCTTTACTGTAACTCAGAAGAACGCTGGCCGA  300
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  725  tgtccatcgattacatgacacggactgatctttactgtaactcagaagaacgctggccga  784
+Sbjct  725  TGTCCATCGATTACATGACACGGACTGATCTTTACTGTAACTCAGAAGAACGCTGGCCGA  784
 
 Query  301  CGTATCCAATCTTGTAGCAAGATTCCCCCTAGGGTAAATGTGGCGACTTAATTAATGCCG  360
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
@@ -1891,11 +1891,11 @@ Sbjct  961  TACACGCT  968
 
 Query  485  CTGGGGCACAAACGTCCCCATAAAACCAACAGCTCGGCACCGGTTTAGCTTTGCTTGCGG  544
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  1    CTGGGGCACAAACGTCCCCATAAAACCAACAGCTCGGCACCGGTTTAGCTTTGCTTgcgg  60
+Sbjct  1    CTGGGGCACAAACGTCCCCATAAAACCAACAGCTCGGCACCGGTTTAGCTTTGCTTGCGG  60
 
 Query  545  ATGTTTCGATAAAAAATGCTGAGTAACACAACAAGTATGAGCTGAAAAACTGGTTTGAGC  604
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  61   atgtttcgataaaaaatgctgagtaacacaacaagtatgagctgaaaaactggtttGAGC  120
+Sbjct  61   ATGTTTCGATAAAAAATGCTGAGTAACACAACAAGTATGAGCTGAAAAACTGGTTTGAGC  120
 
 Query  605  CTTACCCACCTCGTGTTCGTAGGTCCCGGTAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA  664
             ||||||||||||||||||||||||||||||||||||| ||||||| ||||||| ||||||
@@ -1911,11 +1911,11 @@ Sbjct  241  cacgctatcaaggccgtaataaatcggtattcccgttacaaagagcgtgcatggatttca  300
 
 Query  785  CGGAGATTGCGAACTAAGGCAAGCGGACGCGCTGTGGTATCCGGTGTCCCGACTGTGAAC  844
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  301  CGGAGATTGCGAACTAAGGCAAGCGGACGCGCTGTGGTATCCGGTGTCCCGACTGTgaac  360
+Sbjct  301  CGGAGATTGCGAACTAAGGCAAGCGGACGCGCTGTGGTATCCGGTGTCCCGACTGTGAAC  360
 
 Query  845  GTTA  848
             ||||
-Sbjct  361  gtta  364
+Sbjct  361  GTTA  364
 
 
  Score = 628 bits (340),  Expect = 0.0
@@ -1940,7 +1940,7 @@ Sbjct  665  AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATTGTTATGTTTTTGTTTTTGGATAT  724
 
 Query  241  CACGCTATCAAGGCCGTAATAAATCGGTATTCCCGTTACAAAGAGCGTGCATGGATTTCA  300
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  725  cacgctatcaaggccgtaataaatcggtattcccgttacaaagagcgtgcatggatttca  784
+Sbjct  725  CACGCTATCAAGGCCGTAATAAATCGGTATTCCCGTTACAAAGAGCGTGCATGGATTTCA  784
 
 Query  301  CGGAGATTGCGAACTAAGGCAAGCGGACGCGCTGTGGTATCCGGTGTCCCGACTGTGAAC  360
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
@@ -2785,11 +2785,11 @@ Sbjct  961  CTTTTTTC  968
 
 Query  485  AACATCCGGTATATGTCCATAGGCGATCATTAATCGGAGCACTGATATATGGATGGCTAC  544
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  1    AACATCCGGTATATGTCCATAGGCGATCATTAATCGGAGCACTGATATATGGATGGctac  60
+Sbjct  1    AACATCCGGTATATGTCCATAGGCGATCATTAATCGGAGCACTGATATATGGATGGCTAC  60
 
 Query  545  GCCGCGGTGTGGATCCGTGGGGGTTTTCCATAAACCCCGGGGGGGGGTAAGCGTCCAAGA  604
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  61   gccgcggtgtggatccgtgggggttttccataaaccccgggggggggtaagcgtccAAGA  120
+Sbjct  61   GCCGCGGTGTGGATCCGTGGGGGTTTTCCATAAACCCCGGGGGGGGGTAAGCGTCCAAGA  120
 
 Query  605  GGACCGCCGTATGACTAGCTGACTAGGCAGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA  664
             ||||||||||||||||||||||||||||||||||||| ||||||| ||||||| ||||||
@@ -2805,11 +2805,11 @@ Sbjct  241  atggcaatttatgtagacgatgattggcctataccgggctataataattaaccgtgtgct  300
 
 Query  785  TAAAACTCCGAAGAGGGTTGGATGGATTTCCTTTATTGTTTCCGTAAAGAGTCATCCACT  844
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  301  TAAAACTCCGAAGAGGGTTGGATGGATTTCCTTTATTGTTTCCGTAAAGAGTCATCcact  360
+Sbjct  301  TAAAACTCCGAAGAGGGTTGGATGGATTTCCTTTATTGTTTCCGTAAAGAGTCATCCACT  360
 
 Query  845  GCGA  848
             ||||
-Sbjct  361  gcga  364
+Sbjct  361  GCGA  364
 
 
  Score = 628 bits (340),  Expect = 0.0
@@ -2834,7 +2834,7 @@ Sbjct  665  AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGGCCCCGGAACCGTCTGTCGGTGACA  724
 
 Query  241  ATGGCAATTTATGTAGACGATGATTGGCCTATACCGGGCTATAATAATTAACCGTGTGCT  300
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  725  atggcaatttatgtagacgatgattggcctataccgggctataataattaaccgtgtgct  784
+Sbjct  725  ATGGCAATTTATGTAGACGATGATTGGCCTATACCGGGCTATAATAATTAACCGTGTGCT  784
 
 Query  301  TAAAACTCCGAAGAGGGTTGGATGGATTTCCTTTATTGTTTCCGTAAAGAGTCATCCACT  360
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||

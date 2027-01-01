@@ -832,19 +832,6 @@ pub(crate) fn index_of_shown_records(
     )
 }
 
-/// The queries that NCBI's scope holds for the batch of the input records `batch` of `records`:
-/// with those before it where the formatter keeps the scope (`xml`: outfmt 5). They are the records
-/// that NCBI's reader added, those that `-query_loc` drops included, numbered in the run
-/// (`FastaRecord::local_id`).
-pub(crate) fn scope_of_input(
-    xml: bool,
-    records: &[FastaRecord],
-    batch: std::ops::Range<usize>,
-) -> crate::seqid::relation::QueryIndex {
-    let first = if xml { 0 } else { batch.start };
-    index_of_shown_records(&records[first..batch.end])
-}
-
 /// The queries of a scope as the loads of a batch ask them (`common::database::LoadScope`): the
 /// batch's own, and in outfmt 5, whose scope the formatter keeps, those of the batches before,
 /// which the run holds in one index. The two are asked one after the other, not joined: a copy
@@ -979,27 +966,6 @@ impl GrownScope {
             ScopeQueries::of_batch(index_of_shown_records(&records[batch]))
         }
     }
-}
-
-/// `index_of_shown_records` of runs of records `numbered` (the first record's number, the
-/// records; the runs in order, each first number not below the number after the run before),
-/// each record numbered by its input record of the run, each run's ids generated or believed as
-/// its first record's ([`add_shown`]), in one index: the scope of a batch with the records of the
-/// batches before that the loop keeps (`report::query_bioseq::EarlierQueries`).
-pub(crate) fn index_of_numbered_records<'r>(
-    numbered: impl IntoIterator<Item = (usize, &'r [FastaRecord])>,
-) -> crate::seqid::relation::QueryIndex {
-    let mut index = crate::seqid::relation::QueryIndex::default();
-    for (first, records) in numbered {
-        add_shown(
-            &mut index,
-            first,
-            records
-                .iter()
-                .map(|record| (record.local_id.as_str(), record.believed())),
-        );
-    }
-    index
 }
 
 /// [`add_generated_ids`] of `local_ids` to a new index, numbered from 0: the scopes of the
@@ -1252,21 +1218,6 @@ impl<'a> BatchQueries<'a> {
         }
     }
 
-    /// These queries with the records of the scope's numbers (`GeneratedQueries::with_records`;
-    /// `Shown` unchanged: its holders' records come from the caller's `SeenRun::record`).
-    pub(crate) fn with_records(
-        self,
-        records: &'a dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'a>>,
-        protein: bool,
-    ) -> Self {
-        match self {
-            BatchQueries::Generated(generated) => {
-                BatchQueries::Generated(generated.with_records(records, protein))
-            }
-            shown => shown,
-        }
-    }
-
     /// The result `checked` of the check of the batch's reported sequences against these queries
     /// (`report::query_bioseq::check`), as its caller gives it. A refusal of a sequence found by a
     /// generated id is held (`Ok(Some)`): the caller gives it after the batch's prefetch, whose
@@ -1467,10 +1418,6 @@ pub(crate) struct SubjectFinds {
     finds: Vec<u32>,
     /// By `finds`: the Seq-id that LOSAT's refusals of the record name (`named`).
     named: Vec<crate::seqid::ParsedSeqId>,
-    /// The scope's numbers of the queries found for the records of `finds` (one query each, the
-    /// run's first batch's): the queries whose letters a report reads in a record's place
-    /// (`queries`).
-    queries: Vec<usize>,
     /// The finds whose query's Bioseq the run's `-subject` archive writes in the record's place
     /// (`archived`): the record's subject index (ascending) and the query's number, the finds of
     /// one query by the Seq-align id that NCBI surely takes. Empty (no allocation) in an ordinary
@@ -1799,7 +1746,6 @@ impl SubjectFinds {
             debug_assert!(resolved.finds.last().is_none_or(|&last| last < index));
             resolved.finds.push(index);
             resolved.named.push(named);
-            resolved.queries.extend(item);
             if let Some(item) = item.filter(|_| archived) {
                 resolved.archived.push((index, item));
             }
@@ -1844,13 +1790,6 @@ impl SubjectFinds {
     /// (query, record) of these (`report::query_bioseq::check` with `Named::Record` of `named`).
     pub(crate) fn finds(&self) -> &[u32] {
         &self.finds
-    }
-
-    /// The scope's numbers (input records) of the queries found for the records of `finds`, where
-    /// one query was found (BLASTN's batch keeps their letters for the reports, line RG-XT item
-    /// X7-6).
-    pub(crate) fn queries(&self) -> &[usize] {
-        &self.queries
     }
 
     /// The finds whose found query's Bioseq the `-subject` archive writes in the record's place:
@@ -1913,7 +1852,6 @@ impl SubjectFinds {
             Some(named) => Self {
                 finds: vec![0],
                 named: vec![named.clone()],
-                queries: Vec::new(),
                 archived: Vec::new(),
                 deferred: Vec::new(),
             },

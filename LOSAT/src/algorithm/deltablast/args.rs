@@ -159,6 +159,10 @@ pub struct DeltablastArgs {
     /// (`pssm::PssmCheckScope`): the call's on the command line; the run's in the first of the
     /// library's query batches, none in the later ones (`api::batches`).
     pub pssm_check: crate::algorithm::psiblast::pssm::PssmCheckScope,
+    /// What the searches of the run share of the domain search (`DeltaOptions::domain_run`): the
+    /// command line's run has its own; a library call gives its searches that of its databases
+    /// (`api::start::give_domain_run`). Not a public option.
+    pub(crate) domain_run: crate::algorithm::blastp::blast_engine::DomainRun,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/deltablast_args.cpp:44-120
     pub domain_inclusion_ethresh: f64,
     pub rpsdb: OsString,
@@ -229,6 +233,7 @@ impl DeltablastArgs {
             batch_scope: Default::default(),
             pssm_versions: Default::default(),
             pssm_check: Default::default(),
+            domain_run: Default::default(),
             domain_inclusion_ethresh: args.option_or_default("domain_inclusion_ethresh")?,
             rpsdb: args.option_or_default("rpsdb")?,
             show_domain_hits: args.flag("show_domain_hits"),
@@ -257,6 +262,7 @@ impl DeltablastArgs {
             domain_inclusion_ethresh,
             show_domain_hits: self.show_domain_hits,
             domain: Box::new(domain),
+            domain_run: self.domain_run,
         };
         let num_iterations = self.num_iterations;
         let psi = PsiblastArgs {

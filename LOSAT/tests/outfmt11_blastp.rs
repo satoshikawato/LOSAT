@@ -375,7 +375,7 @@ fn query_blocks_do_not_change_the_archives() {
 /// `LOSAT/` with `env`; standard error empty). Standard output holds NCBI's first `written`
 /// archives (LOSAT's bytes of them): those of the batches before the one LOSAT refuses.
 /// `UNSURE_FIND`: the `-subject` record `pir|AB12|` after the record `lcl|AB12|gb||AB12` in the
-/// searches other than blastp, which do not give the archive writer their query records yet
+/// searches other than blastp, blastn and tblastx, which do not give the archive writer their query records yet
 /// (`report::db_subject::ArchiveQueries::Unknown`).
 /// `ONE_SEQUENCE`: a query and a `-subject` record of one Seq-id, which another rule refuses at
 /// the batch of that query (`b20_qqn_s3a`: the query of the second batch, after the first batch's
@@ -472,22 +472,6 @@ const KEPT_REFUSALS: &[Kept] = &[
         "na_ns1.fna",
         UNSURE_FIND,
     ),
-    kept(
-        "tx_nq_ns1",
-        "tblastx",
-        &[],
-        "na_nq.fna",
-        "na_ns1.fna",
-        UNSURE_FIND,
-    ),
-    kept(
-        "bn_nq_ns1",
-        "blastn",
-        &[],
-        "na_nq.fna",
-        "na_ns1.fna",
-        UNSURE_FIND,
-    ),
 ];
 
 #[test]
@@ -531,6 +515,53 @@ fn name_alone_listings_that_the_run_does_not_decide_stay_refused() {
                 stderr.contains(kept.words) && stderr.contains(&program),
                 "{label}: the refusal: {stderr}"
             );
+        }
+    }
+}
+
+/// BLASTN and TBLASTX list each hit's own record: `lcl|AB12|gb||AB12`, then `pir|AB12|`, whose Seq-ids match.
+/// NCBI BLAST+ 2.17.0's archive (`na_bn_nq_ns1.out`, `na_tx_nq_ns1.out`) lists the first record in both places; where
+/// the second one has the name `ZZ12`, which matches no other, NCBI lists it after the first as
+/// `tests/fasta/outfmt11/na_ns1.fna` holds it (2026-12-31), and nothing else of the archive differs.
+#[test]
+fn blastn_and_tblastx_list_a_name_alone_record_as_itself() {
+    for (program, frozen) in [("blastn", "na_bn_nq_ns1"), ("tblastx", "na_tx_nq_ns1")] {
+        let ncbi =
+            std::fs::read(engine().join(format!("tests/fixtures/outfmt11/{frozen}.out"))).unwrap();
+        let mut want =
+            String::from_utf8(crate::outfmt11_blastx::expected_losat_bytes(ncbi)).unwrap();
+        for (found, own) in [
+        (
+            "            local str \"AB12\",\n            genbank {\n              name \"AB12\"\n",
+            "            pir {\n              accession \"AB12\"\n",
+        ),
+        (">lcl|AB12|gb||AB12 name rec", ">pir|AB12| pir rec"),
+        ("title \"name rec\"", "title \"pir rec\""),
+    ] {
+        assert_eq!(want.matches(found).count(), 2, "{found}");
+        let second = want.rfind(found).unwrap();
+        want.replace_range(second..second + found.len(), own);
+    }
+        let query = input("na_nq.fna");
+        let subject = input("na_ns1.fna");
+        let args = [
+            "-query",
+            &query,
+            "-subject",
+            &subject,
+            "-parse_deflines",
+            "-outfmt",
+            "11",
+        ];
+        for threads in ["1", "4"] {
+            let output = run_program(program, &[], &args, threads);
+            assert_eq!(output.status.code(), Some(0), "{program} threads {threads}");
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                want,
+                "{program} threads {threads}"
+            );
+            assert!(output.stderr.is_empty(), "{program} threads {threads}");
         }
     }
 }

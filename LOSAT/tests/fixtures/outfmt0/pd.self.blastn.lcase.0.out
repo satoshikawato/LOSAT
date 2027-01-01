@@ -121,7 +121,7 @@ Query  665  AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATTATTGGTGGGGCTATTGGATCGCGA  724
             | ||||||| ||||||| ||||||| ||||||| ||||||||||||||||||||||||||
 Sbjct  181  ATAAAAAAATAAAAAAATAAAAAAATAAAAAAATTTATTGGTGGGGCTATTGGATCGCGA  240
 
-Query  725  tagtaagactatagcgcactggacaacaccgtgaaagacgaccctgctgcgtcgtgattg  784
+Query  725  TAGTAAGACTATAGCGCACTGGACAACACCGTGAAAGACGACCCTGCTGCGTCGTGATTG  784
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 Sbjct  241  TAGTAAGACTATAGCGCACTGGACAACACCGTGAAAGACGACCCTGCTGCGTCGTGATTG  300
 
@@ -138,11 +138,11 @@ Sbjct  361  TGGA  364
  Identities = 356/364 (98%), Gaps = 0/364 (0%)
  Strand=Plus/Plus
 
-Query  1    GAAGTTGCCGTACTAAATTATGACAGCCGGGGATCTTCCCGCAAATAGGGAGGGTCgcaa  60
+Query  1    GAAGTTGCCGTACTAAATTATGACAGCCGGGGATCTTCCCGCAAATAGGGAGGGTCGCAA  60
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 Sbjct  485  GAAGTTGCCGTACTAAATTATGACAGCCGGGGATCTTCCCGCAAATAGGGAGGGTCGCAA  544
 
-Query  61   tcgcatctaattaccacatagattcaagtctgcaaccgatcatgtctacgttgagaACGT  120
+Query  61   TCGCATCTAATTACCACATAGATTCAAGTCTGCAACCGATCATGTCTACGTTGAGAACGT  120
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 Sbjct  545  TCGCATCTAATTACCACATAGATTCAAGTCTGCAACCGATCATGTCTACGTTGAGAACGT  604
 
@@ -158,11 +158,11 @@ Query  241  tagtaagactatagcgcactggacaacaccgtgaaagacgaccctgctgcgtcgtgattg  300
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 Sbjct  725  TAGTAAGACTATAGCGCACTGGACAACACCGTGAAAGACGACCCTGCTGCGTCGTGATTG  784
 
-Query  301  CCCGTTAAGTTCTGCGAGTCTGTATCTCTATATTGAATTGGCCATAATTCGAACCGgggt  360
+Query  301  CCCGTTAAGTTCTGCGAGTCTGTATCTCTATATTGAATTGGCCATAATTCGAACCGGGGT  360
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 Sbjct  785  CCCGTTAAGTTCTGCGAGTCTGTATCTCTATATTGAATTGGCCATAATTCGAACCGGGGT  844
 
-Query  361  tgga  364
+Query  361  TGGA  364
             ||||
 Sbjct  845  TGGA  848
 
@@ -1011,7 +1011,7 @@ Query  665  AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATGCTATAAAAGCATCTGTGGTGGCTC  724
             | ||||||| ||||||| ||||||| ||||||| ||||||||||||||||||||||||||
 Sbjct  181  ATAAAAAAATAAAAAAATAAAAAAATAAAAAAATTGCTATAAAAGCATCTGTGGTGGCTC  240
 
-Query  725  tgtccatcgattacatgacacggactgatctttactgtaactcagaagaacgctggccga  784
+Query  725  TGTCCATCGATTACATGACACGGACTGATCTTTACTGTAACTCAGAAGAACGCTGGCCGA  784
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 Sbjct  241  TGTCCATCGATTACATGACACGGACTGATCTTTACTGTAACTCAGAAGAACGCTGGCCGA  300
 
@@ -1028,11 +1028,11 @@ Sbjct  361  TAAA  364
  Identities = 356/364 (98%), Gaps = 0/364 (0%)
  Strand=Plus/Plus
 
-Query  1    CGACAAACAACCATGTTAACAGTATCGAGCTGACGGGGCTCAAAGTTTCACCCTAAtatg  60
+Query  1    CGACAAACAACCATGTTAACAGTATCGAGCTGACGGGGCTCAAAGTTTCACCCTAATATG  60
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 Sbjct  485  CGACAAACAACCATGTTAACAGTATCGAGCTGACGGGGCTCAAAGTTTCACCCTAATATG  544
 
-Query  61   atacagctagccgcccgtctaactccgctatccttaatgtgacgcggcagtgccacAAGA  120
+Query  61   ATACAGCTAGCCGCCCGTCTAACTCCGCTATCCTTAATGTGACGCGGCAGTGCCACAAGA  120
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 Sbjct  545  ATACAGCTAGCCGCCCGTCTAACTCCGCTATCCTTAATGTGACGCGGCAGTGCCACAAGA  604
 
@@ -1048,11 +1048,11 @@ Query  241  tgtccatcgattacatgacacggactgatctttactgtaactcagaagaacgctggccga  300
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 Sbjct  725  TGTCCATCGATTACATGACACGGACTGATCTTTACTGTAACTCAGAAGAACGCTGGCCGA  784
 
-Query  301  CGTATCCAATCTTGTAGCAAGATTCCCCCTAGGGTAAATGTGGCGACTTAATTAATgccg  360
+Query  301  CGTATCCAATCTTGTAGCAAGATTCCCCCTAGGGTAAATGTGGCGACTTAATTAATGCCG  360
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 Sbjct  785  CGTATCCAATCTTGTAGCAAGATTCCCCCTAGGGTAAATGTGGCGACTTAATTAATGCCG  844
 
-Query  361  taaa  364
+Query  361  TAAA  364
             ||||
 Sbjct  845  TAAA  848
 
@@ -1905,7 +1905,7 @@ Query  665  AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATTGTTATGTTTTTGTTTTTGGATAT  724
             | ||||||| ||||||| ||||||| ||||||| ||||||||||||||||||||||||||
 Sbjct  181  ATAAAAAAATAAAAAAATAAAAAAATAAAAAAATATTGTTATGTTTTTGTTTTTGGATAT  240
 
-Query  725  cacgctatcaaggccgtaataaatcggtattcccgttacaaagagcgtgcatggatttca  784
+Query  725  CACGCTATCAAGGCCGTAATAAATCGGTATTCCCGTTACAAAGAGCGTGCATGGATTTCA  784
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 Sbjct  241  CACGCTATCAAGGCCGTAATAAATCGGTATTCCCGTTACAAAGAGCGTGCATGGATTTCA  300
 
@@ -1922,11 +1922,11 @@ Sbjct  361  GTTA  364
  Identities = 356/364 (98%), Gaps = 0/364 (0%)
  Strand=Plus/Plus
 
-Query  1    CTGGGGCACAAACGTCCCCATAAAACCAACAGCTCGGCACCGGTTTAGCTTTGCTTgcgg  60
+Query  1    CTGGGGCACAAACGTCCCCATAAAACCAACAGCTCGGCACCGGTTTAGCTTTGCTTGCGG  60
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 Sbjct  485  CTGGGGCACAAACGTCCCCATAAAACCAACAGCTCGGCACCGGTTTAGCTTTGCTTGCGG  544
 
-Query  61   atgtttcgataaaaaatgctgagtaacacaacaagtatgagctgaaaaactggtttGAGC  120
+Query  61   ATGTTTCGATAAAAAATGCTGAGTAACACAACAAGTATGAGCTGAAAAACTGGTTTGAGC  120
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 Sbjct  545  ATGTTTCGATAAAAAATGCTGAGTAACACAACAAGTATGAGCTGAAAAACTGGTTTGAGC  604
 
@@ -1942,11 +1942,11 @@ Query  241  cacgctatcaaggccgtaataaatcggtattcccgttacaaagagcgtgcatggatttca  300
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 Sbjct  725  CACGCTATCAAGGCCGTAATAAATCGGTATTCCCGTTACAAAGAGCGTGCATGGATTTCA  784
 
-Query  301  CGGAGATTGCGAACTAAGGCAAGCGGACGCGCTGTGGTATCCGGTGTCCCGACTGTgaac  360
+Query  301  CGGAGATTGCGAACTAAGGCAAGCGGACGCGCTGTGGTATCCGGTGTCCCGACTGTGAAC  360
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 Sbjct  785  CGGAGATTGCGAACTAAGGCAAGCGGACGCGCTGTGGTATCCGGTGTCCCGACTGTGAAC  844
 
-Query  361  gtta  364
+Query  361  GTTA  364
             ||||
 Sbjct  845  GTTA  848
 
@@ -2799,7 +2799,7 @@ Query  665  AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGGCCCCGGAACCGTCTGTCGGTGACA  724
             | ||||||| ||||||| ||||||| ||||||| ||||||||||||||||||||||||||
 Sbjct  181  ATAAAAAAATAAAAAAATAAAAAAATAAAAAAATGGCCCCGGAACCGTCTGTCGGTGACA  240
 
-Query  725  atggcaatttatgtagacgatgattggcctataccgggctataataattaaccgtgtgct  784
+Query  725  ATGGCAATTTATGTAGACGATGATTGGCCTATACCGGGCTATAATAATTAACCGTGTGCT  784
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 Sbjct  241  ATGGCAATTTATGTAGACGATGATTGGCCTATACCGGGCTATAATAATTAACCGTGTGCT  300
 
@@ -2816,11 +2816,11 @@ Sbjct  361  GCGA  364
  Identities = 356/364 (98%), Gaps = 0/364 (0%)
  Strand=Plus/Plus
 
-Query  1    AACATCCGGTATATGTCCATAGGCGATCATTAATCGGAGCACTGATATATGGATGGctac  60
+Query  1    AACATCCGGTATATGTCCATAGGCGATCATTAATCGGAGCACTGATATATGGATGGCTAC  60
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 Sbjct  485  AACATCCGGTATATGTCCATAGGCGATCATTAATCGGAGCACTGATATATGGATGGCTAC  544
 
-Query  61   gccgcggtgtggatccgtgggggttttccataaaccccgggggggggtaagcgtccAAGA  120
+Query  61   GCCGCGGTGTGGATCCGTGGGGGTTTTCCATAAACCCCGGGGGGGGGTAAGCGTCCAAGA  120
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 Sbjct  545  GCCGCGGTGTGGATCCGTGGGGGTTTTCCATAAACCCCGGGGGGGGGTAAGCGTCCAAGA  604
 
@@ -2836,11 +2836,11 @@ Query  241  atggcaatttatgtagacgatgattggcctataccgggctataataattaaccgtgtgct  300
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 Sbjct  725  ATGGCAATTTATGTAGACGATGATTGGCCTATACCGGGCTATAATAATTAACCGTGTGCT  784
 
-Query  301  TAAAACTCCGAAGAGGGTTGGATGGATTTCCTTTATTGTTTCCGTAAAGAGTCATCcact  360
+Query  301  TAAAACTCCGAAGAGGGTTGGATGGATTTCCTTTATTGTTTCCGTAAAGAGTCATCCACT  360
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 Sbjct  785  TAAAACTCCGAAGAGGGTTGGATGGATTTCCTTTATTGTTTCCGTAAAGAGTCATCCACT  844
 
-Query  361  gcga  364
+Query  361  GCGA  364
             ||||
 Sbjct  845  GCGA  848
 

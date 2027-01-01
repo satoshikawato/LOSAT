@@ -142,8 +142,6 @@ fn run(
             database,
             &query_ids,
             &subject_ids,
-            report::FoundIds::default(),
-            &crate::report::db_subject::HitLoads::default(),
             &unsearched,
             Some(0),
             None,

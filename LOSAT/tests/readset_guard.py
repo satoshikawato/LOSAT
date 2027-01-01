@@ -78,6 +78,7 @@ SETUP = [
     "makeblastdb -dbtype prot -in p.fa -out p5 -parse_seqids -hash_index -taxid_map pmap.txt",
     "dbs: makeblastdb -dbtype prot -in ../p.fa -out d5 -parse_seqids",
     "makeblastdb -dbtype nucl -in n.fa -out h4 -parse_seqids -blastdb_version 4",
+    "makeblastdb -dbtype prot -in p.fa -out p4 -parse_seqids -blastdb_version 4",
     "blastdb_aliastool -dblist n5 -dbtype nucl -out na -title na",
     "dbs: blastdb_aliastool -dblist d5 -dbtype prot -out da -title da",
     "windowmasker -mk_counts -in n.fa -out wm.counts -sformat obinary",
@@ -128,6 +129,10 @@ def write_inputs(root: Path) -> None:
         # An alias whose total length is 0: the statistics read OID 0's length from n4.nsq, where
         # the search makes its formatter (line D35-E1, row blastn-l0-13).
         "n0.nal": "TITLE n0\nDBLIST n4\nLENGTH 0\n",
+        # An alias that leaves every profile of the domain database but its first out of its range:
+        # the search reports them all, and rpstblastn looks the ids of those left out up (row
+        # rpstblastn-range).
+        "dltr.pal": "TITLE dltr\nDBLIST dlt\nLAST_OID 1\n",
         ".ncbirc": "[BLAST]\n",
     }
     (root / "dbs").mkdir()

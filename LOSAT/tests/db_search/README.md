@@ -5137,7 +5137,7 @@ sections above say what NCBI's own run writes for such a row (another record's t
 joined with the next one, a stop at a database without an accession table, the line `Error pre-fetching sequence data`), or that LOSAT
 refuses the search, the row's frozen bytes are now those of NCBI's run in which each hit is found as itself: parts `ncbi-own:` and
 `ncbi-changed:` of the row's covers cell (`db_search_manifest/README.md`). 665 rows that tested the same thing as a row that is left
-were taken out and 422 were frozen again (three of them as NCBI's own run writes them too), so a BLASTP or RPSBLAST row named above may
+were taken out and 425 were frozen again (three of them as NCBI's own run writes them too), so a BLASTP or RPSBLAST row named above may
 be gone, or have lost its `.reject` ending; the rows of the other programs are as they were.
 
 - `of1/self1_q.fa`, `of1/lo24_q.fa`, `of1/lp17_q.fa`, `of1/lp20_q.fa`, `of1/lp58_q.fa`, `x7s7/v_lat_q.fa`: copies of

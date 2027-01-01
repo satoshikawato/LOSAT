@@ -2683,8 +2683,8 @@ survey's probes (`T/t3/scripts/gen.py`, a seeded generator, and three hand-made 
   spacer: with `-query_loc 1-48 -subject_loc 49-223` its HSP with the third copy holds the longest segment
   and takes the subject's first row from the HSP with the second copy, which NCBI then shows below it
   (`db.of1.bp.self1.*`, `alnmerger.cpp:499-501`). `selfseg3` is 30 letters, 80 Q and 40 letters: `-seg yes`
-  splits its self diagonal into two ungapped HSPs, the second the longer, where NCBI aborts
-  (`db.of1.bp.selfseg3.reject`, PD-LOSAT-NCBI-DEFECTS 1.23). `of1/selfseg3` (`.phr` ... `.psq`) is the database
+  splits its self diagonal into two ungapped HSPs, the second the longer, where NCBI aborts and LOSAT
+  writes the report (`db.of1.bp.selfseg3`, PD-LOSAT-NCBI-DEFECTS #2709). `of1/selfseg3` (`.phr` ... `.psq`) is the database
   of that record (version 4, `-parse_seqids`): the same abort in a database search (rows
   `db.x73.bp.own_self.f1-f4.reject` of `../db_search_manifest/blastp.x73.tsv`, line RG-KB item X7-3 PR-C, review
   C1 M1, 2026-12-05; their prolog is `db.pro.bp.of1_selfseg3db.1-4`).
@@ -4335,7 +4335,8 @@ letters back-translated) writes the same order (`db.dlz.rtpig.tie.f0`, `.f5`). d
 LOSAT's database error (exit status 2; probes in `blastdb-ids-20261021/R/ad129/pig/i1/`, `R/ad129/pigr/` and
 `R/ad130/pigr/`).
 Line LIB-DOMAIN (2026-12-31) adds `qabm.faa`, `lcl|qa`'s sequence with letters 9 to 11 in lower case, against `dpig_r23` with
-`-lcase_masking` (`db.dlz.rpig.lcm.f5`, `.f11`): the HSP of `gnl|PIG|abc` has the Seq-align's identities, 19 of 22.
+`-lcase_masking` (`db.dlz.rpig.lcm.f5`, `.f11`): the HSP of `gnl|PIG|abc` has the Seq-align's identities, 19 of
+22, in `.f11`; `.f5` counts the letters of the hit's own profile, 22 of 22.
 
 Review 1 of the item (B1 and S1, 2026-12-24): deltablast's domain search over an alias whose range moves its ordinal ids off
 its OIDs. `dmx2` holds `dm2`'s RPS files (`.aux .freq .loo .obsr .rps .wcounts`, the same bytes) under the sequence ids
@@ -5138,13 +5139,13 @@ sections above say what NCBI's own run writes for such a row (another record's t
 joined with the next one, a stop at a database without an accession table, the line `Error pre-fetching sequence data`), or that LOSAT
 refuses the search, the row's frozen bytes are now those of NCBI's run in which each hit is found as itself: parts `ncbi-own:` and
 `ncbi-changed:` of the row's covers cell (`db_search_manifest/README.md`). 718 rows that tested the same thing as a row that is left
-were taken out and 501 were frozen again (six of them as NCBI's own run writes them too), so a BLASTP or RPSBLAST row named above may
+were taken out and 508 were frozen again (six of them as NCBI's own run writes them too), so a BLASTP or RPSBLAST row named above may
 be gone, or have lost its `.reject` ending; the rows of the other programs are as they were.
 
-- `of1/self1_q.fa`, `of1/lo24_q.fa`, `of1/lp17_q.fa`, `of1/lp20_q.fa`, `of1/lp58_q.fa`, `x7s7/v_lat_q.fa`: copies of
+- `of1/self1_q.fa`, `of1/lo24_q.fa`, `of1/lp17_q.fa`, `of1/lp20_q.fa`, `of1/lp58_q.fa`, `of1/selfseg3_q.fa`, `x7s7/v_lat_q.fa`: copies of
   `of1/self1.fa` and the other files of that name, the queries of rows whose query is the `-subject` file too (rows
   `db.of1.bp.self1.f1`, `db.of1.bp.self1.f3`, `db.of1.bp.lo24.f1`, `db.of1.bp.lp17.f2`, `db.of1.bp.lp20.ll20.f1`,
-  `db.of1.bp.lp58.f2`, `db.x7.s7.v.bp.lat`): the judge gives the two files new ids apart.
+  `db.of1.bp.lp58.f2`, `db.of1.bp.selfseg3`, `db.x7.s7.v.bp.lat`): the judge gives the two files new ids apart.
 - The rows that keep `.reject` (`db.hr2.bp.gmi3.b1.6.reject`, `db.id.blastp.joined.qcovs.6.reject`, `db.id.blastp.look.held.pdb.6.reject`,
   `db.x7.bp.qid2.b1.f5.reject`, `db.x7.bp.b2.bs1.f6.reject`, `db.x7.bp.case2.b1.f6.reject`, `db.x7.bp.tax.b1.f5.reject`,
   `db.x7.s7.v.bp.map1.reject`) are read or named by that name in the tests; they are no refusals any more. Nor are

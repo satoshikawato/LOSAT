@@ -31,7 +31,7 @@ fn reference(cell: (i32, bool), s: i32, offset: i32, window: i32, word_size: i32
     }
 }
 
-// LOSAT_X_TBNDIAGPACK: the loop on NCBI's four-byte cells takes the same hits and leaves the same
+// The loop on NCBI's four-byte cells takes the same hits and leaves the same
 // values as on `(last_hit, flag)` cells, on random tables of the values a packed table holds
 // (`search_init::x_packs`: last_hit from 0 to 2^31 - 1, windows from wordsize + 1 to 2^28,
 // offsets from the window to INT4_MAX / 4 + 2 x 5,000,000 + 2 x the window), the cells set

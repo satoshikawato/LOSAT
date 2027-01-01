@@ -57,8 +57,8 @@ use crate::algorithm::tblastx::blast_aascan::BlastOffsetPair;
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:57-60
 /// A cell of the two-hit diagonal table (`search_init::XDiagCells`): `u32`, NCBI's `DiagStruct` in
-/// its four bytes (`LOSAT_X_TBNDIAGPACK`: last_hit in bits 0-30, flag in bit 31; the table's
-/// values fit 31 bits without a sign, `search_init::x_packs`), or `(last_hit, flag)`.
+/// its four bytes (last_hit in bits 0-30, flag in bit 31; the table's values fit 31 bits without a
+/// sign, `search_init::x_packs`), or `(last_hit, flag)`.
 pub(super) trait XDiagCell: Copy {
     /// Whether the table is packed (`u32` cells): a flag-0 cell holds last_hit in [0, 2^31), and
     /// the table keeps `s + diag_offset` in [window, 2^31) (`search_init::x_packs`), so

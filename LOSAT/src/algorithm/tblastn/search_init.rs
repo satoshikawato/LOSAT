@@ -36,8 +36,9 @@ pub(super) struct Diagonals {
 }
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:57-60
-/// The cells of a diagonal table: NCBI's `DiagStruct` in four bytes (`LOSAT_X_TBNDIAGPACK`: last_hit
-/// in bits 0-30, flag in bit 31, `x_tbn_hitbf::XDiagCell`), or the eight of `(last_hit, flag)`.
+/// The cells of a diagonal table: NCBI's `DiagStruct` in four bytes (last_hit in bits 0-30, flag in
+/// bit 31, `x_tbn_hitbf::XDiagCell`) where the table's values fit them (`x_packs`), or the eight of
+/// `(last_hit, flag)`.
 #[derive(Debug, PartialEq)]
 pub(super) enum XDiagCells {
     Packed(Vec<u32>),
@@ -69,21 +70,11 @@ impl XDiagCells {
     }
 }
 
-// No NCBI counterpart: reads the LOSAT_X_TBNDIAGPACK variable once; it does not change any value
-// NCBI computes.
-/// EXPERIMENT (LOSAT_X_TBNDIAGPACK): a switch of the strict set (`utils/xswitch.rs`), on unless it
-/// is `0`: the diagonal tables of the two-hit word finder hold NCBI's four-byte `DiagStruct`
-/// (`XDiagCells::Packed`) where the table's values fit it (`x_packs`).
-fn x_tbn_diag_pack() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBNDIAGPACK"))
-}
-
 /// No NCBI counterpart: the largest window of a packed table (`x_packs`), 2^28.
 const X_PACK_MAX_WINDOW: i32 = 1 << 28;
 
 // No NCBI counterpart: chooses the layout of a diagonal table; both hold the same values.
-/// Whether a table of `window` and `word_size` is packed (`LOSAT_X_TBNDIAGPACK`). Its values then
+/// Whether a table of `window` and `word_size` is packed (`XDiagCells::Packed`). Its values then
 /// fit 31 bits without a sign: `last_hit` starts at 0 and is set to `s + offset` or to
 /// `s_last_off - (wordsize - 1) + offset` (`XTwoHit::pairs`, `s <= s_last_off <=` the unit's
 /// length), with `offset` from `window` (at least `wordsize + 1`, `x_tbn_hitbf::fits`) to below
@@ -94,7 +85,7 @@ const X_PACK_MAX_WINDOW: i32 = 1 << 28;
 /// flag, and a flag-0 cell read as `i32` is its `last_hit` (`x_tbn_hitbf::x_hits_bf`). TBLASTN
 /// takes window 40 with word size 3 and 60 with 2 (`args.rs` `search_settings`), both packed.
 fn x_packs(window: i32, word_size: usize) -> bool {
-    x_tbn_diag_pack() && super::x_tbn_hitbf::fits(window, word_size) && window <= X_PACK_MAX_WINDOW
+    super::x_tbn_hitbf::fits(window, word_size) && window <= X_PACK_MAX_WINDOW
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:42-65

@@ -1019,7 +1019,7 @@ fn x_two_hit_table_kept_across_units_gives_the_hits_of_a_cleared_table() {
         (short_query.len() - 1 + window as usize).next_power_of_two()
     );
 
-    // LOSAT_X_TBNDIAGPACK: a table of the other layout is not taken over either.
+    // A table of the other layout is not taken over either.
     for packed in [false, true] {
         let mut kept = XTwoHit::x_with_layout(
             packed,
@@ -1054,11 +1054,10 @@ fn x_two_hit_table_kept_across_units_gives_the_hits_of_a_cleared_table() {
     }
 }
 
-// LOSAT_X_TBNDIAGPACK: the tables of TBLASTN's windows (40 with word size 3, 60 with 2) are
-// packed when the switch is on, up to a window of 2^28 above the word size; others keep pairs.
+// The tables of TBLASTN's windows (40 with word size 3, 60 with 2) are packed, as is
+// every window above the word size up to 2^28; others keep pairs.
 #[test]
 fn x_packs_takes_the_windows_whose_values_fit() {
-    let on = x_tbn_diag_pack();
     for (window, word_size, fit) in [
         (40, 3, true),
         (60, 2, true),
@@ -1071,7 +1070,7 @@ fn x_packs_takes_the_windows_whose_values_fit() {
     ] {
         assert_eq!(
             x_packs(window, word_size),
-            on && fit,
+            fit,
             "window {window} word size {word_size}"
         );
     }
@@ -1080,7 +1079,7 @@ fn x_packs_takes_the_windows_whose_values_fit() {
 // `x_pairs_bf` against `pairs` on units made as in the test above (fragments
 // of the queries with substitutions, so that extensions and flag-1 cells occur), on cleared
 // tables, on a kept table and across the clear near INT4_MAX / 4, for windows 40 and
-// wordsize + 1, with the branch-free loop on either layout of the table (LOSAT_X_TBNDIAGPACK)
+// wordsize + 1, with the branch-free loop on either layout of the table
 // and `pairs` on `(last_hit, flag)` cells; each unit's offset pairs come in arrays of random
 // lengths, as the scan fills them. The init HSPs and every cell must be equal after every unit.
 // With another matrix, `x_pairs_bf_of` with the matrix's byte-table walks against `pairs` with
@@ -1136,8 +1135,7 @@ fn x_pairs_bf_gives_the_hits_and_table_of_pairs() {
             ("kept", None),
             ("near the clear", Some(i32::MAX / 4 - 5_000)),
         ] {
-            // The reference on `(last_hit, flag)` cells; the branch-free loop on either layout
-            // (LOSAT_X_TBNDIAGPACK).
+            // The reference on `(last_hit, flag)` cells; the branch-free loop on either layout.
             let new_in = |packed| {
                 XTwoHit::x_with_layout(
                     packed,

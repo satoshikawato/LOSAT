@@ -27,26 +27,11 @@
 //! of the blastn fixtures.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-mod temp_support;
-use temp_support::{worker_log_if_unset, TempFile};
-
-/// The switches that joined the default set on 2026-10-17 (perf/perfmb-default-bundle), each
-/// `0`, the default before, unless the search sets it: every search here runs as it was written,
-/// with the switches off that it does not name (the default runs in `default_bundle.rs`).
-const PREVIOUS_DEFAULT: &[(&str, &str)] = &[
-    ("LOSAT_X_BPDBCUT", "0"),
-    ("LOSAT_X_BPLKPAHEAD", "0"),
-    ("LOSAT_X_BPREDOLPT", "0"),
-    ("LOSAT_X_BPREDOPAR", "0"),
-    ("LOSAT_X_DIAGLV", "0"),
-    ("LOSAT_X_PAIRPARDISC", "0"),
-    ("LOSAT_X_PAIRPARFOLD", "0"),
-    ("LOSAT_X_QPREPPAR", "0"),
-    ("LOSAT_X_RPTSTREAM", "0"),
-];
+use crate::support::nucl::{genome, mixed_queries, push_record};
+use crate::support::{
+    fasta, fixture, losat, makeblastdb, scratch, test_file, LosatCommand, PREVIOUS_DEFAULT,
+};
 
 const SWITCH: (&str, &str) = ("LOSAT_X_RPTSTREAM", "1");
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
@@ -55,52 +40,6 @@ const TASKS: [&str; 3] = ["megablast", "blastn", "dc-megablast"];
 /// 0xE9).
 const TITLE_POST: &[u8] =
     b"Error: (803.7) [blastn] Blast-def-line-set.E.title\nBad char [0xE9] in string at byte 27\nLC7\xE98874part second\n";
-
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// The letters of the first record of a FASTA file.
-fn letters(name: &str) -> Vec<u8> {
-    std::fs::read(fasta(name))
-        .expect("read FASTA")
-        .split(|&byte| byte == b'\n')
-        .skip(1)
-        .flat_map(|line| {
-            line.iter()
-                .copied()
-                .filter(|byte| !byte.is_ascii_whitespace())
-        })
-        .collect()
-}
-
-/// A directory of this test in the temporary directory, removed when dropped.
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "losat_rptstream_{}_{}_{tag}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).expect("create the test directory");
-        TempDir(dir)
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 /// Where the ambiguity data of sequence `oid` lie in the sequence file (`.nsq`) of the nucleotide
 /// database `db`: from the sequence's entry in the ambiguity offset array to the next sequence's
@@ -147,97 +86,42 @@ fn ambiguity_range(db: &str, oid: usize) -> (usize, usize) {
     (ambiguity_starts[oid], sequence_starts[oid + 1])
 }
 
-/// A FASTA record with `title` and `seq` in lines of 61 letters.
-fn record(text: &mut Vec<u8>, title: &[u8], seq: &[u8]) {
-    text.push(b'>');
-    text.extend_from_slice(title);
-    text.push(b'\n');
-    for line in seq.chunks(61) {
-        text.extend_from_slice(line);
-        text.push(b'\n');
-    }
-}
-
 /// 16 pieces of LC738874 of 900 to 4,500 letters (every fourth with a run of `N` and lower case
 /// letters), one of them with a line of digits (the reader's warning), then a record without
 /// letters, one of `N`s only (the warning of an invalid query) and one of two letters, `tail`
 /// appended: with a batch size of 4,000 letters about a dozen batches.
-fn queries(dir: &TempDir, name: &str, tail: &[u8]) -> PathBuf {
-    let genome = letters("LC738874.fasta");
-    let mut text = Vec::new();
-    for i in 0..16usize {
-        let start = i * 11_000 + 137 * i;
-        let len = 900 + (i * 1_531) % 3_600;
-        let mut seq = genome[start..start + len].to_vec();
-        if i % 4 == 0 {
-            let at = len / 2;
-            seq.splice(at..at, std::iter::repeat_n(b'N', 25));
-            for byte in &mut seq[at + 40..at + 140] {
-                *byte = byte.to_ascii_lowercase();
-            }
-        }
-        record(
-            &mut text,
-            format!("piece{i} title words {i}").as_bytes(),
-            &seq,
-        );
-        if i == 6 {
-            // A line the reader keeps with a warning for its digits.
-            text.extend_from_slice(b"ACGT12ACGT\n");
-        }
-        if i == 9 {
-            text.extend_from_slice(b">without letters\n");
-            record(&mut text, b"onlyN", &[b'N'; 600]);
-        }
-    }
-    record(&mut text, b"two", b"AC");
+fn queries(dir: &Path, name: &str, tail: &[u8]) -> PathBuf {
+    let mut text = mixed_queries();
     text.extend_from_slice(tail);
-    let path = dir.path(name);
+    let path = dir.join(name);
     std::fs::write(&path, text).expect("write the queries");
     path
 }
 
 /// One run's exit status, report (standard output, or the `-out` file) and standard error.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 struct Run {
-    /// The run\'s worker log, when the test made one: kept until the caller drops the run.
-    _log: Option<TempFile>,
     status: Option<i32>,
     report: Vec<u8>,
     stderr: Vec<u8>,
 }
 
-impl PartialEq for Run {
-    fn eq(&self, other: &Run) -> bool {
-        self.status == other.status && self.report == other.report && self.stderr == other.stderr
-    }
-}
-
-/// One search with `args`, the given variables as its only `LOSAT_*` variables and `BATCH_SIZE`
-/// 4,000 (`CHUNK_SIZE` and `OVERLAP_CHUNK_SIZE` removed, unless in `switches`).
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature (`cargo
-/// test --all-features`, as in CI) needs that file name as soon as a search has more than one
-/// thread, and it selects nothing (it is set to a file of this test when the environment has
-/// none). With `out`, the report is that file's bytes (standard output must then be empty).
+/// One search with `args` and `BATCH_SIZE` 4,000 (unless in `switches`). With `out`, the report is
+/// that file's bytes (standard output must then be empty).
+///
+/// The switches that joined the default set on 2026-10-17 (perf/perfmb-default-bundle,
+/// `PREVIOUS_DEFAULT`) are each `0`, the default before, unless the search sets it: every search
+/// here runs as it was written, with the switches off that it does not name (the default runs in
+/// `default_bundle.rs`).
 fn blastn(args: &[&str], threads: u32, switches: &[(&str, &str)], out: Option<&Path>) -> Run {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || matches!(&*text, "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE")
-            || text.starts_with("BLEMIR_")
-        {
-            command.env_remove(name);
-        }
-    }
-    let log = worker_log_if_unset(&mut command, "blastn_report_stream_worker");
+    let mut command = losat();
     command
         .arg("blastn")
         .args(args)
-        .args(["-num_threads", &threads.to_string()])
-        .env("BATCH_SIZE", "4000")
-        .envs(PREVIOUS_DEFAULT.iter().copied())
-        .envs(switches.iter().copied());
+        .threads(threads)
+        .vars(&[("BATCH_SIZE", "4000")])
+        .vars(PREVIOUS_DEFAULT)
+        .vars(switches);
     if let Some(out) = out {
         let _ = std::fs::remove_file(out);
         command.arg("-out").arg(out);
@@ -251,7 +135,6 @@ fn blastn(args: &[&str], threads: u32, switches: &[(&str, &str)], out: Option<&P
         None => output.stdout,
     };
     Run {
-        _log: log,
         status: output.status.code(),
         report,
         stderr: output.stderr,
@@ -439,7 +322,7 @@ fn stopped_after_batches_before(what: &str, off: &Run, on: &Run, eight: &Run, al
 /// the loop and the warnings of the reader and of the invalid queries on standard error.
 #[test]
 fn every_task_format_and_thread_count_gives_the_off_bytes() {
-    let dir = TempDir::new("formats");
+    let dir = scratch("rptstream_formats");
     let query = queries(&dir, "q.fa", b"");
     let subject = fasta("LC738868.fasta");
     for task in TASKS {
@@ -477,10 +360,10 @@ fn every_task_format_and_thread_count_gives_the_off_bytes() {
 /// `every_task_format_and_thread_count_gives_the_off_bytes`).
 #[test]
 fn out_files_give_the_off_bytes() {
-    let dir = TempDir::new("out");
+    let dir = scratch("rptstream_out");
     let query = queries(&dir, "q.fa", b"");
     let subject = fasta("LC738868.fasta");
-    let out = dir.path("report.txt");
+    let out = dir.join("report.txt");
     for (task, out_format) in [("megablast", "0"), ("blastn", "6"), ("dc-megablast", "7")] {
         let args = [
             "-task",
@@ -507,19 +390,19 @@ fn out_files_give_the_off_bytes() {
 /// same way at both with `-subject`).
 #[test]
 fn ranges_and_hit_list_options_give_the_off_bytes() {
-    let dir = TempDir::new("ranges");
+    let dir = scratch("rptstream_ranges");
     let query = queries(&dir, "q.fa", b"");
     // LC738868 with lower case letters in runs of 400 (one run in three), so that
     // `-lcase_masking` has subject masks to show, also inside the `-subject_loc` range.
-    let mut lower = letters("LC738868.fasta");
+    let mut lower = genome("LC738868.fasta");
     for (position, letter) in lower.iter_mut().enumerate() {
         if (position / 400) % 3 == 1 {
             *letter = letter.to_ascii_lowercase();
         }
     }
     let mut text = Vec::new();
-    record(&mut text, b"LC738868 in lower and upper case", &lower);
-    let subject = dir.path("lower.fa");
+    push_record(&mut text, b"LC738868 in lower and upper case", &lower, 61);
+    let subject = dir.join("lower.fa");
     std::fs::write(&subject, text).unwrap();
     let cases: [(&str, u32, &[&str]); 4] = [
         ("blastn", 1, &["-outfmt", "0", "-query_loc", "100-1500"]),
@@ -574,15 +457,16 @@ fn ranges_and_hit_list_options_give_the_off_bytes() {
 /// task at one thread count for one query and at the other for the other.
 #[test]
 fn errors_after_earlier_batches_give_the_off_bytes() {
-    let dir = TempDir::new("errors");
+    let dir = scratch("rptstream_errors");
     let subject = fasta("LC738868.fasta");
     let reader_error = queries(&dir, "reader.fa", b">bad\n@@@@\n");
     // A record that ends its batch (4,500 letters), then a batch of records without letters.
     let mut tail = Vec::new();
-    record(
+    push_record(
         &mut tail,
         b"long",
-        &letters("LC738874.fasta")[200_000..204_500],
+        &genome("LC738874.fasta")[200_000..204_500],
+        61,
     );
     tail.extend_from_slice(b">e1\n>e2\n>e3\n");
     let empty_batch = queries(&dir, "empty.fa", &tail);
@@ -631,22 +515,14 @@ fn errors_after_earlier_batches_give_the_off_bytes() {
 /// each (task, format) at one thread count.
 #[test]
 fn a_database_search_gives_the_off_bytes() {
-    let dir = TempDir::new("db");
+    let dir = scratch("rptstream_db");
     let query = queries(&dir, "q.fa", b"");
     let mut set = Vec::new();
     for name in ["LC738868", "LC738869", "LC738870", "LC738874"] {
         set.extend(std::fs::read(fasta(&format!("{name}.fasta"))).unwrap());
     }
-    std::fs::write(dir.path("set.fna"), set).unwrap();
-    let db = dir.path("set").to_str().unwrap().to_string();
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(dir.path("set.fna"))
-        .args(["-dbtype", "nucl", "-out", &db])
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(output.status.success(), "makeblastdb");
+    std::fs::write(dir.join("set.fna"), set).unwrap();
+    let db = makeblastdb(&dir.join("set.fna"), "nucl", &dir.join("set"), &[]);
     for (task, outfmt, threads) in [
         ("megablast", "0", 1),
         ("blastn", "6", 4),
@@ -675,25 +551,17 @@ fn a_database_search_gives_the_off_bytes() {
 
 /// `losat makeblastdb` of LC738868 and of a part of LC738874 (150,000-190,000, with three runs of `N`, so
 /// with ambiguity data) that only the queries of the last batches hit; `patch` changes the files.
-fn database(dir: &TempDir, name: &str, patch: impl FnOnce(&str)) -> String {
-    let mut part = letters("LC738874.fasta")[150_000..190_000].to_vec();
+fn database(dir: &Path, name: &str, patch: impl FnOnce(&str)) -> String {
+    let mut part = genome("LC738874.fasta")[150_000..190_000].to_vec();
     for at in [5_000, 17_000, 31_000] {
         part[at..at + 30].fill(b'N');
     }
     let mut text = Vec::new();
-    record(&mut text, b"LC738868 first", &letters("LC738868.fasta"));
-    record(&mut text, b"LC738874part second", &part);
-    let fasta = dir.path(&format!("{name}.fna"));
+    push_record(&mut text, b"LC738868 first", &genome("LC738868.fasta"), 61);
+    push_record(&mut text, b"LC738874part second", &part, 61);
+    let fasta = dir.join(format!("{name}.fna"));
     std::fs::write(&fasta, text).unwrap();
-    let db = dir.path(name).to_str().unwrap().to_string();
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(&fasta)
-        .args(["-dbtype", "nucl", "-out", &db])
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(output.status.success(), "makeblastdb");
+    let db = makeblastdb(&fasta, "nucl", &dir.join(name), &[]);
     patch(&db);
     db
 }
@@ -710,7 +578,7 @@ fn database(dir: &TempDir, name: &str, patch: impl FnOnce(&str)) -> String {
 /// the sequence).
 #[test]
 fn a_database_search_refused_in_a_later_batch_writes_the_batches_before() {
-    let dir = TempDir::new("dbrefuse");
+    let dir = scratch("rptstream_dbrefuse");
     let query = queries(&dir, "q.fa", b"");
     // The pieces before the twelfth do not reach the second sequence (150,000-190,000).
     let text = std::fs::read(&query).unwrap();
@@ -718,7 +586,7 @@ fn a_database_search_refused_in_a_later_batch_writes_the_batches_before() {
         .windows(8)
         .position(|window| window == b">piece12")
         .unwrap();
-    let early = dir.path("early.fa");
+    let early = dir.join("early.fa");
     std::fs::write(&early, &text[..cut]).unwrap();
     let args = |query: &Path, db: &str, outfmt: &str| -> Vec<String> {
         [
@@ -867,17 +735,17 @@ fn a_database_search_refused_in_a_later_batch_writes_the_batches_before() {
 /// Eight queries of 488 random letters (no hits) and then the records of `query`, in
 /// `late_<query's file name>`: in batches of four (`BATCH_SIZE=1500`) only the third and later
 /// batches report a sequence. The eight alone are in `nohit.fa` (`no_hits`).
-fn hits_late(dir: &TempDir, query: &str) -> PathBuf {
+fn hits_late(dir: &Path, query: &str) -> PathBuf {
     let mut text = std::fs::read(no_hits(dir)).unwrap();
     text.extend(std::fs::read(query).unwrap());
     let name = Path::new(query).file_name().unwrap().to_str().unwrap();
-    let late = dir.path(&format!("late_{name}"));
+    let late = dir.join(format!("late_{name}"));
     std::fs::write(&late, text).unwrap();
     late
 }
 
 /// The eight queries of 488 random letters that begin `hits_late`'s queries, in `nohit.fa`.
-fn no_hits(dir: &TempDir) -> PathBuf {
+fn no_hits(dir: &Path) -> PathBuf {
     let mut text = Vec::new();
     let mut state: u64 = 0x2545_f491_4f6c_dd1d;
     for at in 0..8 {
@@ -889,9 +757,9 @@ fn no_hits(dir: &TempDir) -> PathBuf {
                 b"ACGT"[(state >> 62) as usize]
             })
             .collect();
-        record(&mut text, format!("nohit{at}").as_bytes(), &letters);
+        push_record(&mut text, format!("nohit{at}").as_bytes(), &letters, 61);
     }
-    let path = dir.path("nohit.fa");
+    let path = dir.join("nohit.fa");
     std::fs::write(&path, text).unwrap();
     path
 }
@@ -903,8 +771,8 @@ fn no_hits(dir: &TempDir) -> PathBuf {
 /// database's reports after the loop).
 #[test]
 fn a_header_file_missing_in_a_later_batch_gives_the_off_bytes() {
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/outfmt17");
-    let dir = TempDir::new("nophr");
+    let fixtures = fixture("outfmt17");
+    let dir = scratch("rptstream_nophr");
     let late = hits_late(&dir, fixtures.join("qnucl_valid.fna").to_str().unwrap());
     let db = fixtures.join("db/snucl_nophr");
     for (outfmt, threads) in [
@@ -948,18 +816,15 @@ fn a_header_file_missing_in_a_later_batch_gives_the_off_bytes() {
 /// and outfmt 0 its section, hits or not), and those are the reports of the eight queries alone.
 #[test]
 fn a_database_with_parsed_seqids_gives_the_off_bytes() {
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let ids = |name: &str| {
-        tests
-            .join("db_search/ids")
+        test_file("db_search/ids")
             .join(name)
             .to_str()
             .unwrap()
             .to_string()
     };
     let taxdb = |variant: &str| {
-        tests
-            .join("seqdb/taxdb")
+        test_file("seqdb/taxdb")
             .join(variant)
             .to_str()
             .unwrap()
@@ -967,8 +832,8 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
     };
     let query = ids("nucl.fna");
     let (bad_magic, btd_empty) = (taxdb("bad_magic"), taxdb("btd_empty"));
-    let dir = TempDir::new("parsedlate");
-    for file in std::fs::read_dir(tests.join("db_search/ids")).unwrap() {
+    let dir = scratch("rptstream_parsedlate");
+    for file in std::fs::read_dir(test_file("db_search/ids")).unwrap() {
         let file = file.unwrap().path();
         let name = file.file_name().unwrap().to_str().unwrap();
         let Some(kind) = name.strip_prefix("nucl_v5.") else {
@@ -980,10 +845,10 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
             let at = (bytes.windows(title.len()).position(|at| at == title)).expect("the title");
             bytes[at + 5] = 0xE9;
         }
-        std::fs::write(dir.path(name), bytes).unwrap();
+        std::fs::write(dir.join(name), bytes).unwrap();
     }
     let place = |db: &str| match db {
-        "title" => dir.path("nucl_v5").to_str().unwrap().to_string(),
+        "title" => dir.join("nucl_v5").to_str().unwrap().to_string(),
         _ => ids(db),
     };
     for (db, outfmt, blastdb, threads, refused) in [
@@ -1099,11 +964,11 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
         for ext in ["nhr", "nin", "njs", "nog", "nsd", "nsi", "nsq"] {
             std::fs::copy(
                 source.with_extension(ext),
-                dir.path(&format!("{name}.{ext}")),
+                dir.join(format!("{name}.{ext}")),
             )
             .unwrap();
         }
-        dir.path(name).to_str().unwrap().to_string()
+        dir.join(name).to_str().unwrap().to_string()
     };
     let intact = copy("nambig_intact");
     let raised = copy("nambig_raised");
@@ -1218,7 +1083,7 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
     // the database's last sequences (`-max_target_seqs 3`), so with the records in reverse order
     // the third batch holds their ids and its reports write them as found; in their own order no
     // batch of them reports its own.
-    let reversed = dir.path("reversed.fna");
+    let reversed = dir.join("reversed.fna");
     {
         let text = std::fs::read_to_string(&query).unwrap();
         let mut records: Vec<String> = Vec::new();
@@ -1235,7 +1100,7 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
     }
     let late_reversed = hits_late(&dir, reversed.to_str().unwrap());
     let late_reversed = late_reversed.to_str().unwrap();
-    let renamed = dir.path("renamed.fa");
+    let renamed = dir.join("renamed.fa");
     let mut at = 0;
     let text = std::fs::read_to_string(late).unwrap();
     let lines: Vec<String> = text
@@ -1299,15 +1164,21 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
 
 /// The two subjects of `subjects_late`: LC738868, hit from the first batch on, and a part of
 /// LC738874 (the queries' genome) titled `title`, which only the queries of the last batches hit.
-fn subjects_late(dir: &TempDir, name: &str, title: &[u8]) -> PathBuf {
+fn subjects_late(dir: &Path, name: &str, title: &[u8]) -> PathBuf {
     let mut subjects = Vec::new();
-    record(&mut subjects, b"LC738868 first", &letters("LC738868.fasta"));
-    record(
+    push_record(
+        &mut subjects,
+        b"LC738868 first",
+        &genome("LC738868.fasta"),
+        61,
+    );
+    push_record(
         &mut subjects,
         title,
-        &letters("LC738874.fasta")[150_000..190_000],
+        &genome("LC738874.fasta")[150_000..190_000],
+        61,
     );
-    let subject = dir.path(name);
+    let subject = dir.join(name);
     std::fs::write(&subject, subjects).unwrap();
     subject
 }
@@ -1317,7 +1188,7 @@ fn subjects_late(dir: &TempDir, name: &str, title: &[u8]) -> PathBuf {
 /// after NCBI's bytes before the row's stop (line RG-KB item 18b): the rows of the batches before
 /// and the stopped row's fields before its `saccver` or `sacc`, the beginning of the same
 /// search's report with the subject titled otherwise. `outfmt` names the format.
-fn a_refused_subject_id_comes_after_the_batches_before(dir: &TempDir, query: &Path, outfmt: &str) {
+fn a_refused_subject_id_comes_after_the_batches_before(dir: &Path, query: &Path, outfmt: &str) {
     let refused = subjects_late(dir, "refused.fa", b"Subject_\x81 undecodable");
     let titled = subjects_late(dir, "titled.fa", b"LC738874part second");
     let mut args = [
@@ -1383,7 +1254,7 @@ fn a_refused_subject_id_comes_after_the_batches_before(dir: &TempDir, query: &Pa
 /// the batches before in both paths (line RG items X-short-bat-2 and X-chunk).
 #[test]
 fn where_the_switch_must_not_act_the_counters_name_why() {
-    let dir = TempDir::new("off");
+    let dir = scratch("rptstream_off");
     let query = queries(&dir, "q.fa", b"");
     a_refused_subject_id_comes_after_the_batches_before(&dir, &query, "6");
     let subject = fasta("LC738868.fasta");
@@ -1410,11 +1281,11 @@ fn where_the_switch_must_not_act_the_counters_name_why() {
     let (off, (batches, reason)) = same_two("-dbsize overflow", &huge, 1, &[], None);
     assert_eq!(off.status, Some(1), "-dbsize overflow: {off:?}");
     assert_eq!((batches, reason.as_str()), (0, "none"));
-    let subj_seq = letters("LC738868.fasta");
+    let subj_seq = genome("LC738868.fasta");
     let mut hit_then_ovf_bytes = Vec::new();
-    record(&mut hit_then_ovf_bytes, b"q_short", &subj_seq[..200]);
-    record(&mut hit_then_ovf_bytes, b"q_long", &subj_seq[..4000]);
-    let hit_then_ovf_q = dir.path("hit_then_ovf.fa");
+    push_record(&mut hit_then_ovf_bytes, b"q_short", &subj_seq[..200], 61);
+    push_record(&mut hit_then_ovf_bytes, b"q_long", &subj_seq[..4000], 61);
+    let hit_then_ovf_q = dir.join("hit_then_ovf.fa");
     std::fs::write(&hit_then_ovf_q, &hit_then_ovf_bytes).expect("write hit_then_ovf");
     let hit_then_ovf = [
         "-task",
@@ -1468,10 +1339,10 @@ fn where_the_switch_must_not_act_the_counters_name_why() {
     // refuses the second batch (NCBI goes on without the gapped values and crashes) after the
     // first batch's report, in both paths.
     let mut invalid_then_mixed = Vec::new();
-    record(&mut invalid_then_mixed, b"n_first", &[b'N'; 5000]);
-    record(&mut invalid_then_mixed, b"n_second", &[b'N'; 200]);
-    record(&mut invalid_then_mixed, b"q_valid", &subj_seq[..900]);
-    let invalid_then_mixed_q = dir.path("invalid_then_mixed.fa");
+    push_record(&mut invalid_then_mixed, b"n_first", &[b'N'; 5000], 61);
+    push_record(&mut invalid_then_mixed, b"n_second", &[b'N'; 200], 61);
+    push_record(&mut invalid_then_mixed, b"q_valid", &subj_seq[..900], 61);
+    let invalid_then_mixed_q = dir.join("invalid_then_mixed.fa");
     std::fs::write(&invalid_then_mixed_q, &invalid_then_mixed).expect("write invalid_then_mixed");
     let mut mixed = scoring.clone();
     mixed[3] = invalid_then_mixed_q.to_str().unwrap();
@@ -1518,7 +1389,7 @@ fn where_the_switch_must_not_act_the_counters_name_why() {
 /// the stored title's rows stream with NCBI's `Bad char` messages.
 #[test]
 fn custom_tabular_reports_give_the_off_bytes() {
-    let dir = TempDir::new("custom");
+    let dir = scratch("rptstream_custom");
     let query = queries(&dir, "q.fa", b"");
     let subject = fasta("LC738868.fasta");
     let streamed = |what: &str, off: &Run, batches: u64, reason: &str| {
@@ -1576,9 +1447,9 @@ fn custom_tabular_reports_give_the_off_bytes() {
     a_refused_subject_id_comes_after_the_batches_before(&dir, &query, "10 qseqid sacc stitle");
     // NCBI's errors in the first batch: a reader error, a batch of queries without letters. The
     // one batch streams; outfmt 20's line of the field names comes before the error.
-    let reader_error = dir.path("bad.fa");
+    let reader_error = dir.join("bad.fa");
     std::fs::write(&reader_error, b">bad\n@@@@\n").unwrap();
-    let empty = dir.path("empty.fa");
+    let empty = dir.join("empty.fa");
     std::fs::write(&empty, b">e1\n>e2\n").unwrap();
     for (bad, status) in [(&reader_error, 1), (&empty, 3)] {
         let args = [
@@ -1677,18 +1548,15 @@ fn custom_tabular_reports_give_the_off_bytes() {
     // with the switch (`Some(false)`: LOSAT's refusal of a parsed Seq-id), or with and without it
     // (`Some(true)`: a lookup of the empty `taxdb.btd`, where NCBI dies at the batch's load, at the
     // place of line DBID item rf-1).
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let ids = |name: &str| {
-        tests
-            .join("db_search/ids")
+        test_file("db_search/ids")
             .join(name)
             .to_str()
             .unwrap()
             .to_string()
     };
     let taxdb = |variant: &str| {
-        tests
-            .join("seqdb/taxdb")
+        test_file("seqdb/taxdb")
             .join(variant)
             .to_str()
             .unwrap()
@@ -1789,8 +1657,7 @@ fn custom_tabular_reports_give_the_off_bytes() {
 /// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` approved exception 15).
 #[test]
 fn a_taxonomy_cache_collision_ends_as_ncbis_where_no_read_takes_its_slot() {
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let path = |name: &str| tests.join(name).to_str().unwrap().to_string();
+    let path = |name: &str| test_file(name).to_str().unwrap().to_string();
     let db = path("db_search/nz_nc");
     let blastdb = path("seqdb/taxdb/offset_last_past_end");
     for (outfmt, threads, limit, cache) in [

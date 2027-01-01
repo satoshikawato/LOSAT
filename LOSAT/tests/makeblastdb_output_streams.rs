@@ -36,11 +36,11 @@
 #![cfg(target_os = "linux")]
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::process::Command;
 
-mod temp_support;
-use temp_support::{empty_home, registry_value, SYSTEM_WIDE_REGISTRY};
+use crate::support::dbfiles::{delta, entries_text, many, undated_log, Entry};
+use crate::support::losat;
+use crate::support::temp::{empty_home, registry_value, SYSTEM_WIDE_REGISTRY};
+use crate::support::unreadable::{blocked, running_as_root, RestoredDir};
 
 // Test protein: N-terminal part of E. coli AsnA (RefSeq NP_418200.1), Cys51 changed to Ala.
 /// Proteins with a GI, a trace id and an accession (the probe's `RICH_P`).
@@ -51,18 +51,6 @@ const DUP_END: &str = ">a\nMKTAYIAKQ\n>b\nMKTAYIAKR\n>b\nMKTAYIAKS\n";
 const LOG_3: &str = "\n\nBuilding a new DB, current time: <T>\nNew DB name:   <D>/db\nNew DB title:  in.fa\nSequence type: Protein\nKeep MBits: T\nMaximum file size: 3000000000B\nAdding sequences from FASTA; added 3 sequences in <S> seconds.\n\n\n";
 const LOG_130: &str = "\n\nBuilding a new DB, current time: <T>\nNew DB name:   <D>/db\nNew DB title:  in.fa\nSequence type: Protein\nKeep MBits: T\nMaximum file size: 0B\nAdding sequences from FASTA; added 130 sequences in <S> seconds.\n\n\n";
 const NO_INDEX: &str = "LOSAT database error: No alias or index file found for protein database [<D>/db] in search path [<C>::]. Please verify the spelling of the BLAST database and its molecule type.\n";
-
-/// 130 proteins of 60 residues.
-fn many() -> String {
-    const AA: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
-    let mut out = String::new();
-    for i in 0..130usize {
-        out.push_str(&format!(">sp|P{i:05}|S{i} desc {i}\n"));
-        out.extend((0..60usize).map(|j| AA[(i * 7 + j * 3 + j * j % 11) % 20] as char));
-        out.push('\n');
-    }
-    out
-}
 
 /// The kinds of build: the arguments and the input.
 #[derive(Clone, Copy)]
@@ -244,58 +232,6 @@ const FULL_CASES: &[Case] = &[
     },
 ];
 
-#[derive(Debug, PartialEq, Eq)]
-enum Entry {
-    File(u64),
-    Dir,
-    Link,
-}
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(name: &str) -> Self {
-        // The run directory as `getcwd` names it in the messages (`<C>`).
-        let dir = std::fs::canonicalize(std::env::temp_dir())
-            .unwrap()
-            .join(format!("losat-mkdb-streams-{name}-{}", std::process::id()));
-        if dir.exists() {
-            writable(&dir);
-            std::fs::remove_dir_all(&dir).unwrap();
-        }
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        writable(&self.0);
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// Gives every directory under `dir` its permissions back (the cases make some unreadable).
-fn writable(dir: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755));
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for entry in entries.map_while(Result::ok) {
-            if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                writable(&entry.path());
-            }
-        }
-    }
-}
-
-/// A directory at `path` that holds a directory that cannot be read: removing it fails.
-fn blocked(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::create_dir_all(path.join("u").join("x")).unwrap();
-    std::fs::write(path.join("u").join("x").join("f"), b"x").unwrap();
-    std::fs::set_permissions(path.join("u"), std::fs::Permissions::from_mode(0o000)).unwrap();
-}
-
 struct Outcome {
     status: i32,
     stdout: String,
@@ -304,8 +240,8 @@ struct Outcome {
 }
 
 fn run(case_name: &str, kind: Kind, setup: Setup) -> Outcome {
-    let tmp = TempDir::new(case_name);
-    let d = tmp.0.join("d");
+    let tmp = RestoredDir::new(&format!("losat-mkdb-streams-{case_name}"));
+    let d = tmp.join("d");
     std::fs::create_dir(&d).unwrap();
     let mut args = vec!["-dbtype", "prot", "-parse_seqids"];
     let input = match kind {
@@ -319,30 +255,30 @@ fn run(case_name: &str, kind: Kind, setup: Setup) -> Outcome {
         Kind::Six => args.extend(["-max_file_sz", "2000B"]),
         Kind::Many => args.extend(["-max_file_sz", "100B"]),
     }
-    std::fs::write(tmp.0.join("in.fa"), input).unwrap();
+    std::fs::write(tmp.join("in.fa"), input).unwrap();
     match setup {
         Setup::Blocked(name) => blocked(&d.join(name)),
         Setup::Full(name) => std::os::unix::fs::symlink("/dev/full", d.join(name)).unwrap(),
         Setup::None => {}
     }
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    command.current_dir(&tmp.0);
+    let mut command = losat();
+    command.env_remove("LOSAT_BLASTX_WORKER_LOG");
+    command.current_dir(&*tmp);
     // `$HOME/.ncbirc` is read like the one of the current directory: it would change the
     // search path that the messages name.
-    empty_home(&mut command, &tmp.0);
+    empty_home(&mut command, &tmp);
     command
         .arg("makeblastdb")
         .args(["-in", "in.fa"])
         .args(&args)
         .arg("-out")
         .arg(d.join("db"));
-    without_run_variables(&mut command);
     let output = command.output().expect("run losat makeblastdb");
     let mask = |bytes: &[u8]| {
         masked(
             &String::from_utf8_lossy(bytes),
             d.to_str().unwrap(),
-            tmp.0.to_str().unwrap(),
+            tmp.to_str().unwrap(),
         )
     };
     let mut entries = BTreeMap::new();
@@ -365,93 +301,9 @@ fn run(case_name: &str, kind: Kind, setup: Setup) -> Outcome {
     }
 }
 
-/// Takes out of the child's environment the variables of LOSAT, of the registry, `BLASTDB` and
-/// those of the LMDB writer.
-fn without_run_variables(command: &mut Command) {
-    for (name, _) in std::env::vars_os() {
-        let name = name.to_string_lossy().into_owned();
-        if name.starts_with("LOSAT_")
-            || name.starts_with("NCBI_CONFIG")
-            || name == "BLASTDB"
-            || name == "BLASTDB_LMDB_MAP_SIZE"
-            || name == "MAX_LMDB_TXN_ENTRY"
-            || name.starts_with("LMDB_")
-        {
-            command.env_remove(name);
-        }
-    }
-}
-
 /// The time, the seconds, the output directory and the run directory of a message masked.
 fn masked(text: &str, d: &str, c: &str) -> String {
-    let mut out = text.replace(d, "<D>").replace(c, "<C>");
-    for (start, end, fill) in [
-        ("current time: ", "\n", "<T>"),
-        (" sequences in ", " seconds.", "<S>"),
-    ] {
-        let mut at = 0;
-        while let Some(i) = out[at..].find(start) {
-            let from = at + i + start.len();
-            let Some(j) = out[from..].find(end) else {
-                break;
-            };
-            out.replace_range(from..from + j, fill);
-            at = from + fill.len();
-        }
-    }
-    out
-}
-
-/// The name of a file that holds the build's date: its size is not compared.
-fn dated(name: &str) -> bool {
-    [".pin", ".nin", ".pjs", ".njs", ".pal", ".nal"]
-        .iter()
-        .any(|ext| name.ends_with(ext))
-}
-
-fn entry_text(name: &str, entry: &Entry) -> String {
-    match entry {
-        Entry::Dir => format!("{name}/"),
-        Entry::Link => format!("{name}@"),
-        Entry::File(_) if dated(name) => format!("{name}:*"),
-        Entry::File(size) => format!("{name}:{size}"),
-    }
-}
-
-fn listing(entries: &BTreeMap<String, Entry>) -> String {
-    entries
-        .iter()
-        .map(|(name, entry)| entry_text(name, entry))
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn delta(entries: &BTreeMap<String, Entry>, clean: &BTreeMap<String, Entry>) -> String {
-    let mut out = Vec::new();
-    for name in entries
-        .keys()
-        .chain(clean.keys())
-        .collect::<std::collections::BTreeSet<_>>()
-    {
-        match (entries.get(name), clean.get(name)) {
-            (None, _) => out.push(format!("-{name}")),
-            (Some(entry), None) => out.push(format!("+{}", entry_text(name, entry))),
-            (Some(a), Some(b)) if a != b => match (a, b) {
-                (Entry::File(_), Entry::File(_)) if dated(name) => {}
-                (Entry::File(a), Entry::File(b)) => out.push(format!("~{name}:{b}>{a}")),
-                _ => out.push(format!("~{}", entry_text(name, a))),
-            },
-            _ => {}
-        }
-    }
-    out.join(" ")
-}
-
-/// Whether this process reads a directory that cannot be read (root does).
-fn running_as_root() -> bool {
-    let tmp = TempDir::new("root-check");
-    blocked(&tmp.0.join("b"));
-    std::fs::read_dir(tmp.0.join("b").join("u")).is_ok()
+    undated_log(&text.replace(d, "<D>").replace(c, "<C>"))
 }
 
 fn check<'a>(cases: impl IntoIterator<Item = &'a Case>) {
@@ -462,7 +314,7 @@ fn check<'a>(cases: impl IntoIterator<Item = &'a Case>) {
             let clean = run(&format!("{}-clean", case.name), case.kind, Setup::None);
             delta(&outcome.entries, &clean.entries)
         } else {
-            listing(&outcome.entries)
+            entries_text(&outcome.entries)
         };
         let got = (outcome.status, outcome.stdout, outcome.stderr, files);
         let want = (
@@ -512,40 +364,40 @@ fn makeblastdb_makes_the_search_path_of_its_input_after_it_removes_the_old_datab
     const NOT_FOUND: &str = "Error: [makeblastdb] Unable to open input indb as BLAST db\nBLAST Database error: No alias or index file found for protein database [indb] in search path [<C>/cwd:<C>/w/out.pos:]. Please verify the spelling of the BLAST database and its molecule type.\n";
     let not_found = losat::wording::losat_text(NOT_FOUND).into_owned();
     for logfile in [false, true] {
-        let tmp = TempDir::new(&format!("search-after-removal-{logfile}"));
-        let c = tmp.0.to_str().unwrap();
+        let tmp = RestoredDir::new(&format!(
+            "losat-mkdb-streams-search-after-removal-{logfile}"
+        ));
+        let c = tmp.to_str().unwrap();
         for dir in ["src", "w", "cwd"] {
-            std::fs::create_dir(tmp.0.join(dir)).unwrap();
+            std::fs::create_dir(tmp.join(dir)).unwrap();
         }
-        std::fs::write(tmp.0.join("in.fa"), RICH_P).unwrap();
-        let mut input = Command::new(env!("CARGO_BIN_EXE_losat"));
-        input.current_dir(&tmp.0);
-        empty_home(&mut input, &tmp.0);
+        std::fs::write(tmp.join("in.fa"), RICH_P).unwrap();
+        let mut input = losat();
+        input.current_dir(&*tmp);
+        empty_home(&mut input, &tmp);
         input
             .arg("makeblastdb")
             .args(["-in", "in.fa", "-dbtype", "prot", "-out"])
-            .arg(tmp.0.join("src").join("indb"));
-        without_run_variables(&mut input);
+            .arg(tmp.join("src").join("indb"));
         let built = input.output().expect("run losat makeblastdb");
         assert_eq!(built.status.code(), Some(0), "{built:?}");
-        std::os::unix::fs::symlink(tmp.0.join("src"), tmp.0.join("w").join("out.pos")).unwrap();
+        std::os::unix::fs::symlink(tmp.join("src"), tmp.join("w").join("out.pos")).unwrap();
 
-        let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-        command.current_dir(tmp.0.join("cwd"));
-        empty_home(&mut command, &tmp.0);
+        let mut command = losat();
+        command.current_dir(tmp.join("cwd"));
+        empty_home(&mut command, &tmp);
         command
             .arg("makeblastdb")
             .args(["-input_type", "blastdb", "-in", "indb"])
             .args(["-dbtype", "prot", "-title", "t", "-out"])
-            .arg(tmp.0.join("w").join("out"));
+            .arg(tmp.join("w").join("out"));
         if logfile {
-            command.arg("-logfile").arg(tmp.0.join("mk.log"));
+            command.arg("-logfile").arg(tmp.join("mk.log"));
         }
-        without_run_variables(&mut command);
-        command.env("BLASTDB", tmp.0.join("w").join("out.pos"));
+        command.env("BLASTDB", tmp.join("w").join("out.pos"));
         let output = command.output().expect("run losat makeblastdb");
         let stderr = String::from_utf8_lossy(&output.stderr).replace(c, "<C>");
-        let left: Vec<_> = std::fs::read_dir(tmp.0.join("w"))
+        let left: Vec<_> = std::fs::read_dir(tmp.join("w"))
             .unwrap()
             .map_while(Result::ok)
             .map(|entry| entry.file_name())
@@ -554,7 +406,7 @@ fn makeblastdb_makes_the_search_path_of_its_input_after_it_removes_the_old_datab
         assert!(left.is_empty(), "{logfile}: {left:?}");
         if logfile {
             assert_eq!(stderr, "");
-            let log = std::fs::read_to_string(tmp.0.join("mk.log")).unwrap();
+            let log = std::fs::read_to_string(tmp.join("mk.log")).unwrap();
             let log = log.replace(c, "<C>");
             assert!(log.ends_with(&not_found), "{log}");
         } else {
@@ -579,22 +431,21 @@ fn makeblastdb_reads_no_database_of_a_relative_out_s_name_on_the_search_path() {
         ("alias", "nr.pal", false),
         ("registry", "nr.pin", true),
     ] {
-        let tmp = TempDir::new(&format!("relative-out-{case}"));
-        let (db, c) = (tmp.0.join("db"), tmp.0.join("c"));
+        let tmp = RestoredDir::new(&format!("losat-mkdb-streams-relative-out-{case}"));
+        let (db, c) = (tmp.join("db"), tmp.join("c"));
         std::fs::create_dir(&db).unwrap();
         std::fs::create_dir(&c).unwrap();
-        std::fs::write(tmp.0.join("in.fa"), RICH_P).unwrap();
+        std::fs::write(tmp.join("in.fa"), RICH_P).unwrap();
         // The database on the search path: a volume `nr`, or an alias file `nr.pal` of the volume
         // `nrv`.
         let volume = if log_name == "nr.pal" { "nrv" } else { "nr" };
-        let mut build = Command::new(env!("CARGO_BIN_EXE_losat"));
-        build.current_dir(&tmp.0);
-        empty_home(&mut build, &tmp.0);
+        let mut build = losat();
+        build.current_dir(&*tmp);
+        empty_home(&mut build, &tmp);
         build
             .arg("makeblastdb")
             .args(["-in", "in.fa", "-dbtype", "prot", "-out"])
             .arg(db.join(volume));
-        without_run_variables(&mut build);
         let built = build.output().expect("run losat makeblastdb");
         assert_eq!(built.status.code(), Some(0), "{case}: {built:?}");
         if log_name == "nr.pal" {
@@ -602,16 +453,15 @@ fn makeblastdb_reads_no_database_of_a_relative_out_s_name_on_the_search_path() {
         }
         let before = std::fs::read(db.join(log_name)).unwrap();
 
-        let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+        let mut command = losat();
         command.current_dir(&c);
-        empty_home(&mut command, &tmp.0);
+        empty_home(&mut command, &tmp);
         command
             .arg("makeblastdb")
             .arg("-in")
-            .arg(tmp.0.join("in.fa"))
+            .arg(tmp.join("in.fa"))
             .args(["-dbtype", "prot", "-out", "nr", "-logfile"])
             .arg(db.join(log_name));
-        without_run_variables(&mut command);
         if registry {
             let ncbirc = format!("[BLAST]\nBLASTDB={}\n", registry_value(&db));
             std::fs::write(c.join(SYSTEM_WIDE_REGISTRY), ncbirc).unwrap();
@@ -631,7 +481,7 @@ fn makeblastdb_reads_no_database_of_a_relative_out_s_name_on_the_search_path() {
         let log = masked(
             &String::from_utf8_lossy(&after[before.len()..]),
             db.to_str().unwrap(),
-            tmp.0.to_str().unwrap(),
+            tmp.to_str().unwrap(),
         );
         assert_eq!(log, LOG, "{case}");
         assert!(

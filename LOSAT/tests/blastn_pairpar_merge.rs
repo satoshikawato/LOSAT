@@ -13,68 +13,16 @@
 //! `-task dc-megablast` (Sakai against MG1655, 16,720 hits).
 //! That those bytes equal NCBI's is the business of the fixture suites.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-mod reach_support;
+use crate::support::nucl::lc874_9800;
+use crate::support::{fasta, losat, scratch, LosatCommand, Reach};
 
 const SWITCH: &str = "LOSAT_X_PAIRPARMERGE";
 const SWITCH_OFF: (&str, &str) = ("LOSAT_X_PAIRPARMERGE", "0");
 
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// A directory of its own per test and process (the tests of this binary run in parallel).
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new(test: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("losat-pmerge-{test}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("make the test directory");
-        TestDir(dir)
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        if !std::thread::panicking() {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-}
-
-/// Letters 20,000 to 29,800 of LC738874 as one record in `dir` (both strands above the 8,000
-/// letters of the diagonal hash, so the stage is partitioned).
-fn lc874_9800(dir: &TestDir) -> PathBuf {
-    let text = std::fs::read_to_string(fasta("LC738874.fasta")).expect("read LC738874");
-    let letters: String = text
-        .lines()
-        .skip_while(|line| !line.starts_with('>'))
-        .skip(1)
-        .take_while(|line| !line.starts_with('>'))
-        .map(str::trim)
-        .collect();
-    let query = dir.path("lc874_9800.fna");
-    std::fs::write(
-        &query,
-        format!(">lc874_9800\n{}\n", &letters[20_000..29_800]),
-    )
-    .expect("write the query");
-    query
-}
-
 /// One search of `query` against `subject` (`-outfmt 6` on standard output) with `extra`
-/// arguments and the given variables as its only `LOSAT_*` variables.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature (`cargo
-/// test --all-features`, as in CI) needs that file name as soon as a search has more than one
-/// thread, and it selects nothing. Returns the report and the standard error.
+/// arguments and the given variables. Returns the report and the standard error.
 fn search(
     query: &Path,
     subject: &Path,
@@ -82,30 +30,16 @@ fn search(
     threads: u32,
     vars: &[(&str, &str)],
 ) -> (Vec<u8>, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    let output = command
+    let run = losat()
         .arg("blastn")
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(subject)
+        .query(query)
+        .subject(subject)
         .args(extra)
         .args(["-outfmt", "6"])
-        .args(["-num_threads", &threads.to_string()])
-        .envs(vars.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{extra:?} {vars:?} threads {threads}: {stderr}"
-    );
-    (output.stdout, stderr)
+        .threads(threads)
+        .vars(vars)
+        .ok();
+    (run.stdout, run.stderr)
 }
 
 /// For `query` and `extra` against `subject`: the report with the switch off at four threads,
@@ -120,7 +54,7 @@ fn check(query: &Path, subject: &Path, extra: &[&str]) {
         (4, None),
         (4, Some(("LOSAT_X_PAIRPARHOME", "0"))),
     ] {
-        let reach = reach_support::Reach::new("pmerge");
+        let reach = Reach::new("pmerge");
         let mut vars = vec![reach.var()];
         vars.extend(home);
         let (report, stderr) = search(query, subject, extra, threads, &vars);
@@ -143,16 +77,18 @@ fn check(query: &Path, subject: &Path, extra: &[&str]) {
 // The one-hit fold of `-task blastn` with 17,506 hits in its stage, and with 412.
 #[test]
 fn blastn_one_hit_stages() {
-    let dir = TestDir::new("bn");
+    let dir = scratch("losat-pmerge-bn");
     let subject = fasta("LC738868.fasta");
     check(&fasta("LC738874.fasta"), &subject, &["-task", "blastn"]);
+    // Letters 20,000 to 29,800 of LC738874 as one record (both strands above the 8,000 letters of
+    // the diagonal hash, so the stage is partitioned).
     check(&lc874_9800(&dir), &subject, &["-task", "blastn"]);
 }
 
 // The one-hit fold of the Na table of `-task blastn-short` (PAIRPARNA), 42,126 hits.
 #[test]
 fn blastn_short_na_stage() {
-    let dir = TestDir::new("bns");
+    let dir = scratch("losat-pmerge-bns");
     check(
         &lc874_9800(&dir),
         &fasta("LC738868.fasta"),

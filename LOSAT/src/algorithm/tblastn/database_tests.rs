@@ -269,6 +269,7 @@ fn reading() -> ReportReading<'static, 'static> {
         pairwise: None,
         gapped: true,
         seen: Default::default(),
+        records: false,
     }
 }
 

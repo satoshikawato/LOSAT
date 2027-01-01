@@ -34,8 +34,6 @@ RUST_FILES = f":(glob){TESTS}/**/*.rs"
 OLD_DIRS = "(?:temp|reach|run_local)_support"
 OLD_WAY = re.compile(rf'CARGO_BIN_EXE_losat|^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+{OLD_DIRS}\b|#\[path\s*=\s*"[^"]*\b{OLD_DIRS}/',
                      re.MULTILINE)
-ADD_SUPPORT = ('If its suite (LOSAT/tests/suites/<suite>.rs) does not declare the module yet, add '
-               '`#[path = "../support/mod.rs"] mod support;` there.')
 
 
 def old_way(text: str) -> bool:
@@ -104,7 +102,7 @@ def main() -> int:
             problems.append(f"{path}: starts `losat` itself (`env!(\"CARGO_BIN_EXE_losat\")`) or takes an older helper module "
                             "(`temp_support`, `reach_support`, `run_local_support`), which it did not in the base commit. Use "
                             f"`crate::support` (`support::losat()`, `support::temp`, `support::reach`, `support::run_local`), "
-                            f"{TESTS}/support/mod.rs. {ADD_SUPPORT}")
+                            f"{TESTS}/support/mod.rs.")
     for problem in problems:
         print(problem, file=sys.stderr)
     if problems:

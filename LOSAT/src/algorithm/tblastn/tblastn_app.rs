@@ -3625,6 +3625,7 @@ fn search(
             pairwise: pairwise_reading(&resolved, &outputs.formats),
             gapped: resolved.gapped,
             seen: query_bioseqs.numbered_from(0),
+            records: outputs.hits.is_some(),
         };
         let titled = (database, &titles, reading, pssm.is_some());
         if let Some(stop) = super::database::title_stop(titled, &results, &spans, failed_at)? {

@@ -6,11 +6,12 @@
 //! `x_xdrop_avx2_tests.rs`.
 use super::super::tests::{
     assert_scalar, col_seq, only_row_gap_too_wide, random_problem, reference, row_data, row_seq,
-    Problem, Rng,
+    Problem,
 };
 use super::super::x_capture::load_dir;
 use super::super::{x_kernels_run, xdrop_align, SCRIPT_SUB};
 use super::*;
+use crate::utils::random_tests::Random;
 
 /// The kernels of this file; `m8` selects the 8-bit lanes.
 ///
@@ -67,17 +68,17 @@ fn w128_row_tables_match_build_row_table() {
         32767,
         i32::MAX,
     ];
-    let mut rng = Rng(0x5151_7A7A_0101_2324);
+    let mut rng = Random::xorshift(0x5151_7A7A_0101_2324);
     let mut accepted = 0usize;
     for _ in 0..3000 {
         let rare = rng.below(8) == 0;
-        let pick = |rng: &mut Rng| {
+        let pick = |rng: &mut Random| {
             if rare && rng.below(50) == 0 {
                 special[rng.below(special.len() as u64) as usize]
             } else if rng.below(10) == 0 {
                 special[rng.below(14) as usize]
             } else {
-                rng.below(300) as i32 - 150
+                rng.below(300) - 150
             }
         };
         let mut m = [[0i32; 28]; 28];
@@ -123,7 +124,7 @@ fn w128_fill_cols_matches_scalar_loop() {
         eprintln!("no SSE4.1: skipped");
         return;
     }
-    let mut rng = Rng(0x0BAD_C0DE_1234_5678);
+    let mut rng = Random::xorshift(0x0BAD_C0DE_1234_5678);
     let mut vector_blocks = 0usize;
     for case in 0..4000 {
         let len = rng.below(200) as usize;
@@ -193,7 +194,7 @@ fn w128_fill_cols_matches_scalar_loop() {
 
 /// Repetitive sequences: every diagonal scores alike, so each row keeps the widest band
 /// x_drop allows.
-fn repeat_problem(rng: &mut Rng, n: usize, scale: i32, len: usize) -> Problem {
+fn repeat_problem(rng: &mut Random, n: usize, scale: i32, len: usize) -> Problem {
     let mut p = random_problem(rng, n, scale, 1);
     let letters = (n - 1) as u64;
     let period = 1 + rng.below(3) as usize;
@@ -209,7 +210,7 @@ fn repeat_problem(rng: &mut Rng, n: usize, scale: i32, len: usize) -> Problem {
     p
 }
 
-fn junk(rng: &mut Rng, k: usize) -> Vec<u8> {
+fn junk(rng: &mut Random, k: usize) -> Vec<u8> {
     (0..k)
         .map(|_| match rng.below(4) {
             0 => FENCE_SENTRY,
@@ -235,7 +236,7 @@ fn w128_kernels_match_scalar_loops_on_random_problems() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(600);
-    let mut rng = Rng(0x7F4A_7C15_D1B5_4A33);
+    let mut rng = Random::xorshift(0x7F4A_7C15_D1B5_4A33);
     let mut scw = XdropScratch::new();
     // [width 8 / 16][tb][reverse]
     let mut handled = [[[0usize; 2]; 2]; 2];
@@ -267,38 +268,30 @@ fn w128_kernels_match_scalar_loops_on_random_problems() {
         };
         let (go, ge, x) = match kind {
             0 => (11 * scale, scale, 38 * scale),
-            1 => (11 * scale, scale, 64 * scale + rng.below(5) as i32),
+            1 => (11 * scale, scale, 64 * scale + rng.below(5)),
             2 => (5 * scale, 2 * scale, 33 * scale),
             3 => (5 * scale, 2 * scale, 110 * scale),
             4 => (
-                rng.below(12) as i32 * scale,
-                (1 + rng.below(3) as i32) * scale,
-                (3 + rng.below(150) as i32) * scale,
+                rng.below(12) * scale,
+                (1 + rng.below(3)) * scale,
+                (3 + rng.below(150)) * scale,
             ),
             5 => (9 * scale, scale, 3 * scale),
             // wide bands (more than 256 cells on 16-bit lanes)
-            6 => (
-                rng.below(12) as i32 * scale,
-                scale,
-                (150 + rng.below(450) as i32) * scale,
-            ),
+            6 => (rng.below(12) * scale, scale, (150 + rng.below(450)) * scale),
             // small costs for the 8-bit lanes
-            7 => (
-                rng.below(8) as i32,
-                1 + rng.below(5) as i32,
-                10 + rng.below(80) as i32,
-            ),
+            7 => (rng.below(8), 1 + rng.below(5), 10 + rng.below(80)),
             // the row-gap test of the 8-bit lanes (16 * ge - goe around 128)
             8 => {
-                let ge = 8 + rng.below(4) as i32;
-                let go = rng.below(45) as i32;
-                (go, ge, go + ge + rng.below(30) as i32)
+                let ge = 8 + rng.below(4);
+                let go = rng.below(45);
+                (go, ge, go + ge + rng.below(30))
             }
             // 16-bit lanes with gap_extend up to their limit (8 * ge <= 32767)
             _ => {
-                let ge = 1000 + rng.below(3096) as i32;
-                let go = rng.below(2000) as i32;
-                (go, ge, go + ge + rng.below(4000) as i32)
+                let ge = 1000 + rng.below(3096);
+                let go = rng.below(2000);
+                (go, ge, go + ge + rng.below(4000))
             }
         };
         let len1 = p.q.len();
@@ -617,7 +610,7 @@ fn w128_replay_captured_problems() {
 #[test]
 fn row_gap_past_8bit_lanes_matches_scalar_loops() {
     const ROUTES: [&str; 3] = ["xdrop_align", "x_w128", "256-bit"];
-    let mut rng = Rng(0x6A09_E667_F3BC_C909);
+    let mut rng = Random::xorshift(0x6A09_E667_F3BC_C909);
     let mut sc = XdropScratch::new();
     // calls run: [route][so / tb][byte / four-bit trace][forward / reversed]
     let mut runs = [[[[0usize; 2]; 2]; 2]; 3];
@@ -625,7 +618,7 @@ fn row_gap_past_8bit_lanes_matches_scalar_loops() {
     let (mut gaps, mut long_gaps, mut fences, mut moved) = (0usize, 0usize, 0usize, 0usize);
     for case in 0..900 {
         let ge = if case % 3 == 0 {
-            9 + rng.below(4) as i32
+            9 + rng.below(4)
         } else {
             9 + (case as i32 * 7) % 55
         };

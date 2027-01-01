@@ -79,11 +79,41 @@ fn the_partition_cuts_only_groups_wider_than_a_slice() {
     let parts = x_partition(&[(0, 1000), (1000, 1500)], 100, 600).expect("a cut");
     assert_eq!(parts[0].len(), 10);
     assert_eq!(parts[1], vec![1000]);
-    assert_eq!(
-        X_QSLICE_MIN_SPAN_THREADS.div_ceil(8),
-        768 << 10,
-        "8 threads: groups of 768 Ki letters or more"
-    );
+}
+
+// No NCBI counterpart: the built-in rules (module doc): from which span each target cuts a group,
+// at which threads, and the rule this build takes.
+#[test]
+fn the_built_in_rules_cut_from_their_bounds() {
+    let cuts = |rule: XSliceRule, letters: i32, threads: usize| {
+        x_partition(&[(1, 1 + letters)], rule.letters, rule.min_len(threads)).is_some()
+    };
+    // x86-64: the span times the threads, 6 Mi letters.
+    for (threads, least) in [
+        (1, 6 << 20),
+        (4, 1536 << 10),
+        (8, 768 << 10),
+        (16, 384 << 10),
+    ] {
+        assert!(cuts(X_RULE_X86_64, least, threads), "{threads}");
+        assert!(!cuts(X_RULE_X86_64, least - 1, threads), "{threads}");
+    }
+    // aarch64: the span alone, 640 Ki letters.
+    let least = 640 << 10;
+    for threads in [1, 4, 16, 128] {
+        assert!(cuts(X_RULE_AARCH64, least, threads), "{threads}");
+        assert!(!cuts(X_RULE_AARCH64, least - 1, threads), "{threads}");
+    }
+    // However many the threads, never a group that one slice holds.
+    let slice = X_QSLICE_LETTERS as i32;
+    assert!(!cuts(X_RULE_X86_64, slice, 1 << 20));
+    assert!(cuts(X_RULE_X86_64, slice + 1, 1 << 20));
+    let expected = match std::env::consts::ARCH {
+        "x86_64" => Some(X_RULE_X86_64),
+        "aarch64" => Some(X_RULE_AARCH64),
+        _ => None,
+    };
+    assert_eq!(X_BUILT_IN, expected);
 }
 
 // No NCBI counterpart: the cut of the lookup locations (module doc, item 5): every word start of

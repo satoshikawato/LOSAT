@@ -2895,9 +2895,9 @@ fn preliminary_profile<'a>(
     }
 }
 
-/// LOSAT's refusal of a stop of a split batch's chunks (`SplitBatchSteps`), after the reports of
-/// the batches before (the form of PD-LOSAT-NCBI-DEFECTS 1.40 for a refusal in the middle of a
-/// run).
+/// LOSAT's refusal of a stop of a split batch's chunks (`SplitBatchSteps`), or of a window without
+/// a diagonal table in a batch or chunk (`run_preliminary_subjects`), after the reports of the
+/// batches before (the form of PD-LOSAT-NCBI-DEFECTS 1.40 for a refusal in the middle of a run).
 fn split_batch_stop(refusal: anyhow::Error) -> anyhow::Error {
     anyhow::Error::new(crate::blastinput::app::ErrorAfterBatchReports::new(refusal))
 }
@@ -3843,6 +3843,18 @@ fn run_preliminary_subjects(
     pool: Option<&SearchPool<'_>>,
     observer: Option<&mut StageDBoundaryTrace>,
 ) -> Result<Vec<Option<KappaResultHitList>>> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:52-57
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:65-88
+    // The diagonal table is of the concatenated query of the batch or chunk (each query and the
+    // sentinel after it but the last's) and the window. The refusal comes where NCBI's search of
+    // the batch hangs: after the reports of the batches before (`ErrorAfterBatchReports`).
+    let rooms: i64 = inputs.query_lengths.iter().map(|&l| i64::from(l) + 1).sum();
+    crate::blastinput::app::check_diag_table_window(
+        i32::try_from(rooms - 1).unwrap_or(i32::MAX),
+        inputs.search.window,
+        "TBLASTN",
+    )
+    .map_err(split_batch_stop)?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:303-342
     // `-best_hit_overhang` / `-best_hit_score_edge` select NCBI's best hit writer, else
     // `-culling_limit` its culling writer, in place of the collector, once per call (the options

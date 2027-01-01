@@ -9758,3 +9758,6 @@ fn a_call_that_fails_keeps_the_messages_given_before_the_error() {
     assert!(batches.next().unwrap().is_err());
     assert!(batches.failed_query_messages().is_empty());
 }
+
+#[path = "library_api/columns.rs"]
+mod columns;

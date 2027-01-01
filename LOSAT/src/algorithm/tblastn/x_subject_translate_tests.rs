@@ -10,6 +10,7 @@ use crate::algorithm::tblastx::translation::generate_frames;
 use crate::algorithm::tblastx::x_packed_translate::{x_phase_one_w128, x_phase_residues_w128};
 use crate::config::ScoringMatrix;
 use crate::utils::genetic_code::GeneticCode;
+use crate::utils::random_tests::Random;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_encoding.c:95-103 and
 // c++/src/algo/blast/api/blast_objmgr_tools.cpp:427-474,515-520
@@ -125,15 +126,8 @@ fn x_plan_difference(
 
 /// `length` letters of `alphabet`, drawn by a fixed linear congruential sequence.
 fn letters(alphabet: &[u8], length: usize, seed: u64) -> Vec<u8> {
-    let mut state = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-    (0..length)
-        .map(|_| {
-            state = state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            alphabet[(state >> 33) as usize % alphabet.len()]
-        })
-        .collect()
+    let state = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+    Random::lcg(state).picks(alphabet, length)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:441-450
@@ -1128,14 +1122,9 @@ fn x_lean_plans_are_the_plans_without_residues() {
 fn x_units_of_a_frame_of_three_chunks_read_the_frames_residues() {
     use crate::sequence::packed_subject::PackedNucleotide;
     let length: usize = 30_000_301;
-    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut random = Random::lcg(0x9E37_79B9_7F4A_7C15);
     let packed: Vec<u8> = (0..length.div_ceil(4))
-        .map(|_| {
-            state = state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            (state >> 56) as u8
-        })
+        .map(|_| (random.next() >> 23) as u8)
         .collect();
     let store = PackedNucleotide::from_stored(&packed, length, &[]);
     let plan = x_packed_plan(&store, 1, &XPlanHome::Search).unwrap();

@@ -4,6 +4,7 @@
 //! official psiblast and tblastn (`F/d3a/fg/out/ncbi`).
 
 use super::*;
+use crate::utils::random_tests::Random;
 
 const TEXT: &[u8] = b"PssmWithParameters ::= {\n  pssm {\n    isProtein TRUE\n  }\n}\n";
 
@@ -108,15 +109,7 @@ impl std::io::Read for Pieces<'_> {
 fn mixed_bytes(seed: u64, len: usize) -> Vec<u8> {
     const ALPHABET: &[u8] =
         b"ACGTacgtNXZ>{}-#;!: \t\r\n\x0b\x00\x01\x7f\x80\xef\xbb\xbf0123456789|.,+";
-    let mut state = seed;
-    (0..len)
-        .map(|_| {
-            state = state
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            ALPHABET[(state >> 33) as usize % ALPHABET.len()]
-        })
-        .collect()
+    Random::lcg(seed).picks(ALPHABET, len)
 }
 
 /// `EnsureStats` as NCBI writes it: line by line (`\r`, `\n`, either ends one), `\n` appended to each non-empty

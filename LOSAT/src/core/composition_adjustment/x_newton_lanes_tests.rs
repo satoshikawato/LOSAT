@@ -5,21 +5,14 @@ use super::super::adjust_scores::{
 use super::super::redo_alignment::BlastCompoAdjustMode;
 use super::*;
 use crate::config::ScoringMatrix;
-
-// No NCBI counterpart: random number generator of the test; it does not change any value NCBI computes.
-fn xorshift(state: &mut u64) -> f64 {
-    *state ^= *state << 13;
-    *state ^= *state >> 7;
-    *state ^= *state << 17;
-    (*state >> 11) as f64 / (1u64 << 53) as f64
-}
+use crate::utils::random_tests::Random;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1385-1399
 // Test problems: realistic ones through `x_newton_input` (BLOSUM62 joint probabilities as q,
 // compositions of random sequences with biased letter frequencies, pseudocounts), and harder
 // ones with random q, compositions and relative entropies.
 fn test_problems() -> Vec<NewtonInput> {
-    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut random = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let matrix_info = build_matrix_info(ScoringMatrix::Blosum62, 0.3176).unwrap();
     let workspace = BlastCompositionWorkspace::new_blosum62();
     let mut problems = Vec::new();
@@ -29,15 +22,15 @@ fn test_problems() -> Vec<NewtonInput> {
         attempts += 1;
         let mut weights = [0.0f64; 20];
         for w in weights.iter_mut() {
-            *w = 0.05 + xorshift(&mut state).powi(3) * 4.0;
+            *w = 0.05 + random.unit().powi(3) * 4.0;
         }
         let total: f64 = weights.iter().sum();
         let mut sequences = Vec::new();
         for _ in 0..2 {
-            let len = 30 + (xorshift(&mut state) * 900.0) as usize;
+            let len = 30 + (random.unit() * 900.0) as usize;
             let mut seq = Vec::with_capacity(len);
             for _ in 0..len {
-                let mut u = xorshift(&mut state) * total;
+                let mut u = random.unit() * total;
                 let mut letter = 0usize;
                 while letter < 19 && u >= weights[letter] {
                     u -= weights[letter];
@@ -52,7 +45,7 @@ fn test_problems() -> Vec<NewtonInput> {
             sequences.push(seq);
             // the second sequence uses other weights
             for w in weights.iter_mut() {
-                *w = 0.05 + xorshift(&mut state).powi(2) * 2.0;
+                *w = 0.05 + random.unit().powi(2) * 2.0;
             }
         }
         let query = read_aa_composition(&sequences[0]);
@@ -88,7 +81,7 @@ fn test_problems() -> Vec<NewtonInput> {
             let mut total = 0.0;
             let q = std::rc::Rc::make_mut(&mut input.q);
             for v in q.iter_mut() {
-                *v = 1.0e-4 + xorshift(&mut state).powi(2);
+                *v = 1.0e-4 + random.unit().powi(2);
                 total += *v;
             }
             for v in q.iter_mut() {
@@ -99,8 +92,8 @@ fn test_problems() -> Vec<NewtonInput> {
         }
         let (mut sr, mut sc) = (0.0, 0.0);
         for k in 0..N {
-            input.row[k] = 0.002 + xorshift(&mut state).powi(3);
-            input.col[k] = 0.002 + xorshift(&mut state).powi(3);
+            input.row[k] = 0.002 + random.unit().powi(3);
+            input.col[k] = 0.002 + random.unit().powi(3);
             sr += input.row[k];
             sc += input.col[k];
         }
@@ -109,9 +102,9 @@ fn test_problems() -> Vec<NewtonInput> {
             input.col[k] /= sc;
         }
         input.relative_entropy = match case % 4 {
-            0 => 0.05 + xorshift(&mut state),
+            0 => 0.05 + random.unit(),
             1 => 0.44,
-            2 => 1.5 + 2.0 * xorshift(&mut state),
+            2 => 1.5 + 2.0 * random.unit(),
             _ => 1.0e-3,
         };
         problems.push(input);

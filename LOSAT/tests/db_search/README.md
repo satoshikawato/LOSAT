@@ -1440,8 +1440,8 @@ Review 2 (`ids/psr_gz.faa`: `gb|SSS00001.1|` identical to the query, `gb|AAA0000
 and `gb|NNN00001.1|`, queries `ids/psr_qp.fna` and `ids/psr_qm.fna`): `db.id.psr.last.k2.*` is `psr_k` with
 `-inclusion_ethresh 1e-135 -max_target_seqs 2` (outfmt 6 and 0, the last row of the PSSM's multiple alignment) and
 `db.id.psr.gz.r2m2.6` the same search of `psr_gz`. A giim id is refused wherever a report reads its sequence, but
-for TBLASTX, which writes the hit as itself (`db.id.psr.gim.tbx6s`, `tbx0`: NCBI's bytes with `bbm|456` in the place of
-`gim|456`, put back). The rows
+for TBLASTX and TBLASTN, which write the hit as itself (`db.id.psr.gim.tbx6s`, `tbx0`, and `tn6s`, `tn0` with the query
+`ids/psr_qg.faa`, a part of `gim|456` in frame 3: NCBI's bytes with `bbm|456` in the place of `gim|456`, put back). The rows
 `db.id.psr.gim.bp6q`, `bnm6q` and `tbx6q` (`qseqid`, which reads nothing of the subject; the blastn row has NCBI's
 `Error pre-fetching sequence data` warning in its `.err`) are NCBI's bytes, and `db.id.psr.gim.bp6.reject`,
 `bnm6.reject` and `ni.reject` (psiblast with three rounds; `sseqid`, where NCBI writes `Unknown`) are LOSAT's refusals.
@@ -3265,6 +3265,7 @@ The rows `db.tmask.tx.hard.{nib,nia_nib}.nident.6` (PR #2579) read inputs writte
 aligned to `ni_q.fna` in frames 1/-3 with one identical residue, whose codon has the masked base (61); and
 `ni_a.fna`, another sequence of the same id (`nid1`). The frame's masked part starts one residue past that codon, so the
 HSP holds the residue, and the engine leaves it out of its count: NCBI's `nident` is 0 alone and 1 beside `pident`.
+`db.tmask.tn.hard.nia_nib.nident.6` is TBLASTN's search of the two with `ni_qp.faa`, the residues of `ni_q.fna` in frame 1.
 
 ```
 python3 ../make_dbmaskt_nident.py .

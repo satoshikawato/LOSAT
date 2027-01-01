@@ -107,6 +107,33 @@ Packed records were measured on the same pieces with a development build after v
 - **Searches:**
   - `run_collect(&search, inputs, &formats)`: returns `Outcome` (`reports[i].bytes`, `reports[i].spans` HSP byte ranges, `hsps`, `query_stats` [effective search space, length adjustment, lambda, K, H], `query_messages`, `rounds`, `diagnostics`); fails as a whole if any requested format is refused; ask for the other formats without it. In rare cases, a format that fails or is refused on its own command line is still written and the call succeeds, or a format's report differs from what its command line writes; to be sure of a format, run it alone on the command line.
   - `run_batches(&search, inputs)`: yields the same results one NCBI query batch at a time (`Batch`: `query_indices`, `hsps`, `query_stats`, `query_messages`, `rounds`, `diagnostics`; bounded memory, progress). With a database, one call opens it once for all its batches, and each further call to a free function (`run` included) opens it again, even while a session is open; the calls of a session share one opening (`open_session` below). Later batches do not see earlier batches' queries; outside `blastx` and `tblastx`, they refuse a `-subject` record matched as an earlier query. A running search stops only between two query batches, when the program drops the `Batches` of `run_batches` or `run_batches_written` instead of asking for the next one (`run_collect` and `run_to_file` run to their end, and `run` too unless a writer returns an error). A program that must stop a search at any moment runs the `losat` executable as a child process and ends that process.
+    - **Extra `-outfmt 6` columns (`with_columns` / `take_columns`):** Call `.with_columns(Columns::parse([...])?)` on a `Batches` iterator (from `run_batches`, `run_batches_written`, `Session::batches`, or `Session::batches_written`; `run` and `run_collect` take report format strings instead) to read `-outfmt 6` fields that `HspRecord` lacks, such as titles, taxonomy, query coverages, `btop`, `frames`, and the other ID forms. `Columns::parse` accepts the 50 field names of `-outfmt 6` ([Output formats](../output-formats.md#field-names)) and `std`; repeats count once, and unknown or `-`-prefixed names return `Error::Argv`. After each `next()` returns `Some(Ok(batch))`, call `batches.take_columns()` once for that batch's `Option<ColumnValues>` (index `n` matches `batch.hsps[n]`; a zero-HSP batch returns empty columns, an error or a second call returns `None`, and the next `next()` drops untaken columns). `Batch::diagnostics` also receives messages from those columns (such as a missing `taxdb` warning when plural taxonomy names are requested), and a batch fails if a requested column fails in the report (for example, `sallacc` on a subject defline without an ID).
+    - **Fields already in `HspRecord`:** `HspRecord` already holds 24 `-outfmt 6` fields (`Column::in_record`): the 12 `std` columns (`qaccver`, `saccver`, `pident` via `percent_identity()`, `length`, `mismatch`, `gapopen`, `qstart`, `qend`, `sstart`, `send`, `evalue`, `bitscore`), `ppos` (via `percent_positives()`, unrounded), and `score`, `nident`, `positive`, `gaps`, `qlen`, `slen`, `qframe`, `sframe`, `sstrand`, `qseq`, `sseq`. `ColumnValues` holds the other 26, as far as you named them (`get` returns `None` for any other column): `ColumnData::Int(Vec<Option<i64>>)` (`None` for `N/A`) for `qgi`, `sgi`, `staxid`, `qcovhsp`, `qcovs`, and `qcovus`, and `ColumnData::Text(TextColumn)` (raw report bytes; `N/A` stays text; lists keep `;` or `<>` separators) for the remaining 20 (titles, taxonomy names and `staxids`, `frames`, `btop`, and the other ID forms). Titles and taxonomy come from a database: for subject records (`Inputs::new`) they are `N/A`.
+    - **`qcovs` and `qcovus` across batches:** Because each batch searches only its own queries, a batch asking for `qcovs` or `qcovus` can be refused for a query that matches two sequences with matching IDs when only a later batch shows that they are copies of one record. Ask without those two columns, or write them in a `-outfmt 6` report with `run` or `run_collect`.
+    ```rust
+    use losat::api::{
+        read_inputs, run_batches, validate, Column, ColumnData, Columns, Inputs, Program,
+    };
+
+    fn batch_titles() -> Result<(), Box<dyn std::error::Error>> {
+        let search = validate(Program::Blastp, &[])?;
+        let query = std::fs::read("query.faa")?;
+        let (queries, _) = read_inputs(&search, &query, b"")?;
+        let title = Column::from_name("stitle").expect("a column");
+        let mut batches = run_batches(&search, Inputs::database(&queries, "swissprot"))?
+            .with_columns(Columns::parse(["stitle"])?);
+        while let Some(batch) = batches.next() {
+            let batch = batch?;
+            let columns = batches.take_columns().expect("asked for");
+            if let Some(ColumnData::Text(titles)) = columns.get(title) {
+                for (hsp, title) in batch.hsps.iter().zip(titles.iter()) {
+                    println!("{:e} {}", hsp.e_value, String::from_utf8_lossy(title));
+                }
+            }
+        }
+        Ok(())
+    }
+    ```
   - `run(&search, inputs, &mut reports, &mut diagnostics)`: streams reports to writers.
   - `run_to_file(&search, inputs, outfmt, path, &mut diagnostics)`: writes `-out` (required for `-outfmt 13` and `14` side files).
   - `run_collect_written` / `run_batches_written`: `run_collect` / `run_batches` whose error is a `Failed` (`error`; `reports`, the bytes written to each requested format before it, empty for a format whose search did not start; `diagnostics`), what `run`'s writers hold at that error (`run_batches_written` writes no report, and its error of the query batch size from the environment, `BATCH_SIZE` or blastn's `CHUNK_SIZE`, comes without the run's warnings before it); a batch that fails leaves what it wrote before its error in `Batches::failed_diagnostics()`.

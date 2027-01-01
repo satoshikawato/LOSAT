@@ -683,28 +683,28 @@ fn last_hit_fits_edges() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:52-61
 #[test]
-fn guard_edges() {
+fn band_edges() {
     let window = 40;
     // Query length just under a power of two: slack = window, contexts far longer, long
-    // subject: no unit path.
+    // subject: a band batch.
     let ql = (1 << 20) - window;
     let size = diag_array_size_for(ql, window);
     assert_eq!(size, 1 << 20);
-    assert!(!guard(ql as usize / 6, 1_000_000, ql, size));
-    // Same query, subject chunk within the slack: no aliasing, units exact.
-    assert!(guard(ql as usize / 6, window as usize, ql, size));
-    assert!(!guard(ql as usize / 6, window as usize + 1, ql, size));
+    assert!(x_band(ql as usize / 6, 1_000_000, ql, size));
+    // Same query, subject chunk within the slack: none, and one letter longer: one.
+    assert!(!x_band(ql as usize / 6, window as usize, ql, size));
+    assert!(x_band(ql as usize / 6, window as usize + 1, ql, size));
     // One letter longer: the table doubles, the slack covers every context.
     let size2 = diag_array_size_for(ql + 1, window);
     assert_eq!(size2, 1 << 21);
-    assert!(guard((ql as usize + 1) / 6, 5_000_000, ql + 1, size2));
-    // Context exactly the slack long passes, one more letter fails.
+    assert!(!x_band((ql as usize + 1) / 6, 5_000_000, ql + 1, size2));
+    // Contexts of exactly the slack: none, one letter longer: a band batch.
     let slack = (size2 - (ql + 1)) as usize;
-    assert!(guard(slack, 5_000_000, ql + 1, size2));
-    assert!(!guard(slack + 1, 5_000_000, ql + 1, size2));
+    assert!(!x_band(slack, 5_000_000, ql + 1, size2));
+    assert!(x_band(slack + 1, 5_000_000, ql + 1, size2));
     // p03 and d04 (map §5).
-    assert!(guard(95_687, 98_048, 574_123, 1 << 20));
-    assert!(guard(220_702, 202_064, 1_324_217, 1 << 21));
+    assert!(!x_band(95_687, 98_048, 574_123, 1 << 20));
+    assert!(!x_band(220_702, 202_064, 1_324_217, 1 << 21));
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:560-573
@@ -803,7 +803,7 @@ fn random_cases_with_and_without_aliasing() {
         let query_length = query_length_of(&contexts);
         let size = diag_array_size_for(query_length, window);
         let max_ctx = contexts.iter().map(|c| c.aa_len).max().unwrap_or(0);
-        if !guard(max_ctx, s_len, query_length, size) {
+        if x_band(max_ctx, s_len, query_length, size) {
             continue;
         }
         if s_len as i64 > (size - query_length) as i64 {
@@ -822,7 +822,7 @@ fn random_cases_with_and_without_aliasing() {
     assert!(aliased > 20, "aliased {aliased}");
 }
 
-// No NCBI counterpart: LOSAT_X_TBXBAND (module doc item 3). Batches the first guard rejects: a
+// No NCBI counterpart: band batches (`x_band`; module doc item 3): a
 // context and the subject longer than the slack, the subject made of stretches copied from the
 // long context so that extensions run past `slack + 3 + (wordsize - 1)` letters, the bound the
 // earlier argument could not exclude. The units' lists are the masked reference's in every
@@ -830,7 +830,7 @@ fn random_cases_with_and_without_aliasing() {
 //
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:519-524,596-599
 #[test]
-fn units_equal_the_masked_reference_where_the_first_guard_fails() {
+fn units_equal_the_masked_reference_in_band_batches() {
     let mut rng = Rng(0x7e57_ab1e_5eed_0001);
     let alphabets = [aa("AW"), aa("ACW"), aa("ACDEKW")];
     let window = 40;
@@ -865,7 +865,7 @@ fn units_equal_the_masked_reference_where_the_first_guard_fails() {
         let query_length = query_length_of(&contexts);
         let size = diag_array_size_for(query_length, window);
         let max_ctx = contexts.iter().map(|c| c.aa_len).max().unwrap_or(0);
-        if guard(max_ctx, s_len, query_length, size) {
+        if !x_band(max_ctx, s_len, query_length, size) {
             continue;
         }
         assert!(last_hit_fits(s_len, query_length, size));
@@ -1687,88 +1687,37 @@ fn decide_checks_the_gates_and_the_guard() {
     // One context of 216 letters: the table has 256 cells and the slack is 40.
     let (_, contexts) = lookup_for(&[frame(1, &random_residues(&mut rng, 216, &alphabet))]);
     let query_length = query_length_of(&contexts);
-    let diag_array_size = diag_array_size_for(query_length, window);
-    assert_eq!((query_length, diag_array_size), (216, 256));
-    let short = [FastaRecord::new("", b"s", &[b'A'; 120])];
-    let long = [
-        FastaRecord::new("", b"s", &[b'A'; 30]),
-        FastaRecord::new("", b"l", &[b'A'; 123]),
-    ];
-    let none: [FastaRecord; 0] = [];
-    let decision_band =
-        |subjects: &[FastaRecord], reference_loop: bool, chunk_switches: bool, band: bool| {
+    let table = diag_array_size_for(query_length, window);
+    assert_eq!((query_length, table), (216, 256));
+    let decision =
+        |bases: &[usize], diag_array_size: i32, reference_loop: bool, chunk_switches: bool| {
+            let records: Vec<FastaRecord> = bases
+                .iter()
+                .map(|&n| FastaRecord::new("", b"s", &vec![b'A'; n]))
+                .collect();
             decide(&XGates {
                 contexts: &contexts,
                 query_length,
                 diag_array_size,
-                subjects: crate::algorithm::tblastx::subjects::Subjects::Fasta(subjects),
+                subjects: crate::algorithm::tblastx::subjects::Subjects::Fasta(&records),
                 reference_loop,
                 chunk_switches,
-                band,
-                unit_mask: false,
             })
         };
-    let decision = |subjects: &[FastaRecord], reference_loop: bool, chunk_switches: bool| {
-        decision_band(subjects, reference_loop, chunk_switches, false)
-    };
-    assert_eq!(decision(&short, false, false), XDecision::Units);
-    assert_eq!(decision(&none, false, false), XDecision::Units);
-    assert_eq!(decision(&long, false, false), XDecision::Guard);
-    assert_eq!(decision(&short, true, false), XDecision::Gate);
-    assert_eq!(decision(&short, false, true), XDecision::Gate);
-    // The gates come before the guard, as in the counters of LOSAT_X_STATS.
-    assert_eq!(decision(&long, true, false), XDecision::Gate);
-    // LOSAT_X_TBXBAND: the first guard is not applied; the gates still are.
-    assert_eq!(decision_band(&long, false, false, true), XDecision::Units);
-    assert_eq!(decision_band(&short, false, false, true), XDecision::Units);
-    assert_eq!(decision_band(&long, true, false, true), XDecision::Gate);
-    assert_eq!(decision_band(&short, false, true, true), XDecision::Gate);
-    // The memory rule: a subject chunk longer than the table's 256 cells keeps the guard.
-    let longer = [FastaRecord::new("", b"l", &[b'A'; 3 * 257])];
-    let fits = [FastaRecord::new("", b"l", &[b'A'; 3 * 256])];
-    assert_eq!(decision_band(&longer, false, false, true), XDecision::Guard);
-    assert_eq!(decision_band(&fits, false, false, true), XDecision::Units);
+    // Within the slack, no subject, a band batch, and one with a chunk longer than the table.
+    for bases in [&[120][..], &[], &[30, 123], &[3 * 257]] {
+        assert_eq!(decision(bases, table, false, false), XDecision::Units);
+        assert_eq!(decision(bases, table, true, false), XDecision::Gate);
+        assert_eq!(decision(bases, table, false, true), XDecision::Gate);
+    }
+    assert!(!x_band(216, 40, query_length, table) && x_band(216, 41, query_length, table));
     assert!(x_band_fits(256, 256) && !x_band_fits(257, 256));
-    // LOSAT_X_TBXUNITMASK: the memory rule is not applied; the gates and the second guard still are.
-    let decision_mask = |subjects: &[FastaRecord], reference_loop: bool| {
-        decide(&XGates {
-            contexts: &contexts,
-            query_length,
-            diag_array_size,
-            subjects: crate::algorithm::tblastx::subjects::Subjects::Fasta(subjects),
-            reference_loop,
-            chunk_switches: false,
-            band: true,
-            unit_mask: true,
-        })
-    };
-    assert_eq!(decision_mask(&longer, false), XDecision::Units);
-    assert_eq!(decision_mask(&fits, false), XDecision::Units);
-    assert_eq!(decision_mask(&longer, true), XDecision::Gate);
-    // The second guard (`last_hit_fits`): with a window just under 2^29 the slack is almost
-    // 2^29, so the first guard holds for the short subject and the units still do not run.
+    // The guard (`last_hit_fits`): with a window just under 2^29 the slack is almost 2^29. The gates
+    // come before it, as in the counters of LOSAT_X_STATS.
     let wide = diag_array_size_for(query_length, 536_870_000);
     assert_eq!(wide, 1 << 29);
-    assert!(guard(216, 40, query_length, wide));
-    let gates = XGates {
-        contexts: &contexts,
-        query_length,
-        diag_array_size: wide,
-        subjects: crate::algorithm::tblastx::subjects::Subjects::Fasta(&short),
-        reference_loop: false,
-        chunk_switches: false,
-        band: false,
-        unit_mask: false,
-    };
-    assert_eq!(decide(&gates), XDecision::Guard);
-    // LOSAT_X_TBXBAND does not lift the second guard.
-    assert_eq!(
-        decide(&XGates {
-            band: true,
-            ..gates
-        }),
-        XDecision::Guard
-    );
+    assert_eq!(decision(&[120], wide, false, false), XDecision::Guard);
+    assert_eq!(decision(&[120], wide, true, false), XDecision::Gate);
 }
 
 // No NCBI counterpart: LOSAT_X_TBXFEWGROUPS's groups: two units per thread on the longest
@@ -3514,10 +3463,10 @@ fn wide_groups_of_4_letter_words_equal_build_groups() {
     }
 }
 
-// No NCBI counterpart: LOSAT_X_TBXQSLICE never sends a batch to the reference frame loop. Three
+// No NCBI counterpart: LOSAT_X_TBXQSLICE cuts no batch whose units need masked tables. Three
 // frames of 690,000 letters (one strand of a 2.07 Mb query, a reference table of 2^21 cells) are cut
 // by the built-in rule where the units may keep unmasked tables, and not where a subject chunk is
-// longer than that table: `decide` takes the units there too, on LOSAT_X_TBXUNITMASK's tables.
+// longer than that table: the units of that batch take LOSAT_X_TBXUNITMASK's tables.
 #[test]
 fn a_batch_that_needs_masked_tables_is_not_cut() {
     let mut rng = Rng(13);
@@ -3541,17 +3490,11 @@ fn a_batch_that_needs_masked_tables_is_not_cut() {
     assert_eq!(diag_array_size, 1 << 21);
     let (built_in_x86, built_in_arm) =
         (cfg!(target_arch = "x86_64"), cfg!(target_arch = "aarch64"));
-    // The subject's bases, whether the units may keep unmasked tables, and the decisions without
-    // LOSAT_X_TBXUNITMASK and with it.
-    for (bases, unmasked, off, on) in [
-        (3 * 1_000_000, true, XDecision::Units, XDecision::Units),
-        (3 << 21, true, XDecision::Units, XDecision::Units),
-        (
-            3 * ((1 << 21) + 1),
-            false,
-            XDecision::Guard,
-            XDecision::Units,
-        ),
+    // The subject's bases, and whether the units may keep unmasked tables.
+    for (bases, unmasked) in [
+        (3 * 1_000_000, true),
+        (3 << 21, true),
+        (3 * ((1 << 21) + 1), false),
     ] {
         let subject = [FastaRecord::new("", b"s", &vec![b'A'; bases])];
         let subjects = crate::algorithm::tblastx::subjects::Subjects::Fasta(&subject);
@@ -3560,19 +3503,15 @@ fn a_batch_that_needs_masked_tables_is_not_cut() {
             unmasked,
             "{bases} bases"
         );
-        for (unit_mask, want) in [(false, off), (true, on)] {
-            let got = decide(&XGates {
-                contexts: &contexts,
-                query_length,
-                diag_array_size,
-                subjects,
-                reference_loop: false,
-                chunk_switches: false,
-                band: true,
-                unit_mask,
-            });
-            assert_eq!(got, want, "{bases} bases, masks {unit_mask}");
-        }
+        let decision = decide(&XGates {
+            contexts: &contexts,
+            query_length,
+            diag_array_size,
+            subjects,
+            reference_loop: false,
+            chunk_switches: false,
+        });
+        assert_eq!(decision, XDecision::Units, "{bases} bases");
         // The built-in rules: x86-64 cuts these frames from 10 threads on, aarch64 at any number.
         for (threads, cut) in [(1, built_in_arm), (32, built_in_x86 || built_in_arm)] {
             let starts = group_starts(&contexts, x_groups_wanted(threads, subjects));
@@ -3583,43 +3522,6 @@ fn a_batch_that_needs_masked_tables_is_not_cut() {
             );
         }
     }
-    // Over lengths drawn at random, a batch that takes the units without LOSAT_X_TBXUNITMASK's
-    // tables may keep unmasked ones (so the condition stops no cut there), and with them every
-    // batch the second guard lets through takes the units.
-    let mut seen = std::collections::BTreeSet::new();
-    for _ in 0..2_000 {
-        let letters = [100, 5_000, 70_000, 200_000, 1_500_000][rng.below(5) as usize];
-        let mut drawn = contexts.clone();
-        drawn.truncate(1);
-        drawn[0].aa_len = letters;
-        let query_length = query_length_of(&drawn);
-        let window = [40, 4_000, 300_000][rng.below(3) as usize];
-        let diag_array_size = diag_array_size_for(query_length, window);
-        let subject = vec![b'A'; [30, 3_000, 900_000][rng.below(3) as usize]];
-        let records = [FastaRecord::new("", b"s", &subject)];
-        let subjects = crate::algorithm::tblastx::subjects::Subjects::Fasta(&records);
-        let decision = |unit_mask: bool| {
-            decide(&XGates {
-                contexts: &drawn,
-                query_length,
-                diag_array_size,
-                subjects,
-                reference_loop: false,
-                chunk_switches: false,
-                band: true,
-                unit_mask,
-            })
-        };
-        let unmasked = x_unmasked_fits(&drawn, subjects, query_length, diag_array_size);
-        let second = last_hit_fits(subject.len() / 3, query_length, diag_array_size);
-        assert_eq!(decision(false) == XDecision::Units, unmasked && second);
-        assert_eq!(decision(true) == XDecision::Units, second);
-        seen.insert((unmasked, second));
-    }
-    assert!(
-        seen.contains(&(true, true)) && seen.contains(&(false, true)),
-        "{seen:?}"
-    );
 }
 
 // No NCBI counterpart: the slicing rule's table term (`x_tbx_qslice::x_slices_fit`): words of 2

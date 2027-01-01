@@ -543,7 +543,6 @@ export LOSAT_X_TBNUNGAP=1
 export LOSAT_X_TBNUNITXLATE=1
 export LOSAT_X_TBNXLATE128=1
 export LOSAT_X_TBNXLATESIMD=1
-export LOSAT_X_TBXBAND=1
 export LOSAT_X_TBXBOARD=1
 export LOSAT_X_TBXCTXTABLE=1
 export LOSAT_X_TBXEXTBATCH=256
@@ -8339,8 +8338,13 @@ Scheduling (each value computed by one thread with the original function; order 
   with a subject of more than one chunk), for `-window_size 0`, for a lower-case subject under
   `-lcase_masking` and for a masked `-db` (`-db_soft_mask`, `-db_hard_mask`); then ("fallback:
   guard") when `slack` (diagonal table size minus query length) plus twice the longest subject chunk
-  reaches 2^29 (only with `-window_size` near 2^29) or, without `LOSAT_X_TBXBAND` (`=0`), no query
-  context and no subject chunk is at most `slack` long. Otherwise the units run, at every thread
+  reaches 2^29 (only with `-window_size` near 2^29). Until #PRNUM `LOSAT_X_TBXBAND=0` also sent
+  the band batches there, those whose longest query context and longest subject chunk are both longer than
+  `slack` (one query of N bases, N in (3/7 2^k, 2^(k-1)] for the table of 2^k cells: 1.76-2.0 kb, 7.0-8.2
+  kb, ..., 0.45-0.52 Mb, 0.90-1.05 Mb, 1.8-2.1 Mb, 3.6-4.2 Mb; multi-query batches whose letters lie just
+  below a power of two), as the unit path did before 2026-10-19; the switch is removed, and the default,
+  the units for these batches too, is as it was. Measured then, units against the frame loop: Sakai 1 Mb x
+  MG1655 1 Mb x0.682 at 1 thread and x0.098 at 16, Sakai 1-3.9 Mb x MG1655 x0.49 and x0.084. Otherwise the units run, at every thread
   count and query length (until #2451 a cost rule, with the switches of PAIRPARGATE and PAIRPARN1,
   also sent short batches to the reference loop; both are removed).
   `LOSAT_X_STATS=1` counts `fallback_guard` / `fallback_gate` and `units` in
@@ -8352,40 +8356,6 @@ Scheduling (each value computed by one thread with the original function; order 
   `tests/tblastx_unit_gate.rs` and through the frozen NCBI bytes of the fast fixtures. The tests that
   need the frame loop reach it with `LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS=1` (a gate at every thread
   count) and assert `units=0`.
-- `LOSAT_X_TBXBAND=1` (TBLASTX, speed; in the strict set from the pull request that added it,
-  2026-10-19; `=0` turns it off; acts where the unit path runs) the unit path no longer applies
-  its first guard (every query context, or every subject chunk, at most `slack` long). That guard
-  came from a looser form of item 3 of the exactness argument in `tblastx/x_pair_par.rs`; the
-  argument holds without it: the last right extension of a raw diagonal, started at query offset
-  q0, ends at the end of q0's context, at most `query_length - q0` letters right of its seed, while
-  a hit of a diagonal that shares its masked cell lies at least `table size - q0` letters right of
-  it, so that hit is never masked. The batches the guard sent to the reference frame loop, which
-  searches a subject on one thread, are those whose longest context and longest subject chunk are
-  both longer than `slack`: for one query of N bases, N in (3/7 2^k, 2^(k-1)] for the table of 2^k
-  cells (1.76-2.0 kb, 7.0-8.2 kb, ..., 56-65 kb, 112-131 kb, 225-262 kb, 0.45-0.52 Mb, 0.90-1.05 Mb,
-  1.8-2.1 Mb, 3.6-4.2 Mb), and multi-query batches whose letters lie just below a power of two,
-  each against a subject frame longer than `slack`. Those whose longest subject chunk has at most
-  as many letters as the reference table has cells (subjects of up to about six times the query's
-  bases) now take the unit path like any other batch. The others keep the reference loop without `LOSAT_X_TBXUNITMASK` (with it,
-  masked unit tables; next entry): a memory rule (`x_band_fits`), since a
-  unit's diagonal table has a cell for every raw diagonal of its query group and subject chunk, one
-  table per thread, against the reference's one table of 2^k cells per subject in flight.
-  `LOSAT_X_STATS=1` adds `band=` (such batches the units took) to the `[X_STATS] PAIRPAR` line.
-  `tests/tblastx_band.rs` runs a
-  band batch through the binary. Measured (workstation node 1, 16 or 8 booked cores or one, each
-  run after a 3 s warm-up of its cores, alternating order, medians of 3 runs unless noted, every
-  report equal across arms), against `=0`: Sakai 1 Mb x MG1655 1 Mb at 1 thread 27.27 -> 18.59 s
-  (x0.682), 8 threads 24.85 -> 3.28 s (x0.132), 16 threads 24.69 -> 2.42 s (x0.098), max RSS 184 ->
-  129 / 148 / 167 MiB; Sakai 1-3.9 Mb x MG1655 at 1 thread 668 -> 325 s (x0.49, one run each),
-  8 threads 616 -> 63.3 s (x0.10, 1 and 2 runs), 16 threads 624 -> 52.2 s (x0.084, 2 runs), max
-  RSS 1,035 -> 700 MiB at 1 thread and 1,389 -> 1,348 MiB at 8 and 16. Outside the band, Sakai
-  0.88 Mb x MG1655 1 Mb against the binary before the switch x0.965-0.977 (the same path; build
-  differences), max RSS equal. Without the rule, 3 fruit fly transcripts (2,005 bases) against the
-  fruit fly genome database ran 1.91 -> 1.41 s at 8 threads and 1.93 -> 0.87 s at 16 but its max
-  RSS grew from 318 to 600-650 and 873 MiB (NCBI BLAST+ 2.17.0: 368 MiB at 8 threads), and a 1.9 kb
-  query against MG1655 0.30 -> 0.10 s and 0.31 -> 0.09 s with 21 -> 68-82 and 111 MiB; without
-  `LOSAT_X_TBXUNITMASK` the rule leaves both on the reference loop (as before); with it (the default)
-  they take the units on masked tables (next entry).
 - `LOSAT_X_TBXUNITMASK=256` (TBLASTX, speed and memory; a value switch, in the strict set from the
   pull request that added it, 2026-10-21; `=0` turns it off, `1` or unset is the built-in 256, `=N`
   N KiB; acts where the unit path runs) a unit of the unit path takes a diagonal table of P
@@ -8393,10 +8363,11 @@ Scheduling (each value computed by one thread with the original function; order 
   a hit's cell as (q - s - lo) & (P - 1), instead of a table with a cell for every raw diagonal of its
   group and subject chunk: where the unmasked one has at least four times P cells and P is at most
   the switch's KiB at eight threads or more, at most 8,192 cells below (until #2451 4,096 at two to
-  seven), and, in a batch whose first guard fails
-  (`LOSAT_X_TBXBAND`), wherever the subject chunk is longer than the reference table has cells, so
-  that `LOSAT_X_TBXBAND`'s memory rule (`x_band_fits`) no longer keeps such batches on the reference
-  frame loop (until 2026-12-31 one whose groups `LOSAT_X_TBXQSLICE` cut still went there; such a batch is no longer cut). Exact by item 3's masked-aliasing argument applied to the group (`tblastx/x_pair_par.rs`
+  seven), and, in a band batch (`band=` in the `[X_STATS] PAIRPAR` line; the entry of the unit path
+  above), wherever the subject chunk is longer than the reference table has cells (`x_band_fits`, a memory rule: with
+  unmasked tables 3 fruit fly transcripts against the fruit fly genome database took 600-873 MiB, the reference
+  frame loop 318). `LOSAT_X_TBXQSLICE` cuts no such batch. With `=0` every unit takes an unmasked table (until
+  #PRNUM such batches then went to the reference frame loop). Exact by item 3's masked-aliasing argument applied to the group (`tblastx/x_pair_par.rs`
   module doc): two raw diagonals that share a masked cell lie at least P minus the group's extent,
   at least the window, apart along the subject, so the first hit of the later one leaves the cell as
   it leaves a fresh cell. A batch whose groups `LOSAT_X_TBXQSLICE`'s rule cuts keeps unmasked tables
@@ -8702,7 +8673,7 @@ Scheduling (each value computed by one thread with the original function; order 
   the whole group's scan (with `LOSAT_X_TBXPREFETCH` where the table is large) is as fast or faster.
   On aarch64 (2026-12-31) a group is cut into the same slices where its span reaches 640 Ki letters (one query of about
   2 Mb), whatever the threads; on other targets never. On both, since 2026-12-31, a batch whose units need masked
-  tables (`LOSAT_X_TBXUNITMASK`: `LOSAT_X_TBXBAND`'s batches with a subject chunk longer than the reference table, such as
+  tables (`LOSAT_X_TBXUNITMASK`: band batches with a subject chunk longer than the reference table, such as
   a 2 Mb query against one sequence of more than 12.6 Mb) is not cut: the slices cannot use such tables, and a cut
   batch went to the reference frame loop, one thread a subject.
   `=N` (2 to 2^30) cuts every group of more than N letters into slices of at most N, whatever the

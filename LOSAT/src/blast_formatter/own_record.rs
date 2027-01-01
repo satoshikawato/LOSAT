@@ -1198,8 +1198,8 @@ fn converted(align: &ReadAlign<'_>, nucleotide: [bool; 2]) -> Option<PairDenseg>
 /// Whether the identical letters of `letters` along `pair` can be a count that `fits` takes (the
 /// least and the most of them); `None` where they do not read. `written` are the held letters of
 /// the query and of the subject with the masks of the search over them: a count leaves out all
-/// pairs under the query's (a PSSM's), and all or none of those under the subject's (an ungapped
-/// search counts on the letters of the database itself).
+/// pairs under the query's (a PSSM's), and all or none of those under the subject's (`blastp
+/// -ungapped` counts on the letters of the database itself).
 fn can_count<'r>(
     pair: &PairDenseg,
     nucleotide: [bool; 2],

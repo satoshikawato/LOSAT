@@ -1630,13 +1630,11 @@ fn strategy_and_archive_databases_are_refused() {
         "-import_search_strategy".into(),
         strategy_path.clone().into_os_string(),
     ];
-    for name in ["s.nin", "s.nsq"] {
+    // `s.nni`: the strategy may hold an id list.
+    for name in ["s.nin", "s.nsq", "s.nni"] {
         assert!(refused("blastn", &imported, &dir.join(name)), "{name}");
     }
-    // BLASTN writes a hit from its own record: no id index of the database is read.
-    for name in ["s.nni", "o.nsq"] {
-        assert!(!refused("blastn", &imported, &dir.join(name)), "{name}");
-    }
+    assert!(!refused("blastn", &imported, &dir.join("o.nsq")));
     // The command line's `-db` overrides the strategy's database.
     let mut overridden = imported.clone();
     overridden.extend(["-db".into(), dir.join("o").into_os_string()]);

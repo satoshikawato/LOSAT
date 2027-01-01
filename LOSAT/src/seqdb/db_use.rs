@@ -449,11 +449,11 @@ pub(crate) struct DbUse {
     /// The string index of a version 4 volume (`.nsi`/`.nsd`): a search's lookups of its hits
     /// ([`IdLookups::Held`]), a string id of an id list.
     string_index: IdLookups,
-    /// The GI index (`.nni`/`.nnd`): a search's lookups of the hits of a database with GIs, a GI
-    /// list.
+    /// The GI index (`.nni`/`.nnd`): a search's lookups of its hits ([`IdLookups::Held`]) in a
+    /// database with GIs, a GI list.
     gi_index: IdLookups,
-    /// The trace-id index (`.nti`/`.ntd`): a search's lookups of a database with trace ids, a
-    /// trace-id list.
+    /// The trace-id index (`.nti`/`.ntd`): a search's lookups of its hits ([`IdLookups::Held`])
+    /// in a database with trace ids, a trace-id list.
     trace_index: IdLookups,
     /// Whether an alias file's `TILIST` asked for the trace-id ISAM (which opens `.nti`/`.ntd`
     /// even on version 5 volumes, unlike `-entry` and hit lookups).
@@ -815,7 +815,8 @@ impl DbUse {
                         == 0
                 });
             }
-            // The strategy file may hold any of the options above.
+            // The strategy file may hold any of the options above. It may also be another program's
+            // (`tblastx` runs a BLASTX strategy), whose hits' ids that engine looks up.
             "import_search_strategy" => {
                 self.imports_strategy = true;
                 self.negative_taxid_list = true;

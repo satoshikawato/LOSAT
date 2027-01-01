@@ -926,16 +926,11 @@ fn after_a_throw(
 
 // No load reads x1 or x257, so the second batch's Seq-aligns read x1's title from the file again:
 // one post a batch, NCBI's counts (its 2.17.0 on 2026-12-27, on the databases of its makeblastdb),
-// and its document without a report. BLASTP in one search of both batches and in one of each.
+// and its document without a report. BLASTP (#2709) looks no subject up, so no lookup throws there:
+// its cases are not here (blastx and blastn hold the same code).
 #[test]
 fn a_title_posts_in_each_batch_where_no_load_follows_a_throw() {
-    let blocks: &[(&str, &str)] = &[("LOSAT_X_BPQBLOCK", "1")];
-    for (name, program, environment) in [
-        ("blastp", "blastp", &[][..]),
-        ("blastp_block", "blastp", blocks),
-        ("blastx", "blastx", &[]),
-        ("blastn", "blastn", &[]),
-    ] {
+    for (name, program, environment) in [("blastx", "blastx", &[][..]), ("blastn", "blastn", &[])] {
         let output = after_a_throw(name, program, &[], environment, false);
         // The post, then the exception that leaves the batch's report out, in LOSAT's words.
         let mut want = title_post(program, 20, "x1 postQ?QZP");
@@ -1048,16 +1043,7 @@ fn a_load_reads_the_sequence_that_its_lookup_gives() {
     let posts = |count| (count, 17, "zeroQ?QZP");
     let own = |title: &str, letters| (title.to_string(), letters);
     const LIMIT_0: &[(&str, &str)] = &[("PRE_FETCH_SEQS_LIMIT", "0")];
-    for (program, options, zero, x1, aligned) in [
-        ("blastn", BLASTN, STORED, HALF_N, Z),
-        (
-            "blastp",
-            PROTEIN,
-            "GGGGAGGGGGGDIV",
-            "GGGGGSGGGGKKIHGLDDDG",
-            "HCDWNNHCWKDE",
-        ),
-    ] {
+    for (program, options, zero, x1, aligned) in [("blastn", BLASTN, STORED, HALF_N, Z)] {
         // The first database's x257 takes the slot of x1's record: `dup`, or another id.
         let case = |id: &str, environment| {
             let mut subjects = subjects("GG", (ZERO, x1), (CLEAN, "GG"));
@@ -1275,13 +1261,6 @@ fn a_title_that_no_load_reads_is_not_refused() {
             "TTGACCGTAAGCTCTGACGGCATTGCNNNNNGATTACAGGCTCAATGCCTG",
         ),
         (
-            "blastp",
-            PROTEIN,
-            "HCDWNNHCWKDEWWHCMF",
-            "MFPYWMRFYHQW",
-            "HCDWNNHCWKDEWWHCMFXXXXXMFPYWMRFYHQW",
-        ),
-        (
             "blastx",
             PROTEIN,
             "HCDWNNHCWKDEWWHCMF",
@@ -1337,12 +1316,6 @@ const SCOPED_BLASTN: Scoped = (
     ("GG", HALF_N),
     (STORED, Z, Z),
 );
-const SCOPED_BLASTP: Scoped = (
-    "blastp",
-    &["-evalue", "1e4", "-seg", "no", "-parse_deflines"],
-    ("GG", "GGGGGSGGGGKKIHGLDDDG"),
-    ("GGGGAGGGGGGDIV", "HCDWNNHCWKDE", "HCDWNNHCWKDE"),
-);
 const SCOPED_TBLASTN: Scoped = (
     "tblastn",
     &["-evalue", "1e4", "-seg", "no", "-parse_deflines"],
@@ -1360,7 +1333,7 @@ const SCOPED_TBLASTN: Scoped = (
 #[test]
 fn a_subject_that_the_scope_finds_as_a_query_loads_nothing() {
     let own = |title: &str, letters| (title.to_string(), letters);
-    for (program, options, (filler, x1), (zero, query, aligned)) in [SCOPED_BLASTN, SCOPED_BLASTP] {
+    for (program, options, (filler, x1), (zero, query, aligned)) in [SCOPED_BLASTN] {
         let mut list = subjects(filler, (ZERO, x1), (CLEAN, filler));
         list[257].0 = format!("Q2 {CLEAN}");
         let mut case = Case {
@@ -1472,8 +1445,7 @@ fn a_subject_that_no_load_of_its_batch_reads_takes_no_other_slot() {
 #[test]
 fn a_subject_that_the_scope_finds_is_not_held_for_a_later_batch() {
     let own = |title: &str, letters| (title.to_string(), letters);
-    for (program, options, (filler, x1), (zero, query, aligned)) in
-        [SCOPED_BLASTN, SCOPED_BLASTP, SCOPED_TBLASTN]
+    for (program, options, (filler, x1), (zero, query, aligned)) in [SCOPED_BLASTN, SCOPED_TBLASTN]
     {
         let mut list = subjects(filler, (ZERO, x1), (CLEAN, filler));
         list[257].0 = format!("Q1 {CLEAN}");

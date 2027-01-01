@@ -416,6 +416,7 @@ fn a_hit_of_another_id_of_its_record_is_written_where_none_was_lost() {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
 // A query that is a `-subject` sequence too, in letters that a search may leave out of its count: the
 // record shown is the one aligned, so `nident` alone shows its count, not the archive's 0.
+// (`sseqid` shows a local id by the first word of the title, here "the query": tabular.cpp:522-532.)
 #[test]
 fn nident_alone_counts_the_letters_of_a_query_that_is_a_subject_too() {
     let text = with_the_query_listed(&with_ids(BEST, "local str \"q9\""));
@@ -429,7 +430,7 @@ fn nident_alone_counts_the_letters_of_a_query_that_is_a_subject_too() {
     let text = text.replace("value int 149", "value int 0");
     assert_eq!(
         report_of(&text, "6 sseqid nident"),
-        "AAA00012.1\t150\nq9\t150\n"
+        "the\t150\ngb|AAA00001.1|\t150\n"
     );
     assert_eq!(
         report_of(&text, "6 nident pident"),

@@ -27,13 +27,13 @@ Length=114
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-BDT63516.1 wsv143-like protein [Pasiphaea japonica whispovirus]       28.5    1.8  
+BDT63516.1 wsv143-like protein [Pasiphaea japonica whispovirus]       28.5    1.7  
 
 
 >BDT63516.1 wsv143-like protein [Pasiphaea japonica whispovirus]
 Length=2526
 
- Score = 28.5 bits (62),  Expect = 1.8, Method: Composition-based stats.
+ Score = 28.5 bits (62),  Expect = 1.7, Method: Composition-based stats.
  Identities = 18/51 (35%), Positives = 24/51 (47%), Gaps = 2/51 (4%)
 
 Query  50   KKNPERSPVASKNKNKPAPPLRARRPTPGKQKAAGGRWSFFKAKRKGKGKN  100

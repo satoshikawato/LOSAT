@@ -343,84 +343,52 @@ fn the_blocks_export_the_search_strategy_of_the_search_of_all_queries() {
     }
 }
 
-/// One blastp run with unified P-values (`-comp_based_stats 2u`, outfmt 6, one thread) of a query
-/// file of `tests/fasta/x5` against the proteome `PajaWSV.faa`, in batches of `batch` letters and
-/// blocks of `block`: the exit status, the standard output, the lines of the standard error that
-/// are LOSAT's refusal, and the number of searches (`[TIMING] blastp_total` lines).
-fn blastp_unified_p(
-    query: &str,
-    batch: &str,
-    block: &str,
-    extra: &[&str],
-) -> (Option<i32>, Vec<u8>, Vec<String>, u64) {
-    let run = losat()
-        .arg("blastp")
-        .query(fasta(query))
-        .subject(fasta("PajaWSV.faa"))
-        .args(["-comp_based_stats", "2u", "-outfmt", "6"])
-        .threads(1)
-        .args(extra)
-        .env("LOSAT_TIMING", "1")
-        .env("BATCH_SIZE", batch)
-        .env("LOSAT_X_BPQBLOCK", block)
-        .run();
-    let searches = run.searches();
-    let refusals = run
-        .stderr
-        .lines()
-        .filter(|line| line.contains("unified P-values"))
-        .map(str::to_owned)
-        .collect();
-    (run.code, run.stdout, refusals, searches)
-}
-
-// Unified P-values (`-comp_based_stats 2u`). LOSAT refuses a query batch in which a query is
-// followed by one without a search space (PD-LOSAT-NCBI-DEFECTS), after the reports of the
-// batches before (`ErrorAfterBatchReports`): in the block search the refusal is the block's that
-// holds the batch, after the reports of the blocks before, as the search of all queries writes it.
-// With `-searchsp` or without, the search runs in blocks (the order of this refusal and a later
-// `-use_sw_tback` failure in one block: `tests/blastp_sw_tback.rs`
-// `d_e_x5_a_later_blocks_failure_is_written_as_in_one_search`). No NCBI counterpart: the block
-// search is LOSAT's.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:126-127,3543,3590-3592,3675-3683
+// Unified P-values (`-comp_based_stats 2u`): a query's E-values take its own length and search
+// space, whatever query follows it (PD-LOSAT-NCBI-DEFECTS; NCBI takes the next query's). So the rows
+// of a query are the same alone, with other queries in its batch, before a query without a residue
+// to score, and in the block search. The rows against NCBI's: `db.x5u.*` of
+// `tests/db_search_manifest/blastp.x5u.tsv`.
 #[test]
-fn unified_p_values_without_a_search_space_are_refused_in_their_block_as_in_one_search() {
-    // `x5/aba2x.faa` in batches of 140 letters: {A, B}, then {A again, 50 X}, which is refused
-    // after the rows of the first batch, the same with blocks of one batch (`1`) and without.
-    let reference = blastp_unified_p("x5/aba2x.faa", "140", "0", &[]);
-    assert_eq!(reference.0, Some(1), "{:?}", reference.2);
-    assert!(
-        !reference.1.is_empty(),
-        "the rows of the batch before the refused one"
-    );
-    assert!(
-        reference.2.len() == 1
-            && reference.2[0].contains("for query again_BDT63085.1, which is followed")
-            && reference.2[0].contains("(allx: no residue that can be scored"),
-        "{:?}",
-        reference.2
-    );
-    let blocks = blastp_unified_p("x5/aba2x.faa", "140", "1", &[]);
-    assert_eq!(blocks.0, reference.0);
-    assert!(
-        blocks.1 == reference.1,
-        "the rows before the refusal differ"
-    );
-    assert_eq!(blocks.2, reference.2);
-
-    // `x5/ab.faa` in batches of 100 letters: {A}, {B}; nothing to refuse. With `-searchsp` and
-    // without, a search per block.
-    for (extra, block_searches) in [
-        (&[][..], 2),
-        (&["-searchsp", "100000000", "-evalue", "1000"][..], 2),
+fn unified_p_values_of_a_query_do_not_depend_on_the_queries_beside_it() {
+    // One thread, `-evalue 1000`: the rows in batches of `batch` letters and blocks of `block`, and
+    // the number of searches (`[TIMING] blastp_total` lines).
+    let rows = |query: &str, batch: &str, block: &str| {
+        let run = losat()
+            .arg("blastp")
+            .query(fasta(query))
+            .subject(fasta("PajaWSV.faa"))
+            .args(["-comp_based_stats", "2u", "-evalue", "1000"])
+            .args(["-outfmt", "6"])
+            .threads(1)
+            .env("LOSAT_TIMING", "1")
+            .env("BATCH_SIZE", batch)
+            .env("LOSAT_X_BPQBLOCK", block)
+            .run();
+        assert_eq!(run.code, Some(0), "{query}: {}", run.stderr);
+        let searches = run.searches();
+        (String::from_utf8(run.stdout).unwrap(), searches)
+    };
+    let (a, _) = rows("x5/a.faa", "10000", "0");
+    let (b, _) = rows("x5/b.faa", "10000", "0");
+    assert!(!a.is_empty() && !b.is_empty(), "the queries have rows");
+    let both = format!("{a}{b}");
+    let again = a.replace("BDT63085.1\t", "again_BDT63085.1\t");
+    // (query file, expected rows, letters of a batch, searches in blocks of one batch)
+    for (query, expected, batch, block_searches) in [
+        ("x5/ab.faa", both.clone(), "10000", 1),
+        ("x5/ab.faa", both.clone(), "100", 2),
+        ("x5/ax.faa", a.clone(), "10000", 1),
+        ("x5/abx.faa", both.clone(), "10000", 1),
+        ("x5/aba2x.faa", both.clone() + &again, "140", 2),
     ] {
-        let reference = blastp_unified_p("x5/ab.faa", "100", "0", extra);
-        let blocks = blastp_unified_p("x5/ab.faa", "100", "1", extra);
-        assert_eq!(reference.0, Some(0), "{extra:?}");
-        assert_eq!(blocks.0, Some(0), "{extra:?}");
-        assert!(!reference.1.is_empty(), "{extra:?}: the queries have rows");
-        assert!(blocks.1 == reference.1, "{extra:?}: rows differ");
-        assert_eq!(reference.3, 1, "{extra:?}: the reference");
-        assert_eq!(blocks.3, block_searches, "{extra:?}: searches");
+        let what = format!("{query} in batches of {batch}");
+        let (reference, searches) = rows(query, batch, "0");
+        assert!(reference == expected, "{what}: rows differ");
+        assert_eq!(searches, 1, "{what}: the search of all queries");
+        let (blocks, searches) = rows(query, batch, "1");
+        assert!(blocks == expected, "{what}: rows in blocks differ");
+        assert_eq!(searches, block_searches, "{what}: searches in blocks");
     }
 }
 

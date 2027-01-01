@@ -139,6 +139,12 @@ Two different sequences are two hits (in `blastn` with `-outfmt "17 SR"`, two di
 
 Records: [the decision record for `blastn` showing the sequence that was hit](https://github.com/satoshikawato/LOSAT/blob/dev/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2700.md), [the decision record for `tblastn` showing the sequence that was hit](https://github.com/satoshikawato/LOSAT/blob/dev/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2736.md) and [the decision record for `tblastx` showing the sequence that was hit](https://github.com/satoshikawato/LOSAT/blob/dev/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2579.md).
 
+### Unified P-values in `blastp`
+
+In `blastp`, a `u` after the mode (`-comp_based_stats 1u`, `2u`, `3u`) asks for unified P-values: a query's E-values are adjusted with a composition P-value. That step needs the query's length, length adjustment and search space. LOSAT uses the query's own for every query, so this E-value adjustment does not depend on the other queries and does not change from run to run.
+
+NCBI BLAST+ instead uses the length, length adjustment and search space of the next query in its query batch (about 10,000 residues). For the last query of a batch, including a query searched alone, it reads memory past its list of queries, and its report for that query can change from run to run. LOSAT's E-values with `1u`–`3u` can differ from NCBI BLAST+'s, and a hit near the `-evalue` limit can be listed by one and not by the other; scores and alignments are the same. When `-searchsp` is not given and a query is followed in its batch by one without a residue that can be scored (all `X`, empty, or fully masked by `-seg yes`), LOSAT searches the batch; NCBI BLAST+ can leave out the preceding query's strongest hits and writes E-value 0 for that query's reported hits. Without the `u` (`0`–`3`, default `2`), this adjustment is not made and this difference does not arise. Record: [the decision record for unified P-values in `blastp`](https://github.com/satoshikawato/LOSAT/blob/dev/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2724.md).
+
 ### `-taxids` expansion, and an accession on very many sequences
 
 - `-taxids 1` (the root), with `-db` or in `blastdbcmd`, expands to every taxid in the taxonomy file and finishes; NCBI searches without end.

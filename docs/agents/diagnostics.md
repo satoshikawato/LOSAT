@@ -4942,10 +4942,9 @@ Scheduling (each value computed by one thread with the original function; order 
   x_mb_lut_keep: kept= fresh= csr= zero=` gives the loop's builds of a `hashtable` or chain heads on the kept table, its
   builds (of either layout) on a fresh one (none kept, or the kept one too short, freed first), its CSR builds on the
   kept table and the time spent zeroing that table (also in `x_mb_lookup_split`'s `alloc=`). The keep holds room, not
-  values (since
-  2026-12-29, perf/spd-wasm-mbcsr): the first build of a packed head (`LOSAT_X_BNCSRPACK`) gets room for a whole table
-  that nothing has written, where it got a zeroed table before; glibc maps such zeros, but WebAssembly's allocator writes
-  them (16 MiB at 4^11 cells; it would be 64 at 4^12, which WebAssembly packs since the same change).
+  values (since 2026-12-29, perf/spd-wasm-mbcsr): the first build of a packed head (`LOSAT_X_BNCSRPACK`) gets room for a
+  whole table that nothing has written, where it got a zeroed table before; glibc maps such zeros, but WebAssembly's
+  allocator writes them (16 MiB at 4^11 cells; it would be 64 at 4^12, which WebAssembly packs since the same change).
   Evidence. Premise probe (v4-D `results/d10d2_probe1_summary.md`, workstation node 1, `LOSAT_X_QBATCHPAR=0`): megablast
   of 31,168 D. melanogaster
   cDNAs against 3 Mb of chromosome 2L at 16 threads spent 0.141 s unmapping the batches' tables at their ends (serial,

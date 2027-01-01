@@ -1681,7 +1681,8 @@ fn build_mb_lookup(
     } else {
         (None, x_keep)
     };
-    // No NCBI counterpart (scheduling only): whether the build runs on a pool of two threads or more.
+    // No NCBI counterpart (scheduling only): whether the build runs on a pool of two threads or
+    // more.
     let x_pool = x_mb_lookup_par::pool_threads().is_some();
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1262
     // EXPERIMENT (LOSAT_X_MBLUTKEEP): the batch loop's kept table, cut to this build's words, each 0

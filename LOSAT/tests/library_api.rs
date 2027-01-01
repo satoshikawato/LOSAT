@@ -4315,18 +4315,19 @@ fn records_that_join_a_reading_run_as_those_of_one_file() {
         assert_eq!(batches(records.inputs()), batches(whole.inputs()), "{name}");
     }
 
-    // NCBI BLAST+ 2.17.0 shows the subject `gb|AAA00001|` as the query in that run (its letters,
-    // title and length).
+    // The subject `gb|AAA00001|` is written as itself, with its title and length 58: the rows of
+    // NCBI BLAST+ 2.17.0's run of the same records with `gb|AAA00001.1|` and `gb|AAA00001|` of the
+    // subjects written `gb|BBB00001.1|` and `gb|BBB00001|`, those names put back (2027-01-01;
+    // with the ids as they are NCBI shows that subject as the query: 50 and the query's title).
     let mut records = read(&query, &query);
     records.subject.extend(read("", &version).subject);
     let table = run(records.inputs(), "6 qseqid sseqid slen").unwrap();
     assert_eq!(
-        table,
-        "gb|AAA00001.1|\tgb|AAA00001.1|\t50\n".repeat(2),
+        table, "gb|AAA00001.1|\tgb|AAA00001.1|\t50\ngb|AAA00001.1|\tgb|AAA00001|\t58\n",
         "{table}"
     );
     let report = run(records.inputs(), "0").unwrap();
-    assert!(!report.contains("stitle") && !report.contains("Length=58"));
+    assert!(report.contains("AAA00001 stitle") && report.contains("Length=58"));
 }
 
 /// All against all of one file whose subjects share a weak key (`x7s7/s_xy.fa`: one name under two
@@ -5243,13 +5244,14 @@ fn blastp_blocks_hand_over_writer_child() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
-/// The variable that runs [`blastp_split_call_whose_lookup_throws`] in the child process of
-/// [`a_blastp_call_of_two_hit_list_sizes_fails_a_throw_as_its_formats_alone`].
+/// The variable that runs [`psiblast_split_call_whose_lookup_throws`] in the child process of
+/// [`a_psiblast_call_of_two_hit_list_sizes_fails_a_throw_as_its_formats_alone`].
 const SPLIT_THROW_CHILD: &str = "LOSAT_TEST_SPLIT_THROW_CHILD";
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2894-2973
-// A BLASTP call of outfmt 0 and 6 with `-num_descriptions 3`, whose hit list sizes differ (250 and
-// 500), searches the two formats apart (`api::run`, one search a hit list size). With
+// A PSIBLAST call (BLASTP shows each hit as its own record since #2709, looks no id up, and throws
+// nowhere here: NCBI 2.17.0 with other ids for the hit and the query, 2027-01-01) of outfmt 0 and
+// 6 with `-num_descriptions 3`, whose hit list sizes differ (250 and 500), searches the two formats apart (`api::run`, one search a hit list size). With
 // `PRE_FETCH_SEQS_LIMIT=1` and `BATCH_SIZE=1` (each query a batch), queries np900 (multidb ldp's
 // `ref|NP_000900.1|`) then ldo_g on `lda ldp`: outfmt 6 alone reads its first batch's reported
 // sequences one by one, and the lookup of `ref|NP_000002.1|` beside lda, which has no accession
@@ -5267,9 +5269,9 @@ const SPLIT_THROW_CHILD: &str = "LOSAT_TEST_SPLIT_THROW_CHILD";
 // 2026-12-26: until then such a call gave outfmt 6's error in both orders, and the report of
 // outfmt 0 held its prolog).
 #[test]
-fn a_blastp_call_of_two_hit_list_sizes_fails_a_throw_as_its_formats_alone() {
+fn a_psiblast_call_of_two_hit_list_sizes_fails_a_throw_as_its_formats_alone() {
     run_in_child(
-        "blastp_split_call_whose_lookup_throws",
+        "psiblast_split_call_whose_lookup_throws",
         &[
             ("PRE_FETCH_SEQS_LIMIT", "1"),
             ("BATCH_SIZE", "1"),
@@ -5280,7 +5282,7 @@ fn a_blastp_call_of_two_hit_list_sizes_fails_a_throw_as_its_formats_alone() {
 
 /// The run of the test above in its child process; without [`SPLIT_THROW_CHILD`] it does nothing.
 #[test]
-fn blastp_split_call_whose_lookup_throws() {
+fn psiblast_split_call_whose_lookup_throws() {
     if std::env::var_os(SPLIT_THROW_CHILD).is_none() {
         return;
     }
@@ -5295,10 +5297,10 @@ fn blastp_split_call_whose_lookup_throws() {
         letters("ldp.fa", "ref|NP_000900.1| "),
         letters("ldo_short.faa", "ldo_g ")
     );
-    let records = read_fasta(Program::Blastp, Role::Query, fasta.as_bytes()).unwrap();
+    let records = read_fasta(Program::Psiblast, Role::Query, fasta.as_bytes()).unwrap();
     let db = ["lda", "ldp"].map(|name| engine_tests(&format!("db_search/multidb/{name}")));
     let db = db.join(" ");
-    let search = validate(Program::Blastp, &["-num_descriptions", "3"]).unwrap();
+    let search = validate(Program::Psiblast, &["-num_descriptions", "3"]).unwrap();
     let inputs = Inputs::database(&records, &db);
     for formats in [["0", "6"], ["6", "0"]] {
         let alone: Vec<Option<String>> = formats
@@ -5410,10 +5412,10 @@ fn blastp_split_call_whose_lookup_throws() {
     // list size is 500), of each program: against the lists of the rows above, and with the sums
     // that outfmt 0 refuses before the search (`db`: the protein list of the first rows). Outfmt 0
     // and 6 alone fail alike on BLASTN's and BLASTX's list without the sums, which is no row, and
-    // TBLASTX writes both there: it shows each hit's own record and looks none up.
+    // TBLASTX and BLASTP write both there: they show each hit's own record and look none up.
     let sums_ld = format!("{sums} {sums} {db}");
     for (name, program, nucleotide_query, lists) in [
-        ("blastp", Program::Blastp, false, &[&db, &sums_ld][..]),
+        ("blastp", Program::Blastp, false, &[&sums_ld][..]),
         ("psiblast", Program::Psiblast, false, &[&db, &sums_ld][..]),
         ("blastn", Program::Blastn, true, &[&sums_ldn][..]),
         ("blastx", Program::Blastx, true, &[&sums_ld][..]),
@@ -5437,7 +5439,7 @@ fn blastp_split_call_whose_lookup_throws() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// A row of [`blastp_split_call_whose_lookup_throws`]: outfmt 0 of `formats` alone fails, with an
+/// A row of [`psiblast_split_call_whose_lookup_throws`]: outfmt 0 of `formats` alone fails, with an
 /// error that outfmt 6 alone does not give, and the call fails, through `run_collect` and `run`,
 /// with the alone error of the first of `formats` that fails alone; what the failed call wrote of
 /// each format is a start of what that format alone writes (nothing where it writes nothing). What

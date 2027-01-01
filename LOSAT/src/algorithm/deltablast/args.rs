@@ -195,6 +195,8 @@ impl DeltablastArgs {
             show_gis: args.flag("show_gis"),
             html: args.flag("html"),
             parse_deflines: args.flag("parse_deflines"),
+            id_scope: Default::default(),
+            taxdb_setting: Default::default(),
             searchsp: args.given_option("searchsp")?,
             sum_stats: args.given_option("sum_stats")?,
             evalue: args.given_option("evalue")?,

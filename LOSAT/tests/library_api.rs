@@ -2294,7 +2294,7 @@ fn run_writes_the_blastx_archive_under_query_loc_as_the_rows() {
 /// 11`), beside BLASTP's default table, which reads the found query's letters, beside BLAST XML
 /// and beside BLASTN's SAM, each report is the command line's run of that format alone (rows
 /// `db.x76.blastp.own_lcl.p2.f0`, `db.x76.blastp.own_lcl.p2.f7`, `db.x76.blastp.own_lcl.p2.f5`,
-/// `db.x76.blastp.own_lcl.p2.f11`, `db.x76.blastn.own_lcl.p2.f0`, `db.x76.blastn.own_lcl.p2.f7`,
+/// `db.x76.blastp.own_lcl.p2.f11`, `db.x76.blastn.own_lcl.p2.f7`,
 /// `db.x76.blastn.own_lcl.p2.f17`), where a check of the call's formats together refused the
 /// reported record beside the table, XML and SAM.
 #[test]

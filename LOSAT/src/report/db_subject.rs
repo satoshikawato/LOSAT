@@ -13699,7 +13699,7 @@ impl HitLoads {
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2961
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
     /// Records a light read of a `Hit`'s copies (`ScopeWalk::light`: each copy by its own
-    /// Seq-align id, `db.id.join.blastn.light.slen.6`) where `light` and every copy has a light
+    /// Seq-align id, `db.id.join.blastn.light.slen.pf.6`) where `light` and every copy has a light
     /// answer; otherwise notes the copies as loaded one by one (`LightReads::alone`) and returns
     /// `false`. Out of the generic `HitLoads::after` loop so its monomorphizations stay small.
     #[inline(never)]

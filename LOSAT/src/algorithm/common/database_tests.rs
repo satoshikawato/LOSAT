@@ -1587,7 +1587,7 @@ fn the_check_of_the_sort_reads_no_hsp_where_no_handle_is_empty() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
 // Line DBID item pdbblank, reviews 2 (S2) and 3 (S-a) (rows db.kb12i.blastp.pv4.f0s1 to f0s4, and
-// db.id.blastn.look.all.0s2): an empty Bioseq handle whose lookup gives another sequence first is
+// db.kb12i.blastn.nv4.f0s1): an empty Bioseq handle whose lookup gives another sequence first is
 // written as any subject, and with -sorthits 1 to 4 refused where the sort puts it next to a hit
 // whose Seq-align id matches its own, which NCBI then shows with it as one hit. Where the sort
 // keeps the two apart (pv4's -sorthits 1 and 3: pdb|1ABC|, gb|JHT00002.1|, pdb|1ABC|A) and where no

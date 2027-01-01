@@ -245,7 +245,7 @@ fn each_format_reads_a_stored_title_as_alone_k1() {
 // K2: one walk of the reported subjects with one merged throw answer and the first format's
 // prefetch (`FormatThrow::and`): a list mixing a database of parsed Seq-ids with a plain one, in
 // which the formats' runs alone end apart at a lookup that throws, refused in every format
-// (PLAN_X72H's example, GRCA row db.mdb.bn.mixed.6: LOSAT Web's [8*,6,7,11,0]).
+// (PLAN_X72H's example, GRCA row db.pfo.bn.tab.slen.7: LOSAT Web's [8*,6,7,11,0]).
 #[test]
 fn each_format_ends_at_a_throwing_lookup_as_alone_k2() {
     let argv = [

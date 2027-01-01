@@ -113,7 +113,7 @@ Every search program takes `-num_threads N` (default `1`), and LOSAT uses the th
 
 LOSAT's output does not depend on `-num_threads`: it matches BLAST+ 2.17.0's 1-thread output, apart from the version line (tested at 1, 2 and 4 threads on the release test set and up to 16 here). You can raise `-num_threads` without checking results again.
 
-`-mt_mode` is accepted for compatibility and does not change the output either. `blastn`, `blastp`, `blastx` and `tblastn` take `0` (auto), `1` (split by queries) or `2` (split by database); `rpsblast` and `rpstblastn` take `0` (split by database volumes) or `1` (split by queries); `tblastx` and `psiblast` have no `-mt_mode`, as in BLAST+.
+`-mt_mode` is accepted for compatibility and does not change the output either. `blastn`, `blastp`, `blastx` and `tblastn` take `0` (auto), `1` (split by queries) or `2` (split by database); `rpsblast` and `rpstblastn` take `0` (split by database volumes) or `1` (split by queries); `tblastx`, `psiblast` and `deltablast` have no `-mt_mode`, as in BLAST+.
 
 BLAST+ lowers `-num_threads` to the number of CPUs with a warning; LOSAT does neither.
 

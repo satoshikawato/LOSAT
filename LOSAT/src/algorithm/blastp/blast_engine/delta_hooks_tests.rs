@@ -412,13 +412,22 @@ impl crate::api::local_blast::FormatObserver for LaterBatch {
     }
 }
 
-/// deltablast's arguments of the words `argv`, with the query `SERPIN`.
-fn deltablast(argv: &[&str]) -> crate::algorithm::deltablast::DeltablastArgs {
+/// The arguments of deltablast's words `argv`, with the query `SERPIN`, for the query `ordinal` of
+/// a run whose domain search has the state `domain`.
+fn deltablast(
+    argv: &[&str],
+    domain: &super::DomainRun,
+    ordinal: usize,
+) -> crate::algorithm::blastp::args::BlastpArgs {
     let words = ["losat", "deltablast", "-query", SERPIN];
     match crate::cli::try_parse_from(words.iter().chain(argv).copied()) {
         Ok(crate::cli::Cli {
-            command: crate::cli::Commands::Deltablast(args),
-        }) => args,
+            command: crate::cli::Commands::Deltablast(mut args),
+        }) => {
+            args.domain_run = domain.clone();
+            args.first_query_ordinal = ordinal;
+            args.into_blastp_args().unwrap()
+        }
         Ok(other) => panic!("not deltablast: {other:?}"),
         Err(error) => panic!("{error}"),
     }
@@ -445,10 +454,8 @@ fn search(
     ordinal: usize,
 ) -> Searched {
     use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink, ReportOutputs};
-    let mut args = deltablast(&[argv, &["-outfmt", outfmt]].concat());
-    args.domain_run = run.domain.clone();
-    args.first_query_ordinal = ordinal;
-    let args = args.into_blastp_args().unwrap();
+    let words = [argv, &["-outfmt", outfmt]].concat();
+    let args = deltablast(&words, &run.domain, ordinal);
     let posts = Posts::default();
     let (mut report, mut stream) = (Vec::new(), posts.clone());
     let mut later = LaterBatch(posts.clone());
@@ -668,8 +675,8 @@ fn a_subject_search_takes_the_settings_of_its_run() {
         for outfmt in ["0", "6"] {
             let out = dir.join("report");
             let words = ["-outfmt", outfmt, "-out", out.to_str().unwrap()];
-            let args = deltablast(&[&argv[..], &words].concat());
-            crate::algorithm::deltablast::run(args, Default::default()).unwrap();
+            let args = deltablast(&[&argv[..], &words].concat(), &Default::default(), 0);
+            crate::algorithm::blastp::run(args, Default::default()).unwrap();
             let found = search(&mut RunOf::new(), &argv, outfmt, &query, 0);
             assert_eq!(found.result, Ok(()), "{shown:?} -outfmt {outfmt}");
             let report = std::fs::read_to_string(&out).unwrap();

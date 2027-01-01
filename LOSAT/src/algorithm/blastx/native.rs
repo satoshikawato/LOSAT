@@ -1575,12 +1575,26 @@ pub(super) fn reported_batch(
     let taxdb_found = database.taxdb_found();
     let prefetches =
         prefetches_subjects(Some(prefetch_format)) && (taxdb_found || database.parsed_seqids());
+    use crate::blastinput::app::ReportFormat;
+    let first_report = ReportFormat::from_number(i32::from(options.outfmt));
+    // The pairwise report (outfmt 0 to 4) reads the subjects that it shows as its writer reads
+    // them; a hit of copies of one record is read once, as the copy that names it.
+    let pairwise = options.pairwise_reading();
+    let joins_copies = first_report.is_some_and(ReportFormat::reads_joined_copies_once);
+    let (cut, every_list) = (options.shown_lists(), options.outfmt == 18);
     if prefetches && !unfetched {
+        let loaded = reported.prefetched_ranks(
+            results,
+            options.gapped,
+            pairwise,
+            (cut, every_list, joins_copies),
+        )?;
         let messages = reported
             .batch_prefetch(
                 database,
                 results,
                 options.gapped,
+                loaded.as_ref(),
                 &crate::algorithm::common::database::PrefetchQueries::without_queries(
                     0,
                     Some(queries_before),
@@ -1607,8 +1621,6 @@ pub(super) fn reported_batch(
             // The writers of outfmt 0 (description lines and alignment headings), 5 (`Hit`s), the
             // tabular rows and the organism report write the texts where they read each subject
             // (`ReportFormat::places_subject_reads`).
-            use crate::blastinput::app::ReportFormat;
-            let first_report = ReportFormat::from_number(i32::from(options.outfmt));
             let places = first_report.is_some_and(ReportFormat::places_subject_reads);
             // A field list with a plural name and the organism report look every taxid up, taxid
             // 0 too, and the XML2 and JSON `Hit`s each taxid that is not 0: the first such row,
@@ -1620,10 +1632,6 @@ pub(super) fn reported_batch(
                     .tabular
                     .is_some_and(|spec| spec.looks_up_every_taxid()),
             );
-            // The pairwise report (outfmt 0 to 4) reads the subjects that it shows as its writer
-            // reads them.
-            let pairwise = options.pairwise_reading();
-            let joins_copies = first_report.is_some_and(ReportFormat::reads_joined_copies_once);
             reported.fetch_by_query(
                 database,
                 results,
@@ -1632,12 +1640,7 @@ pub(super) fn reported_batch(
                 places,
                 row_lookups,
                 pairwise,
-                (
-                    options.shown_lists(),
-                    options.outfmt == 18,
-                    joins_copies,
-                    false,
-                ),
+                (cut, every_list, joins_copies, false),
             )?;
             if options.outfmt == 5 {
                 prefetch_posts.write_all(&reported.take_query_fetches())?;
@@ -1646,7 +1649,7 @@ pub(super) fn reported_batch(
     }
     // The XML2 and JSON formats: the taxonomy of the `Hit`s, after the batch's prefetch or its
     // reports' reads (`ReportedSubjects::read_taxonomy`).
-    reported.read_taxonomy(database)?;
+    reported.read_taxonomy(database, results, options.gapped, (cut, every_list))?;
     // The values of a custom tabular field list that reads more of the
     // definition lines than the default report (`sall*`) or the taxonomy
     // (`staxid`, `staxids`, the names), read before the batch's first byte so

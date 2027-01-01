@@ -249,6 +249,7 @@ fn prefetch_text(database: &BlastxDatabase, lists: &[(usize, i32)]) -> String {
         database,
         &batches,
         true,
+        None,
         &shared::PrefetchQueries::new(0, Some(0), &scope),
     );
     String::from_utf8(messages.unwrap().text()).unwrap()

@@ -10695,6 +10695,12 @@ impl PairwiseReads {
             .collect()
     }
 
+    /// The subject that names each hit, as [`Self::named_subjects`], of every hit, shown or not:
+    /// those that the batch's prefetch loads, which reads every Seq-align.
+    pub fn every_named_subject(&self) -> impl Iterator<Item = usize> + '_ {
+        (self.hits.iter()).filter_map(|subjects| subjects.iter().min().copied())
+    }
+
     /// The loads of the report by its Seq-align ids, one per subject and hit: the first subject of
     /// hit `h` (`None` of a hit without subjects) at `h`, the later subjects of all hits after
     /// those, in the order of the hits; and the places of those that the description lines load,

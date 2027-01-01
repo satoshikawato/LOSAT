@@ -4059,6 +4059,16 @@ fn one_by_one_query_reads_reads_each_own_record_once_as_its_first_copy() {
     assert_eq!(reads(&[3, 1, 2, 0], true), [1, 0]);
     assert_eq!(reads(&[3, 0, 2], true), [3, 0, 2]);
     assert_eq!(reads(&[3, 1, 2, 0], false), [3, 1, 2, 0]);
+    // A copy is loaded where another query's hit, or another hit of the query, is named by it.
+    let loaded = |queries: &[&[usize]]| {
+        let queries = queries.iter().map(|ranks| ranks.iter().copied());
+        Vec::from_iter(named_hit_subjects(queries, |rank| subjects.get(rank)))
+    };
+    assert_eq!(loaded(&[&[3, 1, 0], &[2, 1]]), [0, 1]);
+    assert_eq!(loaded(&[&[1, 2], &[3]]), [1, 3]);
+    assert_eq!(loaded(&[&[1, 0, 2]]), [0, 1, 2]);
+    assert!(!is_later_copy(1, Some(&subjects[1])) && is_later_copy(2, Some(&subjects[2])));
+    assert!(!is_later_copy(2, None));
     use crate::blastinput::app::ReportFormat;
     for (number, once) in [(5, true), (15, true), (18, true), (0, false), (6, false)] {
         let format = ReportFormat::from_number(number).unwrap();

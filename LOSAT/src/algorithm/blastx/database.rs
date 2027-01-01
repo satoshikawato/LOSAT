@@ -22,7 +22,7 @@
 //! path. The opening of the database, the reader's errors and the rules for the stored
 //! titles are shared with BLASTP, BLASTN and TBLASTN (`algorithm::common::database`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -1226,29 +1226,94 @@ impl ReportedSubjects {
         database: &BlastxDatabase,
         batches: &[BatchResults],
         gapped: bool,
+        loaded: Option<&BTreeSet<usize>>,
         queries: &shared::PrefetchQueries<'_>,
     ) -> Result<crate::report::diag_log::Posts> {
         shared::batch_prefetch(
             &database.db,
             &database.taxdb,
             std::iter::empty::<(usize, shared::PrefetchSubject<'_>)>(),
-            self.prefetch_subjects(batches, gapped),
+            self.prefetch_subjects(batches, gapped, loaded),
             database.program,
             queries,
         )
     }
 
+    /// Whether the batch reports a copy of a record besides the record's first
+    /// (`shared::is_later_copy`).
+    fn holds_later_copies(&self) -> bool {
+        (self.ordinals.iter().enumerate())
+            .any(|(rank, &ordinal)| shared::is_later_copy(ordinal, self.parsed_subject(rank)))
+    }
+
+    /// The ranks of the sequences that the prefetch of the query batch whose hit lists are
+    /// `batches` loads for the first format, where its hits join copies of one record: the copy
+    /// that names each hit, as the reports' reads one by one (`fetch_by_query`, whose arguments
+    /// these are), and of every list, also past the formatter's `cut`. `None`: every reported
+    /// sequence (a format that shows each copy as its own row, a batch without copies).
+    pub(crate) fn prefetched_ranks(
+        &self,
+        batches: &[BatchResults],
+        gapped: bool,
+        pairwise: Option<crate::report::pairwise::PairwiseReading>,
+        (cut, every_list, joins_copies): (usize, bool, bool),
+    ) -> Result<Option<BTreeSet<usize>>> {
+        if (pairwise.is_none() && !joins_copies) || !self.holds_later_copies() {
+            return Ok(None);
+        }
+        let mut loaded = BTreeSet::new();
+        for batch in batches {
+            for (index, every) in batch.queries.iter().enumerate() {
+                // A hit that the cut ends before its first copy is named by another.
+                for lists in [every.as_slice(), batch.read_lists(index, cut, every_list)] {
+                    match pairwise {
+                        Some(reading) => loaded.extend(
+                            pairwise_read_order(
+                                lists,
+                                batch.prepared.original_lengths[index],
+                                gapped,
+                                |rank| self.parsed_subject(rank as usize),
+                                reading,
+                            )?
+                            .every_named_subject(),
+                        ),
+                        None => loaded.extend(self.named_ranks([lists], gapped)),
+                    }
+                }
+            }
+        }
+        Ok(Some(loaded))
+    }
+
+    /// The ranks that name the `Hit`s of the queries whose hit lists are `queries`
+    /// (`shared::named_hit_subjects`).
+    fn named_ranks<'l>(
+        &self,
+        queries: impl IntoIterator<Item = &'l [super::results::HspList]>,
+        gapped: bool,
+    ) -> BTreeSet<usize> {
+        let ranks = queries.into_iter().map(|lists| {
+            (lists.iter())
+                .filter(|list| super::report::reported(list, gapped))
+                .map(|list| list.oid)
+        });
+        shared::named_hit_subjects(ranks, |rank| self.parsed_subject(rank))
+    }
+
     /// The sequences that the prefetch of the query batch whose hit lists are `batches` reads: of
-    /// the lists that the reports show (`report::reported`).
+    /// the lists that the reports show (`report::reported`), those of the ranks `loaded`
+    /// (`prefetched_ranks`; `None`: all).
     fn prefetch_subjects<'s>(
         &'s self,
         batches: &'s [BatchResults],
         gapped: bool,
+        loaded: Option<&'s BTreeSet<usize>>,
     ) -> impl Iterator<Item = shared::PrefetchSubject<'s>> + 's {
         batches
             .iter()
             .flat_map(|batch| batch.queries.iter().flatten())
             .filter(move |list| super::report::reported(list, gapped))
+            .filter(move |list| loaded.is_none_or(|loaded| loaded.contains(&list.oid)))
             .map(|list| {
                 shared::PrefetchSubject::unflipped(
                     self.ordinals[list.oid],
@@ -1573,11 +1638,26 @@ impl ReportedSubjects {
     /// (`native::reported_batch`), whose loads write their texts, so that the texts of opening the
     /// database that a `Hit`'s lookup makes are the `Hit`'s (`TaxdbNotes`). A taxonomy database
     /// LOSAT cannot read as NCBI does is LOSAT's refusal of the XML2 document (a run that holds its
-    /// output drops it). Nothing for another format.
-    pub(crate) fn read_taxonomy(&mut self, database: &BlastxDatabase) -> Result<()> {
-        let Some(ranks) = self.xml_ranks.take() else {
+    /// output drops it). Nothing for another format. Of the copies of a record that one `Hit` of
+    /// the hit lists `batches` (`cut`, `every_list`: `BatchResults::read_lists`) shows, the one
+    /// that names it alone is asked for.
+    pub(crate) fn read_taxonomy(
+        &mut self,
+        database: &BlastxDatabase,
+        batches: &[BatchResults],
+        gapped: bool,
+        (cut, every_list): (usize, bool),
+    ) -> Result<()> {
+        let Some(mut ranks) = self.xml_ranks.take() else {
             return Ok(());
         };
+        if self.holds_later_copies() {
+            let lists = batches.iter().flat_map(|batch| {
+                (0..batch.queries.len()).map(move |query| batch.read_lists(query, cut, every_list))
+            });
+            let named = self.named_ranks(lists, gapped);
+            ranks.retain(|rank| named.contains(rank));
+        }
         (
             self.taxids,
             self.taxonomy,

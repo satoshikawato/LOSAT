@@ -11945,6 +11945,37 @@ where
     out
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-699 (cited at `batch_map`)
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-396
+// The prefetch loads each Seq-align id once, and the lookup gives the copy of a record with the
+// lowest ordinal id: it never loads the others, nor asks for their taxids.
+/// The subjects by which the reports that join copies name their `Hit`s, in a program that shows
+/// every hit as its own sequence ([`one_by_one_query_reads`] of each of `queries`, the subjects of
+/// a query's hit list): the other copies of a `Hit` are not shown, and neither a batch's prefetch
+/// nor a `Hit`'s lookups ask for their taxids.
+pub(crate) fn named_hit_subjects<'p>(
+    queries: impl IntoIterator<Item = impl IntoIterator<Item = usize>>,
+    parsed: impl Fn(usize) -> Option<&'p crate::report::db_subject::ParsedSubject>,
+) -> std::collections::BTreeSet<usize> {
+    let loads = crate::report::db_subject::HitLoads::default();
+    queries
+        .into_iter()
+        .flat_map(|ranks| one_by_one_query_reads(ranks, &parsed, loads.merged(), true, false))
+        .collect()
+}
+
+/// Whether the sequence `ordinal` with the definition lines `parsed` is a copy of a record that an
+/// earlier sequence of the run's reports is too ([`read_own_header`]): without one, no `Hit` shows
+/// more than one subject.
+pub(crate) fn is_later_copy(
+    ordinal: u32,
+    parsed: Option<&crate::report::db_subject::ParsedSubject>,
+) -> bool {
+    parsed
+        .and_then(crate::report::db_subject::ParsedSubject::own_record)
+        .is_some_and(|record| record != ordinal)
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:819-838 (cited above)
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:380-386 (the `Hit`
 // asks `CSeqDB::GetTaxInfo` for each taxid that is not 0)

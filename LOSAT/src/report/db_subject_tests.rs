@@ -4875,6 +4875,8 @@ fn a_report_of_own_records_reads_each_hit_once_as_its_first_copy() {
     assert_eq!(reads(&lines, 3).named_subjects(), [2, 3, 1]);
     assert_eq!(reads(&lines[2..], 2).named_subjects(), [1, 2, 3]);
     assert_eq!(reads(&[], 1).named_subjects(), [2]);
+    let every: Vec<usize> = reads(&[], 1).every_named_subject().collect();
+    assert_eq!(every, [2, 3, 1]);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:686-700

@@ -3327,7 +3327,7 @@ pub struct ScopeRecordMark(ScopeRecord);
 /// that read it as it was at their start.
 pub type SharedRecord = std::sync::Arc<std::sync::RwLock<ScopeRecord>>;
 
-/// What a run loaded before the reports that [`HitLoads::of_call`] walks
+/// What a run loaded before the reports that [`HitLoads::of_noted`] walks
 /// (`common::database::TaxdbRun::loads_of`, the one producer from a record, of the run's record or
 /// a stop's copy; `LoadsBefore::after_calls` without one): the record of the batches,
 /// psiblast's rounds and their PSSM reads before ([`ScopeRecord`], as it was: its first `notes`
@@ -3633,7 +3633,7 @@ struct AloneResult {
 // registrations of the ids before it in that pass, then (4); the scope's index plays no part
 // there (the data source's answer replaces it), and the reports then find the pass's answers in
 // the cache (review 4 of line DBID pfoff-4, M1: 100 prefetch-on cases).
-/// NCBI's places that answer the loads of a run's reports ([`HitLoads::of_call`]), in NCBI's order of
+/// NCBI's places that answer the loads of a run's reports ([`HitLoads::of_noted`]), in NCBI's order of
 /// the loads: the one owner of "which sequence does a load by a Seq-align id give". It starts
 /// from the run's record ([`LoadsBefore`]) and adds its own loads; each load is answered by
 /// [`ScopeWalk::load`] (a report that reads one by one) or [`ScopeWalk::bulk`] (a batch's
@@ -4934,7 +4934,7 @@ impl ScopeWalk {
     /// What the prefetch's resolution of the Seq-align id of `subject` gives now without loading
     /// anything (steps 1 and 3, [`ScopeWalk::bulk`]'s order of places): the scope's cache, else the
     /// loader's registrant of its handle, else nothing that LOSAT knows (`HitLoad::Loaded`; the
-    /// lookup's own answer). For a failed prefetch ([`HitLoads::of_call`]): where a blob loaded before
+    /// lookup's own answer). For a failed prefetch ([`HitLoads::of_noted`]): where a blob loaded before
     /// the failure registered the id of a subject whose lookup throws, the pass gave that blob.
     pub fn peek(&self, subject: &ParsedSubject) -> HitLoad {
         let resolved = subject.id_handle().and_then(|handle| {
@@ -10539,7 +10539,7 @@ fn weak_refusal(
 // of outfmt 1 to 4 loads each shown alignment's subject without a `catch`)
 /// What a report does after a subject whose lookup throws where its batch's prefetch is off
 /// (`ParsedSubject::lookup_throws`; DECISIONS 62 of line DBID): the one answer of each writer,
-/// which [`HitLoads::of_call`] takes for the run ([`FormatThrow::of_run`]). The first four are ordered
+/// which [`HitLoads::of_noted`] takes for the run ([`FormatThrow::of_run`]). The first four are ordered
 /// by what the reports load after the throw (each loads at least what the one before it loads);
 /// the pairwise reports' two (`is_pairwise`) load the subjects of their description lines and of
 /// their alignments, an order of their own (sorted by `-sorthits`), which is in no such order with
@@ -10595,7 +10595,7 @@ impl AfterThrow {
     /// Whether the throw leaves the report (or the run) at the `Hit` whose load throws, so that
     /// none of its later `Hit`s loads (`EndsRun`, `EndsReport`); after the others the `catch`
     /// writes the `Hit` and each later `Hit` loads its own Seq-align id. The one rule of the
-    /// report's walk ([`HitLoads::of_call`]) and of its held reports (`HitLoads::make_held`,
+    /// report's walk ([`HitLoads::of_noted`]) and of its held reports (`HitLoads::make_held`,
     /// `HitLoads::hand_held_on`).
     pub fn ends_report(self) -> bool {
         matches!(self, AfterThrow::EndsRun | AfterThrow::EndsReport)
@@ -10617,7 +10617,7 @@ impl AfterThrow {
     /// whose lines it shows, in their order (`described`), of the first whose load throws
     /// (`throws`, asked in that order up to it), with `-html` (`html` of `SkipsAlignment` and
     /// `EndsAtAlignment`); `None` without it, for the other writers, and where none throws. The one
-    /// decision of the model of the loads ([`HitLoads::of_call`], with the lookups and holds) and of the
+    /// decision of the model of the loads ([`HitLoads::of_noted`], with the lookups and holds) and of the
     /// writer (`report::pairwise::HtmlRows`, with the loads).
     pub fn description_end<K>(
         self,
@@ -10636,7 +10636,7 @@ impl AfterThrow {
     /// (`throws`: its load throws; `local`: its Seq-align id is a local id, which `GetDbType` does
     /// not look up). `SkipsAlignment`: the first, where it throws and is not local; `EndsAtAlignment`:
     /// the first that throws; `None` for the other writers and where none ends it. The one decision
-    /// of both the model of the loads ([`HitLoads::of_call`], with the lookups) and the writer
+    /// of both the model of the loads ([`HitLoads::of_noted`], with the lookups) and the writer
     /// (`report::x_pairwise_par`, with the loads).
     pub fn alignment_end<K: Copy>(
         self,
@@ -10670,7 +10670,7 @@ pub struct Shown {
 
 /// What one query's pairwise report (outfmt 0 to 4) reads where its batch's prefetch is off, as
 /// its writer reads it (`report::x_pairwise_par::QueryGroup::read_order`, for
-/// [`HitLoads::of_call`] and the texts of its reads): its hits in its order, each the subjects that
+/// [`HitLoads::of_noted`] and the texts of its reads): its hits in its order, each the subjects that
 /// it shows (each once, in the order of its HSPs, also where a sort orders those), its description
 /// lines in their order (`x_pairwise_par::described_subjects`), each as its hit (an index of
 /// `hits`) and which of that hit's subjects the line names and loads (0, the first, but in
@@ -10755,7 +10755,7 @@ impl PairwiseReads {
     }
 }
 
-/// The subjects of one query's report for [`HitLoads::of_call`].
+/// The subjects of one query's report for [`HitLoads::of_noted`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReportKeys {
     /// The subject key of each of the report's entries (HSP lists or HSPs) in its order (`None`
@@ -11199,7 +11199,7 @@ impl FormatThrow {
     }
 
     /// The answer of the formats `formats` of a run ([`FormatThrow::and`] of them; `Unread`
-    /// without one): the one answer of every program, which [`HitLoads::of_call`] takes. `Unread` is
+    /// without one): the one answer of every program, which [`HitLoads::of_noted`] takes. `Unread` is
     /// the answer of a format that reads nothing, not the answer of no format: a run of one
     /// format answers as that format does, so the first format starts the answer.
     pub fn of_formats(formats: impl IntoIterator<Item = Self>) -> Self {
@@ -11214,7 +11214,7 @@ impl FormatThrow {
     /// where the formats read in different scopes (`scopes_apart`,
     /// `common::database::FormatBatches::scopes_apart`: outfmt 5 in the run's, every other one in
     /// each batch's), a refusal (`ThrowRefusal::Scopes`), whose loads assume no order
-    /// ([`HitLoads::of_call`]). In a run of one batch the two scopes are one.
+    /// ([`HitLoads::of_noted`]). In a run of one batch the two scopes are one.
     pub fn over_batches(self, several: bool, scopes_apart: bool) -> Self {
         if several && scopes_apart {
             FormatThrow::Refused(ThrowRefusal::Scopes)
@@ -11235,7 +11235,7 @@ impl FormatThrow {
     }
 
     /// What the reports do after a subject whose lookup throws: `None` where a format refuses it
-    /// or no format reads it, so that every subject is loaded ([`HitLoads::of_call`]).
+    /// or no format reads it, so that every subject is loaded ([`HitLoads::of_noted`]).
     pub fn run(self) -> Option<RunThrow> {
         match self {
             FormatThrow::Writes(run) => Some(run),
@@ -11643,7 +11643,7 @@ pub enum Described {
 /// lookups), the organism report (`tax_report::SubjectTable`), the taxonomy reads
 /// (`common::database::read_reported_taxonomy`, the texts of the subjects that a report reads one
 /// by one) and the run's record of the loads (`TaxdbRun::note_loaded`, the stop's `before`) take
-/// ([`HitLoads::of_call`]).
+/// ([`HitLoads::of_noted`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HitLoad {
     /// A report loads the subject (or the batch's prefetch does), as every subject of a run that
@@ -11681,7 +11681,7 @@ pub enum HitLoad {
     Shown(ShownInstead),
 }
 
-/// How one query's report reads its subjects in [`HitLoads::of_call`]: whether its batch's prefetch is
+/// How one query's report reads its subjects in [`HitLoads::of_noted`]: whether its batch's prefetch is
 /// off or fails, so that the report loads each subject where it reaches it (`one_by_one`,
 /// `common::database::BatchPrefetch::loads_one_by_one`), the query batch whose scope it reads in
 /// (`batch`: a number that the program gives each query batch of the run, the same in its record,
@@ -12464,7 +12464,7 @@ pub type HolderLines<'h> =
 #[cfg(test)]
 pub const NO_HOLDER_LINES: HolderLines<'static> = &|_| None;
 
-/// What a call's walk ([`HitLoads::of_call`]) loads besides its reports' own subjects, by report
+/// What a call's walk ([`HitLoads::of_noted`]) loads besides its reports' own subjects, by report
 /// (the index of the report among those given): `prefetched`, the further subjects of the
 /// report's batch's prefetch, which no report shows (psiblast's traceback hits beyond
 /// `-max_target_seqs`, `report_prep`'s `psiblast_prefetched`; the batch's prefetch loads those
@@ -12971,6 +12971,50 @@ impl HitLoads {
         }
     }
 
+    /// [`HitLoads::of_noted`] without the walk's `m_Ids`, for the tests of the loads alone.
+    #[cfg(test)]
+    pub fn of_call<'p, R: Into<ReportRead>, K: Into<ReportKeys>>(
+        before: LoadsBefore,
+        run: impl Into<FormatThrow>,
+        reports: impl IntoIterator<Item = (R, K)>,
+        parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
+        identities: impl Fn(usize, usize) -> usize,
+        (call, holders): (&CallReads, HolderLines<'_>),
+    ) -> Self {
+        Self::walk_call(
+            before,
+            run,
+            reports,
+            parsed,
+            identities,
+            (call, holders),
+            (false, true),
+        )
+        .0
+    }
+
+    /// [`HitLoads::of_noted`] of a test's reports alone: no further subjects of the call
+    /// ([`CallReads::default`]) and no holder's lines from a database (`NO_HOLDER_LINES`).
+    #[cfg(test)]
+    pub fn of<'p, R: Into<ReportRead>, K: Into<ReportKeys>>(
+        before: LoadsBefore,
+        run: impl Into<FormatThrow>,
+        reports: impl IntoIterator<Item = (R, K)>,
+        parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
+        identities: impl Fn(usize, usize) -> usize,
+    ) -> Self {
+        Self::walk_call(
+            before,
+            run,
+            reports,
+            parsed,
+            identities,
+            (&CallReads::default(), NO_HOLDER_LINES),
+            (false, true),
+        )
+        .0
+    }
+
     /// The loads of the query reports `reports`, in the order of the reports: whether the
     /// query's batch has its prefetch off, so that its report loads each subject where it reaches
     /// it (`one_by_one`, `common::database::BatchPrefetch::loads_one_by_one`), and the subject key
@@ -13032,58 +13076,15 @@ impl HitLoads {
     /// batch's prefetch after the reports; `holders` reads the database's lines of a holder that
     /// no report names ([`HolderLines`]).
     ///
-    /// With each scope's record (`CallScopes`), as [`HitLoads::of_noted`] without the walk's
-    /// `m_Ids`: TBLASTN's checks make a subject's record in each scope whose reports read it
-    /// ([`HitLoads::record_scopes`], line DBID hlb step 2e), and its writers read the rows and
-    /// lines of each report's scope ([`HitLoads::anchored_row_in`],
+    /// With each scope's record (`CallScopes`): a search's checks make a subject's record in each
+    /// scope whose reports read it ([`HitLoads::record_scopes`], line DBID hlb step 2e), and its
+    /// writers read the rows and lines of each report's scope ([`HitLoads::anchored_row_in`],
     /// [`HitLoads::describes_thrown_in`]): two subjects of one Bioseq in a batch read one by one
     /// are two in a batch that the prefetch loaded. A call whose reports are of one scope keeps
     /// none.
-    #[cfg(test)]
-    pub fn of_call<'p, R: Into<ReportRead>, K: Into<ReportKeys>>(
-        before: LoadsBefore,
-        run: impl Into<FormatThrow>,
-        reports: impl IntoIterator<Item = (R, K)>,
-        parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
-        identities: impl Fn(usize, usize) -> usize,
-        (call, holders): (&CallReads, HolderLines<'_>),
-    ) -> Self {
-        Self::walk_call(
-            before,
-            run,
-            reports,
-            parsed,
-            identities,
-            (call, holders),
-            (false, true),
-        )
-        .0
-    }
-
-    /// [`HitLoads::of_call`] of a test's reports alone: no further subjects of the call
-    /// ([`CallReads::default`]) and no holder's lines from a database (`NO_HOLDER_LINES`).
-    #[cfg(test)]
-    pub fn of<'p, R: Into<ReportRead>, K: Into<ReportKeys>>(
-        before: LoadsBefore,
-        run: impl Into<FormatThrow>,
-        reports: impl IntoIterator<Item = (R, K)>,
-        parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
-        identities: impl Fn(usize, usize) -> usize,
-    ) -> Self {
-        Self::walk_call(
-            before,
-            run,
-            reports,
-            parsed,
-            identities,
-            (&CallReads::default(), NO_HOLDER_LINES),
-            (false, true),
-        )
-        .0
-    }
-
-    /// [`HitLoads::of_call`] with the loader's `m_Ids` after the call's walk ([`WalkIds`]), for
-    /// the record of the call's batch, which reads the order of the walk's loads
+    ///
+    /// Returned beside the loads: the loader's `m_Ids` after the call's walk ([`WalkIds`]), for the
+    /// record of the call's batch, which reads the order of the walk's loads
     /// (`common::database::TaxdbRun::note_loaded_with`; line DBID ord-hold). The caller keeps it
     /// only until that note: a walk of many subjects holds as many handles, which no report
     /// reads (`None` where the walk tells no order: two walks, `ScopeWalk::other`, or a run whose
@@ -13164,7 +13165,7 @@ impl HitLoads {
         (loads, ids)
     }
 
-    /// [`HitLoads::of_call`] of the reports `reports` that follow those whose loads ended the run where
+    /// [`HitLoads::of_noted`] of the reports `reports` that follow those whose loads ended the run where
     /// `ended` holds true (an `EndsRun` subject that threw), which it holds after these reports
     /// too, with the walk `walk` of the loads before ([`RunLoads::loads`]). The call's record
     /// alone, unlike `of_call`, which keeps each scope's: the reports of a `RunLoads` walk are
@@ -16330,8 +16331,8 @@ impl RunLoads {
         self.ended.get()
     }
 
-    /// [`HitLoads::of_call`] of the reports `reports` after those of the run before (none after its
-    /// end) and the loads `before` (the run's record before them: [`HitLoads::of_call`]), which records
+    /// [`HitLoads::of_noted`] of the reports `reports` after those of the run before (none after its
+    /// end) and the loads `before` (the run's record before them: [`HitLoads::of_noted`]), which records
     /// where these reports end the run. The walk goes on from the reports before where the record
     /// has not grown since (the reports of one batch, which the program records after them); a
     /// record that has grown holds the loads of the reports before (as a set), and the walk starts

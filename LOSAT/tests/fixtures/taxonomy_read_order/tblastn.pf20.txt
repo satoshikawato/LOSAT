@@ -1,0 +1,5 @@
+sseqid,stitle
+gb|EEN00005.1|,duplicated nucleotide record
+gb|EEN00005.1|,duplicated nucleotide record
+gb|EEN00005.1|,duplicated nucleotide record
+gb|EEN00005.1|,duplicated nucleotide record

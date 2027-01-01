@@ -223,12 +223,11 @@ fn with_columns(
     all
 }
 
-/// The identities of TBLASTN's records are the same beside every report that reads the subject's
-/// sequence: those on the letters of the sequence that the reports show for an id that two database
-/// sequences share. Beside a report that reads nothing of the subject they are those on the
-/// subject's own letters.
+/// The identities of TBLASTN's records are those on the letters of the sequence that was hit, also
+/// where another database sequence has its id, beside every report: one that reads the subject's
+/// sequence and one that reads nothing of it.
 #[test]
-fn the_records_identities_are_those_of_the_shown_sequence() {
+fn the_records_identities_are_those_of_the_hits_own_letters() {
     let query = std::fs::read(engine_tests("db_search/kb12i/pq6_ab.faa")).unwrap();
     let database = engine_tests("db_search/kb12i/nv6");
     let search = validate(Program::Tblastn, &["-evalue", "1e-5"]).unwrap();
@@ -238,21 +237,25 @@ fn the_records_identities_are_those_of_the_shown_sequence() {
         let whole = run_collect(&search, inputs, &[outfmt]).unwrap();
         whole.hsps.iter().map(|hsp| hsp.num_ident).collect()
     };
-    let default = counts("6");
-    assert!(default.contains(&5), "{default:?}");
-    for outfmt in ["6 qseqid btop", "6 std btop", "6 qseqid slen", "0", "5"] {
-        assert_eq!(counts(outfmt), default, "{outfmt}");
+    for outfmt in [
+        "6",
+        "6 qseqid btop",
+        "6 std btop",
+        "6 qseqid slen",
+        "6 qseqid evalue",
+        "0",
+        "5",
+        "11",
+    ] {
+        assert_eq!(counts(outfmt), [170, 72], "{outfmt}");
     }
-    let own = counts("6 qseqid evalue");
-    assert!(own.contains(&72) && !own.contains(&5), "{own:?}");
-    assert_eq!(counts("11"), own);
 }
 
 /// The columns change no record of a batch, and no search is refused for them that is taken
 /// without them: titles that a second report would read again (`tchar/tc_n`, row
-/// `db.tchar.blastn.6t`), database sequences that share an id, whose identities the report counts
-/// on the letters of the first (`kb12i/nv6`, row `db.kb12i.tblastn.nv6.ab.f6s`), and HSPs of the
-/// length 0 (rows `db.x2g.bx.s1.subj.6i` and `.s1w.subj.6d`). In the last search the report with
+/// `db.tchar.blastn.6t`), database sequences that share an id (`kb12i/nv6`, row
+/// `db.kb12i.tblastn.nv6.ab.f6s`), a query whose Seq-id a database sequence has
+/// (`-parse_deflines`, row `db.rf2.seen.tn.6i`), and HSPs of the length 0 (rows `db.x2g.bx.s1.subj.6i` and `.s1w.subj.6d`). In the last search the report with
 /// `qcovs` fails, as NCBI's (row `db.x2g.bx.s1w.subj.7c`), and so does the batch.
 #[test]
 fn columns_change_no_batch() {
@@ -283,6 +286,12 @@ fn columns_change_no_batch() {
             "db_search/kb12i/pq6_ab.faa",
             Err("db_search/kb12i/nv6"),
             &["-evalue", "1e-5"],
+        ),
+        (
+            Program::Tblastn,
+            "db_search/pdbchain/q_pdb1ab1.faa",
+            Err("db_search/pdbchain/pdbnthrow"),
+            &["-parse_deflines"],
         ),
         (
             Program::Blastx,
@@ -337,34 +346,23 @@ fn columns_change_no_batch() {
 
 /// A search that is refused without columns is refused with them, with the same error: an
 /// alignment file whose query NCBI cannot read as a protein (`-in_msa`, row
-/// `db.ps.inmsa.f.fa.mol.other.7`), and a query whose Seq-id a database sequence has
-/// (`-parse_deflines`, row `db.rf2.seen.tn.6i`).
+/// `db.ps.inmsa.f.fa.mol.other.7`).
 #[test]
 fn a_search_refused_without_columns_is_refused_with_them() {
     let msa = engine_tests("fixtures/msa/ps6b_fa_mol_other.aln");
-    let query = std::fs::read(engine_tests("db_search/pdbchain/q_pdb1ab1.faa")).unwrap();
-    let psiblast = validate(Program::Psiblast, &[]).unwrap();
-    let tblastn = validate(Program::Tblastn, &["-parse_deflines"]).unwrap();
-    let (queries, _) = read_inputs(&tblastn, &query, b"").unwrap();
-    let (paja, pdb) = (
-        engine_tests("db_search/paja"),
-        engine_tests("db_search/pdbchain/pdbnthrow"),
-    );
-    for (search, inputs) in [
-        (&psiblast, Inputs::msa_database(msa.as_ref(), &paja)),
-        (&tblastn, Inputs::database(&queries, &pdb)),
-    ] {
-        let mut plain = run_batches(search, inputs).unwrap();
-        let refused = plain.next().unwrap().unwrap_err();
-        for names in [&["stitle"][..], &["qcovs"], &["btop"], &["sblastname"]] {
-            let mut batches = run_batches(search, inputs)
-                .unwrap()
-                .with_columns(Columns::parse(names).unwrap());
-            assert_eq!(batches.next().unwrap(), Err(refused.clone()), "{names:?}");
-            assert!(batches.take_columns().is_none());
-            assert_eq!(batches.failed_diagnostics(), plain.failed_diagnostics());
-            assert!(batches.next().is_none());
-        }
+    let search = validate(Program::Psiblast, &[]).unwrap();
+    let paja = engine_tests("db_search/paja");
+    let inputs = Inputs::msa_database(msa.as_ref(), &paja);
+    let mut plain = run_batches(&search, inputs).unwrap();
+    let refused = plain.next().unwrap().unwrap_err();
+    for names in [&["stitle"][..], &["qcovs"], &["btop"], &["sblastname"]] {
+        let mut batches = run_batches(&search, inputs)
+            .unwrap()
+            .with_columns(Columns::parse(names).unwrap());
+        assert_eq!(batches.next().unwrap(), Err(refused.clone()), "{names:?}");
+        assert!(batches.take_columns().is_none());
+        assert_eq!(batches.failed_diagnostics(), plain.failed_diagnostics());
+        assert!(batches.next().is_none());
     }
 }
 

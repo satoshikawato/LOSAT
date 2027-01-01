@@ -4065,7 +4065,7 @@ impl BatchPrefetch {
     }
 
     /// How the report of the call's query `query` reads its subjects, for the walk of the
-    /// reports' loads (`report::db_subject::HitLoads::of_call`): one by one or not
+    /// reports' loads (`report::db_subject::HitLoads::of_noted`): one by one or not
     /// ([`BatchPrefetch::loads_one_by_one`]), after a prefetch that fails or not
     /// (`ReportRead::prefetch_fails`), in the scope of its query batch, named by the batch's
     /// first query as the call's batch ranges number it plus `base` (the number of the call's

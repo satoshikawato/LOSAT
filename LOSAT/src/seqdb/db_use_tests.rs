@@ -370,7 +370,9 @@ fn a_search_that_ends_at_the_xinclude_error_reads_only_its_opening() {
                 assert_eq!(db_use.reads_extension("hr", seqtype), !ends, "{what}");
                 assert_eq!(db_use.reads_extension("sq", seqtype), !ends, "{what}");
             }
-            let held = if ends { No } else { UnlessUnheld };
+            // tblastn and tblastx look no hit up by its id.
+            let own = matches!(program, "tblastn" | "tblastx");
+            let held = if ends || own { No } else { UnlessUnheld };
             let rows = id_reads(db_use, false, &complete);
             assert_eq!(reads(&rows, held), complete, "{what}");
             // The RPS files are opened at the search (rpsblast) or with the search's units

@@ -18,7 +18,7 @@ use std::process::Output;
 use crate::support::formats::command_in;
 use crate::support::formats::xml::{self, plain_queries};
 use crate::support::formats::{
-    back_translate, fasta_bytes, refused_for_punctuation, run_in, PROTEIN, PUNCTUATION, THREADS,
+    back_translate, fasta_bytes, refused_for_punctuation, run_in, PROTEIN, PUNCTUATION,
 };
 use crate::support::{crate_dir, scratch};
 

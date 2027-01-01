@@ -197,7 +197,7 @@ fn a_title_of_punctuation_is_refused_in_15_and_16() {
                         vec![(b"q1 ok", filler), (b"q2 ok", nucleotide.as_bytes())];
                     fasta_bytes(&subject, &[(b"s1 subject", PROTEIN.as_bytes())]);
                     let written = match position {
-                        0 => String::new(),
+                        0 => Vec::new(),
                         _ => {
                             fasta_bytes(&query, &records);
                             first_report(&run().stdout, format)
@@ -355,8 +355,7 @@ fn a_taxdb_name_outside_us_ascii_in_a_later_batch_is_written_as_ncbi_writes_it()
 #[test]
 fn a_damaged_taxonomy_record_of_a_later_batch_leaves_the_reports_before() {
     let dir = fixtures();
-    let taxdb =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/t5b/taxdb/names_past_page");
+    let taxdb = test_file("db_search/t5b/taxdb/names_past_page");
     for format in ["15", "16"] {
         for threads in ["1", "4"] {
             let args = [
@@ -379,7 +378,7 @@ fn a_damaged_taxonomy_record_of_a_later_batch_leaves_the_reports_before() {
                 stderr.contains("the names of taxid 9606 in the taxonomy database"),
                 "{case}: {stderr}"
             );
-            assert_eq!(String::from_utf8_lossy(&output.stdout), written, "{case}");
+            assert!(output.stdout == written, "{case}: the first report");
         }
     }
 }

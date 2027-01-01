@@ -523,8 +523,7 @@ fn the_library_refuses_only_the_titles_that_ncbi_would_write_before_the_first_by
             );
             // A run that stops before its first report leaves what the command line's leaves: the
             // start of the document, which NCBI writes before the search.
-            let mut command_line = search(program, &noletters, &base, &[], "1");
-            clear_environment(&mut command_line);
+            let command_line = search(program, &noletters, &base, &[], "1");
             let command_line = run(command_line, outfmt, &dir);
             let stopped = library(&noletters, &base, outfmt);
             not_refused(&what("noletters"), &stopped, outfmt, 1, NO_DATA, 0);

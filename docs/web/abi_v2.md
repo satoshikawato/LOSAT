@@ -1022,3 +1022,8 @@ the record of the sequence that was hit, in every stream (PD-LOSAT-NCBI-DEFECTS,
 now write (§7).
 On stream 15 only copies of one database record share a row (§8). A `tblastx` run has no *found* response (§9). No
 field, stream or call changes its form.
+
+2027-01-01 (no ABI version bump): `blastp` does the same. Every stream, the archive included, writes each hit with the
+record of the sequence that was hit. Runs of `-subject` and `-db` that wrote another sequence's record there, or that
+failed, whole or in one stream, over a shared id, now write (§7). On stream 15 only copies of one database record share
+a row (§8). A `blastp` run has no *found* response (§9). No field, stream or call changes its form.

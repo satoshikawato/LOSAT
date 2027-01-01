@@ -14,9 +14,10 @@
 //! `-window_size 0` (one-hit) stay off the path.
 //!
 //! The query is the first 30,000 bases of AP027131 (genetic code 4), the subjects the first 150
-//! proteins of the related AP027133, so there are long walks and HSPs. Its lookup table has few
-//! hits per cell, so the direct loop runs by default; an arm forces the fused loop
-//! (`LOSAT_X_BXDIAG=1 LOSAT_X_BXDIAGMIN=0`), and `LOSAT_X_REACH` shows which side each run took.
+//! proteins of the related AP027133, so there are long walks and HSPs. Which loop runs by default
+//! depends on the CPU and on the hits per cell of the lookup table (with AVX2 the fused one), so
+//! each loop has an arm that forces it (`LOSAT_X_BXDIAG=1 LOSAT_X_BXDIAGMIN=0`, `LOSAT_X_BXDIAG=0`),
+//! and `LOSAT_X_REACH` shows which side each run took.
 
 use crate::support::{
     argument, fasta, first_records, losat, makeblastdb, records, scratch, write_fasta,
@@ -163,7 +164,8 @@ fn word_sizes_2_and_4_take_the_path() {
             let off = blastx(&args, &[OFF]);
             assert_eq!(off.code, Some(0), "w{word} {extra:?}: {}", off.stderr);
             assert!(!off.stdout.is_empty(), "w{word} {extra:?}: no hits");
-            let arms: [(&str, &[(&str, &str)]); 2] = [("default", &[]), ("fused", &FUSED)];
+            let arms: [(&str, &[(&str, &str)]); 3] =
+                [("default", &[]), ("fused", &FUSED), ("direct", &[DIRECT])];
             for (label, env) in arms {
                 let (run, reach) = blastx_reach(&args, env);
                 let run_name = format!("w{word} {extra:?} {label}");

@@ -28,14 +28,10 @@
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-838
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:997
 
-use std::process::{Command, Stdio};
-
-mod short_btd_support;
-mod temp_support;
-use short_btd_support::{expected_short_btd, short_btd_warnings, SHORT_BTD};
-use temp_support::empty_home;
-
-const BIN: &str = env!("CARGO_BIN_EXE_losat");
+use crate::support::reports::short_btd::{expected_short_btd, short_btd_warnings, SHORT_BTD};
+use crate::support::reports::{in_losat_words, merged_in_file};
+use crate::support::temp::empty_home;
+use crate::support::{crate_dir, fixture, losat, scratch, test_file, unique_dir};
 
 /// The cases: name, taxonomy database (under `tests/seqdb/taxdb`), program, database and query
 /// (under `tests/db_search/ids`), options and `-outfmt`.
@@ -553,49 +549,21 @@ const CASES: &[(&str, &str, &str, &str, &str, &[&str], &str)] = &[
 /// fresh directory of the target's temporary space) and returns that file's bytes.
 fn merged(case: &(&str, &str, &str, &str, &str, &[&str], &str), threads: &str) -> Vec<u8> {
     let (name, taxdb, program, db, query, options, outfmt) = *case;
-    let dir = std::env::temp_dir().join(format!(
-        "losat-taxonomy-read-order-{}-{name}-{threads}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("merged");
-    let file = std::fs::File::create(&path).unwrap();
-    let mut command = Command::new(BIN);
+    let dir = scratch(&format!("losat-taxonomy-read-order-{name}-{threads}"));
+    let mut command = losat();
     command
-        .current_dir(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests")
-                .join("db_search"),
-        )
+        .current_dir(test_file("db_search"))
         .arg(program)
         .args(["-db", &format!("ids/{db}")])
         .args(["-query", &format!("ids/{query}")])
         .args(options)
         .args(["-outfmt", outfmt, "-num_threads", threads])
-        .stdout(Stdio::from(file.try_clone().unwrap()))
-        .stderr(Stdio::from(file));
-    for (variable, _) in std::env::vars() {
-        // `LOSAT_BLASTX_WORKER_LOG` stays: an `--all-features` binary writes its probe there.
-        if variable.starts_with("LOSAT_X_")
-            || variable.starts_with("NCBI")
-            || matches!(
-                variable.as_str(),
-                "BATCH_SIZE" | "BLASTDB" | "CHUNK_SIZE" | "PRE_FETCH_SEQS_LIMIT"
-            )
-        {
-            command.env_remove(variable);
-        }
-    }
-    command
         .env("BLASTDB", format!("../seqdb/taxdb/{taxdb}"))
         .env("PRE_FETCH_SEQS_LIMIT", "0");
     empty_home(&mut command, &dir);
-    let status = command.status().expect("run LOSAT CLI");
-    let bytes = std::fs::read(&path).unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
+    let (status, bytes) = merged_in_file(&mut command, &dir.join("merged"));
     assert!(
-        status.success(),
+        status == Some(0),
         "{name}: {}",
         String::from_utf8_lossy(&bytes)
     );
@@ -606,17 +574,7 @@ fn merged(case: &(&str, &str, &str, &str, &str, &[&str], &str), threads: &str) -
 fn the_texts_of_the_reports_reads_come_where_ncbi_reads_the_subjects() {
     for case in CASES {
         // NCBI's frozen bytes in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
-        let expected = losat::wording::losat_output_bytes(
-            &std::fs::read(
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("tests")
-                    .join("fixtures")
-                    .join("taxonomy_read_order")
-                    .join(format!("{}.txt", case.0)),
-            )
-            .unwrap(),
-        )
-        .into_owned();
+        let expected = expected_taxonomy_fixture(&format!("{}.txt", case.0));
         for threads in ["1", "4"] {
             let merged = merged(case, threads);
             assert!(
@@ -631,17 +589,7 @@ fn the_texts_of_the_reports_reads_come_where_ncbi_reads_the_subjects() {
 
 fn expected_taxonomy_fixture(name: &str) -> Vec<u8> {
     // NCBI's frozen bytes in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
-    losat::wording::losat_output_bytes(
-        &std::fs::read(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests")
-                .join("fixtures")
-                .join("taxonomy_read_order")
-                .join(name),
-        )
-        .unwrap(),
-    )
-    .into_owned()
+    in_losat_words(&fixture("taxonomy_read_order").join(name))
 }
 // NCBI 2.17.0 (probe 2 of x71r, cells `*.o.one.bad.*`; probe_A_2 `n_ci.*`): a database sequence
 // with a taxid that NCBI's scope finds as the batch's query by its generated id (`x7r/r4ptaxo1`
@@ -663,40 +611,20 @@ fn a_found_sequence_with_a_taxid_is_looked_up_by_blastx_and_tblastx_alone() {
         ("tblastx", "r4ntaxo1", "r4nq.fa"),
         ("blastn", "r4ntaxo1", "r4nq.fa"),
     ] {
-        let home = std::env::temp_dir().join(format!(
-            "losat-taxonomy-read-order-{}-found-{program}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&home).unwrap();
-        let mut command = Command::new(BIN);
+        let home = scratch(&format!("losat-taxonomy-read-order-found-{program}"));
+        let mut command = losat();
         command
-            .current_dir(
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("tests")
-                    .join("db_search"),
-            )
+            .current_dir(test_file("db_search"))
             .arg(program)
             .args(["-db", &format!("x7r/{db}")])
             .args(["-query", &format!("x7r/{query}")])
             .args(["-outfmt", "6 qseqid sseqid evalue", "-num_threads", "1"]);
-        for (variable, _) in std::env::vars() {
-            if variable.starts_with("LOSAT_X_")
-                || variable.starts_with("NCBI")
-                || matches!(
-                    variable.as_str(),
-                    "BATCH_SIZE" | "BLASTDB" | "CHUNK_SIZE" | "PRE_FETCH_SEQS_LIMIT"
-                )
-            {
-                command.env_remove(variable);
-            }
-        }
         empty_home(&mut command, &home);
         let output = command
             .env("BLASTDB", "../seqdb/taxdb/bad_magic")
             .env("BATCH_SIZE", "1")
             .output()
             .expect("run LOSAT CLI");
-        std::fs::remove_dir_all(&home).unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
         if program == "tblastn" {
             assert_eq!(output.status.code(), Some(1), "{program}: {stderr}");
@@ -740,41 +668,23 @@ fn a_second_batchs_refusal_follows_the_texts_of_its_prefetch() {
         ("blastp", "r4ptax", "5", true),
         ("tblastn", "r4ntax", "6 qseqid sseqid stitle", false),
     ] {
-        let home = std::env::temp_dir().join(format!(
-            "losat-taxonomy-read-order-{}-second-{program}-{}",
-            std::process::id(),
+        let home = scratch(&format!(
+            "losat-taxonomy-read-order-second-{program}-{}",
             if writes_ncbi { "ok" } else { "refuse" }
         ));
-        std::fs::create_dir_all(&home).unwrap();
-        let mut command = Command::new(BIN);
+        let mut command = losat();
         command
-            .current_dir(
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("tests")
-                    .join("db_search"),
-            )
+            .current_dir(test_file("db_search"))
             .arg(program)
             .args(["-db", &format!("x7r/{db}")])
             .args(["-query", "x7r/r4qna.fa"])
             .args(["-outfmt", outfmt, "-num_threads", "1"]);
-        for (variable, _) in std::env::vars() {
-            if variable.starts_with("LOSAT_X_")
-                || variable.starts_with("NCBI")
-                || matches!(
-                    variable.as_str(),
-                    "BATCH_SIZE" | "BLASTDB" | "CHUNK_SIZE" | "PRE_FETCH_SEQS_LIMIT"
-                )
-            {
-                command.env_remove(variable);
-            }
-        }
         empty_home(&mut command, &home);
         let output = command
             .env("BLASTDB", "../seqdb/taxdb/bad_magic")
             .env("BATCH_SIZE", "1")
             .output()
             .expect("run LOSAT CLI");
-        std::fs::remove_dir_all(&home).unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
         let text = format!("Error: [{program}] Error: Tax database file has wrong magic number.");
         let lines: Vec<&str> = stderr.lines().collect();
@@ -833,8 +743,8 @@ fn a_second_batchs_refusal_follows_the_texts_of_its_prefetch() {
 // LOSAT writes its one warning; outfmt 0 loads nothing and writes none (review 1 of PR #2544, N1).
 #[test]
 fn a_dropped_querys_load_gives_the_warning_of_a_short_btd() {
-    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let taxdb = temp_support::unique_dir("dropped-short-btd");
+    let tests = crate_dir().join("tests");
+    let taxdb = unique_dir("dropped-short-btd");
     let source = tests.join("seqdb/taxdb/index_one_entry");
     let mut index = std::fs::read(source.join("taxdb.bti")).unwrap();
     let data = std::fs::read(source.join("taxdb.btd")).unwrap();
@@ -848,15 +758,12 @@ fn a_dropped_querys_load_gives_the_warning_of_a_short_btd() {
         ("deltablast", &["-rpsdb", "x7r/domqid"][..]),
     ] {
         for (outfmt, warnings) in [("15", 1), ("16", 1), ("0", 0)] {
-            let mut command = Command::new(BIN);
+            let mut command = losat();
             command
                 .current_dir(tests.join("db_search"))
                 .args([program, "-db", "x7r/ptax", "-query", "x7r/dom_q1.fa"])
                 .args(["-outfmt", outfmt])
                 .args(options);
-            for variable in ["BATCH_SIZE", "PRE_FETCH_SEQS_LIMIT"] {
-                command.env_remove(variable);
-            }
             empty_home(&mut command, taxdb.path());
             let output = command
                 .env("BLASTDB", taxdb.path())
@@ -885,15 +792,13 @@ fn a_dropped_querys_load_gives_the_warning_of_a_short_btd() {
 // psiblast's own table where the run has one archive.
 #[test]
 fn a_psiblast_archive_holds_the_one_warning_of_a_short_btd() {
-    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let dir = temp_support::unique_dir("archive-short-btd");
+    let tests = crate_dir().join("tests");
+    let dir = unique_dir("archive-short-btd");
     let run = |taxdb: &str, limit: Option<&str>, arguments: &[&str]| {
-        let mut command = Command::new(BIN);
+        let mut command = losat();
         command
             .current_dir(tests.join("db_search"))
             .args(arguments)
-            .env_remove("BATCH_SIZE")
-            .env_remove("PRE_FETCH_SEQS_LIMIT")
             .env("BLASTDB", tests.join("seqdb/taxdb").join(taxdb));
         if let Some(limit) = limit {
             command.env("PRE_FETCH_SEQS_LIMIT", limit);

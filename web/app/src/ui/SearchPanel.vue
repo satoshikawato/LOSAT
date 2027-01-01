@@ -37,6 +37,7 @@ import { useKeepFocus } from './useKeepFocus';
 import { useStore } from './useStore';
 import EngineWait from './EngineWait.vue';
 import ExampleLine from './ExampleLine.vue';
+import FileWait from './FileWait.vue';
 import HelpTip from './HelpTip.vue';
 import { focusSubjectDatabase } from './focus';
 import InputPanel from './InputPanel.vue';
@@ -190,8 +191,10 @@ announceMessages(() => state.value.message);
 // --- "Save settings", "Load settings…" and "Edit Search" ----------------------------------
 
 const settingsInput = ref<HTMLInputElement>();
-/** Settings are on their way into the form, or its search is starting: neither may change under the other. */
-const settingsBusy = computed(() => settingsState.value.busy || state.value.submitting);
+/** Gets the focus of the Cancel under it as that goes. */
+const settingsLoad = ref<HTMLButtonElement>();
+/** Settings are on their way into the form, also those of an "Edit Search" that still reads, or its search is starting: none may change under another. */
+const settingsBusy = computed(() => settingsState.value.busy || settingsState.value.asking === true || state.value.submitting);
 const settingsMessage = (from: SettingsMessageText['from']): SettingsMessageText | undefined => {
   const message = settingsState.value.message;
   return message?.from === from ? message : undefined;
@@ -426,7 +429,7 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
           <div class="parameters-actions">
             <button type="button" data-testid="restore-defaults" @click="restoreDefaults">Restore default search parameters</button>
             <button type="button" data-testid="settings-save" :aria-disabled="settingsBusy || undefined" @click="settingsBusy || settings.save()">Save settings</button>
-            <button type="button" data-testid="settings-load" :aria-disabled="settingsBusy || undefined" @click="settingsBusy || settingsInput?.click()">
+            <button ref="settingsLoad" type="button" data-testid="settings-load" :aria-disabled="settingsBusy || undefined" @click="settingsBusy || settingsInput?.click()">
               Load settings…
             </button>
             <!-- Opened by the button: out of the accessibility tree, as the inputs' file field (WA2-AX-13). -->
@@ -443,6 +446,7 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
             />
           </div>
         </div>
+        <FileWait :reading="settingsState.reading === true" says="Loading settings…" testid="settings" @cancel="settings.cancelLoad()" @focus-lost="settingsLoad?.focus()" />
         <SettingsMessage v-if="settingsMessage('file')" :message="settingsMessage('file')!" />
         <ParameterForm :model="formModel" />
         <div class="blast-row">

@@ -33,30 +33,16 @@
 #![cfg(target_os = "linux")]
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
-mod temp_support;
-use temp_support::{empty_home, unique_dir, TempPath};
+use crate::support::dbfiles::{file_bytes, tagged_proteins};
+use crate::support::temp::empty_home;
+use crate::support::{canonical, losat, scratch, TempPath};
 
 /// The files of a new database of one volume of the protein input.
 const NEW_FILES: [&str; 8] = [
     "db.pdb", "db.phr", "db.pin", "db.pjs", "db.pot", "db.psq", "db.ptf", "db.pto",
 ];
-
-/// `count` sequences of `length` residues, named `<tag><i>` (the probe's script).
-fn fasta(tag: char, count: usize, length: usize) -> String {
-    const RESIDUES: &[u8; 20] = b"ACDEFGHIKLMNPQRSTVWY";
-    let mut text = String::new();
-    for i in 0..count {
-        text.push_str(&format!(">{tag}{i} {tag}\n"));
-        text.extend(
-            (0..length)
-                .map(|j| RESIDUES[(j * (i + 3) + j / 7 + j / 3 + tag as usize) % 20] as char),
-        );
-        text.push('\n');
-    }
-    text
-}
 
 /// The names of the files of `dir` that start with `db.`, in order.
 fn db_files(dir: &Path) -> Vec<String> {
@@ -67,21 +53,6 @@ fn db_files(dir: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
-}
-
-/// The files (not the folders) of `dir` with their bytes, by name.
-fn file_bytes(dir: &Path) -> Vec<(String, Vec<u8>)> {
-    let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(dir)
-        .unwrap()
-        .map(|entry| entry.unwrap())
-        .filter(|entry| entry.file_type().unwrap().is_file())
-        .map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            (name, std::fs::read(entry.path()).unwrap())
-        })
-        .collect();
-    files.sort();
-    files
 }
 
 /// The files of a database of `count` volumes (two or more).
@@ -149,8 +120,8 @@ impl Layout {
 
     /// The D2 layout with O's alias file kept: O is a database of the working directory.
     fn with_other_alias_file(label: &str) -> Layout {
-        let guard = unique_dir(label);
-        let root = std::fs::canonicalize(guard.path()).unwrap();
+        let guard = scratch(label);
+        let root = canonical(&guard);
         std::fs::create_dir(root.join("home")).unwrap();
         std::fs::create_dir(root.join("in")).unwrap();
         for (tag, count, length) in [
@@ -162,7 +133,7 @@ impl Layout {
         ] {
             std::fs::write(
                 root.join("in").join(format!("{tag}.fa")),
-                fasta(tag, count, length),
+                tagged_proteins(tag, count, length),
             )
             .unwrap();
         }
@@ -186,16 +157,9 @@ impl Layout {
         layout
     }
 
-    /// `losat <args>` run in `dir`, without LOSAT's variables and `NCBI`, and with the layout's
-    /// `BLASTDB` (`blastdb`).
+    /// `losat <args>` run in `dir` with the layout's `BLASTDB` (`blastdb`).
     fn losat(&self, dir: &Path, args: &[&str]) -> Output {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-        for (name, _) in std::env::vars_os() {
-            if name.to_string_lossy().starts_with("LOSAT_") {
-                command.env_remove(name);
-            }
-        }
-        command.env_remove("BLASTDB").env_remove("NCBI");
+        let mut command = losat();
         if let Some(blastdb) = &self.blastdb {
             command.env("BLASTDB", blastdb);
         }
@@ -576,12 +540,12 @@ fn a_volume_found_nowhere_leaves_the_old_alias_file_as_ncbi_does() {
 /// wrote a file.
 #[test]
 fn a_cycle_of_alias_files_with_one_beside_the_one_naming_it_ends_as_ncbi_s() {
-    let guard = unique_dir("mkdb-kept-restart-cycle");
-    let root = std::fs::canonicalize(guard.path()).unwrap();
+    let guard = scratch("mkdb-kept-restart-cycle");
+    let root = canonical(&guard);
     for dir in ["home", "in", "w", "b", "x", "z"] {
         std::fs::create_dir(root.join(dir)).unwrap();
     }
-    std::fs::write(root.join("in").join("C.fa"), fasta('C', 2, 60)).unwrap();
+    std::fs::write(root.join("in").join("C.fa"), tagged_proteins('C', 2, 60)).unwrap();
     for (file, text) in [
         ("b/db.pal", "TITLE old\nDBLIST db.00\n"),
         ("x/db.00.pal", "TITLE o\nDBLIST q\n"),

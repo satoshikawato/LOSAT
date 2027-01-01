@@ -7,40 +7,10 @@
 //! current directory of each run). NCBI is not run here.
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::Path;
 
-use crate::ncbi_windows_paths::{blastdbcmd_bytes_on_platform, canonical, text_file_as_on_linux};
-
-fn tests_dir() -> PathBuf {
-    canonical(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests"))
-}
-
-/// A directory of its own for one test (the tests of a binary run in parallel), removed at
-/// the end.
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new(stem: &str) -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "losat_blastdbcmd_{stem}_{}_{nanos}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        TestDir(canonical(&dir))
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use crate::ncbi_windows_paths::{blastdbcmd_bytes_on_platform, text_file_as_on_linux};
+use crate::support::dbcmd::{command, frozen, outcome, placed, run_dir, TestDir};
 
 /// One run of `losat blastdbcmd words...` in `tests/blastdbcmd`, `{O}` in a word standing for
 /// `out_dir`: stdout, stderr, exit status. No `BLASTDB`, no registry file (`NCBI_CONFIG_PATH`
@@ -52,7 +22,7 @@ fn blastdbcmd(words: &[&str], out_dir: &Path) -> (Vec<u8>, Vec<u8>, i32) {
 /// `blastdbcmd` with `BLASTDB` set to the directory `blastdb` of `tests/blastdbcmd` (where the
 /// taxonomy database of the run is), or unset.
 fn blastdbcmd_in(words: &[&str], out_dir: &Path, blastdb: Option<&str>) -> (Vec<u8>, Vec<u8>, i32) {
-    let run_dir = tests_dir().join("blastdbcmd");
+    let run_dir = run_dir();
     let blastdb = blastdb.map(|dir| run_dir.join(dir));
     losat_in("blastdbcmd", words, &run_dir, out_dir, blastdb.as_deref())
 }
@@ -67,25 +37,15 @@ fn losat_in(
     out_dir: &Path,
     blastdb: Option<&Path>,
 ) -> (Vec<u8>, Vec<u8>, i32) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI_") || text == "BLASTDB" {
-            command.env_remove(&name);
-        }
-    }
+    let mut command = command(tool, out_dir);
     if let Some(dir) = blastdb {
         command.env("BLASTDB", dir);
     }
     let out_dir = out_dir.to_str().unwrap();
-    let output = command
-        .env("NCBI_CONFIG_PATH", out_dir)
+    command
         .current_dir(run_dir)
-        .arg(tool)
-        .args(words.iter().map(|word| word.replace("{O}", out_dir)))
-        .output()
-        .unwrap();
-    (output.stdout, output.stderr, output.status.code().unwrap())
+        .args(words.iter().map(|word| word.replace("{O}", out_dir)));
+    outcome(&mut command)
 }
 
 /// NCBI's message of a database file `path` that is not there, in LOSAT's words.
@@ -100,13 +60,9 @@ fn missing_file_message(path: &str) -> String {
 /// The frozen file `name` of `tests/blastdbcmd/expected`, with `{R}` placed, in LOSAT's words
 /// (NCBI's bytes through `losat::wording`, AGENTS.md rule 8).
 fn expected(name: &str) -> Vec<u8> {
-    let tests = tests_dir();
-    let text = fs::read(tests.join("blastdbcmd/expected").join(name)).unwrap();
     // NCBI's files come from Linux; on Windows its paths have the platform's separator and the
     // search path is split at `;` (no case here has `-metadata`).
-    let text = String::from_utf8(blastdbcmd_bytes_on_platform(&text, &["{R}"], &[])).unwrap();
-    let text = text.replace("{R}", tests.join("blastdbcmd").to_str().unwrap());
-    losat::wording::losat_output_bytes(text.as_bytes()).into_owned()
+    placed(&blastdbcmd_bytes_on_platform(&frozen(name), &["{R}"], &[]))
 }
 
 fn check(id: &str, words: &[&str], status: i32, out_dir: &Path) {
@@ -439,7 +395,7 @@ const MATCHES: &[(&str, &[&str], i32)] = &[
 
 #[test]
 fn retrieval_is_ncbi_s_bytes() {
-    let dir = TestDir::new("retrieve");
+    let dir = TestDir::new("blastdbcmd-retrieve");
     for &(id, words, status) in MATCHES {
         // D65's batch file ends its lines with `\r\n`, which NCBI reads apart on Linux alone
         // (`NcbiGetlineEOL`; the bytes of Windows and macOS: probe O27,
@@ -447,7 +403,7 @@ fn retrieval_is_ncbi_s_bytes() {
         if id == "D65" && (cfg!(windows) || cfg!(target_os = "macos")) {
             continue;
         }
-        check(id, words, status, &dir.0);
+        check(id, words, status, &dir);
     }
 }
 
@@ -656,19 +612,15 @@ const ASN_TEXTS_TAXDB: &[(&str, &str, &[&str], i32)] = &[
 
 #[test]
 fn asn_texts_are_ncbi_s_bytes() {
-    let dir = TestDir::new("asn");
+    let dir = TestDir::new("blastdbcmd-asn");
     for &(id, words, status) in ASN_TEXTS {
-        check(id, words, status, &dir.0);
+        check(id, words, status, &dir);
         if let Some(out) = words.iter().find_map(|word| word.strip_prefix("{O}/")) {
-            assert_eq!(
-                fs::read(dir.0.join(out)).unwrap(),
-                expected(out),
-                "{id} -out"
-            );
+            assert_eq!(fs::read(dir.join(out)).unwrap(), expected(out), "{id} -out");
         }
     }
     for &(id, blastdb, words, status) in ASN_TEXTS_TAXDB {
-        check_in(id, words, status, &dir.0, Some(blastdb));
+        check_in(id, words, status, &dir, Some(blastdb));
     }
 }
 
@@ -676,10 +628,10 @@ fn asn_texts_are_ncbi_s_bytes() {
 /// `tests/seqdb/db`): blastdbcmd's `-outfmt fmt` of the sequence `entry` is `expected`, the text
 /// that NCBI's case expects of `GetBioseq` or `GetHdr` (`MSerial_AsnText`).
 fn ncbi_unit_case(db: &str, entry: &str, fmt: &str, expected: &str) {
-    let dir = TestDir::new("unit");
+    let dir = TestDir::new("blastdbcmd-unit");
     let db = format!("../seqdb/db/{db}");
     let words = ["-db", db.as_str(), "-entry", entry, "-outfmt", fmt];
-    let (stdout, stderr, code) = blastdbcmd(&words, &dir.0);
+    let (stdout, stderr, code) = blastdbcmd(&words, &dir);
     assert_eq!(String::from_utf8_lossy(&stdout), expected, "{words:?}");
     assert_eq!(
         (String::from_utf8_lossy(&stderr), code),
@@ -850,9 +802,9 @@ const APPROVED: &[(&str, &[&str], i32)] = &[
 
 #[test]
 fn long_ids_on_the_minus_strand_write_the_reverse_complement() {
-    let dir = TestDir::new("approved");
+    let dir = TestDir::new("blastdbcmd-approved");
     for &(id, words, status) in APPROVED {
-        check(id, words, status, &dir.0);
+        check(id, words, status, &dir);
     }
 }
 
@@ -861,12 +813,12 @@ fn long_ids_on_the_minus_strand_write_the_reverse_complement() {
 /// does for a key of fewer sequences (H110). `e5`: `XP_900001.i` on OID `i - 1`, 600 of them.
 #[test]
 fn an_accession_on_many_sequences_is_looked_up_like_any_other() {
-    let dir = TestDir::new("many");
+    let dir = TestDir::new("blastdbcmd-many");
     check(
         "H107",
         &["-db", "db/e5", "-entry", "XP_900001", "-outfmt", "%o %a"],
         0,
-        &dir.0,
+        &dir,
     );
     check(
         "H108",
@@ -879,7 +831,7 @@ fn an_accession_on_many_sequences_is_looked_up_like_any_other() {
             "%o %a",
         ],
         0,
-        &dir.0,
+        &dir,
     );
     check(
         "H109",
@@ -893,14 +845,14 @@ fn an_accession_on_many_sequences_is_looked_up_like_any_other() {
             "%o %a",
         ],
         0,
-        &dir.0,
+        &dir,
     );
 }
 
 /// Copies the files of the database `name` of `tests/blastdbcmd/db` into `dir`.
 fn copy_db(name: &str, dir: &Path) {
     fs::create_dir_all(dir).unwrap();
-    let db = tests_dir().join("blastdbcmd/db");
+    let db = run_dir().join("db");
     for entry in fs::read_dir(&db).unwrap() {
         let path = entry.unwrap().path();
         if path.file_stem().unwrap().to_str() == Some(name) {
@@ -913,9 +865,9 @@ fn copy_db(name: &str, dir: &Path) {
 /// the database, a silent miss of a GI without its ISAM, and refusals where NCBI crashes.
 #[test]
 fn damaged_lookup_files_are_reported_as_ncbi_s_or_refused() {
-    let dir = TestDir::new("damaged");
+    let dir = TestDir::new("blastdbcmd-damaged");
     let damaged = |case: &str, change: &dyn Fn(&Path)| {
-        let db = dir.0.join(case);
+        let db = dir.join(case);
         copy_db("p5", &db);
         change(&db);
         // The platform's separator: NCBI's message writes the path with `\` on Windows.
@@ -924,7 +876,7 @@ fn damaged_lookup_files_are_reported_as_ncbi_s_or_refused() {
     let open_error = |p5: &str, words: &[&str], message: String| {
         let mut all = vec!["-db", p5, "-dbtype", "prot"];
         all.extend_from_slice(words);
-        let (stdout, stderr, code) = blastdbcmd(&all, &dir.0);
+        let (stdout, stderr, code) = blastdbcmd(&all, &dir);
         assert_eq!(stdout, b"", "{all:?}");
         assert_eq!(
             String::from_utf8_lossy(&stderr),
@@ -958,7 +910,7 @@ fn damaged_lookup_files_are_reported_as_ncbi_s_or_refused() {
         "LOSAT database error: LMDB runtime error: mdb_env_open: Bad file descriptor".to_string(),
     );
     let wrong = damaged("wrong", &|db| {
-        let d5 = tests_dir().join("blastdbcmd/db/d5.pdb");
+        let d5 = run_dir().join("db/d5.pdb");
         fs::copy(d5, db.join("p5.pdb")).unwrap();
     });
     open_error(
@@ -990,7 +942,7 @@ fn damaged_lookup_files_are_reported_as_ncbi_s_or_refused() {
         let bytes = fs::read(db.join("p5.pdb")).unwrap();
         fs::write(db.join("p5.pdb"), &bytes[..8192]).unwrap();
     });
-    let (stdout, stderr, code) = blastdbcmd(&["-db", &trunc, "-entry", "all"], &dir.0);
+    let (stdout, stderr, code) = blastdbcmd(&["-db", &trunc, "-entry", "all"], &dir);
     let stderr = String::from_utf8_lossy(&stderr);
     assert_eq!(stdout, b"");
     assert_eq!(code, 1, "{stderr}");
@@ -1008,7 +960,7 @@ fn damaged_lookup_files_are_reported_as_ncbi_s_or_refused() {
         fs::write(db.join("p5.pnd"), &bytes[..bytes.len() - 8]).unwrap();
     });
     for (case, p5) in [("nopnd", nopnd), ("nopni", nopni), ("shortpnd", shortpnd)] {
-        let (stdout, stderr, code) = blastdbcmd(&["-db", &p5, "-entry", "1819"], &dir.0);
+        let (stdout, stderr, code) = blastdbcmd(&["-db", &p5, "-entry", "1819"], &dir);
         assert_eq!(stdout, b"", "{case}");
         assert_eq!(String::from_utf8_lossy(&stderr), missed, "{case}");
         assert_eq!(code, 1, "{case}");
@@ -1019,7 +971,7 @@ fn damaged_lookup_files_are_reported_as_ncbi_s_or_refused() {
         bytes[3] = 2;
         fs::write(db.join("p5.pni"), bytes).unwrap();
     });
-    let (stdout, stderr, code) = blastdbcmd(&["-db", &badpni, "-entry", "1819"], &dir.0);
+    let (stdout, stderr, code) = blastdbcmd(&["-db", &badpni, "-entry", "1819"], &dir);
     let stderr = String::from_utf8_lossy(&stderr);
     assert_eq!(stdout, b"");
     assert_eq!(code, 1, "{stderr}");
@@ -1029,7 +981,7 @@ fn damaged_lookup_files_are_reported_as_ncbi_s_or_refused() {
     );
     let (stdout, _, code) = blastdbcmd(
         &["-db", &badpni, "-entry", "XP_000001.1", "-outfmt", "%o"],
-        &dir.0,
+        &dir,
     );
     assert_eq!(
         (String::from_utf8_lossy(&stdout).as_ref(), code),
@@ -1065,15 +1017,15 @@ fn set_lmdb_name(index: &Path, name: &[u8]) {
 /// for it below the volume's directory.
 #[test]
 fn the_lmdb_file_is_where_ncbi_joins_its_name_to_the_volume_s_directory() {
-    let dir = TestDir::new("lmdbpath");
+    let dir = TestDir::new("blastdbcmd-lmdbpath");
     let place = |case: &str| {
-        let db = dir.0.join(case);
+        let db = dir.join(case);
         copy_db("p5", &db);
         db
     };
     let entries = |db: &Path| {
         let p5 = db.join("p5").display().to_string();
-        blastdbcmd(&["-db", &p5, "-dbtype", "prot", "-entry", "all"], &dir.0)
+        blastdbcmd(&["-db", &p5, "-dbtype", "prot", "-entry", "all"], &dir)
     };
     let missing = |path: &str| format!("{}\n", missing_file_message(path));
     let intact = entries(&place("intact"));
@@ -1094,7 +1046,7 @@ fn the_lmdb_file_is_where_ncbi_joins_its_name_to_the_volume_s_directory() {
     for words in [&["-entry", "all"][..], &["-info"][..]] {
         let mut all = vec!["-db", p5.as_str(), "-dbtype", "prot"];
         all.extend_from_slice(words);
-        let (stdout, stderr, code) = blastdbcmd(&all, &dir.0);
+        let (stdout, stderr, code) = blastdbcmd(&all, &dir);
         assert_eq!(stdout, b"", "{all:?}");
         assert_eq!(String::from_utf8_lossy(&stderr), message, "{all:?}");
         assert_eq!(code, 2, "{all:?}");
@@ -1104,7 +1056,7 @@ fn the_lmdb_file_is_where_ncbi_joins_its_name_to_the_volume_s_directory() {
     // Windows without its disk): the file itself on Linux (probe c4), below the volume's
     // directory on Windows, where it is not.
     let rooted = place("rooted");
-    let elsewhere = dir.0.join("elsewhere");
+    let elsewhere = dir.join("elsewhere");
     fs::create_dir(&elsewhere).unwrap();
     fs::rename(rooted.join("p5.pdb"), elsewhere.join("p5.pdb")).unwrap();
     let file = elsewhere.join("p5.pdb").display().to_string();
@@ -1145,7 +1097,7 @@ fn the_lmdb_file_is_where_ncbi_joins_its_name_to_the_volume_s_directory() {
 /// this form holds on every platform, and the LMDB file's size (its page size) is read here.
 #[test]
 fn makeblastdb_metadata_counts_the_lmdb_files_its_opening_found() {
-    let dir = TestDir::new("mkmeta");
+    let dir = TestDir::new("blastdbcmd-mkmeta");
     let fasta: String = (0..80usize)
         .map(|i| {
             let residues: String = (0..400usize)
@@ -1174,14 +1126,14 @@ fn makeblastdb_metadata_counts_the_lmdb_files_its_opening_found() {
         "LOSAT database error: LMDB runtime error: mdb_env_open: MDB_INVALID: File is not an LMDB \
          file\n";
     for broken in [false, true] {
-        let work = dir.0.join(if broken { "broken" } else { "intact" });
+        let work = dir.join(if broken { "broken" } else { "intact" });
         fs::create_dir_all(work.join("sub")).unwrap();
         fs::write(work.join("p.fa"), &fasta).unwrap();
         let makeblastdb = |words: &[&str]| {
             let mut all = vec!["-in", "p.fa", "-dbtype", "prot", "-blastdb_version", "5"];
             all.extend_from_slice(&["-max_file_sz", "20000"]);
             all.extend_from_slice(words);
-            losat_in("makeblastdb", &all, &work, &dir.0, None)
+            losat_in("makeblastdb", &all, &work, &dir, None)
         };
         let stale = makeblastdb(&["-parse_seqids", "-taxid", "9606", "-out", "m5"]);
         assert_eq!(stale.2, 0, "{}", String::from_utf8_lossy(&stale.1));
@@ -1195,7 +1147,7 @@ fn makeblastdb_metadata_counts_the_lmdb_files_its_opening_found() {
             "blastdbcmd",
             &["-db", &sub, "-dbtype", "prot", "-metadata"],
             &work,
-            &dir.0,
+            &dir,
             None,
         );
         if broken {
@@ -1267,9 +1219,9 @@ fn makeblastdb_metadata_counts_the_lmdb_files_its_opening_found() {
 /// wrong count of lines, which NCBI does not read and LOSAT's reader refuses.
 #[test]
 fn damaged_isam_files_of_version_4_are_missed_or_refused() {
-    let dir = TestDir::new("damaged4");
+    let dir = TestDir::new("blastdbcmd-damaged4");
     let damaged = |case: &str, change: &dyn Fn(&Path)| {
-        let db = dir.0.join(case);
+        let db = dir.join(case);
         copy_db("p4", &db);
         change(&db);
         db.join("p4").display().to_string()
@@ -1281,7 +1233,7 @@ fn damaged_isam_files_of_version_4_are_missed_or_refused() {
     };
     let run = |p4: &str, id: &str| {
         let (stdout, stderr, code) =
-            blastdbcmd(&["-db", p4, "-entry", id, "-outfmt", "%o %a"], &dir.0);
+            blastdbcmd(&["-db", p4, "-entry", id, "-outfmt", "%o %a"], &dir);
         (
             String::from_utf8(stdout).unwrap(),
             String::from_utf8(stderr).unwrap(),
@@ -1347,8 +1299,8 @@ fn damaged_isam_files_of_version_4_are_missed_or_refused() {
 /// `-entry all`, in every volume.
 #[test]
 fn ordinal_ids_of_a_database_in_volumes_are_database_wide() {
-    let dir = TestDir::new("volumes");
-    let (all, stderr, code) = blastdbcmd(&["-db", "../seqdb/db/prot_mv", "-entry", "all"], &dir.0);
+    let dir = TestDir::new("blastdbcmd-volumes");
+    let (all, stderr, code) = blastdbcmd(&["-db", "../seqdb/db/prot_mv", "-entry", "all"], &dir);
     assert_eq!((stderr, code), (vec![], 0));
     let records: Vec<&[u8]> = all
         .split(|&c| c == b'>')
@@ -1357,8 +1309,7 @@ fn ordinal_ids_of_a_database_in_volumes_are_database_wide() {
     assert!(records.len() > 2, "{} records", records.len());
     for n in [0usize, 1, records.len() / 2, records.len() - 1] {
         let id = format!("gnl|BL_ORD_ID|{n}");
-        let (one, stderr, code) =
-            blastdbcmd(&["-db", "../seqdb/db/prot_mv", "-entry", &id], &dir.0);
+        let (one, stderr, code) = blastdbcmd(&["-db", "../seqdb/db/prot_mv", "-entry", &id], &dir);
         if n == 0 {
             // NCBI reads the tag `0` as a string and throws (probe D11); its message in
             // LOSAT's words.
@@ -1384,9 +1335,9 @@ fn ordinal_ids_of_a_database_in_volumes_are_database_wide() {
 // line in the file of `-out`.
 #[test]
 fn out_and_logfile_take_the_retrieval_and_its_diagnostics() {
-    let dir = TestDir::new("files");
-    let run = |words: &[&str]| blastdbcmd(words, &dir.0);
-    let file = |name: &str| fs::read(dir.0.join(name)).unwrap();
+    let dir = TestDir::new("blastdbcmd-files");
+    let run = |words: &[&str]| blastdbcmd(words, &dir);
+    let file = |name: &str| fs::read(dir.join(name)).unwrap();
 
     let (stdout, stderr, code) = run(&[
         "-db",
@@ -1444,9 +1395,9 @@ const REFUSALS: &[(&str, &[&str])] = &[
 
 #[test]
 fn what_blastdbcmd_does_not_serve_is_refused_without_output() {
-    let dir = TestDir::new("refuse");
+    let dir = TestDir::new("blastdbcmd-refuse");
     for &(id, words) in REFUSALS {
-        let (stdout, stderr, code) = blastdbcmd(words, &dir.0);
+        let (stdout, stderr, code) = blastdbcmd(words, &dir);
         let stderr = String::from_utf8_lossy(&stderr);
         assert_eq!(stdout, b"", "{id} {words:?}");
         assert_eq!(code, 1, "{id} {words:?}: {stderr}");

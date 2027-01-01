@@ -8,20 +8,12 @@
 //! tests with `after_a_throw` are of a title that no load of its batch reads, after a subject whose
 //! lookup throws; those with `volumes` are of subjects whose lookups give another sequence.
 
+use crate::support::{makeblastdb, scratch, test_file, LosatCommand};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn losat(program: &str) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command
-        .env_remove("BLASTDB")
-        .env_remove("BATCH_SIZE")
-        .env_remove("PRE_FETCH_SEQS_LIMIT");
+    let mut command = crate::support::losat();
     command.arg(program);
     command
 }
@@ -58,6 +50,15 @@ fn subjects(
         .collect()
 }
 
+/// Puts the byte 0xE9 in the place of the first `Z` of the first `QZQZ` in the header file `headers`.
+fn put_byte_e9(headers: &Path) {
+    let mut bytes = std::fs::read(headers).unwrap();
+    if let Some(at) = bytes.windows(4).position(|at| at == b"QZQZ") {
+        bytes[at + 1] = 0xe9;
+        std::fs::write(headers, bytes).unwrap();
+    }
+}
+
 /// The database `dir/s` of `subjects` (title and letters), made with `options`: `QZQZ` in a title,
 /// where one has it, becomes `Q\xE9QZ` in the header file.
 fn make_db(
@@ -72,26 +73,10 @@ fn make_db(
     }
     let (input, db) = (dir.join("s.fa"), dir.join("s"));
     std::fs::write(&input, fasta).unwrap();
-    let made = losat("makeblastdb")
-        .args(["-dbtype", if nucleotide { "nucl" } else { "prot" }])
-        .args(options)
-        .arg("-in")
-        .arg(&input)
-        .arg("-out")
-        .arg(&db)
-        .output()
-        .unwrap();
-    assert!(
-        made.status.success(),
-        "{}",
-        String::from_utf8_lossy(&made.stderr)
-    );
+    let dbtype = if nucleotide { "nucl" } else { "prot" };
+    makeblastdb(&input, dbtype, &db, options);
     let headers = dir.join(if nucleotide { "s.nhr" } else { "s.phr" });
-    let mut bytes = std::fs::read(&headers).unwrap();
-    if let Some(at) = bytes.windows(4).position(|at| at == b"QZQZ") {
-        bytes[at + 1] = 0xe9;
-        std::fs::write(&headers, bytes).unwrap();
-    }
+    put_byte_e9(&headers);
     db
 }
 
@@ -147,12 +132,9 @@ impl Case {
         posts: (usize, usize, &str),
         refusal: Option<&str>,
     ) {
-        let dir =
-            std::env::temp_dir().join(format!("losat-score0-title-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch(&format!("losat-score0-title-{name}"));
         let (query, db) = self.write(&dir);
         self.check_search(name, (&query, db.as_os_str()), rows, posts, refusal);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The search of the database or list of databases `db` with the queries of the file `query`.
@@ -399,8 +381,7 @@ fn a_subject_with_score_0_alone_posts_its_title_once_blastx() {
 // NCBI's reader error at that read is the run's: "BLAST Database error", exit status 2.
 #[test]
 fn a_missing_header_file_ends_a_search_with_score_0_alone_blastx() {
-    let dir = std::env::temp_dir().join(format!("losat-score0-nophr-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat-score0-nophr");
     let case = Case {
         program: "blastx",
         options: PROTEIN,
@@ -419,7 +400,6 @@ fn a_missing_header_file_ends_a_search_with_score_0_alone_blastx() {
         .arg(&db)
         .output()
         .unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(2), "{stderr}");
     assert!(stderr.contains("s.phr) not found."), "{stderr}");
@@ -441,18 +421,14 @@ fn make_profiles(dir: &Path, volume: usize, kinds: &str, first: usize) {
         let fasta = dir.join(format!("p{n}.fa"));
         std::fs::write(&fasta, format!(">x{n} {title}\n{letters}\n")).unwrap();
         let matrix = dir.join(format!("p{n}.smp"));
-        let made = losat("psiblast")
-            .arg("-query")
-            .arg(&fasta)
-            .arg("-subject")
-            .arg(&fasta)
+        losat("psiblast")
+            .query(&fasta)
+            .subject(&fasta)
             .args(["-num_iterations", "2", "-evalue", "10", "-seg", "no"])
             .args(["-inclusion_ethresh", "10", "-comp_based_stats", "0"])
             .arg("-out_pssm")
             .arg(&matrix)
-            .output()
-            .unwrap();
-        assert!(made.status.success(), "{made:?}");
+            .ok();
         let text = std::fs::read_to_string(&matrix).unwrap();
         assert!(text.contains("\"Query_1\""), "{text}");
         let text = text.replace("\"Query_1\"", &format!("\"p{n}\""));
@@ -461,22 +437,16 @@ fn make_profiles(dir: &Path, volume: usize, kinds: &str, first: usize) {
     }
     let (input, db) = (dir.join("s.pn"), dir.join(format!("v{volume}")));
     std::fs::write(&input, list).unwrap();
-    let made = losat("makeprofiledb")
+    losat("makeprofiledb")
         .args(["-dbtype", "rps", "-title", "t"])
         .args(["-threshold", "9.82", "-scale", "100"])
         .arg("-in")
         .arg(&input)
         .arg("-out")
         .arg(&db)
-        .output()
-        .unwrap();
-    assert!(made.status.success(), "{made:?}");
+        .ok();
     let headers = db.with_extension("phr");
-    let mut bytes = std::fs::read(&headers).unwrap();
-    if let Some(at) = bytes.windows(4).position(|at| at == b"QZQZ") {
-        bytes[at + 1] = 0xe9;
-        std::fs::write(&headers, bytes).unwrap();
-    }
+    put_byte_e9(&headers);
 }
 
 const PROFILE_ZERO: &str = "GGGDDGGGKGGSS";
@@ -499,9 +469,7 @@ impl Profiles {
     /// Checks NCBI's rows and posts; with `headers` false, its error of the first volume's title
     /// file, which is not there.
     fn check(&self, name: &str, headers: bool) {
-        let dir =
-            std::env::temp_dir().join(format!("losat-score0-rps-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch(&format!("losat-score0-rps-{name}"));
         let (mut first, mut list) = (0, String::new());
         for (volume, kinds) in self.volumes.iter().enumerate() {
             make_profiles(&dir, volume, kinds, first);
@@ -542,7 +510,6 @@ impl Profiles {
             assert_eq!(output.status.code(), Some(2), "{name}: {stderr}");
             assert!(stderr.contains("v0.phr) not found."), "{name}: {stderr}");
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 
@@ -625,9 +592,8 @@ fn a_profile_with_score_0_alone_may_have_the_id_of_a_query() {
 // NCBI's rows (2.17.0 on 2026-12-30), the same with and without the range.
 #[test]
 fn a_domain_with_score_0_alone_is_not_in_the_pssm_deltablast() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/delta");
-    let dir = std::env::temp_dir().join(format!("losat-score0-delta-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let root = test_file("db_search/delta");
+    let dir = scratch("losat-score0-delta");
     let query = dir.join("q.fa");
     std::fs::write(&query, ">q\nMYTTTMMTMTNTTTMWTTTQTTWSMMTETTETTTTPTATS\n").unwrap();
     let domains = root.join("deltatest");
@@ -681,7 +647,6 @@ fn a_domain_with_score_0_alone_is_not_in_the_pssm_deltablast() {
         let got = String::from_utf8_lossy(&output.stdout).replace('\t', " ");
         assert_eq!(got.lines().collect::<Vec<_>>(), expected, "{what}");
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// BLASTN in two batches: Q1 meets x1 and aligns x257, whose loads take the slot of x1's record,
@@ -876,9 +841,7 @@ fn delta_batches(environment: &'static [(&'static str, &'static str)], queries: 
 
 /// The letters of the second record of `file` (under `tests/db_search/`).
 fn second_record(file: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/db_search")
-        .join(file);
+    let path = test_file("db_search").join(file);
     let text = std::fs::read_to_string(path).unwrap();
     let mut records = text.lines().skip_while(|line| !line.starts_with('>'));
     records.next();
@@ -903,8 +866,7 @@ fn after_a_throw(
     environment: &[(&str, &str)],
     loaded_before: bool,
 ) -> std::process::Output {
-    let dir = std::env::temp_dir().join(format!("losat-throw-title-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch(&format!("losat-throw-title-{name}"));
     let nucleotide = matches!(program, "blastn" | "tblastx");
     let letters = if program == "blastp" { "faa" } else { "fna" };
     let globin = second_record(&format!("multidb/mix2_q.{letters}"));
@@ -932,7 +894,7 @@ fn after_a_throw(
         })
         .collect();
     let db = make_db(&dir, nucleotide, options, &subjects);
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let fixtures = test_file("db_search");
     let throws = if nucleotide {
         ["multidb/na", "multidb/nnp"]
     } else {
@@ -959,7 +921,6 @@ fn after_a_throw(
         .args(["-outfmt", "15"])
         .output()
         .unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
     output
 }
 
@@ -1076,11 +1037,9 @@ fn check_two_volumes(
     posts: (usize, usize, &str),
     refusal: Option<&str>,
 ) {
-    let dir =
-        std::env::temp_dir().join(format!("losat-lookup-title-{name}-{}", std::process::id()));
+    let dir = scratch(&format!("losat-lookup-title-{name}"));
     let (query, list) = volumes(&dir, case, &[second]);
     case.check_search(name, (&query, &list), rows, posts, refusal);
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // The load of a subject reads the header record of the sequence that the lookup of its Seq-align id
@@ -1318,13 +1277,11 @@ fn a_title_that_no_load_reads_is_not_refused() {
     };
     let second = [own("y0 f", "GG"), own("dup cleanD\u{1}y1b cleanE", Z)];
     let third = [own("z0 f", "GG"), own("y1b cleanF", holder)];
-    let name = format!("losat-placed-title-{}", std::process::id());
-    let dir = std::env::temp_dir().join(name);
+    let dir = scratch("losat-placed-title");
     let (query, list) = volumes(&dir, &placed, &[&second, &third]);
     let output = placed.search(&query, &list);
     assert_eq!(String::from_utf8_lossy(&output.stderr), "", "placed");
     assert_eq!(output.status.code(), Some(0), "placed");
-    std::fs::remove_dir_all(&dir).unwrap();
 
     // The first subject is longer than the next, so its `Hit` comes first.
     for (program, options, first, next, query) in [
@@ -1364,8 +1321,7 @@ fn a_title_that_no_load_reads_is_not_refused() {
             own("gnl|PIG|abc thr", first),
             own("dup cleanD", next),
         ];
-        let name = format!("losat-thrown-title-{program}-{}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
+        let dir = scratch(&format!("losat-thrown-title-{program}"));
         let (query, list) = volumes(&dir, &thrown, &[&second]);
         let output = thrown.search(&query, &list);
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -1388,7 +1344,6 @@ fn a_title_that_no_load_reads_is_not_refused() {
         }
         assert!(!stderr.contains("stored title"), "{program}: {stderr}");
         assert!(!stderr.contains("Bad char"), "{program}: {stderr}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 

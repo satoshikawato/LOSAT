@@ -962,8 +962,8 @@ pub struct Inputs<'a> {
     /// The file whose sequence is the one query (`-in_pssm`, `-in_msa`), in place of query
     /// records.
     pub(crate) query_file: Option<QueryFile<'a>>,
-    /// Whether these are the inputs of a session's opening, whose queries later calls name
-    /// (`Search::opening`): no query, of any kind.
+    /// Whether these are the inputs of an opening without a search (`Search::opening`), a
+    /// session's, whose queries later calls name, or a resolution's: no query, of any kind.
     pub(crate) opening: bool,
     /// The search strategy whose queries and subject (or database) these are
     /// (`Inputs::strategy`).

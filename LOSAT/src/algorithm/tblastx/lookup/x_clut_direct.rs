@@ -1539,7 +1539,7 @@ impl<'a> XWords<'a> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1019-1053
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:894-896
     /// `add_word_hits_core` from `current_pos`. `partial` is the index of the letters chosen so far,
-    /// sum c[i] * A^i over i < current_pos (the terms of `compute_encoded_compressed_index`). The
+    /// `sum c[i] * A^i` over i < current_pos (the terms of `compute_encoded_compressed_index`). The
     /// cells of the last two positions (w - 2 and w - 1) come from `row`, the row of their query
     /// letters (a, b) (`XPairTable::row`, read by `for_each_word` once for the word). The
     /// recursion's two loops there give, for the bound `score` (less `row_max[a]`), the letters i of

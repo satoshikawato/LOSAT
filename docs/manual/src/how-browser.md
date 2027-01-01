@@ -9,7 +9,7 @@
 | Same results as `losat`? | [Yes](#same-program-same-results). Same search code, same report. |
 | Do my sequences leave my computer? | [No](#your-sequences-stay-on-your-computer). The search runs in your tab. |
 | Can I search a large database? | [Yes](#searching-large-databases). LOSAT reads it from disk in pieces. |
-| How long will I wait? | [Longer than with `losat`](#how-long-a-search-takes); in nine timed searches (development version), Chromium was quicker than command-line BLAST+ in five, Firefox in four, with the rest about as long or longer. |
+| How long will I wait? | [Longer than with `losat`](#how-long-a-search-takes): about 1.6 to 12 times as long in Chromium (base of Chrome and Edge) and 1.7 to 24 in Firefox (nine searches, development version of LOSAT). Some were quicker than command-line BLAST+, others slower. |
 | What is missing? | [Some programs and NCBI server searches](#what-losat-web-cannot-do). |
 | Which browser? | [Minimum versions and tested browsers](#browser-requirements). |
 
@@ -35,7 +35,7 @@ LOSAT Web contacts an external sequence site only when you ask: to fetch a seque
 
 losat.app counts visits with Google Analytics. Google receives the page's address and title, the page you came from, the type of browser, operating system and device, the language, the screen size, and a random number that stands for your browser. Google is also told of events, such as how long the page was in use or when you click a link. From your IP address, Google works out an approximate place, such as the city ([details](https://github.com/satoshikawato/LOSAT/blob/main/docs/web/analytics.md)). None of your sequences, sequence names, file names, options, or results are sent to Google, and blocking Google Analytics does not affect searches.
 
-Results stay on your disk in private browser storage (or in tab memory, up to 512 MB, if private storage is blocked). Reloading the page clears the form, your results, and access to files you picked (you simply pick them again); opening LOSAT Web again later removes stored results from closed tabs. Download any results you want to keep, or save completed searches—not databases—to one file with [**Save session**](web.md#keeping-searches-and-sessions) to reopen later.
+Results stay on your disk in private browser storage (or in tab memory, up to 512 MB, if private storage is blocked). Reloading the page clears the form, your results, and access to files you picked (you simply pick them again); opening LOSAT Web again later removes stored results from closed tabs. Download any results you want to keep, or save completed searches with [**Save session**](web.md#keeping-searches-and-sessions) to reopen later (one file holding your sequences, not databases).
 
 ## Searching large databases
 
@@ -45,15 +45,15 @@ Keep your BLAST database on your computer and pick it with **Choose folder…** 
 
 **A 27-GB database and a tab's 4-GiB limit.** Both sides show a 16-thread `megablast` search of NCBI's `ref_prok_rep_genomes` (right: a development version of LOSAT in Chromium). BLAST+ lets the operating system keep database files in memory as they are read (25 GiB peak)—memory the system can take back when needed, though a tab cannot open files that way.
 
-Both Chromium and Firefox searched that 27-GB database (development version, 16 threads) with the same report as `losat`. In Chromium, the search's own memory—the part capped at 4 GiB—peaked at 292 MiB. Separately, the whole browser used more: 5.0 GiB in Chromium and 6.0 GiB in Firefox (summed across processes, including the browser, counting memory they share more than once).
+Both Chromium and Firefox searched that 27-GB database (development version, 16 threads) with the same report as `losat`. In Chromium, the search's own memory—the part capped at 4 GiB—peaked at 292 MiB. Separately, the whole browser used more: 5.0 GiB in Chromium and 6.0 GiB in Firefox (an upper estimate: browsers run as several programs, sharing memory that counts more than once). Other searches below needed up to 2.9 GiB for the search (Chromium) and 8.1 GiB for the whole browser.
 
 Queries, alignments, and FASTA subject files must still fit inside a tab's 4 GiB. A FASTA file's sequences stay in memory during a search (up to 2.1 GB of text); for a larger subject file, **Make database** builds a BLAST database in your browser so LOSAT can read it in pieces.
 
 ## How long a search takes
 
-We timed [nine searches](performance.md#speed-and-memory-by-program) on one Linux workstation (development version of LOSAT, 16 threads, database already in the computer's memory); your computer will differ. A 1-minute `losat` search took about 1.6 to 3.7 minutes in Chromium and 1.7 to 4.8 in Firefox across seven modes—about 7 and 9 minutes in `blastp-fast`, and 12 and 24 in `tblastx`.
+We timed [nine searches](performance.md#speed-and-memory-by-program) on one Linux workstation (development version of LOSAT, 16 threads); your computer will differ. In seven, Chromium took about 1.6 to 3.7 times as long as `losat` and Firefox 1.7 to 4.8. `blastp-fast` took about 7 times as long in Chromium and 9 in Firefox, `tblastx` 12 and 24.
 
-Compared with BLAST+ 2.17.0, Chromium was quicker in five, took about as long in `blastn`, and took longer in `megablast`, `blastp-fast`, and `tblastx`; Firefox was quicker in four and took longer in those plus `blastn` and `blastp`.
+Against command-line BLAST+ 2.17.0 on the same computer (also 16 threads), the search engine in Chromium was quicker in five, about as long in `blastn`, and slower in three; in Firefox, quicker in four and slower in five. Each row has its own sequences and database; compare along a row. [Other searches of the same kind can differ widely](performance.md#many-searches-one-mode-at-a-time).
 
 | Search | `losat` | Chromium | Firefox | BLAST+ |
 | --- | ---: | ---: | ---: | ---: |
@@ -61,13 +61,13 @@ Compared with BLAST+ 2.17.0, Chromium was quicker in five, took about as long in
 | `dc-megablast` | 31 s | 50 s | 59 s | 120 s |
 | `blastn` | 41 s | 99 s | 133 s | 93 s |
 | `blastn-short` | 29 s | 47 s | 50 s | 60 s |
-| `blastp` | 18 s | 57 s | 89 s | 67 s |
+| `blastp` | 18 s | 57 s | 89 s | 66 s |
 | `blastp-fast` | 13 s | 93 s | 120 s | 58 s |
-| `blastx` | 46 s | 80 s | 97 s | 123 s |
+| `blastx` | 46 s | 79 s | 97 s | 123 s |
 | `tblastn` | 34 s | 56 s | 67 s | 2,876 s |
 | `tblastx` | 4.5 s | 53 s | 108 s | 9.5 s |
 
-The table times the search engine without the page's form or result view; LOSAT Web itself can take longer (of two searches timed in Chromium, `blastp` took about 11 s more, `tblastx` the same). `psiblast` was not timed; BLAST+'s `tblastn` time is from the [benchmark table](performance.md#speed-and-memory-by-program), not run again. Your first search after opening the page can also be slower while the browser optimizes the program.
+Browser times omit the form and result view. LOSAT Web can take longer: of two searches timed in Chromium, `blastp` took 66 s (about 11 s more, about as long as BLAST+), `tblastx` the same. The operating system already held the database files in memory; reading from disk is not counted and adds time. Each browser time is a tab's first search; later runs of the same kind can be quicker once the browser optimizes the program. `psiblast` was not timed; BLAST+'s `tblastn` time comes from the [benchmark table](performance.md#speed-and-memory-by-program).
 
 LOSAT Web can use several processor cores (threads) at once without freezing the page. With **Threads** on **Auto**, a small search uses 1 thread, and a larger one uses up to half of the processors your browser reports, at most 32; you can also pick a number up to that processor count (at most 32). If your browser does not allow multiple threads, the search uses 1 thread with the same report, and **Run details** explains why.
 
@@ -85,7 +85,7 @@ From published compatibility tables (not our own tests), LOSAT Web needs at leas
 | --- | ---: | ---: | ---: |
 | Running a search | 97+ | 114+ | 16.4+ |
 | Multiple threads | 97+ | 145+ | 16.4+ |
-| Keeping session results on disk | 108+ | 114+ | 16.4+ |
+| Keeping results on disk while the tab is open | 108+ | 114+ | 16.4+ |
 
 Automated tests run in Chromium, Firefox, and Playwright's WebKit (not Safari itself). Safari itself, phones, and tablets have not been tested.
 

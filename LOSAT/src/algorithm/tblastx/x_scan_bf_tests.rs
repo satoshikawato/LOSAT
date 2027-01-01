@@ -2,6 +2,7 @@ use super::*;
 use crate::algorithm::tblastx::blast_aascan::{s_blast_aa_scan_subject, XNoBase};
 use crate::algorithm::tblastx::lookup::build_ncbi_lookup;
 use crate::algorithm::tblastx::translation::{generate_frames, QueryFrame};
+use crate::algorithm::tblastx::x_aascan_bf::x_scan_one_range_bf_by;
 use crate::config::ScoringMatrix;
 use crate::stats::lookup_protein_params_ungapped;
 use crate::utils::genetic_code::GeneticCode;
@@ -35,6 +36,15 @@ const COMPACT_SCANS: [(&str, CompactScan); 4] = [
     ("no copy", x_scan_subject_compact_by::<false>),
     ("copy, portable", x_scan_subject_compact_in::<true>),
     ("no copy, portable", x_scan_subject_compact_in::<false>),
+];
+
+/// The branch-free scan of one range of a full backbone.
+type RangeScan =
+    fn(&BlastAaLookupTable, &[u8], &mut [BlastOffsetPair], i32, &mut [i32; 3], XNoBase) -> i32;
+/// The branch-free scans of a table of the full backbone: LOSAT_X_TBXCELLCOPY on and off.
+const FULL_SCANS: [(&str, RangeScan); 2] = [
+    ("full, copy", x_scan_one_range_bf_by::<true, XNoBase>),
+    ("full, no copy", x_scan_one_range_bf_by::<false, XNoBase>),
 ];
 
 // The calls of the reference loop (aa_ungapped.c:500-516) for one subject: (offset pairs,
@@ -297,8 +307,8 @@ fn table_of(word: usize, cells_of: &[(usize, usize)]) -> BlastAaLookupTable {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:48-131 (the function compared
-// against, as `s_blast_aa_scan_subject`). Every call of the scans of a compacted table returns
-// the reference's pairs and `s_range`, on made tables of words of 1 to 4 letters (words of one
+// against, as `s_blast_aa_scan_subject`). Every call of the scans of a compacted table, and of the
+// branch-free scan of the full one (subjects of one range), returns the reference's pairs and `s_range`, on made tables of words of 1 to 4 letters (words of one
 // letter take the general word loop, `x_candidates`): cells of 1 to 3, 4 to 8 and more hits, the
 // last cell of the table (the word of letters 31) with its hits in the cell or in the last run of
 // the overflow array; ranges of one word, a block and a word more or less, and several; arrays that
@@ -397,12 +407,32 @@ fn x_scan_compact_equals_ncbi_scan_on_made_tables() {
                     });
                     pairs_seen += want.iter().map(|(pairs, _)| pairs.len()).sum::<usize>();
                     stops += want.len() - 1;
+                    // The full table, a range at a time.
+                    let mut forms: Vec<(&str, Box<ScanCall<'_>>)> = Vec::new();
+                    if ranges.len() == 1 {
+                        for (form, scan) in FULL_SCANS {
+                            let (lookup, subject) = (&lookup, &subject);
+                            forms.push((
+                                form,
+                                Box::new(move |p, a, r| scan(lookup, subject, p, a, r, XNoBase)),
+                            ));
+                        }
+                    }
                     for (form, scan) in COMPACT_SCANS {
+                        let (compact, rank, subject) = (&compact, &rank, &subject);
+                        forms.push((
+                            form,
+                            Box::new(move |p, a, r| {
+                                scan(compact, rank, subject, ranges, p, a, r, 0)
+                            }),
+                        ));
+                    }
+                    for (form, mut scan) in forms {
                         let got = calls(wl, ranges, array_size, &mut |p, a, r| {
                             let room = a as usize + X_SCAN_BF_SLACK;
                             p[room..].fill(GUARD);
                             let pairs = &mut p[..room];
-                            let hits = scan(&compact, &rank, &subject, ranges, pairs, a, r, 0);
+                            let hits = scan(pairs, a, r);
                             assert!(p[room..]
                                 .iter()
                                 .all(|pair| (pair.q_off, pair.s_off) == (u32::MAX, u32::MAX)));

@@ -28,12 +28,13 @@
 //! candidates from the same presence vector, and the cell of a candidate's index found by the
 //! rank of its presence bit. The reference frame loop's table keeps its full backbone.
 //!
-//! LOSAT_X_TBXCELLCOPY (in the strict set; always, wherever a compacted table is scanned; the
-//! reference frame loop's tables are not): the scan branched, for every candidate, on whether the
-//! cell's hits are its own entries or a run of the overflow array; the sizes of the cells of a
-//! short query's table make that branch hard to predict. `x_copy_block` copies a block's hits in
-//! two steps without it: the four integers of every candidate's cell, then the runs of those with
-//! more than `AA_HITS_PER_CELL` hits.
+//! LOSAT_X_TBXCELLCOPY (in the strict set; always, wherever a compacted table is scanned and in the
+//! branch-free scan of a table of the full backbone, `x_aascan_bf.rs` `x_scan_one_range_bf`, which
+//! tblastn and blastx use too): the scans branched, for every candidate, on whether the cell's hits
+//! are its own entries or a run of the overflow array; the sizes of the cells of most tables make
+//! that branch hard to predict. `x_copy_block` copies a block's hits in two steps without it: the
+//! four integers of every candidate's cell, then the runs of those with more than
+//! `AA_HITS_PER_CELL` hits.
 //!
 //! LOSAT_X_TBXSCANBF is read once; it is in the strict set (`utils/xswitch.rs`: on by default,
 //! `=0` turns it off). It acts on the scans of the unit path (`x_pair_par.rs`)
@@ -58,7 +59,7 @@ pub(crate) fn x_tbx_scan_bf() -> bool {
 }
 
 // No NCBI counterpart: reads LOSAT_X_TBXCELLCOPY once (a switch of the strict set).
-/// LOSAT_X_TBXCELLCOPY: whether the scan of a compacted table copies with `x_copy_block`.
+/// LOSAT_X_TBXCELLCOPY: whether the branch-free scans copy with `x_copy_block`.
 fn x_tbx_cell_copy() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBXCELLCOPY"))
@@ -66,11 +67,21 @@ fn x_tbx_cell_copy() -> bool {
 
 // No NCBI counterpart: a LOSAT_X_STATS counter that tells which scan ran; it does not change a
 // result.
-/// Scan calls of compacted tables with `x_copy_block`.
+/// Scan calls with `x_copy_block`.
 static COPY_CALLS: AtomicU64 = AtomicU64::new(0);
 
+/// `x_tbx_cell_copy` for one scan call, counted with `LOSAT_X_STATS` when it is on.
+#[inline]
+pub(super) fn x_cell_copy_call() -> bool {
+    let copy = x_tbx_cell_copy();
+    if copy && crate::utils::xstats::on() {
+        COPY_CALLS.fetch_add(1, Ordering::Relaxed);
+    }
+    copy
+}
+
 /// The `[X_STATS] TBXCELLCOPY` line (printed by `main` at exit) with `LOSAT_X_STATS`, when a search
-/// scanned a compacted table with `x_copy_block`.
+/// scanned with `x_copy_block`.
 pub fn print_summary() {
     let calls = COPY_CALLS.load(Ordering::Relaxed);
     if calls > 0 {
@@ -369,10 +380,7 @@ pub(crate) fn x_scan_subject_compact(
     s_range: &mut [i32; 3],
     base: u32,
 ) -> i32 {
-    let scan = if x_tbx_cell_copy() {
-        if crate::utils::xstats::on() {
-            COPY_CALLS.fetch_add(1, Ordering::Relaxed);
-        }
+    let scan = if x_cell_copy_call() {
         x_scan_subject_compact_by::<true>
     } else {
         x_scan_subject_compact_by::<false>
@@ -640,7 +648,9 @@ fn x_scan_one_range_compact<const COPY: bool>(
 /// `array_size`, where it stops.
 ///
 /// Two steps, without a branch on whether a cell's hits are its own entries or a run of the
-/// overflow array (a run of more than eight hits takes a loop over its length). The first writes
+/// overflow array (a run of more than `X_RUN_FIXED` hits takes a loop over its length), from the
+/// block's first cell with a run on; the cells before it are written one after the other, so a table
+/// whose candidates nearly all hold their hits pays for no second step. The first step writes
 /// the four integers of every candidate's cell as four pairs, its entries and then its count, and
 /// lists where the pairs of a cell of more than `AA_HITS_PER_CELL` hits start. For a cell with its
 /// own entries these are its pairs (the next cell's overwrite the rest). A longer cell has four
@@ -653,7 +663,7 @@ fn x_scan_one_range_compact<const COPY: bool>(
 /// many in `overflow`; `dest` is valid for `array_size + X_SCAN_BF_SLACK` pairs, and
 /// `0 <= *totalhits <= array_size`.
 #[inline(always)]
-unsafe fn x_copy_block(
+pub(super) unsafe fn x_copy_block(
     cand: &[MaybeUninit<u64>; X_BLOCK],
     n: usize,
     cell_of: impl Fn(usize) -> *const BackboneCell,
@@ -666,7 +676,29 @@ unsafe fn x_copy_block(
     let mut longs = 0usize;
     let mut total = *totalhits;
     let mut stop = None;
+    let mut from = 0usize;
     for c in &cand[..n] {
+        // SAFETY: (caller) written.
+        let c = unsafe { c.assume_init() };
+        let s_off = (c >> 32) as u32;
+        let cell = cell_of((c & 0xffff_ffff) as usize);
+        // SAFETY: (caller) a readable cell.
+        let numhits = unsafe { (*cell).num_used };
+        debug_assert!(numhits > 0);
+        if numhits as usize > AA_HITS_PER_CELL {
+            break;
+        }
+        if numhits > array_size - total {
+            *totalhits = total;
+            return Some(s_off);
+        }
+        // SAFETY: the four integers of the cell. `total + numhits <= array_size` and
+        // `numhits >= 1`, so the four pairs end at most `X_SCAN_BF_SLACK` after `array_size`.
+        unsafe { x_put4::<true>(dest.add(total as usize), cell.cast(), s_off) };
+        total += numhits;
+        from += 1;
+    }
+    for c in &cand[from..n] {
         // SAFETY: (caller) written.
         let c = unsafe { c.assume_init() };
         let s_off = (c >> 32) as u32;
@@ -702,15 +734,18 @@ unsafe fn x_copy_block(
             let cursor = BackboneCell::x_cursor_from((*d).q_off, (*d.add(1)).q_off);
             debug_assert!(numhits > AA_HITS_PER_CELL && cursor + numhits <= overflow.len());
             let src = overflow.as_ptr().add(cursor);
-            // The first four, then the four that end at the last hit or at the eighth (the same
-            // four again when there are four).
+            // The first `X_RUN_FIXED` hits whatever their number, each four moved back to end at the
+            // last hit where it would pass it, then the rest.
             x_put4::<false>(d, src, s_off);
-            let second = numhits.min(8) - 4;
-            x_put4::<false>(d.add(second), src.add(second), s_off);
-            let mut i = 8;
+            let last = numhits - 4;
+            let mut i = 4;
+            while i < X_RUN_FIXED {
+                let from = i.min(last);
+                x_put4::<false>(d.add(from), src.add(from), s_off);
+                i += 4;
+            }
             while i < numhits {
-                let from = i.min(numhits - 4);
-                debug_assert!(from + 4 <= numhits);
+                let from = i.min(last);
                 x_put4::<false>(d.add(from), src.add(from), s_off);
                 i += 4;
             }
@@ -718,6 +753,10 @@ unsafe fn x_copy_block(
     }
     stop
 }
+
+/// The hits of a run that `x_copy_block` writes without a branch on their number (a shorter run's
+/// last ones more than once).
+const X_RUN_FIXED: usize = 16;
 
 // `x_put4` writes four pairs: with the one hit a kept cell has at least, three past `array_size`. A
 // cell is its count and its three entries.

@@ -7198,12 +7198,11 @@ impl XFlatCompressedLookup {
     /// subject's one range, without the offset-pair array) on the flat table: calls
     /// `visit(subject_offset, hits)` for every cell found, with its slice. `cells` is scratch.
     ///
-    /// EXPERIMENT (LOSAT_X_BPCLUTSCANBF): with `BRANCH_FREE` the offsets are listed without a branch on
-    /// the presence bit, as `x_seed_fused::x_scan_cells_bf` lists them: every offset that reaches
-    /// `PV_TEST` is written at the list's end, and the list's length advances by the bit. The list
-    /// holds the same offsets and indices in the same order, so the calls are the same; `cells`
-    /// then reserves a place for every offset of the subject.
-    pub(crate) fn for_each_cell<const BRANCH_FREE: bool, V>(
+    /// The offsets are listed without a branch on the presence bit, as
+    /// `x_seed_fused::x_scan_cells_bf` lists them: every offset that reaches `PV_TEST` is written at
+    /// the list's end, and the list's length advances by the bit, so the list holds the offsets that
+    /// pass the test, in order; `cells` reserves a place for every offset of the subject.
+    pub(crate) fn for_each_cell<V>(
         &self,
         subject: &[u8],
         subject_length: usize,
@@ -7267,14 +7266,10 @@ impl XFlatCompressedLookup {
         };
         let mut preshift = compressed_reciprocal_divide(index, recip);
 
-        // EXPERIMENT (LOSAT_X_BPCLUTSCANBF): a place for every offset from `s` to `s_last` (`s <=
-        // s_last + 1` here), written through `list`; `listed` of them are the list.
-        let list = if BRANCH_FREE {
-            cells.reserve(s_last + 1 - s);
-            cells.as_mut_ptr()
-        } else {
-            std::ptr::null_mut()
-        };
+        // A place for every offset from `s` to `s_last` (`s <= s_last + 1` here), written through
+        // `list`; `listed` of them are the list.
+        cells.reserve(s_last + 1 - s);
+        let list = cells.as_mut_ptr();
         let mut listed = 0usize;
         while s <= s_last {
             let mut compressed_char = scaled_compress_table[usize::from(next_char)];
@@ -7305,24 +7300,17 @@ impl XFlatCompressedLookup {
             preshift = compressed_reciprocal_divide(index, recip);
 
             // index = preshift + compressed_char >= 0: both terms are (from) non-negative letters.
-            if BRANCH_FREE {
-                // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:55-57 (PV_TEST)
-                let ix = index as usize;
-                let bit = (pv[ix >> pv_array_bts] >> (ix & PV_ARRAY_MASK)) & 1;
-                // SAFETY: each offset tested adds at most one to `listed`, so with `s0` the offset
-                // at the reserve, `listed <= s - s0 < s_last + 1 - s0`: inside the reserve of the
-                // empty `cells`.
-                unsafe { list.add(listed).write((s as i32, index as u32)) };
-                listed += bit as usize;
-            } else if compressed_pv_test(pv, index as usize, pv_array_bts) {
-                cells.push((s as i32, index as u32));
-            }
+            // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:55-57 (PV_TEST)
+            let ix = index as usize;
+            let bit = (pv[ix >> pv_array_bts] >> (ix & PV_ARRAY_MASK)) & 1;
+            // SAFETY: each offset tested adds at most one to `listed`, so with `s0` the offset at the
+            // reserve, `listed <= s - s0 < s_last + 1 - s0`: inside the reserve of the empty `cells`.
+            unsafe { list.add(listed).write((s as i32, index as u32)) };
+            listed += bit as usize;
             s += 1;
         }
-        if BRANCH_FREE {
-            // SAFETY: the first `listed` places were written above, within the reserve.
-            unsafe { cells.set_len(listed) };
-        }
+        // SAFETY: the first `listed` places were written above, within the reserve.
+        unsafe { cells.set_len(listed) };
 
         let starts = &self.starts;
         for (n, &(s, index)) in cells.iter().enumerate() {
@@ -7344,17 +7332,16 @@ impl XFlatCompressedLookup {
 
     // No NCBI counterpart: the range of LOSAT's two-offsets-per-step scan; it does not change any
     // value NCBI computes.
-    /// EXPERIMENT (LOSAT_X_BPCLUTSCANBF): whether [`Self::x_list_pairs_lean`] lists the offsets of
-    /// `subject` (`subject_length` residues): the compressed alphabet has 15 letters (NCBI's
-    /// reciprocal for 15), the word length is 2 to 6 (the indices stay below 15^6, where the
-    /// divisions by 15 and by 225 are exact), the presence bits are one per cell (shift
-    /// `PV_ARRAY_BTS`: only this two-offset step needs one bit per cell, `for_each_cell::<true, _>`
-    /// handles any shift; the tables of words of 5 letters, over a backbone of 15^5 cells, below
-    /// NCBI's 8 x 262,144 for a coarser shift, always have one bit per cell, while those of 6 letters
-    /// (15^6 cells) have the shift 7, so this scan declines them) and they and the
-    /// slice bounds cover every index, and the subject keeps a byte
-    /// past its last word (the sentinel, which a search's subjects of a word or more keep), so that
-    /// the scan reads no letter out of bounds.
+    /// Whether [`Self::x_list_pairs_lean`] lists the offsets of `subject` (`subject_length`
+    /// residues): the compressed alphabet has 15 letters (NCBI's reciprocal for 15), the word
+    /// length is 2 to 6 (the indices stay below 15^6, where the divisions by 15 and by 225 are
+    /// exact), the presence bits are one per cell (shift `PV_ARRAY_BTS`: only this two-offset step
+    /// needs one bit per cell, `for_each_cell` handles any shift; the tables of words of 5 letters,
+    /// over a backbone of 15^5 cells, below NCBI's 8 x 262,144 for a coarser shift, always have one
+    /// bit per cell, while those of 6 letters (15^6 cells) have the shift 7, so this scan declines
+    /// them) and they and the slice bounds cover every index, and the subject keeps a byte past its
+    /// last word (the sentinel, which a search's subjects of a word or more keep), so that the scan
+    /// reads no letter out of bounds.
     pub(crate) fn x_pairs_fit(&self, subject: &[u8], subject_length: usize) -> bool {
         let Ok(word_length) = usize::try_from(self.word_length) else {
             return false;
@@ -7376,12 +7363,11 @@ impl XFlatCompressedLookup {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:274-341 (cited at
     // `for_each_cell`)
-    /// EXPERIMENT (LOSAT_X_BPCLUTSCANBF): the list of `for_each_cell::<true, _>` (each offset whose
-    /// index has its presence bit, with the index, in order) for a subject where
-    /// [`Self::x_pairs_fit`] holds, made two offsets per step. With both new letters `c0` and `c1`
-    /// in the alphabet (scaled values `C0`, `C1`, multiples of 15^(word length - 1)) and `p` the
-    /// preshift before offset `s`, the index of `s` is `i0 = p + C0`, the index of `s + 1` is
-    /// `i0 / 15 + C1` (NCBI's step), and the preshift after `s + 1` is
+    /// The list of `for_each_cell` (each offset whose index has its presence bit, with the index,
+    /// in order) for a subject where [`Self::x_pairs_fit`] holds, made two offsets per step. With
+    /// both new letters `c0` and `c1` in the alphabet (scaled values `C0`, `C1`, multiples of
+    /// 15^(word length - 1)) and `p` the preshift before offset `s`, the index of `s` is `i0 = p +
+    /// C0`, the index of `s + 1` is `i0 / 15 + C1` (NCBI's step), and the preshift after `s + 1` is
     /// `(i0 / 15 + C1) / 15 = i0 / 225 + C1 / 15` (as `C1` is a multiple of 15), so the chain from
     /// preshift to preshift takes one multiply per two offsets; `C1 / 15` is off the chain. The
     /// divisions are NCBI's reciprocal multiply and, for 225, `x * 19,088,744 >> 32`, exact below
@@ -7510,8 +7496,8 @@ impl XFlatCompressedLookup {
 }
 
 // No NCBI counterpart: the state of LOSAT's list around its two-offset steps.
-/// EXPERIMENT (LOSAT_X_BPCLUTSCANBF): where [`x_pairs_loop`] starts and stops: the next offset `s`,
-/// the list's length `listed`, the preshift before `s` and the letter at `s + word length - 1`.
+/// Where [`x_pairs_loop`] starts and stops: the next offset `s`, the list's length `listed`, the
+/// preshift before `s` and the letter at `s + word length - 1`.
 struct XPairsAt {
     s: usize,
     listed: usize,
@@ -7521,12 +7507,11 @@ struct XPairsAt {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:274-341 (cited at
 // `XFlatCompressedLookup::for_each_cell`)
-/// EXPERIMENT (LOSAT_X_BPCLUTSCANBF): the two-offset steps of
-/// [`XFlatCompressedLookup::x_list_pairs_lean`] from `at`, until fewer than two offsets up to
-/// `s_last` are left or a pair has a letter outside the alphabet; `at` then holds that pair's first
-/// offset, for the caller's step. `sub_w` points a word length into the subject, `table` holds the
-/// scaled letters and `pv` the presence bits. The divisions are those of `x_list_pairs_lean`'s
-/// header with NCBI's reciprocal for 15, 286,331,154, as a constant.
+/// The two-offset steps of [`XFlatCompressedLookup::x_list_pairs_lean`] from `at`, until fewer than
+/// two offsets up to `s_last` are left or a pair has a letter outside the alphabet; `at` then holds
+/// that pair's first offset, for the caller's step. `sub_w` points a word length into the subject,
+/// `table` holds the scaled letters and `pv` the presence bits. The divisions are those of
+/// `x_list_pairs_lean`'s header with NCBI's reciprocal for 15, 286,331,154, as a constant.
 ///
 /// # Safety
 ///

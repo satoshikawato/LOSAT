@@ -1415,8 +1415,8 @@ fn the_serial_builders_stop_exactly_where_the_appends_pass_the_bound() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:340-404
 // The scans: on random subjects (letters outside the alphabet none, rare, frequent; short
 // subjects), the flat `scan_subject` gives the reference's hits and rounds for arrays from the
-// longest cell up, and `for_each_cell` gives the same hits, with the branch-free list too
-// (LOSAT_X_BPCLUTSCANBF).
+// longest cell up, and `for_each_cell` and the lean loop's list (`x_list_pairs_lean`) give the
+// same hits.
 #[test]
 fn flat_scans_give_the_reference_scans_hits() {
     let mut rng = Random::xorshift(0x3c6e_f372_fe94_f82b);
@@ -1470,22 +1470,13 @@ fn flat_scans_give_the_reference_scans_hits() {
                 assert_eq!(got_rounds, want_rounds, "subject {n}, array {array_size}");
                 expected.get_or_insert(want);
             }
-            let mut fused = Vec::new();
-            flat.for_each_cell::<false, _>(subject, length, &mut cells, |s, hits| {
-                fused.extend(hits.iter().map(|&q| (s as u32, q as u32)));
-            });
-            assert_eq!(Some(fused), expected, "subject {n}: for_each_cell");
-            // LOSAT_X_BPCLUTSCANBF: the branch-free list, on the used scratch and on a new one.
+            // On the scratch of the subject before and on a new one.
             for mut scratch in [std::mem::take(&mut cells), Vec::new()] {
                 let mut fused = Vec::new();
-                flat.for_each_cell::<true, _>(subject, length, &mut scratch, |s, hits| {
+                flat.for_each_cell(subject, length, &mut scratch, |s, hits| {
                     fused.extend(hits.iter().map(|&q| (s as u32, q as u32)));
                 });
-                assert_eq!(
-                    Some(fused),
-                    expected,
-                    "subject {n}: branch-free for_each_cell"
-                );
+                assert_eq!(Some(fused), expected, "subject {n}: for_each_cell");
                 cells = scratch;
             }
             // The lean loop's list (`x_list_pairs_lean`, two offsets per step) on a subject of
@@ -1525,7 +1516,7 @@ fn flat_scans_give_the_reference_scans_hits() {
     }
 }
 
-// LOSAT_X_BPCLUTSCANBF's lean loop: `x * 19,088,744 >> 32` is `x / 225` below 15^6, NCBI's
+// The lean loop (`x_list_pairs_lean`): `x * 19,088,744 >> 32` is `x / 225` below 15^6, NCBI's
 // reciprocal multiply is `x / 15` there (the indices of word lengths up to 6), and the multiply
 // by the inverse of 15 is `x / 15` on its multiples. NCBI's reciprocal multiply of word length 7
 // (10 letters, `compressed_lookup_parameters`) is `x / 10` below 10^7, the indices of that word
@@ -1558,7 +1549,7 @@ fn the_scan_divisions_are_exact_below_the_indexes_of_each_word_length() {
     }
 }
 
-// LOSAT_X_BPCLUTSCANBF's lean loop: the list two offsets per step on word length 6 too, and
+// The lean loop (`x_list_pairs_lean`): the list two offsets per step on word length 6 too, and
 // the tables and subjects it declines.
 #[test]
 fn the_pairs_scan_lists_word_length_six_and_declines_outside_its_range() {
@@ -1588,7 +1579,7 @@ fn the_pairs_scan_lists_word_length_six_and_declines_outside_its_range() {
                 continue;
             }
             let mut want = Vec::new();
-            flat6.for_each_cell::<true, _>(&subject, length, &mut cells, |s, hits| {
+            flat6.for_each_cell(&subject, length, &mut cells, |s, hits| {
                 want.extend(hits.iter().map(|&q| (s, q)));
             });
             let want_list = cells.clone();

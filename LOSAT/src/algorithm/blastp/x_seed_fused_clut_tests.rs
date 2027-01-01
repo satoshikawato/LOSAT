@@ -38,10 +38,9 @@ fn stand_in(
 // Queries of few letters and low thresholds (cells of many hits, several lookup segments),
 // subjects with letters outside the alphabet and copies of the query, small diagonal tables: the
 // loop on the flat table makes the candidates and leaves the diagonal table of the loop of
-// `x_seed_fused_compressed.rs` on the reference's table, subject after subject, with the list
-// of the branch and the branch-free one (LOSAT_X_BPCLUTSCANBF), and so do the loops after
-// the list: the branch-free test (`x_scan_flat_fseed_loop`), the staged one (`x_scan_flat_lean`)
-// and the chooser between them (`x_scan_flat_fseed`).
+// `x_seed_fused_compressed.rs` on the reference's table, subject after subject, in each of its
+// forms: `x_scan_flat_bf`, the branch-free test (`x_scan_flat_fseed_loop`), the staged one
+// (`x_scan_flat_lean`) and the chooser between the last two (`x_scan_flat_fseed`).
 #[test]
 fn the_flat_loop_is_the_fused_loop_on_the_reference_table() {
     let mut rng = Random::xorshift(0x510e_527f_ade6_82d1);
@@ -94,7 +93,6 @@ fn the_flat_loop_is_the_fused_loop_on_the_reference_table() {
         for diag_len in [64usize, 1024, 4096] {
             let window = 40;
             let diag_mask = diag_len as i32 - 1;
-            let mut flat_diag = vec![DiagStruct::default(); diag_len];
             let mut bf_diag = vec![DiagStruct::default(); diag_len];
             let mut fseed_diag = vec![DiagStruct::default(); diag_len];
             let mut chosen_diag = vec![DiagStruct::default(); diag_len];
@@ -104,21 +102,6 @@ fn the_flat_loop_is_the_fused_loop_on_the_reference_table() {
             let mut total = 0usize;
             for (n, subject) in subjects.iter().enumerate() {
                 let length = subject.len() - 1;
-                // Both instances, whichever the switch and the table's density choose.
-                let mut flat_log = Vec::new();
-                x_scan_flat_in::<false, _>(
-                    &flat,
-                    subject,
-                    length,
-                    &mut flat_diag,
-                    diag_mask,
-                    diag_offset,
-                    window,
-                    5,
-                    &mut |q, s, last_hit, diff, entry: &mut DiagStruct| {
-                        stand_in(&mut flat_log, diag_offset, q, s, last_hit, diff, entry)
-                    },
-                );
                 let mut bf_log = Vec::new();
                 x_scan_flat_bf(
                     &flat,
@@ -218,8 +201,7 @@ fn the_flat_loop_is_the_fused_loop_on_the_reference_table() {
                         stand_in(&mut reference_log, diag_offset, q, s, last_hit, diff, entry)
                     },
                 );
-                assert_eq!(flat_log, reference_log, "subject {n}: candidates");
-                assert_eq!(bf_log, reference_log, "subject {n}: branch-free candidates");
+                assert_eq!(bf_log, reference_log, "subject {n}: candidates");
                 assert_eq!(
                     fseed_log, reference_log,
                     "subject {n}: branch-free test candidates"
@@ -227,8 +209,7 @@ fn the_flat_loop_is_the_fused_loop_on_the_reference_table() {
                 assert_eq!(lean_log, reference_log, "subject {n}: staged candidates");
                 assert_eq!(chosen_log, reference_log, "subject {n}: chosen candidates");
                 for (diag, form) in [
-                    (&flat_diag, "branch"),
-                    (&bf_diag, "branch-free"),
+                    (&bf_diag, "plain test"),
                     (&fseed_diag, "branch-free test"),
                     (&lean_diag, "staged"),
                     (&chosen_diag, "chosen"),
@@ -240,7 +221,7 @@ fn the_flat_loop_is_the_fused_loop_on_the_reference_table() {
                         "subject {n}: diagonal table ({form})"
                     );
                 }
-                total += flat_log.len();
+                total += reference_log.len();
                 diag_offset += length as i32 + window;
             }
             assert!(total > 0, "the test reaches the extension");
@@ -396,7 +377,7 @@ fn the_lean_loop_is_the_branch_free_test_loop() {
             assert!(flat.x_pairs_fit(&subject, length));
             let (mut hits_staged, mut staged) = (0, 0);
             let mut cells = Vec::new();
-            flat.for_each_cell::<true, _>(&subject, length, &mut cells, |_, hits| {
+            flat.for_each_cell(&subject, length, &mut cells, |_, hits| {
                 hits_staged += hits.len();
                 let mut k = 0;
                 while k < hits.len() {
@@ -477,8 +458,7 @@ fn the_lean_loop_is_the_branch_free_test_loop() {
     }
 }
 
-// The choice of loop: on a table with the branch-free list the fused loop
-// (`x_scan_two_hit_compressed_flat`) gives the candidates and the diagonal table of
+// The choice of loop: the fused loop (`x_scan_two_hit_compressed_flat`) gives the candidates and the diagonal table of
 // `x_scan_flat_bf`, on subjects where `XHitBf::fits` holds (the loops of `x_scan_flat_fseed`)
 // and at the first diagonal offset where it does not (`x_scan_flat_bf` itself).
 #[test]
@@ -511,7 +491,7 @@ fn the_fused_loop_takes_either_loop_with_the_same_outcomes() {
         if length == 3000 {
             let mut staged = 0;
             let mut cells = Vec::new();
-            flat.for_each_cell::<true, _>(&subject, length, &mut cells, |_, hits| {
+            flat.for_each_cell(&subject, length, &mut cells, |_, hits| {
                 staged += hits.len();
             });
             assert!(staged > 3 * X_STAGE_CAP, "{staged} hits: several flushes");

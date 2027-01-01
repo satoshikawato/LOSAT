@@ -368,7 +368,6 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BNTBRANGE",
     "LOSAT_X_BPCELL128",
     "LOSAT_X_BPCLUT",
-    "LOSAT_X_BPCLUTSCANBF",
     "LOSAT_X_BPDBCUT",
     "LOSAT_X_BPDBKEEP",
     "LOSAT_X_BPDBWIDE",

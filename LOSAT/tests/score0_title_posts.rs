@@ -1515,7 +1515,7 @@ fn a_subject_that_no_load_of_its_batch_reads_takes_no_other_slot() {
 // it: a later batch, whose scope is of its own query alone, loads the sequence that its lookup gives,
 // x257 of x1's slot, and x1's title posts before that load and again after it. NCBI 2.17.0 on 2026-12-27: 2 posts.
 // TBLASTN shows the sequence that was hit, which the first batch loaded, whatever query has its id: one post, as
-// NCBI's (2027-01-01) where the ids of the two sequences are not the query's.
+// NCBI's (2027-01-01) where the two sequences `Q1` are `QX` and `QY`, or `w7` and `w8`.
 #[test]
 fn a_subject_that_the_scope_finds_is_not_held_for_a_later_batch() {
     let own = |title: &str, letters| (title.to_string(), letters);

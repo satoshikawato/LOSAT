@@ -201,7 +201,8 @@ fn a_stop_after_held_batches_names_the_holder_of_the_later_batch() {
         assert_eq!(rows, want, "{case}");
     }
     // NCBI BLAST+ 2.17.0 (2027-01-01) on the same sequences in version 4 databases, the holders'
-    // ids `ref|NM_100001.1|` and `ref|NM_100002.1|`, the old id put back.
+    // ids `ref|NM_100001.1|` and `ref|NM_100002.1|`, or `ref|NM_300007.1|` and `ref|NM_300008.1|`,
+    // the old id put back.
     let output = run("tblastn", &proteins, &list(&na, &nb, "n"), true);
     assert_eq!(String::from_utf8_lossy(&output.stderr), "", "tblastn");
     assert_eq!(

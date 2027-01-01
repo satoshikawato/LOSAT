@@ -882,7 +882,7 @@ fn refuse_subject_finds(
 /// then decides nothing, and no query is refused for it. A program joins as its engine takes that
 /// form; the function goes with the last one.
 fn hits_are_own_records(program: Program) -> bool {
-    matches!(program, Program::Blastx | Program::Tblastx)
+    matches!(program, Program::Tblastn | Program::Tblastx)
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at

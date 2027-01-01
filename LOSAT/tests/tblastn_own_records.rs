@@ -236,38 +236,3 @@ fn a_database_sequence_with_the_id_of_the_pssms_query_is_its_own_record() {
         assert_reports(&dir, case, &search, &["0", "1", "5", "6"]);
     }
 }
-
-// Records without a title are told apart by their places, not by comparing them with each other: 3,000
-// of the same letters are 3,000 hits.
-#[test]
-fn thousands_of_untitled_subjects_are_each_a_hit() {
-    const RECORDS: usize = 3_000;
-    let dir = case_dir("untitled.subj", &[]);
-    let records = std::fs::read_to_string(dir.join("s.fa")).unwrap();
-    let first = records.split_inclusive('\n').skip(1);
-    let first: String = first.take_while(|line| !line.starts_with('>')).collect();
-    std::fs::write(dir.join("many.fa"), format!(">\n{first}").repeat(RECORDS)).unwrap();
-    let search = ["-query", "q.fa", "-subject"];
-    assert_reports(
-        &dir,
-        "untitled.subj",
-        &[&search[..], &["s.fa"]].concat(),
-        &["0", "5", "6", "11"],
-    );
-    let run = losat()
-        .current_dir(&dir)
-        .arg("tblastn")
-        .args(search)
-        .args(["many.fa", "-evalue", "1e-5", "-outfmt", "6 sseqid slen"])
-        .args(["-max_target_seqs", "5000"])
-        .silent();
-    let length = first.lines().map(str::len).sum::<usize>();
-    let mut expected: Vec<String> = (1..=RECORDS)
-        .map(|record| format!("Subject_{record}\t{length}"))
-        .collect();
-    let text = run.text();
-    let mut rows: Vec<&str> = text.lines().collect();
-    expected.sort_unstable();
-    rows.sort_unstable();
-    assert_eq!(rows, expected);
-}

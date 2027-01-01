@@ -274,12 +274,12 @@ impl std::error::Error for DivergedMark {}
 /// (`StrategyExport::later_search`, which keeps LOSAT's refusal of it, raised where the run alone
 /// raises it): the call's strategy file, of the same request, is written by its shared search and,
 /// from where the call's first format ends in its run alone, by that run alone, whose run takes it
-/// where it starts (`strategy::CallStrategy`, `ReportOutputs::run_records`). psiblast's and deltablast's
-/// PSSM files (`-out_pssm`, `-out_ascii_pssm`) are the run's of the call's first format: where
-/// `first` (the run alone of the first format of the search that writes the call's files), the
-/// run alone writes them again from their start, numbered anew (`PssmVersions`), as that format's
-/// command line writes them; any other run alone keeps none (`rerun_command`), as V1's later
-/// search (`ReportOutputs::search_spans_apart`).
+/// where it starts (`strategy::CallStrategy`, `ReportOutputs::run_records`). psiblast's and
+/// deltablast's PSSM files (`-out_pssm`, `-out_ascii_pssm`) are the run's of the call's first
+/// format: where `first` (the run alone of the first format of the search that writes the call's
+/// files), the run alone writes them again from their start, numbered anew (`PssmVersions`), as
+/// that format's command line writes them; any other run alone keeps none (`rerun_command`), as
+/// V1's later search (`ReportOutputs::search_spans_apart`).
 pub fn alone_command(command: Commands, first: bool) -> Commands {
     use crate::algorithm::psiblast::pssm::PssmVersions;
     use crate::report::archive::strategy::StrategyExport;
@@ -2465,13 +2465,14 @@ pub fn archive_end(refused: Option<anyhow::Error>, written: u64) -> ArchiveEnd {
 }
 
 /// The command of the rerun of the archive of a call whose command is `command` (psiblast's,
-/// deltablast's, or blastp's arguments of a search of theirs; any other command is returned as it is): every option
-/// is kept, as the options of the PSSM files change the archive (`-out_ascii_pssm` the PSSM it
-/// saves, the saves their posts in its messages), but the run keeps none of its PSSM files
-/// (`RunFiles::unkept`) and numbers them in streams of its own (`PssmVersions`). The call's PSSM
-/// files are those that the search before the rerun wrote, its first format's: the rerun neither writes them again nor moves on the
-/// numbers of `-save_each_pssm` or the state of the `-out_ascii_pssm` stream that the call's
-/// command shares with its other searches.
+/// deltablast's, or blastp's arguments of a search of theirs; any other command is returned as it
+/// is): every option is kept, as the options of the PSSM files change the archive
+/// (`-out_ascii_pssm` the PSSM it saves, the saves their posts in its messages), but the run keeps
+/// none of its PSSM files (`RunFiles::unkept`) and numbers them in streams of its own
+/// (`PssmVersions`). The call's PSSM files are those that the search before the rerun wrote, its
+/// first format's: the rerun neither writes them again nor moves on the numbers of
+/// `-save_each_pssm` or the state of the `-out_ascii_pssm` stream that the call's command shares
+/// with its other searches.
 pub fn rerun_command(command: Commands) -> Commands {
     use crate::algorithm::psiblast::pssm::PssmVersions;
     use crate::report::run_files::RunFiles;

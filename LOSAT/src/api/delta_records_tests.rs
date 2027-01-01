@@ -1,5 +1,5 @@
 //! The records of deltablast's rounds (`RangeRecorder`, `Parts`) against the rows of its report.
-//! The library has no entry for deltablast yet, so the driver is `collect_one`'s in small.
+//! The driver is `collect_one`'s in small: the tests read the recorder itself.
 
 use std::collections::BTreeSet;
 
@@ -154,7 +154,7 @@ fn the_records_are_the_rows_of_every_round_and_no_row_of_a_domain_section() {
         argv.extend(options);
         let read = |role: Role, file: &str| {
             let bytes = std::fs::read(file).expect(file);
-            read_fasta(Program::Psiblast, role, &bytes).expect(file)
+            read_fasta(Program::Deltablast, role, &bytes).expect(file)
         };
         let queries = read(Role::Query, &query);
         let subjects = match against {
@@ -171,7 +171,7 @@ fn the_records_are_the_rows_of_every_round_and_no_row_of_a_domain_section() {
         assert_eq!(recorder.fault, None, "{case}");
         let (finished, rows) = recorder
             .parts
-            .finish_with_rows(Program::Psiblast, inputs, lists, None, None, 0)
+            .finish_with_rows(Program::Deltablast, inputs, lists, None, None, 0)
             .expect(case);
         let hsps = &finished.hsps;
         assert_eq!(!hsps.is_empty(), has_hits, "{case}");
@@ -273,7 +273,7 @@ fn no_result_begins_after_every_format_has_failed_alone() {
     let read = |file: &str| std::fs::read_to_string(file).expect(file);
     // Outfmt 0 refuses the title of the first of the two records, after that result's hit list.
     let subjects = read(&target).replace(">s1 serpin variant a", ">lcl|s1 , ,");
-    let options = validate(Program::Psiblast, &["-parse_deflines"]).expect("the options");
+    let options = validate(Program::Deltablast, &["-parse_deflines"]).expect("the options");
     let records = read_input_records(&options, read(&query).as_bytes(), subjects.as_bytes());
     let records = records.expect("the records");
     assert_eq!(records.subject.len(), 2);
@@ -284,6 +284,6 @@ fn no_result_begins_after_every_format_has_failed_alone() {
     assert_eq!(recorder.fault, None);
     assert_eq!(lists.len(), 1);
     let finished =
-        (recorder.parts).finish_with_rows(Program::Psiblast, inputs, lists, None, None, 0);
+        (recorder.parts).finish_with_rows(Program::Deltablast, inputs, lists, None, None, 0);
     assert_eq!(finished.map(drop), Ok(()));
 }

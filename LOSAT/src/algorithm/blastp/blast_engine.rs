@@ -3229,7 +3229,7 @@ fn query_nomask_sequence(ctx: &QueryContext) -> &[u8] {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:936-951
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4305-4318
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2518-2521
-/// The outfmt 0 rows `hits` (the report's copies; the library API's records keep their letters)
+/// The outfmt 0 rows `hits` (the report's copies, or the library's: `report_write::RowMasks`)
 /// with their masks in lower case (`HspMasks::lower_row`): a query row's SEG masks of
 /// `query_masks` (`query_record_masks`), a subject row's runs of each list of `subject_masks`
 /// (the record's lower-case runs with `-lcase_masking`, `x_soft_subject::x_subject_masks`; a
@@ -7940,9 +7940,9 @@ fn blastp_query_scopes(
             .with_batch_starts(database.is_some())
             // A held XML2 or JSON report made after NCBI drops its query asks its maker's batch
             // scope alone (`held_report_maker`), also where BLAST XML gives the call the run's
-            // scope (a psiblast library call), and so do the description lines beside outfmt 5 of
-            // a database search (`common::database::DisplayIdScope`): the batches keep their keys
-            // only in such calls.
+            // scope (a library call of psiblast or deltablast), and so do the description lines
+            // beside outfmt 5 of a database search (`common::database::DisplayIdScope`): the
+            // batches keep their keys only in such calls.
             .with_batch_keys(
                 (outputs.formats.iter().any(|format| {
                     format
@@ -13392,13 +13392,12 @@ fn seen_queries<'a: 'r, 'r>(
 /// of a call that keeps the run's scope apart reads a set of its own,
 /// `report_prep::format_record_sets`), and BLAST XML (outfmt 5) writes the found query's: LOSAT
 /// makes no set of the database's letters for XML2 and JSON beside them, and refuses such a call
-/// with another live format. BLAST XML is the one other format that shares such a call, a
-/// psiblast library call's (`api::run::search_groups` gives psiblast's outfmt 5 and 13 to 16 one
+/// with another live format. BLAST XML is the one other format that shares such a call, a psiblast
+/// or deltablast library call's (`api::run::search_groups` gives their outfmt 5 and 13 to 16 one
 /// search apart from the others, `BlastpApp::list_cut`); the command line writes one format per
-/// call, and deltablast has no library call (review 30 of line RG item X7-2c, E3). A format that
-/// failed alone before reads no rows, so both must still be live (line RG item X7-2h, review
-/// RV2H-1 A3). The finds of a `-subject` search (`CallFinds::listed` is `None`) stay as they are.
-/// `app`: the program's name in the refusal.
+/// call. A format that failed alone before reads no rows, so both must still be live (line RG item
+/// X7-2h, review RV2H-1 A3). The finds of a `-subject` search (`CallFinds::listed` is `None`) stay
+/// as they are. `app`: the program's name in the refusal.
 fn finding_after_drop<'f, 't>(
     finds: Option<report_prep::CallFinds<'f, 't>>,
     dropped: bool,
@@ -15689,6 +15688,7 @@ fn prefetch_call<'a>(
         args,
         requested_formats,
         query_lengths,
+        query_frames,
         gapped_params,
         contexts,
         query_batches,
@@ -16307,7 +16307,24 @@ fn prefetch_call<'a>(
     // and its id and length are the query's (`FormatObserver::found_subjects`).
     if let (Some(hits_sink), Some(pairwise_hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref())
     {
-        hits_sink(std::sync::Arc::clone(pairwise_hits));
+        let parsed = listed_titles
+            .as_ref()
+            .map_or(records_parsed, |titles| titles.parsed.as_slice());
+        // With the lower case of outfmt 0's rows.
+        let row_masks = report_write::RowMasks {
+            args,
+            ranges,
+            query_records,
+            query_frames,
+            database,
+            names: report_write::subject_names(
+                (listed_subjects.as_ref(), database, parsed),
+                &[],
+                (shown_subjects, subject_records),
+            ),
+            shown_subjects,
+        };
+        hits_sink(row_masks.library_rows(pairwise_hits, phi_call.is_some())?);
         if let (Some(found), Some(observer)) = (found, outputs.observer.as_deref_mut()) {
             let subjects = crate::api::local_blast::FoundSubject::of_hits(pairwise_hits, |q, s| {
                 found(q, s).map(|(bioseq, _, _)| bioseq)
@@ -16317,9 +16334,6 @@ fn prefetch_call<'a>(
             }
         }
         if let Some(observer) = outputs.observer.as_deref_mut() {
-            let parsed = listed_titles
-                .as_ref()
-                .map_or(records_parsed, |titles| titles.parsed.as_slice());
             let hits = (&pairwise_hits[..], phi_occurrences.as_deref());
             post_subject_scores(
                 observer,

@@ -199,10 +199,14 @@ pub struct HspRecord {
     /// The composition-based statistics method that scored the HSP, where the program has one:
     /// 0 none, 1 `Composition-based stats`, 2 `Compositional matrix adjust`.
     pub comp_adjust_method: Option<u8>,
-    /// The aligned query row, `-` for gaps, where the search renders it. In blastn, blastx, tblastn,
-    /// tblastx and rpstblastn its masked letters are in lower case, as in outfmt 0.
+    /// The aligned query row, `-` for gaps, where the search renders it. Its masked letters are in
+    /// lower case where outfmt 0 shows them so: in every program but psiblast, whose rounds show
+    /// none of the query (its PHI-BLAST round does), and tblastn with a PSSM. To compare the letters
+    /// of the two rows, compare them in one case.
     pub query_aligned: Option<String>,
-    /// The aligned subject row, `-` for gaps, where the search renders it.
+    /// The aligned subject row, `-` for gaps, where the search renders it. Its masked letters
+    /// (`-lcase_masking`, `-db_soft_mask`, `-db_hard_mask`) are in lower case where outfmt 0 shows
+    /// them so (tblastn, tblastx and psiblast's PHI-BLAST round show none of the subjects' masks).
     pub subject_aligned: Option<String>,
 }
 
@@ -732,10 +736,9 @@ pub(crate) fn report_counts_of(
 /// The cuts by which the output formats `numbers` (the formats of one hit list size, in the order
 /// in which their search writes them) are searched with others (`BlastpApp::search_cuts`:
 /// psiblast's, deltablast's, rpsblast's and rpstblastn's lists; the other programs' are not cut),
-/// the archive's
-/// join decided by the options of `command` (`BlastpArgs::archive_joins`; options that do not
-/// convert keep the archive's own search, which then fails as the formats' searches do) where it
-/// may join (`may_join`; else it keeps its own search, the cuts of `LOSAT_X_PSIARCH=0`).
+/// the archive's join decided by the options of `command` (`BlastpArgs::archive_joins`; options
+/// that do not convert keep the archive's own search, which then fails as the formats' searches do)
+/// where it may join (`may_join`; else it keeps its own search, the cuts of `LOSAT_X_PSIARCH=0`).
 fn cuts_of(
     command: &Commands,
     numbers: &[i32],
@@ -2284,8 +2287,8 @@ pub(super) fn records(
             // fewer where the query is masked (rpsblast's in the searches that do not count them
             // again, `searched_apart_by`), and have the positives of outfmt 0: the record
             // counts both on the rows, as the tables do, whose positives are the identities. The
-            // query's row shows its masked letters in lower case
-            // (`blastx::report::lower_row_masks`); the tables count them as the letters they are.
+            // query's row shows its masked letters in lower case; the tables count them as the
+            // letters they are.
             let on_rows = match program {
                 Program::Rpsblast | Program::Rpstblastn => record
                     .query_seq
@@ -2370,17 +2373,17 @@ pub(super) fn records(
 /// Each report is what the command line writes to `-out` for that `-outfmt` alone: the formats
 /// are grouped by hit list size and by the cut of the hit lists (`call_groups`), one search per
 /// group, so a run with `-num_descriptions` or `-num_alignments`, and psiblast's or deltablast's
-/// outfmt 5 or 11 with other formats, may search twice. deltablast's outfmt 11 is always a search of
-/// its own. The outfmt 11 and 18 of rpsblast and rpstblastn are a
-/// search of their own; of rpsblast's other formats, those that count the identities again (0 to 7
-/// without a field list, 13 to 16) and those that do not (field lists, 8, 9, 10, 12, 20) are one
-/// search each. The HSP records, the statistics and the search messages are those of the first
-/// search (that of the first format above 4 where `-num_descriptions` or `-num_alignments` is
-/// given and the call has one, else the first requested format's), with their rows and sections in
-/// the reports of that search; the reports of another search give them no span. A search whose
-/// outfmt 5 and formats of one query batch's scope read a later batch's repeat of an earlier query
-/// apart (`ReportOutputs::search_spans_apart`) gives the records of the latter formats, whose rows
-/// they mark, with the statistics and the messages of that search. The diagnostics are the first
+/// outfmt 5 or 11 with other formats, may search twice. deltablast's outfmt 11 is always a search
+/// of its own. The outfmt 11 and 18 of rpsblast and rpstblastn are a search of their own; of
+/// rpsblast's other formats, those that count the identities again (0 to 7 without a field list, 13
+/// to 16) and those that do not (field lists, 8, 9, 10, 12, 20) are one search each. The HSP
+/// records, the statistics and the search messages are those of the first search (that of the first
+/// format above 4 where `-num_descriptions` or `-num_alignments` is given and the call has one,
+/// else the first requested format's), with their rows and sections in the reports of that search;
+/// the reports of another search give them no span. A search whose outfmt 5 and formats of one
+/// query batch's scope read a later batch's repeat of an earlier query apart
+/// (`ReportOutputs::search_spans_apart`) gives the records of the latter formats, whose rows they
+/// mark, with the statistics and the messages of that search. The diagnostics are the first
 /// search's: the command line's standard error for its first format (the first format above 4 where
 /// `-num_descriptions` or `-num_alignments` is given and the call has one, the first requested
 /// format otherwise), which holds the warnings the command line writes once for the run; then the
@@ -2765,6 +2768,10 @@ mod tests;
 #[cfg(test)]
 #[path = "delta_records_tests.rs"]
 mod delta_records_tests;
+
+#[cfg(test)]
+#[path = "deltablast_tests.rs"]
+mod deltablast_tests;
 
 // The room for a call's files before its threads start (`with_run_pool`), on Linux.
 #[cfg(all(test, target_os = "linux", feature = "parallel"))]

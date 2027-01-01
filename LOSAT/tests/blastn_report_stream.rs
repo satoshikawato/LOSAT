@@ -841,7 +841,8 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
         };
         let mut bytes = std::fs::read(&file).unwrap();
         if kind == "nhr" {
-            let title = b"alpha mRNA";
+            // The sequences are equal: every query reports the last ones, this title's among them.
+            let title = b"third party embl";
             let at = (bytes.windows(title.len()).position(|at| at == title)).expect("the title");
             bytes[at + 5] = 0xE9;
         }

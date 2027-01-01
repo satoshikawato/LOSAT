@@ -138,10 +138,10 @@ impl RpsScoring {
     }
 
     /// LOSAT's refusal of the volume at `position` of the `volumes` searched, which is set up with
-    /// this scoring, where the run read another before the set-up (`of_database`), which found
-    /// none in an `.aux` that is not a regular file: the run's search would be another matrix's
-    /// than the `first` volume's, or its reports would show another than the `last` one's (whose
-    /// name they print as the `.aux` stores it).
+    /// this scoring, where the run read another before the set-up (`of_database`, which finds none
+    /// in an `.aux` that is not a regular file) or the file has changed since: the run's search
+    /// would be another matrix's than the `first` volume's, or its reports would show another than
+    /// the `last` one's (whose name they print as the `.aux` stores it).
     pub(crate) fn check_read_before(
         &self,
         (position, volumes): (usize, usize),
@@ -151,7 +151,7 @@ impl RpsScoring {
     ) -> Result<()> {
         if (position == 0 && self.spec != *first) || (position + 1 == volumes && self != last) {
             bail!(
-                "a profile database whose .aux is not a regular file with the matrix name and the gap costs in its first {} bytes is not supported by LOSAT's {program}",
+                "a profile database whose .aux is not a regular file with the matrix name and the gap costs in its first {} bytes, or changes during the run, is not supported by LOSAT's {program}",
                 crate::seqdb::rps::AUX_HEAD_BYTES,
             );
         }

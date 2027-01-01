@@ -606,7 +606,7 @@ pub fn apply_sum_stats_even_gap_linking_with_parallel(
                             subject_frame_bases,
                             length_adj_per_context,
                             eff_searchsp_per_context,
-                            &log_k_by_ctx,
+                            log_k_by_ctx,
                             &mut pool.lh_helpers,
                             &mut pool.hsp_links,
                         )
@@ -621,7 +621,7 @@ pub fn apply_sum_stats_even_gap_linking_with_parallel(
                             subject_frame_bases,
                             length_adj_per_context,
                             eff_searchsp_per_context,
-                            &log_k_by_ctx,
+                            log_k_by_ctx,
                             &mut pool.lh_helpers,
                             &mut pool.hsp_links,
                         )
@@ -658,7 +658,7 @@ pub fn apply_sum_stats_even_gap_linking_with_parallel(
                     subject_frame_bases,
                     length_adj_per_context,
                     eff_searchsp_per_context,
-                    &log_k_by_ctx,
+                    log_k_by_ctx,
                     &mut pools.lh_helpers,
                     &mut pools.hsp_links,
                 )
@@ -673,7 +673,7 @@ pub fn apply_sum_stats_even_gap_linking_with_parallel(
                     subject_frame_bases,
                     length_adj_per_context,
                     eff_searchsp_per_context,
-                    &log_k_by_ctx,
+                    log_k_by_ctx,
                     &mut pools.lh_helpers,
                     &mut pools.hsp_links,
                 )
@@ -706,7 +706,7 @@ pub fn apply_sum_stats_even_gap_linking_with_parallel(
                     subject_frame_bases,
                     length_adj_per_context,
                     eff_searchsp_per_context,
-                    &log_k_by_ctx,
+                    log_k_by_ctx,
                     &mut pools.lh_helpers,
                     &mut pools.hsp_links,
                 )
@@ -721,7 +721,7 @@ pub fn apply_sum_stats_even_gap_linking_with_parallel(
                     subject_frame_bases,
                     length_adj_per_context,
                     eff_searchsp_per_context,
-                    &log_k_by_ctx,
+                    log_k_by_ctx,
                     &mut pools.lh_helpers,
                     &mut pools.hsp_links,
                 )

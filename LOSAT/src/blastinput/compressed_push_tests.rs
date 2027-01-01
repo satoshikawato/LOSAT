@@ -14,6 +14,7 @@ use super::{
     content_size_bytes, frame_header_len, BlockLimit, Compression, PushInflater, Whole, ZstdFrames,
     CUT_SHORT, ZSTD_CONTENT_SIZE_FIELD,
 };
+use crate::utils::random_tests::Random;
 use std::io::Write;
 
 fn fixture(path: &str) -> Vec<u8> {
@@ -58,15 +59,12 @@ fn words(outcome: super::test_data::Outcome) -> String {
 
 /// Text in 60-letter lines, `records` records of `letters` letters, from a fixed generator.
 fn fasta(records: usize, letters: usize) -> Vec<u8> {
-    let mut state = 7u64;
+    let mut random = Random::lcg(7);
     let mut text = Vec::new();
     for record in 1..=records {
         text.extend_from_slice(format!(">r{record}\n").as_bytes());
         for i in 0..letters {
-            state = state
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            text.push(b"ACGT"[(state >> 62) as usize]);
+            text.push(b"ACGT"[(random.next() >> 29) as usize]);
             if i % 60 == 59 || i + 1 == letters {
                 text.push(b'\n');
             }

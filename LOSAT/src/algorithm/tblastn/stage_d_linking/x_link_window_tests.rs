@@ -4,6 +4,7 @@ use crate::algorithm::tblastn::stage_d_stats::{LocalContextLength, LocalLinkPara
 use crate::config::{ProteinScoringSpec, ScoringMatrix};
 use crate::stats::spouge::lookup_protein_gumbel_params;
 use crate::stats::tables::lookup_protein_params_gapped;
+use crate::utils::random_tests::Random;
 use std::cell::Cell;
 
 thread_local! {
@@ -15,20 +16,6 @@ thread_local! {
     /// was taken (`[1]`), sets brought in by the lookup (`[2]`), and those of them whose first
     /// HSP lies in the window, not met by the lookup (`[3]`).
     pub(super) static X_PATHS: Cell<[u64; 4]> = const { Cell::new([0; 4]) };
-}
-
-/// xorshift64*: the test's own random numbers.
-struct Random(u64);
-impl Random {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
-    }
-    fn range(&mut self, low: i32, high: i32) -> i32 {
-        low + (self.next() % (high - low + 1) as u64) as i32
-    }
 }
 
 /// A subject list of `count` HSPs: chains of pieces that keep or just break the linking
@@ -43,40 +30,41 @@ fn hsps(
 ) -> Vec<(usize, GappedHsp)> {
     let mut out = Vec::with_capacity(count);
     while out.len() < count {
-        let context = random.range(0, contexts as i32 - 1) as usize;
+        let context = random.between(0, contexts as i32 - 1) as usize;
         let sign = if random.next().is_multiple_of(2) {
             1
         } else {
             -1
         };
-        let mut q = random.range(0, 300);
-        let mut s = random.range(0, subject_aa - 2_000);
-        let pieces = random.range(1, 6);
+        let mut q = random.between(0, 300);
+        let mut s = random.between(0, subject_aa - 2_000);
+        let pieces = random.between(1, 6);
         for _ in 0..pieces {
             if out.len() == count {
                 break;
             }
             let length = if random.next().is_multiple_of(50) {
-                random.range(300, 1_500)
+                random.between(300, 1_500)
             } else {
-                random.range(8, 60)
+                random.between(8, 60)
             };
             let hsp = GappedHsp {
-                frame: sign * random.range(1, 3) as i8,
-                score: random.range(22, 160),
+                frame: sign * random.between(1, 3) as i8,
+                score: random.between(22, 160),
                 q_start: q,
                 q_end: q + length.min(400 - q).max(1),
                 q_gapped_start: q,
                 s_start: s,
-                s_end: s + length + random.range(-3, 3),
+                s_end: s + length + random.between(-3, 3),
                 s_gapped_start: s,
             };
             out.push((context, hsp));
-            q = (hsp.q_end + random.range(-link.overlap_size - 2, link.gap_size + 2)).clamp(0, 390);
-            s = hsp.s_end + random.range(-link.overlap_size - 2, link.longest_intron + 5);
+            q = (hsp.q_end + random.between(-link.overlap_size - 2, link.gap_size + 2))
+                .clamp(0, 390);
+            s = hsp.s_end + random.between(-link.overlap_size - 2, link.longest_intron + 5);
             if random.next().is_multiple_of(8) {
                 // the same query offset again, elsewhere on the subject
-                s = random.range(0, subject_aa - 2_000);
+                s = random.between(0, subject_aa - 2_000);
             }
         }
     }
@@ -100,12 +88,12 @@ fn repeats(
     let mut out = Vec::with_capacity(count);
     let patterns: Vec<(usize, Vec<(i32, i32)>)> = (0..families)
         .map(|_| {
-            let context = random.range(0, contexts as i32 - 1) as usize;
-            let mut q = random.range(0, 150);
-            let pieces = (0..random.range(2, 5))
+            let context = random.between(0, contexts as i32 - 1) as usize;
+            let mut q = random.between(0, 150);
+            let pieces = (0..random.between(2, 5))
                 .map(|_| {
-                    let piece = (q, q + random.range(8, 30));
-                    q = piece.1 + random.range(-link.overlap_size + 1, link.gap_size / 2);
+                    let piece = (q, q + random.between(8, 30));
+                    q = piece.1 + random.between(-link.overlap_size + 1, link.gap_size / 2);
                     piece
                 })
                 .collect();
@@ -119,19 +107,19 @@ fn repeats(
         } else {
             -1
         };
-        let frame = sign * random.range(1, 3) as i8;
-        let mut s = random.range(0, subject_aa - 2_000);
+        let frame = sign * random.between(1, 3) as i8;
+        let mut s = random.between(0, subject_aa - 2_000);
         for (piece, &(q_start, q_end)) in pieces.iter().enumerate() {
             if out.len() == count {
                 break;
             }
             let fall = 12 * piece as i32;
-            let s_end = s + (q_end - q_start) + random.range(-2, 2);
+            let s_end = s + (q_end - q_start) + random.between(-2, 2);
             out.push((
                 *context,
                 GappedHsp {
                     frame,
-                    score: random.range(60 - fall, 110 - fall),
+                    score: random.between(60 - fall, 110 - fall),
                     q_start,
                     q_end,
                     q_gapped_start: q_start,
@@ -142,9 +130,9 @@ fn repeats(
             ));
             s = s_end
                 + if random.next().is_multiple_of(6) {
-                    link.longest_intron + random.range(1, 5)
+                    link.longest_intron + random.between(1, 5)
                 } else {
-                    random.range(-link.overlap_size + 1, link.longest_intron)
+                    random.between(-link.overlap_size + 1, link.longest_intron)
                 };
         }
     }
@@ -232,7 +220,7 @@ fn check(
 // both paths and the lookup brings sets in.
 #[test]
 fn x_chosen_candidates_give_the_links_of_the_whole_window() {
-    let mut random = Random(0x9E37_79B9_7F4A_7C15);
+    let mut random = Random::xorshift_star(0x9E37_79B9_7F4A_7C15);
     let mut links = 0;
     X_PATHS.set([0; 4]);
     for (count, contexts, intron) in [

@@ -4,6 +4,7 @@ use crate::algorithm::tblastx::translation::QueryFrame;
 use crate::config::ScoringMatrix;
 use crate::stats::lookup_protein_params_ungapped;
 use crate::utils::matrix::ncbistdaa;
+use crate::utils::random_tests::Random;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_lookup.c:87-129
 fn make_poly_a_query_frame() -> QueryFrame {
@@ -380,16 +381,13 @@ fn make_lookup_of_every_cell() -> BlastAaLookupTable {
 #[test]
 fn scan_subject_cells_equals_the_reference_on_letters_past_the_alphabet() {
     let lookup = make_lookup_of_every_cell();
-    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
     let subject: Vec<u8> = (0..3_000)
         .map(|i| {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
             if i < 1_500 {
-                28 + (seed % 228) as u8
+                28 + (random.next() % 228) as u8
             } else {
-                (seed % 256) as u8
+                (random.next() % 256) as u8
             }
         })
         .collect();

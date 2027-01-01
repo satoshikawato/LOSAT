@@ -1,26 +1,13 @@
 use super::*;
 #[cfg(feature = "parallel")]
+use crate::utils::random_tests::Random;
+#[cfg(feature = "parallel")]
 use crate::utils::threading::with_search_pool;
-
-#[cfg(feature = "parallel")]
-struct Rng(u64);
-#[cfg(feature = "parallel")]
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-}
 
 /// A random query with N, IUPAC letters, lower case, low-complexity runs, and now and then
 /// no letters at all.
 #[cfg(feature = "parallel")]
-fn sequence(rng: &mut Rng) -> Vec<u8> {
+fn sequence(rng: &mut Random) -> Vec<u8> {
     let len = match rng.below(6) {
         0 => rng.below(3) as usize,
         1 => 3 + rng.below(40) as usize,
@@ -74,7 +61,7 @@ fn production_layout(queries: &[Vec<u8>]) -> (Vec<i32>, usize) {
 /// A batch of `count` random queries in the production layout (`production_layout`): the
 /// letters, the context offsets and the length of the block.
 #[cfg(feature = "parallel")]
-fn batch(rng: &mut Rng, count: usize) -> (Vec<Vec<u8>>, Vec<i32>, usize) {
+fn batch(rng: &mut Random, count: usize) -> (Vec<Vec<u8>>, Vec<i32>, usize) {
     let queries: Vec<Vec<u8>> = (0..count).map(|_| sequence(rng)).collect();
     let (offsets, total) = production_layout(&queries);
     (queries, offsets, total)
@@ -85,7 +72,7 @@ fn batch(rng: &mut Rng, count: usize) -> (Vec<Vec<u8>>, Vec<i32>, usize) {
 /// is 0) or after `gap` sentinels. It tests spans that touch each other, which the production
 /// layout (a sentinel after every context) never has.
 #[cfg(feature = "parallel")]
-fn compact_batch(rng: &mut Rng, count: usize, gap: usize) -> (Vec<Vec<u8>>, Vec<i32>, usize) {
+fn compact_batch(rng: &mut Random, count: usize, gap: usize) -> (Vec<Vec<u8>>, Vec<i32>, usize) {
     let queries: Vec<Vec<u8>> = (0..count).map(|_| sequence(rng)).collect();
     let mut offsets = Vec::new();
     let mut at = 0usize;
@@ -169,7 +156,7 @@ fn same_bits_sees_every_field() {
 #[cfg(feature = "parallel")]
 #[test]
 fn pool_buffer_equals_serial_buffer() {
-    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut rng = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     for threads in [1usize, 2, 3, 7] {
         with_search_pool(threads, "blastn", |pool| {
             for (count, gap) in [
@@ -219,7 +206,7 @@ fn pool_buffer_equals_serial_buffer() {
 #[cfg(feature = "parallel")]
 #[test]
 fn irregular_layouts_equal_serial_buffer() {
-    let mut rng = Rng(0x1234_5678_9abc_def1);
+    let mut rng = Random::xorshift(0x1234_5678_9abc_def1);
     with_search_pool(3, "blastn", |pool| {
         let (queries, offsets, total) = batch(&mut rng, 30);
         let letters: Vec<&[u8]> = queries.iter().map(Vec::as_slice).collect();
@@ -254,7 +241,7 @@ fn irregular_layouts_equal_serial_buffer() {
 #[cfg(feature = "parallel")]
 #[test]
 fn pool_blocks_equal_serial_blocks() {
-    let mut rng = Rng(0xdead_beef_cafe_f00d);
+    let mut rng = Random::xorshift(0xdead_beef_cafe_f00d);
     let (queries, offsets, total) = batch(&mut rng, 70);
     let letters: Vec<&[u8]> = queries.iter().map(Vec::as_slice).collect();
     let buffer = serial_buffer(&letters[..], &offsets, total);
@@ -325,7 +312,7 @@ fn steps_run_on_the_pool_threads() {
     use std::collections::BTreeSet;
     use std::sync::atomic::AtomicUsize;
 
-    let mut rng = Rng(0x0bad_cafe_1234_5678);
+    let mut rng = Random::xorshift(0x0bad_cafe_1234_5678);
     let (queries, offsets, total) = batch(&mut rng, 30);
     let letters: Vec<&[u8]> = queries.iter().map(Vec::as_slice).collect();
     let want_buffer = serial_buffer(&letters[..], &offsets, total);
@@ -418,7 +405,7 @@ fn steps_run_on_the_pool_threads() {
 /// every value, IUPAC letters and lower case (the reviewer's generator, for the production
 /// layout tests).
 #[cfg(feature = "parallel")]
-fn varied_sequence(rng: &mut Rng, max: usize) -> Vec<u8> {
+fn varied_sequence(rng: &mut Random, max: usize) -> Vec<u8> {
     let len = match rng.below(7) {
         0 => 0,
         1 => 1,
@@ -441,7 +428,7 @@ fn varied_sequence(rng: &mut Rng, max: usize) -> Vec<u8> {
 #[cfg(feature = "parallel")]
 #[test]
 fn production_layout_buffers_and_blocks() {
-    let mut rng = Rng(0x5151_7e57_0dd5_eed5);
+    let mut rng = Random::xorshift(0x5151_7e57_0dd5_eed5);
     let mut cases = 0;
     for threads in [2usize, 3, 5, 16] {
         with_search_pool(threads, "blastn", |pool| {
@@ -508,7 +495,7 @@ fn production_layout_buffers_and_blocks() {
 #[test]
 fn caller_outside_the_pool_still_runs_on_it() {
     use std::sync::atomic::AtomicUsize;
-    let mut rng = Rng(0x7777_1234_abcd_0001);
+    let mut rng = Random::xorshift(0x7777_1234_abcd_0001);
     let queries: Vec<Vec<u8>> = (0..64).map(|_| varied_sequence(&mut rng, 500)).collect();
     let (offsets, total) = production_layout(&queries);
     let letters: Vec<&[u8]> = queries.iter().map(Vec::as_slice).collect();
@@ -553,7 +540,7 @@ fn caller_outside_the_pool_still_runs_on_it() {
 fn private_pool_and_nested_calls() {
     use rayon::prelude::*;
     use std::sync::atomic::AtomicUsize;
-    let mut rng = Rng(0x0123_4567_89ab_cdef);
+    let mut rng = Random::xorshift(0x0123_4567_89ab_cdef);
     let queries: Vec<Vec<u8>> = (0..200).map(|_| varied_sequence(&mut rng, 800)).collect();
     let (offsets, total) = production_layout(&queries);
     let letters: Vec<&[u8]> = queries.iter().map(Vec::as_slice).collect();

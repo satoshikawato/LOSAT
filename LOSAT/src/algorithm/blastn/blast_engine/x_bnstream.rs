@@ -54,7 +54,9 @@
 //! by the thread that holds the hand-over. Items after it are settled while its finish runs, and wait
 //! with it in their slots: the window and its bound count from the last item saved. A thread of the
 //! pass takes an open finish before it claims an item, and a job of the pool for each one brings
-//! the threads that left the pass. Every other item is settled and saved in one step, as the whole
+//! the threads that left the pass. With no item left to claim, any thread of the pass settles such
+//! items before it takes a finish or leaves (`Window::settle_last`), so that no finish waits for the
+//! thread that held the hand-over. Every other item is settled and saved in one step, as the whole
 //! hand-over did, while no earlier one waits for its finish.
 //!
 //! EXPERIMENT (LOSAT_X_BNUNITS, stage D1): with the batch's registry (`Window::units`,
@@ -100,13 +102,10 @@ pub(super) struct WaitingBound<'a> {
 pub(super) trait InOrder<I, R>: Send {
     /// An item that is settled and not yet saved.
     type Settled: Send;
-    type Finish: Finish<I, Self::Settled>;
+    type Finish: Finish<I, R, Self::Settled>;
 
     /// What finishes the items whose `settle` says so.
     fn finisher(&self) -> Self::Finish;
-
-    /// Whether `found` has work that needs no order, and so goes through `settle`.
-    fn has_finish(&self, found: &R) -> bool;
 
     /// Settles and saves item `i`: every item before it is saved, and it has no finish.
     fn hand_over(&mut self, i: I, found: R);
@@ -121,14 +120,21 @@ pub(super) trait InOrder<I, R>: Send {
 
 /// No NCBI counterpart (scheduling only): the work of settled items that needs no order: any thread,
 /// several items at once.
-pub(super) trait Finish<I, U>: Sync + Send {
+pub(super) trait Finish<I, R, U>: Sync + Send {
+    /// Whether `found` has such work, and so goes through `InOrder::settle`.
+    fn has_finish(&self, found: &R) -> bool;
+
     fn finish(&self, i: I, settled: &mut U);
 }
 
 /// The items of a closure have no finish.
 pub(super) struct NoFinish;
 
-impl<I> Finish<I, std::convert::Infallible> for NoFinish {
+impl<I, R> Finish<I, R, std::convert::Infallible> for NoFinish {
+    fn has_finish(&self, _: &R) -> bool {
+        false
+    }
+
     fn finish(&self, _: I, settled: &mut std::convert::Infallible) {
         match *settled {}
     }
@@ -140,10 +146,6 @@ impl<I, R, F: FnMut(I, R) + Send + ?Sized> InOrder<I, R> for F {
 
     fn finisher(&self) -> NoFinish {
         NoFinish
-    }
-
-    fn has_finish(&self, _: &R) -> bool {
-        false
     }
 
     fn hand_over(&mut self, i: I, found: R) {
@@ -168,15 +170,15 @@ impl<I, R, F: FnMut(I, R) + Send + ?Sized> InOrder<I, R> for F {
 ))]
 pub(super) fn hand_over_all<R, H: InOrder<usize, R> + ?Sized>(results: Vec<R>, steps: &mut H) {
     use rayon::prelude::*;
+    let finish = steps.finisher();
     let mut waiting = Vec::new();
     for (i, found) in results.into_iter().enumerate() {
-        if waiting.is_empty() && !steps.has_finish(&found) {
+        if waiting.is_empty() && !finish.has_finish(&found) {
             steps.hand_over(i, found);
         } else {
             waiting.push((i, steps.settle(i, found)));
         }
     }
-    let finish = steps.finisher();
     waiting.par_iter_mut().for_each(|(i, (settled, open))| {
         if *open {
             finish.finish(*i, settled);
@@ -198,6 +200,8 @@ enum Stored<R, U> {
 /// No NCBI counterpart (scheduling only): the items settled past the last one saved. Written only
 /// where an item has a finish.
 struct Ahead {
+    /// The items searched that have a finish and are not settled.
+    unsettled: AtomicUsize,
     /// The items settled, where that is more than `Window::handed`.
     settled: AtomicUsize,
     /// The finishes that no thread has taken (`Window::open`).
@@ -358,6 +362,7 @@ impl<'a, R, U: Send> Window<'a, R, U> {
             next: Padded(AtomicUsize::new(0)),
             handed: Padded(AtomicUsize::new(0)),
             ahead: Padded(Ahead {
+                unsettled: AtomicUsize::new(0),
                 settled: AtomicUsize::new(0),
                 open: AtomicUsize::new(0),
                 declined: AtomicBool::new(false),
@@ -466,12 +471,21 @@ impl<'a, R, U: Send> Window<'a, R, U> {
         }
     }
 
-    fn search<S>(&self, i: usize, state: &mut S, search: &impl Fn(&mut S, usize) -> R) {
+    fn search<S>(
+        &self,
+        i: usize,
+        state: &mut S,
+        search: &impl Fn(&mut S, usize) -> R,
+        finish: &impl Finish<usize, R, U>,
+    ) {
         let mut guard = Searching {
             window: self,
             done: false,
         };
         let result = search(state, i);
+        if finish.has_finish(&result) {
+            self.ahead.0.unsettled.fetch_add(1, Ordering::SeqCst);
+        }
         self.store(i, Stored::Found(result));
         guard.done = true;
     }
@@ -518,9 +532,14 @@ impl<'a, R, U: Send> Window<'a, R, U> {
             .expect("search_in_order: a ready slot holds its result");
         self.ready[slot].store(false, Ordering::SeqCst);
         let at_start = i == self.handed.0.load(Ordering::SeqCst);
+        let has_finish =
+            matches!(&stored, Stored::Found(found) if in_turn.finish.has_finish(found));
         match stored {
-            Stored::Found(found) if !at_start || steps.has_finish(&found) => {
+            Stored::Found(found) if !at_start || has_finish => {
                 let (settled, open) = steps.settle(i, found);
+                if has_finish {
+                    self.ahead.0.unsettled.fetch_sub(1, Ordering::SeqCst);
+                }
                 self.ahead.0.settled.store(i + 1, Ordering::SeqCst);
                 if open {
                     self.open_finish(i, settled, in_turn);
@@ -572,7 +591,7 @@ impl<'a, R, U: Send> Window<'a, R, U> {
 
     /// Takes the oldest open finish, if there is one (`true`), runs it and stores the item for its
     /// turn. It holds no lock meanwhile: several run at once.
-    fn finish_open(&self, finish: &impl Finish<usize, U>) -> bool {
+    fn finish_open(&self, finish: &impl Finish<usize, R, U>) -> bool {
         if self.ahead.0.open.load(Ordering::SeqCst) == 0 {
             return false;
         }
@@ -601,7 +620,7 @@ impl<'a, R, U: Send> Window<'a, R, U> {
     /// can come here from a wait inside a chunk's search again, and a finish would keep the
     /// hand-over from the other items: it leaves the finish to the others, and starts the job again
     /// when it lets go (`hand_over_ready`).
-    fn ticket(&self, me: Option<usize>, finish: &impl Finish<usize, U>) {
+    fn ticket(&self, me: Option<usize>, finish: &impl Finish<usize, R, U>) {
         if self.handing.0.load(Ordering::SeqCst)
             && me == Some(self.holder.0.load(Ordering::Relaxed))
         {
@@ -665,8 +684,8 @@ impl<'a, R, U: Send> Window<'a, R, U> {
     /// (`participant`). Both make room for the items past the window. Once the window reaches the last
     /// item a hand-over opens none, unless the waiting bytes narrow the window (`WaitingBound`; a
     /// thread then finds it full), so the holder keeps it to the end of the pass (`leaves`), and a pass
-    /// that fits in a window which no bytes narrow is handed over by its caller alone. It reads no line
-    /// that is written for every item.
+    /// that fits in a window which no bytes narrow is handed over by its caller alone, but for one with
+    /// long items (`settle_last`). It reads no line that is written for every item.
     fn hands_over(&self, me: usize, i: usize, handed: usize) -> bool {
         self.holder.0.load(Ordering::Relaxed) == me
             || (i - handed >= (self.window / 2).max(1) && handed + self.window < self.n)
@@ -682,6 +701,24 @@ impl<'a, R, U: Send> Window<'a, R, U> {
             || self.handed.0.load(Ordering::SeqCst) >= self.n
     }
 
+    /// LOSAT_X_BNHANDANY: with no item left to claim, thread `me` of the pass hands over what is there
+    /// (`hand_over_ready`, whether it took a step) while an item with a finish waits to be settled,
+    /// whoever held the hand-over: that one may be in a finish or a long search itself, and this
+    /// thread and those that left would have no finish to take meanwhile. It does so before it takes
+    /// a finish and before it leaves. Where it took a step it holds the hand-over now and stays
+    /// (`leaves`). Where an item before the one that waits is not there yet, the thread that stores it
+    /// comes here next: it stores the item (`ready`), then a fence (`wake_holder`), then reads the
+    /// count; the other counted its item, then a fence, then read `ready`. One of them sees the other.
+    fn settle_last<H: InOrder<usize, R, Settled = U> + ?Sized>(
+        &self,
+        me: usize,
+        in_turn: &InTurn<'_, R, H>,
+    ) -> bool {
+        self.ahead.0.unsettled.load(Ordering::SeqCst) > 0
+            && self.next.0.load(Ordering::SeqCst) >= self.n
+            && self.hand_over_ready(me, in_turn)
+    }
+
     /// LOSAT_X_BNHANDANY: a thread leaves the pass: it wakes the holder of the hand-over where that
     /// one waits and there is something to hand over (a missed wake costs it at most 1 ms); or any
     /// thread has finished an item.
@@ -693,8 +730,8 @@ impl<'a, R, U: Send> Window<'a, R, U> {
     }
 
     /// LOSAT_X_BNHANDANY: called by thread `me` of the pass after it stored a result
-    /// (`hands_over`), found the window full, or holds the hand-over with no item left, or after a
-    /// finish or a job where it held it last. While there is a step to take (`next_step`: the result at
+    /// (`hands_over`), found the window full, found no item left (`settle_last`, or as the holder), or
+    /// after a finish where it held the hand-over last. While there is a step to take (`next_step`: the result at
     /// the start of the window is there, or the next one to settle), it takes the hand-over (if another
     /// thread holds it, that thread takes this step) and hands over the results in item order while
     /// they are there, as the owner did, and looks again after letting go. Whether it took a step.
@@ -836,6 +873,11 @@ impl<'a, R, U: Send> Window<'a, R, U> {
                 return;
             }
             let seen = self.wakes.0.load(Ordering::SeqCst);
+            if self.settle_last(me, in_turn) {
+                idle = 0;
+                micros = 20;
+                continue;
+            }
             // It frees the lists that wait, and may be what the window waits for.
             if self.finish_open(&in_turn.finish) {
                 idle = 0;
@@ -875,7 +917,7 @@ impl<'a, R, U: Send> Window<'a, R, U> {
                         busy = self.busy();
                     }
                     let state = state.get_or_insert_with(init);
-                    self.search(i, state, search);
+                    self.search(i, state, search, &in_turn.finish);
                     if self.hands_over(me, i, handed) {
                         self.hand_over_ready(me, in_turn);
                     }
@@ -884,6 +926,10 @@ impl<'a, R, U: Send> Window<'a, R, U> {
                 // pass takes it as a free worker)
                 Claim::Done if self.leaves(me) => {
                     self.wake_holder();
+                    // (again after the fence of `wake_holder`, and now no item is left)
+                    if self.settle_last(me, in_turn) {
+                        continue;
+                    }
                     return;
                 }
                 claim @ (Claim::Full | Claim::Done) => {
@@ -935,7 +981,7 @@ impl<'a, R, U: Send> Window<'a, R, U> {
         &self,
         init: &impl Fn() -> S,
         search: &impl Fn(&mut S, usize) -> R,
-        finish: &impl Finish<usize, U>,
+        finish: &impl Finish<usize, R, U>,
     ) {
         let mut state: Option<S> = None;
         // spin a little, then sleep 20 us, doubling up to 1 ms (a helper waits only while the
@@ -958,7 +1004,7 @@ impl<'a, R, U: Send> Window<'a, R, U> {
                         busy = self.busy();
                     }
                     let state = state.get_or_insert_with(init);
-                    self.search(i, state, search);
+                    self.search(i, state, search, finish);
                 }
                 Claim::Done => return,
                 Claim::Full => {
@@ -1023,7 +1069,7 @@ impl<'a, R, U: Send> Window<'a, R, U> {
                         busy = self.busy();
                     }
                     let state = state.get_or_insert_with(init);
-                    self.search(i, state, search);
+                    self.search(i, state, search, &in_turn.finish);
                 }
                 Claim::Full | Claim::Done => {
                     self.nothing_to_claim();

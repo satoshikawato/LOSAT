@@ -113,8 +113,25 @@ struct OrdinalOwner {
     state: Option<SubjectState>,
     /// Its block buffer (a database's sequences are read again).
     bytes: Vec<u8>,
-    /// The first sequence that could not be read again.
-    error: Option<(u32, anyhow::Error)>,
+    /// A sequence could not be read again: the search fails.
+    failed: bool,
+}
+
+/// No NCBI counterpart: the error of a pass that the one-thread order meets first: of those that the
+/// threads note, the one of the smallest ordinal id stays (`note_first`).
+type FirstError = std::sync::Mutex<Option<(u32, anyhow::Error)>>;
+
+/// Notes `error` of sequence `ordinal` (`FirstError`).
+fn note_first(first: &FirstError, ordinal: u32, error: anyhow::Error) {
+    let mut first = first.lock().expect("the error cell is not poisoned");
+    if (first.as_ref()).is_none_or(|(smallest, _)| ordinal < *smallest) {
+        *first = Some((ordinal, error));
+    }
+}
+
+/// The error noted (`FirstError`), after the pass.
+fn first_of(first: FirstError) -> Option<(u32, anyhow::Error)> {
+    first.into_inner().expect("the error cell is not poisoned")
 }
 
 /// No NCBI counterpart: a sequence's or a subject's list at the hand-over in ordinal order, when its
@@ -123,8 +140,6 @@ enum Settled<L> {
     List(L),
     /// A long one's chunks, which any thread merges and finishes (`ListFinish`).
     Apart(Vec<diag_spec::KeptChunk>),
-    /// The finish could not read the sequence again.
-    Failed(anyhow::Error),
 }
 
 /// No NCBI counterpart (scheduling only): the steps of the hand-over in ordinal order of the results of
@@ -142,8 +157,8 @@ where
     R: HasFinish,
     L: Default + Send,
     S: FnMut(I, R) -> Settled<L> + Send,
-    F: Fn(I, Vec<diag_spec::KeptChunk>) -> Result<L> + Copy + Send + Sync,
-    V: FnMut(I, Settled<L>) + Send,
+    F: Fn(I, Vec<diag_spec::KeptChunk>) -> L + Copy + Send + Sync,
+    V: FnMut(I, L) + Send,
 {
     type Settled = Settled<L>;
     type Finish = ListFinish<F>;
@@ -152,14 +167,10 @@ where
         ListFinish(self.finish)
     }
 
-    fn has_finish(&self, found: &R) -> bool {
-        found.has_finish()
-    }
-
     #[inline]
     fn hand_over(&mut self, i: I, found: R) {
         let settled = (self.settle)(i, found);
-        (self.save)(i, settled);
+        self.save(i, settled);
     }
 
     fn settle(&mut self, i: I, found: R) -> (Self::Settled, bool) {
@@ -174,8 +185,12 @@ where
         }
     }
 
+    #[inline]
     fn save(&mut self, i: I, settled: Self::Settled) {
-        (self.save)(i, settled);
+        match settled {
+            Settled::List(list) => (self.save)(i, list),
+            Settled::Apart(_) => unreachable!("a long one is saved after its finish"),
+        }
     }
 }
 
@@ -200,14 +215,19 @@ impl<L> HasFinish for (L, diag_spec::HandOver) {
 /// The finish of `ListSteps`.
 struct ListFinish<F>(F);
 
-impl<I, L, F> x_bnstream::Finish<I, Settled<L>> for ListFinish<F>
+impl<I, R, L, F> x_bnstream::Finish<I, R, Settled<L>> for ListFinish<F>
 where
-    F: Fn(I, Vec<diag_spec::KeptChunk>) -> Result<L> + Send + Sync,
+    R: HasFinish,
+    F: Fn(I, Vec<diag_spec::KeptChunk>) -> L + Send + Sync,
 {
+    fn has_finish(&self, found: &R) -> bool {
+        found.has_finish()
+    }
+
     fn finish(&self, i: I, settled: &mut Settled<L>) {
         if let Settled::Apart(chunks) = settled {
             let chunks = std::mem::take(chunks);
-            *settled = (self.0)(i, chunks).map_or_else(Settled::Failed, Settled::List);
+            *settled = Settled::List((self.0)(i, chunks));
         }
     }
 }
@@ -218,7 +238,7 @@ impl OrdinalOwner {
             check: diag_spec::OrdinalCheck::new(window),
             state: None,
             bytes: Vec::new(),
-            error: None,
+            failed: false,
         }
     }
 
@@ -267,20 +287,22 @@ impl OrdinalOwner {
     /// its length, its last byte, its stored masks and the letters of the chunks that are searched
     /// again; with LOSAT_X_BNREAD=0 the whole sequence). Every sequence handed over is one that NCBI's scan reads, so what is
     /// counted again goes to the batch's count, to which the count of the sequence's block is added
-    /// after the scan (`ScanEnd::counted`).
+    /// after the scan (`ScanEnd::counted`). An error of that read goes to `unread`.
+    #[allow(clippy::too_many_arguments)]
     fn hand_over<F>(
         &mut self,
         ordinal: u32,
         found: DbSequence,
         database: &database::BlastnDatabase,
         batch: &PrelimBatch<'_>,
+        unread: &FirstError,
         new_state: impl FnOnce() -> SubjectState,
         mut search: F,
     ) -> Settled<Vec<PrelimHit>>
     where
         F: FnMut(&mut SubjectState, u32, BlastnSubjectRef<'_>) -> Option<Vec<PrelimHit>>,
     {
-        if self.error.is_some() {
+        if self.failed {
             // After a read error the search fails: what follows reports nothing.
             return Settled::List(found.hits);
         }
@@ -294,8 +316,9 @@ impl OrdinalOwner {
             Ok(Settled::List(None)) => Settled::List(found.hits),
             Ok(Settled::List(Some(hits))) => Settled::List(hits.unwrap_or_default()),
             Ok(Settled::Apart(chunks)) => Settled::Apart(chunks),
-            Ok(Settled::Failed(read_error)) | Err(read_error) => {
-                self.error = Some((ordinal, read_error));
+            Err(read_error) => {
+                self.failed = true;
+                note_first(unread, ordinal, read_error);
                 Settled::List(found.hits)
             }
         }
@@ -336,7 +359,7 @@ struct UngappedStage<'a> {
     excluded: Option<crate::algorithm::common::database::FetchExcluded<'a>>,
     /// The first error of unpacking a database sequence (`BlastnDatabase::with_blastna`) or of
     /// its fetch (`database::fetch_refusal`): the one of the smallest ordinal stays.
-    error: std::sync::Mutex<Option<(u32, anyhow::Error)>>,
+    error: FirstError,
 }
 
 /// What the passes over a batch's subjects read of the batch, built once by `search_query_batch`
@@ -730,7 +753,6 @@ impl SubjectPasses<'_> {
                     match settled {
                         Settled::List(again) => Settled::List(again.unwrap_or(found)),
                         Settled::Apart(chunks) => Settled::Apart(chunks),
-                        Settled::Failed(error) => Settled::Failed(error),
                     }
                 };
                 let finish = |item: usize, chunks: Vec<diag_spec::KeptChunk>| {
@@ -742,15 +764,9 @@ impl SubjectPasses<'_> {
                     if !prelim.is_empty() {
                         prelim_subject::finish_prelim::<UNGAPPED>(batch, subject, &mut prelim);
                     }
-                    Ok((None, prelim))
+                    (None, prelim)
                 };
-                let save =
-                    |item: usize, settled: Settled<(Option<SubjectHits>, Vec<PrelimHit>)>| {
-                        let Settled::List((hits, prelim)) = settled else {
-                            unreachable!("a subject in memory is finished without an error");
-                        };
-                        sink(item, hits, prelim);
-                    };
+                let save = |item: usize, (hits, prelim)| sink(item, hits, prelim);
                 let mut hand_over = ListSteps {
                     settle,
                     finish,
@@ -911,13 +927,7 @@ impl SubjectPasses<'_> {
         });
         if let Err(error) = finished {
             hits.clear();
-            let mut first = stage.error.lock().expect("the error cell is not poisoned");
-            if first
-                .as_ref()
-                .is_none_or(|(smallest, _)| ordinal < *smallest)
-            {
-                *first = Some((ordinal, error));
-            }
+            note_first(&stage.error, ordinal, error);
         }
     }
 
@@ -1034,8 +1044,8 @@ impl SubjectPasses<'_> {
                 // where stored soft masks are out of order (`diag_spec.rs`).
                 let unordered_hash = scan.window_size == 0 && !scan.use_array_indexing;
                 let mut owner = OrdinalOwner::new(self.prelim_batch.window_size as i32);
-                // The first long sequence that its finish could not read again.
-                let mut failed: Option<(u32, anyhow::Error)> = None;
+                // The first sequence that the hand-over or a finish could not read again.
+                let unread = FirstError::default();
                 let new_scratch = |used: database::ScratchUse| {
                     let mut state = self.new_scratch();
                     if unordered_hash && used == database::ScratchUse::Worker {
@@ -1106,6 +1116,7 @@ impl SubjectPasses<'_> {
                                         found,
                                         database,
                                         self.prelim_batch,
+                                        &unread,
                                         || self.new_scratch(),
                                         |$state: &mut SubjectState,
                                          $ordinal: u32,
@@ -1116,20 +1127,18 @@ impl SubjectPasses<'_> {
                                     )
                                 },
                                 finish: |ordinal: u32, chunks| {
-                                    self.finish_database_sequence::<UNGAPPED>(
-                                        database,
-                                        ungapped.as_ref(),
-                                        ordinal,
-                                        chunks,
-                                    )
+                                    let stage = ungapped.as_ref();
+                                    (self.finish_database_sequence::<UNGAPPED>(
+                                        database, stage, ordinal, chunks,
+                                    ))
+                                    .unwrap_or_else(|error| {
+                                        note_first(&unread, ordinal, error);
+                                        Vec::new()
+                                    })
                                 },
-                                save: |ordinal: u32, settled: Settled<Vec<PrelimHit>>| match settled
-                                {
-                                    Settled::List(hits) if hits.is_empty() => {}
-                                    Settled::List(hits) => sink(ordinal as usize, hits),
-                                    Settled::Apart(_) => unreachable!("saved after its finish"),
-                                    Settled::Failed(error) => {
-                                        failed.get_or_insert((ordinal, error));
+                                save: |ordinal: u32, hits: Vec<PrelimHit>| {
+                                    if !hits.is_empty() {
+                                        sink(ordinal as usize, hits);
                                     }
                                 },
                             },
@@ -1238,10 +1247,8 @@ impl SubjectPasses<'_> {
                 // sequences from `end` on (`ScanEnd`): nothing that their search noted counts, not
                 // a hit (`ScanEnd::counted`), a refusal, an error or a read.
                 let scanned = searched?;
-                // The first sequence that the hand-over (`OrdinalOwner::hand_over`) or a finish could
-                // not read again, after the blocks' errors.
-                let unread = owner.error.take().into_iter().chain(failed);
-                if let Some((_, error)) = unread.min_by_key(|(ordinal, _)| *ordinal) {
+                // (after the blocks' errors)
+                if let Some((_, error)) = first_of(unread) {
                     return Err(error);
                 }
                 let end = scanned.stopped_at;
@@ -1272,11 +1279,7 @@ impl SubjectPasses<'_> {
                 }
                 // An ungapped search's first error of unpacking a sequence, after the
                 // blocks' own.
-                let first = stage
-                    .error
-                    .into_inner()
-                    .expect("the error cell is not poisoned");
-                match first {
+                match first_of(stage.error) {
                     Some((ordinal, error)) if end.is_none_or(|end| ordinal < end) => Err(error),
                     _ => Ok(()),
                 }
@@ -1439,3 +1442,11 @@ impl SubjectPasses<'_> {
         }
     }
 }
+
+#[cfg(all(
+    test,
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[path = "subject_passes_tests.rs"]
+mod tests;

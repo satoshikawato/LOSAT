@@ -411,10 +411,6 @@ where
         BlockFinish(self.merge.finisher())
     }
 
-    fn has_finish(&self, found: &Result<KeptBlock<R>>) -> bool {
-        found.as_ref().is_ok_and(|kept| kept.has_finish)
-    }
-
     fn hand_over(&mut self, _: usize, found: Result<KeptBlock<R>>) {
         let (results, end, bytes) = self.next(found);
         for (ordinal, result) in results {
@@ -451,7 +447,13 @@ where
 /// The finish of the sequences of a block that have one.
 pub(super) struct BlockFinish<F>(F);
 
-impl<U, F: Finish<u32, U>> Finish<usize, SettledBlock<U>> for BlockFinish<F> {
+impl<R, U, F: Finish<u32, R, U>> Finish<usize, Result<KeptBlock<R>>, SettledBlock<U>>
+    for BlockFinish<F>
+{
+    fn has_finish(&self, found: &Result<KeptBlock<R>>) -> bool {
+        found.as_ref().is_ok_and(|kept| kept.has_finish)
+    }
+
     fn finish(&self, _: usize, settled: &mut SettledBlock<U>) {
         for (ordinal, result, open) in &mut settled.results {
             if *open {

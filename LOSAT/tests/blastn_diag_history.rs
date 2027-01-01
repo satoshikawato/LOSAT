@@ -377,8 +377,8 @@ fn megablast_long_subject_every_thread_count_matches_one_thread() {
 }
 
 /// A tiny first sequence and one of three chunks (`long_sequence`), as a database and as subjects:
-/// the chunks of the second are tasks of the pool, and are checked and merged at its hand-over
-/// (`diag_spec.rs`, `merge_apart`).
+/// the chunks of the second are tasks of the pool, and are checked at its hand-over and merged after it
+/// (`diag_spec.rs`).
 #[test]
 fn megablast_long_sequence_after_a_tiny_one_matches_one_thread() {
     let dir = unique_dir("losat-diag-history-tiny-long");
@@ -498,6 +498,88 @@ fn megablast_short_and_long_sequences_in_turn_match_one_thread() {
     for threads in [2, 4, 16] {
         assert_eq!(failed(threads), one_thread, "{threads} threads");
     }
+}
+
+/// Three long sequences of two chunks each between short ones, of which the later two end with an
+/// error after their chunks are searched: every thread count ends with one thread's exit status and
+/// message.
+/// - The merge of their two lists is refused (PD-LOSAT-NCBI-DEFECTS 1.21): a match of 120,000
+///   letters over the chunks' border, at a reward of 30,000, has a score over `Int4`. The message
+///   names the first of them.
+/// - The re-evaluation of `-ungapped`, which needs the ambiguity data, which the search of the chunks
+///   does not read, finds a count past their end.
+#[test]
+fn an_error_after_the_search_of_a_long_sequence_matches_one_thread() {
+    let dir = unique_dir("losat-diag-history-errors");
+    let mut prng = Prng(0x3c6e_f372_fe94_f82b);
+    let query: Vec<u8> = (0..120_000).map(|_| prng.letter()).collect();
+    std::fs::write(dir.join("query.fa"), [b">q\n", &query[..], b"\n"].concat()).unwrap();
+    let mut long = |length: usize, at: usize, part: &[u8]| {
+        let mut letters: Vec<u8> = (0..length).map(|_| prng.letter()).collect();
+        letters[at..at + part.len()].copy_from_slice(part);
+        letters[2_000_000..2_000_100].fill(b'N');
+        letters
+    };
+    let border = 5_000_000 - query.len() / 2;
+    let sequences = [
+        TINY.as_bytes().to_vec(),
+        long(5_300_000, 1_000_000, &query[..500]),
+        query[..1_000].to_vec(),
+        long(5_400_000, border, &query),
+        long(5_200_000, border, &query),
+        query[..1_000].to_vec(),
+    ];
+    let subjects = dir.join("subjects.fa");
+    write_fasta(&subjects, &sequences);
+    let db = dir.join("db");
+    make_database(&subjects, &db, None);
+    let switches: &[&[(&str, &str)]] = &[
+        &[],
+        &[("LOSAT_X_BNUNITS", "0")],
+        &[("LOSAT_X_BNHANDANY", "0")],
+        &[("LOSAT_X_BNDBSTREAM", "0"), ("LOSAT_X_BNSTREAM", "0")],
+    ];
+    let fails = |options: &[&str], target: [&OsStr; 2]| {
+        let failed = |threads, switches| {
+            let (status, stderr) = run(&dir, options, target, threads, switches);
+            assert!(!status.success(), "{options:?} at {threads} threads");
+            (status.code(), stderr)
+        };
+        let one_thread = failed(1, &[]);
+        for threads in [2, 4, 16] {
+            for switches in switches {
+                let got = failed(threads, switches);
+                assert_eq!(got, one_thread, "{threads} threads, {switches:?}");
+            }
+        }
+        one_thread.1
+    };
+
+    let options = "-task megablast -ungapped -dust no -reward 30000 -penalty -30000";
+    let options: Vec<&str> = options.split(' ').collect();
+    for (option, file) in [("-db", &db), ("-subject", &subjects)] {
+        let message = fails(&options, [OsStr::new(option), file.as_os_str()]);
+        assert!(message.contains("sequence of OID 3"), "{option}: {message}");
+    }
+
+    // The counts of the ambiguity data of the two sequences: their places are the last of the three
+    // lists of offsets in the version 5 index, after its three texts, the number of sequences, their
+    // total length and the longest one's.
+    let index = std::fs::read(db.with_extension("nin")).unwrap();
+    let number = |at: usize| u32::from_be_bytes(index[at..at + 4].try_into().unwrap()) as usize;
+    let texts = (0..3).fold(12, |at, _| at + 4 + number(at));
+    assert_eq!(number(texts), sequences.len());
+    let ambiguities = texts + 16 + 2 * 4 * (sequences.len() + 1);
+    let nsq = db.with_extension("nsq");
+    let mut bytes = std::fs::read(&nsq).unwrap();
+    for ordinal in [3, 4] {
+        let at = number(ambiguities + 4 * ordinal);
+        bytes[at..at + 4].copy_from_slice(&[0x7f, 0xff, 0xff, 0xff]);
+    }
+    std::fs::write(&nsq, bytes).unwrap();
+    let options = ["-task", "megablast", "-ungapped", "-dust", "no"];
+    let message = fails(&options, [OsStr::new("-db"), db.as_os_str()]);
+    assert!(!message.is_empty());
 }
 
 /// Two sequences of two chunks each after a tiny one, with one dense sequence each, late in the long

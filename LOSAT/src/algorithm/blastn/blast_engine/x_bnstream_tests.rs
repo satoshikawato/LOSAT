@@ -1456,14 +1456,25 @@ struct Slow<'a> {
     wait_for: usize,
 }
 
-impl Finish<usize, u64> for Slow<'_> {
+/// Waits until `done`; a test whose pass waits for ever fails here.
+fn wait_until(done: impl Fn() -> bool) {
+    let start = std::time::Instant::now();
+    while !done() {
+        assert!(start.elapsed().as_secs() < 120, "nothing came");
+        std::thread::yield_now();
+    }
+}
+
+impl Finish<usize, u64, u64> for Slow<'_> {
+    fn has_finish(&self, found: &u64) -> bool {
+        found % 3 == 0
+    }
+
     // The first finishes wait for each other: one thread at a time would never end.
     fn finish(&self, _: usize, settled: &mut u64) {
         let running = self.running.fetch_add(1, Ordering::SeqCst) + 1;
         self.most.fetch_max(running, Ordering::SeqCst);
-        while self.most.load(Ordering::SeqCst) < self.wait_for {
-            std::thread::yield_now();
-        }
+        wait_until(|| self.most.load(Ordering::SeqCst) >= self.wait_for);
         *settled += 1_000_000;
         self.running.fetch_sub(1, Ordering::SeqCst);
     }
@@ -1479,19 +1490,15 @@ impl<'a> InOrder<usize, u64> for WithFinish<'a> {
         self.1
     }
 
-    fn has_finish(&self, found: &u64) -> bool {
-        found % 3 == 0
-    }
-
     fn hand_over(&mut self, i: usize, found: u64) {
-        assert!(!self.has_finish(&found));
+        assert!(!self.1.has_finish(&found));
         self.0.settled.push(i);
         self.0.saved.push((i, found));
     }
 
     fn settle(&mut self, i: usize, found: u64) -> (u64, bool) {
         self.0.settled.push(i);
-        (found, self.has_finish(&found))
+        (found, self.1.has_finish(&found))
     }
 
     fn save(&mut self, i: usize, settled: u64) {
@@ -1501,7 +1508,7 @@ impl<'a> InOrder<usize, u64> for WithFinish<'a> {
 
 // LOSAT_X_BNHANDANY on and off: items are settled and saved in item order, each finished once where it
 // has a finish, whatever order the finishes end in, and with the switch `threads` finishes run at once
-// (the test hangs where the thread that hands over runs them one after another). Catches a finish run under the hand-over's lock, an
+// (the test fails where the thread that hands over runs them one after another). Catches a finish run under the hand-over's lock, an
 // item saved before its finish, one settled out of order, and a pass that leaves a finish behind.
 #[test]
 fn finishes_run_beside_each_other_and_their_items_are_saved_in_order() {
@@ -1584,4 +1591,99 @@ fn the_thread_that_hands_over_leaves_a_finish_to_the_others() {
     assert_eq!(shared.handed.0.load(Ordering::SeqCst), 2);
     drop(in_turn);
     assert_eq!(steps.0.saved, [(0, 1_000_000), (1, 1)]);
+}
+
+// LOSAT_X_BNHANDANY, every item claimed: while the thread that held the hand-over runs a finish, or a
+// long search, another one settles the next long item before it leaves. Each of four threads has one
+// item; the searches of the later ones end once the first finish runs, which ends only beside the
+// three others. Catches a finish that waits for the thread that held the hand-over.
+#[test]
+fn a_long_item_is_settled_while_its_holder_runs_a_finish() {
+    for round in 0..50 {
+        let (running, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let slow = Slow {
+            running: &running,
+            most: &most,
+            wait_for: 4,
+        };
+        let claimed = AtomicUsize::new(0);
+        let search = |_: &mut (), i: usize| {
+            claimed.fetch_add(1, Ordering::SeqCst);
+            wait_until(|| claimed.load(Ordering::SeqCst) == 4);
+            wait_until(|| i == 0 || most.load(Ordering::SeqCst) > 0);
+            3 * i as u64
+        };
+        let mut steps = WithFinish(Steps::default(), slow);
+        pool(4).install(|| {
+            let shared = Window::new(4, 64, true, None);
+            drive(true, shared, &|| (), &search, &mut steps);
+        });
+        let want: Vec<_> = (0..4).map(|i| (i, 1_000_000 + 3 * i as u64)).collect();
+        assert_eq!(steps.0.saved, want, "round {round}");
+    }
+}
+
+/// Every item has a finish, and that of item 6 panics; keeps the items saved.
+struct Panics<'a>(&'a mut Vec<usize>);
+
+struct PanicsAtSix;
+
+impl Finish<usize, usize, usize> for PanicsAtSix {
+    fn has_finish(&self, _: &usize) -> bool {
+        true
+    }
+
+    fn finish(&self, i: usize, _: &mut usize) {
+        assert!(i != 6, "the finish of item 6");
+    }
+}
+
+impl InOrder<usize, usize> for Panics<'_> {
+    type Settled = usize;
+    type Finish = PanicsAtSix;
+
+    fn finisher(&self) -> PanicsAtSix {
+        PanicsAtSix
+    }
+
+    fn hand_over(&mut self, _: usize, _: usize) {
+        unreachable!("every item has a finish");
+    }
+
+    fn settle(&mut self, _: usize, found: usize) -> (usize, bool) {
+        (found, true)
+    }
+
+    fn save(&mut self, i: usize, _: usize) {
+        self.0.push(i);
+    }
+}
+
+// A panic in a finish, on a thread of the pass or in a job of the pool, ends the pass with that panic:
+// no thread waits for the item, and nothing after it is saved. Catches a pass that hangs, or that
+// returns as if it had handed over every item.
+#[test]
+fn a_panic_in_a_finish_ends_the_pass() {
+    for hand_any in [true, false] {
+        for (threads, n, window) in [(2, 40, 8), (4, 8, 64), (4, 200, 16)] {
+            let mut saved = Vec::new();
+            let mut steps = Panics(&mut saved);
+            let search = |_: &mut (), i: usize| {
+                std::hint::black_box(work(i));
+                i
+            };
+            let pass = std::panic::AssertUnwindSafe(|| {
+                pool(threads).install(|| {
+                    let shared = Window::new(n, window, true, None);
+                    drive(hand_any, shared, &|| (), &search, &mut steps);
+                });
+            });
+            let panic = std::panic::catch_unwind(pass).expect_err("the pass fails");
+            if hand_any {
+                let text = panic.downcast_ref::<&str>().copied();
+                assert_eq!(text, Some("the finish of item 6"), "{threads} {n}");
+            }
+            assert!(saved.len() <= 6 && saved.iter().copied().eq(0..saved.len()));
+        }
+    }
 }

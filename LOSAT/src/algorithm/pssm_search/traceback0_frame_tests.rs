@@ -9,12 +9,9 @@ fn hsp(frame: i32, query: (i32, i32), subject: (i32, i32), score: i32) -> Blastp
         gapped_query_start: query.0,
         gapped_subject_start: subject.0,
         raw_score: score,
-        query_context: 0,
-        query_frame: 0,
         subject_frame: frame,
         query_length: 100,
-        q_idx: 0,
-        s_idx: 0,
+        ..BlastpPreliminaryHsp::blank()
     }
 }
 

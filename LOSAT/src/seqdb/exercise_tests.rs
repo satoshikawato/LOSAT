@@ -7,7 +7,7 @@
 //! No NCBI counterpart: test plumbing.
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::alias::SearchPath;
 use super::filter::{DbList, PigList, SeqidList, TaxidList};
@@ -263,10 +263,6 @@ fn read_letters(block: &SequenceBlock, seqtype: SeqType, tally: &mut Tally) {
             }
         }
     }
-}
-
-pub(crate) fn taxsqlite_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxsqlite")
 }
 
 /// The most OIDs read from a damaged OID-to-taxids or OID-to-seqids file (besides its last OID,
@@ -723,28 +719,15 @@ pub(crate) fn read_taxdb(dir: &Path, trace: &mut Trace) {
     }
 }
 
-/// The taxids whose descendants are read of the taxonomy SQLite fixture `name` (`p512.sqlite3`):
-/// the root, a node without children, one it does not hold, and the three with the largest
-/// subtrees of its `.ref` file.
-pub(crate) fn sqlite_taxids(name: &str) -> Vec<i32> {
-    let refs = taxsqlite_dir().join(name.replace(".sqlite3", ".ref"));
-    let refs = std::fs::read_to_string(refs).unwrap();
-    let mut big: Vec<(usize, i32)> = refs
-        .lines()
-        .filter(|l| !l.starts_with("wide") && !l.starts_with("full"))
-        .filter_map(|l| {
-            let f: Vec<&str> = l.split(' ').collect();
-            Some((
-                f.get(1)?.parse().ok()?,
-                i32::try_from(f[0].parse::<i64>().ok()?).ok()?,
-            ))
-        })
-        .collect();
-    big.sort_unstable_by(|a, b| b.cmp(a));
-    let mut ids: Vec<i32> = vec![1, 2, 705_032_704];
-    ids.extend(big.iter().take(3).map(|b| b.1));
-    ids
+/// The taxonomy SQLite fixture: 1,500 rows in NCBI's form (`tests/seqdb/tax_sqlite_ref.py`).
+pub(crate) fn tax_tree() -> Vec<u8> {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    std::fs::read(tests.join("seqdb/taxsqlite/tree.sqlite3")).unwrap()
 }
+
+/// The taxids whose descendants are read of [`tax_tree`]: the root, one of a cycle, and one that
+/// the file does not hold.
+pub(crate) const TREE_TAXIDS: [i32; 3] = [1, 3, 705_032_704];
 
 /// Opens the bytes of a taxonomy SQLite file and reads the descendants of `taxids`; whether it
 /// opened.

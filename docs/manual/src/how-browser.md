@@ -53,7 +53,7 @@ Queries, alignments, and FASTA subject files must still fit inside a tab's 4 GiB
 
 We timed [nine searches](performance.md#speed-and-memory-by-program) on one Linux workstation (development version of LOSAT, 16 threads); your computer will differ. In seven, Chromium took about 1.6 to 3.7 times as long as `losat` and Firefox 1.7 to 4.8. `blastp-fast` took about 7 times as long in Chromium and 9 in Firefox, `tblastx` 12 and 24.
 
-Against command-line BLAST+ 2.17.0 on the same computer (also 16 threads), the search engine in Chromium was quicker in five, about as long in `blastn`, and slower in three; in Firefox, quicker in four and slower in five. Each row has its own sequences and database; compare along a row. [Other searches of the same kind can differ widely](performance.md#many-searches-one-mode-at-a-time).
+Against command-line BLAST+ 2.17.0 on the same computer (also 16 threads), the search engine in Chromium was quicker in five, took about as long in `blastn`, and was slower in three; in Firefox, quicker in four and slower in five. Each row has its own sequences and database; compare along a row. [Other searches of the same kind can differ widely](performance.md#many-searches-one-mode-at-a-time).
 
 | Search | `losat` | Chromium | Firefox | BLAST+ |
 | --- | ---: | ---: | ---: | ---: |
@@ -67,7 +67,7 @@ Against command-line BLAST+ 2.17.0 on the same computer (also 16 threads), the s
 | `tblastn` | 34 s | 56 s | 67 s | 2,876 s |
 | `tblastx` | 4.5 s | 53 s | 108 s | 9.5 s |
 
-Browser times omit the form and result view. LOSAT Web can take longer: of two searches timed in Chromium, `blastp` took 66 s (about 11 s more, about as long as BLAST+), `tblastx` the same. The operating system already held the database files in memory; reading from disk is not counted and adds time. Each browser time is a tab's first search; later runs of the same kind can be quicker once the browser optimizes the program. `psiblast` was not timed; BLAST+'s `tblastn` time comes from the [benchmark table](performance.md#speed-and-memory-by-program).
+Browser times omit the form and result view. LOSAT Web can take longer. We timed two searches in LOSAT Web itself, in Chromium: `blastp` took 66 s, against 57 s in the table and about as long as BLAST+; `tblastx` took 53 s, as in the table. The operating system already held the database files in memory; reading from disk is not counted and adds time. Each browser time is a tab's first search; later runs of the same kind can be quicker once the browser optimizes the program. `psiblast` was not timed; BLAST+'s `tblastn` time comes from the [benchmark table](performance.md#speed-and-memory-by-program).
 
 LOSAT Web can use several processor cores (threads) at once without freezing the page. With **Threads** on **Auto**, a small search uses 1 thread, and a larger one uses up to half of the processors your browser reports, at most 32; you can also pick a number up to that processor count (at most 32). If your browser does not allow multiple threads, the search uses 1 thread with the same report, and **Run details** explains why.
 

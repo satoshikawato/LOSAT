@@ -43,10 +43,10 @@ class LosatError(Exception):
     writes something or fails first (a malformed line of `.ncbirc`, a `-conffile` that does not
     load, an `-outfmt` value that it refuses, a `-db` taxid or seqid list, the reader's warnings
     of the subject records, a subject record that it refuses for the format under
-    `-parse_deflines`; a `-logfile` file, which it opens first and where tblastx and rpsblast write
-    the error): there the exception is not the command line's. A tool writes its refusal of an
-    option to its diagnostics (`diagnostics_bytes`). What they hold depends on the call, not on the
-    class of the exception."""
+    `-parse_deflines`; a `-logfile` file, which it opens first and where tblastx, rpsblast
+    and rpstblastn write the error): there the exception is not the command line's. A tool writes
+    its refusal of an option to its diagnostics (`diagnostics_bytes`). What they hold depends on
+    the call, not on the class of the exception."""
 
     message_bytes: bytes
     diagnostics_bytes: bytes
@@ -60,8 +60,8 @@ class LosatError(Exception):
     comes without the run's warnings that the command line writes before it. A search's error is
     not in it: the command line writes the error after it,
     a message of NCBI's as `message_bytes` holds it (`diagnostics_bytes + message_bytes` is then
-    the command line's standard error; tblastx and rpsblast with `-logfile` write the error to
-    that file),
+    the command line's standard error; tblastx, rpsblast and rpstblastn with `-logfile` write the
+    error to that file),
     LOSAT's own refusal after `Error: ` and with a newline (one with causes in Rust's
     `Caused by:` form), the other errors with their last newlines. A tool writes its error
     to its diagnostics: `diagnostics_bytes` is the command line's whole standard error, and
@@ -193,7 +193,8 @@ class Hsp:
         """The composition-based statistics method, where the program has one."""
     @property
     def query_aligned(self) -> str | None:
-        """`qseq`: the aligned query row, `-` for gaps."""
+        """`qseq`: the aligned query row, `-` for gaps. In blastn, blastx, tblastn, tblastx and
+        rpstblastn its masked letters are in lower case, as in outfmt 0."""
     @property
     def subject_aligned(self) -> str | None:
         """`sseq`: the aligned subject row, `-` for gaps."""

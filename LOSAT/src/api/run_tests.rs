@@ -58,7 +58,7 @@ fn groups_follow_the_hit_list_sizes() {
 
 // No NCBI counterpart: the command line writes one format per run.
 #[test]
-fn rpsblast_searches_its_two_identity_counts_apart() {
+fn the_searches_of_the_rps_programs() {
     let groups = |program, options: &[&str], formats: &[&str]| {
         let command = validate(program, options)
             .unwrap()
@@ -106,6 +106,16 @@ fn rpsblast_searches_its_two_identity_counts_apart() {
         vec![vec![0, 2], vec![1, 3]]
     );
     assert_eq!(groups(Program::Blastp, &[], &mixed), all(&mixed));
+    // rpstblastn's hits keep one count for every format; only the archive and the organism report,
+    // whose lists the formatter does not cut, are a search of their own.
+    assert_eq!(
+        groups(
+            Program::Rpstblastn,
+            &[],
+            &["6 qseqid", "8", "0", "11", "18", "9"]
+        ),
+        vec![vec![0, 1, 2, 5], vec![3, 4]]
+    );
     // After the split by the hit list sizes, which puts the tables first.
     assert_eq!(
         groups(

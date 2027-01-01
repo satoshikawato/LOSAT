@@ -36,12 +36,12 @@
 /// (`web_adapter::RunDatabases`) and names no slot.
 #[derive(Default)]
 pub struct HeldDatabases {
-    /// BLASTP's and psiblast's (`blastp::blast_engine::HeldBlastp`).
+    /// BLASTP's, psiblast's and rpsblast's (`blastp::blast_engine::HeldBlastp`).
     pub(crate) blastp: crate::algorithm::blastp::blast_engine::HeldBlastp,
     /// BLASTN's, megablast's too, and the total that BLASTN's mixer reads for its first batch
     /// size (`blastn::blast_engine::HeldBlastn`).
     pub(crate) blastn: crate::algorithm::blastn::blast_engine::HeldBlastn,
-    /// BLASTX's (`blastx::database::HeldBlastx`).
+    /// BLASTX's and rpstblastn's (`blastx::database::HeldBlastx`).
     pub(crate) blastx: crate::algorithm::blastx::database::HeldBlastx,
     /// TBLASTN's (`tblastn::HeldTblastn`).
     pub(crate) tblastn: crate::algorithm::tblastn::HeldTblastn,

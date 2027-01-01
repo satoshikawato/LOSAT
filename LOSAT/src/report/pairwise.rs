@@ -4545,6 +4545,11 @@ fn section_hsps_of(
                 0,
                 strands,
             );
+            // Another copy of the row's record (`record_rows`).
+            let record = parsed.get(own as usize).and_then(Option::as_ref);
+            if row != own && record.is_some_and(|subject| subject.own_record().is_some()) {
+                hsps.set_copy(own);
+            }
         }
     }
     hsps
@@ -5734,12 +5739,12 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:606-611
         // The table follows `x_InitDeflineTable` (`write_blastn_description_table`): the
         // subject's highest bit score and that HSP's E-value, and the protein title of the
-        // record read (by subject index), as TBLASTN's.
+        // record read (by subject index), as TBLASTN's. A hit of several copies of a record has
+        // the names of the one that its heading shows (`group_heading`).
+        let named = |key| group.named_subject(key, group.description_subject(key), parsed);
         write_description_table(
             writer,
-            (group.described(report.num_descriptions), &|key| {
-                group.description_subject(key)
-            }),
+            (group.described(report.num_descriptions), &named),
             group.subject_order.len() <= report.num_descriptions,
             &group.subject_hits,
             GivenRows::of(self.config, &group.subject_hit_indices),
@@ -5751,7 +5756,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
                         .subject_titles
                         .get(&key)
                         .map_or(&[][..], Vec::as_slice),
-                    group.description_subject(key),
+                    named(key),
                 );
                 subject_description_label(
                     title,
@@ -10067,16 +10072,12 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
             .map(EmptyRowsStop::RowRange);
         // The lines and records of the subjects as this query's report reads them, a found
         // query's in its subject's place (line RG item X7-3, `FoundRecords`).
-        let labels = self.labels_of(
-            q_idx,
-            descriptions
-                .iter()
-                .map(|&key| group.description_subject(key)),
-        );
         let parsed = self.found.parsed_of(self.database_parsed(), q_idx);
+        let described = |key| group.named_subject(key, group.description_subject(key), &parsed);
+        let labels = self.labels_of(q_idx, descriptions.iter().map(|&key| described(key)));
         write_subject_summary_table_with_sum_n(
             writer,
-            (descriptions, &|key| group.description_subject(key)),
+            (descriptions, &described),
             order.len() <= self.options.num_descriptions,
             grouped,
             given,

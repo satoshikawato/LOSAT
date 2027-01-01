@@ -191,8 +191,12 @@ impl<'a> ReportView<'a> {
 
     /// The pairs of the outfmt 0 rows `rows` whose rows' Seq-ids match (the query's record and the
     /// subject's Seq-align id, `seqid::relation::RowPairs`), whose masks `x_FillLocList` may place
-    /// through the other row (`set_row_masks`).
+    /// through the other row (`set_row_masks`). None where every hit is shown as its own sequence: a
+    /// query's masks lie on its own rows alone (`PD-LOSAT-NCBI-DEFECTS`).
     fn row_pairs(&self, rows: &[PairwiseHit]) -> crate::seqid::relation::RowPairs {
+        if self.args.shows_own_records() {
+            return Default::default();
+        }
         let names = self.subject_names();
         crate::seqid::relation::RowPairs::of(
             rows.iter().map(|row| (row.hit.q_idx, row.hit.s_idx)),
@@ -785,7 +789,7 @@ fn write_xml_of<const PHI: bool>(
         }
         _ => crate::report::blast_xml::XmlSubjects::Records {
             protein: true,
-            joins_ids: true,
+            joins_ids: !args.shows_own_records(),
             records: subject_records,
             length: &record_length,
             found: crate::report::blast_xml::FoundHits {
@@ -1926,10 +1930,18 @@ pub(super) fn write_pairwise(
                     db_mask::row_subject_ranges(&rows),
                     |rank| stored.get(&rank).map(Vec::as_slice),
                     |rank| {
-                        db_mask::subject_id_keys(
+                        let (mut first, mut alignment) = db_mask::subject_id_keys(
                             listed_parsed.get(rank as usize).and_then(Option::as_deref),
                             database.oid_map().oid(listed.ordinals[rank as usize]),
-                        )
+                        );
+                        // Each hit shows its own sequence's masks, not those of a later one with
+                        // its Seq-id (`PD-LOSAT-NCBI-DEFECTS`).
+                        if args.shows_own_records() {
+                            for key in first.iter_mut().chain([&mut alignment]) {
+                                key.extend_from_slice(&rank.to_be_bytes());
+                            }
+                        }
+                        (first, alignment)
                     },
                 ))
             }
@@ -1940,6 +1952,7 @@ pub(super) fn write_pairwise(
         let anchored_sequences =
             (view != crate::report::pairwise::PairwiseView::Pairwise).then(|| {
                 anchored::AnchoredSequences {
+                    own_records: args.shows_own_records(),
                     contexts: report_contexts,
                     queries: ShownQueries::of(query_records, args, None),
                     query_placements: &ranges.query_input.placements,
@@ -2118,6 +2131,7 @@ fn write_phi_window(
     // The report's sequences: the query-anchored sections' (outfmt 1 to 4), and outfmt 0's test
     // of a subject's Seq-id against the query's (`phi_round::PatternRow::subject_matches`).
     let report_sequences = anchored::AnchoredSequences {
+        own_records: args.shows_own_records(),
         contexts: report_contexts,
         queries: ShownQueries::of(query_records, args, None),
         query_placements: &ranges.query_input.placements,

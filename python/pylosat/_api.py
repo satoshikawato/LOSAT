@@ -355,8 +355,9 @@ class SubjectHits:
     whatever `outfmt` is: those whose HSPs follow each other in the order in which the table reads
     them (the search's, or that of `sorthits` and `sorthsps`), and whose Seq-align ids NCBI BLAST+
     takes for one sequence (copies of one record in two databases, or `gb|X00001|` and
-    `gb|X00001.1|`). A subject whose HSPs are in more than one row has the first of them. psiblast's
-    table has no such columns, and its report sorts nothing (`sorthits` and `sorthsps` change no
+    `gb|X00001.1|`; in blastp and tblastx only the copies, as other records have a row each). A
+    subject whose HSPs are in more than one row has the first of them. psiblast's table
+    has no such columns, and its report sorts nothing (`sorthits` and `sorthsps` change no
     order): a subject of each round has the values of that round's HSPs, and of two HSPs of one bit score
     the row shows the first in the hit list's order. The PHI-BLAST round of a
     `phi_pattern` search (round 1) has a table per pattern occurrence, and a subject the values of
@@ -371,8 +372,9 @@ class SubjectHits:
     where that is above 100. It is `None` (its text `N/A`) for a query record without letters,
     which the PHI-BLAST round names where such records come before the query it searched. The
     `qcovs` column adds 0.5 below 99 only, so a cover from 99.5 % to below 100 % is 100 here and 99
-    there. Where the table shows in one row subjects whose Seq-ids match but which are not one
-    FASTA id (subject records read with `parse_deflines`, such as `emb||X` and `gb||X`), each of
+    there. Where the table (not blastp's or tblastx's) shows in one row subjects whose Seq-ids match
+    but which are not one FASTA id (subject records read with `parse_deflines`, such as `emb||X` and
+    `gb||X`), each of
     them has that row's values, with the cover of the HSPs of all of them, where `qcovs` gives that
     cover on the rows of the first and `N/A` on those of the later ones.
 

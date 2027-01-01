@@ -768,6 +768,7 @@ pub(super) fn rps_search(
             args.max_target_seqs,
             program,
             units.searches_volumes_bare(),
+            args.shows_own_records(),
         ) {
             Ok(None) => {}
             Ok(Some(dropped)) => {

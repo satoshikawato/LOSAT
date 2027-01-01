@@ -2673,7 +2673,10 @@ fn set_parsed<'a>(
     listed_titles: bool,
 ) -> &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>] {
     match subject_source.fasta() {
-        Some(set) if args.parse_deflines && !listed_titles => set.parsed(args.show_gis),
+        Some(set) if args.parse_deflines && !listed_titles => match args.shows_own_records() {
+            true => set.own_parsed(args.show_gis),
+            false => set.parsed(args.show_gis),
+        },
         _ => &[],
     }
 }
@@ -5539,6 +5542,7 @@ fn open_search_database(
             )?
             .reading_tax_names(looks_tax_names_up(args, resolved, outputs))
             .showing_gis(args.show_gis)
+            .showing_own_records(resolved.shows_own_records())
             .keeping_scope(keeps_scope, run_record_keeps(resolved, outputs));
             let rps = resolved.rps_search.is_some();
             // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3205-3222
@@ -8272,7 +8276,7 @@ fn search_after_formatter(
     // X7-6): resolved once the queries are read, before any batch is searched; a refusal stops
     // the run where the read's refusal did (`resolve_subject_finds`).
     let mut batches = batches;
-    if database.is_none() {
+    if database.is_none() && !args.shows_own_records() {
         args.subject_finds = resolve_subject_finds(
             &args,
             &subjects.records,
@@ -8402,10 +8406,12 @@ fn search_after_formatter(
     let x_initial_lookup: std::sync::Mutex<Option<x_lookup_ahead::XAheadLookup>> =
         std::sync::Mutex::new(None);
     // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`),
-    // and the archive's listing of the records, made before the search
-    // (`RunRecords::archive_queries`: the query records whose handles its lookups know).
-    let archive_queries = RunRecords::archive_queries(args.app, query_records, &batches);
-    let record_hits = RunRecords::of_run(&subjects.records, archive_queries, outputs);
+    // and the archive's listing of the records, made before the search. A run that shows every hit as its own sequence loads each record as itself, and its archive
+    // lists every record as itself.
+    let record_hits = match args.shows_own_records() {
+        true => RunRecords::default(),
+        false => RunRecords::of_run(&subjects.records, outputs),
+    };
     // The searches and reports of the batches up to the input record `input_done` and
     // the searched query `searched_done`; `stopped`: the PSSM files of a PSSM's stop at the last
     // of them (`BlastpReports::stopped_pssms`).
@@ -11990,51 +11996,19 @@ struct RunRecords {
 }
 
 impl RunRecords {
-    /// The records of a run of the `-subject` records `subjects` (none for `-db`), the query
-    /// records `queries` (`db_subject::ArchiveQueries`) and the outputs `outputs`.
-    fn of_run(
-        subjects: &[FastaRecord],
-        queries: crate::report::db_subject::ArchiveQueries<'_>,
-        outputs: &ReportOutputs<'_>,
-    ) -> Self {
+    /// The records of a run of the `-subject` records `subjects` (none for `-db`) and the outputs
+    /// `outputs`.
+    fn of_run(subjects: &[FastaRecord], outputs: &ReportOutputs<'_>) -> Self {
         let believed = subjects.iter().map(FastaRecord::believed);
         let listing = crate::report::db_subject::ArchiveListing::of_run(
             believed.clone(),
             outputs.writes_archive(),
-            queries,
         );
         RunRecords {
             hits: std::sync::Mutex::default(),
             refusable: crate::report::db_subject::reads_refusable(believed, &listing),
             listing,
             first_reports: std::sync::Mutex::default(),
-        }
-    }
-
-    /// The query records whose handles the archive's lookups of the run's records know
-    /// (`of_run`'s `queries`), of a run of `app` that reads `query_records` in the batches
-    /// `batches`: blastp's first archive looks the records up with the handles of the input records
-    /// of its first batch (`QueryBatches::input_span`), and that lookup fixes every later archive's
-    /// listing (`db_subject::ArchiveQueries::FirstBatch`). Not known (`Unknown`, as before line RG-KB
-    /// item 12i-d3): a run that searches no batch (`batches.starts` empty), whose stop in its first
-    /// batch leaves where NCBI's reading of that batch ended unknown, and the other programs' runs
-    /// (psiblast's and deltablast's lookups come in other loops).
-    fn archive_queries<'q>(
-        app: BlastpApp,
-        query_records: &'q [FastaRecord],
-        batches: &crate::blastinput::query_batch::QueryBatches,
-    ) -> crate::report::db_subject::ArchiveQueries<'q> {
-        match app {
-            BlastpApp::Blastp if !batches.starts.is_empty() => {
-                query_records.get(batches.input_span(0)).map_or(
-                    crate::report::db_subject::ArchiveQueries::Unknown,
-                    crate::report::db_subject::ArchiveQueries::FirstBatch,
-                )
-            }
-            BlastpApp::Blastp
-            | BlastpApp::Psiblast
-            | BlastpApp::Rpsblast
-            | BlastpApp::Deltablast => crate::report::db_subject::ArchiveQueries::Unknown,
         }
     }
 }
@@ -12084,7 +12058,7 @@ impl<'a> BlastpReports<'a> {
 
     /// The archive's listing of a call's `archive_believed` records: the run's
     /// (`archive_listing`), or the call's own, made once in `own`, where the run has none (a call
-    /// that reports nothing, whose lookups know no query handles: `ArchiveQueries::Unknown`).
+    /// that reports nothing).
     fn archive_listing_or_own<'l>(
         &self,
         own: &'l std::cell::OnceCell<crate::report::db_subject::ArchiveListing>,
@@ -12094,12 +12068,7 @@ impl<'a> BlastpReports<'a> {
         'a: 'l,
     {
         self.archive_listing().unwrap_or_else(|| {
-            own.get_or_init(|| {
-                crate::report::db_subject::archive_listed(
-                    archive_believed,
-                    crate::report::db_subject::ArchiveQueries::Unknown,
-                )
-            })
+            own.get_or_init(|| crate::report::db_subject::archive_listed(archive_believed))
         })
     }
 
@@ -13434,6 +13403,9 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
     (batch_scopes, prefetch_limit): (report_prep::BatchScopes<'_>, Option<i32>),
     (can_show, load_texts): (bool, bool),
 ) -> Result<()> {
+    if args.shows_own_records() {
+        return Ok(());
+    }
     let reports = batch_scopes.reports;
     let query_batches = batch_scopes.query_batches;
     let psi_reads = BlastpReport::psi_reads(args, reports.psi_round);
@@ -15649,7 +15621,10 @@ fn prefetch_call<'a>(
     let subject_records = subject_source.fasta_records();
     // The pairs whose Seq-aligns `-subject_loc`'s remap keeps at the searched coordinates, which
     // every report of the call reads from its ranges (line WUX item D-59-3).
-    let subject_kept = subject_kept_of(query_records, subject_records, ranges);
+    let subject_kept = match searched.args.shows_own_records() {
+        true => seq_range::KeptSearched::default(),
+        false => subject_kept_of(query_records, subject_records, ranges),
+    };
     let ranges = &BlastpRanges {
         subject_kept: &subject_kept,
         ..*ranges
@@ -16902,12 +16877,12 @@ fn report_call(
     // the call does where the run has no listing (whose outputs say whether one writes it).
     let own_listing;
     let subject_listing = match reports.archive_listing() {
+        _ if args.shows_own_records() => crate::report::db_subject::ArchiveListing::own(),
         Some(listing) => listing,
         None => {
             own_listing = crate::report::db_subject::ArchiveListing::of_run(
                 subject_records.iter().map(FastaRecord::believed),
                 database.is_none() && outputs.writes_archive(),
-                crate::report::db_subject::ArchiveQueries::Unknown,
             );
             &own_listing
         }

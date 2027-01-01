@@ -743,6 +743,7 @@ impl TranslatedRpsSearch {
                 options.shown_lists(),
                 PROGRAM,
                 units.searches_volumes_bare(),
+                false,
             )
             .and_then(|unlisted| {
                 state.unlisted = unlisted;

@@ -163,6 +163,10 @@ pub(crate) struct BlastpDatabase {
     taxdb: shared::TaxdbRun,
     /// The program that LOSAT's refusals name: BLASTP or PSIBLAST (`BlastpApp::name`).
     program: &'static str,
+    /// Whether the search shows every hit as its own sequence (`BlastpApp::shows_own_records`,
+    /// `showing_own_records`): the reads of its titles then make the subjects their own
+    /// (`ParsedSubjects::read`), and no other record is looked for (`ListedTitles::own`).
+    own_records: bool,
     /// The reads where NCBI makes its formatter (`shared::FormatterReads`, `read_at_formatter`):
     /// the check of the database's Seq-ids, whose only effect here is LOSAT's refusal, and the
     /// numbers the statistics read (`SeqDb::statistics`: a total that is not positive reads the
@@ -219,6 +223,7 @@ impl SearchDatabase for BlastpDatabase {
             taxdb: _,
             formatter_reads: _,
             program: _,
+            own_records: _,
             rps_units: _,
             rps_state,
             finds_before,
@@ -715,6 +720,12 @@ impl BlastpDatabase {
         self
     }
 
+    /// The database of a search that shows every hit as its own sequence, or not (`own_records`).
+    pub(super) fn showing_own_records(mut self, own: bool) -> Self {
+        self.own_records = own;
+        self
+    }
+
     /// Whether the search looks its subjects' names up (`shared::TaxdbRun::set_reads_tax_names`).
     pub(super) fn reading_tax_names(mut self, reads_tax_names: bool) -> Self {
         self.taxdb
@@ -862,6 +873,7 @@ impl BlastpDatabase {
             name: name.to_vec(),
             taxdb: shared::TaxdbRun::default(),
             program,
+            own_records: false,
             formatter_reads: shared::FormatterReads::of(settings),
             rps_units: None,
             rps_state: Default::default(),
@@ -2471,15 +2483,7 @@ impl ListedSubjects {
                 if !reads.first_read(&self.ordinals, hsp_list) {
                     continue;
                 }
-                let ordinal = self.ordinals[rank];
-                match parsed.read(
-                    database,
-                    &headers,
-                    rank,
-                    ordinal,
-                    query,
-                    self.ordinals.len(),
-                ) {
+                match parsed.read(database, &headers, rank, query, &self.ordinals) {
                     Ok(stored) => titles[rank] = Some(stored),
                     Err(error) => {
                         parsed.hold(error, headers.batch_start(query))?;
@@ -2524,6 +2528,7 @@ impl ListedSubjects {
             parsed: parsed.by_rank,
             title_refusal: parsed.refused,
             program: database.program,
+            own: database.own_records,
             utf8: headers.first_utf8(),
             seen: Default::default(),
             seen_first: 0,
@@ -2910,6 +2915,11 @@ pub(super) struct ListedTitles<'a> {
     title_refusal: Option<Box<HeldTitleRefusal>>,
     /// The program that LOSAT's refusals name (`BlastpDatabase::program`).
     program: &'static str,
+    /// Whether the reports show every subject as its own sequence (`BlastpDatabase::own_records`):
+    /// no query is found for one, no load gives another, and the doors below that look for either
+    /// (`note_generated_ids`, `refuse_generated_ids`, `refuse_display_ids`,
+    /// `hit_loads`, `check_joined_hits`) are closed.
+    own: bool,
     /// The first read of the reads above, in NCBI's order, of a record that holds a UTF8String
     /// where a VisibleString is expected (`shared::HeaderReader::first_utf8`): NCBI posts its
     /// warning there, once per process (`shared::Utf8Read::post`).
@@ -2953,6 +2963,7 @@ pub(super) struct HeldTitles {
     parsed: Vec<Option<Arc<ParsedSubject>>>,
     title_refusal: Option<Box<HeldTitleRefusal>>,
     program: &'static str,
+    own: bool,
     utf8: Option<shared::Utf8Read>,
     seen: crate::report::query_bioseq::FoundShown,
     seen_first: usize,
@@ -2983,6 +2994,7 @@ impl ListedTitles<'_> {
             parsed: self.parsed,
             title_refusal: self.title_refusal,
             program: self.program,
+            own: self.own,
             utf8: self.utf8,
             seen: self.seen,
             seen_first: self.seen_first,
@@ -3021,6 +3033,7 @@ impl HeldTitles {
                 .as_ref()
                 .map(|held| Box::new(HeldTitleRefusal::raised_or_dropped(held.batch))),
             program: self.program,
+            own: self.own,
             utf8: self.utf8.clone(),
             seen: self.seen.clone(),
             seen_first: self.seen_first,
@@ -3045,6 +3058,7 @@ impl HeldTitles {
             parsed: self.parsed,
             title_refusal: self.title_refusal,
             program: self.program,
+            own: self.own,
             utf8: self.utf8,
             seen: self.seen,
             seen_first: self.seen_first,
@@ -3109,6 +3123,8 @@ pub(super) fn report_pairs(
 #[derive(Default)]
 pub(super) struct ParsedSubjects {
     pub(super) by_rank: Vec<Option<Arc<ParsedSubject>>>,
+    /// The records of those subjects in a search that shows every hit as its own sequence.
+    records: shared::OwnRecords,
     pub(super) refused: Option<Box<HeldTitleRefusal>>,
 }
 
@@ -3140,17 +3156,36 @@ impl ParsedSubjects {
     /// `headers` (its reader), where the hit list of query `query` reaches it
     /// (`shared::read_header`): its stored title (`shared::StoredTitle`), or for a sequence with
     /// parsed Seq-ids, kept here, the title of its first definition line (whose `replaced_bytes`
-    /// say whether any of its titles held a byte read as '#', `check_reported_titles`).
+    /// say whether any of its titles held a byte read as '#', `check_reported_titles`). In a
+    /// search that shows every hit as its own sequence (`BlastpDatabase::own_records`) no other
+    /// sequence is looked for, and its copies among the subjects `ordinals` (by rank, ascending)
+    /// that were read before are one record with it (`shared::read_own_header`).
     pub(super) fn read(
         &mut self,
         database: &BlastpDatabase,
         headers: &shared::HeaderReader<'_>,
         rank: usize,
-        ordinal: u32,
         query: usize,
-        ranks: usize,
+        ordinals: &[u32],
     ) -> Result<shared::StoredTitle> {
-        match shared::read_header(headers, ordinal, query, database.program)? {
+        let (ordinal, ranks) = (ordinals[rank], ordinals.len());
+        let header = if database.own_records {
+            let by_rank = &self.by_rank;
+            let read = |first: u32| {
+                let rank = ordinals.binary_search(&first).ok()?;
+                by_rank.get(rank)?.as_deref()
+            };
+            shared::read_own_header(
+                headers,
+                (&read, &mut self.records),
+                ordinal,
+                query,
+                database.program,
+            )?
+        } else {
+            shared::read_header(headers, ordinal, query, database.program)?
+        };
+        match header {
             shared::ReportedHeader::Stored(stored) => Ok(stored),
             shared::ReportedHeader::Parsed(subject) => {
                 let title = subject.first_title().to_vec();
@@ -4286,7 +4321,7 @@ impl ListedTitles<'_> {
         let crate::blastinput::query_batch::BatchQueries::Generated(generated) = queries else {
             return;
         };
-        if self.parsed.is_empty() {
+        if self.own || self.parsed.is_empty() {
             return;
         }
         for query in searched {
@@ -5977,7 +6012,7 @@ impl ListedTitles<'_> {
         run: &crate::report::query_bioseq::SeenRun<'_, '_>,
         num_ident: impl Fn((u32, u32, u32), &super::super::hsp::BlastpHsp) -> usize,
     ) -> Result<()> {
-        if self.parsed.is_empty() {
+        if self.own || self.parsed.is_empty() {
             return Ok(());
         }
         // `check`'s generated path notes each find here (`note_generated_find`, with the found
@@ -6094,6 +6129,9 @@ impl ListedTitles<'_> {
         (generated, held): (bool, &[(usize, crate::report::shown_bioseq::ShownBioseq)]),
         described: impl FnMut(usize) -> Result<Vec<u32>>,
     ) -> Result<()> {
+        if self.own {
+            return Ok(());
+        }
         shared::refuse_display_ids_of_queries(
             queries,
             |query| match hit_lists.get(query) {
@@ -8226,7 +8264,7 @@ impl ListedTitles<'_> {
         ) -> crate::report::db_subject::PairwiseReads,
         (shown, loads): (&ShownRecords, &HitLoads),
     ) -> Result<()> {
-        if self.parsed.is_empty() {
+        if self.own || self.parsed.is_empty() {
             return Ok(());
         }
         let subject = |rank: usize| {
@@ -8356,6 +8394,10 @@ impl ListedTitles<'_> {
         ),
         pairwise_reads: impl Fn(usize) -> crate::report::db_subject::PairwiseReads,
     ) -> (HitLoads, Option<crate::report::db_subject::WalkIds>) {
+        // Every subject is loaded as itself, and no load ends the run.
+        if self.own {
+            return Default::default();
+        }
         // The HSP lists of each result of the query's report, in the order of the lookups.
         let lists = |query: usize| {
             super::phi_hooks::PhiCall::lookup_results(phi, hit_lists, query)

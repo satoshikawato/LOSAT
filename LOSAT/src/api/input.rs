@@ -354,8 +354,9 @@ impl InputRecords {
     /// searched against several subject sets. Each side keeps the options of its reading, which
     /// the search checks. The ids of the readings stay behind, as with [`Inputs::new`]: under
     /// `-parse_deflines` the search reads the records as one reading of both reads them (a query
-    /// that a subject record finds with other contents is refused where the search meets it, a
-    /// query of a subject record's defline and letters is one record with it). The records of one
+    /// that a subject record finds with other contents is refused where the search meets it, but in
+    /// BLASTX and TBLASTX, which show every record as itself; a query of a subject record's defline
+    /// and letters is one record with it). The records of one
     /// reading are searched with [`inputs`](InputRecords::inputs).
     pub fn against<'a>(&'a self, subject: &'a InputRecords) -> Inputs<'a> {
         Inputs {
@@ -1015,8 +1016,8 @@ impl<'a> Inputs<'a> {
 
     /// The query and subject records, shown as `query` and `subject`.
     ///
-    /// Under `-parse_deflines`, the search refuses a query that a subject record finds as a record
-    /// with other contents, as [`read_inputs`] refuses it, also where the queries and the subjects
+    /// Under `-parse_deflines`, the search refuses (not in BLASTX and TBLASTX, which show every
+    /// record as itself) a query that a subject record finds as a record with other contents, as [`read_inputs`] refuses it, also where the queries and the subjects
     /// come from two readings, where it meets a reader's error on that query ([`QueryEnd`]): after
     /// the checks of the options and of the formats, and the reports of the query batches before
     /// the batch of that query; [`InputRecords::inputs`] keeps the ids of one reading, with which

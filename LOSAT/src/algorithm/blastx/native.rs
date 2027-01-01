@@ -1634,6 +1634,7 @@ pub(super) fn reported_batch(
     let copies = crate::algorithm::common::database::CopyReads::of_first_format(
         first_report,
         options.tabular,
+        true,
     );
     let (cut, every_list) = (options.shown_lists(), options.outfmt == 18);
     if prefetches && !unfetched {

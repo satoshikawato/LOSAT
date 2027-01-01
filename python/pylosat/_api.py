@@ -840,7 +840,8 @@ class Search:
 
         With `parse_deflines`, read the query and the subject in one call: where a query has the id
         of a subject with other contents, a search of records of two calls, or of records beside
-        `Sequences`, raises `SearchError`.
+        `Sequences`, raises `SearchError` (not with `blastx` and `tblastx`, which show every record
+        as itself).
 
         `Records` holds a `Record` for each record, with the id that the reports write for it and
         the reader's messages about it. A subject that the reader refuses, or a file that does not
@@ -906,9 +907,10 @@ class Search:
         values are those of the row that NCBI BLAST+ writes for it (`frames` `0/0`, an empty `btop`,
         the title of the subject before it). The command line searches all queries in one run, this
         call one query batch at a time: after the first batch a value can differ where a database
-        sequence has the id of another or the generated id of a query (`Query_2`), and `qcovs` and
-        `qcovus` can be refused where only a later batch shows that two sequences with matching ids
-        are copies of one record.
+        sequence has the id of another or the generated id of a query (`Query_2`; not with `blastx`,
+        `rpstblastn` and `tblastx`, which show every record as itself), and `qcovs` and `qcovus` can
+        be refused where only a later batch shows that two sequences with matching ids are copies of
+        one record.
         """
         formats = _formats(outfmt)
         chosen = _columns(columns, formats)

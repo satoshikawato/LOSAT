@@ -10119,7 +10119,7 @@ impl TaxdbRun {
     /// exception ([`batch_prefetch`]; every producer of `FoundInstead::Failed` with NCBI's message,
     /// `HeaderReader::found_instead`), the one gate of what the run keeps for such a stop (its
     /// record of loads, `TaxdbRun::note_loaded`; the scopes of the batches before in outfmt 5,
-    /// BLASTX's `BatchScopes` and BLASTN's `QueryScope` of its batch loop): the lookup of `db`
+    /// BLASTN's `QueryScope` of its batch loop): the lookup of `db`
     /// cannot be opened, or one of its LMDB files has no accession table
     /// (`SeqidLookup::lacks_an_accession_table`), or an ISAM of a version 4 volume may fail to open
     /// (`SeqDb::isams_may_fail_to_open`: the lookup's own open of a string or PIG ISAM, which
@@ -11909,16 +11909,25 @@ pub(crate) fn one_by_one_query_reads<P>(
 where
     P: std::ops::Deref<Target = crate::report::db_subject::ParsedSubject>,
 {
-    let reads = hit_reads(ranks, parsed, loads, joins_copies, ends_on_throw);
+    let joins: Joins<'_> = &crate::report::db_subject::joins_in_hit;
+    let joins = joins_copies.then_some(joins);
+    let reads = hit_reads(ranks, parsed, loads, joins, ends_on_throw);
     reads.into_iter().map(|(_, read)| read).collect()
 }
 
-/// [`one_by_one_query_reads`], each read after the key of its `Hit`'s first subject.
+/// Whether the second subject, which follows the first in a hit list, is read with it.
+type Joins<'j> = &'j dyn Fn(
+    &crate::report::db_subject::ParsedSubject,
+    &crate::report::db_subject::ParsedSubject,
+) -> bool;
+
+/// [`one_by_one_query_reads`], each read after the key of its `Hit`'s first subject. `joins`: which
+/// subjects join (`None`: none, nor the keys that are one subject).
 fn hit_reads<P>(
     ranks: impl IntoIterator<Item = usize>,
     parsed: impl Fn(usize) -> Option<P>,
     loads: crate::report::db_subject::ScopeLoads<'_>,
-    joins_copies: bool,
+    joins: Option<Joins<'_>>,
     ends_on_throw: bool,
 ) -> Vec<(usize, usize)>
 where
@@ -11928,13 +11937,12 @@ where
     // The first subject of the last `Hit`.
     let mut first: Option<usize> = None;
     for rank in ranks {
-        if joins_copies {
+        if let Some(joins) = joins {
             let joins = first.is_some_and(|first| {
                 first == rank
                     || matches!(
                         (parsed(first), parsed(rank)),
-                        (Some(earlier), Some(later))
-                            if crate::report::db_subject::joins_in_hit(&earlier, &later)
+                        (Some(earlier), Some(later)) if joins(&earlier, &later)
                     )
             });
             if joins {
@@ -11967,15 +11975,17 @@ where
 /// The subjects by which the reports that join copies name their `Hit`s, in a program that shows
 /// every hit as its own sequence ([`one_by_one_query_reads`] of each of `queries`, the subjects of
 /// a query's hit list): the other copies of a `Hit` are not shown, and neither a batch's prefetch
-/// nor a `Hit`'s lookups ask for their taxids.
+/// nor a `Hit`'s lookups ask for their taxids. `copies`: how the report reads them, which reads
+/// a copy of its own too ([`CopyReads::joins`]).
 pub(crate) fn named_hit_subjects<'p>(
     queries: impl IntoIterator<Item = impl IntoIterator<Item = usize>>,
     parsed: impl Fn(usize) -> Option<&'p crate::report::db_subject::ParsedSubject>,
+    copies: CopyReads,
 ) -> std::collections::BTreeSet<usize> {
-    let loads = crate::report::db_subject::HitLoads::default();
     queries
         .into_iter()
-        .flat_map(|ranks| one_by_one_query_reads(ranks, &parsed, loads.merged(), true, false))
+        .flat_map(|ranks| copies.report_reads(ranks, &parsed))
+        .map(|(_, read)| read)
         .collect()
 }
 
@@ -11996,33 +12006,59 @@ pub(crate) fn is_later_copy(
 /// How the first format of BLASTX or TBLASTX, which write every hit as its own sequence, reads the
 /// copies of one record that follow each other in a hit list, for the texts about the taxonomy
 /// database. NCBI loads the copy of the lowest ordinal id alone, which names the hit that the
-/// copies make. LOSAT reads each copy only where the report shows each one's own taxonomy entry.
+/// copies make. LOSAT reads each copy only where the report shows a value that hangs on each one's
+/// own taxonomy entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CopyReads {
     /// The copies are one hit: its one read is that of the copy that names it, by which the writer
     /// asks for it. The reports of hits, and those that load nothing but in the prefetch.
     AtHit,
-    /// Each copy has a row that shows nothing of its taxonomy entry: one read as [`Self::AtHit`]'s,
-    /// at the first of these rows.
-    AtFirstRow,
+    /// Each copy has a row without a field of its taxonomy entry: one read as [`Self::AtHit`]'s, at
+    /// the first of these rows. But a printed id (`ids`; `protein`: of a protein database) can be the
+    /// first word of a title made with the organism's name: such a copy is read at its own row.
+    AtFirstRow {
+        ids: crate::report::tabular::PrintedIds,
+        protein: bool,
+    },
     /// Each copy has a row with its own tax id or a name of it: each is read.
     Each,
 }
 
 impl CopyReads {
     /// The reads of the first format `first`, a table of the fields `fields` (`None`: the default
-    /// ones, or no table).
+    /// ones, or no table), over a protein database (`protein`) or a nucleotide one.
     pub(crate) fn of_first_format(
         first: Option<crate::blastinput::app::ReportFormat>,
         fields: Option<&crate::report::tabular::TabularSpec>,
+        protein: bool,
     ) -> Self {
         if !first.is_some_and(crate::blastinput::app::ReportFormat::is_table) {
             CopyReads::AtHit
         } else if fields.is_some_and(|fields| fields.needs().taxonomy) {
             CopyReads::Each
         } else {
-            CopyReads::AtFirstRow
+            CopyReads::AtFirstRow {
+                ids: crate::report::tabular::PrintedIds::of(fields),
+                protein,
+            }
         }
+    }
+
+    /// Whether the report reads `later`, which follows `earlier` in a hit list, with it: two copies
+    /// of one record, neither with a printed id that hangs on its own taxonomy entry.
+    fn joins(
+        self,
+        earlier: &crate::report::db_subject::ParsedSubject,
+        later: &crate::report::db_subject::ParsedSubject,
+    ) -> bool {
+        crate::report::db_subject::joins_in_hit(earlier, later)
+            && match self {
+                CopyReads::AtHit => true,
+                CopyReads::AtFirstRow { ids, protein } => ![earlier, later]
+                    .iter()
+                    .any(|copy| copy.printed_id_reads_source(protein, ids)),
+                CopyReads::Each => false,
+            }
     }
 
     /// The reads of a query's report whose subjects are `ranks`, in its order
@@ -12034,12 +12070,13 @@ impl CopyReads {
         parsed: impl Fn(usize) -> Option<&'p crate::report::db_subject::ParsedSubject>,
     ) -> Vec<(usize, usize)> {
         let loads = crate::report::db_subject::HitLoads::default();
-        let joins = self != CopyReads::Each;
+        let joins: Joins<'_> = &|earlier, later| self.joins(earlier, later);
+        let joins = (self != CopyReads::Each).then_some(joins);
         hit_reads(ranks, parsed, loads.merged(), joins, false)
             .into_iter()
             .map(|(first, read)| match self {
                 CopyReads::AtHit => (read, read),
-                CopyReads::AtFirstRow | CopyReads::Each => (first, read),
+                CopyReads::AtFirstRow { .. } | CopyReads::Each => (first, read),
             })
             .collect()
     }

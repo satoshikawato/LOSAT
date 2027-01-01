@@ -7812,6 +7812,34 @@ impl ParsedSubject {
         } else {
             return Ok(());
         };
+        if self.prints_title_word(printed) {
+            return Err(problem);
+        }
+        Ok(())
+    }
+
+    /// Whether a printed id (`printed`) of the subject, whose report over a protein database
+    /// (`protein`) or a nucleotide one shows its own record, hangs on its source, which the taxonomy
+    /// database names: the first word of a title made from the source, or whose end is rewritten
+    /// with it ([`ParsedSubject::check_printed_word`]), in the place of an id. Of a protein a title
+    /// made from the source has the same first word as one without a source.
+    pub fn printed_id_reads_source(
+        &self,
+        protein: bool,
+        printed: super::tabular::PrintedIds,
+    ) -> bool {
+        self.has_source()
+            && self.prints_title_word(printed)
+            && if protein {
+                self.title_ends_in_bracket()
+            } else {
+                self.title_from_taxonomy()
+            }
+    }
+
+    /// Whether a printed id (`printed`) is the first word of the subject Bioseq's generated title,
+    /// which `seq_id_list` puts in its place.
+    fn prints_title_word(&self, printed: super::tabular::PrintedIds) -> bool {
         // Whether the printed ids of `ids` change with the word.
         let shows_word = |ids: &[ParsedSeqId], kinds: &[TabularId]| {
             let (one, other) = (seq_id_list(ids, b"x"), seq_id_list(ids, b"y"));
@@ -7837,10 +7865,7 @@ impl ParsedSubject {
                 && self.set.deflines.iter().any(|defline| {
                     shows_word(&defline.ids, &[TabularId::Full, TabularId::Accession])
                 });
-        if subject || all {
-            return Err(problem);
-        }
-        Ok(())
+        subject || all
     }
 
     /// The first word of the subject Bioseq's generated title (`title_word` without the check

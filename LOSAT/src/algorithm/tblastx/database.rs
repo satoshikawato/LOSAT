@@ -421,7 +421,8 @@ impl TblastxDatabase {
         reported: &ReportedSubjects,
         hits: &[TblastxHsp],
     ) -> Result<XmlTaxa> {
-        let ranks = named_hit_subjects(hits, |rank| reported.parsed.get(rank)?.as_deref());
+        let parsed = |rank: usize| reported.parsed.get(rank)?.as_deref();
+        let ranks = named_hit_subjects(hits, parsed, shared::CopyReads::AtHit);
         let (taxids, taxonomy, parsed_taxonomy, notes) = shared::read_reported_taxonomy(
             &self.db,
             &self.taxdb,
@@ -725,20 +726,21 @@ pub(crate) fn prefetched_ordinals(
                 reads.every_named_subject().collect::<Vec<usize>>()
             })
             .collect(),
-        None => named_hit_subjects(ordered, parsed),
+        None => named_hit_subjects(ordered, parsed, copies),
     })
 }
 
 /// The subjects that name the `Hit`s of the hits `ordered` (by query, in report order), by the key
 /// that they name the subjects by, whose definition lines `parsed` gives
-/// (`shared::named_hit_subjects`).
+/// (`shared::named_hit_subjects`, of a report that reads the copies as `copies`).
 fn named_hit_subjects<'p>(
     ordered: &[TblastxHsp],
     parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
+    copies: shared::CopyReads,
 ) -> BTreeSet<usize> {
     let queries = (ordered.chunk_by(|a, b| a.hit.q_idx == b.hit.q_idx))
         .map(|hits| hits.iter().map(|hsp| hsp.hit.s_idx as usize));
-    shared::named_hit_subjects(queries, parsed)
+    shared::named_hit_subjects(queries, parsed, copies)
 }
 
 /// The hits of `ordered` whose subjects are among `loaded` ([`prefetched_ordinals`]).

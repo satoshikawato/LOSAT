@@ -4415,6 +4415,7 @@ fn run_batch_loop(
         first_report,
         (outputs.formats.first())
             .and_then(|format| report::output_format(format.outfmt).tabular_spec()),
+        false,
     );
     // The pairwise reports (outfmt 0 to 4) read the subjects that they show as their writers read
     // them (for the loads); the first format places the texts in the order of its reads.

@@ -370,7 +370,10 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
                 crate::algorithm::common::database::RowLookups::None,
                 None,
                 (usize::MAX, false),
-                crate::algorithm::common::database::CopyReads::AtFirstRow,
+                crate::algorithm::common::database::CopyReads::AtFirstRow {
+                    ids: crate::report::tabular::PrintedIds::of(None),
+                    protein: true,
+                },
             )
             .unwrap();
         [

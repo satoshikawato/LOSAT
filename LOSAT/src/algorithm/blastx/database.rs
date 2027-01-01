@@ -1296,25 +1296,26 @@ impl ReportedSubjects {
                     )?
                     .every_named_subject(),
                 ),
-                None => loaded.extend(self.named_ranks([lists], gapped)),
+                None => loaded.extend(self.named_ranks([lists], gapped, copies)),
             }
         }
         Ok(Some(loaded))
     }
 
     /// The ranks that name the `Hit`s of the queries whose hit lists are `queries`
-    /// (`shared::named_hit_subjects`).
+    /// (`shared::named_hit_subjects`, of a report that reads the copies as `copies`).
     fn named_ranks<'l>(
         &self,
         queries: impl IntoIterator<Item = &'l [super::results::HspList]>,
         gapped: bool,
+        copies: shared::CopyReads,
     ) -> BTreeSet<usize> {
         let ranks = queries.into_iter().map(|lists| {
             (lists.iter())
                 .filter(|list| super::report::reported(list, gapped))
                 .map(|list| list.oid)
         });
-        shared::named_hit_subjects(ranks, |rank| self.parsed_subject(rank))
+        shared::named_hit_subjects(ranks, |rank| self.parsed_subject(rank), copies)
     }
 
     /// The sequences that the prefetch of the query batch whose hit lists are `batches` reads: of
@@ -1672,7 +1673,7 @@ impl ReportedSubjects {
             let lists = batches.iter().flat_map(|batch| {
                 (0..batch.queries.len()).map(move |query| batch.read_lists(query, cut, every_list))
             });
-            let named = self.named_ranks(lists, gapped);
+            let named = self.named_ranks(lists, gapped, shared::CopyReads::AtHit);
             ranks.retain(|rank| named.contains(rank));
         }
         (

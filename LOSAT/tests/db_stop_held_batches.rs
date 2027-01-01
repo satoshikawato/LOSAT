@@ -174,7 +174,7 @@ fn a_stop_after_held_batches_names_the_holder_of_the_later_batch() {
     // ids `ref|NM_100001.1|` and `ref|NM_100002.1|`, or `ref|NM_300007.1|` and `ref|NM_300008.1|`,
     // the old id put back.
     let output = run("tblastn", &proteins, &list(&na, &nb, "n"), true);
-    assert_eq!(String::from_utf8_lossy(&output.stderr), "", "tblastn");
+    assert_eq!(output.stderr, "", "tblastn");
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         "q1\tNM_000002.1\t100.000\t200\t0\t0\t1\t200\t1\t600\t3.33e-157\t422\n\
@@ -182,5 +182,5 @@ fn a_stop_after_held_batches_names_the_holder_of_the_later_batch() {
          P69905.2\tNM_000002.1\t100.000\t142\t0\t0\t1\t142\t38\t463\t9.85e-105\t286\n",
         "tblastn"
     );
-    assert_eq!(output.status.code(), Some(0), "tblastn");
+    assert_eq!(output.code, Some(0), "tblastn");
 }

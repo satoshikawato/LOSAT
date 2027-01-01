@@ -5,11 +5,12 @@
 use super::support::{
     assert_earlier_batchs_query_id_shows_itself, assert_failing_first_batch_ends_the_run,
     assert_formats_as_alone, assert_generated_query_id_shows_itself,
-    assert_later_receivers_as_alone, assert_no_format_reads_another_copy, assert_observer_ranges,
+    assert_later_receivers_as_alone, assert_marked_receivers_as_alone,
+    assert_no_format_reads_another_copy, assert_observer_ranges,
     assert_once_per_process_warning_as_alone, assert_pairwise_title, assert_receivers_as_alone,
     assert_refusals_as_alone, assert_rows_show_their_records, database_own_records,
     db_search_volumes, fasta_own_records, fixture_sequence, read_records, reader_records,
-    run_formats, search_called, temp_path, Run, TempFasta, KCN,
+    run_formats, temp_path, Run, TempFasta, KCN,
 };
 use crate::algorithm::blastn::BlastnArgs;
 use crate::api::local_blast::{
@@ -1550,34 +1551,24 @@ fn the_first_written_format_holds_no_post_of_a_refused_formats_prefetch() {
             .matches("Tax database file has wrong magic number.")
             .count()
     };
-    let mut failures = Vec::new();
     for refused in ["6 qseqid sallacc", "7 qseqid sallacc"] {
         for written in [&["8"][..], &["6"], &["8", "6"], &["6", "8"]] {
             let formats: Vec<(&str, bool)> = (std::iter::once(&refused).chain(written))
                 .map(|&outfmt| (outfmt, true))
                 .collect();
-            let mut receivers = vec![Vec::new(); formats.len()];
-            let called = search_called(&argv, &formats, false, Some(&mut receivers), None);
-            assert_eq!(called.result, Ok(()), "{formats:?}");
-            let refusals: Vec<bool> = called.refused.iter().map(Option::is_some).collect();
-            let own: Vec<usize> = receivers.iter().map(|own| count(own)).collect();
+            let (refusals, receivers) = assert_marked_receivers_as_alone(&argv, &formats);
+            let refusals: Vec<bool> = refusals.iter().map(Option::is_some).collect();
+            assert!(
+                refusals[0] && !refusals[1..].contains(&true),
+                "{formats:?}: {refusals:?}"
+            );
+            let own: Vec<usize> = receivers[1..].iter().map(|own| count(own)).collect();
             let ncbi: Vec<usize> = (written.iter())
                 .map(|&outfmt| usize::from(outfmt == "6"))
                 .collect();
-            // The diagnostics hold what the receivers up to the first written format copy.
-            if !refusals[0]
-                || refusals[1..].contains(&true)
-                || own[1..] != ncbi[..]
-                || count(&called.posts) != own[0] + own[1]
-            {
-                let posts = count(&called.posts);
-                failures.push(format!(
-                    "{formats:?}: refused {refusals:?}, receivers {own:?}, diagnostics {posts}"
-                ));
-            }
+            assert_eq!(own, ncbi, "{formats:?}");
         }
     }
-    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297

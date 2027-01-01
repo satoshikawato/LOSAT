@@ -874,10 +874,11 @@ impl SubjectPasses<'_> {
 
     /// The finish of a database sequence's HSP list in an `-ungapped` search (the other instance never
     /// calls it), when its HSP list is not empty only: a sequence that the fetch excludes
-    /// (`stage.excluded`) loses its HSPs unread; any other is unpacked (BLASTNA) from the block that
+    /// (`stage.excluded`) loses its HSPs unread; any other is unpacked (BLASTNA), where its HSPs lie
+    /// (`ungapped_subject_stage`, whose units of a long one run on the pool), from the block that
     /// it was searched in, or from the files where the block holds a part of it only
     /// (`subject.block`, `BlastnDatabase::with_blastna`; `masks` holds the masks of that block), and
-    /// re-evaluated there with the word cutoffs and spaces it was searched with
+    /// its HSPs are re-evaluated there with the word cutoffs and spaces it was searched with
     /// (`self.prelim_batch`: the batch's, or `special_subject`'s copy with the subject's own). A read
     /// error, or a header that the fetch cannot read (`database::fetch_refusal`), goes to
     /// `stage.error` (the one of the smallest ordinal stays) and the sequence has no HSPs.
@@ -902,6 +903,7 @@ impl SubjectPasses<'_> {
             prelim_reap,
             percent_identity,
             cutoff_scores,
+            parallel_pool,
             ..
         } = batch;
         if hits.is_empty() {
@@ -925,10 +927,12 @@ impl SubjectPasses<'_> {
             };
             stage
                 .database
-                .with_blastna(block, ordinal, self.db_hard_mask, masks, |s_blastna| {
+                .with_blastna(block, ordinal, self.db_hard_mask, masks, |letters| {
                     ungapped_subject_stage(
                         hits,
-                        s_blastna,
+                        letters.length(),
+                        &|from, to, out: &mut [u8]| letters.read(from, to, out),
+                        parallel_pool,
                         encoded_query_concat_blastna,
                         encoded_query_concat_nomask,
                         score_matrix,
@@ -936,8 +940,9 @@ impl SubjectPasses<'_> {
                         percent_identity,
                         |prelim| batch.evalue_of(prelim),
                         prelim_reap,
-                    );
+                    )?;
                     self.x_ungapped_query_coverage(hits);
+                    Ok(())
                 })
         });
         if let Err(error) = finished {

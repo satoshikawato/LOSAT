@@ -752,6 +752,78 @@ fn megablast_long_db_soft_mask_every_thread_count_matches_one_thread() {
     );
 }
 
+/// The re-evaluation of an `-ungapped` search's HSPs by units of a long sequence (each the HSPs that
+/// start in one stretch of 5,000,000 letters): a sequence of three stretches with ambiguity letters,
+/// whose queries are cuts of it with letters drawn again, two of them over the ends of stretches,
+/// as are a run of N and a mask, one at each end of the sequence, as a database, with and without
+/// `-db_hard_mask`, and as a subject. (That the one-thread list is the whole sequence's:
+/// `units_of_a_sequence_give_the_list_of_the_whole_sequence`; NCBI's rows: `blastn_ungapped_db.rs`.)
+#[test]
+fn megablast_ungapped_long_sequence_every_thread_count_matches_one_thread() {
+    const LENGTH: usize = 10_400_000;
+    const CUT: usize = 600;
+    let dir = unique_dir("losat-diag-history-long-ungapped");
+    let mut prng = Prng(0x6c62_272e_07bb_0142);
+    let mut sequence: Vec<u8> = (0..LENGTH).map(|_| prng.letter()).collect();
+    let mut cuts = vec![0, 4_999_700, 9_999_650, LENGTH - CUT];
+    cuts.extend((0..60).map(|i| 20_000 + i * 171_000));
+    let mut text = Vec::new();
+    for (index, &cut) in cuts.iter().enumerate() {
+        text.extend_from_slice(format!(">c{index}\n").as_bytes());
+        for &letter in &sequence[cut..cut + CUT] {
+            let drawn = prng.next() % 40 == 0;
+            text.push(if drawn { prng.letter() } else { letter });
+        }
+        text.push(b'\n');
+        // One ambiguity letter in each cut, and a run of N in every third.
+        sequence[cut + 200] = b"RYKMSWBDHVN"[index % 11];
+        if index % 3 == 0 {
+            sequence[cut + 420..cut + 431].fill(b'N');
+        }
+    }
+    sequence[4_999_994..5_000_007].fill(b'N');
+    std::fs::write(dir.join("query.fa"), text).unwrap();
+    let fasta = dir.join("long.fa");
+    write_fasta(&fasta, &[&sequence]);
+    let locations: Vec<String> = [
+        (20_100, 20_140),
+        (4_999_900, 5_000_030),
+        (9_999_990, 10_000_020),
+    ]
+    .iter()
+    .map(|(from, to)| format!("packed-int {{ {{ from {from}, to {to}, id local id 1 }} }}"))
+    .collect();
+    let masks = dir.join("masks.asnt");
+    std::fs::write(
+        &masks,
+        format!(
+            "Blast-db-mask-info ::= {{ algo-id 2, algo-program dust, algo-options \"long\", \
+             masks {{ masks {{ {} }}, more FALSE }} }}\n",
+            locations.join(", ")
+        ),
+    )
+    .unwrap();
+    let db = dir.join("long");
+    make_database(&fasta, &db, Some(&masks));
+    let ungapped = ["-task", "megablast", "-ungapped"];
+    let hard = [&ungapped[..], &["-db_hard_mask", "11"]].concat();
+    let mut archives = Vec::new();
+    for (options, subjects) in [
+        (&ungapped[..], [OsStr::new("-db"), db.as_os_str()]),
+        (&hard, [OsStr::new("-db"), db.as_os_str()]),
+        (&ungapped, [OsStr::new("-subject"), fasta.as_os_str()]),
+    ] {
+        matches_one_thread(&dir, options, subjects, &[2, 4, 16], &[&[]]);
+        archives.push(std::fs::read_to_string(archive(&dir, 1)).unwrap());
+    }
+    // Every cut is found, in more than one HSP where its ambiguity letters part it; the masks
+    // change the list.
+    for archive in &archives {
+        assert!(archive.matches("dendiag").count() >= cuts.len());
+    }
+    assert!(archives[0] != archives[1], "the hard masks change the HSPs");
+}
+
 /// A word that the lookup table holds whole (no mini-extension, `na_scan.rs`), with more than 8,000
 /// query letters over both strands in the first batch, so that the search keeps the hash.
 #[test]

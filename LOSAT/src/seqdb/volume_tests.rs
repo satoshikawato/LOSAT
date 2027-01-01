@@ -64,7 +64,7 @@ fn check(length: usize, runs: Vec<AmbiguityRun>, rng: &mut Random, ranges: usize
     ambiguity.ordered
 }
 
-/// The ambiguity loop of `nucleotide_blastna_in` over the whole sequence.
+/// The ambiguity loop of `nucleotide_blastna` over the whole sequence.
 fn whole_runs(runs: &[AmbiguityRun], seq: &mut [u8]) {
     let region_end = seq.len() as i64;
     for run in runs {

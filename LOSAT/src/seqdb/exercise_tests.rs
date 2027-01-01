@@ -257,7 +257,6 @@ fn read_letters(block: &SequenceBlock, seqtype: SeqType, tally: &mut Tally) {
                     tally.check(block.ambiguity_runs(i, RebuildDna::Na4, length));
                 }
                 tally.check(block.nucleotide_blastna(i));
-                tally.check(block.x_nucleotide_blastna_mapped(i));
                 tally.check(block.nucleotide_iupac(i));
                 tally.check(block.nucleotide_stored(i));
             }

@@ -1440,11 +1440,11 @@ Review 2 (`ids/psr_gz.faa`: `gb|SSS00001.1|` identical to the query, `gb|AAA0000
 and `gb|NNN00001.1|`, queries `ids/psr_qp.fna` and `ids/psr_qm.fna`): `db.id.psr.last.k2.*` is `psr_k` with
 `-inclusion_ethresh 1e-135 -max_target_seqs 2` (outfmt 6 and 0, the last row of the PSSM's multiple alignment) and
 `db.id.psr.gz.r2m2.6` the same search of `psr_gz`. A giim id is refused wherever a report reads its sequence, but
-for TBLASTX, which writes the hit as itself (`db.id.psr.gim.tbx6s`, `tbx0`: NCBI's bytes with `bbm|456` in the place of
-`gim|456`, put back). The rows
-`db.id.psr.gim.bp6q`, `bnm6q` and `tbx6q` (`qseqid`, which reads nothing of the subject; the blastn row has NCBI's
-`Error pre-fetching sequence data` warning in its `.err`) are NCBI's bytes, and `db.id.psr.gim.bp6.reject`,
-`bnm6.reject` and `ni.reject` (psiblast with three rounds; `sseqid`, where NCBI writes `Unknown`) are LOSAT's refusals.
+for a `-db` hit of BLASTN and TBLASTX, which write it as itself (`db.id.psr.gim.bnm6`, `tbx6s`, `tbx0`: NCBI's bytes with
+`bbm|456` in the place of `gim|456`, put back). The rows
+`db.id.psr.gim.bp6q`, `bnm6q` and `tbx6q` (`qseqid`, which reads nothing of the subject; the blastn row without the
+`Error pre-fetching sequence data` warning of NCBI's own run) are NCBI's bytes, and `db.id.psr.gim.bp6.reject`
+and `ni.reject` (psiblast with three rounds; `sseqid`, where NCBI writes `Unknown`) are LOSAT's refusals.
 psiblast's PSSM reads the letters of the subjects it includes (below `-inclusion_ethresh`), not those of every reported
 subject: at `-inclusion_ethresh 1e-140` the giim id of `psr_gim` is not included, so `db.id.psr.gim.r3q.6` (three
 rounds) and `db.id.psr.gim.s1q` (round 1 and its ASCII PSSM) are NCBI's bytes. `psr_jv` (`gb|HHH00001.1|`, then
@@ -5104,15 +5104,16 @@ of `g`. Made with NCBI BLAST+ 2.17.0 from `LOSAT/tests/blast_formatter`:
 
     makeblastdb -in ../db_search/sh1_ids/t.faa -dbtype prot -parse_seqids -title t -out ../db_search/sh1_ids/t
 
-## TBLASTX rows whose ids meet, or whose id NCBI does not find (line RG-ID item E1, #2579)
+## BLASTN and TBLASTX rows whose ids meet, or whose id NCBI does not find (line RG-ID items E1, #2579, and E4, #2700)
 
-TBLASTX (and BLASTN with a TBLASTX search strategy) writes each hit with the title, ids, length and letters of the sequence
-that was hit (`AGENTS.md` rule 3). Where the sections above say what NCBI's own run writes for a TBLASTX row (another
+BLASTN and TBLASTX write each hit with the title, ids, length and letters of the sequence
+that was hit (`AGENTS.md` rule 3). Where the sections above say what NCBI's own run writes for a BLASTN or TBLASTX row (another
 record's title or letters, `Unknown`, length 0, a hit left out or joined with the next one, a stop at a database without an
 accession table, the line `Error pre-fetching sequence data`), or that LOSAT refuses the search, the row's frozen bytes are now those
 of NCBI's run in which each hit is found as itself: parts `ncbi-own:` and `ncbi-changed:` of the row's covers cell
-(`db_search_manifest/README.md`). About 430 rows that tested the same thing as a row that is left were taken out, so a TBLASTX row
-named above may be gone; the rows of the other programs are as they were.
+(`db_search_manifest/README.md`). Rows that tested the same thing as a row that is left were taken out (about 430 of TBLASTX), so a
+BLASTN or TBLASTX row named above may be gone, and a BLASTN row named above with `.reject` at its end may now be a written row
+without it; the rows of the other programs are as they were.
 
 - `of1/txself_q.fa`, `of1/txrep2_q.fa`: copies of `of1/txself.fa` and `of1/txrep2.fa`, the queries of rows whose query is
   the `-subject` file too (`db.of1.tx.self.ql.f1`, `db.of1.tx.throw.si.f1`): the judge gives the two files new ids apart.

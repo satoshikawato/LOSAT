@@ -20,7 +20,7 @@ import FastaFileStatus from './FastaFileStatus.vue';
 import type { FastaFiles } from './fasta-files';
 import { formatCount } from './format';
 import HspTable from './HspTable.vue';
-import { endOf, jumpTo, keepInPlace, listenToReader, NOWHERE, placeKept, topOf, type Place } from './keep-in-place';
+import { endOf, jumpTo, keepInPlace, listenToReader, NOWHERE, placeKept, pointedPlace, topOf, usePreferredPlace, type Place } from './keep-in-place';
 import LosatLoader from './LosatLoader.vue';
 import OutputText from './OutputText.vue';
 import { vScrollFocus } from './scroll-focus';
@@ -57,6 +57,7 @@ const download = ref<{ focus(): void }>();
  * once it left the page (Vue's template ref).
  */
 const band = ref<HTMLElement | null>();
+usePreferredPlace(pointedPlace(() => band.value ?? undefined));
 const ranges = computed(() => props.state.ranges);
 const selectedAt = computed(() => ranges.value.findIndex((range) => sameHsp(range.id, props.state.hsp)));
 const detail = computed(() => props.state.detail);
@@ -109,7 +110,7 @@ const shown = computed(() => ranges.value.slice(win.value.start, win.value.end))
 /**
  * Applies a change of the blocks (Ranges added above, a section read) and keeps in its place what is
  * read (keep-in-place.ts): the reader's place first (the list of queries, a plot or a table under the
- * pointer or with the focus, or the control that the last key was pressed on, "Show earlier matches"); else the Range
+ * pointer or with the focus, the tabs of the results or the band under the pointer, or the control that the last key was pressed on, "Show earlier matches"); else the Range
  * being read: the place that the last keeping kept, while nothing moved it since (placeKept: the
  * reader did not scroll, and a click of "Show earlier matches" brought Ranges onto the screen above
  * it), else rangeAnchor, measured only then. Out of view, the Alignments

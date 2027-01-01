@@ -411,9 +411,7 @@ pub struct ScopeResolution {
     /// (`FoundInstead::Sequence`: its blob registers its own lines, `ParsedSubject::shown_keys`).
     pub gives_keys: Option<std::sync::Arc<BlobKeys>>,
     /// Whether NCBI's data loader keeps the sequence that the lookup gives where its record
-    /// differs and what it builds of it (`FoundInstead::Sequence`; [`GivenBuild`]). One field, so a subject keeps no more
-    /// bytes than before line DBID hr-2a's review 3 M2 (max RSS with the prefetch off, 200,000
-    /// subjects).
+    /// differs and what it builds of it (`FoundInstead::Sequence`; [`GivenBuild`]).
     pub gives_build: GivenBuild,
     pub utf8: Option<crate::seqdb::VolumeRecord>,
     pub unrecorded: ScopeHolders,

@@ -15786,8 +15786,8 @@ fn prefetch_call<'a>(
     // the HSPs that BlastHitList2SeqAlign_OMF gives them.
     database::ListedTitles::seqalign_order(listed_titles.as_mut(), &mut hit_lists);
     // The letters and titles that the reports read (`shown_of`), borrowed from the listed
-    // titles' `shown` alone: the holders' records go in their `parsed` after the checks
-    // (`ListedTitles::show_holders`).
+    // titles' `shown` alone, and again once the holders' records go in their places after the
+    // checks (`ListedTitles::show_call_holders`).
     let listed_shown = match listed_titles {
         Some(database::ListedTitles { ref shown, .. }) => Some(shown),
         None => None,
@@ -16173,9 +16173,12 @@ fn prefetch_call<'a>(
         .collect();
     // The holders' records that the reports write for subjects (`ReportedPrefetch::shown_records`)
     // in their places, before any writer reads them.
-    if let Some(database::ListedTitles { ref mut parsed, .. }) = listed_titles {
-        database::ListedTitles::show_holders(parsed, &prefetched.shown_records);
+    if let Some(titles) = listed_titles.as_mut() {
+        titles.show_call_holders(&prefetched.shown_records);
     }
+    let listed_shown = listed_titles.as_ref().map(|titles| &titles.shown);
+    let (subject_records, _, shown_subjects) =
+        report_prep::shown_of(listed_shown, subjects, subject_source);
     // Their letters and lengths, which every row and count reads (`report_prep::HeldLetters`),
     // counted with the rows' matrix (`ResolvedBlastpArgs::shown_matrix`, as the call's recount),
     // in the call's lists and PHI-BLAST's occurrence lists; the rows made before

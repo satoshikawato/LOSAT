@@ -210,6 +210,25 @@ fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
     assert_eq!(reads.hits, [vec![0, 1]]);
 }
 
+/// The title of a reported sequence with parsed Seq-ids is its record's, not a copy.
+#[test]
+fn a_title_with_parsed_seqids_is_the_records() {
+    let titles = ReportedSubjects::read_titles(
+        &open("prot_ids_v4"),
+        &one_query(&[(0, 50), (2, 40)]),
+        true,
+        (false, Default::default()),
+        Default::default(),
+    )
+    .unwrap();
+    assert_eq!(titles.parsed.len(), 2);
+    for (oid, record) in &titles.parsed {
+        let title = titles.listed[oid].as_deref().expect("a reported title");
+        assert!(!title.is_empty());
+        assert!(std::ptr::eq(title, record.first_title()));
+    }
+}
+
 // DBID item T: a batch's prefetch looks up the sequences that its reports show (an HSP with a
 // Seq-align), once per volume and taxid over the batches of a run, and opens the taxonomy
 // database at the run's first lookup; nothing without `taxdb.bti`. `x16_taxid_99990` (two
@@ -264,6 +283,9 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
             &shared::PrefetchQueries::new(0, Some(0), &crate::seqid::relation::QueryIndex::default),
         )
         .unwrap();
+        // The titles by rank are the only ones: the records hold none.
+        assert_eq!(reported.stored_titles().len(), reported.records().len());
+        assert!(reported.records().iter().all(|it| it.title.is_empty()));
         let scope = crate::seqid::relation::QueryIndex::default;
         let messages = reported.batch_prefetch(
             database,

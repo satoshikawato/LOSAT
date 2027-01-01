@@ -136,7 +136,8 @@ impl DeflineSet {
     /// Gives back the unused room of the lists of definition lines and Seq-ids, for a set that is
     /// kept (`report::db_subject::ParsedSubject`: one for each reported subject until its report
     /// is written). A list without any, as that of a record with one line of one Seq-id
-    /// (`seqid::ber`), is not touched.
+    /// (`seqid::ber`), is not touched. The lists of integers of a line (`memberships`, `links`,
+    /// `other_info`) keep their room: nearly all of them are as small as an allocation gets.
     pub(crate) fn release_unused(&mut self) {
         self.deflines.shrink_to_fit();
         for defline in &mut self.deflines {

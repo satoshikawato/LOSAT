@@ -4603,6 +4603,64 @@ fn a_domain_section_hit_that_the_scope_finds_as_a_query_is_no_domain_load() {
     assert_eq!(section(&titles), (0, vec![], vec![]));
 }
 
+/// The lean title of a subject with parsed Seq-ids is its record's, not a copy. A record that leaves
+/// its subject's place, for a holder's (`ListedTitles::show_call_holders`) or for its changed copy
+/// (`ListedTitles::note_domain_loads`: `pdbdual`'s `pdb|1AB1|A`), is not kept by that title, whose
+/// text stays.
+#[test]
+fn a_record_that_leaves_its_place_is_not_kept_by_its_title() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/pdbchain");
+    let open = |name: &str| {
+        let path = dir.join(name).to_str().unwrap().to_owned();
+        BlastpDatabase::open(&path, &ApplicationSettings::default(), "DELTABLAST")
+            .unwrap_or_else(|error| panic!("{name}: {error:#}"))
+    };
+    let main = open("pdbdual");
+    let mut hits = BlastpHitList::new(10);
+    for oid in [0, 1] {
+        hits.update(BlastpHspList {
+            oid,
+            query_index: 0,
+            hsps: vec![test_hsp(oid, 60)],
+            best_evalue: 1e-5,
+        });
+    }
+    let mut hit_lists = vec![Some(hits)];
+    let listed = ListedSubjects::read(&main, &mut hit_lists, &mut []).unwrap();
+    let read = || listed.x_read_titles_lean(&main, &hit_lists, &[0]).unwrap();
+    let record = |titles: &ListedTitles<'_>, rank: usize| {
+        Arc::downgrade(titles.parsed[rank].as_ref().expect("parsed Seq-ids"))
+    };
+
+    let mut titles = read();
+    for (rank, text) in [&b"first"[..], b"dual"].into_iter().enumerate() {
+        assert_eq!(titles.title(rank), text);
+        let subject = titles.parsed_subject(rank).unwrap();
+        assert!(std::ptr::eq(titles.title(rank), subject.first_title()));
+    }
+    let own = record(&titles, 0);
+    let holder = crate::report::shown_bioseq::ShownBioseq {
+        record: Arc::new(titles.parsed_subject(1).unwrap().clone()),
+        source: crate::seqdb::DbSequence::of_unrestricted(1),
+    };
+    titles.show_call_holders(&[(0, holder)]);
+    assert!(own.upgrade().is_none());
+    assert_eq!(titles.parsed_subject(0).unwrap().first_title(), b"dual");
+    assert_eq!(titles.title(0), b"first");
+
+    let mut titles = read();
+    let thrown = (0..2)
+        .find(|&rank| titles.parsed_subject(rank).unwrap().load_throws_by_id())
+        .expect("a subject whose load throws");
+    let own = record(&titles, thrown);
+    titles.note_domain_loads(&open("pdbdualnorm"));
+    assert!(own.upgrade().is_none());
+    assert_eq!(titles.title(thrown), b"dual");
+    let subject = titles.parsed_subject(thrown).unwrap();
+    assert!(!subject.load_throws_by_id());
+    assert!(std::ptr::eq(titles.title(thrown), subject.first_title()));
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
 /// deltablast's `-show_domain_hits`: the load of `pdbdual`'s `pdb|1AB1|A` from `-db` throws. Where
 /// the domain database's loader serves a record of that id (`pdbdualnorm`), the scope never makes

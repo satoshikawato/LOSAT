@@ -4777,12 +4777,25 @@ impl ListedTitles<'_> {
         use shared::LoaderOid;
         let db = domain.seqdb();
         let mut lookup = None;
-        for subject in self.parsed.iter_mut().flatten() {
+        let shown = &mut self.shown;
+        // The changed copy of a subject's record in its place, and its title by rank, the same
+        // text, of that copy: nothing keeps the record before.
+        let mut put = |rank: usize, place: &mut Arc<ParsedSubject>, changed: ParsedSubject| {
+            *place = Arc::new(changed);
+            if let ListedShown::Lean(titles) = &mut *shown {
+                titles[rank] = SubjectTitle::from(&*place);
+            }
+        };
+        for (rank, subject) in self.parsed.iter_mut().enumerate() {
+            let Some(subject) = subject else {
+                continue;
+            };
             if !subject.load_throws_by_id() {
                 continue;
             }
             let Ok(lookup) = lookup.get_or_insert_with(|| db.seqid_lookup()) else {
-                *subject = Arc::new(subject.loaded_by_domain());
+                let changed = subject.loaded_by_domain();
+                put(rank, subject, changed);
                 continue;
             };
             let answer = {
@@ -4820,7 +4833,7 @@ impl ListedTitles<'_> {
                     }
                 }
             };
-            *subject = Arc::new(answer);
+            put(rank, subject, answer);
         }
     }
 
@@ -7943,6 +7956,21 @@ impl ListedTitles<'_> {
             .collect()
     }
 
+    /// The holders' records `shown` of the call's first record set in the places of their subjects
+    /// (`show_holders`). The subjects' own records leave those places, and each one's title by
+    /// rank, which stays its own, lets its record go (`SubjectTitle::let_go`).
+    pub(super) fn show_call_holders(
+        &mut self,
+        shown: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
+    ) {
+        if let ListedShown::Lean(titles) = &mut self.shown {
+            for (rank, _) in shown {
+                titles[*rank].let_go();
+            }
+        }
+        Self::show_holders(&mut self.parsed, shown);
+    }
+
     /// The holders' records `shown` (by rank, `check_parsed_reports`) in the places of their
     /// subjects among the subjects with parsed Seq-ids `parsed` (a `ListedTitles`'): every writer
     /// reads a subject's record there (report::shown_bioseq). The record set of the call's one
@@ -7972,7 +8000,7 @@ impl ListedTitles<'_> {
             let title = &sequence.title;
             match &mut self.shown {
                 ListedShown::Records(records) => records[*rank].title.clone_from(&title.title),
-                ListedShown::Lean(titles) => titles[*rank] = title.title.clone().into(),
+                ListedShown::Lean(titles) => titles[*rank] = SubjectTitle::from(&title.title[..]),
             }
             self.replaced_title_bytes[*rank] = title.replaced_bytes;
             if !self.sources.is_empty() {
@@ -8505,10 +8533,9 @@ impl ListedTitles<'_> {
     /// one is written `N/A` by the shared tabular writer, `report::tabular`).
     pub(super) fn stitles(&self) -> Vec<SubjectTitle> {
         match &self.shown {
-            ListedShown::Records(records) => records
-                .iter()
-                .map(|record| record.title().to_vec().into())
-                .collect(),
+            ListedShown::Records(records) => {
+                records.iter().map(|record| record.title().into()).collect()
+            }
             ListedShown::Lean(titles) => titles.clone(),
         }
     }

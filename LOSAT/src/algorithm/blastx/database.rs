@@ -622,9 +622,8 @@ pub(super) fn too_long(what: impl std::fmt::Display, length: usize, app: &str) -
 }
 
 /// The reported sequences of one query batch, by rank (their order of ordinal ids): the
-/// records the report writers index (`gnl|BL_ORD_ID|n`, the stored title, the letters of
-/// the stored bytes), the stored titles, and the tabular ids when a tabular format is
-/// written.
+/// records the report writers index (`gnl|BL_ORD_ID|n`, the letters of the stored bytes, no
+/// title), the stored titles, and the tabular ids when a tabular format is written.
 #[derive(Default)]
 pub(crate) struct ReportedSubjects {
     records: Vec<FastaRecord>,
@@ -1548,7 +1547,8 @@ impl ReportedSubjects {
             let db_oid = database.db.oid(ordinal);
             reported.records.push(FastaRecord {
                 internal_id: db_oid.fasta_id(),
-                title: title.to_vec(),
+                // Every writer reads a database sequence's title in `titles` (`stored_titles`).
+                title: Vec::new(),
                 sequence: encoded
                     .iter()
                     .map(|&residue| NCBISTDAA_TO_AMINOACID[usize::from(residue)])

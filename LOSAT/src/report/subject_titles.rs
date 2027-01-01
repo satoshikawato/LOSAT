@@ -19,7 +19,9 @@ pub enum SubjectTitle {
     /// shows (empty).
     Text(Arc<[u8]>),
     /// The title of the first definition line of this record
-    /// ([`ParsedSubject::first_title`]), which the run holds for the reports: not copied.
+    /// ([`ParsedSubject::first_title`]), not copied: the record that the run holds for the
+    /// subject's reports. Where the run puts another record in its place, the title changes with
+    /// it ([`Self::let_go`], or the title of the new record), as it would keep the whole record.
     Record(Arc<ParsedSubject>),
 }
 
@@ -27,6 +29,13 @@ impl SubjectTitle {
     /// The title of a subject that no report shows.
     pub(crate) fn empty() -> Self {
         Self::Text(Arc::from(&b""[..]))
+    }
+
+    /// The same title as its own text, where the run drops the record that holds it.
+    pub(crate) fn let_go(&mut self) {
+        if let Self::Record(record) = self {
+            *self = record.first_title().into();
+        }
     }
 
     /// The texts `titles` as a report's titles.
@@ -38,6 +47,12 @@ impl SubjectTitle {
 
 impl From<Vec<u8>> for SubjectTitle {
     fn from(title: Vec<u8>) -> Self {
+        Self::Text(Arc::from(title))
+    }
+}
+
+impl From<&[u8]> for SubjectTitle {
+    fn from(title: &[u8]) -> Self {
         Self::Text(Arc::from(title))
     }
 }

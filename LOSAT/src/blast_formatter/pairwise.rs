@@ -7440,7 +7440,7 @@ fn source_shown(
                         check_shown_protein_title(&stored.title, || oid, PROGRAM)?;
                     }
                     Ok(SourceShown {
-                        title: stored.title.clone().into(),
+                        title: SubjectTitle::from(&stored.title[..]),
                         parsed: None,
                         source: stored.source.clone(),
                         length,
@@ -7554,7 +7554,7 @@ fn source_shown(
                 (_, None) => {}
             }
             Ok(SourceShown {
-                title: title.to_vec().into(),
+                title: title.into(),
                 parsed: Some(subject),
                 source: SourceTaxname::default(),
                 length: records.lengths[at],

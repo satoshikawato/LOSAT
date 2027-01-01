@@ -2295,8 +2295,8 @@ Rebuilding less:
   the titles of the reported subjects only (`blastp/blast_engine/database/x_listed_lean.rs`). Without it
   `ListedSubjects::read_titles` makes one record per listed subject, with its letters in ASCII and its title (empty for a
   subject in no final hit list), and the `stitle` field copies every title into an `Arc` (outfmt 0 did so too
-  until #2553). With it the same titles are read in the same order with the same errors into one `Arc` per reported subject (the others share one
-  empty title), outfmt 0 and `stitle` borrow them, and the two readers of letters (the recount of the HSPs with
+  until #2553). With it the same titles are read in the same order with the same errors into one title per reported subject (that of a
+  subject with parsed Seq-ids is its record's, not copied; the others share one empty title), outfmt 0 and `stitle` borrow them, and the two readers of letters (the recount of the HSPs with
   pyrrolysine, `recount_pyrrolysine_identities`, and the O of rendered rows, `restore_displayed_o`) read a stored residue
   as `ncbistdaa_to_ascii` gives it, which is how the records' letters are made (`blast_engine.rs` `ShownSubjects`), so
   reports and errors do not change. Evidence 2026-10-20 (perf/bp-db-tail, workstation,

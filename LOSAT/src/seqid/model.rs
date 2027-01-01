@@ -98,7 +98,7 @@ pub struct PdbSeqId {
     pub mol: Vec<u8>,
     /// `chain INTEGER DEFAULT 32`, `None` when not stored (it reads as 32).
     pub chain: Option<i32>,
-    /// Boxed: BLAST databases hold none, and every `ParsedSeqId` has the size of its largest
+    /// Boxed: nearly no stored id has one, and every `ParsedSeqId` has the size of its largest
     /// alternative.
     pub rel: Option<Box<Date>>,
     pub chain_id: Option<Vec<u8>>,

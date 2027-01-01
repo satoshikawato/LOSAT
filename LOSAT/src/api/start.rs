@@ -553,8 +553,8 @@ impl<'a> CallStart<'a> {
 /// them only where a report looks every taxid up): `api::run`'s call (`CallStart`) and LOSAT
 /// Web's run (`web/adapter`, with the settings of its start) give it, so that a `-subject` search
 /// finds `taxdb.bti` where its command line finds it. A search of `-db` asks its database instead
-/// and reads none of it. rpsblast, rpstblastn and deltablast, which search no records, keep their
-/// arguments.
+/// and reads none of it. rpsblast and rpstblastn, which search no records, keep their arguments,
+/// and so does deltablast, whose `-subject` search the library and LOSAT Web do not run.
 pub fn give_subject_taxdb(command: &mut Commands, settings: &ApplicationSettings) {
     let setting = Some(crate::algorithm::common::database::TaxdbSetting::of(
         settings,

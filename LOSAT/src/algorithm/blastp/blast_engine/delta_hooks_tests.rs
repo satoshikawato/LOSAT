@@ -555,7 +555,13 @@ fn a_later_query_batch_goes_on_with_the_domain_database() {
     // and the domain database's are one of the run, whichever batch reads a header first.
     let titled = ["-db", "tests/db_search/t5/pdo_none"];
     let warned = [&titled[..], &["-rpsdb", DOMAINS]].concat();
-    let warned = search(&mut RunOf::new(), &warned, "6", &[other.clone()], 0);
+    let warned = search(
+        &mut RunOf::new(),
+        &warned,
+        "6",
+        std::slice::from_ref(&other),
+        0,
+    );
     assert!(warned.posts.contains("UTF8String"), "{warned:?}");
     for (subjects, rpsdb, queries) in [
         (&database[..], LISTED, [&serpin, &serpin]),

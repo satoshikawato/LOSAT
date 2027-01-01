@@ -463,6 +463,8 @@ pub(super) fn rps_search(
     // and the reports of the batches before it (`batch_report_error`).
     let mut merge_evalue_absent: Option<usize> = None;
     for ((position, &index), unit) in order.iter().enumerate().zip(units.units()) {
+        // (Also the `check` after the merge of the volume before.)
+        pool.stop().check()?;
         #[cfg(test)]
         pool.stop().note("rps volumes");
         let volume = &db_volumes[index];

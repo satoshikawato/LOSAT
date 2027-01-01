@@ -919,7 +919,7 @@ fn two_hit<R: PssmRows, const PAIR: bool>(
     let table = &mut diag.array[..=diag_mask as usize];
     let last_offset = subject.len() as i32 - wordsize;
     let mut first_offset = 0i32;
-    while first_offset <= last_offset && !params.stop.asked() {
+    'scans: while first_offset <= last_offset {
         scan_subject(
             &params.table,
             subject,
@@ -931,7 +931,7 @@ fn two_hit<R: PssmRows, const PAIR: bool>(
         // buckets: the order of the hits is NCBI's whatever the grouping.
         for group in 0..buckets.groups() {
             if params.stop.asked() {
-                break;
+                break 'scans;
             }
             #[cfg(test)]
             params.stop.note("rps scan");
@@ -976,7 +976,7 @@ fn one_hit<R: PssmRows>(
     let table = &mut diag.array[..=diag_mask as usize];
     let last_offset = subject.len() as i32 - wordsize;
     let mut first_offset = 0i32;
-    while first_offset <= last_offset && !params.stop.asked() {
+    'scans: while first_offset <= last_offset {
         scan_subject(
             &params.table,
             subject,
@@ -988,7 +988,7 @@ fn one_hit<R: PssmRows>(
         // buckets: the order of the hits is NCBI's whatever the grouping.
         for group in 0..buckets.groups() {
             if params.stop.asked() {
-                break;
+                break 'scans;
             }
             #[cfg(test)]
             params.stop.note("rps scan");

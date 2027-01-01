@@ -274,8 +274,9 @@ fn subject_ids_text(ids: &[ParsedSeqId], protein: bool) -> Result<Vec<u8>, Rende
         }
         fasta(id, &mut line);
     }
-    let same = parse_believed_defline(&line, protein, "", 0, &mut |_| {})
-        .is_ok_and(|read| read.range.is_none() && read.ids == ids && read.title_search == line.len());
+    let same = parse_believed_defline(&line, protein, "", 0, &mut |_| {}).is_ok_and(|read| {
+        read.range.is_none() && read.ids == ids && read.title_search == line.len()
+    });
     line.remove(0);
     if same {
         Ok(line)

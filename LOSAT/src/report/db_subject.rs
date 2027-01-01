@@ -155,14 +155,45 @@ const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 424);
 /// A `-subject` record ([`ParsedSubject::of_record`]), in one field of its subject.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RequestRecord {
-    /// Whether the reports show it as a record without `-parse_deflines`
-    /// (`BelievedIds::subject_local`): only its tabular ids are its own (`shown_as_record`).
-    local: bool,
+    /// How the reports show its ids.
+    ids: RecordIds,
     /// How its heading is written.
     heading: RecordHeading,
-    /// Whether the tabular formats show its local ids as the first word of its title
-    /// (`BelievedIds::titled`).
-    titled: bool,
+}
+
+/// How the reports show the ids of a `-subject` record: one field, as every subject of a database
+/// pays for it too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RecordIds {
+    /// As they are.
+    Read,
+    /// As they are, but the tabular formats show a local id as the first word of the record's
+    /// title (`BelievedIds::titled`).
+    Titled,
+    /// As those of a record without `-parse_deflines` (`BelievedIds::subject_local`): only its
+    /// tabular ids are its own (`shown_as_record`).
+    Generated,
+    /// `Generated`, with the tabular ids of `Titled`.
+    GeneratedTitled,
+}
+
+impl RecordIds {
+    fn of(ids: &crate::blastinput::fasta_reader::believed::BelievedIds) -> Self {
+        match (ids.subject_local(), ids.titled) {
+            (false, false) => Self::Read,
+            (false, true) => Self::Titled,
+            (true, false) => Self::Generated,
+            (true, true) => Self::GeneratedTitled,
+        }
+    }
+
+    fn generated(self) -> bool {
+        matches!(self, Self::Generated | Self::GeneratedTitled)
+    }
+
+    fn titled(self) -> bool {
+        matches!(self, Self::Titled | Self::GeneratedTitled)
+    }
 }
 
 /// How the heading of a `-subject` record is written, by the binary definition lines that its
@@ -5987,9 +6018,8 @@ impl ParsedSubject {
             show_gis: false,
             source: SourceTaxname::Unnamed,
             record: Some(RequestRecord {
-                local: ids.subject_local(),
+                ids: RecordIds::of(ids),
                 heading: RecordHeading::Bioseq,
-                titled: ids.titled,
             }),
             use_this_seqid: Vec::new(),
             listed_by: ListedBy::Database,
@@ -6062,7 +6092,7 @@ impl ParsedSubject {
     /// without `-parse_deflines` (a local id `Subject_N`, `BelievedIds::subject_local`); its
     /// `sall*` are still its own ids (`s_ReplaceLocalId` keeps a local id with `parse_local`).
     pub fn shown_as_record(&self) -> bool {
-        self.record.is_some_and(|record| record.local)
+        self.record.is_some_and(|record| record.ids.generated())
     }
 
     /// Marks this record as one whose Bioseq holds binary definition lines
@@ -7751,9 +7781,12 @@ impl ParsedSubject {
     /// The ids of the definition line `defline` that the tabular formats read: its own, or those of
     /// a record whose local ids they show as its title's first word (`BelievedIds::titled`) after
     /// `s_ReplaceLocalId`, which `SetSubjectId` and `x_SetSubjectIds` call before `GetSeqIdList`.
-    fn tabular_line_ids<'a>(&self, defline: &'a BlastDefline) -> std::borrow::Cow<'a, [ParsedSeqId]> {
+    fn tabular_line_ids<'a>(
+        &self,
+        defline: &'a BlastDefline,
+    ) -> std::borrow::Cow<'a, [ParsedSeqId]> {
         use std::borrow::Cow;
-        if !self.record.is_some_and(|record| record.titled) {
+        if !self.record.is_some_and(|record| record.ids.titled()) {
             return Cow::Borrowed(&defline.ids);
         }
         let title = defline.title.as_deref().unwrap_or_default();
@@ -7960,9 +7993,7 @@ impl ParsedSubject {
                 .set
                 .deflines
                 .iter()
-                .map(|defline| {
-                    defline_tabular_ids(defline, &self.tabular_line_ids(defline), &word)
-                })
+                .map(|defline| defline_tabular_ids(defline, &self.tabular_line_ids(defline), &word))
                 .collect(),
             failed: false,
         })

@@ -364,7 +364,7 @@ impl TblastnArgs {
         // are read (an imported strategy's without the option).
         args.id_scope = (args.parse_deflines
             || (args.in_pssm.is_some() && args.subject_ids_read()))
-            .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
+        .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
         // NCBI's score block looks for the file of an ungapped search's `-matrix` that its tables
         // do not have when it sets up a batch (`TblastnArgs::find_matrix_file`), as the search
         // does (`common::unknown_matrix::batch_error`).
@@ -1701,8 +1701,10 @@ fn run_local_formats(
     // `-in_pssm` (the library API's `Inputs::pssm`): the query is the PSSM's, whose ids join the
     // scope of the subject records read (`pssm_search::scope_of_subjects`).
     if let Some(psi) = resolved.pssm.clone() {
-        let id_scope =
-            crate::algorithm::pssm_search::scope_of_subjects(args.subject_ids_read(), subject_records);
+        let id_scope = crate::algorithm::pssm_search::scope_of_subjects(
+            args.subject_ids_read(),
+            subject_records,
+        );
         return search_pssm_query(
             &args,
             resolved,

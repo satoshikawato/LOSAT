@@ -8338,7 +8338,7 @@ Scheduling (each value computed by one thread with the original function; order 
   with a subject of more than one chunk), for `-window_size 0`, for a lower-case subject under
   `-lcase_masking` and for a masked `-db` (`-db_soft_mask`, `-db_hard_mask`); then ("fallback:
   guard") when `slack` (diagonal table size minus query length) plus twice the longest subject chunk
-  reaches 2^29 (only with `-window_size` near 2^29). Until #PRNUM `LOSAT_X_TBXBAND=0` also sent
+  reaches 2^29 (only with `-window_size` near 2^29). Until #2696 `LOSAT_X_TBXBAND=0` also sent
   the band batches there, those whose longest query context and longest subject chunk are both longer than
   `slack` (one query of N bases, N in (3/7 2^k, 2^(k-1)] for the table of 2^k cells: 1.76-2.0 kb, 7.0-8.2
   kb, ..., 0.45-0.52 Mb, 0.90-1.05 Mb, 1.8-2.1 Mb, 3.6-4.2 Mb; multi-query batches whose letters lie just
@@ -8367,7 +8367,7 @@ Scheduling (each value computed by one thread with the original function; order 
   above), wherever the subject chunk is longer than the reference table has cells (`x_band_fits`, a memory rule: with
   unmasked tables 3 fruit fly transcripts against the fruit fly genome database took 600-873 MiB, the reference
   frame loop 318). `LOSAT_X_TBXQSLICE` cuts no such batch. With `=0` every unit takes an unmasked table (until
-  #PRNUM such batches then went to the reference frame loop). Exact by item 3's masked-aliasing argument applied to the group (`tblastx/x_pair_par.rs`
+  #2696 such batches then went to the reference frame loop). Exact by item 3's masked-aliasing argument applied to the group (`tblastx/x_pair_par.rs`
   module doc): two raw diagonals that share a masked cell lie at least P minus the group's extent,
   at least the window, apart along the subject, so the first hit of the later one leaves the cell as
   it leaves a fresh cell. A batch whose groups `LOSAT_X_TBXQSLICE`'s rule cuts keeps unmasked tables

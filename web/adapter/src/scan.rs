@@ -9,6 +9,7 @@
 //! BLASTN and TBLASTX used before session SF, was removed after the application switched to kinds
 //! 1 and 2 (plan DW-38).
 
+mod list;
 mod ncbi;
 
 use std::cell::RefCell;
@@ -18,6 +19,7 @@ use losat::web_adapter::{BytesReader, InputBytes, ReaderConfig, MAX_RECORD_LETTE
 
 use crate::input::{Input, InputReader};
 
+pub use list::RecordList;
 pub(crate) use ncbi::Tally;
 pub use ncbi::{DeflineLines, NcbiScanner, ReaderStop, Residues, Scanned, Sink, WithDeflines};
 
@@ -39,21 +41,40 @@ pub struct ScanRecord {
 }
 
 /// The count of each letter that a record stores: the letters present, in byte order, each with
-/// its count (never 0), so a record keeps as many counts as it has distinct letters.
+/// its count (never 0), so a record keeps as many counts as it has distinct letters. A count has 32
+/// bits, which hold the letters of every record that LOSAT reads (`MAX_RECORD_LETTERS`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResidueCounts(Box<[(u8, u64)]>);
+pub struct ResidueCounts(Box<[(u8, u32)]>);
 
 impl ResidueCounts {
+    /// The counts of the bytes from `first` on, those that are not 0. The scan refuses a record of
+    /// more than `MAX_RECORD_LETTERS` letters at the end of the line that passes them
+    /// (`Records::line_end`), before it takes the counts, and the engine's reader does too.
+    fn new(first: u8, counts: &[u64]) -> Self {
+        let letters = counts.iter().filter(|&&count| count != 0).count();
+        let mut kept = Vec::with_capacity(letters);
+        let present = (first..=u8::MAX)
+            .zip(counts)
+            .filter(|&(_, &count)| count != 0);
+        kept.extend(present.map(|(letter, &count)| {
+            let count = u32::try_from(count).expect("a record's letters fit in 32 bits");
+            (letter, count)
+        }));
+        Self(kept.into_boxed_slice())
+    }
+
     /// The count of `letter` (0 when the record does not store it).
     pub fn get(&self, letter: u8) -> u64 {
         self.0
             .binary_search_by_key(&letter, |&(byte, _)| byte)
-            .map_or(0, |at| self.0[at].1)
+            .map_or(0, |at| u64::from(self.0[at].1))
     }
 
     /// The letters present, in byte order, with their counts.
     pub fn iter(&self) -> impl Iterator<Item = (u8, u64)> + '_ {
-        self.0.iter().copied()
+        self.0
+            .iter()
+            .map(|&(letter, count)| (letter, u64::from(count)))
     }
 
     /// The number of letters present.
@@ -78,13 +99,7 @@ impl ResidueCounts {
     /// The counts of the bytes whose count is not 0 (tests build records with it; the scan's tally is the one producer).
     #[cfg(test)]
     pub fn from_counts(counts: &[u64; 256]) -> Self {
-        Self(
-            (0..=u8::MAX)
-                .zip(counts)
-                .filter(|&(_, &count)| count != 0)
-                .map(|(letter, &count)| (letter, count))
-                .collect(),
-        )
+        Self::new(0, counts)
     }
 }
 
@@ -354,11 +369,13 @@ mod tests {
         assert_eq!(empty.iter().count(), 0);
         assert!(empty.is_empty());
         let scanned = Scanned {
-            records: vec![
+            records: [
                 record("a", 0, residue_counts.clone()),
                 record("b", 40, empty),
                 record("c", 80, residue_counts),
-            ],
+            ]
+            .into_iter()
+            .collect(),
             stop: None,
         };
         crate::columns::captured::take();
@@ -403,13 +420,30 @@ mod tests {
         );
     }
 
+    // A count of every size that a record can have comes back as it was, and one past 32 bits is not
+    // cut to them.
+    #[test]
+    fn residue_counts_hold_the_letters_of_the_longest_record() {
+        let mut counts = [0u64; 256];
+        counts[0x00] = 1;
+        counts[b'A' as usize] = MAX_RECORD_LETTERS;
+        counts[0xff] = u64::from(u16::MAX) + 1;
+        let kept = ResidueCounts::from_counts(&counts);
+        assert_eq!(kept.to_counts(), counts);
+        assert_eq!(kept.get(b'A'), MAX_RECORD_LETTERS);
+        let present = [(0x00, 1), (b'A', MAX_RECORD_LETTERS), (0xff, 65_536)];
+        assert!(kept.iter().eq(present));
+        counts[b'A' as usize] = 1 << 32;
+        assert!(std::panic::catch_unwind(|| ResidueCounts::from_counts(&counts)).is_err());
+    }
+
     // An input without records: the number 0, no frame, and the reader's error that ended the
     // input before its first record, as version 20 gave it.
     #[test]
     fn an_answer_without_records_sends_no_frame() {
         crate::columns::captured::take();
         let mut scanned = Scanned {
-            records: Vec::new(),
+            records: RecordList::default(),
             stop: None,
         };
         assert_eq!(write_answer(&scanned).unwrap(), r#"{"record_count":0}"#);

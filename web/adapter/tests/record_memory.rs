@@ -2,6 +2,7 @@
 //! which the input's length bounds, and the reader keeps what it does not fill for the next one, whatever
 //! records are between, so that a record of 2^30 letters and more, and many long records, fit in the 4 GiB
 //! of a wasm32 module (docs/web/abi_v2.md §3). The runs that gap lines stand for have their place in it.
+//! The index scan's list of the records takes blocks of one length, however many records there are.
 //! The holes between blocks are the allocator's: tests/v_abi.js looks at the module's own size.
 //!
 //! No NCBI counterpart: the memory of LOSAT Web's engine.
@@ -9,10 +10,12 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::io::Read;
+use std::mem::size_of;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use losat::web_adapter::{read_all, BytesReader, FastaInputSource, ReaderConfig, ToTheEnd};
-use losat_web_adapter::input::{double, HostInput};
+use losat_web_adapter::input::{double, HostInput, Input};
+use losat_web_adapter::scan::{read_scanned, RecordList, ScanRecord, WithDeflines};
 use losat_web_adapter::store;
 
 /// The bytes held, the most held at a time and the longest block.
@@ -245,10 +248,23 @@ fn a_record_takes_one_block_that_its_input_bounds() {
         assert!(peak <= input + SMALL, "{shape}: {peak} for {input}");
     }
 
+    // The scan of `register`, alone: its list of many short records behind a long one has no block
+    // longer than the others, where a list in one piece would take megabytes.
+    const SHORT: usize = 50_000;
+    let short = b">s\nACGT\n".repeat(SHORT);
+    let text = [b">a\n", &lines(3_000_000, 80, "\n", false)[..], &short].concat();
+    let config = ReaderConfig::subject("BLASTN", false, true);
+    let sink = WithDeflines::of(&config);
+    LONGEST.store(0, Relaxed);
+    let scanned = read_scanned(Input::from(&text), config, sink, |_| ());
+    let longest = LONGEST.load(Relaxed);
+    assert_eq!(scanned.unwrap().unwrap().0.records.len(), 1 + SHORT);
+    let block = RecordList::BLOCK * size_of::<ScanRecord>();
+    assert_eq!(longest, block, "the longest block of the scan");
+
     // More bytes to come than a block can hold: the request is bounded, and where there is no memory for
     // it the letters grow as they can.
     const MORE: usize = 5_000_000_000;
-    let config = ReaderConfig::subject("BLASTN", false, true);
     for width in [80, ONE] {
         let text = [b">a\n", &lines(3_000_000, width, "\n", false)[..]].concat();
         LONGEST.store(0, Relaxed);

@@ -37,7 +37,7 @@ use losat::web_adapter::{
     DataLineAlphabet, FastaInputSource, ReadError, ReaderConfig, MAX_RECORD_LETTERS,
 };
 
-use super::{ResidueCounts, ScanError, ScanRecord};
+use super::{RecordList, ResidueCounts, ScanError, ScanRecord};
 
 /// Bytes of a regular file that an `ifstream` buffers at once (`FastaStream::new` in
 /// `LOSAT/src/blastinput/fasta_reader/stream.rs`, checked against an independent C++ oracle).
@@ -686,9 +686,7 @@ impl Tally {
                 }
             }
         }
-        let mut letters = Vec::with_capacity(counts.iter().filter(|&&count| count != 0).count());
-        letters.extend((FIRST..).zip(counts).filter(|&(_, count)| count != 0));
-        ResidueCounts(letters.into_boxed_slice())
+        ResidueCounts::new(FIRST, &counts)
     }
 
     /// The counts of the letters of `bytes`, upper-cased.
@@ -699,7 +697,7 @@ impl Tally {
 }
 
 /// What takes the records that the record reader closes and the letters that it stores: the index
-/// scan keeps every record and no letter (`Vec<ScanRecord>`), the reading of records' letters
+/// scan keeps every record and no letter (`RecordList`), the reading of records' letters
 /// (`letters.rs`) keeps the wanted records' letters and no record.
 pub trait Sink {
     /// The next bytes of the data of the record being read: the reader stores the letters that
@@ -719,7 +717,7 @@ pub trait Sink {
     fn defline(&mut self, _bytes: &[u8]) {}
 }
 
-impl Sink for Vec<ScanRecord> {
+impl Sink for RecordList {
     #[inline]
     fn data(&mut self, _bytes: &[u8], _residues: &Residues) {}
 
@@ -743,7 +741,7 @@ pub type DeflineLines = Vec<(usize, Box<[u8]>)>;
 /// The records, with the deflines that the archive may need besides the titles
 /// (`store::archive_deflines`).
 pub struct WithDeflines {
-    pub records: Vec<ScanRecord>,
+    pub records: RecordList,
     pub lines: DeflineLines,
     /// Whether the lines are kept.
     keep: bool,
@@ -756,7 +754,7 @@ impl WithDeflines {
     /// takes its handle (`store::with_inputs`).
     pub fn of(config: &ReaderConfig) -> Self {
         Self {
-            records: Vec::new(),
+            records: RecordList::default(),
             lines: DeflineLines::new(),
             keep: !config.parse_deflines,
             line: Vec::new(),
@@ -1261,7 +1259,7 @@ fn seq_id_refusal(line: &[u8], config: ReaderConfig) -> Option<String> {
 /// that reads the record (line WQA's D10, 2026-11-19).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scanned {
-    pub records: Vec<ScanRecord>,
+    pub records: RecordList,
     pub stop: Option<ReaderStop>,
 }
 
@@ -1283,14 +1281,14 @@ pub struct ReaderStop {
 /// A streaming scan with the reader of a program's input (`config`: kind 1 for nucleotide
 /// input, 2 for protein input, NCBI's data loaders on or off), whose records and letters go to a
 /// sink (`Sink`; the index scan's is the list of the records).
-pub struct NcbiScanner<S = Vec<ScanRecord>> {
+pub struct NcbiScanner<S = RecordList> {
     lines: Lines,
     records: Records<S>,
 }
 
 impl NcbiScanner {
     pub fn new(config: ReaderConfig) -> Self {
-        Self::with_sink(config, Vec::new())
+        Self::with_sink(config, RecordList::default())
     }
 
     /// Ends the input and returns the records and the reader's error that ended them, or the

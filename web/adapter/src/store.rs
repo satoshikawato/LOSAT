@@ -20,7 +20,7 @@ use crate::imported::Supplied;
 use crate::input::Input;
 use crate::json;
 use crate::run::Program;
-use crate::scan::{self, DeflineLines, ScannedReading, WithDeflines};
+use crate::scan::{self, DeflineLines, RecordList, ScannedReading, WithDeflines};
 
 pub const ROLE_QUERY: u32 = 0;
 pub const ROLE_SUBJECT: u32 = 1;
@@ -259,7 +259,7 @@ impl Store {
 fn write_columns(
     columns: &mut ColumnWriter,
     input: u32,
-    scanned: &[scan::ScanRecord],
+    scanned: &RecordList,
     records: &[FastaRecord],
     shown: Option<(u32, bool)>,
 ) -> Result<(), String> {
@@ -427,9 +427,12 @@ pub fn register_inputs<'a>(
     let query_given = || query.whole(scan::scan_ncbi(query, config(ROLE_QUERY)).map(|_| ()));
     let together = reading();
     // The subject of a database is empty and is not checked: the run reads the database.
-    let read = scan::read_scanned(subject, config(ROLE_SUBJECT), Vec::new(), |input| {
-        together.subject(input)
-    })?;
+    let read = scan::read_scanned(
+        subject,
+        config(ROLE_SUBJECT),
+        RecordList::default(),
+        |input| together.subject(input),
+    )?;
     let (subject_scan, subjects) = match read {
         Ok((records, None, _)) if records.is_empty() && !database => {
             return Err(subject_error(empty_query_vector()));
@@ -446,7 +449,7 @@ pub fn register_inputs<'a>(
             return Err(subject_error(before.err().map_or(message, text)));
         }
     };
-    let read = scan::read_scanned(query, config(ROLE_QUERY), Vec::new(), |input| {
+    let read = scan::read_scanned(query, config(ROLE_QUERY), RecordList::default(), |input| {
         together.query(input)
     })?;
     let (query_scan, queries) = match read {
@@ -834,7 +837,7 @@ mod tests {
         assert!(check_scan("query", &scanned, &records, &input).is_ok());
 
         let mut fewer = scanned.clone();
-        fewer.records.truncate(1);
+        fewer.records = scanned.records.iter().take(1).cloned().collect();
         assert!(check_scan("query", &fewer, &records, &input).is_err());
         let mut renamed = scanned.clone();
         renamed.records[1].id = "c".to_string();

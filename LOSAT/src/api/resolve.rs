@@ -53,6 +53,7 @@ pub struct ResolvedDatabase {
     pub molecule: Molecule,
     // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/seqdb.hpp:1129-1154
     /// The paths of its volumes without extension, each once, also those that an alias file names.
+    /// Symbolic links are followed on Unix, as NCBI's database reader follows them.
     pub volumes: Vec<PathBuf>,
     /// The paths of its alias files (`.nal`, `.pal`), also those that another alias file names.
     pub alias_files: Vec<PathBuf>,

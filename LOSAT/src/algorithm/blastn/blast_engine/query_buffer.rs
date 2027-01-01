@@ -1,11 +1,13 @@
 //! The buffer of a query batch's encoded contexts: kept from batch to batch, without a pass that
-//! clears it for each batch.
+//! clears it for each batch that writes the kept block again.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:500-603
 //! NCBI allocates the buffer of each batch and writes a sentinel beside every sequence as it writes
 //! the sequence. So does this buffer: whoever writes a context writes the sentinels before it
 //! (`context_bytes`), on the same thread, and the caller writes those after the last context
-//! (`last_sentinels`). Only the bytes that no batch has reached yet are cleared before that, once.
+//! (`last_sentinels`). Only the bytes of the block that no batch has reached yet are cleared before
+//! that, once. (Where `x_mapped_capacity` adds no room, so anywhere but on 64-bit glibc Linux, a
+//! batch of 1 MiB or more takes a new block if its length is another one, and that is cleared.)
 //!
 //! LOSAT's batch loop keeps one buffer from batch to batch (LOSAT's memory). A buffer freed by each
 //! batch leaves a hole of its size under the blocks allocated after it, and glibc raises its mmap

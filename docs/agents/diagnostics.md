@@ -6047,7 +6047,8 @@ Scheduling (each value computed by one thread with the original function; order 
   query (first context start to last context end; the spans must be in query order and disjoint, else the serial function
   runs) and each query writes its own part with the two calls of the serial function, plus context then minus context.
   With or without this switch, the sentinels before a context are written with the context and those after the last one by
-  the calling thread (`blastn/blast_engine/query_buffer.rs`), so the kept buffer is not cleared for each batch.
+  the calling thread (`blastn/blast_engine/query_buffer.rs`), so a buffer kept from
+  the batch before (64-bit glibc Linux, where it has room for longer batches) is not cleared again.
   Blocks: `par_iter().map().collect()` over the contexts (rayon splits them into ranges; the blocks are per context, the
   jobs are not). Exact because the encoding of a query is a function of its letters, its two context offsets and the block
   length (constant tables, and the reverse-complement table, a `OnceLock` that every caller fills with the same 256

@@ -10695,6 +10695,14 @@ impl TaxdbRun {
         }
     }
 
+    /// The end of a search of a held database that took another run's handle
+    /// ([`TaxdbRun::share_taxdb_of`]): this run has none again, so that starting its next search
+    /// ([`TaxdbRun::begin_search`]) leaves the texts of opening of the other run, whose search may
+    /// have begun, as they are.
+    pub(crate) fn end_sharing(&mut self) {
+        self.lazy.take();
+    }
+
     /// The lookups `lookups` of a load of a sequence of `db` ([`blob_taxids`]) in the run's
     /// taxonomy database `taxdb`: what each lookup that wrote a text wrote, by taxid, in the order
     /// of the lookups ([`TaxdbRun::volume_load`]). The texts of opening come with the run's first

@@ -16,6 +16,7 @@ use super::error::Error;
 use super::held::HeldDatabases;
 use super::input::Inputs;
 use super::search::Search;
+use crate::algorithm::blastp::blast_engine::DomainRun;
 use crate::blastinput::ncbi_environment::{
     log_file, run_messages_follow_log, ApplicationSettings, ApplicationStart, DiagTarget, TextPlace,
 };
@@ -207,14 +208,14 @@ impl HeldStart {
     /// changed on disk or is gone, a file is where the look-up of a name found none, or the system
     /// refused a file ([`FilesRead::changed`]), so that the call opens them again as a call of its
     /// own does. Every slot is emptied: the total for the mixer's size is read from the files too.
-    /// Else only an opening's error that the call before left is dropped.
+    /// Else the databases start a run ([`HeldDatabases::begin_run`]).
     pub(super) fn begin_call(&mut self) {
         match self.files.as_ref().filter(|files| files.changed()) {
             Some(files) => {
                 files.forget();
                 self.databases = Default::default();
             }
-            None => self.databases.drop_failed_openings(),
+            None => self.databases.begin_run(),
         }
     }
 
@@ -456,9 +457,13 @@ impl<'a> CallStart<'a> {
         &self.command.0
     }
 
-    /// The call's parsed argv, for a step that takes its own (each group of `run`, each batch).
+    /// The call's parsed argv, for a step that takes its own (each group of `run`, each batch),
+    /// with what its searches share of deltablast's domain search ([`give_domain_run`]).
     pub(super) fn command(&self) -> Commands {
-        self.command.0.clone()
+        let mut command = self.command.0.clone();
+        let held = self.held.get();
+        give_domain_run(&mut command, &held.settings, &held.databases.domain);
+        command
     }
 
     /// Whether the call is a dry run, which ends here: the start, the parse with the call's kind
@@ -548,8 +553,8 @@ impl<'a> CallStart<'a> {
 /// them only where a report looks every taxid up): `api::run`'s call (`CallStart`) and LOSAT
 /// Web's run (`web/adapter`, with the settings of its start) give it, so that a `-subject` search
 /// finds `taxdb.bti` where its command line finds it. A search of `-db` asks its database instead
-/// and reads none of it. rpsblast, rpstblastn and deltablast, which search no records, keep their
-/// arguments.
+/// and reads none of it. rpsblast and rpstblastn, which search no records, keep their arguments,
+/// and so does deltablast, whose `-subject` search the library and LOSAT Web do not run.
 pub fn give_subject_taxdb(command: &mut Commands, settings: &ApplicationSettings) {
     let setting = Some(crate::algorithm::common::database::TaxdbSetting::of(
         settings,
@@ -566,6 +571,20 @@ pub fn give_subject_taxdb(command: &mut Commands, settings: &ApplicationSettings
         | Commands::Rpstblastn(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => {}
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:244-259
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:195-215
+// NCBI's application opens `-rpsdb` with its own settings, for its one run.
+/// Gives deltablast's search `command`, of `-db` or of `-subject`, the domain search's state of its
+/// run: `domain`, that of the run's databases (`HeldDatabases::domain`), with the settings
+/// `settings` of the run's start, by which a search of records finds `-rpsdb`. The one place that
+/// gives it; nothing for the other programs, which have no domain search. LOSAT Web runs no
+/// deltablast, so its run gives none.
+fn give_domain_run(command: &mut Commands, settings: &ApplicationSettings, domain: &DomainRun) {
+    if let Commands::Deltablast(args) = command {
+        args.domain_run = domain.with_settings(settings);
     }
 }
 

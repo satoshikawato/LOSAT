@@ -1673,3 +1673,77 @@ fn a_call_over_a_held_start_loads_no_configuration() {
     assert_eq!(over_held.reports, plain.reports);
     assert!(call(None).is_err(), "a start of its own reads the file");
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:195-215
+/// Each command of a call (`CallStart::command`) gets the domain search's state of the call's
+/// databases, by which the searches of the call open deltablast's `-rpsdb` once; the other programs
+/// get nothing.
+#[test]
+fn the_commands_of_a_call_share_its_domain_database() {
+    use crate::algorithm::common::database::SEARCH_OPENINGS;
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink, ReportOutputs};
+    use std::sync::atomic::Ordering::Relaxed;
+    let test = "the_commands_of_a_call_share_its_domain_database";
+    if !crate::lib_child_support::in_child(module_path!(), test, &[]) {
+        return;
+    }
+    let delta = "tests/db_search/delta";
+    let parse = |program: &str| {
+        let subject = format!("{delta}/subj_serpin.faa");
+        let argv = ["losat", program, "-query", "q.faa", "-subject", &subject];
+        crate::cli::try_parse_from(argv).unwrap().command
+    };
+    let read = |name: &str| {
+        let bytes = std::fs::read(format!("{delta}/{name}")).unwrap();
+        crate::api::read_fasta(Program::Psiblast, crate::api::Role::Query, &bytes).unwrap()
+    };
+    let (query, subject) = (read("q_serpin.faa"), read("subj_serpin.faa"));
+    // `validate` refuses deltablast, so the start is blastp's with deltablast's arguments.
+    let blastp = validate(Program::Blastp, &[]).unwrap();
+    let inputs = Inputs::new(&query, &subject);
+    let mut start = CallStart::new(&blastp, inputs, &[], None, &mut Vec::new()).unwrap();
+    // Each search parses its arguments anew, so only the call's databases join the searches.
+    let mut search = || {
+        start.command.0 = parse("deltablast");
+        let Commands::Deltablast(mut args) = start.command() else {
+            panic!("deltablast's arguments");
+        };
+        args.rpsdb = format!("{delta}/deltatest").into();
+        let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
+        let mut outputs = ReportOutputs {
+            formats: vec![FormatOutput {
+                outfmt: b"6",
+                sink: OutputSink::Writer(&mut report),
+                refusal: FormatRefusal::FailsCall,
+            }],
+            diagnostics: &mut diagnostics,
+            later_warnings: None,
+            hits: None,
+            observer: None,
+            other_outfmts: &[],
+            html_posts: None,
+        };
+        let args = args.into_blastp_args().unwrap();
+        let end = crate::api::QueryEnd::Input;
+        crate::api::local_blast::run_local_blastp(
+            args,
+            &query,
+            &end,
+            &subject,
+            "",
+            "",
+            &mut outputs,
+        )
+        .unwrap();
+        drop(outputs);
+        report
+    };
+    let before = SEARCH_OPENINGS.load(Relaxed);
+    let first = search();
+    assert!(!first.is_empty());
+    assert_eq!(search(), first);
+    assert_eq!(SEARCH_OPENINGS.load(Relaxed) - before, 1);
+    start.command.0 = parse("psiblast");
+    let argv = format!("{:?}", start.command_ref());
+    assert_eq!(format!("{:?}", start.command()), argv);
+}

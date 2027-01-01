@@ -4949,10 +4949,10 @@ fn run_batch_loop(
                                         &db_code,
                                     )
                                 };
+                                crate::utils::stop::check()?;
                                 // The first HSP of each subject whose row reads it, in report order (a
                                 // subject's HSPs follow each other): the engine's identities are counted
                                 // only for `nident` alone, until one of the subject's rows reads it.
-                                crate::utils::stop::check()?;
                                 let shown: Vec<&TblastxHsp> = match rows {
                                     SubjectFetch::Every => ordered[from..to].iter().collect(),
                                     SubjectFetch::Never => Vec::new(),

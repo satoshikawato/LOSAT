@@ -435,8 +435,8 @@ impl TranslatedRpsSearch {
             if states.is_empty() {
                 break;
             }
-            // (Also the look after the merge of the volume before. The caller, `search`, drops what
-            // a stopped window returns.)
+            // (Also the look after the merge of the volume before. The caller,
+            // `run_query_batches`, drops what a stopped window returns.)
             if pool.stop().asked() {
                 return outcome;
             }
@@ -499,6 +499,10 @@ impl TranslatedRpsSearch {
             let prelim_lengths = units.prelim_lengths(unit, options.effective_search_space);
             let mut prelim_spaces: Option<Vec<i64>> = prelim_lengths.map(|_| Vec::new());
             for batch in 0..states.len() {
+                // (The first volume's score blocks of every frame are made here.)
+                if pool.stop().asked() {
+                    return outcome;
+                }
                 let WindowBatch {
                     prepared,
                     parameters,
@@ -790,6 +794,9 @@ impl TranslatedRpsSearch {
             }
         }
         for (batch, state) in states.into_iter().enumerate() {
+            if pool.stop().asked() {
+                break;
+            }
             outcome[batch] = Some(Ok(state.results(options.scoring)));
         }
         outcome

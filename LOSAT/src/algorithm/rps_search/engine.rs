@@ -1037,7 +1037,7 @@ impl RpsRun<'_> {
             let (q_idx, context) = units[unit];
             let frame = &self.queries[q_idx].frames[context];
             // Once the caller asked to stop, a unit is taken and left empty (the results are dropped,
-            // `rps_hooks::rps_search`).
+            // `rps_hooks::rps_search`, `rpstblastn::search`).
             let searched = if stop.asked() {
                 Ok(Vec::new())
             } else {

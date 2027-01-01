@@ -1,17 +1,17 @@
-//! An RPSBLAST or RPSTBLASTN search that its caller stops inside a query batch: in a volume's units, scans,
-//! extensions and tracebacks and between two volumes, the call gives `Stopped` and no part of a
-//! result, and leaves the `Search` and the thread as they were.
+//! An RPSBLAST or RPSTBLASTN search that its caller stops inside a query batch: in a volume's
+//! units, scans, extensions and tracebacks and between two volumes, the call gives `Stopped` and no
+//! part of a result, and leaves the `Search` and the thread as they were.
 //!
 //! NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:347-354
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:571, 851
 
 use std::path::Path;
 
+use super::several_formats::codon;
 use super::stop_support::{
     search, stop_everywhere, stop_in_the_second_batch, stop_while_written, times_from_a_stop_at,
     watched, Case,
 };
-use super::several_formats::codon;
 use super::support::{read_records, temp_path};
 use crate::api::session::profile_files_tests::profile_database;
 use crate::api::Program;

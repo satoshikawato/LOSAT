@@ -267,6 +267,10 @@ impl RpsPrelim<'_> {
         out: &mut Vec<BlastpPreliminaryHsp>,
     ) -> Result<()> {
         search_context(subject_seq, out, frame, self.program, |piece, list| {
+            // (Of a context above `MAX_DBSEQ_LEN` letters, the chunks left.)
+            if self.word.stop.asked() {
+                return Ok(());
+            }
             self.search_chunk(scratch, piece, frame, list)
         })
     }

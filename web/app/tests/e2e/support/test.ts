@@ -20,8 +20,8 @@
 // them). A stall of a page's call, as press-stays.spec.ts:180's on CI, otherwise said only "Test
 // timeout of 120000ms exceeded". stalled-test.spec.ts fails where a test runs without the fixture.
 //
-// A test of the `context` (or support/profile.ts's `profile`) fixture also fails where the page's own rendering threw an
-// exception (support/page-errors.ts).
+// A test of the `context` (or support/profile.ts's `profile`) fixture also fails where the page threw an exception that
+// LOSAT Web did not catch (support/page-errors.ts).
 import { test as base, type TestInfo } from '@playwright/test';
 import { RENAMED_NAMES_FILE, renameUnuploadable } from './artifact-names';
 import { watchStalledTest } from './browser-threads';

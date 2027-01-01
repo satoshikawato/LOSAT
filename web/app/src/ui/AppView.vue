@@ -117,7 +117,7 @@ function lazyPanel<T extends Component>(part: string, loader: () => Promise<{ de
   ]);
   const missing = () => withRemedy(`${part} could not be loaded.`, resultsHeld.value);
   // Empty for a tab: the notice above the tabs says that it could not be loaded, and what to do.
-  const errorComponent = place(() => (inPlace ? [h('p', { class: 'error', 'data-testid': 'part-missing' }, missing())] : []));
+  const missingComponent = place(() => (inPlace ? [h('p', { class: 'error', 'data-testid': 'part-missing' }, missing())] : []));
   const failed = ref(false);
   let loading: Promise<T> | undefined;
   const load = (): Promise<T> =>
@@ -130,7 +130,9 @@ function lazyPanel<T extends Component>(part: string, loader: () => Promise<{ de
         throw error;
       },
     ));
-  return { component: defineAsyncComponent({ loader: load, loadingComponent, errorComponent, delay: 400 }), failed, load };
+  // Not as its `errorComponent`: Vue then also writes the error, which the page has already said, to the console.
+  const component = defineAsyncComponent<Component>({ loader: () => load().catch(() => missingComponent), loadingComponent, delay: 400 });
+  return { component, failed, load };
 }
 const tabName = (tab: MainTab) => `The ${[...MAIN_TABS, ...TOOL_TABS].find((each) => each.value === tab)!.label} tab`;
 const resultsLazy = lazyPanel(tabName('results'), () => import('./ResultsPanel.vue'));

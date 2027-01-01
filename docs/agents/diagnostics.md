@@ -8045,6 +8045,10 @@ Scheduling (each value computed by one thread with the original function; order 
   `-word_size 3` (the rank 4 KiB), and 2 MiB at `-word_size 4`, or 4 MiB where a table keeps more cells than 16 bits
   number (the rank 128 KiB); it lies in the regions of the batch's tables and goes with them. `LOSAT_X_STATS` prints
   `[X_STATS] TBXCELLMAP tables= wide=` (the maps made, and those of 32-bit numbers).
+  One thread, GitHub's runners, paired rounds against dev db80e693c5, reports equal (arm64: Neoverse N2 and V3; x86-64:
+  AMD and Intel; 2027-01-01): wall time with a query of 1,500 bases ×0.73 to 0.78 on arm64 and ×0.72 to 0.77 on x86-64,
+  with five such queries ×0.75 to 0.83 on both, with 300 bases ×0.93 to 0.98 and ×0.89 to 0.94; max RSS ×0.998 to
+  1.010. WebAssembly in Node 24 against `=0`: ×0.93, ×0.90 and no change.
 - `LOSAT_X_TBXSCANBYTE=1` TBLASTX (speed; in the strict set from the pull request that added it,
   2026-11-16, on by default; `=0` turns it off; `tblastx/x_scan_bf.rs` `x_scan_subject_byte`): the
   unit path's group tables of the full backbone, those `LOSAT_X_TBXSCANBF` leaves to NCBI's loop

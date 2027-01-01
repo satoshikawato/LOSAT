@@ -152,7 +152,7 @@ fn a_query_with_alignments_of_several_profiles_is_reported_alike_at_every_thread
 // blast_extend.c:167-178, blast_extend.h:57-60: with this window the hits of a batch's second search
 // (rpsblast's second query, rpstblastn's frame +2 of its first) have offsets above 2^30 in the diagonal
 // table, where NCBI's signed field of 31 bits reads back negative and its two-hit finder drops them: a
-// bug that LOSAT does not copy (PD-LOSAT-NCBI-DEFECTS). NCBI reports them with the default window.
+// bug that LOSAT does not copy (PD-LOSAT-NCBI-DEFECTS #2735). NCBI reports them with the default window.
 #[test]
 fn a_window_just_below_2p29_loses_no_hit_of_a_batchs_second_search() {
     let (_dir, db) = unpacked("rps_mini", &PARTS, "rps_mini");

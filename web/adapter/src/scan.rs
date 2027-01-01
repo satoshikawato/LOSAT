@@ -50,16 +50,14 @@ impl ResidueCounts {
     /// The counts of the bytes from `first` on, those that are not 0. The scan refuses a record of
     /// more than `MAX_RECORD_LETTERS` letters at the end of the line that passes them
     /// (`Records::line_end`), before it takes the counts, and the engine's reader does too.
-    fn new(first: u8, counts: &[u64]) -> Self {
-        let letters = counts.iter().filter(|&&count| count != 0).count();
-        let mut kept = Vec::with_capacity(letters);
-        let present = (first..=u8::MAX)
-            .zip(counts)
-            .filter(|&(_, &count)| count != 0);
-        kept.extend(present.map(|(letter, &count)| {
-            let count = u32::try_from(count).expect("a record's letters fit in 32 bits");
-            (letter, count)
-        }));
+    fn new<const N: usize>(first: u8, counts: &[u64; N]) -> Self {
+        let mut kept = Vec::with_capacity(counts.iter().filter(|&&count| count != 0).count());
+        for (at, &count) in counts.iter().enumerate() {
+            if count != 0 {
+                let count = u32::try_from(count).expect("a record's letters fit in 32 bits");
+                kept.push((first + at as u8, count));
+            }
+        }
         Self(kept.into_boxed_slice())
     }
 

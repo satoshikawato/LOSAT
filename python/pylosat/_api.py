@@ -933,7 +933,8 @@ class Search:
         `output.write(data)` gets a `bytes` object and returns how many bytes it took, from 1 to
         `len(data)`; the rest is written again. `None` means that it took them all, except from an
         `io.RawIOBase`, where it means none, which raises `BlockingIOError`. A search that ends, well
-        or not, flushes `output` where it has a `flush`; it is never closed. Every call of `output`
+        or not, flushes `output` where it has a `flush`; it is never closed. A FASTA input that cannot
+        be read raises before the search, and `output` is not used. Every call of `output`
         comes from the calling thread, while the search runs on a thread of its own and waits for a
         slow `output`; `output` may call pylosat itself.
 

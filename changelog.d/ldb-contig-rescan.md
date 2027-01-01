@@ -1,3 +1,2 @@
-- BLASTN: searches with `-task blastn` on several threads against a database of long sequences, or of contigs of about
-  20,000 letters and more, are faster: LOSAT no longer searches most of these sequences a second time to give the hits
-  of one thread. Searches against shorter contigs take the same time as before. The reports do not change.
+- BLASTN: searches with `-task blastn` on several threads against a database of a few long sequences are faster: the
+  threads that have no sequence left to search share the work on the long ones. The reports do not change.

@@ -1002,17 +1002,29 @@ fn notes_in(found: &HandOver) -> Vec<(usize, bool)> {
         .collect()
 }
 
+/// A chunk's hits in one bucket, where an alignment over the whole chunk keeps the run open and, every
+/// word's length, each of `copies` other diagonals has a hit whose alignment is its word. Every hit
+/// inserts, and from the second round on each has a note: nothing but the room of the notes bounds them.
+fn crowded_hits(len: i32, bucket: i32, copies: i32) -> Vec<Hit> {
+    let mut hits = vec![hit(bucket, 0, len)];
+    for s_off in (0..len - 28).step_by(28) {
+        hits.extend((1..=copies).map(|copy| hit(bucket + 512 * copy, s_off, s_off + 28)));
+    }
+    hits
+}
+
 /// A sequence that hard masks cut into many short chunks: the notes of all its chunks so far hold at
 /// most a quarter of a byte for each of their letters and the bytes of the table's fixed arrays once,
 /// also where a stage is split. Searched in jobs of 50 chunks by another table, as the pool does, each
 /// job does, whatever that table searched before it. A chunk past that drops its notes alone, and every
-/// form gives the one-thread decisions.
+/// form gives the one-thread decisions. (The crowded chunks of a job would have about twice its room,
+/// and each of them less than the fixed part of it.)
 #[test]
 fn the_notes_of_many_short_chunks_share_one_room() {
     const JOB: usize = 50;
     let mut rng = Rng(0xBF58_476D_1CE4_E5B9);
     let (mut kept, mut given_up, mut kept_after) = (0, 0, 0);
-    let (mut stand, mut again) = (0, 0);
+    let (mut stand, mut again, mut fullest) = (0, 0, 0);
     for case in 0..8 {
         let mut ncbi = DiagHashTable::new(0);
         let mut checks = [OrdinalCheck::new(0), OrdinalCheck::new(0)];
@@ -1027,6 +1039,7 @@ fn the_notes_of_many_short_chunks_share_one_room() {
                     let hits = match rng.below(4) {
                         0 => repeat_hits(&mut rng, len, 60, (171, 30), 40),
                         1 => repeat_hits(&mut rng, len, 60, (512, 6), 700),
+                        2 => crowded_hits(len, [3, 7, 11][rng.below(3) as usize], 12),
                         _ => chunk_hits(&mut rng, len, false),
                     };
                     (len, hits)
@@ -1042,6 +1055,7 @@ fn the_notes_of_many_short_chunks_share_one_room() {
                     bytes += more;
                     let most = letters / 4 + FIXED_BYTES;
                     assert!(bytes <= most, "{at}: {bytes} bytes of {most}");
+                    fullest = fullest.max(100 * bytes / most);
                     kept += usize::from(more > 0);
                     given_up += usize::from(dropped);
                     kept_after += usize::from(before && more > 0);
@@ -1103,8 +1117,10 @@ fn the_notes_of_many_short_chunks_share_one_room() {
     }
     eprintln!(
         "chunks with notes {kept} (after one without them {kept_after}), that dropped them {given_up}; \
-         sequences that stand {stand}, searched again {again}"
+         at most {fullest} % of a stretch's room taken; sequences that stand {stand}, searched again \
+         {again}"
     );
+    assert!(fullest >= 90, "no stretch has notes for its whole room");
     for reached in [kept, kept_after, given_up, stand, again] {
         assert!(reached > 0);
     }

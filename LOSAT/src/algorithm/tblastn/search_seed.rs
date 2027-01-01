@@ -8,7 +8,15 @@ use crate::algorithm::common::translated_chunks::{
     frame_length, x_unmasked_chunks, TranslatedChunk, NCBI_FRAMES,
 };
 use crate::algorithm::tblastx::blast_aascan::BlastOffsetPair;
-use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{XCompressedLookup, X_TBLASTN};
+use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
+    x_bx_build_compressed_lookup, x_s4, XBxCompressedLookup, XCompressedLookup, XS4Table, X_TBLASTN,
+};
+
+/// PROBE TBN-C6-S4: dev's table, or BLASTX's.
+pub(super) enum XTbnTable {
+    Dev(XCompressedLookup),
+    S4(XS4Table),
+}
 #[cfg(test)]
 use crate::algorithm::tblastx::lookup::{build_ncbi_lookup, build_ncbi_lookup_for_profile};
 use crate::algorithm::tblastx::translation::QueryFrame;
@@ -163,7 +171,7 @@ pub(super) struct XScanPlan {
 /// table of word sizes 5 to 7 (`eCompressedAaLookupTable`, tblastn-fast).
 pub(super) enum XPlanLookup {
     Aa(std::sync::Arc<crate::algorithm::tblastx::lookup::BlastAaLookupTable>),
-    Compressed(std::sync::Arc<XCompressedLookup>),
+    Compressed(std::sync::Arc<XTbnTable>),
 }
 
 /// The compressed lookup table of a query set (word sizes 5 to 7), kept for all its subjects as
@@ -175,7 +183,7 @@ pub(super) enum XPlanLookup {
 #[derive(Default)]
 pub(super) struct XCompressedSide {
     /// The outcome of the query set's one build: the table, or the build's `NativeError`.
-    table: std::sync::OnceLock<Result<std::sync::Arc<XCompressedLookup>, NativeError>>,
+    table: std::sync::OnceLock<Result<std::sync::Arc<XTbnTable>, NativeError>>,
     /// Held while `table` is being built (on the builder's thread alone: no pool task waits on
     /// it while it runs others).
     in_progress: std::sync::Mutex<()>,
@@ -186,8 +194,8 @@ pub(super) struct XCompressedSide {
 impl XCompressedSide {
     fn table(
         &self,
-        build: impl FnOnce() -> Result<XCompressedLookup>,
-    ) -> Result<std::sync::Arc<XCompressedLookup>> {
+        build: impl FnOnce() -> Result<XTbnTable>,
+    ) -> Result<std::sync::Arc<XTbnTable>> {
         if let Some(outcome) = self.table.get() {
             return Ok(outcome.clone()?);
         }
@@ -225,7 +233,7 @@ fn x_build_compressed(
     word_length: usize,
     // The query set's frames as the table's query, made once for the batch (`x_scan_plan`).
     x_frames: Option<&[QueryFrame]>,
-) -> Result<XCompressedLookup> {
+) -> Result<XTbnTable> {
     use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
         x_tbn_build_compressed_lookup, x_tbn_build_compressed_lookup_of,
     };
@@ -240,16 +248,24 @@ fn x_build_compressed(
         crate::algorithm::tblastx::lookup::x_lookup_query_for_profile(&query_frames, word_length);
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1303-1310
     // Dispatch point: the words of BLOSUM62 (the default) or of the search's other matrix.
+    if x_s4() > 0 && matrix == ScoringMatrix::Blosum62 {
+        let built = match word_length {
+            5 => x_bx_build_compressed_lookup::<5>(threshold, &query, &locations, 1),
+            6 => x_bx_build_compressed_lookup::<6>(threshold, &query, &locations, 1),
+            _ => x_bx_build_compressed_lookup::<7>(threshold, &query, &locations, 1),
+        };
+        return Ok(XTbnTable::S4(XS4Table(built.expect("word sizes 5 to 7")?)));
+    }
     let built = if matrix == ScoringMatrix::Blosum62 {
         x_tbn_build_compressed_lookup(word_length, threshold, &query, &locations)
     } else {
         x_tbn_build_compressed_lookup_of(matrix, word_length, threshold, &query, &locations, 1)
     };
-    Ok(built.ok_or_else(|| {
+    Ok(XTbnTable::Dev(built.ok_or_else(|| {
         anyhow::anyhow!(
             "-word_size {word_length} (the compressed lookup table) is not supported by LOSAT's TBLASTN"
         )
-    })??)
+    })??))
 }
 
 /// The compressed table of a scan plan (`x_scan_plan`, word sizes 5 to 7) and its longest chain,
@@ -279,17 +295,23 @@ fn x_compressed_plan_lookup(
         )
     })?;
     let longest_chain = match &*table {
-        XCompressedLookup::Reference(table) => table.longest_chain,
-        XCompressedLookup::Flat(table) => table.longest_chain,
+        XTbnTable::Dev(XCompressedLookup::Reference(table)) => table.longest_chain,
+        XTbnTable::Dev(XCompressedLookup::Flat(table)) => table.longest_chain,
+        XTbnTable::S4(XS4Table(XBxCompressedLookup::Reference(table))) => table.longest_chain,
+        XTbnTable::S4(XS4Table(XBxCompressedLookup::Flat(table))) => table.longest_chain,
+        XTbnTable::S4(XS4Table(XBxCompressedLookup::Wide(table))) => table.longest_chain,
     };
     Ok((XPlanLookup::Compressed(table), longest_chain))
 }
 
 /// The word length of a compressed table (`BlastCompressedAaLookupTable::word_length`).
-fn x_compressed_word_length(table: &XCompressedLookup) -> i32 {
+fn x_compressed_word_length(table: &XTbnTable) -> i32 {
     match table {
-        XCompressedLookup::Reference(table) => table.word_length,
-        XCompressedLookup::Flat(table) => table.word_length,
+        XTbnTable::Dev(XCompressedLookup::Reference(table)) => table.word_length,
+        XTbnTable::Dev(XCompressedLookup::Flat(table)) => table.word_length,
+        XTbnTable::S4(XS4Table(XBxCompressedLookup::Reference(table))) => table.word_length,
+        XTbnTable::S4(XS4Table(XBxCompressedLookup::Flat(table))) => table.word_length,
+        XTbnTable::S4(XS4Table(XBxCompressedLookup::Wide(table))) => table.word_length,
     }
 }
 
@@ -1735,7 +1757,7 @@ pub(super) fn x_scan_unit_of<const CLAMP: bool>(
 /// the standard table's scan keeps its code.
 #[inline(never)]
 fn x_scan_compressed_call(
-    table: &XCompressedLookup,
+    table: &XTbnTable,
     subject: &[u8],
     (left, right): (i32, i32),
     pairs: &mut [BlastOffsetPair],
@@ -1744,11 +1766,18 @@ fn x_scan_compressed_call(
 ) -> i32 {
     let range = [(left, right)];
     match table {
-        XCompressedLookup::Reference(table) => {
+        XTbnTable::Dev(XCompressedLookup::Reference(table))
+        | XTbnTable::S4(XS4Table(XBxCompressedLookup::Reference(table))) => {
             table.scan_subject(subject, &range, pairs, pair_capacity, scan_range)
         }
+        XTbnTable::S4(XS4Table(XBxCompressedLookup::Flat(table))) => {
+            table.x_scan_by_blocks::<X_TBLASTN>(subject, &range, pairs, pair_capacity, scan_range)
+        }
+        XTbnTable::S4(XS4Table(XBxCompressedLookup::Wide(table))) => {
+            table.x_scan_by_blocks::<X_TBLASTN>(subject, &range, pairs, pair_capacity, scan_range)
+        }
         // EXPERIMENT (LOSAT_X_CLUTBLOCK): by blocks on CPUs with vector forms, the same pairs.
-        XCompressedLookup::Flat(table) => {
+        XTbnTable::Dev(XCompressedLookup::Flat(table)) => {
             table.x_scan_by_blocks::<X_TBLASTN>(subject, &range, pairs, pair_capacity, scan_range)
         }
     }

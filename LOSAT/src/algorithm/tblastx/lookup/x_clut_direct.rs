@@ -7601,6 +7601,26 @@ pub(crate) enum XCompressedLookup {
     Flat(XFlatCompressedLookup),
 }
 
+/// PROBE TBN-C6-S4: TBLASTN's table on BLASTX's builder; arm 2 gives its vectors back.
+pub(crate) struct XS4Table(pub(crate) XBxCompressedLookup);
+impl Drop for XS4Table {
+    fn drop(&mut self) {
+        if x_s4() == 2 && !std::thread::panicking() {
+            match &mut self.0 {
+                XBxCompressedLookup::Reference(_) => {}
+                XBxCompressedLookup::Flat(table) => x_give_back_flat(table),
+                XBxCompressedLookup::Wide(table) => x_give_back_wide_flat(table),
+            }
+        }
+    }
+}
+pub(crate) fn x_s4() -> u8 {
+    static ON: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("LOSAT_TMP_S4").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+    })
+}
+
 /// BLASTX's compressed lookup table: the reference table, or flat with `u16` query offsets, or flat
 /// with `i32` offsets for a query batch of more than `X_U16_LETTERS` letters (several queries in
 /// one batch are not split, so a batch that reaches 10002 letters with a long last query keeps it

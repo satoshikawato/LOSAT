@@ -375,9 +375,17 @@ def test_a_stream_of_other_columns_is_no_table(plain):
         # Text that may be null, which no column of a report is.
         table.append_column("stitle", texts.cast("large_string")),
         table.rename_columns({"evalue": "stitle"}),
+        # One column twice.
+        table.append_column(table.schema.field("evalue"), table["evalue"]),
     ):
         with pytest.raises(ValueError, match="does not hold a table"):
             read(other)
+    # A start that no search gives, as a damaged pickle can hold.
+    least = -(2**63)
+    at = table.column_names.index("qstart")
+    starts = pyarrow.array([least] * len(table))
+    hsp = read(table.set_column(at, table.schema.field(at), starts))[0]
+    assert hsp.query_range == slice(least, plain.hsps[0].q_end, 1)
 
 
 def test_a_search_without_hits_has_the_columns_and_their_types(inputs):

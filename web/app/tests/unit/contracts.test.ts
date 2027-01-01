@@ -2,17 +2,16 @@
 // The OPFS store and the cross-worker channel run the same suites in a browser
 // (tests/e2e/contracts.spec.ts).
 import { describe, expect, it } from 'vitest';
-import { RunOutputWriter, sha256Hex } from 'losat';
+import { RunOutputWriter } from 'losat';
 import type { RunOutputMessage, RunOutputSink } from 'losat/ports';
-import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
-import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { BLOCK_STORE_CASES } from '../contract/block-store.contract';
 import { ENGINE_INPUT_CASES } from '../contract/engine-input.contract';
 import { RECORD_SCANNER_CASES } from '../contract/record-scanner.contract';
 import { RUN_OUTPUT_CASES, type RemoteWriter } from '../contract/run-output.contract';
-import { NodeInflater } from './support/node-inflater';
+import { testData } from './support/services';
 
 describe('BlockStore contract: memory', () => {
   for (const contractCase of BLOCK_STORE_CASES) {
@@ -48,16 +47,7 @@ describe('Run output contract: DataService with the memory store, in one thread'
   for (const contractCase of RUN_OUTPUT_CASES) {
     it(contractCase.name, async () => {
       const store = new MemoryBlockStore();
-      let token = 0;
-      const data = new DataService({
-        session: { store, cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-        scanner: new FakeScanner(),
-        inflater: new NodeInflater(),
-        checker: new FakeInputChecker(),
-        letters: new FakeLetterReader(),
-        digest: sha256Hex,
-        newToken: () => `token-${++token}`,
-      });
+      const data = testData({ store });
       await contractCase.run({
         data,
         writer: async (output) => localWriter(output),

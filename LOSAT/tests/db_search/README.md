@@ -5173,7 +5173,8 @@ be gone, or have lost its `.reject` ending; the rows of the other programs are a
           -outfmt maskinfo_asn1_bin -out own_X.asnb
       makeblastdb -in own_X.faa -dbtype prot -title own_X -out own_X -parse_seqids -mask_data own_X.asnb
 
-  Rows `db.dbmaskp.own.lcase.*` (`own_a` alone, NCBI's own run): with `-lcase_masking` too, -outfmt 2 and 4 show the database's masks.
+  Rows `db.dbmaskp.own.lcase.*` (`own_a` alone, NCBI's own run): with `-lcase_masking` too, -outfmt 1 to 4
+  show the database's masks (in 1 and 3 only letters that differ show it).
 
 - `dlz/qown_lc.faa` (`sp|P01003.1|`, letters 5 to 15 in lower case) against `dlz/wdom2`, whose first profile has that id: row
   `db.dlz.rps.own.lcase.0`. NCBI draws the query's lower case at the profile's positions

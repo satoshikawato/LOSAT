@@ -1737,7 +1737,8 @@ fn store(
 }
 
 impl FormatObserver for RangeRecorder {
-    fn round_begin(&mut self, query: usize, round: u32) {
+    // The subject is 0 in psiblast's rounds (deltablast's `-subject` records alone have others).
+    fn round_begin(&mut self, query: usize, round: u32, _subject: usize) {
         if self.rounds {
             self.parts.push(RecordedPart::new(query, Some(round)));
             self.current = self.parts.len() - 1;

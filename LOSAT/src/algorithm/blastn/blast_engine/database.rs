@@ -1745,8 +1745,8 @@ fn search_block<T, R>(
 /// With `parallel`: rounds of blocks. The blocks of a round are read and searched in
 /// parallel with a scratch per worker (`map_init`, `new_scratch` with `ScratchUse::Worker`:
 /// what it searched before a sequence changes from one execution to the next, so the merge
-/// makes each sequence's decisions those of the one-thread loop, `diag_spec.rs`; not with two
-/// hits where stored soft masks are out of order), as the
+/// makes each sequence's decisions those of the one-thread loop, `diag_spec.rs`; a search that
+/// follows one table comes without `parallel`, `ScanBatch::one_table`), as the
 /// parallel `-subject` path searches its subjects. The round's results are merged
 /// in ordinal order and its blocks dropped before the next round is read: a worker holds
 /// one block at a time, so the sequence memory is bounded by the threads and the block

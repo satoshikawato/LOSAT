@@ -515,7 +515,8 @@ scratch directories. A suite root declares it once (`#[path = "../support/mod.rs
 its files write `use crate::support::{losat, LosatCommand};`. Every suite declares it, and
 a new file uses it; a run that starts the binary through another program gives that command to `clean`
 (the binary's path: `losat().get_program()`). A test that every program's output format file repeats has one
-body in `support/formats/`; the program's file keeps the `#[test]` function and calls it. The files
+body in `support/formats/`, one that the `run_local_<program>.rs` files repeat in
+`support/run_local_bodies.rs`; the program's file keeps the `#[test]` function and calls it. The files
 that clean the environment themselves or declare the older helper directories (`temp_support/`,
 `reach_support/`, `run_local_support/`) are not converted yet. A helper module is compiled once per file that
 declares it, so a `static` in it is per copy, and a name it makes needs `module_path!()`.

@@ -494,7 +494,7 @@ frames. BLASTX rows are the rows of outfmt 0: the query translated in its frame 
 `-query_gencode` (`query_frame` 1 to 3 or -1 to -3; residues of the query's masked
 regions in lowercase) and the protein subject (`subject_frame` null); with `-query_loc` and
 `-subject_loc` the coordinates and `query_frame` are those of the whole records, as outfmt 6
-prints them.
+prints them. BLASTP and PSI-BLAST rows, too, have the masked residues of outfmt 0 in lowercase.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -1030,6 +1030,10 @@ there, or that failed, whole or in one stream, over a shared id, now write (§7)
 database record share a row (§8), and a `blastn` run has no *found* response (§9). No field, stream or call changes
 its form.
 
-2027-01-01 (no ABI version bump): `tblastn` (`-in_pssm` included) follows the same change as `tblastx` and `blastn` in
+2027-01-02 (no ABI version bump): `tblastn` (`-in_pssm` included) follows the same change as `tblastx` and `blastn` in
 the two paragraphs above, for `-subject`, `-db`, stream 15 (§7, §8), and *found* (§9). No field, stream or call changes
 its form.
+
+2027-01-02 (no ABI version bump): the `query_aligned` and `subject_aligned` of `blastp` and `psiblast` HSP records
+(stream 1, §8) have the masked residues that outfmt 0 shows in lowercase in lowercase, as the other programs' have;
+earlier modules gave them in uppercase. No count and no report changes, and no field, stream or call changes its form.

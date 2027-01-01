@@ -204,12 +204,15 @@ class Hsp:
         """The composition-based statistics method, where the program has one."""
     @property
     def query_aligned(self) -> str | None:
-        """`qseq`: the aligned query row, `-` for gaps. In blastn, blastx, tblastn, tblastx and
-        rpstblastn its masked letters are in lower case, as in outfmt 0; the `qseq` of a report has
-        upper case."""
+        """`qseq`: the aligned query row, `-` for gaps. Its masked letters are in lower case where
+        outfmt 0 shows them so: in every program but psiblast, whose rounds show none of the query
+        (its PHI-BLAST round does), and tblastn with a PSSM. The `qseq` of a report has upper
+        case. To compare the letters of the two rows, compare them in one case."""
     @property
     def subject_aligned(self) -> str | None:
-        """`sseq`: the aligned subject row, as `query_aligned`."""
+        """`sseq`: the aligned subject row, `-` for gaps. Its masked letters are in lower case where
+        outfmt 0 shows them so (tblastn, tblastx and psiblast's PHI-BLAST round show none of the
+        subjects' masks); the `sseq` of a report has upper case."""
     @property
     def query_range(self) -> slice:
         """The query interval as a 0-based slice on the record's plus strand."""

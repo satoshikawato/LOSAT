@@ -366,7 +366,7 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   `x_GetAmbigSeq`) and `p4466`/`pb65400` (ending at or before 65,536: NCBI prints) mark the
   boundary on the subject itself (`dm/a`) and on the holder (`dm/ab`). `rc` rows: a reversed query
   (`blastn`, `tblastn`) on the holder and on the subject; `fw` rows: the forward controls.
-  `blastn` and `tblastx` show the letters of the hit itself (exceptions #2700 and #2579). The four `blastn` rows
+  `blastn`, `tblastn` and `tblastx` show the letters of the hit itself (exceptions #2700, #2736 and #2579). The four `blastn` rows
   on `dm/ab` (`pb4465`, `pb65400`, `rc`) are frozen as those of `pf_r16_w9_*` are.
   `tblastx` shows the letters of the hit itself, volume `b`'s, which are not damaged: its four rows
   (`-strand plus` with `-outfmt` `6 std sseq qseq` at 1 and 4 threads and with 6, `-strand minus` with

@@ -25,6 +25,16 @@ fn diagonal_size_power_and_int4_overflow_boundary() {
     assert_eq!(Diagonals::new(512, 1).unwrap().entries.len(), 1024);
     assert!(Diagonals::new(i32::MAX as usize, 1).is_err());
     assert!(Diagonals::new(usize::MAX, 0).is_err());
+    // NCBI's loop ends for a sum of 2^30 at most; over it, the text of the other programs.
+    let last = (1 << 30) - 1000;
+    assert_eq!(Diagonals::array_length(1000, last).unwrap(), 1 << 30);
+    let error = Diagonals::array_length(1000, last + 1).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .starts_with("a -window_size of 1073740825 with a query of 1000 letters ("),
+        "{error}"
+    );
 }
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:49-59,62-63
 // A negative window (a search strategy's) makes the table shorter than the query, down to one entry

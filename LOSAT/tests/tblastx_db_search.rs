@@ -11,44 +11,10 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// The binary with no `LOSAT_*` variable that chooses a code path. `LOSAT_BLASTX_WORKER_LOG`
-/// stays: a binary built with the `blastx-worker-probe` feature (`cargo test
-/// --all-features`, as in CI) needs that file name as soon as a search has more than one
-/// thread, and it selects nothing.
-fn losat() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command
-}
-
-/// A temporary directory of this test.
-fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "losat-tblastx-db-search-{tag}-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-/// The letters of a one-record FASTA file.
-fn letters(name: &str) -> String {
-    std::fs::read_to_string(fasta(name))
-        .unwrap()
-        .lines()
-        .filter(|line| !line.starts_with('>'))
-        .collect()
-}
+use crate::support::{
+    crate_dir, db_search, fasta, letters, losat, makeblastdb, scratch, test_file, write_fasta,
+    LosatCommand, Run, TempPath,
+};
 
 /// `count` letters of `ACGT` drawn from a linear congruential generator seeded with `seed`.
 fn random_letters(seed: u64, count: usize) -> String {
@@ -73,68 +39,65 @@ fn record(defline: &str, letters: &str) -> String {
     text
 }
 
-/// The first 6 kb of MjeNMV, and the MelaMJNV and PemoMJNVA genomes as a set of two records
-/// (bench5's tblastx inputs, without ambiguity codes).
-fn inputs(dir: &Path) -> (PathBuf, PathBuf) {
-    let query = dir.join("q.fna");
-    std::fs::write(
-        &query,
-        record(
+/// The first 6 kb of MjeNMV, the MelaMJNV and PemoMJNVA genomes as a set of two records (bench5's
+/// tblastx inputs, without ambiguity codes), and the database of that set, in a directory of their
+/// own (the first value).
+fn inputs(label: &str) -> (TempPath, PathBuf, PathBuf, String) {
+    let dir = scratch(&format!("losat-tblastx-db-search-{label}"));
+    let genome = |name: &str| letters(&fasta(name));
+    let query = write_fasta(
+        dir.join("q.fna"),
+        &[(
             "mje6k first 6 kb of MjeNMV",
-            &letters("MjeNMV.fasta")[..6000],
-        ),
-    )
-    .unwrap();
-    let set = dir.join("set.fna");
-    std::fs::write(
-        &set,
-        record("mela MelaMJNV", &letters("MelaMJNV.fasta"))
-            + &record("pemo PemoMJNVA", &letters("PemoMJNVA.fasta")),
-    )
-    .unwrap();
-    (query, set)
-}
-
-/// The database of `fasta_file` made by `losat makeblastdb` in `dir` under `name`.
-fn makedb(dir: &Path, fasta_file: &Path, name: &str) -> String {
-    let db = dir.join(name).to_str().unwrap().to_string();
-    let output = losat()
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(fasta_file)
-        .args(["-dbtype", "nucl", "-out", &db])
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
+            &genome("MjeNMV.fasta")[..6000],
+        )],
+        70,
     );
-    db
+    let set = write_fasta(
+        dir.join("set.fna"),
+        &[
+            ("mela MelaMJNV", genome("MelaMJNV.fasta")),
+            ("pemo PemoMJNVA", genome("PemoMJNVA.fasta")),
+        ],
+        70,
+    );
+    let db = makeblastdb(&set, "nucl", &dir.join("set"), &[]);
+    (dir, query, set, db)
 }
 
 /// One search of `query` on standard output; returns the report.
 fn tblastx(query: &Path, subjects: &[&str], outfmt: &str, threads: u32) -> Vec<u8> {
-    let output = losat()
+    losat()
         .arg("tblastx")
-        .arg("-query")
-        .arg(query)
+        .query(query)
         .args(subjects)
         .args(["-outfmt", outfmt])
-        .args(["-num_threads", &threads.to_string()])
-        .output()
-        .expect("run LOSAT");
-    assert!(
-        output.status.success(),
-        "{subjects:?} {outfmt} threads {threads}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(
-        output.stderr.is_empty(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output.stdout
+        .threads(threads)
+        .silent()
+        .stdout
+}
+
+/// The run of `command` from `LOSAT/` with `variables`: why it did not stream its reports (the `off=`
+/// of its `[X_STATS] TBXRPTSTREAM` line, empty without one), and the run without such lines.
+fn off_and_run(command: &mut Command, variables: &[(&str, &str)]) -> (String, Run) {
+    let mut run = command
+        .env("LOSAT_X_STATS", "1")
+        .current_dir(crate_dir())
+        .vars(variables)
+        .run();
+    let off = run
+        .stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("[X_STATS] TBXRPTSTREAM off="))
+        .and_then(|rest| rest.split(' ').next())
+        .unwrap_or("")
+        .to_string();
+    run.stderr = run
+        .stderr
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("[X_STATS] TBXRPTSTREAM "))
+        .collect();
+    (off, run)
 }
 
 fn rows(report: &[u8]) -> usize {
@@ -143,9 +106,7 @@ fn rows(report: &[u8]) -> usize {
 
 #[test]
 fn a_database_search_gives_the_same_report_at_every_thread_count() {
-    let dir = temp_dir("threads");
-    let (query, set) = inputs(&dir);
-    let db = makedb(&dir, &set, "set");
+    let (_dir, query, set, db) = inputs("threads");
     for outfmt in ["6", "0", "7"] {
         let one = tblastx(&query, &["-db", &db], outfmt, 1);
         assert!(!one.is_empty(), "outfmt {outfmt}");
@@ -179,7 +140,6 @@ fn a_database_search_gives_the_same_report_at_every_thread_count() {
     );
     // A database sequence's heading is `>` and its stored title.
     assert!(pairwise.contains("\n>mela MelaMJNV\n"), "{pairwise}");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // blast_setup.c:716-735: `-dbsize` replaces the database length of the effective lengths, with
@@ -188,9 +148,7 @@ fn a_database_search_gives_the_same_report_at_every_thread_count() {
 // overflows NCBI's Int8 is LOSAT's refusal.
 #[test]
 fn the_database_size_gives_both_paths_the_same_statistics() {
-    let dir = temp_dir("dbsize");
-    let (query, set) = inputs(&dir);
-    let db = makedb(&dir, &set, "set");
+    let (_dir, query, set, db) = inputs("dbsize");
     let subject = set.to_str().unwrap();
     let given_size = tblastx(&query, &["-db", &db, "-dbsize", "100000000"], "6", 1);
     assert!(
@@ -212,20 +170,17 @@ fn the_database_size_gives_both_paths_the_same_statistics() {
     }
     let output = losat()
         .arg("tblastx")
-        .arg("-query")
-        .arg(&query)
+        .query(&query)
         .args(["-db", &db, "-dbsize", "9000000000000000000", "-outfmt", "6"])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    let stderr = String::from_utf8_lossy(&output.stderr);
+        .run();
+    assert_eq!(output.code, Some(1));
+    let stderr = output.stderr;
     assert!(
         stderr.contains(
             "overflows NCBI BLAST+'s 64-bit effective search space, which is not supported by LOSAT's TBLASTX"
         ),
         "{stderr}"
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // local_blast.cpp:177-224 (`CheckInternalData`): NCBI does not search a query batch without a
@@ -235,22 +190,18 @@ fn the_database_size_gives_both_paths_the_same_statistics() {
 // (`BATCH_SIZE=1`), that batch fails after the report of the first one.
 #[test]
 fn the_sequence_file_is_read_by_the_first_batch_with_a_valid_context() {
-    let dir = temp_dir("nsq");
-    let (query, set) = inputs(&dir);
-    let db = makedb(&dir, &set, "set");
+    let (dir, query, _, db) = inputs("nsq");
     std::fs::remove_file(format!("{db}.nsq")).unwrap();
     let all_n = record("nn all N", &"N".repeat(60));
     let unsearched = dir.join("nn.fna");
     std::fs::write(&unsearched, &all_n).unwrap();
     let output = losat()
         .arg("tblastx")
-        .arg("-query")
-        .arg(&unsearched)
+        .query(&unsearched)
         .args(["-db", &db])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(0));
-    let report = String::from_utf8_lossy(&output.stdout);
+        .run();
+    assert_eq!(output.code, Some(0));
+    let report = output.text();
     assert!(
         report.contains("Query= nn all N") && report.contains("***** No hits found *****"),
         "{report}"
@@ -259,24 +210,21 @@ fn the_sequence_file_is_read_by_the_first_batch_with_a_valid_context() {
     std::fs::write(&two, all_n + &std::fs::read_to_string(&query).unwrap()).unwrap();
     let output = losat()
         .arg("tblastx")
-        .arg("-query")
-        .arg(&two)
+        .query(&two)
         .args(["-db", &db])
         .env("BATCH_SIZE", "1")
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(3));
-    let report = String::from_utf8_lossy(&output.stdout);
+        .run();
+    assert_eq!(output.code, Some(3));
+    let report = output.text();
     assert!(
         report.contains("Query= nn all N") && report.matches("Query= ").count() == 1,
         "{report}"
     );
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr;
     assert!(
         stderr.ends_with("LOSAT engine error: Database memory map file error\n"),
         "{stderr}"
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // tblastx_app.cpp:203-209: NCBI writes each query batch's report after its search, and reads
@@ -286,10 +234,8 @@ fn the_sequence_file_is_read_by_the_first_batch_with_a_valid_context() {
 // with hits, fails with NCBI's database error after the first batch's report.
 #[test]
 fn query_batches_read_the_titles_of_their_reported_sequences() {
-    let dir = temp_dir("batches");
-    let (query, set) = inputs(&dir);
-    let db = makedb(&dir, &set, "set");
-    let genome = letters("MjeNMV.fasta");
+    let (dir, query, set, db) = inputs("batches");
+    let genome = letters(&fasta("MjeNMV.fasta"));
     let two = dir.join("two.fna");
     std::fs::write(
         &two,
@@ -298,21 +244,14 @@ fn query_batches_read_the_titles_of_their_reported_sequences() {
     )
     .unwrap();
     let search = |subjects: &[&str], query: &Path| {
-        let output = losat()
+        losat()
             .arg("tblastx")
-            .arg("-query")
-            .arg(query)
+            .query(query)
             .args(subjects)
             .args(["-outfmt", "6"])
             .env("BATCH_SIZE", "1")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        output.stdout
+            .ok()
+            .stdout
     };
     let rows = search(&["-db", &db], &two);
     let text = String::from_utf8_lossy(&rows);
@@ -338,20 +277,18 @@ fn query_batches_read_the_titles_of_their_reported_sequences() {
     .unwrap();
     let output = losat()
         .arg("tblastx")
-        .arg("-query")
-        .arg(&first_unsearched)
+        .query(&first_unsearched)
         .args(["-db", &db])
         .env("BATCH_SIZE", "1")
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    let report = String::from_utf8_lossy(&output.stdout);
+        .run();
+    assert_eq!(output.code, Some(2));
+    let report = output.text();
     assert!(
         report.contains("Query= nn all N") && report.matches("Query= ").count() == 1,
         "{report}"
     );
     // The first batch's warning (no valid context), then the error.
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr;
     assert!(
         stderr.starts_with("Warning: [tblastx] Query_1 nn all N: ")
             && stderr
@@ -360,7 +297,6 @@ fn query_batches_read_the_titles_of_their_reported_sequences() {
                 .is_some_and(|line| line.starts_with("LOSAT database error: ")),
         "{stderr}"
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // A sequence file shorter than its index says is LOSAT's refusal where NCBI reads past its
@@ -369,9 +305,7 @@ fn query_batches_read_the_titles_of_their_reported_sequences() {
 // the run stopped there without the reports of the batches before).
 #[test]
 fn a_truncated_sequence_file_stops_the_run() {
-    let dir = temp_dir("cut");
-    let (query, set) = inputs(&dir);
-    let db = makedb(&dir, &set, "set");
+    let (dir, query, _, db) = inputs("cut");
     let nsq = format!("{db}.nsq");
     let bytes = std::fs::read(&nsq).unwrap();
     std::fs::write(&nsq, &bytes[..bytes.len() / 2]).unwrap();
@@ -385,36 +319,30 @@ fn a_truncated_sequence_file_stops_the_run() {
         let mut command = losat();
         command
             .arg("tblastx")
-            .arg("-query")
-            .arg(&two)
+            .query(&two)
             .args(["-db", &db])
             .env("BATCH_SIZE", "1");
         if debug {
             // The reports kept after the loop (`report_stream::Off::Debug`), one batch at a time.
             command.env("LOSAT_DEBUG_REPORT_STREAM_TEST", "1");
         }
-        command.output().unwrap()
+        command.run()
     };
     let output = run(false);
-    let kept = run(true);
-    assert_eq!(
-        (output.status.code(), &output.stdout, &output.stderr),
-        (kept.status.code(), &kept.stdout, &kept.stderr)
-    );
-    assert_eq!(output.status.code(), Some(1));
-    let report = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output, run(true));
+    assert_eq!(output.code, Some(1));
+    let report = output.text();
     assert!(
         report.matches("Query= ").count() == 1 && report.contains("Query= nn all N\n"),
         "{report}"
     );
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr;
     assert!(
         stderr.starts_with("Warning: [tblastx] Query_1 nn all N: ")
             && stderr.lines().count() == 2
             && stderr.contains("passes the end of the file"),
         "{stderr}"
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // blast_args.cpp:2364-2381: `-db` excludes `-subject` and `-subject_loc` (NCBI's argument
@@ -424,32 +352,25 @@ fn a_truncated_sequence_file_stops_the_run() {
 fn database_arguments_are_checked_as_ncbi_checks_them() {
     let output = losat()
         .arg("tblastx")
-        .arg("-query")
-        .arg(fasta("MjeNMV.fasta"))
-        .args(["-db", "x", "-subject"])
-        .arg(fasta("MelaMJNV.fasta"))
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    let dir = temp_dir("missing");
-    let missing = dir.join("no_such_db");
+        .query(fasta("MjeNMV.fasta"))
+        .db("x")
+        .subject(fasta("MelaMJNV.fasta"))
+        .run();
+    assert_eq!(output.code, Some(1));
+    let dir = scratch("losat-tblastx-db-search-missing");
     let output = losat()
         .arg("tblastx")
-        .arg("-query")
-        .arg(fasta("MjeNMV.fasta"))
-        .arg("-db")
-        .arg(&missing)
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    let stderr = String::from_utf8_lossy(&output.stderr);
+        .query(fasta("MjeNMV.fasta"))
+        .db(dir.join("no_such_db"))
+        .run();
+    assert_eq!(output.code, Some(2));
+    let stderr = output.stderr;
     assert!(
         stderr.starts_with(
             "LOSAT database error: No alias or index file found for nucleotide database ["
         ),
         "{stderr}"
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // Line DBID, ID4t fix 2b (formats 1 to 4 too since line RG T3c fix 1; every refusal since line RG
@@ -461,15 +382,7 @@ fn database_arguments_are_checked_as_ncbi_checks_them() {
 // the reports of the batches before, in both paths.
 #[test]
 fn each_query_batch_is_reported_as_the_loop_takes_it() {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let ids = |name: &str| {
-        manifest
-            .join("tests/db_search/ids")
-            .join(name)
-            .to_str()
-            .unwrap()
-            .to_string()
-    };
+    let ids = |name: &str| db_search(&format!("ids/{name}"));
     // A database of `tests/db_search/ids` by name, or a list of paths as given.
     let db_list = |db: &str| {
         if db.contains('/') {
@@ -478,14 +391,13 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
             ids(db)
         }
     };
-    let qnucl = manifest.join("tests/seqid/fasta/qnucl.fa");
-    let queries = manifest.join("tests/db_search/ids/nucl.fna");
+    let qnucl = test_file("seqid/fasta/qnucl.fa");
+    let queries = test_file("db_search/ids/nucl.fna");
     let run = |query: &Path, db: &str, outfmt: &str, extra: &[&str], env: &[(&str, &str)]| {
         let mut command = losat();
         command
             .arg("tblastx")
-            .arg("-query")
-            .arg(query)
+            .query(query)
             .args([
                 "-db",
                 &db_list(db),
@@ -495,28 +407,8 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
                 "5",
             ])
             .args(["-outfmt", outfmt])
-            .args(extra)
-            .env("LOSAT_X_STATS", "1")
-            .current_dir(manifest);
-        for (name, value) in env {
-            command.env(name, value);
-        }
-        let output = command.output().unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        let off = stderr
-            .lines()
-            .find_map(|line| line.strip_prefix("[X_STATS] TBXRPTSTREAM off="))
-            .and_then(|rest| rest.split(' ').next())
-            .unwrap_or("")
-            .to_string();
-        (off, output)
-    };
-    let other_lines = |stderr: &[u8]| -> Vec<String> {
-        String::from_utf8_lossy(stderr)
-            .lines()
-            .filter(|line| !line.starts_with("[X_STATS] TBXRPTSTREAM "))
-            .map(str::to_string)
-            .collect()
+            .args(extra);
+        off_and_run(&mut command, env)
     };
     // The streamed run and the run that keeps the reports after the loop: the same exit status,
     // stdout and stderr (but the X_STATS line).
@@ -527,13 +419,9 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
         let debug = [env, &[("LOSAT_DEBUG_REPORT_STREAM_TEST", "1")][..]].concat();
         let (after_loop, kept) = run(query, db, outfmt, extra, &debug);
         assert_eq!(after_loop, "debug", "{what}");
-        assert_eq!(streamed.status.code(), kept.status.code(), "{what}");
+        assert_eq!(streamed.code, kept.code, "{what}");
         assert_eq!(streamed.stdout, kept.stdout, "{what}");
-        assert_eq!(
-            other_lines(&streamed.stderr),
-            other_lines(&kept.stderr),
-            "{what}"
-        );
+        assert_eq!(streamed.stderr, kept.stderr, "{what}");
         streamed
     };
     let batches = [("BATCH_SIZE", "1500")];
@@ -588,14 +476,14 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
             continue;
         }
         let streamed = both(&queries, db, outfmt, &[], env);
-        assert_eq!(streamed.status.code(), Some(status), "{what}");
+        assert_eq!(streamed.code, Some(status), "{what}");
         if status == 0 {
             assert!(streamed.stdout.len() > 1000, "{what}");
         }
     }
     // The query without hits at -evalue 1 first: the taxonomy record that LOSAT refuses is read for
     // the second batch's subjects, and its refusal comes after the first batch's report.
-    let dir = temp_dir("stream");
+    let dir = scratch("losat-tblastx-db-search-stream");
     let text = std::fs::read_to_string(&qnucl).unwrap();
     let second = text.find("\n>").unwrap() + 1;
     let reversed = dir.join("reversed.fa");
@@ -610,16 +498,16 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
             ("BLASTDB", "tests/seqdb/taxdb/btd_empty"),
         ],
     );
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.code, Some(1));
     assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
+        output.text(),
         format!(
             "# TBLASTX (LOSAT {})\n# Query: qn2 unrelated nucleotide (no hits expected)\n# Database: {}\n# 0 hits found\n",
             env!("CARGO_PKG_VERSION"),
             ids("nucl_v5")
         )
     );
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr;
     let refusal = "unsupported database: the taxonomy record of taxid";
     assert!(stderr.contains(refusal), "{stderr}");
     // The first batch two letters long (no valid context: NCBI's warning and a report without
@@ -642,11 +530,11 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
             &["-window_size", &size],
             &[("BATCH_SIZE", "1")],
         );
-        assert_eq!(output.status.code(), Some(1), "outfmt {outfmt}");
-        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.code, Some(1), "outfmt {outfmt}");
+        let stdout = output.text();
         assert!(stdout.contains("tiny two letters"), "{stdout}");
         assert!(!stdout.contains("qn1"), "{stdout}");
-        let stderr = other_lines(&output.stderr);
+        let stderr: Vec<&str> = output.stderr.lines().collect();
         assert_eq!(stderr.len(), 2, "{stderr:?}");
         assert!(
             stderr[0].starts_with("Warning: [tblastx] Query_1 tiny two letters"),
@@ -666,17 +554,8 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
     let parsed_db = |name: &str, defline: &str, letters: &str| {
         let fasta = dir.join(format!("{name}.fa"));
         std::fs::write(&fasta, record(defline, letters)).unwrap();
-        let db = dir.join(name).to_str().unwrap().to_string();
-        let output = losat()
-            .arg("makeblastdb")
-            .arg("-in")
-            .arg(&fasta)
-            .args(["-dbtype", "nucl", "-parse_seqids", "-blastdb_version", "5"])
-            .args(["-out", &db])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        db
+        let options = ["-parse_seqids", "-blastdb_version", "5"];
+        makeblastdb(&fasta, "nucl", &dir.join(name), &options)
     };
     let pa = parsed_db("pa", "gi|7001|ref|XA_000001.1| seq A", &a);
     let pb = parsed_db(
@@ -684,8 +563,7 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
         "gi|7002|ref|XB_000001.1| seq B\u{1}gi|7001|ref|XA_000001.1| seq B second line",
         &b,
     );
-    let mix2 =
-        std::fs::read_to_string(manifest.join("tests/db_search/multidb/mix2_q.fna")).unwrap();
+    let mix2 = std::fs::read_to_string(test_file("db_search/multidb/mix2_q.fna")).unwrap();
     let second = mix2.find("\n>").unwrap() + 1;
     // H1: the batches of `qa` and `qb` report `pa` and `pb`, then the batch of the record whose
     // subject's lookup stops NCBI's prefetch (a list of version 5 databases with and without the
@@ -716,8 +594,8 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
                 ("BLASTDB", "tests/seqdb/taxdb/bad_magic"),
             ],
         );
-        assert_eq!(output.status.code(), Some(0), "outfmt {outfmt}");
-        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.code, Some(0), "outfmt {outfmt}");
+        let stdout = output.text();
         // The first query has the letters of `lddn` and `ldan`, the last those of `ldrn` and of the
         // first record of `ldpn`.
         let shown = if outfmt == "6" {
@@ -742,7 +620,7 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
         for shown in shown {
             assert!(stdout.contains(shown), "{shown}: {stdout}");
         }
-        let stderr = other_lines(&output.stderr).join("\n");
+        let stderr = output.stderr;
         assert!(!stderr.contains("accession info"), "{stderr}");
     }
     // M2 and L6: the batch of `qab` reports both, then the batch of `qa` reports `pa`, whose
@@ -761,14 +639,14 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
         &["-evalue", "1e-10"],
         &[("BATCH_SIZE", "1")],
     );
-    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.code, Some(0));
     assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
+        output.text(),
         "qab\tXB_000001.1\t100.000\t200\t0\t0\t601\t1200\t1\t600\t3.89e-141\t484\n\
          qab\tXA_000001.1\t100.000\t199\t0\t0\t599\t3\t599\t3\t5.36e-141\t484\n\
          qa\tXA_000001.1\t100.000\t199\t0\t0\t599\t3\t599\t3\t2.59e-141\t484\n"
     );
-    let stderr = other_lines(&output.stderr);
+    let stderr: Vec<&str> = output.stderr.lines().collect();
     assert!(
         stderr.iter().all(|line| line.starts_with("[X_STATS] ")),
         "{stderr:?}"
@@ -778,47 +656,22 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
     // earlier batches, then the overflow refusal).
     let overflow = |extra: &[(&str, &str)]| {
         let mut command = losat();
-        command
-            .args([
-                "tblastx",
-                "-query",
-                "tests/fasta/rps/alln_q.fna",
-                "-db",
-                "tests/db_search/aliaskeys/n_nseq1_l62p3",
-                "-outfmt",
-                "7",
-            ])
-            .env("BATCH_SIZE", "1")
-            .env("LOSAT_X_STATS", "1")
-            .current_dir(manifest);
-        for (name, value) in extra {
-            command.env(name, value);
-        }
-        let out = command.output().unwrap();
-        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-        let off = stderr
-            .lines()
-            .find_map(|line| line.strip_prefix("[X_STATS] TBXRPTSTREAM off="))
-            .and_then(|rest| rest.split(' ').next())
-            .unwrap_or("")
-            .to_string();
-        let clean_err: Vec<String> = stderr
-            .lines()
-            .filter(|line| !line.starts_with("[X_STATS] TBXRPTSTREAM "))
-            .map(str::to_string)
-            .collect();
-        (off, out.status.code(), out.stdout, clean_err)
+        command.args([
+            "tblastx",
+            "-query",
+            "tests/fasta/rps/alln_q.fna",
+            "-db",
+            "tests/db_search/aliaskeys/n_nseq1_l62p3",
+            "-outfmt",
+            "7",
+        ]);
+        off_and_run(command.env("BATCH_SIZE", "1"), extra)
     };
-    let (stream_off, stream_rc, stream_out, stream_err) = overflow(&[]);
-    let (kept_off, kept_rc, kept_out, kept_err) =
-        overflow(&[("LOSAT_DEBUG_REPORT_STREAM_TEST", "1")]);
+    let (stream_off, streamed) = overflow(&[]);
+    let (kept_off, kept) = overflow(&[("LOSAT_DEBUG_REPORT_STREAM_TEST", "1")]);
     assert_eq!(stream_off, "none");
     assert_eq!(kept_off, "debug");
-    assert_eq!(stream_rc, Some(1));
-    assert_eq!(
-        (stream_rc, &stream_out, &stream_err),
-        (kept_rc, &kept_out, &kept_err)
-    );
-    assert!(!stream_out.is_empty());
-    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(streamed.code, Some(1));
+    assert_eq!(streamed, kept);
+    assert!(!streamed.stdout.is_empty());
 }

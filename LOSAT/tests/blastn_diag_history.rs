@@ -628,7 +628,9 @@ fn an_error_after_the_search_of_a_long_sequence_matches_one_thread() {
     let mut bytes = std::fs::read(&nsq).unwrap();
     for ordinal in [3, 4] {
         let at = number(ambiguities + 4 * ordinal);
-        bytes[at..at + 4].copy_from_slice(&[0x7f, 0xff, 0xff, 0xff]);
+        // (The top bit is the format of the entries, which stays.)
+        assert_eq!(bytes[at], 0x80, "entries of eight bytes");
+        bytes[at..at + 4].fill(0xff);
     }
     std::fs::write(&nsq, bytes).unwrap();
     let options = ["-task", "megablast", "-ungapped", "-dust", "no"];

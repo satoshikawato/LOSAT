@@ -64,9 +64,9 @@
 //! - one-latch passes (`x_one_latch_pass`): the appends pass and the stripes pass each run in one
 //!   `rayon::scope` with one spawned task per thread, instead of `par_iter`'s tree of joins; a task
 //!   takes the index of the next item (a chunk, a stripe) from one counter and stores the item's
-//!   result at that index. Each chunk's appends and each stripe's part are made by the same
-//!   functions from the same inputs (the chunks, the stripes and the shift are chosen before the
-//!   pass), the stripes write disjoint slices, and the results are read by index. The only state the
+//!   result at that index. Each chunk's appends are made by the same function, each stripe's part by
+//!   `x_stripe_fill` (below), from the same inputs (the chunks, the stripes and the shift are chosen
+//!   before the pass), the stripes write disjoint slices, and the results are read by index. The only state the
 //!   chunks share, `appended` and `too_large`, gives `TooLarge` exactly when the appends of all
 //!   chunks pass the bound, in any order (`x_chunk_appends`).
 //! - recycled vectors (`XFlatSpare`, the previous table of a block search): `starts` and `hits` are
@@ -97,12 +97,12 @@
 //!   past the chunks), each once, also when the build then ends `TooLarge`. They read
 //!   nothing the build writes and the build reads nothing they write.
 //!
-//! With `LOSAT_X_BPSTRIPEFILL` (a strict-set switch: on unless `=0`) the one-latch stripes pass
-//! makes each stripe's part another way (`x_stripe_fill`, `XParallelCuts::stripe_fill`); the table
-//! is the same: the stripe reads its parts of the chunks once, in chunk order, into a copy while it
-//! counts the cells (the copy holds the cells' appends in the serial order, chunk by chunk, each
-//! packed as in its chunk), then lays out and fills from the copy as `x_stripe_build` does, the
-//! copy's part of chunk c taking chunk c's first offset.
+//! Rayon's stripes pass makes a stripe's part with `x_stripe_build`, which reads the stripe's parts of
+//! the chunks twice; the one-latch stripes pass with `x_stripe_fill`, which reads them once. The
+//! table is the same: the stripe reads its parts, in chunk order, into a copy while it counts the
+//! cells (the copy holds the cells' appends in the serial order, chunk by chunk, each packed as in
+//! its chunk), then lays out and fills from the copy as `x_stripe_build` does, the copy's part of
+//! chunk c taking chunk c's first offset.
 //!
 //! Waves (item SC9i of line NP): the backbone's cells are cut by their last letter (the index's
 //! most significant digit, weight `A^(word_length - 1)`) into waves of `x_wave_letters` letters
@@ -393,7 +393,7 @@ pub(super) fn x_try_build_flat_in_pool(
     x_flat_args: XFlatArgs<'_>,
 ) -> Option<XFlatBuild> {
     let threads = pool.threads();
-    let build = |passes, spare, segments, stripe_fill| {
+    let build = |passes, spare, segments| {
         pool.install(|| {
             x_try_build_flat_parallel_with(
                 word_size,
@@ -412,19 +412,17 @@ pub(super) fn x_try_build_flat_in_pool(
                     passes,
                     spare,
                     lent: None,
-                    stripe_fill,
                 },
             )
         })
     };
     if x_flat_args.mode == XLkpFlat::Off {
-        return build(XPasses::Rayon, None, None, false);
+        return build(XPasses::Rayon, None, None);
     }
     let built = build(
         XPasses::OneLatch(x_flat_args.extra),
         x_flat_args.spare,
         x_flat_args.segments,
-        x_bpstripefill_on(),
     );
     if matches!(built, Some(XFlatBuild::Table(_))) {
         X_LKPFLAT_TABLES.fetch_add(1, Ordering::Relaxed);
@@ -448,7 +446,7 @@ pub(super) fn x_try_build_flat_in_pool_of(
     x_flat_args: XFlatArgs<'_>,
 ) -> Option<XFlatBuild> {
     let threads = pool.threads();
-    let build = |passes, spare, segments, stripe_fill| {
+    let build = |passes, spare, segments| {
         pool.install(|| {
             x_try_build_flat_parallel_of(
                 matrix,
@@ -468,19 +466,17 @@ pub(super) fn x_try_build_flat_in_pool_of(
                     passes,
                     spare,
                     lent: None,
-                    stripe_fill,
                 },
             )
         })
     };
     if x_flat_args.mode == XLkpFlat::Off {
-        return build(XPasses::Rayon, None, None, false);
+        return build(XPasses::Rayon, None, None);
     }
     let built = build(
         XPasses::OneLatch(x_flat_args.extra),
         x_flat_args.spare,
         x_flat_args.segments,
-        x_bpstripefill_on(),
     );
     if matches!(built, Some(XFlatBuild::Table(_))) {
         X_LKPFLAT_TABLES.fetch_add(1, Ordering::Relaxed);
@@ -496,10 +492,9 @@ pub(super) fn x_try_build_flat_in_pool_of(
 /// Item SC9b (2) of line NP: BLASTX's flat table of a query batch with the words of `matrix`, where
 /// the bucket fill declines (`x_clut_direct.rs` `x_flat_in_parts`), built by `parts` tasks of the pool
 /// the build runs on (`LOSAT_X_BXBUILDPAR`, `blastx/x_bx_mem.rs`): the one-latch passes
-/// (`x_one_latch_pass`, the stripes by `x_stripe_fill` as LOSAT_X_BPSTRIPEFILL chooses), without
-/// spare vectors, kept segments or extra tasks, the table's vectors `lent` by BLASTX's pool
-/// (`LOSAT_X_BXCLUTPOOL`; else fresh ones), its hits of offset type `H` written by the stripes.
-/// `parts` is above 1.
+/// (`x_one_latch_pass`, the stripes by `x_stripe_fill`), without spare vectors, kept segments or
+/// extra tasks, the table's vectors `lent` by BLASTX's pool (`LOSAT_X_BXCLUTPOOL`; else fresh ones),
+/// its hits of offset type `H` written by the stripes. `parts` is above 1.
 pub(super) fn x_try_build_flat_in_parts<H: XQueryOffset>(
     matrix: ScoringMatrix,
     word_size: usize,
@@ -521,23 +516,12 @@ pub(super) fn x_try_build_flat_in_parts<H: XQueryOffset>(
         passes: XPasses::OneLatch(None),
         spare: None,
         lent,
-        stripe_fill: x_bpstripefill_on(),
     };
     if matrix == ScoringMatrix::Blosum62 {
         x_try_build_flat_parallel_with(word_size, scaled_threshold, query, locations, cuts)
     } else {
         x_try_build_flat_parallel_of(matrix, word_size, scaled_threshold, query, locations, cuts)
     }
-}
-
-// No NCBI counterpart: reads the LOSAT_X_BPSTRIPEFILL switch once; it does not change any value NCBI
-// computes.
-/// EXPERIMENT (LOSAT_X_BPSTRIPEFILL): a strict-set switch, on unless it is `0`: the one-latch
-/// stripes pass reads each stripe's parts once and fills from the copy (`x_stripe_fill`, module
-/// header).
-fn x_bpstripefill_on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BPSTRIPEFILL"))
 }
 
 /// EXPERIMENT (LOSAT_X_BPLKPFLAT): how the build's two passes reach the pool's threads.
@@ -1353,9 +1337,6 @@ struct XParallelCuts<'a, H = i32> {
     /// LOSAT_X_BXCLUTPOOL: the vectors BLASTX's pool lent for `starts`, `hits` and `pv` (else fresh
     /// ones; not with `spare`).
     lent: Option<XFlatTableVectors<H>>,
-    /// LOSAT_X_BPSTRIPEFILL: with one-latch passes, the stripes made by `x_stripe_fill` (else by
-    /// `x_stripe_build`).
-    stripe_fill: bool,
 }
 
 // No NCBI counterpart: the largest PV shift that `finalize` (blast_aalookup.c:1219-1222, below)
@@ -1786,12 +1767,12 @@ fn x_stripe_build<H: XQueryOffset>(
     Some(XStripeCounts { nonempty, longest })
 }
 
-/// LOSAT_X_BPSTRIPEFILL: a thread's scratch for `x_stripe_fill`: the copy of the stripe's parts,
-/// the cells' counts (then cursors), the cells of more than 5 offsets.
+/// A thread's scratch for `x_stripe_fill`: the copy of the stripe's parts, the cells' counts (then
+/// cursors), the cells of more than 5 offsets.
 type XFillScratch = (Vec<u32>, Vec<u32>, Vec<u32>);
 
 // NCBI reference (598d8ae6): as `x_stripe_build` (c++/src/algo/blast/core/blast_aalookup.c:787-849, :1197-1235)
-/// LOSAT_X_BPSTRIPEFILL: `x_stripe_build` with the stripe's parts of the chunks read once, in chunk
+/// `x_stripe_build` for the one-latch passes: the stripe's parts of the chunks read once, in chunk
 /// order, into a copy while the cells are counted; the layout and the fill from the copy (module
 /// header). `None`, with no slot of the stripe's hits written, where the allocator refuses the
 /// room of the scratch's vectors (item X-wasmcell of line RG-X).
@@ -2017,8 +1998,6 @@ struct XAppendsStage {
     threads: usize,
     /// The one-latch passes (else rayon's).
     one_latch: bool,
-    /// LOSAT_X_BPSTRIPEFILL with the one-latch passes.
-    fill: bool,
 }
 
 // The first pass of `x_flat_parallel_on` (module header): the chunks' appends, sorted by stripe,
@@ -2077,8 +2056,6 @@ fn x_flat_appends_on<S: CompressedScores, H: XQueryOffset>(
     let Ok(chunks) = x_chunks(word_size, locations, sizes) else {
         return stop(XFlatStop::OutOfMemory);
     };
-    // LOSAT_X_BPSTRIPEFILL (module header).
-    let fill = cuts.stripe_fill && matches!(cuts.passes, XPasses::OneLatch(_));
     // Item SC9i of line NP: the waves (module header).
     let wave_letters = x_wave_letters(&header, cuts.wave_cells.unwrap_or(X_WAVE_CELLS));
     let waves = header.alphabet.div_ceil(wave_letters);
@@ -2138,7 +2115,6 @@ fn x_flat_appends_on<S: CompressedScores, H: XQueryOffset>(
         scaled_threshold,
         threads,
         one_latch: matches!(cuts.passes, XPasses::OneLatch(_)),
-        fill,
     })
 }
 
@@ -2312,7 +2288,6 @@ fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
         scaled_threshold,
         threads,
         one_latch,
-        fill,
     } = appends;
     let backbone_size = header.backbone_size;
     let first_total: usize = stripe_hits.iter().sum();
@@ -2467,12 +2442,13 @@ fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
             }
             // The last pass of the gang (its helpers end after it).
             let last = wave_index + 1 == waves;
-            let wave_counts: Vec<Option<XStripeCounts>> = match (passes, fill) {
-                (XPasses::Rayon, _) => parts
+            let wave_counts: Vec<Option<XStripeCounts>> = match passes {
+                XPasses::Rayon => parts
                     .into_par_iter()
                     .map(|part| x_stripe_build(part, &chunks, &appends))
                     .collect(),
-                (latched, true) => {
+                latched => {
+                    // Each stripe's part, taken by the task that takes its index.
                     let parts: Vec<Mutex<Option<XStripe<'_, H>>>> = parts
                         .into_iter()
                         .map(|part| Mutex::new(Some(part)))
@@ -2489,27 +2465,6 @@ fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
                                 .take()
                                 .expect("each stripe taken once");
                             x_stripe_fill(part, &chunks, &appends, scratch)
-                        },
-                    )
-                }
-                (latched, false) => {
-                    // Each stripe's part, taken by the task that takes its index.
-                    let parts: Vec<Mutex<Option<XStripe<'_, H>>>> = parts
-                        .into_iter()
-                        .map(|part| Mutex::new(Some(part)))
-                        .collect();
-                    latched.latched(
-                        threads,
-                        parts.len(),
-                        last,
-                        || (),
-                        |_, stripe| {
-                            let part = parts[stripe]
-                                .lock()
-                                .unwrap_or_else(PoisonError::into_inner)
-                                .take()
-                                .expect("each stripe taken once");
-                            x_stripe_build(part, &chunks, &appends)
                         },
                     )
                 }

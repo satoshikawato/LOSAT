@@ -1161,9 +1161,8 @@ pub(crate) static CHECKS_BEGUN: std::sync::atomic::AtomicUsize =
 #[derive(Debug, PartialEq)]
 enum SearchOpens {
     /// Each volume by its recorded path (rpsblast's and rpstblastn's database of several
-    /// volumes): the `.freq` error names that path
-    /// (`FreqNamed::Volume`), the errors of the other files that path found again
-    /// (`VolumeNamed::FoundAgain`).
+    /// volumes): the `.freq` error names that path (`FreqNamed::Volume`), the errors of the other
+    /// files that path found again (`VolumeNamed::FoundAgain`).
     EachVolume,
     /// The database by its `-db` value (a database of one volume; deltablast's domain database
     /// of any number, whose first volume alone NCBI sets up): the `.freq` error names that value

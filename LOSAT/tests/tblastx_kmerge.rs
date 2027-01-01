@@ -113,10 +113,7 @@ fn the_switch_gives_ncbis_report_with_the_units_full_lists() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1347-1355
 // Ties that the conversion's sort reorders: query 1 is 900 bases of MjeNMV followed by the 600
-// bases X (bases 2,000-2,600), query 2 is X alone, and the subject is the first 6 kb of MjeNMV
-// (short enough for the first exactness guard that the unit path applies without LOSAT_X_TBXBAND:
-// the queries' 4.2 k residues leave a slack of 4 k cells in the 8,192-cell diagonal table, more
-// than a context's 500 residues). Every
+// bases X (bases 2,000-2,600), query 2 is X alone, and the subject is the first 6 kb of MjeNMV. Every
 // subject hit of X is found in both queries with the same score and subject range; in the
 // concatenated query (the init order) query 1 comes first, in the context (the HSP order) query
 // 2's offset is 300 residues (900 bases) lower. The switch sorts those runs (`tie_runs` > 0) and the

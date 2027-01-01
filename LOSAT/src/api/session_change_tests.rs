@@ -691,15 +691,23 @@ fn a_call_asks_once_for_each_file_and_place() {
         counts
     };
     let opened = count(&session);
-    let of_volumes = ["phr", "pin", "psq", "pdb", "no pal", "no cwd/pin"];
+    let of_volumes = ["pin", "pdb", "no pal", "no cwd/pin"];
+    // The opening looks for the files that a search opens at their first reads only where it makes
+    // room for them (`SeqDb::reserve_on_demand_files`: Unix); elsewhere the first call's search
+    // records them, before it reads them.
+    let at_first_read = ["phr", "psq"].map(|kind| (kind.to_string(), volumes));
     let mut expected: std::collections::BTreeMap<_, _> = of_volumes
         .iter()
         .map(|kind| (kind.to_string(), volumes))
         .collect();
+    if cfg!(unix) {
+        expected.extend(at_first_read.clone());
+    }
     expected.insert("db.pal".to_string(), 1);
     expected.insert("no index.alx".to_string(), 1);
     assert_eq!(opened, expected);
     session.call(false).unwrap();
+    expected.extend(at_first_read);
     expected.insert("no cwd/taxdb.bti".to_string(), 1);
     assert_eq!(count(&session), expected);
     session.call(false).unwrap();

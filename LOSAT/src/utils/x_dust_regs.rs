@@ -147,9 +147,9 @@ impl XHot {
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/dustmask/symdust.cpp:76-114
-    /// `TripletWindow::shift_window`. The `if`s on whether a count is 0 and whether `L` is `start_`
-    /// depend on the sequence in a way a branch predictor cannot learn, so they are written as
-    /// arithmetic on the 0/1 value of the condition.
+    /// `TripletWindow::shift_window`. Whether a count is 0 depends on the sequence in a way a branch
+    /// predictor cannot learn, so that `if`, and here also the one on whether `L` is `start_`, is
+    /// written as arithmetic on the 0/1 value of the condition.
     #[inline(always)]
     fn shift_window(
         &mut self,

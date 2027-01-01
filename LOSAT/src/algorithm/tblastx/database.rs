@@ -707,7 +707,7 @@ pub(crate) fn prefetched_ordinals(
     titles: &DatabaseTitles,
     pairwise: Option<crate::report::pairwise::PairwiseReading>,
     joins_copies: bool,
-) -> Option<BTreeSet<u32>> {
+) -> Option<BTreeSet<usize>> {
     let parsed = |ordinal: usize| titled_parsed(titles, ordinal);
     if (pairwise.is_none() && !joins_copies)
         || !subject_hsps(ordered).any(|hsps| {
@@ -718,7 +718,7 @@ pub(crate) fn prefetched_ordinals(
         return None;
     }
     let queries = ordered.chunk_by(|a, b| a.hit.q_idx == b.hit.q_idx);
-    let loaded: BTreeSet<usize> = match pairwise {
+    Some(match pairwise {
         Some(reading) => queries
             .flat_map(|hits| {
                 let reads = pairwise_read_order(hits, parsed, reading);
@@ -726,8 +726,7 @@ pub(crate) fn prefetched_ordinals(
             })
             .collect(),
         None => named_hit_subjects(ordered, parsed),
-    };
-    Some(loaded.into_iter().map(|ordinal| ordinal as u32).collect())
+    })
 }
 
 /// The subjects that name the `Hit`s of the hits `ordered` (by query, in report order), by the key
@@ -745,9 +744,10 @@ fn named_hit_subjects<'p>(
 /// The hits of `ordered` whose subjects are among `loaded` ([`prefetched_ordinals`]).
 pub(crate) fn loaded_hits<'h>(
     ordered: &'h [TblastxHsp],
-    loaded: Option<&'h BTreeSet<u32>>,
+    loaded: Option<&'h BTreeSet<usize>>,
 ) -> impl Iterator<Item = &'h TblastxHsp> {
-    (ordered.iter()).filter(move |hsp| loaded.is_none_or(|ids| ids.contains(&hsp.hit.s_idx)))
+    (ordered.iter())
+        .filter(move |hsp| loaded.is_none_or(|ids| ids.contains(&(hsp.hit.s_idx as usize))))
 }
 
 /// The open of the taxonomy database by the rows `rows` of the hits `hits` (by ordinal id) after
@@ -846,7 +846,7 @@ fn pairwise_scores(hsp: &TblastxHsp) -> crate::report::hit_sort::HspScores {
 pub(crate) fn batch_prefetch(
     database: &TblastxDatabase,
     ordered: &[TblastxHsp],
-    loaded: Option<&BTreeSet<u32>>,
+    loaded: Option<&BTreeSet<usize>>,
     titles: &DatabaseTitles,
     queries: &shared::PrefetchQueries<'_>,
 ) -> Result<crate::report::diag_log::Posts> {

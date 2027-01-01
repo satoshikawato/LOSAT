@@ -1261,24 +1261,25 @@ impl ReportedSubjects {
         if (pairwise.is_none() && !joins_copies) || !self.holds_later_copies() {
             return Ok(None);
         }
+        let queries = (batches.iter())
+            .flat_map(|batch| (0..batch.queries.len()).map(move |index| (batch, index)));
         let mut loaded = BTreeSet::new();
-        for batch in batches {
-            for (index, every) in batch.queries.iter().enumerate() {
-                // A hit that the cut ends before its first copy is named by another.
-                for lists in [every.as_slice(), batch.read_lists(index, cut, every_list)] {
-                    match pairwise {
-                        Some(reading) => loaded.extend(
-                            pairwise_read_order(
-                                lists,
-                                batch.prepared.original_lengths[index],
-                                gapped,
-                                |rank| self.parsed_subject(rank as usize),
-                                reading,
-                            )?
-                            .every_named_subject(),
-                        ),
-                        None => loaded.extend(self.named_ranks([lists], gapped)),
-                    }
+        for (batch, index) in queries {
+            let every = batch.queries[index].as_slice();
+            // A hit that the cut ends before its first copy is named by another.
+            for lists in [every, batch.read_lists(index, cut, every_list)] {
+                match pairwise {
+                    Some(reading) => loaded.extend(
+                        pairwise_read_order(
+                            lists,
+                            batch.prepared.original_lengths[index],
+                            gapped,
+                            |rank| self.parsed_subject(rank as usize),
+                            reading,
+                        )?
+                        .every_named_subject(),
+                    ),
+                    None => loaded.extend(self.named_ranks([lists], gapped)),
                 }
             }
         }

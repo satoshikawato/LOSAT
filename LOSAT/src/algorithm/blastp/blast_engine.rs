@@ -132,7 +132,7 @@ mod phi_hooks;
 mod rps_hooks;
 // deltablast's domain search and conserved-domain PSSM (series PR, item PS13a).
 mod delta_hooks;
-pub(crate) use delta_hooks::{DeltaRun, DomainFormatter};
+pub(crate) use delta_hooks::{section_in_archive, DeltaRun, DomainFormatter};
 // psiblast's rounds of FASTA queries (series PS, item PS5a): the round driver, reached from
 // `search_after_formatter`, and the round's outcome hook of `run_call`.
 mod psi_round;
@@ -2489,17 +2489,21 @@ fn no_alignment_sets(
     }
 }
 
-/// Whether rpsblast recounts the identities of its HSPs for the reports of the call: none of them is
-/// a custom table, whose spec reads them its own way, or the BLAST archive or a Seq-annot (outfmt 8,
-/// 9, 12), whose Seq-aligns show the traceback's count (`PrelimRun::rps_recount_identities`;
-/// `ReportFormat::writes_seqaligns`, item PS15a-2).
-fn recounts_rps_identities(reports: &[BlastpReport]) -> bool {
-    reports.iter().all(|report| {
-        !matches!(
-            report,
-            BlastpReport::CustomTabular(_) | BlastpReport::Archive | BlastpReport::Seqalign(_)
-        )
-    })
+/// Whether an RPS search of `app` counts the identities of its HSPs again for the report `outfmt`
+/// (a `-outfmt` value): not for a custom table, whose writer counts on the rows itself, nor for the
+/// Seq-aligns as they are (outfmt 8, 9, 11 and 12, `ReportFormat::writes_seqaligns`), whose
+/// `num_ident` is the traceback's count, nor for the organism report (outfmt 18), which shows none.
+/// A search counts once for all its reports (`PrelimRun::rps_recount_identities`), so the library
+/// searches the formats of the two answers apart (`api::run::call_groups`; 11 and 18 have a search
+/// of their own by `BlastpApp::list_cut`).
+pub(crate) fn rps_counts_again(app: BlastpApp, outfmt: impl AsRef<[u8]>) -> bool {
+    use crate::blastinput::app::{parse_formatting_string, ReportFormat};
+    let outfmt = outfmt.as_ref();
+    super::tabular::custom_tabular_spec(outfmt, app).is_none()
+        && !parse_formatting_string(outfmt)
+            .ok()
+            .and_then(|choice| ReportFormat::from_number(choice.number))
+            .is_some_and(ReportFormat::writes_seqaligns)
 }
 
 /// The pairwise view (`PairwiseView::of`) of the format number `number`: outfmt 0 and the
@@ -5499,6 +5503,39 @@ fn looks_tax_names_up(
         .of_formats(outputs.formats.iter().map(|format| format.outfmt))
 }
 
+/// What the RPS programs of blastp's driver do between their options and the opening of the
+/// database (`open_search_database`), on the command line (`search_cli`) and in a search of the
+/// library (`search_database`) alike: deltablast gets the application's settings, with which it
+/// opens its domain database where its first domain search needs it, and rpsblast checks the
+/// database's frequency ratios (`rps_hooks::check_freq_ratio_file`).
+fn before_database(
+    args: &BlastpArgs,
+    resolved: &mut ResolvedBlastpArgs,
+    settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    if let Some(delta) = resolved.delta.as_deref() {
+        delta.set_settings(
+            settings.clone(),
+            looks_tax_names_up(args, resolved, outputs),
+        );
+    }
+    if resolved.rps_search.is_some() {
+        rps_hooks::check_freq_ratio_file(resolved, settings, outputs.diagnostics)?;
+    }
+    Ok(())
+}
+
+/// What follows the opening of the database, for the callers of `before_database`: rpsblast's
+/// `-num_threads 0` is one thread for each volume of the database.
+fn after_database(resolved: &mut ResolvedBlastpArgs, database: Option<&database::BlastpDatabase>) {
+    if let (Some(rps), Some(database)) = (resolved.rps_search.as_deref(), database) {
+        if rps.auto_threads {
+            resolved.num_threads = rps_hooks::volume_count(database);
+        }
+    }
+}
+
 /// What `search_cli` and `run_local_database` do after the options are processed and before the
 /// query: the opening of the database of `-db` (`list`: its taxid or seqid list, `None` for a
 /// search without `-db`), and what the requested reports ask of it. The open's lines that NCBI
@@ -5728,18 +5765,7 @@ fn search_cli(
     // query batch reads it (`ungapped_setup_failure`), and a run without a batch reads no file.
     args.matrix_search = Some(settings.matrix_search.clone());
     let mut resolved = args.check_options(outputs.diagnostics)?;
-    // deltablast opens its domain database where its first domain search needs it.
-    if let Some(delta) = resolved.delta.as_deref() {
-        delta.set_settings(
-            settings.clone(),
-            looks_tax_names_up(&args, &resolved, outputs),
-        );
-    }
-    // rpsblast: NCBI's check of the database's frequency ratios comes between the options and
-    // the database (`rps_hooks::check_freq_ratio_file`).
-    if resolved.rps_search.is_some() {
-        rps_hooks::check_freq_ratio_file(&mut resolved, &settings, outputs.diagnostics)?;
-    }
+    before_database(&args, &mut resolved, &settings, outputs)?;
     // The command line's run opens its database once (its own `HeldBlastp`).
     let database = open_search_database(
         &args,
@@ -5750,12 +5776,7 @@ fn search_cli(
         args.archive.as_ref(),
         &mut HeldBlastp::default(),
     )?;
-    // rpsblast `-num_threads 0`: one thread for each volume of the database.
-    if let (Some(rps), Some(database)) = (resolved.rps_search.as_deref(), database.as_ref()) {
-        if rps.auto_threads {
-            resolved.num_threads = rps_hooks::volume_count(database);
-        }
-    }
+    after_database(&mut resolved, database.as_ref());
     // psiblast sets its subjects up here, before the query (`psiblast_check_subject_letters`);
     // deltablast's subjects are searched together in its round 1 (`CPsiBl2Seq`'s one search of the
     // set), which warns of each subject without letters and runs (NCBI 2.17.0 probes `se1`,
@@ -6427,6 +6448,7 @@ fn search_database(
     args.matrix_search = Some(settings.matrix_search.clone());
     let args: &BlastpArgs = args;
     let mut resolved = resolve_for_formats(args, outputs)?;
+    before_database(args, &mut resolved, settings, outputs)?;
     let database = open_search_database(
         args,
         &mut resolved,
@@ -6437,6 +6459,7 @@ fn search_database(
         &mut *held,
     )?
     .ok_or_else(crate::blastinput::app::missing_subject_error)?;
+    after_database(&mut resolved, Some(&database));
     // The call's later searches read the database (`api::held`).
     held.search_opened(database, |database| {
         search_opened_database(args, resolved, database, query_records, query_end, outputs)
@@ -10776,9 +10799,9 @@ fn write_reports_without_queries(
                     ancillary: None,
                 };
                 // (A report without queries writes no alignment and no table: the line length
-                // and the sorts are those of the run, `ResolvedBlastpArgs`.)
+                // and the sorts are those of outfmt 0, `ResolvedBlastpArgs`.)
                 let config = PairwiseConfig {
-                    line_length: args.line_length,
+                    line_length: args.formatting.line_length(),
                     show_frame: false,
                     program: args.report_program().to_string(),
                     protein_matrix: args.scoring.matrix,
@@ -13290,19 +13313,23 @@ fn posts_as_made(args: &ResolvedBlastpArgs) -> bool {
 /// line writes one format; the library does not run it), whose batches prefetch only where a run
 /// of the archive alone does (`archive_prefetches`); elsewhere the posts here are the lines of the
 /// scope's alias id lists, which NCBI writes to standard error itself and no archive saves
-/// (`Posts::cerr`).
+/// (`Posts::cerr`). A call whose results NCBI does not prefetch (`results_prefetched`: a domain
+/// section with rounds) asks the scope in its report, after the query's warnings: its posts stay
+/// for `query_warnings::query_posts`.
 fn write_posts_as_made(
     args: &ResolvedBlastpArgs,
+    results_prefetched: bool,
     prefetched: &mut report_prep::ReportedPrefetch,
     diagnostics: &mut dyn Write,
 ) -> Result<()> {
     // A `-subject` set's results hold none (`Sparse`: taking from it would hold a piece each).
     if posts_as_made(args) && !(prefetched.title_posts.is_empty() && prefetched.posts.is_empty()) {
         let title_posts = std::mem::take(&mut prefetched.title_posts);
-        for (_, posts) in title_posts
-            .into_iter()
-            .chain(std::mem::take(&mut prefetched.posts))
-        {
+        let prefetch_posts = match results_prefetched {
+            true => std::mem::take(&mut prefetched.posts),
+            false => Vec::new(),
+        };
+        for (_, posts) in title_posts.into_iter().chain(prefetch_posts) {
             posts.write(&mut *diagnostics, args.archive.as_ref())?;
         }
     }
@@ -14830,7 +14857,11 @@ fn search_head<'a>(
         query_batch_skipped: &query_batch_skipped,
         query_chunk,
         reads,
-        rps_recount_identities: recounts_rps_identities(&requested_formats),
+        rps_recount_identities: args.rps_search.is_some()
+            && outputs
+                .formats
+                .iter()
+                .all(|format| rps_counts_again(args.app, format.outfmt)),
         database,
         subjects,
         x_soft_subjects,
@@ -16130,7 +16161,12 @@ fn prefetch_call<'a>(
     let refused_alone = refusals.into_alone();
     crate::report::query_bioseq::apply_alone(&mut outputs.formats, refused_alone)?;
     // deltablast's prefetch posts, after LOSAT's refusals of the call (`write_posts_as_made`).
-    write_posts_as_made(args, &mut prefetched, &mut *outputs.diagnostics)?;
+    write_posts_as_made(
+        args,
+        reports.results_prefetched(),
+        &mut prefetched,
+        &mut *outputs.diagnostics,
+    )?;
     // The batch whose search throws `subject_start_exception`. A batch after the call's first
     // follows the reports of the batches before it (`reports_then_batch_error`); the call's first
     // follows the formats' prologs (`ReportView::prolog_only`), then its reader messages and its
@@ -17190,7 +17226,12 @@ fn report_call(
         title_posts,
         call_posts,
         prefetched.archive_prefetches,
-        |query| reports.reader_warnings.get(query).map_or(0, Vec::len),
+        // (A domain section of a run of rounds writes its query's warnings before the posts of its
+        // reads, and as the call's one format: an archive saves them.)
+        |query| match reports.results_prefetched() {
+            true => reports.reader_warnings.get(query).map_or(0, Vec::len),
+            false => usize::MAX,
+        },
         // The query's result warnings where its lines hold them: the kept text
         // (`report_prep::query_warning_lines`).
         |query| match (results_written, kept.as_deref()) {
@@ -17250,7 +17291,7 @@ fn report_call(
         // deltablast's round 1 writes one archive for the whole query batch in
         // `psi_round::search_delta_batch`, not one per query or subject call
         // (`report_write::delta_batch_archive`); with one round, `-show_domain_hits` skips domain
-        // results for `-outfmt 11` (`skip_archive`).
+        // results for `-outfmt 11` (`section_in_archive`).
         if outfmt == BlastpReport::Archive
             && (args.domain_formatter.is_some() || report_write::delta_batch_archive(args, reports))
         {
@@ -17275,7 +17316,10 @@ fn report_call(
         // that the first format writes and a run of the archive alone writes too, which the
         // archive saves where it reaches each query (`ArchiveHandle::at_query`).
         if let Some(handle) = args.archive.as_ref() {
-            handle.set_format(format_index, outfmt == BlastpReport::Archive);
+            handle.set_format(
+                format_index,
+                outfmt == BlastpReport::Archive || args.section_in_archive(),
+            );
         }
         let mut probe = observer
             .as_deref_mut()

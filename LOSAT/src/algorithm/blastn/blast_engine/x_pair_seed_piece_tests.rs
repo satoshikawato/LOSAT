@@ -1,4 +1,5 @@
 use super::{Arena, Lined, Links, Span, BLOCK, EMPTY, NONE, RUN};
+use crate::utils::random_tests::Random;
 
 /// A `Lined` buffer begins on a cache line and holds whole lines, for any length, keeps its
 /// lines when it shrinks and grows within them, and holds the values set.
@@ -37,13 +38,8 @@ fn lined_buffers_are_lines_of_their_own() {
 /// of other partitions' runs.
 #[test]
 fn take_gives_each_block_once_in_runs_from_the_front() {
-    let mut rng = 0x9e37_79b9_7f4a_7c15u64;
-    let mut next = |n: usize| {
-        rng ^= rng << 13;
-        rng ^= rng >> 7;
-        rng ^= rng << 17;
-        (rng % n as u64) as usize
-    };
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
+    let mut next = |n: usize| random.below(n);
     let mut tails = 0;
     for parts in [1usize, 2, 3, 5, 16, 64, 128] {
         for piece_seeds in [1usize, 2, 63, 64, 65, 300, 4000, 4096, 16_384] {

@@ -9,24 +9,20 @@
 //! query batch, then the Karlin blocks of its contexts)
 
 use std::ffi::OsStr;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::path::PathBuf;
+use std::process::{Output, Stdio};
 
-mod temp_support;
-use temp_support::{expected_losat_bytes, Finished, TempFile};
+use crate::support::reports::in_losat_words;
 
 const PROGRAMS: [&str; 2] = ["blastp", "blastx"];
 const MATRICES: [&str; 2] = ["IDENTITYX", "MYMAT"];
 
 fn dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unlisted_matrix")
+    crate::support::fixture("unlisted_matrix")
 }
 
 fn fixture(name: &str) -> String {
-    let path = dir().join(name);
-    let bytes = fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-    String::from_utf8(expected_losat_bytes(bytes)).expect("text")
+    String::from_utf8(in_losat_words(&dir().join(name))).expect("text")
 }
 
 /// NCBI's report of `case` with `matrix` for the matrix of its run (its name in the epilog is the
@@ -51,7 +47,7 @@ fn run(
     outfmt: &str,
     threads: &str,
     batch_size: Option<&str>,
-) -> Finished<Output, TempFile> {
+) -> Output {
     let args = ["-outfmt", outfmt, "-num_threads", threads];
     run_with(program, matrix.as_ref(), query, &args, batch_size)
 }
@@ -63,22 +59,13 @@ fn run_with(
     query: &str,
     args: &[&str],
     batch_size: Option<&str>,
-) -> Finished<Output, TempFile> {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI") || text.starts_with("BLAST") {
-            command.env_remove(&name);
-        }
-    }
-    command.env_remove("BATCH_SIZE").env_remove("CHUNK_SIZE");
+) -> Output {
+    let mut command = crate::support::losat();
     if let Some(letters) = batch_size {
         command.env("BATCH_SIZE", letters);
     }
-    let log = TempFile::keep_on_failure("losat_unlisted_matrix_worker", "worker.log");
     let kind = if program == "blastp" { "p" } else { "n" };
-    let output = command
-        .env("LOSAT_BLASTX_WORKER_LOG", &log)
+    command
         .env("BLASTMAT", dir())
         .current_dir(dir())
         .args([program, "-query", &format!("{kind}.{query}.fa")])
@@ -88,8 +75,7 @@ fn run_with(
         .args(args)
         .stdin(Stdio::null())
         .output()
-        .expect("run LOSAT");
-    Finished::new(output, log)
+        .expect("run LOSAT")
 }
 
 /// The exit status, standard output and standard error of a run.

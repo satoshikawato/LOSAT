@@ -679,6 +679,12 @@ export type ToolValidation = { readonly ok: true } | { readonly ok: false; reado
 /** The files that a check of a tool's words may read (`ToolRunOptions.directory`). */
 export interface ToolValidateOptions {
   readonly directory?: readonly DirectoryFile[];
+  /**
+   * Ends the check, which then rejects with the signal's reason. The read of a file on a disk that does not answer never ends by
+   * itself, with every later check and run behind it: a check that is still not answered a second later ends with its worker, and
+   * what waited behind it goes to the next one.
+   */
+  readonly signal?: AbortSignal;
 }
 
 /** What an engine offers for the command line's tools besides the searches (`windowmasker`, `blast_formatter`, `makeblastdb`, `dustmasker`, `segmasker`, `convert2blastmask`, `blastdbcmd`). */

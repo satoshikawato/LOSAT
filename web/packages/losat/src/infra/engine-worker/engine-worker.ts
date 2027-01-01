@@ -231,6 +231,7 @@ async function tool(command: WorkerTool): Promise<void> {
  */
 async function validateTool(command: WorkerToolValidate): Promise<void> {
   const { id } = command;
+  scope.postMessage({ type: 'tool-validating', generation, id });
   try {
     if (runtime === undefined) throw new Error('the Engine worker was not initialized');
     const verdict = await runtime.validateTool(command);

@@ -1,26 +1,13 @@
 #[cfg(feature = "parallel")]
 use super::*;
 #[cfg(feature = "parallel")]
+use crate::utils::random_tests::Random;
+#[cfg(feature = "parallel")]
 use crate::utils::threading::with_search_pool;
-
-#[cfg(feature = "parallel")]
-struct Rng(u64);
-#[cfg(feature = "parallel")]
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-}
 
 /// A random sequence with low-complexity runs, `N`s, lower case and other IUPAC letters.
 #[cfg(feature = "parallel")]
-fn sequence(rng: &mut Rng) -> Vec<u8> {
+fn sequence(rng: &mut Random) -> Vec<u8> {
     let len = match rng.below(6) {
         0 => rng.below(4) as usize,
         1 => 3 + rng.below(40) as usize,
@@ -52,7 +39,7 @@ fn sequence(rng: &mut Rng) -> Vec<u8> {
 #[cfg(feature = "parallel")]
 #[test]
 fn pool_masks_equal_serial_masks() {
-    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut rng = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     let mut seqs: Vec<Vec<u8>> = (0..90).map(|_| sequence(&mut rng)).collect();
     seqs.push(Vec::new());
     seqs.push(b"AC".to_vec());

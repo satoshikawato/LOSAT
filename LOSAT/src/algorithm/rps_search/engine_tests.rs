@@ -994,6 +994,7 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
         program: "RPSTBLASTN",
     };
     let consensus = ProfileLetters::new(&setup, volume, 0);
+    let of_several = std::cell::Cell::new(0);
     let shown = |results: RpsVolumeResults| -> Vec<String> {
         results
             .refused
@@ -1002,6 +1003,11 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
             .map(|(refusal, result)| match (refusal, result) {
                 (Some(refusal), None) => format!("refused: {refusal}"),
                 (None, Some(Ok(traced))) => {
+                    let lists = traced.hit_list.iter().flat_map(|list| &list.hsplist_array);
+                    let oids: Vec<u32> = lists.map(|list| list.oid).collect();
+                    // The highest profile whose PSSM was rescaled, of the lists kept or not.
+                    assert!(oids.iter().all(|&oid| Some(oid) <= traced.k_mark));
+                    of_several.set(of_several.get() + usize::from(oids.len() > 1));
                     format!("{:?} {:?}", traced.hit_list, traced.k_mark)
                 }
                 (None, Some(Err(error))) => format!("failed: {error}"),
@@ -1026,6 +1032,7 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
         .filter(|shown| shown.starts_with("Some(BlastpHitList"))
         .count();
     assert!(with_hits >= 4, "{serial:?}");
+    assert!(of_several.get() >= 1, "{serial:?}");
     for threads in [2, 4] {
         let workers = RpsWorkers::new(threads);
         let parallel = crate::utils::threading::with_search_pool(threads, "RPSTBLASTN", |pool| {

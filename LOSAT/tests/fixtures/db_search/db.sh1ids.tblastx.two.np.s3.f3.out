@@ -19,19 +19,20 @@ Length=270
                                                                       Score   Total  Query    E     Max
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  NIdent
 
-AAA00001.1 first                                                      233      424    100%   2e-66  1  32%       
+AAA00001 second                                                       191      191    78%    8e-54  1  33%       
+AAA00001.1 first                                                      233      233    100%   2e-66  1  32%       
 BBB00002.1 other                                                      206      206    100%   2e-58  1  29%       
 
 
 
 Query_1     1    WCQSWAHRSKGCTSMDINCQFYNPQLKRGLNFRIRYPCWAIFHLVNIMVRQSDWMTGIQI  180
-AAA00001.1  1    ..........M.............................................H...  180
+AAA00001    1    ............................................................  180
 AAA00001.1  1    ..........M.............................................H...  180
 BBB00002.1  1    ..A.....Q..................V.......LM.P....C........H.......  180
 
 Query_1     181  CCSLYDVDFPWNYFEERGHNQQRIKFYTGE  270
+AAA00001    181  ..........                      210
 AAA00001.1  181  .......V......................  270
-AAA00001.1  181  .......V..                      210
 BBB00002.1  181  ...N........V.....R...........  270
 
 

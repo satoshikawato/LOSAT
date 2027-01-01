@@ -41,8 +41,9 @@ type HspKey = (u32, u32, u32);
 /// The engine's `(num_ident, num_positives)` of the HSPs whose counts the display recount
 /// replaced (`recount_shown_identities`), which the Seq-aligns show (outfmt 8, 11, 12) and the
 /// outfmt 0 report reads from them (`PairwiseHit::seqalign_num_ident`). The keys are kept sorted.
-/// Empty unless a query or subject has pyrrolysine, a subject a stored gap character, or the
-/// reports show a holder's letters for a subject (line DBID hr-2). PHI-BLAST's engine counts
+/// Empty unless a query or subject has pyrrolysine, a subject a stored gap character, the
+/// reports show a holder's letters for a subject (line DBID hr-2), or rpsblast counted a masked
+/// query's identities for its reports (`take_replaced`). PHI-BLAST's engine counts
 /// nothing (`EngineCounts::of_call`).
 #[derive(Clone)]
 pub(crate) struct EngineCounts {
@@ -99,6 +100,27 @@ impl EngineCounts {
         let saved = &mut self.recounted.get_or_insert_default().saved;
         if let Err(index) = saved.binary_search_by(|(saved, _)| saved.cmp(&key)) {
             saved.insert(index, (key, counts));
+        }
+    }
+
+    /// Keeps the engine's counts of the HSPs of `hit_lists` whose identities an RPS search replaced
+    /// (`BlastpHsp::replace_num_ident`).
+    pub(crate) fn take_replaced(&mut self, hit_lists: &mut [Option<BlastpHitList>]) {
+        for (q_idx, hit_list) in hit_lists.iter_mut().enumerate() {
+            let Some(hit_list) = hit_list else {
+                continue;
+            };
+            let lists = hit_list.hsplist_array.iter_mut();
+            for (list_index, hsp_list) in lists.take(hit_list.hsplist_count).enumerate() {
+                for (hsp_index, hsp) in hsp_list.hsps.iter_mut().enumerate() {
+                    if let Some(num_ident) = hsp.take_replaced_num_ident() {
+                        self.keep(
+                            (q_idx as u32, list_index as u32, hsp_index as u32),
+                            (num_ident, hsp.num_positives),
+                        );
+                    }
+                }
+            }
         }
     }
 

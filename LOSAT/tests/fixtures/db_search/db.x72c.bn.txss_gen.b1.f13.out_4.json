@@ -31,18 +31,19 @@
               "description": [
                 {
                   "id": "Query_4",
-                  "title": "q4 query 4"
+                  "accession": "Query_4",
+                  "title": "found 4"
                 }
               ],
-              "len": 300,
+              "len": 360,
               "hsps": [
                 {
                   "num": 1,
                   "bit_score": 281.033,
                   "score": 607,
                   "evalue": 1.51192e-80,
-                  "identity": 0,
-                  "positive": 0,
+                  "identity": 100,
+                  "positive": 100,
                   "query_from": 1,
                   "query_to": 300,
                   "query_frame": 1,
@@ -52,8 +53,8 @@
                   "align_len": 100,
                   "gaps": 0,
                   "qseq": "CCEWCTEMCDDAQTKWPWDCMRNCPLHHLASGKKLKWSTPKVMLETKVSAADRDDCHMPTEGMRNIRPYAQHSRIYRPVHPNHPWDCSCFPKATYAKNTW",
-                  "hseq": "----------------------------------------------------------------------------------------------------",
-                  "midline": "                                                                                                    "
+                  "hseq": "CCEWCTEMCDDAQTKWPWDCMRNCPLHHLASGKKLKWSTPKVMLETKVSAADRDDCHMPTEGMRNIRPYAQHSRIYRPVHPNHPWDCSCFPKATYAKNTW",
+                  "midline": "CCEWCTEMCDDAQTKWPWDCMRNCPLHHLASGKKLKWSTPKVMLETKVSAADRDDCHMPTEGMRNIRPYAQHSRIYRPVHPNHPWDCSCFPKATYAKNTW"
                 }
               ]
             }

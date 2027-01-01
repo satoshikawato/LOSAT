@@ -100,6 +100,8 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
 - a `ncbi` row whose `covers` cell has a part ` | ncbi-own: SIDE`: two of its sequences have ids that match, and the
   frozen bytes are NCBI's run of the same search with ids that meet nothing, the old ids put back (ncbi_own.py;
   `freeze_own`). `own-proof` runs plain `ncbi` rows this way and compares with their frozen bytes.
+- a `ncbi` row whose `covers` cell has a part ` | ncbi-changed: TEXT`: the frozen bytes are NCBI's run of the row after
+  the change that TEXT names, for a row that the judge above cannot run; `freeze` keeps them (`changed_input`).
 - a `ncbi` row whose `covers` cell has a part ` | ncbi-pident` (`counted_row`): NCBI's `nident`, the only column of the
   alignment, is a 0 that is no count; stdout is compared with NCBI's run with `pident` as a further, last column,
   <row_id>.pident.out, without that column (`counted_stdout`); <row_id>.out stays NCBI's run of the row. The SHA-256 of
@@ -299,7 +301,8 @@ before it searches, so the reports of the batches before the error do not exist;
 row whose query has a reader error after the batch that the command line refuses). psiblast's rounds
 (`-num_iterations` other than 1), its PSSM files (the PSSM kinds) and the PSSM queries of psiblast
 and tblastn (`-in_pssm`, the library's `Inputs::pssm`) run through the library as on the command line;
-the rows of rpsblast and rpstblastn (the library API has no such program), those that give both
+the rows of deltablast (the library API has no such program), those of `-help` (a search of the library
+has no output for the text: its error holds it), those that give both
 `-query` and `-in_pssm` (the library's query is one or the other), those that give `-in_msa` with either of them,
 those with `-msa_master_idx` or `-ignore_msa_master` and no `-in_msa` (the library takes the options with the
 alignment, `Inputs::msa`), those that write the search strategy file (`-export_search_strategy`, which the
@@ -1095,6 +1098,19 @@ def losat_end(row: dict[str, str], rc: int, out: bytes, err: bytes) -> tuple[int
     return rc, with_empty_archive_message(out), err + text, None
 
 
+def changed_input(row: dict[str, str]) -> str | None:
+    """The TEXT of a ` | ncbi-changed: TEXT` part of the covers cell (up to the next ` | `), or None without one: the
+    frozen bytes are NCBI's run of the row after the change of its inputs, or with the difference, that TEXT names
+    (README.md of the manifest). `freeze` keeps such a row as it is, since NCBI's run of the row writes other bytes."""
+    for part in row["covers"].split(" | ")[1:]:
+        name, _, text = part.strip().partition(" ")
+        if name == "ncbi-changed:":
+            if text.strip():
+                return text.strip()
+            raise SystemExit(f"{row.get('row_id')}: 'ncbi-changed:' names no change")
+    return None
+
+
 def under_valgrind(row: dict[str, str]) -> bool:
     """Whether the frozen bytes of `row` are NCBI's run under valgrind (a ` | ncbi-valgrind` part of its covers
     cell): rows where NCBI's native run reads past its buffers or uses uninitialised memory (the module's docstring,
@@ -1847,6 +1863,9 @@ def freeze(args: argparse.Namespace) -> int:
             continue
         if row["kind"] != "ncbi" or near_row_id(row):
             continue
+        if changed_input(row) is not None:
+            print(f"{row['row_id']}\tkept: NCBI's run of a changed input ({changed_input(row)})")
+            continue
         if copies_cell(row) is not None:
             freeze_copies(row, args.ncbi_bin, env)
             continue
@@ -2115,7 +2134,8 @@ def own_inputs(row: dict[str, str], side: str, ncbi_bin: Path, env: dict[str, st
 
 def freeze_own(row: dict[str, str], ncbi_bin: Path, env: dict[str, str]) -> None:
     """The freeze of an `ncbi-own` row: the files and cells of any `ncbi` row, from NCBI's run with new ids."""
-    if copies_cell(row) is not None or under_valgrind(row) or device_mode(row) or near_row_id(row):
+    if (copies_cell(row) is not None or under_valgrind(row) or device_mode(row) or near_row_id(row)
+            or changed_input(row) is not None):
         raise SystemExit(f"{row['row_id']}: an ncbi-own row has no other marker of its NCBI run")
     side = ncbi_own.own_side(row)
     try:
@@ -2176,7 +2196,7 @@ def own_proof(args: argparse.Namespace) -> int:
     rows = [row for row in read_manifest()[1]
             if selected(row, args) and row["kind"] == "ncbi" and not near_row_id(row) and copies_cell(row) is None
             and not under_valgrind(row) and not device_mode(row) and ncbi_own.own_side(row) is None
-            and mem_gib(row) is None and (names is None or row["row_id"] in names)]
+            and changed_input(row) is None and mem_gib(row) is None and (names is None or row["row_id"] in names)]
     tasks = [(row, Path(os.path.abspath(args.ncbi_bin))) for row in rows]
     counts: dict[tuple[str, str], int] = {}
     # Forked workers (from Python 3.14 not the default) have the paths that `--rows-dir` set.
@@ -2203,7 +2223,7 @@ def one_thread_record(row: dict[str, str]) -> bool:
 def threads_contract(row: dict[str, str]) -> str | None:
     """Why `row` has no N-thread freeze (`freeze_threads`), or None: the rows other than an `ncbi` row of its own run
     (a near row compares with its near row's freezes, `frozen_id`), the copy rows (the cut of a frozen whole
-    output, `freeze_copies`), the rows frozen under valgrind or on a failing device, the `-subject` rows (NCBI runs
+    output, `freeze_copies`), the rows frozen under valgrind, of a changed input or on a failing device, the `-subject` rows (NCBI runs
     them on one thread, `IGNORED_THREADS`), the rows of rpsblast and rpstblastn, whose output is NCBI's `-num_threads 1` at every thread count (docs/manual/src/programs/rpsblast.md,
     rpstblastn.md: NCBI's multi-thread runs can differ from it), and the rows recorded with `ncbi-threads: 1`
     (`one_thread_record`: NCBI's N-thread run ends by a signal or changes from run to run)."""
@@ -2213,6 +2233,8 @@ def threads_contract(row: dict[str, str]) -> str | None:
         return "a copy row"
     if ncbi_own.own_side(row) is not None:
         return "an ncbi-own row"
+    if changed_input(row) is not None:
+        return "an ncbi-changed row"
     if under_valgrind(row):
         return "frozen under valgrind"
     if device_mode(row):
@@ -2342,8 +2364,8 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
     count, min(`threads`, online CPUs), where it has N-thread freezes (`freeze_threads`)."""
     files = xinclude.wants_files(row)
     pssm = xinclude.wants_pssm(row)
-    # The library API refuses rpsblast, rpstblastn and deltablast (`api::Program::parse`, line PS items PS11a,
-    # PS12a, PS13a).
+    # The library API refuses deltablast (`api::Program::parse`, line PS item PS13a), and a search's `-help` is
+    # an error of the call with the text in it (`library_api.rs`): it has no output for it.
     # Its query is records or a PSSM file (`Inputs::new`, `Inputs::pssm`), never both: a row that gives
     # the command line `-query` and `-in_pssm` (the parser's exclusion) has no library call, nor has
     # a row that gives `-in_msa` with either of them, or the alignment's master options
@@ -2359,7 +2381,7 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
     # host, LOSAT Web, runs `-html` with an empty environment and a run directory of the files that the argv names
     # (docs/web/abi_v2.md §3), so no Web run has them.
     argv = search_argv(row)
-    if library and (row["program"] in ("rpsblast", "rpstblastn", "deltablast")
+    if library and (row["program"] == "deltablast" or "-help" in argv
                     or ("-query" in argv and "-in_pssm" in argv)
                     or ("-in_msa" in argv and ("-query" in argv or "-in_pssm" in argv))
                     or ("-in_msa" not in argv

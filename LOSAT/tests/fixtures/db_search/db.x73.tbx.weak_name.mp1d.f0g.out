@@ -19,11 +19,11 @@ Length=480
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value  N
 
-gb||KCNAMEEq weak_name pos1                                           326     4e-93  1
+gb|KCW91005.1|KCNAMEEkc12c weak_name subject                          326     4e-93  1
 
 
->KCNAMEE q weak_name pos1
-Length=480
+>KCW91005.1 kc12c weak_name subject
+Length=360
 
  Score = 326 bits (706),  Expect = 4e-93
  Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)

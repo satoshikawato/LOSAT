@@ -25,31 +25,31 @@ KCW92025.1 kd12d tblastx.V.ap subject                                 275     7e
 
 For reading frame +1 of query sequence:
 
-KCW92025    1    PYATHKSWSAFFTRFSVCSCKMQDNDHHNVPAPHNINGFVMTSKNRRAEPplcifraalc  180
+KCW92025    1    PYATHKSWSAFFTRFSVCSCKMQDNDHHNVPAPHNINGFVMTSKNRRAEPPLCIFRAALC  180
 KCW92025.1  151  ............................................................  330
 
-KCW92025    181  freyqfgwhkWCTYIECKDYIFHGWRNDLMAWMYCLTEND  300
+KCW92025    181  FREYQFGWHKWCTYIECKDYIFHGWRNDLMAWMYCLTEND  300
 KCW92025.1  331  ........................................  450
 
 For reading frame +2 of query sequence:
 
-KCW92025    2    RTLPTNLGLLSSPVSLFALAKCrttttttfrlrttstVSL*PLKTVVLNRrcassvllca  181
+KCW92025    2    RTLPTNLGLLSSPVSLFALAKCrttttttfrlrttstVSL*PLKTVVLNRRCASSVLLCA  181
 KCW92025.1  152  ........................................*...................  331
 
-KCW92025    182  svntssvgtNGAPTSNAKttsstvgvtt*WLGCTA*PKTT  301
+KCW92025    182  SVNTSSVGTNGAPTSNAKttsstvgvtt*WLGCTA*PKTT  301
 KCW92025.1  332  ............................*......*....  451
 
 For reading frame +3 of query sequence:
 
-KCW92025    3    VRYPQILVCFLHPFLCLLLQNAGQRPPQRSGSAQHQRFRYDL*KPSC*TAavhlpccsvl  182
+KCW92025    3    VRYPQILVCFLHPFLCLLLQNAGQRPPQRSGSAQHQRFRYDL*KPSC*TAAVHLPCCSVL  182
 KCW92025.1  153  ..........................................*....*............  332
 
-KCW92025    183  p*ipvrlaqMVHLHRMQRLHLPRLA*RPDGLDVLPDRKRP  302
+KCW92025    183  P*IPVRLAQMVHLHRMQRLHLPRLA*RPDGLDVLPDRKRP  302
 KCW92025.1  333  .*.......................*..............  452
 
 For reading frame -1 of query sequence:
 
-KCW92025    300  VVFGQAVHPSHQVVTPTVEDVVFAFDVGAPfvptelvfteaqsstedaqRRFSTTVFRGH  121
+KCW92025    300  VVFGQAVHPSHQVVTPTVEDVVFAFDVGAPFVPTELVFTEAQSSTEDAQRRFSTTVFRGH  121
 KCW92025.1  450  ............................................................  271
 
 KCW92025    120  NETvdvvrsrnvvvvvVLHFARANRETGEESRPRFVGSVR  1
@@ -57,7 +57,7 @@ KCW92025.1  270  ........................................  151
 
 For reading frame -2 of query sequence:
 
-KCW92025    302  WSFSVRQYIQAIRSLRQPWKM*SLHSM*VHHlcqpnwysrkhraarkmhSGGSARRFLEV  123
+KCW92025    302  WSFSVRQYIQAIRSLRQPWKM*SLHSM*VHHLCQPNWYSRKHRAARKMHSGGSARRFLEV  123
 KCW92025.1  452  .....................*.....*................................  273
 
 KCW92025    122  ITKPLMLCGAGTLWWSLSCILQEQTEKRVKKADQDLWVAY  3
@@ -65,7 +65,7 @@ KCW92025.1  272  ........................................  153
 
 For reading frame -3 of query sequence:
 
-KCW92025    301  GRFRSGSTSKPSGRYANRGRCSLCIRCRCTIcanrtgihgsteqhgrctAAVQHDGF*RS  122
+KCW92025    301  GRFRSGSTSKPSGRYANRGRCSLCIRCRCTICANRTGIHGSTEQHGRCTAAVQHDGF*RS  122
 KCW92025.1  451  .........................................................*..  272
 
 KCW92025    121  *RNR*CCAEPERCGGRCPAFCKSKQRNG*RKQTKICG*RT  2

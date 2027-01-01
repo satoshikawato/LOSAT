@@ -220,6 +220,10 @@ const regionRecord = computed(() => {
   void props.state;
   return props.draft.regionRecord(props.role);
 });
+const regionReading = computed(() => {
+  void props.state;
+  return props.draft.readRecord(props.role) === undefined;
+});
 const region = computed(() => {
   void props.state;
   return props.draft.region(props.role);
@@ -945,6 +949,7 @@ function onDrop(event: DragEvent): void {
           :role="role"
           :title="`${title} subrange`"
           :record="regionRecord"
+          :reading="regionReading"
           :region="region"
           :unit="residueUnit(kind)"
         />

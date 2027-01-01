@@ -64,6 +64,8 @@ pub(crate) struct PhiPattern {
     /// One word: `match_mask` and `whichPositionPtr` (for each residue, the positions it matches).
     pub(crate) match_mask: i32,
     pub(crate) which_positions: [i32; BLASTAA_SIZE],
+    /// Whether NCBI's compiler warns of the variable wildcards (`WILDCARD_WARNING`).
+    pub(crate) many_wildcards: bool,
     /// Multi-word and very long: `numWords`, `match_maskL`, `bitPatternByLetter` and `SLL`.
     pub(crate) num_words: usize,
     pub(crate) match_mask_l: [i32; PHI_MAX_WORDS_IN_PATTERN],
@@ -79,11 +81,19 @@ pub(crate) struct PhiPattern {
     pub(crate) most_specific: usize,
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/phi_lookup.c:392, 681-685
+/// NCBI's warning of a one-word pattern whose variable wildcards in a row have more than 30
+/// lengths together (`kWildcardThreshold`). A search with it goes on without a word; where the
+/// query's occurrences are an error (`engine::PhiSetupError`), the error's text starts with it.
+pub(crate) const WILDCARD_WARNING: &str =
+    "Due to variable wildcards pattern is likely to occur too many times in a single sequence\n";
+const WILDCARD_THRESHOLD: i64 = 30;
+
 /// Why a pattern does not compile or a PHI search stops.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PhiError {
     /// NCBI's message (`Blast_MessageWrite` of `SPHIPatternSearchBlkNew`), which NCBI's engine
-    /// raises after the prolog: `Warning: <message> ` with exit 3.
+    /// raises after the prolog: `Warning: <message> ` for each query of the batch, with exit 3.
     Ncbi(String),
     /// LOSAT's refusal of a pattern where NCBI reads or writes past its arrays or reads an
     /// undefined value (rule 2; DESIGN_ps8 §3.1).
@@ -257,6 +267,7 @@ impl PhiPattern {
             as_read: Vec::new(),
             match_mask: 0,
             which_positions: [0; BLASTAA_SIZE],
+            many_wildcards: false,
             num_words: 0,
             match_mask_l: [0; PHI_MAX_WORDS_IN_PATTERN],
             bit_pattern_by_letter: [[0; PHI_MAX_WORD_SIZE]; BLASTAA_SIZE],
@@ -310,6 +321,11 @@ impl PhiPattern {
                 .map(|&code| code as usize)
                 .ok_or_else(|| refusal(what))
         };
+        // `currentWildcardProduct` (in 64 bits, saturating: NCBI's `Int4` product overflows) and
+        // whether it passed the threshold (`wildcardProduct`, its maximum); a letter or a set that
+        // shares no letter with the one before it (`currentSetMask`) starts it again.
+        let (mut wildcards, mut many_wildcards) = (1i64, false);
+        let mut set_before = 0i32;
         let mut index = 0usize;
         while index < length {
             let next = text[index];
@@ -362,6 +378,8 @@ impl PhiPattern {
                             if variable == i32::MIN {
                                 return Err(refusal("a count outside 32-bit integers"));
                             }
+                            wildcards = wildcards.saturating_mul(i64::from(variable) + 1);
+                            many_wildcards |= wildcards > WILDCARD_THRESHOLD;
                             blk.min_match_length += i64::from(min_wildcard);
                             let mut remaining = min_wildcard;
                             while remaining > 0 {
@@ -440,6 +458,12 @@ impl PhiPattern {
                 }
                 char_set_mask = mask;
                 position_probability = probability;
+            }
+            if next != b'X' && next != b'U' {
+                if set_before & char_set_mask == 0 {
+                    wildcards = 1;
+                }
+                set_before = char_set_mask;
             }
             if pattern.at(index + 1, "an unterminated (")? == b'(' {
                 index += 1;
@@ -537,6 +561,7 @@ impl PhiPattern {
             }
             *positions = this_mask;
         }
+        blk.many_wildcards = many_wildcards;
         Ok(blk)
     }
 

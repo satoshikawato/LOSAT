@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 use std::fmt::Write;
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:75-85
 fn dump(out: &mut String, stage: &str, oid: i32, result: i32, h: &CompoHeap) {
@@ -122,13 +123,8 @@ fn a_context_past_the_batch_tests_an_empty_heap() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:404-409
 #[test]
 fn filled_to_cutoff_counts_the_entries_at_or_below_it() {
-    let mut state = 0x2545_F491_4F6C_DD1D_u64;
-    let mut random = move |below: usize| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        (state % below as u64) as usize
-    };
+    let mut numbers = Random::xorshift(0x2545_F491_4F6C_DD1D);
+    let mut random = move |below: usize| numbers.below(below);
     let evalues = [
         0.0, 1e-30, 0.001, 0.002, 0.0021, 0.005, 0.01, 0.0101, 0.1, 1.0,
     ];

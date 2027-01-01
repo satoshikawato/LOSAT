@@ -1,6 +1,7 @@
 use super::*;
 use crate::algorithm::blastx::{input::parse_fasta, parameters, query_setup::prepare_queries};
 use crate::algorithm::tblastx::x_scan_byte::vector_detected;
+use crate::utils::random_tests::Random;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:167-174
 // The frozen pinned-NCBI INIT rows of the session F fixture (one-hit and two-hit windows,
@@ -576,13 +577,8 @@ fn direct_calls(
 // NCBI's pairs and `scan_range[1]` after every call, in both forms.
 #[test]
 fn x_scan_byte_gives_ncbi_scan_calls_on_blastx_tables() {
-    let mut state = 0x9e37_79b9_7f4a_7c15u64;
-    let mut below = |n: usize| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        (state % n as u64) as usize
-    };
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
+    let mut below = |n: usize| random.below(n);
     let mut forms = vec![XScanByte::On { vector: false }];
     if vector_detected() {
         forms.push(XScanByte::On { vector: true });
@@ -625,13 +621,8 @@ fn x_scan_byte_gives_ncbi_scan_calls_on_blastx_tables() {
 // neighbourhood words) and not that of a 6-kb query; the compressed table keeps its scan.
 #[test]
 fn the_byte_scan_takes_sparse_tables_where_asked_and_only_standard_ones() {
-    let mut state = 0x2545_f491_4f6c_dd1du64;
-    let mut base = || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        b"ACGT"[(state % 4) as usize]
-    };
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
+    let mut base = || random.pick(b"ACGT");
     let short: Vec<u8> = (0..300).map(|_| base()).collect();
     let long: Vec<u8> = (0..6_000).map(|_| base()).collect();
     let plain = XScanByte::On { vector: false };

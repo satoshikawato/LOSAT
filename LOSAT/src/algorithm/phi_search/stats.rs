@@ -3,6 +3,7 @@
 //! the bit score. NCBI computes them in `double` in the order written here.
 
 use super::scan::Occurrence;
+use crate::report::query_warnings::NOT_IN_PHI_BLAST;
 use crate::utils::glibc_fma_libm;
 
 /// The Karlin block of a PHI search (`s_PHIScoreBlkFill`): `H` is 1, `logK` is not set.
@@ -94,7 +95,7 @@ pub(crate) fn phi_karlin(
     gap_extend: i32,
 ) -> Result<PhiKarlin, String> {
     let Some((_, param_c, rows)) = PHI_TABLE.iter().find(|(name, _, _)| *name == matrix) else {
-        return Err(format!("Matrix {matrix} not allowed in PHI-BLAST\n"));
+        return Err(format!("Matrix {matrix} not allowed{NOT_IN_PHI_BLAST}\n"));
     };
     match rows
         .iter()
@@ -107,7 +108,7 @@ pub(crate) fn phi_karlin(
             h: 1.0,
         }),
         None => Err(format!(
-            "The combination {gap_open} for gap opening cost and {gap_extend} for gap extension is not supported in PHI-BLAST with matrix {matrix}\n"
+            "The combination {gap_open} for gap opening cost and {gap_extend} for gap extension is not supported{NOT_IN_PHI_BLAST} with matrix {matrix}\n"
         )),
     }
 }

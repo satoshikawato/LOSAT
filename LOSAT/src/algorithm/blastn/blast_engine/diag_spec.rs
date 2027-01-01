@@ -1014,7 +1014,8 @@ impl OrdinalCheck {
     /// that `table` gives of `state`), which holds the chunks (`DiagHashTable::apart`). In place of
     /// searching them it settles them in order and leaves the one-thread table after them, whose
     /// lengths are taken. After an error, and after a failed read, whose error the sequence's block
-    /// keeps, `apart` has no chunk.
+    /// keeps, `apart` has no chunk (where its masks cannot be read again it has them as they were, and
+    /// the batch fails).
     pub(super) fn search_apart<S, E>(
         &mut self,
         apart: &mut Apart,

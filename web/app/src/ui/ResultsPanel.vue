@@ -96,7 +96,7 @@ const heading = ref<HTMLElement | null>(null);
 const alignments = ref<InstanceType<typeof AlignmentsView> | null>(null);
 const filterForm = ref<InstanceType<typeof ResultFilters> | null>(null);
 /** The tabs of the views: the next control after the notices, which takes the focus from a notice that left with it (AppView's Dismiss). */
-const viewTabs = ref<{ focus: (options?: FocusOptions) => void; $el: Element }>();
+const viewTabs = ref<{ focus: (options?: FocusOptions) => void; $el: Element } | null>(null);
 // The notices above them come, go and change by themselves.
 usePreferredPlace(pointedPlace(() => viewTabs.value?.$el));
 const dotPlotSection = ref<HTMLElement | null>(null);

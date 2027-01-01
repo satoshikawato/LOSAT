@@ -85,7 +85,7 @@ async function markAll(on: boolean): Promise<void> {
 
 const markedSIdxs = computed(() => marked.value.map((subject) => subject.sIdx));
 /** NCBI's "Download" of the marked subjects' sequences: its button gets the focus back from the file's Cancel. */
-const download = ref<{ focus(): void }>();
+const download = ref<{ focus(): void } | null>(null);
 
 // The descriptions are read from outfmt 0 for the subjects in view (and a screenful more): the run's stored outfmt 0,
 // else the text that blast_formatter makes from the run's archive (line WPUB's DECISIONS 66, Owner 2026-12-22).

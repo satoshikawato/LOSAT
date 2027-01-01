@@ -51,7 +51,7 @@ const position = computed(() => props.state.subjects.findIndex((s) => s.sIdx ===
 const shownSubject = computed<readonly number[]>(() => (subject.value === undefined ? [] : [subject.value.sIdx]));
 const place = computed(() => (subject.value === undefined ? '' : subjectPlace(props.state, subject.value.sIdx)));
 /** Its button gets the focus back from the file's Cancel. */
-const download = ref<{ focus(): void }>();
+const download = ref<{ focus(): void } | null>(null);
 /**
  * The band of "Subject N of M" and the buttons, and under them the open list of "Download" (FastaDownload `listIn`); null
  * once it left the page (Vue's template ref).

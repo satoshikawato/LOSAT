@@ -315,8 +315,8 @@ const { id: selfTestId, component: SelfTestPanel, open: selfTestOpen, opened: se
 watch(selfTestOpen, (open) => {
   if (!open) props.selfTest.cancel();
 });
-const mainTabs = ref<{ focus: (options?: FocusOptions) => void }>();
-const toolTabs = ref<{ focus: (options?: FocusOptions) => void }>();
+const mainTabs = ref<{ focus: (options?: FocusOptions) => void } | null>(null);
+const toolTabs = ref<{ focus: (options?: FocusOptions) => void } | null>(null);
 useRunAnnouncements(state, useStore(props.results.state));
 announceSessionFile(useStore(props.sessionFile.state));
 /** The results tab's view, kept while the search tab is shown and when another run opens. */

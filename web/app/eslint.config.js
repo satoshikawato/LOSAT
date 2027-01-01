@@ -27,6 +27,10 @@ const restrict = (files, forbidden) => ({
   },
 });
 
+// What a template ref holds: an element, a component, or what the page calls of one (a type with a function in it).
+const ON_PAGE =
+  'TSTypeReference[typeName.name=/^((HTML|SVG).*Element|Element|InstanceType)$/], TSTypeLiteral:has(TSMethodSignature, TSFunctionType)';
+
 // In the e2e tests: a condition that holds where the build has the engine, and a statement that leaves the test out.
 const ENGINE_BUILD =
   ":matches(Identifier[name='BUILD_HAS_ENGINE']:not(UnaryExpression[operator='!'] > Identifier), BinaryExpression[operator=/^!==?$/][left.name='ENGINE'])";
@@ -76,8 +80,7 @@ export default tseslint.config(
         {
           // Vue sets a template ref to null as its element leaves the page: a ref typed without null hid a test for
           // undefined alone from the type check, and the Graphic Summary's drawing threw after Escape closed its popover.
-          selector:
-            "CallExpression[callee.name=/^(ref|shallowRef)$/][arguments.length=0] > TSTypeParameterInstantiation > :matches(TSTypeReference[typeName.name=/^((HTML|SVG).*Element|Element|InstanceType)$/], TSUnionType:has(> TSTypeReference[typeName.name=/^((HTML|SVG).*Element|Element|InstanceType)$/]))",
+          selector: `CallExpression[callee.name=/^(ref|shallowRef)$/]:matches([arguments.length=0], [arguments.0.type='Identifier'][arguments.0.name='undefined']) > TSTypeParameterInstantiation > :matches(${ON_PAGE}, TSUnionType:has(> :matches(${ON_PAGE})))`,
           message: 'A template ref is null while its element is not in the page: type it with null and start it there, ref<HTMLElement | null>(null).',
         },
         {

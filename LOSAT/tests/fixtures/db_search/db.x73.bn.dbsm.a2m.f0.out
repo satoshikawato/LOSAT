@@ -19,35 +19,35 @@ Length=700
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-NM_912002.1 q dbsm2                                                   555     5e-162
+NM_912002.1 s dbsm2                                                   555     5e-162
 
 
->NM_912002.1 q dbsm2
-Length=700
+>NM_912002.1 s dbsm2
+Length=1000
 
  Score = 555 bits (300),  Expect = 5e-162
- Identities = 0/300 (0%), Gaps = 0/300 (0%)
+ Identities = 300/300 (100%), Gaps = 0/300 (0%)
  Strand=Plus/Minus
 
 Query  301  GAGAGCGCACAATGTGGACGGGGACAAAACGCTGGGCAAGGTCAGGTCTCATTGCGCTCC  360
-                                                                        
-Sbjct  900  ------------------------------------------------------------  841
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  900  GAGAGCGCACAATGTGGACGGGGACAAAACGCTGGGCAAGGTCAGGTCTCATTGCGCTCC  841
 
 Query  361  TGATTACGACTCGCTACGCTGCTAGCCGGGCTCAGTTCACTTAACCCCTAGCCAACAAAA  420
-                                                                        
-Sbjct  840  ------------------------------------------------------------  781
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  840  TGATTACGACTCGCTACGCTGCTAGCCGGGCTCAGTTCACTTAACCCCTAGCCAACAAAA  781
 
 Query  421  TGCAAACGCCCTCAAAAGACACCCTTCATAAAACGGTCAATTGTGACGTTGCCTGAGTCC  480
-                                                                        
-Sbjct  780  ------------------------------------------------------------  721
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  780  TGCAAACGCCCTCAAAAGACACCCTTCATAAAACGGTCAATTGTGACGTTGCCTGAGTCC  721
 
 Query  481  ttttttttttttttttttttttttttttttttttttttttGGGGGCGCTGAGTATGTAAA  540
-                                                                        
-Sbjct  720  ------------------------------------------------------------  661
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  720  ttttttttttttttttttttttttttttttttttttttttGGGGGCGCTGAGTATGTAAA  661
 
 Query  541  TGAAATATTTTAAGCTTGTTTAGAGAAtttttttttCCAGTGGTATTGAGCGTAGAGTGA  600
-                                                                        
-Sbjct  660  ------------------------------------------------------------  601
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  660  TGAAATATTTTAAGCTTGTTTAGAGAAtttttttttCCAGTGGTATTGAGCGTAGAGTGA  601
 
 
 

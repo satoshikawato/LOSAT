@@ -11,8 +11,8 @@
 //! index, the GI index, the trace-id index: two files each) is opened by a run that looks an id
 //! of its kind up, and only where the other file of the pair is there (line WQA D41): the kinds
 //! that an id list or an option's id asks ([`IdLookups::Asked`]), or those that the volume's
-//! sequences hold ([`IdLookups::Held`]: a search's hits, but not in blastp, rpsblast and tblastx,
-//! which write each hit from its own record; `blastdbcheck`, blast_formatter). A pair
+//! sequences hold ([`IdLookups::Held`]: a search's hits, but not in blastn, blastp, rpsblast and
+//! tblastx, which write each hit from its own record; `blastdbcheck`, blast_formatter). A pair
 //! that has both files is one that makeblastdb wrote for a kind that the volume holds (or that an
 //! earlier run's `-logfile` completed); where only one file is there (the other is what `-logfile`
 //! would make), or where `-logfile` names a file of a complete pair that a run of the held kinds
@@ -117,8 +117,8 @@ impl MaskUse {
 enum IdLookups {
     /// No lookup.
     None,
-    /// The lookups of the ids that the database's own sequences hold (a search's hits,
-    /// `blastdbcheck`, blast_formatter's alignments): makeblastdb writes both files of an index
+    /// The lookups of the ids that the database's own sequences hold (the hits of
+    /// [`DbUse::SEARCH`], `blastdbcheck`, blast_formatter's alignments): makeblastdb writes both files of an index
     /// for each kind of id that a volume holds, so the run opens an index whose two files are
     /// there; where only one file is there, it opens the other (which `-logfile` would make) if
     /// the volume's sequences hold that kind ([`IndexRead::IfHeld`]). A trace id that the string
@@ -446,14 +446,14 @@ pub(crate) struct DbUse {
     lengths: bool,
     /// Whether the run opens the database at all.
     opens: bool,
-    /// The string index of a version 4 volume (`.nsi`/`.nsd`): a search's lookups, a string id
-    /// of an id list.
+    /// The string index of a version 4 volume (`.nsi`/`.nsd`): a search's lookups of its hits
+    /// ([`IdLookups::Held`]), a string id of an id list.
     string_index: IdLookups,
-    /// The GI index (`.nni`/`.nnd`): a search's lookups of the hits of a database with GIs, a GI
-    /// list.
+    /// The GI index (`.nni`/`.nnd`): a search's lookups of its hits ([`IdLookups::Held`]) in a
+    /// database with GIs, a GI list.
     gi_index: IdLookups,
-    /// The trace-id index (`.nti`/`.ntd`): a search's lookups of a database with trace ids, a
-    /// trace-id list.
+    /// The trace-id index (`.nti`/`.ntd`): a search's lookups of its hits ([`IdLookups::Held`])
+    /// in a database with trace ids, a trace-id list.
     trace_index: IdLookups,
     /// Whether an alias file's `TILIST` asked for the trace-id ISAM (which opens `.nti`/`.ntd`
     /// even on version 5 volumes, unlike `-entry` and hit lookups).
@@ -639,24 +639,21 @@ impl DbUse {
         ..Self::SEQUENCES
     };
 
-    /// The use of a search: [`DbUse::SEQUENCES`] and the id indexes of the hits' lookups, with
-    /// a report that reaches the subjects until its options say otherwise.
-    const SEARCH: Self = Self {
+    /// The use of a search that writes every hit from its own record (PD-LOSAT-NCBI-DEFECTS #2579,
+    /// #2700, #2709): [`DbUse::SEQUENCES`], with a report that reaches the subjects until its
+    /// options say otherwise. It looks up the ids of its id lists alone.
+    const OWN_RECORD_SEARCH: Self = Self {
         reader: Reader::Search(ReportReads::pairwise(SearchReport::PAIRWISE)),
-        string_index: IdLookups::Held,
-        gi_index: IdLookups::Held,
-        trace_index: IdLookups::Held,
         ..Self::SEQUENCES
     };
 
-    /// The use of a search whose report writes each hit from the sequence that was hit
-    /// (PD-LOSAT-NCBI-DEFECTS #2579, #2709): it looks no hit up by its id, so it opens an id index
-    /// only for an id list.
-    const OWN_RECORD_SEARCH: Self = Self {
-        string_index: IdLookups::None,
-        gi_index: IdLookups::None,
-        trace_index: IdLookups::None,
-        ..Self::SEARCH
+    /// The use of a search that looks the ids of its hits up: [`DbUse::OWN_RECORD_SEARCH`] and the
+    /// id indexes.
+    const SEARCH: Self = Self {
+        string_index: IdLookups::Held,
+        gi_index: IdLookups::Held,
+        trace_index: IdLookups::Held,
+        ..Self::OWN_RECORD_SEARCH
     };
 
     /// The use of `deltablast`'s domain database (`-rpsdb`, default `cdd_delta`): a search with
@@ -672,7 +669,7 @@ impl DbUse {
     };
 
     /// The use of `program` before its options are read: a search opens its sequence, header and
-    /// index files and the id indexes (not blastp, rpsblast and tblastx:
+    /// index files and the id indexes (not blastn, blastp, rpsblast and tblastx:
     /// [`DbUse::OWN_RECORD_SEARCH`]), and the RPS files for `rpsblast` and `rpstblastn`; a tool
     /// that reads the sequences in OID order [`DbUse::SEQUENCES`]; makeblastdb, which copies a
     /// database's sequences with their masks (`-input_type blastdb`), those and the masks;
@@ -683,8 +680,8 @@ impl DbUse {
     /// [`DbUse::TOOL`].
     pub(crate) fn of_program(program: &str) -> Self {
         match program {
-            "blastn" | "blastx" | "tblastn" | "deltablast" => Self::SEARCH,
-            "blastp" | "tblastx" => Self::OWN_RECORD_SEARCH,
+            "blastx" | "tblastn" | "deltablast" => Self::SEARCH,
+            "blastn" | "blastp" | "tblastx" => Self::OWN_RECORD_SEARCH,
             "psiblast" => Self {
                 lookups: TaxNameReads {
                     archive_after_prefetch: true,
@@ -822,7 +819,8 @@ impl DbUse {
                         == 0
                 });
             }
-            // The strategy file may hold any of the options above.
+            // The strategy file may hold any of the options above. It may also be another program's
+            // (`tblastx` runs a BLASTX strategy), whose hits' ids that engine looks up.
             "import_search_strategy" => {
                 self.imports_strategy = true;
                 self.negative_taxid_list = true;

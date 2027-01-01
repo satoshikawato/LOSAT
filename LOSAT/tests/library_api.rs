@@ -1402,7 +1402,7 @@ fn a_subject_found_as_a_query_is_resolved_as_the_command_line() {
 /// `db.x76.blastp.weak_unver.p2.f6`, `db.x76.blastn.own_lcl.p2.f*`, `db.x76.tblastx.own_lcl.p2.f*`),
 /// and so do those of a database sequence found as a query (rows `db.x72.bp.own_lcl.*`,
 /// `db.x72.bn.own_lcl.*`, `db.x72.tx.own_lcl.*`; BLASTX's and TBLASTN's id and length).
-/// BLASTP (#2709) and TBLASTX write the subject's own record: its length, identities and letters.
+/// BLASTN, BLASTP and TBLASTX write the subject's own record: its length, identities and letters.
 #[test]
 fn the_records_of_a_subject_found_as_a_query_are_the_columns_of_its_rows() {
     let fixture = |name: &str| {
@@ -2037,19 +2037,13 @@ fn database_calls_of_several_formats_decide_a_find_as_each_format_alone() {
 /// The variable that runs [`run_batches_later_batch_finds_child`] in its child process.
 const LATER_BATCH_CHILD: &str = "LOSAT_TEST_LATER_BATCH_CHILD";
 
-/// Line RG-XT item X7-6, fix round F1 of #1991 (review R-b, FINDING 1): NCBI's scope keeps a
-/// `-subject` record's first lookup for the run, and LOSAT refuses a record that its scope finds as
-/// a query of a batch after the first. `run_batches` searches each batch in a call of its own,
-/// which does not see the queries of the calls before it: under `BATCH_SIZE=1` BLASTN's call of
-/// the second query refuses the record that the scope finds as that query (R-b's mb3,
-/// `qnn_batch_later.fna`), and the record found as the first batch's query (mb2,
-/// `qnn_batch_first.fna`), which that call cannot see (an over-refusal of `run_batches` alone: the
-/// command line keeps the first batch's found records for the later batches and writes that hit as
-/// NCBI does, fix round F3, review RR N2 and X7-6d), after the first call's hits, with the command
-/// line's words. The variable is set in a child process (`LATER_BATCH_CHILD`), not in this one,
-/// whose other tests run at once.
+/// A `-subject` record with the id of a query is shown as itself, whichever batch the query is in:
+/// `run_batches` under `BATCH_SIZE=1` gives every batch of BLASTN's `qnn_batch_later.fna` (the
+/// record `gb|KCW91004|`, the second batch's query `gb|KCW91004.1|`) and `qnn_batch_first.fna`
+/// (`lcl|kco1`, the first batch's), with the rows of the command line. The variable is set in a child
+/// process (`LATER_BATCH_CHILD`), not in this one, whose other tests run at once.
 #[test]
-fn run_batches_refuses_a_subject_found_as_a_query_of_a_later_batch() {
+fn run_batches_gives_a_subject_with_a_query_s_id_as_itself() {
     run_in_child(
         "run_batches_later_batch_finds_child",
         &[("BATCH_SIZE", "1"), (LATER_BATCH_CHILD, "1")],
@@ -2072,9 +2066,9 @@ fn run_batches_later_batch_finds_child() {
     let search = validate(Program::Blastn, options).unwrap();
     let subject_path = fixture("kcn.fa");
     let subject_bytes = std::fs::read(&subject_path).unwrap();
-    for (query, id) in [
-        ("qnn_batch_later.fna", "gb|KCW91004.1|"),
-        ("qnn_batch_first.fna", "lcl|kco1"),
+    for (query, subject) in [
+        ("qnn_batch_later.fna", "KCW91004"),
+        ("qnn_batch_first.fna", "kco1"),
     ] {
         let query_path = fixture(query);
         let query_bytes = std::fs::read(&query_path).unwrap();
@@ -2082,17 +2076,14 @@ fn run_batches_later_batch_finds_child() {
         let inputs = records
             .inputs()
             .named(query_path.to_str().unwrap(), subject_path.to_str().unwrap());
-        let batches: Vec<_> = run_batches(&search, inputs).unwrap().collect();
-        assert_eq!(batches.len(), 2, "{query}");
-        let first = batches[0]
-            .as_ref()
-            .unwrap_or_else(|error| panic!("{query}: {error}"));
-        assert_eq!(first.query_indices, 0..1, "{query}");
-        let refusal = batches[1].as_ref().map(|_| ()).unwrap_err().to_string();
-        let words = format!("a query and a subject record have the Seq-id {id} under");
-        assert!(refusal.contains(&words), "{query}: {refusal}");
-        // The command line under the same `BATCH_SIZE`: the first batch's rows, then the refusal of
-        // the later batch's find; NCBI's rows where the found query is the first batch's.
+        let mut hits = Vec::new();
+        for (at, batch) in run_batches(&search, inputs).unwrap().enumerate() {
+            let batch = batch.unwrap_or_else(|error| panic!("{query}: {error}"));
+            assert_eq!(batch.query_indices, at..at + 1, "{query}");
+            hits.push(batch.hsps.len());
+        }
+        assert_eq!(hits.len(), 2, "{query}");
+        // The command line under the same `BATCH_SIZE`.
         let output = command(env!("CARGO_BIN_EXE_losat"))
             .arg("blastn")
             .arg("-query")
@@ -2100,24 +2091,18 @@ fn run_batches_later_batch_finds_child() {
             .arg("-subject")
             .arg(&subject_path)
             .args(options)
-            .args(["-outfmt", "6"])
+            .args(["-outfmt", "6 saccver"])
             .output()
             .expect("run the command line");
         let stderr = String::from_utf8_lossy(&output.stderr);
-        if query == "qnn_batch_first.fna" {
-            assert!(output.status.success(), "{query}: {stderr}");
-            let ncbi = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/db_search/db.x76.blastn.batch_first.f6.out");
-            assert_eq!(output.stdout, std::fs::read(ncbi).unwrap(), "{query}");
-            continue;
-        }
-        assert!(!output.status.success(), "{query}");
-        assert!(stderr.contains(&words), "{query}: {stderr}");
-        let rows = output
-            .stdout
-            .split(|&byte| byte == b'\n')
-            .filter(|row| !row.is_empty());
-        assert_eq!(rows.count(), first.hsps.len(), "{query}");
+        assert!(output.status.success(), "{query}: {stderr}");
+        assert!(stderr.is_empty(), "{query}: {stderr}");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(stdout.lines().count(), hits.iter().sum(), "{query}");
+        assert!(
+            stdout.lines().any(|name| name == subject),
+            "{query}: {stdout}"
+        );
     }
 }
 
@@ -2376,7 +2361,7 @@ fn run_writes_the_blastx_archive_under_query_loc_as_the_rows() {
 /// 11`), beside BLASTP's default table, which reads the found query's letters, beside BLAST XML
 /// and beside BLASTN's SAM, each report is the command line's run of that format alone (rows
 /// `db.x76.blastp.own_lcl.p2.f0`, `db.x76.blastp.own_lcl.p2.f7`, `db.x76.blastp.own_lcl.p2.f5`,
-/// `db.x76.blastp.own_lcl.p2.f11`, `db.x76.blastn.own_lcl.p2.f0`, `db.x76.blastn.own_lcl.p2.f7`,
+/// `db.x76.blastp.own_lcl.p2.f11`, `db.x76.blastn.own_lcl.p2.f7`,
 /// `db.x76.blastn.own_lcl.p2.f17`), where a check of the call's formats together refused the
 /// reported record beside the table, XML and SAM.
 #[test]
@@ -7179,8 +7164,8 @@ fn a_query_row_that_starts_with_gaps_counts_as_the_table() {
 /// reports showed the subject's own record where NCBI shows the query), where the search meets
 /// the query (`Error::Search`, line RG-XT item lib-refusal-order-fmt). Subjects of another
 /// reading that find no query, and a query of a subject's defline and letters (one record with
-/// it, as in one reading), are the command line's reports. BLASTP and TBLASTX refuse no such query:
-/// `two_readings_are_as_one_where_hits_are_their_own_records`.
+/// it, as in one reading), are the command line's reports. BLASTN, BLASTP and TBLASTX refuse no
+/// such query: `two_readings_are_as_one_where_hits_are_their_own_records`.
 #[test]
 fn records_of_two_readings_are_refused_where_the_subjects_find_a_query() {
     let fixture = |name: &str| {
@@ -7277,7 +7262,7 @@ fn records_of_two_readings_are_refused_where_the_subjects_find_a_query() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
-/// BLASTP and TBLASTX show each hit as the record that it is aligned to (line RG-ID E1 and E5), so a
+/// BLASTN, BLASTP and TBLASTX show each hit as the record that it is aligned to (line RG-ID), so a
 /// query whose Seq-id a subject record has with other contents (`lcl|kco1`) is searched
 /// whatever reading gave the records: one `read_inputs` call, two of them (the queries, the
 /// subjects) or the fields of `read_input_records` give the command line's report in every format,
@@ -7295,6 +7280,12 @@ fn two_readings_are_as_one_where_hits_are_their_own_records() {
             Program::Blastp,
             "qpp_own_lcl_2.faa",
             "kcp.fa",
+            "kc12c own_lcl subject",
+        ),
+        (
+            Program::Blastn,
+            "qnn_own_lcl_2.fna",
+            "kcn.fa",
             "kc12c own_lcl subject",
         ),
         (
@@ -7374,8 +7365,8 @@ fn batches_error(search: &losat::api::Search, inputs: Inputs<'_>) -> Option<Erro
 /// line refuses is the call's error, as in a call of one reading of the records
 /// (`read_input_records`) and on LOSAT's command line (before: the refusal of the query; dev
 /// d3f21b4132 and NCBI BLAST+ 2.17.0 probed 2026-12-23 by line RG-XT: NCBI refuses `blastx
-/// -outfmt 17` of such records with SAM's error, LOSAT's command line too). BLASTP and TBLASTX,
-/// which refuse no such query, give the same errors.
+/// -outfmt 17` of such records with SAM's error, LOSAT's command line too). BLASTN, BLASTP
+/// and TBLASTX, which refuse no such query, give the same errors.
 #[test]
 fn a_query_that_two_readings_refuse_comes_after_the_formats_and_the_options() {
     let fixture = |name: &str| {
@@ -8263,17 +8254,12 @@ fn the_query_cover_is_the_tables_and_not_qcovs() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:612-660
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1560
-/// Subjects whose Seq-ids match but which are not one FASTA id, which the table shows in one row:
-/// the `-subject` records `emb||LOCUSW` (the query's letters 601-1020) and `gb||LOCUSW` (1-600)
-/// under `-parse_deflines` (row `db.x7.s7.bn.cov6` of
-/// LOSAT/tests/db_search_manifest/blastn.x7.tsv). NCBI's `qcovs` is the cover of the HSPs of both,
-/// 100, on the row of the first in the hit list, `gb||LOCUSW`, and `N/A` on that of `emb||LOCUSW`
-/// (NCBI's report `tests/fixtures/db_search/db.x7.s7.bn.cov6.out`, which the library's equals);
-/// each of the two has the values of the table's one row of them, whose Query Cover is that cover
-/// (no `-query_loc`, and a `qcovs` of 100 is no rounded value), as the one row of the same call's
-/// `-outfmt 0 -sorthits 0` table shows (`-sorthits` sorts no outfmt above 4).
+/// Subjects whose Seq-ids match are two hits, each with the cover of its own HSPs: the `-subject`
+/// records `emb||LOCUSW` (letters 601-1020 of the query of 1020, 41 %) and `gb||LOCUSW` (1-600, 59 %)
+/// under `-parse_deflines`, in `qcovs`, `qcovus` and `qcovhsp`, in the call's rows and in the same
+/// call's `-outfmt 0` table, as in NCBI BLAST+ 2.17.0 where their ids do not match (2027-01-01).
 #[test]
-fn subjects_in_one_row_have_its_cover_where_qcovs_is_na_on_the_later() {
+fn subjects_whose_ids_match_have_each_its_own_cover() {
     let search = validate(Program::Blastn, &["-parse_deflines", "-sorthits", "0"]).unwrap();
     let records = read_input_records(
         &search,
@@ -8287,10 +8273,9 @@ fn subjects_in_one_row_have_its_cover_where_qcovs_is_na_on_the_later() {
         &["6 qseqid sseqid qcovs qcovus qcovhsp", "0"],
     )
     .unwrap();
-    let frozen = std::fs::read(engine_tests("fixtures/db_search/db.x7.s7.bn.cov6.out")).unwrap();
     assert_eq!(
         String::from_utf8_lossy(&outcome.reports[0].bytes),
-        String::from_utf8_lossy(&frozen)
+        "ref|NM_000009.1|\tgb||LOCUSW\t59\t59\t59\nref|NM_000009.1|\temb||LOCUSW\t41\t41\t41\n"
     );
     // The hit list's order: gb||LOCUSW (record 1), then emb||LOCUSW (record 0).
     let subjects: Vec<_> = outcome
@@ -8303,13 +8288,14 @@ fn subjects_in_one_row_have_its_cover_where_qcovs_is_na_on_the_later() {
         .iter()
         .map(|subject| *outcome.subject_row(subject).expect("the subject's row"))
         .collect();
-    assert_eq!(rows[1], rows[0]);
-    assert_eq!(rows[0].query_cover, Some(100));
+    let covers: Vec<_> = rows.iter().map(|row| row.query_cover).collect();
+    assert_eq!(covers, [Some(59), Some(41)]);
     let tables = table_rows(std::str::from_utf8(&outcome.reports[1].bytes).unwrap());
     assert_eq!(tables.len(), 1);
-    assert_eq!(tables[0].len(), 1, "one row of both subjects");
-    assert_eq!(tables[0][0][1..], table_cells(&rows[0]));
-    assert_eq!(tables[0][0][3], "100%");
+    assert_eq!(tables[0].len(), 2, "a row of each subject");
+    for (shown, row) in tables[0].iter().zip(&rows) {
+        assert_eq!(shown[1..], table_cells(row));
+    }
 }
 
 /// The search of one section of tests/fixtures/db_search/joined_rows.ncbi.txt, and the
@@ -8388,9 +8374,12 @@ impl<'a> NcbiTable<'a> {
         }
     }
 
-    /// Whether each hit is its own record, in a row of its own: BLASTP and TBLASTX.
+    /// Whether the program shows each hit as its own record, in a row of its own.
     fn own_records(&self) -> bool {
-        matches!(self.program, Program::Blastp | Program::Tblastx)
+        matches!(
+            self.program,
+            Program::Blastn | Program::Blastp | Program::Tblastx
+        )
     }
 
     /// The names (`sseqid`) of the database sequences whose HSPs are in the table's row `shown`:
@@ -8398,6 +8387,7 @@ impl<'a> NcbiTable<'a> {
     fn sequences(&self, shown: &str) -> &'static [&'static str] {
         let (kind, _) = self.name.split_once('.').unwrap();
         if self.own_records() {
+            // Each hit is its own record, in a row of its own.
             return match shown {
                 "DDD00004" => &["gb|DDD00004|"],
                 "DDD00004.1" => &["gb|DDD00004.1|"],
@@ -8433,9 +8423,7 @@ impl<'a> NcbiTable<'a> {
     /// HSP is in which row.
     fn first_rows(&self) -> Option<[usize; 3]> {
         match self.name.split_once('.').unwrap() {
-            (_, "blastp" | "tblastx") => None,
-            // One row: the sort leaves the HSPs' order.
-            ("hs3-3", "blastn") => Some([0, 0, 0]),
+            (_, "blastn" | "blastp" | "tblastx") => None,
             ("hs3-3", _) => Some([1, 1, 0]),
             ("hs3-4", _) => Some([0, 1, 1]),
             _ => None,
@@ -8485,15 +8473,15 @@ impl<'a> NcbiTable<'a> {
 /// order (`joined`, `so`), by `-sorthits 2` (`m2`), and with an id that NCBI finds no Bioseq for
 /// (`kb12i`); three ids of which the first and the third do not match (`hs3`), also joined by
 /// `-sorthsps 2` (`hs`), and with their HSPs in two rows by `-sorthsps 3` and `4` (`hs3-3`,
-/// `hs3-4`; blastn's `hs3-3` stays one row), where a sequence that has HSPs in both has the values
+/// `hs3-4`), where a sequence that has HSPs in both has the values
 /// of the first. The call is not refused, whatever tables it writes, and writes what a call that
 /// does not ask writes; the
 /// batches, which write outfmt 6, have the same rows (those of `kb12i` are refused by that format,
 /// asked or not). A call whose own format is 0, which writes the names and the letters of the
 /// sequences, writes NCBI's table where they are copies or the sort makes them neighbours; it is
 /// refused as without the rows where they follow each other in the search's order and are not
-/// copies, and where the sort joins an id that NCBI finds no Bioseq for. BLASTP and TBLASTX have a
-/// row for each of the sequences, its own, and refuse none of these calls.
+/// copies, and where the sort joins an id that NCBI finds no Bioseq for. BLASTN, BLASTP and TBLASTX
+/// have a row for each of the sequences, its own, and refuse none of these calls.
 #[test]
 fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
     let tables = engine_tests("fixtures/db_search/joined_rows.ncbi.txt");
@@ -8760,9 +8748,9 @@ fn the_rows_of_an_empty_handle_that_the_sort_keeps_apart_are_its_own() {
 /// `gb|JHT00001|` of `ids/[np]sort_m1`, whose id NCBI finds as `gb|JHT00001.1|`. Each of the two
 /// has that row's values, those of NCBI BLAST+ 2.17.0 (rows `db.sortjoin.<program>.sh2.0` and
 /// `.m1.sh2.0` of tests/db_search_manifest), in the five programs, beside a table that reads
-/// nothing of the subject, an archive and a Seq-annot. BLASTP and TBLASTX have one row for the
-/// copies too, but show the two records of `m1` as two hits, each with its own values (NCBI's table
-/// of the same search where the three records have ids that do not match).
+/// nothing of the subject, an archive and a Seq-annot. BLASTN, BLASTP and TBLASTX have one row for
+/// the copies too, but show the two records of `m1` as two hits, each with its own values (NCBI's
+/// table of the same search where the three records have ids that do not match).
 #[test]
 fn the_sequences_that_the_sort_puts_in_one_row_each_have_its_values() {
     let sort = &["-sorthits", "2"];
@@ -8779,8 +8767,11 @@ fn the_sequences_that_the_sort_puts_in_one_row_each_have_its_values() {
             let report = std::fs::read_to_string(engine_tests(&report)).unwrap();
             let mut expected = Vec::new();
             for [name, cells @ ..] in table_rows(&report).concat() {
-                // The tables of BLASTP's and TBLASTX's `m1` have a row for each of the two.
-                let own = matches!(program, Program::Blastp | Program::Tblastx) && db == "m1";
+                // The tables of BLASTN's, BLASTP's and TBLASTX's `m1` have a row for each of the two.
+                let own = matches!(
+                    program,
+                    Program::Blastn | Program::Blastp | Program::Tblastx
+                ) && db == "m1";
                 if name == joined && !own {
                     expected.push(cells.clone());
                 }

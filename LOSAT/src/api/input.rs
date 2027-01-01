@@ -884,7 +884,7 @@ fn refuse_subject_finds(
 fn hits_are_own_records(program: Program) -> bool {
     matches!(
         program,
-        Program::Blastp | Program::Rpsblast | Program::Tblastx
+        Program::Blastn | Program::Blastp | Program::Rpsblast | Program::Tblastx
     )
 }
 

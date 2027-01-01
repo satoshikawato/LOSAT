@@ -957,6 +957,9 @@ fn a_query_of_comment_lines_only_is_a_batch_without_a_query() {
     }
 }
 
+/// The programs whose hits are their own records (`input::hits_are_own_records`) among `cases`.
+const OWN_RECORDS: [Program; 3] = [Program::Blastn, Program::Blastp, Program::Tblastx];
+
 // Line RG-XT item lib-refusal-order-fmt: under `-parse_deflines`, a query of records of two
 // readings (one `read_inputs` of the queries, one of the subjects) that a subject record finds as
 // a record with other contents, which LOSAT refuses as `read_inputs` refuses it in one reading of
@@ -965,13 +968,13 @@ fn a_query_of_comment_lines_only_is_a_batch_without_a_query() {
 // command line's run of those queries and a record that its reader fails on in that place fails,
 // and `run_batches` gives the rows of those batches, then the refusal (before: both refused the
 // records before any batch). Its search meets it after the options and the formats
-// (`tests/library_api.rs`). BLASTP and TBLASTX refuse no such query (the next test).
+// (`tests/library_api.rs`). BLASTN, BLASTP and TBLASTX refuse no such query (the next test).
 #[test]
 fn a_query_that_two_readings_refuse_ends_the_search_in_its_batch() {
     let options = ["-parse_deflines"];
     let found = ["lcl|kfound".to_string()];
     for case in cases() {
-        if matches!(case.program, Program::Blastp | Program::Tblastx) {
+        if OWN_RECORDS.contains(&case.program) {
             continue;
         }
         let name = case.program.name();
@@ -1028,7 +1031,7 @@ fn a_query_that_two_readings_refuse_ends_the_search_in_its_batch() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
-// BLASTP and TBLASTX show each hit as the record that it is aligned to (line RG-ID E1 and E5), so a
+// BLASTN, BLASTP and TBLASTX show each hit as the record that it is aligned to (line RG-ID), so a
 // query whose id a subject record has with other contents is searched like the others: `read_inputs`
 // reads it, and the records of one reading, of two readings (one of the queries, one of the
 // subjects) and of `read_input_records` give the command line's report, whose last batch holds that
@@ -1037,8 +1040,7 @@ fn a_query_that_two_readings_refuse_ends_the_search_in_its_batch() {
 fn a_query_whose_id_a_subject_has_is_searched_where_hits_are_their_own_records() {
     let options = ["-parse_deflines"];
     let found = ["lcl|kfound".to_string()];
-    let own_records = [Program::Blastp, Program::Tblastx];
-    for case in (cases().into_iter()).filter(|case| own_records.contains(&case.program)) {
+    for case in (cases().into_iter()).filter(|case| OWN_RECORDS.contains(&case.program)) {
         let name = case.program.name();
         let mut query = fasta(case.records, &case.query);
         query.extend_from_slice(&fasta_named(&found, &other_letters(&case.query)));

@@ -596,17 +596,16 @@ fn expected_taxonomy_fixture(name: &str) -> Vec<u8> {
 // and `x7r/r4ntaxo1`: lcl|Query_1, the query's copy, has taxid 9606, the other two sequences
 // none). NCBI loads nothing of it, so with the damaged
 // `bad_magic` it writes no text of the taxonomy database: exit status 0, its rows
-// (`found.<program>.txt`), an empty standard error. BLASTN writes the same
-// (its prefetch leaves the found sequence out); BLASTX and TBLASTN, whose prefetch notes no
+// (`found.<program>.txt`), an empty standard error. BLASTX and TBLASTN, whose prefetch notes no
 // find, still refuse it, with no text of the taxonomy database
-// before the refusal (`common::database::batch_prefetch`). BLASTP and TBLASTX load each hit's own
-// record, taxid 9606 too: the same rows, and the text of the damaged file that NCBI writes, once,
-// where the sequence's id is not the query's: lcl|Quera_1 or lcl|Queru_1 (TBLASTX's cells), and
+// before the refusal (`common::database::batch_prefetch`). BLASTN, BLASTP and TBLASTX load each hit's
+// own record, taxid 9606 too: the same rows, and the text of the damaged file that NCBI writes, once,
+// where the sequence's id is not the query's: lcl|Quera_1 or lcl|Queru_1 (the nucleotide cells), and
 // for BLASTP the database's lcl|Query_1 written as itself (NCBI 2.17.0 blastp, `-db` of the
 // same three sequences with lcl|Quexx_1 for lcl|Query_1: the same rows but for that id, the same
 // text once; review 2 of PR 2709, N1, 2027-01-01).
 #[test]
-fn a_found_sequence_with_a_taxid_is_not_looked_up_but_by_blastp_and_tblastx() {
+fn a_sequence_with_a_query_s_id_and_a_taxid_is_looked_up_as_itself() {
     for (program, db, query) in [
         ("blastp", "r4ptaxo1", "r4qa.fa"),
         ("blastx", "r4ptaxo1", "r4nq.fa"),
@@ -641,12 +640,8 @@ fn a_found_sequence_with_a_taxid_is_not_looked_up_but_by_blastp_and_tblastx() {
         }
         let expected = expected_taxonomy_fixture(&format!("found.{program}.txt"));
         assert_eq!(output.status.code(), Some(0), "{program}: {stderr}");
-        let posted = match program {
-            "blastp" | "tblastx" => {
-                format!("Error: [{program}] Error: Tax database file has wrong magic number.\n")
-            }
-            _ => String::new(),
-        };
+        let posted =
+            format!("Error: [{program}] Error: Tax database file has wrong magic number.\n");
         assert_eq!(stderr, posted, "{program}");
         assert!(
             output.stdout == expected,

@@ -124,7 +124,7 @@ Seq-annot ::= {
         },
         starts {
           612,
-          0
+          12
         },
         lens {
           288

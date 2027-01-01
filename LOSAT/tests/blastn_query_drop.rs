@@ -186,15 +186,11 @@ fn the_reports_without_query_letters_do_not_depend_on_the_drop() {
 }
 
 // The formats that show the queries' letters, and `-query_loc`, keep them (no line); the reports
-// are those of `LOSAT_X_BNQPACK=0`. SAM's `SQ` without `SR` shows the subject's letters, which a
-// query that NCBI finds for a database sequence by its generated id, or by its own id under
-// `-parse_deflines`, replaces (line RG item X7-1 compares them,
-// `BlastnOutputFormat::reads_found_letters`; X7-2b writes them, `Rule::found_queries`): a
-// database with parsed Seq-ids keeps them for it, with or without `-parse_deflines`. A
-// `-subject` sequence's id is generated as `Subject_N` (NCBI 2.17.0 blast_input_aux.cpp:237),
-// never a query's: NCBI 2.17.0 writes the
-// subject's letters in all 17 SEQ fields of `-outfmt "17 SQ"` on these inputs, and LOSAT, which
-// drops the letters there, writes the same bytes but `@PG` (2026-11-28, X7-1 fix round 3).
+// are those of `LOSAT_X_BNQPACK=0`. SAM's `SQ` without `SR` shows the subject's letters, which are
+// those of the sequence that the query is aligned to whatever its id is: the run drops the queries'
+// there, against a `-subject` file and against a database with or without parsed Seq-ids. NCBI
+// 2.17.0 writes the subject's letters in all 17 SEQ fields of `-outfmt "17 SQ"` on the `-subject`
+// input, and LOSAT the same bytes but `@PG` (2026-11-28, X7-1 fix round 3).
 #[test]
 fn the_reports_with_query_letters_keep_them() {
     let dir = scratch("losat-qdrop-letters");
@@ -210,8 +206,8 @@ fn the_reports_with_query_letters_keep_them() {
         (subject, &["-outfmt", "6", "-query_loc", "101-1900"], true),
         (subject, &["-outfmt", "17 SQ"], false),
         (("-db", db.as_path()), &["-outfmt", "17 SQ"], false),
-        (parsed, &["-outfmt", "17 SQ"], true),
-        (parsed, &["-outfmt", "17 SQ", "-parse_deflines"], true),
+        (parsed, &["-outfmt", "17 SQ"], false),
+        (parsed, &["-outfmt", "17 SQ", "-parse_deflines"], false),
         (parsed, &["-outfmt", "17"], false),
     ];
     for (subjects, words, keeps) in cases {
@@ -234,16 +230,12 @@ fn the_reports_with_query_letters_keep_them() {
     }
 }
 
-// SAM's `SQ` against a database, whose parsed Seq-ids are read where NCBI makes its formatter,
-// before the reading of the queries and the store's decision (line D35-E1). Against a database
-// without parsed Seq-ids the records read before the search are packed as read, from a file under
-// two batches and from standard input, and the batch drops every record's letters after its
-// encoding, with or without `-parse_deflines`; against one with them the store does not act (no
-// `x_bn_q_pack` nor `x_bn_q_drop` line): every record keeps its letters for the SEQ of a sequence
-// that NCBI finds as a query (`x_query_drop::Rule::found_queries`). The reports and the messages
-// are those of `LOSAT_X_BNQPACK=0`.
+// SAM's `SQ` against a database, with parsed Seq-ids or without: the records read before the search
+// are packed as read, from a file under two batches and from standard input, and the batch drops
+// every record's letters after its encoding, with or without `-parse_deflines`. The reports and the
+// messages are those of `LOSAT_X_BNQPACK=0`.
 #[test]
-fn sam_sequence_against_a_database_packs_its_queries_only_without_parsed_seq_ids() {
+fn sam_sequence_against_a_database_packs_its_queries() {
     use std::io::Write;
     use std::process::Stdio;
     let dir = scratch("losat-qdrop-sam-sq-db");
@@ -284,7 +276,7 @@ fn sam_sequence_against_a_database_packs_its_queries_only_without_parsed_seq_ids
             .map(str::to_owned)
             .collect()
     };
-    for (database, stored) in [(db.as_path(), true), (parsed.as_path(), false)] {
+    for database in [db.as_path(), parsed.as_path()] {
         for words in [
             &["-outfmt", "17 SQ"][..],
             &["-outfmt", "17 SQ", "-parse_deflines"],
@@ -293,17 +285,12 @@ fn sam_sequence_against_a_database_packs_its_queries_only_without_parsed_seq_ids
                 let what = format!("-db {} {words:?} stdin {stdin}", database.display());
                 let (default, stderr) = run(database, words, stdin, &[TIMING]);
                 assert!(!default.is_empty(), "{what}: no report");
-                let packed = timing_counts(&stderr, "x_bn_q_pack");
-                if stored {
-                    let packed =
-                        packed.unwrap_or_else(|| panic!("{what}: nothing packed: {stderr}"));
-                    assert!(packed[0] > 0, "{what}: {packed:?}");
-                } else {
-                    assert_eq!(packed, None, "{what}: packed");
-                }
+                let packed = timing_counts(&stderr, "x_bn_q_pack")
+                    .unwrap_or_else(|| panic!("{what}: nothing packed: {stderr}"));
+                assert!(packed[0] > 0, "{what}: {packed:?}");
                 assert_eq!(
                     timing_counts(&stderr, "x_bn_q_drop"),
-                    stored.then_some([1, 5, 6_050]),
+                    Some([1, 5, 6_050]),
                     "{what}: letters dropped"
                 );
                 let (report, off_stderr) = run(database, words, stdin, &[TIMING, SWITCH_OFF]);
@@ -319,18 +306,14 @@ fn sam_sequence_against_a_database_packs_its_queries_only_without_parsed_seq_ids
     }
 }
 
-// `-subject` records read under `-parse_deflines`, which NCBI's scope finds as a query of their id
-// (line RG-XT item X7-6): SAM's `SQ` writes such a record's SEQ from the found query's letters,
-// and the store acts there too (review RR of #1991, N2). A run without a find drops the letters
-// of every record; a run with one keeps the found query's letters alone, in SAM's `SQ` only (the
-// tabular report reads none), and a later batch reads the first batch's found query from the
-// records that the loop keeps (BATCH_SIZE=1; before, the store's run refused it, X7-6d). The
-// queries are `tests/db_search/x76/qnn_batch_first.fna` (`lcl|kco1`, 960 letters, found for the
-// record `lcl|kco1` of `kcn.fa`, then `lcl|qa`, 360 letters) and the same records under ids that
-// no record has. The reports and the messages are those of `LOSAT_X_BNQPACK=0`, whose bytes the
-// rows `db.x76.blastn.batch_first.*` hold as NCBI's.
+// A `-subject` record with the id of a query (`-parse_deflines`) is shown with its own letters, in
+// SAM's `SQ` too, so the store drops the letters of every query, as where no id meets another, in one
+// batch and in two (BATCH_SIZE=1). The queries are `tests/db_search/x76/qnn_batch_first.fna`
+// (`lcl|kco1`, 960 letters, the id of the record `lcl|kco1` of `kcn.fa`, then `lcl|qa`, 360 letters)
+// and the same records under ids that no record has. The reports and the messages are those of
+// `LOSAT_X_BNQPACK=0`.
 #[test]
-fn a_subject_find_keeps_the_found_query_letters_alone() {
+fn a_subject_with_the_id_of_a_query_leaves_no_query_its_letters() {
     let dir = scratch("losat-qdrop-subject-find");
     let x76 = test_file("db_search/x76");
     let found = x76.join("qnn_batch_first.fna");
@@ -346,7 +329,7 @@ fn a_subject_find_keeps_the_found_query_letters_alone() {
     let cases: [(&Path, &str, [u64; 2]); 4] = [
         (&unfound, "17 SQ", [2, 1_320]),
         (&unfound, "6", [2, 1_320]),
-        (&found, "17 SQ", [1, 360]),
+        (&found, "17 SQ", [2, 1_320]),
         (&found, "6", [2, 1_320]),
     ];
     for (query, format, [records, letters]) in cases {

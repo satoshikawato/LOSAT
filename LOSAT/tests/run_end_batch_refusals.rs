@@ -11,8 +11,8 @@
 //! of a batch after the run's end (review RVU12A F1), the reported titles that only the reports
 //! after the load that ends the run read, in that load's own batch or after the throwing `Hit`
 //! (F2), and the XML2 and JSON documents' taxid reads (N1).
-//! A refusal of a batch that the run reaches stays (before the first byte). BLASTP and TBLASTX look no Seq-id
-//! up, so its run reaches every batch.
+//! A refusal of a batch that the run reaches stays (before the first byte). BLASTN, BLASTP and
+//! TBLASTX look no Seq-id up, so their runs reach every batch.
 //!
 //! Cells: the list `multidb/pa ids/noacc_v5` (or `multidb/na multidb/nnp`) with a database of `tchar/`, whose
 //! second query's batch looks `pa`'s (`na`'s) parsed Seq-id up in a list with a database without an

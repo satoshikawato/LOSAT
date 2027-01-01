@@ -19,7 +19,9 @@ Length=600
 Sequences producing significant alignments:                          (Bits)  Value
 
 JHA00001.1 joined record one                                          1109    0.0   
+JHA00001.1 joined record one                                          1086    0.0   
 JHA00002.1 other record two                                           665     0.0   
+JHA00003.1 two-piece record three                                     499     8e-145
 JHA00003.1 two-piece record three                                     499     8e-145
 
 
@@ -71,21 +73,24 @@ Query  541  GTCTGCGAGGCATGTGTAAGGTGGGGCGAATACTTATTTAACAACTGGATGGACGACGAC  600
 Sbjct  541  GTCTGCGAGGCATGTGTAAGGTGGGGCGAATACTTATTTAACAACTGGATGGACGACGAC  600
 
 
+>JHA00001.1 joined record one
+Length=600
+
  Score = 1086 bits (588),  Expect = 0.0
- Identities = 600/600 (100%), Gaps = 0/600 (0%)
+ Identities = 596/600 (99%), Gaps = 0/600 (0%)
  Strand=Plus/Plus
 
 Query  1    ATGGACTTCGGTGGTCACTACTACTTCTGTACAAAAACGACAGAAGGGCGACATATGACG  60
-            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  1    ATGGACTTCGGTGGTCACTACTACTTCTGTACAAAAACGACAGAAGGGCGACATATGACG  60
+            |||||||||||||||||||| |||||||||||||||||||||||||||||||||||||||
+Sbjct  1    ATGGACTTCGGTGGTCACTAATACTTCTGTACAAAAACGACAGAAGGGCGACATATGACG  60
 
 Query  61   GGGATGATGCGGATGAGACACATCACGGAAGCCGATCTGCATACATCTATAGAACCGAAC  120
-            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  61   GGGATGATGCGGATGAGACACATCACGGAAGCCGATCTGCATACATCTATAGAACCGAAC  120
+             ||||||||||||||||||||||||||||||||||||||| |||||||||||||||||||
+Sbjct  61   AGGATGATGCGGATGAGACACATCACGGAAGCCGATCTGCCTACATCTATAGAACCGAAC  120
 
 Query  121  TGCGATTCATTCCATTGGCTCAAATGCTGGGAGATGCATCAAATATCGGCGTGGTCAGGG  180
-            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  121  TGCGATTCATTCCATTGGCTCAAATGCTGGGAGATGCATCAAATATCGGCGTGGTCAGGG  180
+            |||||||||||||||||||| |||||||||||||||||||||||||||||||||||||||
+Sbjct  121  TGCGATTCATTCCATTGGCTAAAATGCTGGGAGATGCATCAAATATCGGCGTGGTCAGGG  180
 
 Query  181  TGTTTCACTGAACCGGAGACCGAGTATAATTTTGGAATGTGCTGTCATGGGACGCAATGT  240
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
@@ -166,7 +171,7 @@ Sbjct  541  GTCTGCGTGCCCTGTGTAAGATGGGGCGCATACTTACTTAAGCACTGGAAGGGCGTCGAC  600
 
 >JHA00003.1 two-piece record three
  XP_900003.1 merged definition line of three
-Length=900
+Length=910
 
  Score = 499 bits (270),  Expect = 8e-145
  Identities = 270/270 (100%), Gaps = 0/270 (0%)
@@ -217,6 +222,10 @@ Query  571  TACTTATTTAACAACTGGATGGACGACGAC  600
             ||||||||||||||||||||||||||||||
 Sbjct  871  TACTTATTTAACAACTGGATGGACGACGAC  900
 
+
+>JHA00003.1 two-piece record three
+ XP_900003.1 merged definition line of three
+Length=900
 
  Score = 499 bits (270),  Expect = 8e-145
  Identities = 270/270 (100%), Gaps = 0/270 (0%)

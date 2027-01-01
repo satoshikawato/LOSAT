@@ -1864,18 +1864,24 @@ fn the_record_before_a_stop_holds_only_what_ncbis_reports_and_prefetches_loaded(
         traceback: vec![1, holder],
         shown: vec![1],
     };
-    assert_eq!(record(&mts1, Some(1), XmlCuts::NONE), [1]);
+    assert_eq!(record(&mts1, Some(1), XmlCuts::of(false, &|_| false)), [1]);
     assert_eq!(
         native(stop(
-            &record(&mts1, Some(1), XmlCuts::NONE),
+            &record(&mts1, Some(1), XmlCuts::of(false, &|_| false)),
             &stop_queries(1)
         )),
         (1, error.clone())
     );
     // The prefetch on loads the whole traceback, the holder too: NCBI gives the holder for
     // the accession and goes on, which LOSAT refuses.
-    assert_eq!(record(&mts1, None, XmlCuts::NONE), [1, holder]);
-    refused(stop(&record(&mts1, None, XmlCuts::NONE), &stop_queries(1)));
+    assert_eq!(
+        record(&mts1, None, XmlCuts::of(false, &|_| false)),
+        [1, holder]
+    );
+    refused(stop(
+        &record(&mts1, None, XmlCuts::of(false, &|_| false)),
+        &stop_queries(1),
+    ));
     // H2: query 0's outfmt 5 report shows both, but NCBI's XML stream cuts its Iteration
     // before its hits: it loads neither, so the stop is sure; the texts of opening that the
     // model of its reads left go to no load before the stop (NCBI writes its error alone).
@@ -4672,8 +4678,8 @@ fn only_a_query_found_by_the_id_itself_takes_a_subject_from_the_prefetch() {
     assert_eq!(text(&[]), written);
 }
 
-/// A subject that is its own record (BLASTP's, RPSBLAST's and TBLASTX's hits, `ParsedSubject::into_own`)
-/// is never taken from the prefetch's loads by a query that holds its id: its load reads the
+/// A subject that is its own record (BLASTN's, BLASTP's, RPSBLAST's and TBLASTX's hits,
+/// `ParsedSubject::into_own`) is never taken from the prefetch's loads by a query that holds its id: its load reads the
 /// record itself and writes its text of the damaged taxonomy database, as where no query has the
 /// id (the fixture and the queries of `only_a_query_found_by_the_id_itself_takes_a_subject_from_the_prefetch`;
 /// NCBI 2.17.0 blastp with other ids for the query and the hit writes the text, review 2 of PR 2709,

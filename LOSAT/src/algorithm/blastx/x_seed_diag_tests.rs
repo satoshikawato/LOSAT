@@ -629,9 +629,9 @@ fn another_matrix_s_seed_stage_gives_the_reference_hits() {
             }
         }
     }
-    // Where the fused loop acts (`x_bxdiag_mode`: AVX2 and POPCNT, or a value of
+    // Where the fused loop acts (`x_bxdiag_on`: AVX2 and POPCNT, or a value of
     // LOSAT_X_BXDIAG), some of these tables take 16-bit hits and the others the direct loop.
-    if x_bxdiag_mode() == 1 {
+    if x_bxdiag_on() {
         assert!(widths.iter().any(|w| w.1), "{widths:?}");
         assert!(widths.iter().any(|w| !w.1), "{widths:?}");
     }
@@ -764,7 +764,7 @@ fn every_word_size_s_seed_stage_gives_the_reference_hits() {
         tables.push(run);
     }
     // Where the fused loop acts, the two-hit tables of 2 letters take 16-bit hits.
-    if x_bxdiag_mode() == 1 {
+    if x_bxdiag_on() {
         assert!(tables.iter().any(|t| t.contains("16-bit")), "{tables:?}");
     }
     eprintln!("tables: {tables:?}");

@@ -5,8 +5,7 @@
 //! The switch is in the strict set (on unless `LOSAT_X_BXDIAG=0`; not set, it acts only with
 //! `LOSAT_X_BXCROSS`'s cell test or `LOSAT_X_BXCROSS128`'s), and the reference runs here set it to
 //! `0`; its value `per-hit`
-//! or `scalar` forces a cell test, and `LOSAT_X_BXDIAGSHADOW` runs the reference beside it for
-//! every subject and stops at a difference. `LOSAT_X_BXDIAGMIN` sends the query batches with few
+//! or `scalar` forces a cell test. `LOSAT_X_BXDIAGMIN` sends the query batches with few
 //! hits per lookup cell to the other loop (`0`: none; built-in 670 for every cell test).
 //! `LOSAT_X_BXCROSS` (strict set) makes the AVX2 cell test, where the CPU also has POPCNT, the
 //! batches cut across the cells' borders on every fused table; the timing line then ends with
@@ -23,8 +22,8 @@
 //! properties under test are that the report, standard error without the diagnostic lines and the exit status equal those of the
 //! search with the switch off, with the default and every cell test, with `-subject` and `-db`, outfmt 6 and 7,
 //! one and three threads and a two-hit window other than the default, and with every batch, some
-//! or none fused; that the shadow compared subjects; that the timing line names the cell test that
-//! ran; and that it counts the batches each loop took. That the bytes equal NCBI's is the
+//! or none fused; that the fused loop scanned every subject where every batch is fused; that the
+//! timing line names the cell test that ran; and that it counts the batches each loop took. That the bytes equal NCBI's is the
 //! business of the BLASTX fixtures.
 //!
 //! The queries are 12 pieces of AP027131 of 1,500 to 3,900 letters each; the subjects are the
@@ -129,39 +128,30 @@ fn the_fused_seed_loop_gives_the_reports_of_the_reference() {
 }
 
 #[test]
-fn the_shadow_compares_every_subject_and_the_timing_line_names_the_cell_test() {
+fn every_cell_test_scans_every_subject_and_the_timing_line_names_it() {
     let inputs = inputs();
     let args = searches(&inputs).remove(0);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let reference = blastx(&args, &[OFF]);
-    // The shadow compares every table: with LOSAT_X_BXCROSS=0 blastp's AVX2 batches (the default
-    // takes LOSAT_X_BXCROSS's cell test).
-    // (an empty LOSAT_X_BXDIAG is not set: the shadow alone, with LOSAT_X_BXCROSS=0, also runs
-    // blastp's batches).
-    for (value, cross) in [
-        ("1", ""),
-        ("1", "0"),
-        ("", "0"),
-        ("per-hit", ""),
-        ("scalar", ""),
-    ] {
+    // Every table fused (LOSAT_X_BXDIAGMIN=0): with LOSAT_X_BXCROSS=0 by blastp's AVX2 batches (the
+    // default takes LOSAT_X_BXCROSS's cell test).
+    for (value, cross) in [("1", ""), ("1", "0"), ("per-hit", ""), ("scalar", "")] {
         let what = format!("{value} LOSAT_X_BXCROSS={cross}");
         let run = blastx(
             &args,
             &[
                 ("LOSAT_X_BXDIAG", value),
                 ("LOSAT_X_BXCROSS", cross),
-                ("LOSAT_X_BXDIAGSHADOW", "1"),
+                ("LOSAT_X_BXDIAGMIN", "0"),
                 ("LOSAT_TIMING", "1"),
             ],
         );
         assert_eq!(run.code, Some(0), "{what}: {}", run.stderr);
         assert!(run.stdout == reference.stdout, "{what}: report differs");
-        // Every query batch scans every subject; the shadow compares each scan.
-        let compared = subjects_compared(&run);
-        assert!(compared >= 150, "{what}: {compared} subjects compared");
         let line =
             diag_line(&run).unwrap_or_else(|| panic!("{what}: no timing line: {}", run.stderr));
+        // Every query batch scans every subject.
+        assert!(field(line, "subjects") >= 150, "{what}: {line}");
         let mode = line
             .split_whitespace()
             .find_map(|field| field.strip_prefix("mode="))
@@ -177,12 +167,6 @@ fn the_shadow_compares_every_subject_and_the_timing_line_names_the_cell_test() {
             assert!(!line.contains(" cells=0 "), "{what}: {line}");
         }
     }
-}
-
-/// The subjects that the `[X_SHADOW] BXDIAG` line of a run says it compared.
-#[track_caller]
-fn subjects_compared(run: &Run) -> u64 {
-    run.number("[X_SHADOW] BXDIAG subjects_compared=", "subjects_compared")
 }
 
 /// The number after `name=` in a timing line.
@@ -449,7 +433,7 @@ fn the_cross_cell_batches_give_the_reports_of_the_reference() {
 
 // EXPERIMENT (LOSAT_X_BXCROSS128): LOSAT_X_BXCROSS's batches in 128-bit vectors give the reports
 // of the reference with every search, with the built-in LOSAT_X_BXDIAGMIN (670) and with every
-// table fused, and the shadow compares them with the reference for every subject. `=2` runs them in
+// table fused, also with a value of LOSAT_X_BXDIAG. `=2` runs them in
 // place of the AVX2 batches on an x86-64 CPU with SSSE3, SSE4.1 and POPCNT, so that they run here
 // as they do in the WebAssembly build; the timing line names `w128-cross` and counts the windows
 // with a repeated entry (which these batches test hit by hit). `=0` leaves the choice before the
@@ -504,23 +488,22 @@ fn the_128_bit_cross_cell_batches_give_the_reports_of_the_reference() {
         if k > 0 {
             continue;
         }
-        // The shadow: the 128-bit batches against the reference on a copy of the table.
-        let what = format!("{args:?} shadow LOSAT_X_BXCROSS128=2");
+        // A value of LOSAT_X_BXDIAG leaves the 128-bit batches the cell test.
+        let what = format!("{args:?} LOSAT_X_BXCROSS128=2 LOSAT_X_BXDIAG=1");
         let run = blastx(
             &args,
             &[
                 ("LOSAT_X_BXCROSS128", "2"),
                 ("LOSAT_X_BXDIAG", "1"),
-                ("LOSAT_X_BXDIAGSHADOW", "1"),
+                ("LOSAT_X_BXDIAGMIN", "0"),
                 ("LOSAT_TIMING", "1"),
             ],
         );
         assert_eq!(run.code, Some(0), "{what}: {}", run.stderr);
         assert!(run.stdout == reference.stdout, "{what}: report differs");
-        let compared = subjects_compared(&run);
-        assert!(compared >= 150, "{what}: {compared} subjects compared");
         let line =
             diag_line(&run).unwrap_or_else(|| panic!("{what}: no timing line: {}", run.stderr));
+        assert!(field(line, "subjects") >= 150, "{what}: {line}");
         assert!(
             line.contains(&format!("mode={CROSS128} ")),
             "{what}: {line}"
@@ -528,32 +511,31 @@ fn the_128_bit_cross_cell_batches_give_the_reports_of_the_reference() {
     }
 }
 
-// EXPERIMENT (LOSAT_X_BXCROSS): the shadow compares the batches across the cells' borders with the
-// reference for every subject, and `0` (white space around it ignored) leaves blastp's AVX2
+// EXPERIMENT (LOSAT_X_BXCROSS): the batches across the cells' borders scan every subject with a value
+// of `LOSAT_X_BXDIAG` too, and `0` (white space around it ignored) leaves blastp's AVX2
 // batches with a value of `LOSAT_X_BXDIAG`; an empty value is the default.
 #[test]
-fn the_shadow_compares_the_cross_cell_batches_and_zero_turns_them_off() {
+fn a_named_switch_takes_the_cross_cell_batches_and_zero_turns_them_off() {
     let inputs = inputs();
     let args = searches(&inputs).remove(0);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let reference = blastx(&args, &[OFF]);
     for value in ["", "1"] {
-        let what = format!("shadow LOSAT_X_BXCROSS={value:?}");
+        let what = format!("LOSAT_X_BXDIAG=1 LOSAT_X_BXCROSS={value:?}");
         let run = blastx(
             &args,
             &[
                 ("LOSAT_X_BXCROSS", value),
                 ("LOSAT_X_BXDIAG", "1"),
-                ("LOSAT_X_BXDIAGSHADOW", "1"),
+                ("LOSAT_X_BXDIAGMIN", "0"),
                 ("LOSAT_TIMING", "1"),
             ],
         );
         assert_eq!(run.code, Some(0), "{what}: {}", run.stderr);
         assert!(run.stdout == reference.stdout, "{what}: report differs");
-        let compared = subjects_compared(&run);
-        assert!(compared >= 150, "{what}: {compared} subjects compared");
         let line =
             diag_line(&run).unwrap_or_else(|| panic!("{what}: no timing line: {}", run.stderr));
+        assert!(field(line, "subjects") >= 150, "{what}: {line}");
         assert!(
             line.contains(&format!("mode={} ", cross_mode(""))),
             "{line}"

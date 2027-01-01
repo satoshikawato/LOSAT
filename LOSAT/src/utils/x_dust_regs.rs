@@ -9,8 +9,8 @@
 //! receives it by value, and `x_run_full` and the rare `shift_high` work on a copy that is written
 //! back. In one struct with the arrays, handed by reference to those functions, every scalar would
 //! be loaded from and stored to the stack on every letter. Only the three arrays (`XArrays`) stay
-//! in memory, as they must (they are indexed by the data). `stop` is not kept: it is always `start
-//! + len` (`XHot::stop`), one register fewer in the loop.
+//! in memory, as they must (they are indexed by the data). `stop` is not kept: it is always
+//! `start + len` (`XHot::stop`), one register fewer in the loop.
 //!
 //! NCBI's deque of triplets is a ring of `X_RING` (64) written twice (`ring[head]` and
 //! `ring[head + 64]`), so the deque index `i` (0 = newest, as after `push_front`) is `ring[head + i]`

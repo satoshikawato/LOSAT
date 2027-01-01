@@ -2262,8 +2262,9 @@ Rebuilding less:
   written only as far as the pieces need, and the pieces come from a map of one bit for 128 bases (`BasePieces::around`). Measured before with other
   forms (all cDNAs against 3R): a mapped buffer +3 MB and one of the pieces' own size for every batch +4 MB max RSS
   against the whole letters on one thread; the database's two traces, in a buffer zeroed on one thread, x1.027 of the
-  time at 16 threads (4 of 19 batches were traced twice); a list of the spans sorted and the fences written on one
-  thread, x1.010 for 200,000 reads (45 rounds, a copy of dev 0.998).
+  time at 16 threads (4 of 19 batches were traced twice); 200,000 reads x1.010 (61 rounds, a copy of dev 1.001), not
+  by the decode: the whole letters had touched, on 16 threads, the heap that the next batch's lookup table takes, and without
+  them the `calloc` of its `next_pos` did, on one thread. The pool now writes those zeros (`LOSAT_X_MBLUTKEEP`).
   Tests: `tests/blastn_subject_ranges.rs` (every task, `-ungapped` and `-subject_loc`, one and four threads, also with
   `LOSAT_X_BNTBRANGEPAD=16`), the two tests of `tests/blastn_db_search.rs` whose extension passes an end of the ranges,
   the unit tests of `x_record_blastna_pieces` and `BasePieces::around`. Measured
@@ -4920,7 +4921,8 @@ Scheduling (each value computed by one thread with the original function; order 
   which a packed CSR of `LOSAT_X_BNCSRPACK` leaves unwritten (a fill that read such a page first mapped the zero page
   and copied it on its write, one TLB flush of every CPU of the search per page). The fill finds every cell of its
   table at 0, as in a fresh one, and every reader takes cells below the table's size, so every array and every report
-  is what it is without the switch; `next_pos`, `pv_array` and the counters are allocated as before. Where: only the
+  is what it is without the switch; `next_pos`, `pv_array` and the counters are allocated for each build, and the
+  zeros of a `next_pos` below 32 MiB are written by the search pool on a kept table (`fresh_zeroed`). Where: only the
   batch loop of `run_in_pool`, for the batches it searches itself and the query chunks of a split batch. Not the
   discontiguous tables of two templates, the PAIRPAR sub-lookups or the tests. It has no rule of its own (every build of
   the loop goes through the keep, a longer one by the growth above), so it is not recorded (`LOSAT_X_REACH`; class
@@ -4939,7 +4941,8 @@ Scheduling (each value computed by one thread with the original function; order 
   MiB depending on the build, against 80.8 for the memory floor of plan v4 line MF). With `LOSAT_TIMING` `[TIMING]
   x_mb_lut_keep: kept= fresh= csr= zero=` gives the loop's builds of a `hashtable` or chain heads on the kept table, its
   builds (of either layout) on a fresh one (none kept, or the kept one too short, freed first), its CSR builds on the
-  kept table and the time spent zeroing (also in `x_mb_lookup_split`'s `alloc=`). The keep holds room, not values (since
+  kept table and the time spent zeroing that table (also in `x_mb_lookup_split`'s `alloc=`). The keep holds room, not
+  values (since
   2026-12-29, perf/spd-wasm-mbcsr): the first build of a packed head (`LOSAT_X_BNCSRPACK`) gets room for a whole table
   that nothing has written, where it got a zeroed table before; glibc maps such zeros, but WebAssembly's allocator writes
   them (16 MiB at 4^11 cells; it would be 64 at 4^12, which WebAssembly packs since the same change).

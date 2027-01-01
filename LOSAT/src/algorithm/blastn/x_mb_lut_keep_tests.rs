@@ -117,12 +117,26 @@ fn a_fresh_array_is_zero_on_a_pool_and_on_one_thread() {
         .num_threads(3)
         .build()
         .unwrap();
-    // Around the elements of one job; the heap gives out the freed array's room again.
-    for len in [0, 1, ZERO_CHUNK - 1, ZERO_CHUNK, 3 * ZERO_CHUNK + 5] {
+    // Around the elements of one job, and an array that is mapped. Freed on the thread that
+    // allocates next: glibc gives each thread its own heap.
+    for len in [
+        0,
+        1,
+        ZERO_CHUNK - 1,
+        ZERO_CHUNK,
+        3 * ZERO_CHUNK + 5,
+        9 << 20,
+    ] {
         drop(std::hint::black_box(vec![u32::MAX; len]));
-        assert_eq!(fresh_zeroed(len, false), vec![0; len]);
-        drop(std::hint::black_box(vec![u32::MAX; len]));
-        assert_eq!(pool.install(|| fresh_zeroed(len, true)), vec![0; len]);
+        assert!(
+            fresh_zeroed(len, false) == vec![0; len],
+            "{len} on one thread"
+        );
+        let on_pool = pool.install(|| {
+            drop(std::hint::black_box(vec![u32::MAX; len]));
+            fresh_zeroed(len, true)
+        });
+        assert!(on_pool == vec![0; len], "{len} on a pool");
     }
 }
 

@@ -1681,7 +1681,7 @@ fn build_mb_lookup(
     } else {
         (None, x_keep)
     };
-    // No NCBI counterpart (scheduling only): the pool writes the zeros of the arrays below.
+    // No NCBI counterpart (scheduling only): whether the build runs on a pool of two threads or more.
     let x_pool = x_mb_lookup_par::pool_threads().is_some();
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1262
     // EXPERIMENT (LOSAT_X_MBLUTKEEP): the batch loop's kept table, cut to this build's words, each 0
@@ -1695,7 +1695,7 @@ fn build_mb_lookup(
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:979
     // After an earlier batch (`x_resident`) the room is most often heap memory that was in use,
-    // which `calloc` would write with 0 on this thread (`fresh_zeroed`).
+    // which `calloc` would write with 0 on this thread (`x_mb_lut_keep::fresh_zeroed`).
     let x_used_heap = x_pool && x_resident;
     let mut next_pos = if x_csr_layout {
         Vec::new()

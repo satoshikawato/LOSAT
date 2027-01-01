@@ -249,11 +249,12 @@ pub fn read_inputs(
 ) -> Result<(Vec<FastaRecord>, Vec<FastaRecord>), Error> {
     let mut records = read_input_records(search, query, subject)?;
     // The records leave their ids here: a query that the scope found as a subject record with
-    // other contents is refused, as no search of them could resolve it.
+    // other contents is refused, as no search of them could resolve it (none where the program's
+    // hits are their own records, `hits_are_own_records`).
     if let Some(scope) = records.id_scope.as_deref().filter(|scope| scope.differs()) {
         refuse_subject_finds(
             scope,
-            search.program().reader_name(),
+            search.program(),
             &mut records.query,
             &mut records.query_end,
         );
@@ -859,12 +860,13 @@ pub fn set_id_scope(
 /// (`IdScope::differs`): `read_inputs` returns the records without the scope of their reads, so no
 /// search of them could resolve such a find (`query_batch::SubjectFinds::resolve`), and LOSAT
 /// refuses it here (`subject_find_end`): the first such query ends the reading, the records before
-/// it are kept. Rare: an ordinary reading never comes here.
+/// it are kept. Nothing ends where the program's hits are their own records
+/// (`hits_are_own_records`). Rare: an ordinary reading never comes here.
 #[cold]
 #[inline(never)]
 fn refuse_subject_finds(
     scope: &crate::seqid::id_scope::IdScope,
-    program: &str,
+    program: Program,
     query: &mut Vec<FastaRecord>,
     end: &mut QueryEnd,
 ) {
@@ -872,6 +874,15 @@ fn refuse_subject_finds(
         query.truncate(at);
         *end = refused;
     }
+}
+
+// No NCBI counterpart: NCBI's reports read the record that its scope finds by the hit's id.
+/// Whether the reports of `program` show each hit as the record that it is aligned to, whatever
+/// other record has its id (PD-LOSAT-NCBI-DEFECTS, line RG-ID): a query's id on a `-subject` record
+/// then decides nothing, and no query is refused for it. A program joins as its engine takes that
+/// form; the function goes with the last one.
+fn hits_are_own_records(program: Program) -> bool {
+    matches!(program, Program::Blastx | Program::Tblastx)
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
@@ -886,15 +897,19 @@ fn refuse_subject_finds(
 /// (`refuse_subject_finds`), and a search of records of two readings meets it where it meets a
 /// reader's error on a query (`run::check_inputs`). None where the scope finds no such query: a
 /// copy of a subject that another subject finds too (`Collision::SharedAndFound`) is searched, in
-/// the scope of the call's own reading (`run::left_reading`).
+/// the scope of the call's own reading (`run::left_reading`); and none where the program's hits are
+/// their own records (`hits_are_own_records`), which a find changes nothing of.
 #[cold]
 #[inline(never)]
 pub(super) fn subject_find_end(
     scope: &crate::seqid::id_scope::IdScope,
-    program: &str,
+    program: Program,
     query: &[FastaRecord],
 ) -> Option<(usize, QueryEnd)> {
     use crate::seqid::id_scope::Collision;
+    if hits_are_own_records(program) {
+        return None;
+    }
     let (at, id) = query.iter().enumerate().find_map(|(at, record)| {
         let believed = record.believed()?;
         match scope.collision(&believed.ids, "query") {
@@ -902,7 +917,8 @@ pub(super) fn subject_find_end(
             Collision::None | Collision::Shared(_) | Collision::SharedAndFound { .. } => None,
         }
     })?;
-    let error = ReadError::Unsupported(crate::seqid::id_scope::subject_find_refusal(id, program));
+    let refusal = crate::seqid::id_scope::subject_find_refusal(id, program.reader_name());
+    let error = ReadError::Unsupported(refusal);
     let warnings = query[at].warnings.clone();
     Some((at, QueryEnd::Error(QueryError::new(error, warnings))))
 }
@@ -946,8 +962,8 @@ pub struct Inputs<'a> {
     /// The file whose sequence is the one query (`-in_pssm`, `-in_msa`), in place of query
     /// records.
     pub(crate) query_file: Option<QueryFile<'a>>,
-    /// Whether these are the inputs of a session's opening, whose queries later calls name
-    /// (`Search::opening`): no query, of any kind.
+    /// Whether these are the inputs of an opening without a search (`Search::opening`), a
+    /// session's, whose queries later calls name, or a resolution's: no query, of any kind.
     pub(crate) opening: bool,
     /// The search strategy whose queries and subject (or database) these are
     /// (`Inputs::strategy`).

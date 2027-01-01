@@ -4,11 +4,11 @@
 //! writes or refuses (`query_bioseq::per_format`), in one query batch and in two. Before, one check
 //! of the run's formats together refused the run where the pairwise report refuses the find.
 //!
-//! The finds are those that the archive writes: TBLASTX's by the query's own id and by a weak
-//! match, and BLASTX's and TBLASTN's by an id that NCBI's Seq-align mapper does not take for the
-//! query's (PD-LOSAT-NCBI-DEFECTS): the rows `db.x76.*.f11` of `LOSAT/tests/db_search_manifest`,
-//! whose archive is NCBI BLAST+ 2.17.0's bytes in LOSAT's words. A find that the mapper takes ends
-//! the run with the error of its command line.
+//! The finds are those that the archive writes: TBLASTN's by an id that NCBI's Seq-align mapper
+//! does not take for the query's (PD-LOSAT-NCBI-DEFECTS): the rows `db.x76.*.f11` of
+//! `LOSAT/tests/db_search_manifest`, whose archive is NCBI BLAST+ 2.17.0's bytes in LOSAT's words.
+//! A find that the mapper takes ends the run with the error of its command line. BLASTX and TBLASTX
+//! write each hit with the record that was hit, so their rows of such ids refuse no format.
 //!
 //! The browser gives the engine no environment, so its runs batch at NCBI's default sizes: this
 //! test process of its own sets `BATCH_SIZE` before each run, one run at a time, as the rows set
@@ -177,16 +177,16 @@ fn the_archive_and_the_three_reports_are_each_as_alone() {
     let all = &["11", "0", "6", "7"][..];
     let archive = &["11"][..];
     for (name, written) in [
-        // TBLASTX writes the subject record that was hit, in every format.
+        // BLASTX and TBLASTX write the subject record that was hit, in every format.
         ("db.x76.tblastx.own_lcl.p2.f11", all),
         ("db.x76.tblastx.weak_pir.p2.f11", all),
         ("db.x76.tblastx.weak_name.p2.f11", all),
         ("db.x76.tblastx.weak_alone.p1.f11", all),
-        // BLASTX and TBLASTN: NCBI's tables fail for the found query, of the other molecule type.
-        ("db.x76.blastx.weak_pir.p1.f11", archive),
-        ("db.x76.blastx.weak_pir.p2.f11", archive),
-        ("db.x76.blastx.own_nonbest.p1.f11", archive),
-        ("db.x76.blastx.batch_first.f11", archive),
+        // TBLASTN: NCBI's tables fail for the found query, of the other molecule type.
+        ("db.x76.blastx.weak_pir.p1.f11", all),
+        ("db.x76.blastx.weak_pir.p2.f11", all),
+        ("db.x76.blastx.own_nonbest.p1.f11", all),
+        ("db.x76.blastx.batch_first.f11", all),
         ("db.x76.tblastn.weak_pir.p1.f11", archive),
         ("db.x76.tblastn.weak_pir.p2.f11", archive),
         ("db.x76.tblastn.own_nonbest.p1.f11", archive),
@@ -195,7 +195,7 @@ fn the_archive_and_the_three_reports_are_each_as_alone() {
         ("db.x76.blastn.own_lcl.p1.f11", all),
         ("db.x76.blastn.batch_first.f11", all),
         // A find by the query's Seq-align id, which NCBI's mapper takes for one sequence.
-        ("db.x76.blastx.own_lcl.p1.f11.reject", &[]),
+        ("db.x76.blastx.own_lcl.p1.f11.reject", all),
         ("db.x76.tblastn.own_lcl.p1.f11.reject", &[]),
         // A find of the second batch, which LOSAT refuses in every format.
         ("db.x76.tblastn.batch_later.f6.reject", &[]),

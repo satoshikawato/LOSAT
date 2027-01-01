@@ -182,7 +182,7 @@ impl Lists {
         let batch = PrelimBatch {
             query_context_index: &index,
             query_concat_length: self.concat.len(),
-            diag_container_query_length: self.concat.len(),
+            diag_array: self.concat.len() <= 8000,
             encoded_query_concat_blastna: &self.concat,
             encoded_query_concat_blastna_with_sentinels: &[],
             encoded_queries_blastna: &letters,
@@ -248,7 +248,7 @@ impl Lists {
         let s_len = self.subject.len();
         let x_prelim_subject = XPrelimSubject::new(!form.dp);
         let s_seq_packed = &packed[CHUNK_OFFSET / COMPRESSION_RATIO..];
-        let x_chunk_copy = XPrelimChunkCopy::new(s_seq_packed);
+        let x_chunk_copy = XPrelimChunkCopy::new(s_seq_packed, None);
         let chunk = SubjectChunk {
             offset: CHUNK_OFFSET,
             length: s_len,

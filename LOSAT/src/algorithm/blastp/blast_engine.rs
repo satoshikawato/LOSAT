@@ -132,7 +132,7 @@ mod phi_hooks;
 mod rps_hooks;
 // deltablast's domain search and conserved-domain PSSM (series PR, item PS13a).
 mod delta_hooks;
-pub(crate) use delta_hooks::{DeltaRun, DomainFormatter};
+pub(crate) use delta_hooks::{section_in_archive, DeltaRun, DomainFormatter};
 // psiblast's rounds of FASTA queries (series PS, item PS5a): the round driver, reached from
 // `search_after_formatter`, and the round's outcome hook of `run_call`.
 mod psi_round;
@@ -10776,9 +10776,9 @@ fn write_reports_without_queries(
                     ancillary: None,
                 };
                 // (A report without queries writes no alignment and no table: the line length
-                // and the sorts are those of the run, `ResolvedBlastpArgs`.)
+                // and the sorts are those of outfmt 0, `ResolvedBlastpArgs`.)
                 let config = PairwiseConfig {
-                    line_length: args.line_length,
+                    line_length: args.formatting.line_length(),
                     show_frame: false,
                     program: args.report_program().to_string(),
                     protein_matrix: args.scoring.matrix,
@@ -13290,19 +13290,23 @@ fn posts_as_made(args: &ResolvedBlastpArgs) -> bool {
 /// line writes one format; the library does not run it), whose batches prefetch only where a run
 /// of the archive alone does (`archive_prefetches`); elsewhere the posts here are the lines of the
 /// scope's alias id lists, which NCBI writes to standard error itself and no archive saves
-/// (`Posts::cerr`).
+/// (`Posts::cerr`). A call whose results NCBI does not prefetch (`results_prefetched`: a domain
+/// section with rounds) asks the scope in its report, after the query's warnings: its posts stay
+/// for `query_warnings::query_posts`.
 fn write_posts_as_made(
     args: &ResolvedBlastpArgs,
+    results_prefetched: bool,
     prefetched: &mut report_prep::ReportedPrefetch,
     diagnostics: &mut dyn Write,
 ) -> Result<()> {
     // A `-subject` set's results hold none (`Sparse`: taking from it would hold a piece each).
     if posts_as_made(args) && !(prefetched.title_posts.is_empty() && prefetched.posts.is_empty()) {
         let title_posts = std::mem::take(&mut prefetched.title_posts);
-        for (_, posts) in title_posts
-            .into_iter()
-            .chain(std::mem::take(&mut prefetched.posts))
-        {
+        let prefetch_posts = match results_prefetched {
+            true => std::mem::take(&mut prefetched.posts),
+            false => Vec::new(),
+        };
+        for (_, posts) in title_posts.into_iter().chain(prefetch_posts) {
             posts.write(&mut *diagnostics, args.archive.as_ref())?;
         }
     }
@@ -16130,7 +16134,12 @@ fn prefetch_call<'a>(
     let refused_alone = refusals.into_alone();
     crate::report::query_bioseq::apply_alone(&mut outputs.formats, refused_alone)?;
     // deltablast's prefetch posts, after LOSAT's refusals of the call (`write_posts_as_made`).
-    write_posts_as_made(args, &mut prefetched, &mut *outputs.diagnostics)?;
+    write_posts_as_made(
+        args,
+        reports.results_prefetched(),
+        &mut prefetched,
+        &mut *outputs.diagnostics,
+    )?;
     // The batch whose search throws `subject_start_exception`. A batch after the call's first
     // follows the reports of the batches before it (`reports_then_batch_error`); the call's first
     // follows the formats' prologs (`ReportView::prolog_only`), then its reader messages and its
@@ -17190,7 +17199,12 @@ fn report_call(
         title_posts,
         call_posts,
         prefetched.archive_prefetches,
-        |query| reports.reader_warnings.get(query).map_or(0, Vec::len),
+        // (A domain section of a run of rounds writes its query's warnings before the posts of its
+        // reads, and as the call's one format: an archive saves them.)
+        |query| match reports.results_prefetched() {
+            true => reports.reader_warnings.get(query).map_or(0, Vec::len),
+            false => usize::MAX,
+        },
         // The query's result warnings where its lines hold them: the kept text
         // (`report_prep::query_warning_lines`).
         |query| match (results_written, kept.as_deref()) {
@@ -17250,7 +17264,7 @@ fn report_call(
         // deltablast's round 1 writes one archive for the whole query batch in
         // `psi_round::search_delta_batch`, not one per query or subject call
         // (`report_write::delta_batch_archive`); with one round, `-show_domain_hits` skips domain
-        // results for `-outfmt 11` (`skip_archive`).
+        // results for `-outfmt 11` (`section_in_archive`).
         if outfmt == BlastpReport::Archive
             && (args.domain_formatter.is_some() || report_write::delta_batch_archive(args, reports))
         {
@@ -17275,7 +17289,10 @@ fn report_call(
         // that the first format writes and a run of the archive alone writes too, which the
         // archive saves where it reaches each query (`ArchiveHandle::at_query`).
         if let Some(handle) = args.archive.as_ref() {
-            handle.set_format(format_index, outfmt == BlastpReport::Archive);
+            handle.set_format(
+                format_index,
+                outfmt == BlastpReport::Archive || args.section_in_archive(),
+            );
         }
         let mut probe = observer
             .as_deref_mut()

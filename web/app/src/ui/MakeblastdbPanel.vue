@@ -282,6 +282,7 @@ announceMessages(() => state.value.message);
 
     <ToolRunBar
       :submitting="state.submitting"
+      :starting="state.submitting && !messageBelow"
       :button-label="buttonLabel"
       button-test-id="mk-run-losat"
       :command-words="commandWords"
@@ -289,6 +290,7 @@ announceMessages(() => state.value.message);
       command-test-id="mk-command"
       :engine-wait="messageBelow ? undefined : engineWait"
       @run="submit('top')"
+      @cancel="draft.cancelSubmit()"
     />
 
     <div class="blast-notes">
@@ -335,12 +337,14 @@ announceMessages(() => state.value.message);
         </ParameterForm>
         <ToolRunBar
           :submitting="state.submitting"
+          :starting="state.submitting && messageBelow"
           :button-label="buttonLabel"
           button-test-id="mk-run-losat-bottom"
           :command-words="commandWords"
           :takes-value="takesValue"
           :engine-wait="messageBelow ? engineWait : undefined"
           @run="submit('bottom')"
+          @cancel="draft.cancelSubmit()"
         />
         <p v-if="state.message && messageBelow" class="error" data-testid="mk-message-bottom">{{ state.message.text }}</p>
       </div>

@@ -8,20 +8,12 @@
 //! tests with `after_a_throw` are of a title that no load of its batch reads, after a subject whose
 //! lookup throws; those with `volumes` are of subjects whose lookups give another sequence.
 
+use crate::support::{makeblastdb, scratch, test_file, LosatCommand};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn losat(program: &str) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command
-        .env_remove("BLASTDB")
-        .env_remove("BATCH_SIZE")
-        .env_remove("PRE_FETCH_SEQS_LIMIT");
+    let mut command = crate::support::losat();
     command.arg(program);
     command
 }
@@ -58,6 +50,15 @@ fn subjects(
         .collect()
 }
 
+/// Puts the byte 0xE9 in the place of the first `Z` of the first `QZQZ` in the header file `headers`.
+fn put_byte_e9(headers: &Path) {
+    let mut bytes = std::fs::read(headers).unwrap();
+    if let Some(at) = bytes.windows(4).position(|at| at == b"QZQZ") {
+        bytes[at + 1] = 0xe9;
+        std::fs::write(headers, bytes).unwrap();
+    }
+}
+
 /// The database `dir/s` of `subjects` (title and letters), made with `options`: `QZQZ` in a title,
 /// where one has it, becomes `Q\xE9QZ` in the header file.
 fn make_db(
@@ -72,26 +73,10 @@ fn make_db(
     }
     let (input, db) = (dir.join("s.fa"), dir.join("s"));
     std::fs::write(&input, fasta).unwrap();
-    let made = losat("makeblastdb")
-        .args(["-dbtype", if nucleotide { "nucl" } else { "prot" }])
-        .args(options)
-        .arg("-in")
-        .arg(&input)
-        .arg("-out")
-        .arg(&db)
-        .output()
-        .unwrap();
-    assert!(
-        made.status.success(),
-        "{}",
-        String::from_utf8_lossy(&made.stderr)
-    );
+    let dbtype = if nucleotide { "nucl" } else { "prot" };
+    makeblastdb(&input, dbtype, &db, options);
     let headers = dir.join(if nucleotide { "s.nhr" } else { "s.phr" });
-    let mut bytes = std::fs::read(&headers).unwrap();
-    if let Some(at) = bytes.windows(4).position(|at| at == b"QZQZ") {
-        bytes[at + 1] = 0xe9;
-        std::fs::write(&headers, bytes).unwrap();
-    }
+    put_byte_e9(&headers);
     db
 }
 
@@ -147,12 +132,9 @@ impl Case {
         posts: (usize, usize, &str),
         refusal: Option<&str>,
     ) {
-        let dir =
-            std::env::temp_dir().join(format!("losat-score0-title-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch(&format!("losat-score0-title-{name}"));
         let (query, db) = self.write(&dir);
         self.check_search(name, (&query, db.as_os_str()), rows, posts, refusal);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The search of the database or list of databases `db` with the queries of the file `query`.
@@ -399,8 +381,7 @@ fn a_subject_with_score_0_alone_posts_its_title_once_blastx() {
 // NCBI's reader error at that read is the run's: "BLAST Database error", exit status 2.
 #[test]
 fn a_missing_header_file_ends_a_search_with_score_0_alone_blastx() {
-    let dir = std::env::temp_dir().join(format!("losat-score0-nophr-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat-score0-nophr");
     let case = Case {
         program: "blastx",
         options: PROTEIN,
@@ -419,7 +400,6 @@ fn a_missing_header_file_ends_a_search_with_score_0_alone_blastx() {
         .arg(&db)
         .output()
         .unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(2), "{stderr}");
     assert!(stderr.contains("s.phr) not found."), "{stderr}");
@@ -441,18 +421,14 @@ fn make_profiles(dir: &Path, volume: usize, kinds: &str, first: usize) {
         let fasta = dir.join(format!("p{n}.fa"));
         std::fs::write(&fasta, format!(">x{n} {title}\n{letters}\n")).unwrap();
         let matrix = dir.join(format!("p{n}.smp"));
-        let made = losat("psiblast")
-            .arg("-query")
-            .arg(&fasta)
-            .arg("-subject")
-            .arg(&fasta)
+        losat("psiblast")
+            .query(&fasta)
+            .subject(&fasta)
             .args(["-num_iterations", "2", "-evalue", "10", "-seg", "no"])
             .args(["-inclusion_ethresh", "10", "-comp_based_stats", "0"])
             .arg("-out_pssm")
             .arg(&matrix)
-            .output()
-            .unwrap();
-        assert!(made.status.success(), "{made:?}");
+            .ok();
         let text = std::fs::read_to_string(&matrix).unwrap();
         assert!(text.contains("\"Query_1\""), "{text}");
         let text = text.replace("\"Query_1\"", &format!("\"p{n}\""));
@@ -461,22 +437,16 @@ fn make_profiles(dir: &Path, volume: usize, kinds: &str, first: usize) {
     }
     let (input, db) = (dir.join("s.pn"), dir.join(format!("v{volume}")));
     std::fs::write(&input, list).unwrap();
-    let made = losat("makeprofiledb")
+    losat("makeprofiledb")
         .args(["-dbtype", "rps", "-title", "t"])
         .args(["-threshold", "9.82", "-scale", "100"])
         .arg("-in")
         .arg(&input)
         .arg("-out")
         .arg(&db)
-        .output()
-        .unwrap();
-    assert!(made.status.success(), "{made:?}");
+        .ok();
     let headers = db.with_extension("phr");
-    let mut bytes = std::fs::read(&headers).unwrap();
-    if let Some(at) = bytes.windows(4).position(|at| at == b"QZQZ") {
-        bytes[at + 1] = 0xe9;
-        std::fs::write(&headers, bytes).unwrap();
-    }
+    put_byte_e9(&headers);
 }
 
 const PROFILE_ZERO: &str = "GGGDDGGGKGGSS";
@@ -499,9 +469,7 @@ impl Profiles {
     /// Checks NCBI's rows and posts; with `headers` false, its error of the first volume's title
     /// file, which is not there.
     fn check(&self, name: &str, headers: bool) {
-        let dir =
-            std::env::temp_dir().join(format!("losat-score0-rps-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch(&format!("losat-score0-rps-{name}"));
         let (mut first, mut list) = (0, String::new());
         for (volume, kinds) in self.volumes.iter().enumerate() {
             make_profiles(&dir, volume, kinds, first);
@@ -542,7 +510,6 @@ impl Profiles {
             assert_eq!(output.status.code(), Some(2), "{name}: {stderr}");
             assert!(stderr.contains("v0.phr) not found."), "{name}: {stderr}");
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 
@@ -625,9 +592,8 @@ fn a_profile_with_score_0_alone_may_have_the_id_of_a_query() {
 // NCBI's rows (2.17.0 on 2026-12-30), the same with and without the range.
 #[test]
 fn a_domain_with_score_0_alone_is_not_in_the_pssm_deltablast() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/delta");
-    let dir = std::env::temp_dir().join(format!("losat-score0-delta-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let root = test_file("db_search/delta");
+    let dir = scratch("losat-score0-delta");
     let query = dir.join("q.fa");
     std::fs::write(&query, ">q\nMYTTTMMTMTNTTTMWTTTQTTWSMMTETTETTTTPTATS\n").unwrap();
     let domains = root.join("deltatest");
@@ -681,7 +647,6 @@ fn a_domain_with_score_0_alone_is_not_in_the_pssm_deltablast() {
         let got = String::from_utf8_lossy(&output.stdout).replace('\t', " ");
         assert_eq!(got.lines().collect::<Vec<_>>(), expected, "{what}");
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// BLASTN in two batches: Q1 meets x1 and aligns x257, whose loads take the slot of x1's record,
@@ -876,9 +841,7 @@ fn delta_batches(environment: &'static [(&'static str, &'static str)], queries: 
 
 /// The letters of the second record of `file` (under `tests/db_search/`).
 fn second_record(file: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/db_search")
-        .join(file);
+    let path = test_file("db_search").join(file);
     let text = std::fs::read_to_string(path).unwrap();
     let mut records = text.lines().skip_while(|line| !line.starts_with('>'));
     records.next();
@@ -903,8 +866,7 @@ fn after_a_throw(
     environment: &[(&str, &str)],
     loaded_before: bool,
 ) -> std::process::Output {
-    let dir = std::env::temp_dir().join(format!("losat-throw-title-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch(&format!("losat-throw-title-{name}"));
     let nucleotide = matches!(program, "blastn" | "tblastx");
     let letters = if program == "blastp" { "faa" } else { "fna" };
     let globin = second_record(&format!("multidb/mix2_q.{letters}"));
@@ -932,7 +894,7 @@ fn after_a_throw(
         })
         .collect();
     let db = make_db(&dir, nucleotide, options, &subjects);
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let fixtures = test_file("db_search");
     let throws = if nucleotide {
         ["multidb/na", "multidb/nnp"]
     } else {
@@ -959,20 +921,19 @@ fn after_a_throw(
         .args(["-outfmt", "15"])
         .output()
         .unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
     output
 }
 
 // No load reads x1 or x257, so the second batch's Seq-aligns read x1's title from the file again:
 // one post a batch, NCBI's counts (its 2.17.0 on 2026-12-27, on the databases of its makeblastdb),
-// and its document without a report. BLASTP in one search of both batches and in one of each.
+// and its document without a report. BLASTP in one search of both batches and in one of each. Not
+// BLASTX, whose reports read each hit's own record and leave none out (the next test).
 #[test]
 fn a_title_posts_in_each_batch_where_no_load_follows_a_throw() {
     let blocks: &[(&str, &str)] = &[("LOSAT_X_BPQBLOCK", "1")];
     for (name, program, environment) in [
         ("blastp", "blastp", &[][..]),
         ("blastp_block", "blastp", blocks),
-        ("blastx", "blastx", &[]),
         ("blastn", "blastn", &[]),
     ] {
         let output = after_a_throw(name, program, &[], environment, false);
@@ -997,12 +958,16 @@ fn a_title_posts_in_each_batch_where_no_load_follows_a_throw() {
 }
 
 // LOSAT refuses the second read of x1's title where a load that it does not model may read a header
-// of its slot: where x1 has a parsed Seq-id, which the lookup of another subject's may read, and in
-// TBLASTX, which reads every batch's titles before it writes the document (NCBI: 2 posts in each).
+// of its slot: where x1 has a parsed Seq-id, which the lookup of another subject's may read, in
+// TBLASTX, which reads every batch's titles before it writes the document, and in BLASTX, whose
+// report of the first batch is written, as no lookup of an accession throws in it, and loads x1 (as
+// in the databases without `multidb/pa` and `ids/noacc_v5`, where NCBI posts x1's title 6 times,
+// 2027-01-01). NCBI posts 2 times in each.
 #[test]
 fn a_title_after_a_throw_is_refused_where_a_load_may_take_its_slot() {
     for (name, program, options, sequence) in [
         ("parsed_blastp", "blastp", &["-parse_seqids"][..], 16),
+        ("blastx", "blastx", &[], 16),
         ("parsed_blastx", "blastx", &["-parse_seqids"], 16),
         ("parsed_blastn", "blastn", &["-parse_seqids"], 18),
         ("tblastx", "tblastx", &[], 18),
@@ -1072,11 +1037,9 @@ fn check_two_volumes(
     posts: (usize, usize, &str),
     refusal: Option<&str>,
 ) {
-    let dir =
-        std::env::temp_dir().join(format!("losat-lookup-title-{name}-{}", std::process::id()));
+    let dir = scratch(&format!("losat-lookup-title-{name}"));
     let (query, list) = volumes(&dir, case, &[second]);
     case.check_search(name, (&query, &list), rows, posts, refusal);
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // The load of a subject reads the header record of the sequence that the lookup of its Seq-align id
@@ -1214,19 +1177,23 @@ fn a_load_beside_another_sequence_pushes_a_blob_out_blastn() {
     }
 }
 
-// blastx writes the record of the sequence that the lookup of `dup` gives: LOSAT refuses its title
-// where a report or the prefetch loads it. NCBI 2.17.0 on 2026-12-27: 5 posts (outfmt 0), 3 (5) and
-// 2 (the table).
+// BLASTX writes and reads the aligned sequence's own record, not that of the sequence that the lookup
+// of its id `dup` gives (`x0`'s volume, with other letters and a title that posts): its title, its
+// identities, no post. NCBI writes the same where the aligned sequence has the id `duq`, which no
+// other has (2.17.0 on 2027-01-01), and the other record's with `dup` (5 posts in outfmt 0, 3 in 5
+// and 2 in the table, 2026-12-27).
 #[test]
-fn a_title_of_the_holder_that_blastx_writes_is_refused() {
+fn blastx_reads_the_title_of_its_own_hit_not_of_the_holder_of_its_id() {
     let own = |title: &str, letters| (title.to_string(), letters);
-    let refusal = NOT_MODELLED.replace("BLASTN", "BLASTX");
     let second = [own("y0 f", "GG"), own("dup cleanD", "HCDWNNHCWKDEWWHC")];
-    // The posts of the batch's prefetch come before the refusal.
-    for (outfmt, environment, count) in [
-        ("0", &[][..], 2),
-        ("5", &[], 2),
-        ("6", &[("PRE_FETCH_SEQS_LIMIT", "0")], 0),
+    for (outfmt, environment, written) in [
+        ("0", &[][..], ">dup cleanD\n"),
+        ("5", &[], "<Hit_def>cleanD</Hit_def>"),
+        (
+            "6 qseqid sseqid pident stitle",
+            &[("PRE_FETCH_SEQS_LIMIT", "0")],
+            "Q1\tdup\t100.000\tcleanD\n",
+        ),
     ] {
         let case = Case {
             program: "blastx",
@@ -1236,16 +1203,26 @@ fn a_title_of_the_holder_that_blastx_writes_is_refused() {
             subjects: vec![own("x0 f", "GG"), own("dup zeroQZQZP", "GG")],
             queries: vec!["CATTGTGATTGGAATAATCATTGTTGGAAAGATGAATGGTGGCATTGT".into()],
         };
-        let posts = (count, 17, "zeroQ?QZP");
-        let name = format!("written_{outfmt}");
-        check_two_volumes(&name, &case, &second, &[], posts, Some(&refusal));
+        let name = format!("losat-own-title-{}-{}", &outfmt[..1], std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let (query, list) = volumes(&dir, &case, &[&second]);
+        let output = case.search(&query, &list);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{outfmt}");
+        assert_eq!(output.status.code(), Some(0), "{outfmt}");
+        assert_eq!(stdout.matches(written).count(), 1, "{outfmt}:\n{stdout}");
+        assert!(!stdout.contains("zeroQ"), "{outfmt}:\n{stdout}");
     }
 }
 
 // A title of the sequence that a lookup gives is LOSAT's refusal only where a load reads it: the
 // archive of psiblast loads nothing but the subjects that its PSSM includes, and outfmt 15 nothing
 // after a `Hit` whose lookup throws (`gnl|PIG|abc`), without the prefetch; and a report's load that
-// finds its id registered by a load before reads no header (`placed`, without the prefetch). NCBI 2.17.0 on 2026-12-27: no post, exit 0.
+// finds its id registered by a load before reads no header (`placed`, without the prefetch). NCBI
+// 2.17.0 on 2026-12-27: no post, exit 0. BLASTX looks nothing up: both of its `Hit`s are written,
+// with their own titles, as NCBI writes them where the two sequences have the ids `gnl|PIH|abc` and
+// `duq` (2027-01-01).
 #[test]
 fn a_title_that_no_load_reads_is_not_refused() {
     let own = |title: &str, letters| (title.to_string(), letters);
@@ -1300,13 +1277,11 @@ fn a_title_that_no_load_reads_is_not_refused() {
     };
     let second = [own("y0 f", "GG"), own("dup cleanD\u{1}y1b cleanE", Z)];
     let third = [own("z0 f", "GG"), own("y1b cleanF", holder)];
-    let name = format!("losat-placed-title-{}", std::process::id());
-    let dir = std::env::temp_dir().join(name);
+    let dir = scratch("losat-placed-title");
     let (query, list) = volumes(&dir, &placed, &[&second, &third]);
     let output = placed.search(&query, &list);
     assert_eq!(String::from_utf8_lossy(&output.stderr), "", "placed");
     assert_eq!(output.status.code(), Some(0), "placed");
-    std::fs::remove_dir_all(&dir).unwrap();
 
     // The first subject is longer than the next, so its `Hit` comes first.
     for (program, options, first, next, query) in [
@@ -1346,16 +1321,29 @@ fn a_title_that_no_load_reads_is_not_refused() {
             own("gnl|PIG|abc thr", first),
             own("dup cleanD", next),
         ];
-        let name = format!("losat-thrown-title-{program}-{}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
+        let dir = scratch(&format!("losat-thrown-title-{program}"));
         let (query, list) = volumes(&dir, &thrown, &[&second]);
         let output = thrown.search(&query, &list);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(0), "{program}: {stderr}");
-        assert!(stderr.contains("Object-id.str"), "{program}: {stderr}");
+        if program == "blastx" {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let written: Vec<&str> = (stdout.lines().map(str::trim))
+                .filter(|line| line.starts_with("\"id\": ") || line.starts_with("\"title\": "))
+                .collect();
+            let hits = [
+                "\"id\": \"gnl|PIG|abc\",",
+                "\"title\": \"thr\"",
+                "\"id\": \"dup\",",
+                "\"title\": \"cleanD\"",
+            ];
+            assert_eq!(written, hits, "{program}");
+            assert_eq!(stderr, "", "{program}");
+        } else {
+            assert!(stderr.contains("Object-id.str"), "{program}: {stderr}");
+        }
         assert!(!stderr.contains("stored title"), "{program}: {stderr}");
         assert!(!stderr.contains("Bad char"), "{program}: {stderr}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 
@@ -1425,7 +1413,8 @@ fn a_subject_that_the_scope_finds_as_a_query_loads_nothing() {
         let name = format!("found_title_{program}");
         check_two_volumes(&name, &case, &second, &["Q2 Q2"], posts(0), None);
     }
-    // The translated searches: a table that reads nothing of the subject.
+    // The translated searches: a table that reads nothing of the subject, which is its own record
+    // in BLASTX and TBLASTX whatever the scope finds.
     let (_, protein, genes) = SCOPED_TBLASTN.3;
     for (program, filler, aligned, rows) in [
         ("tblastx", "NNN", genes, &["Q1"; 6][..]),

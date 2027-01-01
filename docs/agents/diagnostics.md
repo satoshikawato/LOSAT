@@ -499,8 +499,6 @@ export LOSAT_X_MBLUTKEEP=1
 export LOSAT_X_MBLUTONCE=1
 export LOSAT_X_MBLUTPREFAULT=1
 export LOSAT_X_MBONCEBAR=1
-export LOSAT_X_NEWTONBATCH=1
-export LOSAT_X_NEWTONDROP=1
 export LOSAT_X_PAIRPARDISC=1
 export LOSAT_X_PAIRPARDISCARR=1
 export LOSAT_X_PAIRPARFOLD=1
@@ -520,7 +518,6 @@ export LOSAT_X_RPTSTREAM=1
 export LOSAT_X_SEEDCOMPACT=1
 export LOSAT_X_SEEDPIECE=1
 export LOSAT_X_SEEDUNMAP=1
-export LOSAT_X_SWINC=1
 export LOSAT_X_TBNBATCHRULE=1
 export LOSAT_X_TBNDIAGPACK=1
 export LOSAT_X_TBNFLOWHELP=1
@@ -7290,94 +7287,12 @@ Scheduling (each value computed by one thread with the original function; order 
   (8 pairs), instructions x1.0001 (`=0` x1.0000; the first form +0.27 %); the blastx case x0.990 (8 pairs),
   instructions x1.0000; at 1 thread 16 proteins x E. coli and fly proteins x fly genome 81.420 G / 127.235 G
   instructions in all three arms (base, default, `=0`). Max RSS within 3 % of the base everywhere.
-- `LOSAT_X_SWINC=1` blastp, blastx, tblastn, psiblast, rpsblast and rpstblastn with `-use_sw_tback` (speed; in the
-  strict set from the pull request that added it, 2026-11-30; `=0` runs the previous path: the scan of every row at
-  every round, `smith_waterman_score_only`, as on dev before it; always on, no rule on sizes, threads or options;
-  `core/composition_adjustment/smith_waterman.rs` `smith_waterman_score_only_recorded`, `recorded_scan`,
-  `ScanRecord`, `ForbiddenRanges::changed`, chosen in `window_rounds`): NCBI's Smith-Waterman round loop
-  (`redo_alignment.c` 1438-1529) scans every row of the window again after each alignment it forbids, though a new
-  forbidden range changes only its own rows and, through the columns, the rows after them until the columns come
-  back to what they were. In a window of more than one HSP (the loop's own test of whether a round can follow,
-  `redo_alignment.c` 1517 and 1529; a window of one HSP makes one round and keeps the scan of every row, which
-  records nothing) the scan keeps, on the thread's scratch, a record in tiles (`tile_shape`): of the first form
-  (one strip, segments of u rows, u = `ceil(rows / (7 + ceil(16384 / columns)))`) and the tilings of k strips of
-  nearly equal width (the last narrower by the rounding), k from `ceil(columns / max(16384, 12 * rows))` to
-  `ceil(columns / 16384)`, each with segments of `min(rows, u * k)` rows (at least as many tiles as the first
-  form's segments, each about as large), the one whose words and tile bests take the fewest bytes; a window of at
-  most 16,384 columns or of 1 row is the first form, and no window takes more bytes than the first form; for each tile its
-  best cell, for each segment but the last the columns after it (a checkpoint), each column coded exactly in 4 bytes from the column
-  before it in its strip (S minus the S before it, S minus C; a strip's first column from 0 in the first strip and from its own
-  score, kept in a word, in the others; a column whose values do not fit is kept whole), and for each
-  boundary between strips a cut, what every row carries across it (the gap along the row, the score without it and
-  the score of the row before at the strip's last column, 12 bytes a row). A cell reads only up, left and up-left,
-  so a tile's cells depend only on its rows, the checkpoint above it and the cut on its left: a scan after the
-  window's first visits the tiles from the segment of the first row and the strip of the first column that a range
-  pushed since the last scan holds (`ForbiddenRanges::changed`, a rectangle), computes a tile that meets the
-  rectangle or whose top edge or left cut this scan changed, keeps every other tile's record, and combines the tile
-  bests by score and then the first cell in row order (NCBI's strict `>` from 0, `smith_waterman.c` 326-330: the
-  cell of the largest score with the smallest query and then subject position). Every score, end and report stays
-  the same (unit tests `the_incremental_scan_equals_the_full_scan_in_every_round` (random windows, several rounds of
-  the loop's pushes, overlapping and adjacent ranges, low-entropy letters for ties, 0 to a few hundred rows and
-  columns, a few of up to 1,500 rows and 4,000 columns, windows whose costs keep a column of every checkpoint whole,
-  and every other window in tiles the test forces, strips of 1 column up; against the scan of every row and, on
-  small windows, NCBI's whole-matrix recurrence; the same tile bests, checkpoints and cuts as the record of every
-  tile; fewer cells computed after the first rounds), `a_wide_window_scans_its_changed_tiles_only` (40 x 70,000 on
-  the law, 2 segments by 5 strips, 12 rounds), `ties_across_strips_keep_the_first_cell_of_the_window`,
-  `a_resumed_first_round_scans_every_row_next` (the round loop, resumed or not, windows of one HSP among them),
-  `the_tile_law_bounds_the_record` (the tiles and bytes of every window up to 2,000 rows, titin's length, 1.2 M
-  columns, against the first form's bytes), `a_thread_keeps_no_more_than_the_first_form_over_its_windows` (one
-  record through sequences of windows, against the first form's buffers each at its largest),
-  `a_thread_of_one_strip_windows_keeps_the_first_forms_buffers` (threads of windows of one strip, a tblastn's and a
-  blastp's among them: the first form's buffers, lengths and capacities, after every window),
-  `a_thread_keeps_the_first_forms_capacities_of_words_lists_and_tile_bests` (threads of windows of several strips
-  and of one: the first form's capacities of the coded columns, lists and segment bests after every window, 400 x
-  1,201,040 among them), `a_coded_checkpoint_round_trips_and_compares_exactly` (the
-  4-byte coding, in strips too, and the comparison with the recorded columns, values at and past the coding's
-  reach, `i32`'s wrap) and `a_strips_first_column_is_kept_whole_only_where_the_first_form_kept_it` (strips of 1 to
-  6,000 columns whose first columns score above 32,767: the columns kept whole are the first form's);
-  `tests/redo_sw_inc.rs`: the default report equals `LOSAT_X_SWINC=0`'s and NCBI's frozen bytes on a blastp, a
-  blastx and an rpsblast `-use_sw_tback` case, and the `[X_STATS] SWINC scans=N cells=C full_cells=F` line shows
-  fewer cells computed by default and every cell with `=0`). Memory per thread, kept for its next windows (the
-  buffers only grow): the tile bests, as many as the first form's segments, have a buffer of their own, as the first
-  form's segment bests had; the coded columns, the cuts, for each strip past the first a word for the top edge of its
-  next tile (the scan's state, strip 0's outside the buffers) and one for its first column's score at each
-  checkpoint, and the tile bests past the first form's segments (12 bytes each) share one buffer of 4-byte words, so
-  the thread uses the words of its largest window, never more than the first form's coded columns (a tiling has at
-  least as many tiles as the first form's segments), which stay below `28 * C + 65,536` bytes (C columns; up to 28
-  bytes per subject letter); list headers of 24 bytes, one per strip of a checkpoint, never more than the first
-  form's one per checkpoint (at most 393,360 bytes; under 14 KB for 30 columns or more). Before the words and the
-  lists grow, the record reserves the first form's coded columns and lists (`ScanRecord::resize_tiles`; a `Vec` grows
-  from its capacity and the length asked alone), and the tile bests' buffer grows to the first form's segments, so
-  after every window of a thread the three take exactly the first form's capacities, through the same allocations in
-  the same order, and a window of several strips writes only part of them. Without the reserve, a tiled window left
-  the words shorter than the first form's coded columns and a later window could double them past those (a
-  5,000-letter query against 16,385 letters, then 7,250: 513,248 bytes where the first form kept 458,780); with a
-  tile best for every tile in their own buffer, 400 x 1,201,040 kept 74 tile bests where the first form keeps 8
-  segment bests. A window of one strip (every window of at most 16,384 columns or of 1 row, and others where
-  `tile_shape` takes the first form) sizes and writes exactly the first form's buffers. Besides, 8 bytes per column
-  kept whole, at least 32 a list, whose capacity the thread keeps from earlier windows where columns did not fit:
-  each column is coded from the one before it in its strip, as in the first form, and a strip's first column from
-  its own score, so a checkpoint's columns kept whole are among the first form's, which keeps columns whole only
-  where scores and gap costs are far beyond NCBI's accepted ones. A query of at most 1,364 letters against a subject
-  of more than 114,688 writes under 1 byte per subject letter (one segment, no checkpoint). In use, with their list
-  headers: titin x titin (34,350 x 34,350), 4 segments by 2 strips, 824,656 bytes (first form 962,064); a
-  400-letter query against a 1,201,040-letter subject, one segment by 74 strips, 351,580 bytes (the first form kept 7
-  checkpoints of every column there, 33.6 MB, 28 bytes per subject letter); one thread through a titin-length query
-  against subjects of 25,000 and 26,000 letters, 724,480 bytes (first form 728,264; both allocate 1,400,264 bytes;
-  with the coded columns, cuts and tile bests in buffers of their own, 1,112,464; with the tile bests among the
-  words, 724,464 and a byte per strip), 2026-12-06. Every tile best in the words had made a
-  tblastn window of 190 x 380 grow that buffer to 143,656 bytes where the first form grew its coded columns to
-  142,504 beside 576 bytes of segment bests (one more heap page kept per thread on that run); the tile bests past
-  the first form's segments fit in the room of its coded columns.
-  The first form (rows only, 961,896 bytes for titin x titin) against the dev before it (ws node 1, 16 cores, 8
-  rounds per cell,
-  every report NCBI's bytes, 2026-12-01): blastx of a 200 kb query against a protein database x0.123-0.127
-  at 4, 8 and 16 threads (`BATCH_SIZE=40000`) and x0.122 (default batch, 16 threads), of a 9 kb query x0.131
-  (4 threads); rpsblast x0.20-0.33; tblastn x0.28-0.42; blastp of one 6,729 x 6,157 window of 7 HSPs x0.49, of
-  proteins against their tandem duplicates (every rescan full) x0.855, of 14 VP664 homologs at 16 threads
-  x0.814, against a protein database x0.875-0.917; one-HSP windows, rpstblastn of 2 rows and blastx without
-  rounds (controls) x1.00. Max RSS x0.93-1.08: the largest rises +2.4 MiB (+10.3 %) at blastp 8 threads (wall
-  x0.883) and +6.6 MiB (+6.9 %) at 16 threads (x0.814).
+- SWINC (graduated 2027-01-01; no variable, no previous path): with `-use_sw_tback`, a window of more than one HSP
+  records its Smith-Waterman scans, and each scan after the first computes only the tiles that the new forbidden
+  ranges can change (`core/composition_adjustment/smith_waterman.rs` `smith_waterman_score_only_recorded`,
+  `ScanRecord`); a window of one HSP keeps the scan of every row. `[X_STATS] SWINC scans=N cells=C full_cells=F`
+  (`LOSAT_X_STATS`, build with the `xstats` feature) counts the scans, the cells computed and those of a scan of
+  every row.
 - `LOSAT_X_TBNKEEPFEW=1` tblastn (memory; in the strict set from the pull request that added it,
   2026-10-19, with `TBNFRAMEREUSE` (graduated 2026-10-27); `=0` turns it off; `tblastn/search_seed.rs`
   `XSubjectSide::kept_within_threads`, `tblastn/stage_d_pipeline.rs` `x_searched_side_by_side`): a
@@ -7741,71 +7656,10 @@ Scheduling (each value computed by one thread with the original function; order 
   `=0` in the PR's binary): AP027131 `-subject` at 1 / 16 / 32 threads x0.9949 / x0.9986 / x0.9840 (11, 7, 10 of 12
   faster), against `=0` x0.9937 / x0.9957 / x0.9844; `dmel_b4.faa` at 1 / 8 / 16 / 32 x0.9986 / x0.9963 / x0.9965 /
   x0.9946 (6 of 8, 11, 9, 11 of 12 faster), against `=0` x0.9989 / x0.9987 / x0.9984 / x0.9919.
-- `LOSAT_X_NEWTONDROP=1` blastp, tblastn (memory; in the strict set from the pull request that added it, 2026-11-01;
-  `=0` turns it off; `core/composition_adjustment/x_newton_lanes.rs` `prefetch`): the Newton lanes (NEWTONLANES)
-  keep the results they solve ahead in a store of the thread (6,736 bytes a result: its input, matched by bits, and
-  its final iterate), and a result not taken stayed there until the store held 512 (3.3 MiB). A prefetch comes after
-  the windows (TBLASTN: the coming windows of a match) or the matches (BLASTP: the next 16 matches of a query, or a
-  job's matches in the windowed redo) of the thread's earlier prefetches were walked, so their results not taken are
-  not asked for again; with the switch a prefetch drops them first. TBLASTN leaves such results for the HSPs its redo
-  finds contained (their problems are solved ahead with the others): 1,667 of the 50,620 results solved ahead for
-  `dmel_b4.faa` x zebrafish cDNAs (`-db`, 10.7 MiB of stores when four or more threads share them; one thread keeps
-  512 at most), and 44 of 40,738 for AP027131 x AP027133; BLASTP left none (WSSV x PajaWSV, 3,000 SwissProt proteins
-  x Species6 `-db`). A dropped result asked for after all would be solved by its
-  call with the same bits (`take` returns none), so the report cannot change; the results taken are the same
-  (`[X_STATS] NEWTONLANES prefetched= hits= misses=` equal with and without the switch; `[X_STATS] NEWTONDROP
-  dropped=` counts the results dropped). Unit test `x_newton_drop_empties_the_store_at_the_next_prefetch` (both sides
-  in one process: the same results taken, the earlier ones not taken dropped or kept);
-  `tests/tblastn_newton_drop.rs`: the same report as `=0` at one and four threads, the same counts of results solved
-  ahead and taken, some results dropped by default and none with `=0`. Always: every prefetch (where NEWTONLANES
-  runs).
-  Measured 2026-11-01 on the workstation (2x Xeon Gold 6338; base dev b94e9844; every output of a case the same
-  bytes in every arm). Peak memory (max of `/usr/bin/time` %M and a 2 ms VmHWM sample, node 0, untimed, at most 16
-  CPUs for every run, medians in rotating order, NCBI BLAST+ 2.17.0 in the same rounds): `dmel_b4.faa` x zebrafish
-  cDNAs (`-db`, `-evalue 1e-5 -max_target_seqs 5`) at 16 / 32 / 40 / 48 threads 61 / 90 / 102 / 116 -> 54 / 85 / 96 /
-  111 MiB (x0.890 / x0.943 / x0.940 / x0.953, 16 rounds, lower in every pair; NCBI 128 / 140 / 145 / 152; the 10 ms
-  RssAnon series lower from 40 % of the run on); the 595 proteins of AP027131 x AP027133 (`-db_gencode 4`) `-subject`
-  at 1 / 16 / 32 / 40 / 48 x1.000 / x0.990 / x0.992 / x0.998 / x0.997 (8 rounds; 75 MiB at 48, NCBI 81 at one
-  thread), `-db` at 48 x0.996 (16 rounds, lower in 9; 93 MiB, NCBI 113); BLASTP WSSV x PajaWSV `-subject` at 16
-  x0.995; `=0` in the same binary x1.000-1.012 of the base. At one thread x0.9998 of the instructions (AP027131
-  `-subject`) and x0.9996 (`dmel_b4.faa`); BLASTP x1.00002, BLASTX and TBLASTX x1.00000.
-  Time (node 1, cores warmed 3 s before each run, arms alternating in order; the PR's binary against the base, and
-  `=0` in the PR's binary): AP027131 `-subject` at 1 / 16 / 32 threads x0.9992 / x1.0000 / x0.9956 (8, 6, 7 of 12
-  faster), against `=0` x0.9992 / x1.0000 / x1.0043; `dmel_b4.faa` at 1 / 8 / 16 / 32 x0.9998 / x0.9989 / x1.0006 /
-  x1.0011 (5 of 8, 7, 5, 5 of 12 faster), against `=0` x0.9984 / x0.9983 / x0.9986 / x0.9989.
-- `LOSAT_X_NEWTONBATCH=1` blastp, tblastn (memory; in the strict set from the pull request that added it, 2026-11-01;
-  `=0` turns it off; `core/composition_adjustment/x_newton_lanes.rs` `prefetch` / `take`): with NEWTONDROP the results
-  a thread solved ahead are the ones of its last prefetch only, so a prefetch keeps them in the input and output
-  vectors they were solved in (one batch a thread; `take` searches it from the first result not taken, and the batch
-  goes when its last result is taken or at the next prefetch) instead of copying each into a box of the store (6,736
-  bytes a result). The copies held the caller's inputs, the outputs and the boxes at once at the end of every prefetch
-  (about 13.2 KiB a problem; TBLASTN's redo solves the problems of the coming windows of a match until 32 or more are
-  gathered), and this transient set the high water of most threads' heaps in the redo. The results taken are the
-  same (`[X_STATS] NEWTONLANES prefetched= hits= misses=` and `[X_STATS] NEWTONDROP dropped=` equal with and without
-  the switch, unless one prefetch solves more than the 512 results the store holds: the store keeps the last 512 of
-  them, the batch all, and more are taken; `[X_STATS] NEWTONBATCH kept=` counts the prefetches kept as their batch);
-  with `LOSAT_X_NEWTONDROP=0` the results are stored (the batch holds one prefetch). The search of the batch and its comparison of an input are
-  functions of their own: inlined into `composition_matrix_adjust` they changed its code on every path (one-thread
-  instructions x1.001 with the switch off), and the comparison inlined into the search kept the index of its loop
-  over `q` on the stack (twice the instructions of the store's search). Unit tests
-  `x_newton_batch_gives_each_result_once_and_goes_when_all_are_taken` (any order, a repeated input, the store empty,
-  the batch gone with its last result) and `x_newton_drop_empties_the_store_at_the_next_prefetch` (both forms in one
-  process); `tests/tblastn_newton_drop.rs`: the same report as `=0` at one and four threads, the same counts of
-  results solved ahead, taken and dropped, batches kept by default and none with `=0` or `LOSAT_X_NEWTONDROP=0`.
-  Always: every prefetch (where NEWTONLANES runs, with NEWTONDROP).
-  Measured 2026-11-01 on the workstation (2x Xeon Gold 6338; base dev 7a835d1f; every output of a case the same
-  bytes in every arm). Peak memory (max of `/usr/bin/time` %M and a 2 ms VmHWM sample, node 0, untimed, at most 16
-  CPUs for every run, medians in rotating order, NCBI BLAST+ 2.17.0 in the same rounds): `dmel_b4.faa` x zebrafish
-  cDNAs (`-db`, `-evalue 1e-5 -max_target_seqs 5`) at 16 / 32 / 40 / 48 threads 55 / 84 / 96 / 110 -> 54 / 81 / 92 /
-  106 MiB (x0.981 / x0.966 / x0.959 / x0.963, 16 rounds, lower in 13, 15, 16, 16; NCBI 128 / 139 / 145 / 151); the
-  595 proteins of AP027131 x AP027133 (`-db_gencode 4`) `-subject` at 1 / 16 / 32 / 40 / 48 x0.998 / x0.992 / x1.002 /
-  x1.002 / x0.989 (8 rounds; 74 MiB at 48, NCBI 81 at one thread), `-db` at 48 x0.994 (93 MiB, NCBI 114); BLASTP WSSV
-  x PajaWSV `-subject` at 16 x0.992; `=0` in the same binary x0.999-1.005 of the base. At one thread x0.99922 of the
-  instructions (AP027131 `-subject`) and x0.99999 (`dmel_b4.faa`); BLASTP x0.99960, BLASTX and TBLASTX x1.00000.
-  Time (node 1, cores warmed 3 s before each run, arms alternating in order; the PR's binary against the base, and
-  `=0` in the PR's binary): AP027131 `-subject` at 1 / 16 / 32 threads x0.9954 / x0.9942 / x0.9941 (12, 6, 8 of 12
-  faster), against `=0` x0.9961 / x0.9986 / x1.0015; `dmel_b4.faa` at 1 / 8 / 16 / 32 x0.9992 / x0.9984 / x1.0008 /
-  x0.9992 (5 of 8, 10, 6, 6 of 12 faster), against `=0` x1.0003 / x0.9999 / x1.0001 / x1.0004.
+- NEWTONBATCH, NEWTONDROP (graduated 2027-01-01; no variables, no previous path): the results of a prefetch of the
+  Newton lanes (NEWTONLANES) stay in the boxes they were solved in, one batch a thread, and the next prefetch drops
+  those not taken (`core/composition_adjustment/x_newton_lanes.rs` `prefetch`, `take`). With
+  `LOSAT_X_STATS=1` the `[X_STATS] NEWTONDROP dropped=` line counts them.
 - TBNLINKWIN (graduated 2026-10-26, in the set since 2026-10-17, by the Owner's rule of that day that a
   speed-up lands on by default, on the timings below; no variable; always on) tblastn (speed;
   `tblastn/stage_d_linking/x_link_window.rs`): the uneven-gap linking of a subject's HSP list
@@ -9980,11 +9834,6 @@ Scheduling (each value computed by one thread with the original function; order 
   warm-up round + 8 rounds, on one booked workstation core; the direct loop, as there is no AVX2): AP027131 x
   AP027133 x0.987 (5.63 -> 5.56 s, 8 of 8 rounds below 1), 50 fly cDNAs x the yeast proteome (`-subject`)
   x0.974 (4.28 -> 4.17 s, 8 of 8), the same output bytes.
-- `LOSAT_X_BXUNGAPSENTSHADOW=1` shadow of `LOSAT_X_BXUNGAPSENT` (turns the path on): every extension of the
-  path also runs `extend_two_hit_blosum62` (another matrix: `extend_two_hit` with it) and the results (score, offsets, length, `right_extend`,
-  `s_last_off`, and the early return) must be equal; any difference panics with the inputs. One line at exit,
-  after a subject took the path: `[X_SHADOW] BXUNGAPSENT subjects= compared=` (`subjects=`: the pairs of a
-  query batch and a subject made ready for the path).
 - `LOSAT_X_BXKAONCE=1` (BLASTX, speed; in the strict set from the pull request that added it, 2026-10-26; `=0`
   turns it off): the Karlin blocks of a query batch that is not split are computed once, not twice, and the
   BLOSUM62 ideal block once per process. `search_core` takes the batch's blocks from `score_block` (in the query

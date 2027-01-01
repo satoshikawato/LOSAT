@@ -26,3 +26,104 @@ Database: multidb na; multidb nnp
 Length=628
 
 
+
+Query_1               3    ICF*HNCVH*QPQTDTMVHLTPEEKSAVTALWGKVNVDEVGGEALGRLLVVYPWTQRFFE  182
+ENST00000335295.4     3    ...*.....*..................................................  182
+ENST00000396895.3     56                   ...F.A...A...S..S.M..E.A...................D  187
+ENST00000336906.6     39              .SP.A.G.F.E.D.ATI.S.......EDA...T...............D  185
+ENST00000292901.8     184    .*..S..*...............T..N.........A.....................  357
+10                    129                 ...QWSDS.RKTIASV.S.I....I.PQT.A.V.........Y.G  263
+9                     108                  ..EW.DA.RT.ILG....L.I..I.PQ..S.C.I.......Y.A  239
+12                    71                 NN..AW.A..RAFIQDIFS.L.YE.A.PK..Q.A.I.......Y.G  208
+
+Query_1               183  SFGDLSTPDAVMGNPKVKAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENF  362
+ENST00000335295.4     183  ............................................................  362
+ENST00000396895.3     188  ...N..S.S.IL.............TS.G.AIKNM....PA..K................  367
+ENST00000336906.6     186  ...N..SAS.I..............TSLG.AIK...D......Q................  365
+ENST00000292901.8     358  ......S...................................SQ................  537
+10                    264  A.....CAS.I......SE...T..K.LEKAVKNV.DI.T.Y.K..Q...E..N...D..  443
+9                     240  T..N..S.A.I......A...RT.M.GLERAIKNM..V.N.Y.A..VM.SE......D..  419
+12                    209  ...N.YNAE.IIN....A...TV..HGLDRAMKNM.DI.N.Y.E..V..SE......D..  388
+8                     183         ..HSL.SAQ..K...I.M..IT.AVGKI.D.L.ALSS..D..AT..R...G..  341
+16                    179          .LSH.SAQ..G.....AD.LTNAV..V.DMPNALSA..D..AH..R...V..  334
+ENST00000251595.11    179          .LSH.SAQ..G.....AD.LTNAV..V.DMPNALSA..D..AH..R...V..  334
+ENST00000320868.9     179          .LSH.SAQ..G.....AD.LTNAV..V.DMPNALSA..D..AH..R...V..  334
+ENSDART00000113098.5  260          .LSP.SGP..K...TIM..VGEAISKI.D.V.GL.A.....AF..R...A..  415
+11                    236          .LSP.SAP.RK...T.M.GVAEAVSKI.D.NAGLLN.....AFQ.R...A..  391
+
+Query_1               363  RLLGNVLVCVLAHHFGKEFTPPVQAAYQKVVAGVANALAHKYH*ARFLAVQFLLKVPLFP  542
+ENST00000335295.4     363  ...........................................*................  542
+ENST00000396895.3     368  K.....M.II..T........E....W..L.SA..I.......*VL.               508
+ENST00000336906.6     366  K.......T...I........E...SW..M.T...S..SSR..*.                 500
+ENST00000292901.8     538  .VCKK.                                                        555
+10                    444  K..ADC.SI.I.TN..PA.N.S..STW..LLSV.VA..TSR.                    569
+9                     420  ...ADCITVCA.MK..Q                                             470
+12                    389  ...ADC.TI.I.STM.AA..ADM...W..FL.V.VS..QRQ..*                  520
+8                     342  KI.SHNILVT..V..PAD..AE.HV.VD.FL.ALSA...D..R*TQ                479
+16                    335  K..SHC.LVT..A.LPA....A.H.SLD.FL.S.STV.TS..R*.                 469
+ENST00000251595.11    335  K..SHC.LVT..A.LPA....A.H.SLD.FL.S.STV.TS..R*.                 469
+ENST00000320868.9     335  K..SHC.LVT..A.LPA....A.H.SLD.FL.S.STV.TS..R*.                 469
+ENSDART00000113098.5  416  KI.SHNVIV.I.ML.PAD...E.HVSVD.FFNNL.L..SE..R*                  547
+11                    392  KI.SHNILV...TL.PAD...EAHV.MD.FLSAL.L.MSE..R*TH.TVL.T.CY.      559
+
+Query_1               543  KSNY*TGGYYEGP*ASGFCLIKNIYFHC  626
+ENST00000335295.4     543  ....*........*..............  626
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 627992
+
+
+<b>Query=</b> mix2_u glob1 of multidb/nnp (no accession table)
+
+Length=1043
+
+
+
+Query_2  48    RKSFIKASRARNSIQFKY*RRRVQLPGI*YKLLKAIKRGPNAYREL*SES*EEPKRSINM  227
+13       48    ..................*.........*.................*...*.........  227
+
+Query_2  228   NSDEVQLIKKTWEIPVATPTDSGAAILTQFFNRFPSNLEKFPFRDVPLEELSGNARFRAH  407
+13       228   ............................................................  407
+
+Query_2  408   AGRIIRVFDESIQVLGQDGDLEKLDEIWTKIAVSHIPRTVSKESYNQLKGVILDVLTAAC  587
+13       408   ............................................................  587
+
+Query_2  588   SLDESQAATWAKLVDHVYGIIFKAIDDDGNAK*MRQLEVEMQPNPRKDATDASRWHLQHM  767
+13       588   ................................*...........................  767
+
+Query_2  768   HSLCSSK*LINVSYSRFVIMNANVQNKNTHTVKTYVCVELLTHAHTPHTYTRTCIAL*SF  947
+13       768   .......*.................................................*..  947
+
+Query_2  948   NPLSALST**QTIHGISKGEIRKLINKIQFES  1043
+13       948   ........**......................  1043
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 1090116
+
+
+  Database: multidb na
+    Posted date:  Nov 1, 2026  11:22 AM
+  Number of letters in database: 4,849
+  Number of sequences in database:  8
+
+  Database: multidb nnp
+    Posted date:  Nov 1, 2026  11:22 AM
+  Number of letters in database: 6,665
+  Number of sequences in database:  9
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

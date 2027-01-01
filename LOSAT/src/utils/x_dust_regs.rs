@@ -5,12 +5,12 @@
 //! NCBI reference (598d8ae6): c++/src/algo/dustmask/symdust.cpp:52-163,229-282
 //!
 //! Where the values live. The window's scalars (`head`, `len`, `start`, `l`, `r_w`, `r_v`,
-//! `num_diff`) are a `Copy` value (`XHot`) that never has its address taken: `find_perfect` receives
-//! it by value, and the rare `shift_high` works on a copy that is written back. In one struct with
-//! the arrays, handed by reference to those two, every scalar would be loaded from and stored to the
-//! stack on every letter. Only the three arrays (`XArrays`) stay in memory, as they must (they are
-//! indexed by the data). `stop` is not kept: it is always `start + len` (`XHot::stop`), one register
-//! fewer in the loop.
+//! `num_diff`) are a `Copy` value (`XHot`) that never has its address taken: `find_perfect`
+//! receives it by value, and `x_run_full` and the rare `shift_high` work on a copy that is written
+//! back. In one struct with the arrays, handed by reference to those functions, every scalar would
+//! be loaded from and stored to the stack on every letter. Only the three arrays (`XArrays`) stay
+//! in memory, as they must (they are indexed by the data). `stop` is not kept: it is always `start
+//! + len` (`XHot::stop`), one register fewer in the loop.
 //!
 //! NCBI's deque of triplets is a ring of `X_RING` (64) written twice (`ring[head]` and
 //! `ring[head + 64]`), so the deque index `i` (0 = newest, as after `push_front`) is `ring[head + i]`
@@ -468,8 +468,8 @@ impl DustMasker {
     ///
     /// Not inlined: a function of its own gives this loop, which takes nearly every letter, all the
     /// registers. Inside its callers the compiler kept the loop's scalars on the stack or not
-    /// depending on the code around it: 0.7 to 1.9 % more instructions in DUST-heavy searches when an
-    /// unused second loop beside it was deleted.
+    /// depending on the code around it: in blastn and dustmasker runs, up to 1.9 % more instructions
+    /// when an unused second loop beside it was deleted.
     #[allow(clippy::too_many_arguments)]
     #[inline(never)]
     fn x_run_full(

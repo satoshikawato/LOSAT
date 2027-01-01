@@ -226,11 +226,12 @@ that stays kept is read from the Blob once for all threads. Files read in order 
 time (1 MiB with one thread); a read elsewhere takes only the pages that hold it.
 
 The store begins with 8 MiB per thread and grows where reads that more memory would have saved take a larger
-share of the threads' time than the added memory is of the browser's, to at most 1 GiB (less where the browser
-has no memory for it) and never past the size of the run's files; it is let go at the run's end and freed at
-the next garbage collection. Reading a database once or computing for long between reads stays at the starting
-size; runs with many short query batches keep it whole where it fits. With few threads the same share of time
-buys less memory, so the store grows more seldom; one thread (the serial instance) uses the same code and rule.
+share of the threads' time than the added memory is of what a browser usually takes with that many threads, to
+at most 1 GiB (less where the browser has no memory for it) and never past the size of the run's files; it is
+let go at the run's end and freed at the next garbage collection. A search that reads a database once, or
+computes for long between its reads, stays at about the starting size; one with many short query batches keeps
+it whole where it fits. With few threads the same share of time buys less memory, so the store grows more
+seldom; one thread (the serial instance) uses the same code and rule.
 
 BLASTN's `-filtering_db` (a database of repeats that masks the query) runs the same way, with `-db` or
 with a `-subject`: give the run the repeat database's files (every file of that database, as for `-db`)

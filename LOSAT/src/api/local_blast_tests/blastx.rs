@@ -1259,16 +1259,17 @@ fn a_hit_shows_its_own_stored_masks_where_another_sequence_has_its_seq_id() {
             .unwrap_or_else(|error| panic!("makeblastdb: {error}"));
         database
     };
-    let a = made("a", "AAA00001", &records[0]);
-    let same = made("b", "AAA00001", &records[1]);
-    let other = made("c", "AAA00002", &records[1]);
+    let first = made("m", "AAA00001", &records[0]);
+    // The names of the databases, not their places in `-db`, give the ordinal ids: the second record
+    // comes after the first one, then before it.
+    let seconds = ["n", "b"].map(|name| {
+        [("same", "AAA00001"), ("other", "AAA00002")]
+            .map(|(kind, id)| made(&format!("{name}_{kind}"), id, &records[1]))
+    });
     for option in ["-db_soft_mask", "-db_hard_mask"] {
-        for first_listed in [true, false] {
-            let reports = [&same, &other].map(|b| {
-                let database = match first_listed {
-                    true => format!("{a} {b}"),
-                    false => format!("{b} {a}"),
-                };
+        for second in &seconds {
+            let reports = second.each_ref().map(|second| {
+                let database = format!("{first} {second}");
                 let argv = [
                     "losat",
                     "blastx",
@@ -1363,9 +1364,9 @@ fn copies_of_a_record_apart_from_each_other_have_their_query_anchored_rows_toget
 
 // BLASTX: two databases hold one record without a title, of the same letters, and one of them gives it a
 // taxid. The joined hit has the names of the copy with the lowest ordinal id in the description line
-// and in the alignment heading: the title that is made of the organism is there where the first
-// database has the taxid, and only there. The headings are NCBI BLAST+ 2.17.0's of two such databases,
-// in both orders (2027-01-01).
+// and in the alignment heading: the title that is made of the organism is there where the copy
+// has the taxid, and only there. The ordinal ids follow the names of the databases, not their places in
+// `-db`. The headings are NCBI BLAST+ 2.17.0's of two such databases, in both orders (2027-01-01).
 #[test]
 fn joined_copies_without_a_title_have_the_organism_of_the_first_copy_in_their_heading() {
     let test = "joined_copies_without_a_title_have_the_organism_of_the_first_copy_in_their_heading";
@@ -1391,18 +1392,13 @@ fn joined_copies_without_a_title_have_the_organism_of_the_first_copy_in_their_he
             .unwrap_or_else(|error| panic!("makeblastdb: {error}"));
         database
     };
-    let human = made("human", &["-taxid", "9606"]);
-    let none = made("none", &[]);
-    for (database, name) in [
-        (
-            format!("{human} {none}"),
-            "AAA70001.1 unnamed protein product [Homo sapiens]",
-        ),
-        (
-            format!("{none} {human}"),
-            "AAA70001.1 unnamed protein product",
-        ),
+    let human = made("m", &["-taxid", "9606"]);
+    let (after, before) = (made("n", &[]), made("b", &[]));
+    for (none, name) in [
+        (after, "AAA70001.1 unnamed protein product [Homo sapiens]"),
+        (before, "AAA70001.1 unnamed protein product"),
     ] {
+        let database = format!("{human} {none}");
         let argv = [
             "losat",
             "blastx",

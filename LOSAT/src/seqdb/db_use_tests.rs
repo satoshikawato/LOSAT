@@ -40,7 +40,7 @@ fn reads(rows: &[(&'static str, IndexRead)], want: IndexRead) -> Vec<&'static st
 #[test]
 fn an_id_index_is_opened_only_where_the_other_file_of_its_pair_is_there() {
     use IndexRead::{IfGiMisses, IfHeld, No, UnlessUnheld, Yes};
-    let search = use_of("blastp", &[]);
+    let search = use_of("psiblast", &[]);
     let complete = ["si", "sd", "ni", "nd", "ti", "td"];
     assert_eq!(
         reads(&id_reads(search, false, &complete), UnlessUnheld),
@@ -62,6 +62,19 @@ fn an_id_index_is_opened_only_where_the_other_file_of_its_pair_is_there() {
     let v5 = id_reads(search, true, &complete);
     assert_eq!(reads(&v5, UnlessUnheld), ["ni", "nd"]);
     assert_eq!(reads(&id_reads(search, true, &["nd"]), IfHeld), ["ni"]);
+    // blastp, rpsblast and tblastx write each hit from its own record and look none up (#2709);
+    // an id list asks the files of its kind, as in every search.
+    for program in ["blastp", "rpsblast", "tblastx"] {
+        for version5 in [false, true] {
+            for has in [&complete[..], &["sd", "ni", "td"]] {
+                let none = id_reads(use_of(program, &[]), version5, has);
+                assert_eq!(reads(&none, No), complete, "{program} {version5} {has:?}");
+            }
+        }
+        let listed = use_of(program, &[("seqidlist", Some("l.txt"))]);
+        let listed = id_reads(listed, false, &complete);
+        assert_eq!(reads(&listed, Yes), complete, "{program}");
+    }
     // blastdbcheck and blast_formatter look up what the sequences hold, as a search does.
     for program in ["blastdbcheck", "blast_formatter"] {
         let held = id_reads(use_of(program, &[]), false, &["sd", "ni", "nd"]);

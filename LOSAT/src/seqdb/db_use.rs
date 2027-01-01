@@ -11,7 +11,8 @@
 //! index, the GI index, the trace-id index: two files each) is opened by a run that looks an id
 //! of its kind up, and only where the other file of the pair is there (line WQA D41): the kinds
 //! that an id list or an option's id asks ([`IdLookups::Asked`]), or those that the volume's
-//! sequences hold ([`IdLookups::Held`]: a search's hits, `blastdbcheck`, blast_formatter). A pair
+//! sequences hold ([`IdLookups::Held`]: a search's hits, but not in blastp, rpsblast and tblastx,
+//! which write each hit from its own record; `blastdbcheck`, blast_formatter). A pair
 //! that has both files is one that makeblastdb wrote for a kind that the volume holds (or that an
 //! earlier run's `-logfile` completed); where only one file is there (the other is what `-logfile`
 //! would make), or where `-logfile` names a file of a complete pair that a run of the held kinds
@@ -648,6 +649,16 @@ impl DbUse {
         ..Self::SEQUENCES
     };
 
+    /// The use of a search whose report writes each hit from the sequence that was hit
+    /// (PD-LOSAT-NCBI-DEFECTS #2579, #2709): it looks no hit up by its id, so it opens an id index
+    /// only for an id list.
+    const OWN_RECORDS_SEARCH: Self = Self {
+        string_index: IdLookups::None,
+        gi_index: IdLookups::None,
+        trace_index: IdLookups::None,
+        ..Self::SEARCH
+    };
+
     /// The use of `deltablast`'s domain database (`-rpsdb`, default `cdd_delta`): a search with
     /// the four RPS files and the two CDD delta files (`.wcounts`, `.obsr`), without `-db`'s
     /// filter or mask options; its domains' names are not looked up in the taxonomy name database
@@ -661,7 +672,8 @@ impl DbUse {
     };
 
     /// The use of `program` before its options are read: a search opens its sequence, header and
-    /// index files and the id indexes, and the RPS files for `rpsblast` and `rpstblastn`; a tool
+    /// index files and the id indexes (not blastp, rpsblast and tblastx:
+    /// [`DbUse::OWN_RECORDS_SEARCH`]), and the RPS files for `rpsblast` and `rpstblastn`; a tool
     /// that reads the sequences in OID order [`DbUse::SEQUENCES`]; makeblastdb, which copies a
     /// database's sequences with their masks (`-input_type blastdb`), those and the masks;
     /// `blastdbcheck` the sequences and the lookups of their ids; `blast_formatter` the
@@ -671,7 +683,8 @@ impl DbUse {
     /// [`DbUse::TOOL`].
     pub(crate) fn of_program(program: &str) -> Self {
         match program {
-            "blastn" | "blastp" | "blastx" | "tblastn" | "tblastx" | "deltablast" => Self::SEARCH,
+            "blastn" | "blastx" | "tblastn" | "deltablast" => Self::SEARCH,
+            "blastp" | "tblastx" => Self::OWN_RECORDS_SEARCH,
             "psiblast" => Self {
                 lookups: TaxNameReads {
                     archive_after_prefetch: true,
@@ -679,7 +692,11 @@ impl DbUse {
                 },
                 ..Self::SEARCH
             },
-            "rpsblast" | "rpstblastn" => Self {
+            "rpsblast" => Self {
+                rps: true,
+                ..Self::OWN_RECORDS_SEARCH
+            },
+            "rpstblastn" => Self {
                 rps: true,
                 ..Self::SEARCH
             },

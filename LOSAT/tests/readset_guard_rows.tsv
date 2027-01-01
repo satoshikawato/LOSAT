@@ -23,6 +23,7 @@ blastn-filtdb	0	over:taxdb.btd@D35,over:taxdb.bti@D35	blastn -db n5 -query nq.fa
 blastn-filtdb-sub	0	-	blastn -query nq.fa -subject n.fa -filtering_db n4 -outfmt 6
 blastn-strategy	0	over:n5.nos@D26,over:n5.not@D26,over:n5.ntf@D26,over:n5.nto@D26	blastn -import_search_strategy s.asn -outfmt 6
 blastp-db	0	-	blastp -db p5 -query pq.fa -outfmt 6
+blastp-db4	0	-	blastp -db dlt -query dq.fa -outfmt 6
 blastp-tax	0	-	blastp -db p5 -query pq.fa -outfmt '6 sseqid staxids sscinames'
 blastp-fmt11	0	-	blastp -db p5 -query pq.fa -outfmt 11
 blastp-taxids	0	over:p5.pot@D26	blastp -db p5 -query pq.fa -outfmt 6 -taxids 9606
@@ -31,6 +32,7 @@ blastx-fmt8	0	-	blastx -db p5 -query nqp.fa -outfmt 8
 tblastn-db	0	-	tblastn -db n5 -query pq.fa -outfmt 6
 tblastn-fmt11	0	-	tblastn -db n5 -query pqn.fa -outfmt 11
 tblastx-db	0	-	tblastx -db n5 -query nq.fa -outfmt 6
+tblastx-db4	0	-	tblastx -db n4 -query nq.fa -outfmt 6
 tblastx-fmt11	0	-	tblastx -db n5 -query nq.fa -outfmt 11
 psiblast-db	0	-	psiblast -db p5 -query pq.fa -num_iterations 2 -outfmt 6
 psiblast-pssm	0	-	psiblast -db p5 -in_pssm q.pssm -outfmt 6

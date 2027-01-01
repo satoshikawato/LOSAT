@@ -946,7 +946,7 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
         ),
         (
             [
-                "blastp", "-query", "prot.fa", "-db", "gp", "-logfile", "gp.pnd",
+                "psiblast", "-query", "prot.fa", "-db", "gp", "-logfile", "gp.pnd",
             ],
             "gp.pnd",
         ),

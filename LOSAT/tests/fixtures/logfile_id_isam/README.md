@@ -9,7 +9,7 @@ run (exit status 1, "a -logfile file ... that is also an input file read by this
 other run gives NCBI's bytes.
 
 ## Origin
-- Program: NCBI BLAST+ 2.17.0 (`blastdbcmd`, `blastn`, `blastp`, `blast_formatter`, `blastdbcheck` of the official
+- Program: NCBI BLAST+ 2.17.0 (`blastdbcmd`, `blastn`, `blastp`, `psiblast`, `blast_formatter`, `blastdbcheck` of the official
   x64-linux build), run on the local ws host on 2026-12-07 (the rows `n4-str-C-entry-gi` and `*-num` on 2026-12-08) by
   `freeze.py` of line WQA-LOG (outside the repository,
   `web-qa-20261119/fix-d41/probe-c2b2a/`), as `timeout 60 unshare -cn prlimit --as=8589934592 -- env
@@ -58,3 +58,6 @@ Each row ran twice in the same `<RUN>`: run 1 makes the log, run 2 appends to it
 statuses; `out1`, `err1`, `log1` and `out2`, `err2`, `log2` = standard output, standard error and the bytes of the file
 named by `-logfile` after the run (no `logN` = NCBI made no such file). The run directory's absolute path is replaced
 by `<RUN>` (only the `blastdbcheck` logs contain it). Standard error of the `same` rows is empty.
+`p4-gi-I-search` was a row of `blastp`, whose LOSAT looks no hit up by its id since #2709 and reads no id index; it is a
+row of `psiblast` since 2027-01-02. NCBI's `psiblast` 2.17.0 was run for it in the same way on that day (Bioconda's
+build) and gave the bytes and the exit status of the `blastp` row.

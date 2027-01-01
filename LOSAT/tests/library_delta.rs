@@ -388,11 +388,9 @@ fn the_batches_child() {
              -max_target_seqs 1",
             joined(name, parts)
         ));
-        utf8.db = format!(
-            "{} {}",
-            tests("db_search/t5/pdo_none"),
-            tests("db_search/t5/pds")
-        );
+        // No other sequence holds the id of its record: a later batch refuses such a subject
+        // (`common::database::TaxdbRun::note_calls_before`).
+        utf8.db = tests("db_search/t5/pdo_none");
         once.push((utf8, "UTF8String"));
     }
     for (case, words) in &once {

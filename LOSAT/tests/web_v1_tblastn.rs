@@ -8,17 +8,12 @@
 //! line now reads its arguments with NCBI's reader (line RG item K4i-2b), whose report the test
 //! checks for them in place of the bytes.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-fn fixture() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/web_v1_tblastn")
-}
+use crate::support::{fixture, losat, scratch, LosatCommand};
 
 #[test]
 fn the_cli_writes_the_bytes_of_the_web_v1_tblastn_vector() {
-    let dir = fixture();
-    let root = std::env::temp_dir().join(format!("losat-web-v1-tblastn-{}", std::process::id()));
+    let dir = fixture("web_v1_tblastn");
+    let root = scratch("losat-web-v1-tblastn");
     let cases = std::fs::read_to_string(dir.join("cases.tsv")).expect("cases");
     let mut count = 0;
     for line in cases.lines().filter(|line| !line.starts_with('#')) {
@@ -32,21 +27,12 @@ fn the_cli_writes_the_bytes_of_the_web_v1_tblastn_vector() {
         std::fs::copy(dir.join(query), work.join("query")).expect("query");
         std::fs::copy(dir.join(subject), work.join("subject")).expect("subject");
         // The words of `losat_web_run_pair`: the extra words, then `-outfmt` and its value.
-        let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-        for (variable, _) in std::env::vars_os() {
-            if variable.to_string_lossy().starts_with("LOSAT_")
-                && variable != "LOSAT_BLASTX_WORKER_LOG"
-            {
-                command.env_remove(variable);
-            }
-        }
-        let output = command
+        let output = losat()
             .current_dir(&work)
             .args(["tblastn", "-query", "query", "-subject", "subject"])
             .args(extra.split_whitespace())
             .args(["-outfmt", outfmt])
-            .output()
-            .expect("losat tblastn");
+            .run();
         // The frozen bytes are NCBI-identical (see above); LOSAT writes them in its own words
         // (`losat::wording`, AGENTS.md rule 8).
         let expected = losat::wording::losat_output_bytes(
@@ -57,8 +43,8 @@ fn the_cli_writes_the_bytes_of_the_web_v1_tblastn_vector() {
         // command line writes NCBI's reader's report for them (its usage, the line of `=` and
         // NCBI's posts, exit status 1).
         if kind == "err" && expected.starts_with(b"error: ") {
-            let report = String::from_utf8_lossy(&output.stderr);
-            assert_eq!(output.status.code(), Some(1), "{name}: {report}");
+            let report = &output.stderr;
+            assert_eq!(output.code, Some(1), "{name}: {report}");
             assert!(output.stdout.is_empty(), "{name}: wrote a report");
             assert!(
                 report.starts_with("USAGE\n")
@@ -67,19 +53,18 @@ fn the_cli_writes_the_bytes_of_the_web_v1_tblastn_vector() {
                 "{name}: {report}"
             );
         } else if kind == "out" {
-            assert!(output.status.success(), "{name}: {output:?}");
+            assert_eq!(output.code, Some(0), "{name}: {output:?}");
             assert!(output.stdout == expected, "{name}: report differs");
         } else {
-            assert!(!output.status.success(), "{name}: {output:?}");
+            assert_ne!(output.code, Some(0), "{name}: {output:?}");
             assert!(output.stdout.is_empty(), "{name}: wrote a report");
             assert!(
-                output.stderr == expected,
+                output.stderr.as_bytes() == expected,
                 "{name}: {}",
-                String::from_utf8_lossy(&output.stderr)
+                output.stderr
             );
         }
         count += 1;
     }
     assert_eq!(count, 10);
-    let _ = std::fs::remove_dir_all(&root);
 }

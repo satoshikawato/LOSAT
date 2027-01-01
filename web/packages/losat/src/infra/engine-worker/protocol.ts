@@ -153,7 +153,7 @@ export interface WorkerTool {
  * The check of a tool's words (`ToolEngine.validateTool`, ABI v2 `losat_web2_validate` with a tool's name as `argv[0]`): it
  * runs on the instance that the worker has loaded (the serial one when none is), in the worker's turn like a run (behind a run in progress), with the files of
  * the run's directory opened there as for a run, because the check reads the run's registry files. The answer is
- * `tool-validated` with the same `id`.
+ * `tool-validated` with the same `id`, after `tool-validating` when its turn comes.
  */
 export interface WorkerToolValidate {
   readonly type: 'tool-validate';
@@ -303,6 +303,8 @@ export type EngineEvent =
   | { readonly type: 'tool-directory-file'; readonly generation: number; readonly runId: string; readonly frame: DirectoryFrame }
   /** A new whole percent of a tool run's input read (`WorkerTool.input`), posted by the read that reaches it. */
   | { readonly type: 'tool-input-read'; readonly generation: number; readonly runId: string; readonly percent: number }
+  /** The worker is at a `tool-validate`: posted before the check, whose reading of a file can keep the worker for good. */
+  | { readonly type: 'tool-validating'; readonly generation: number; readonly id: string }
   /**
    * The answer to a `tool-validate`: the verdict, or the error that stopped the check (a stopped instance sets `stopped`: the
    * Gateway ends the worker and posts the checks that are still pending to the next one).

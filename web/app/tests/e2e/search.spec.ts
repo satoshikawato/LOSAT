@@ -1153,7 +1153,7 @@ test.describe('leaving and returning', () => {
 
 test('the header, and the "?" help that shows on hover or keyboard focus and stays on click (DW-41)', async ({ page }) => {
   await openSearch(page);
-  await expect(page).toHaveTitle('LOSAT');
+  await expect(page).toHaveTitle('LOSAT Web — Run Local BLAST Searches in Your Browser');
   await expect(page.locator('.app-header h1')).toHaveText('LOSAT');
   await expect(page.locator('.app-header .tagline')).toHaveText('A miniaturized reimplementation of NCBI BLAST algorithm');
   // A desktop (fine pointer) is not offered the wake lock's choice; its screen does not turn off by itself.

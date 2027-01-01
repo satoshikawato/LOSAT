@@ -32,11 +32,11 @@
 #![cfg(target_os = "linux")]
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::process::Command;
 
-mod temp_support;
-use temp_support::empty_home;
+use crate::support::dbfiles::{delta, entries_text, undated_log, Entry};
+use crate::support::losat;
+use crate::support::temp::empty_home;
+use crate::support::unreadable::{blocked, running_as_root, RestoredDir};
 
 // Test protein: N-terminal part of E. coli AsnA (RefSeq NP_418200.1), Cys51 changed to Ala.
 const PROT: &str = ">sp|P12345|AAA_HUMAN Alpha protein\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVV\n>sp|Q99999|BBB_HUMAN Beta protein\nMVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGKKVADALTNA\n>sp|P55555|CCC_HUMAN Gamma\nMSTNPKPQRKTKRNTNRRPQDVKFPGGGQIVGGVYLLPRRGPRLGVRATRKTSERSQPRGRRQPIPKARR\n";
@@ -454,48 +454,6 @@ const CASES: &[Case] = &[
     },
 ];
 
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(name: &str) -> Self {
-        // The run directory as `getcwd` names it in the messages (`<C>`).
-        let dir = std::fs::canonicalize(std::env::temp_dir())
-            .unwrap()
-            .join(format!("losat-mkdb-rename-{name}-{}", std::process::id()));
-        make_writable(&dir);
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("d")).unwrap();
-        TempDir(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        make_writable(&self.0);
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-fn make_writable(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir()) {
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755));
-        if let Ok(entries) = std::fs::read_dir(path) {
-            for entry in entries.map_while(Result::ok) {
-                make_writable(&entry.path());
-            }
-        }
-    }
-}
-
-/// A directory at `path` that holds a directory that cannot be read.
-fn blocked(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::create_dir_all(path.join("u").join("x")).unwrap();
-    std::fs::write(path.join("u").join("x").join("f"), b"x").unwrap();
-    std::fs::set_permissions(path.join("u"), std::fs::Permissions::from_mode(0o000)).unwrap();
-}
-
 fn many() -> String {
     // 130 proteins of 60 letters; the letters do not matter, the volumes do.
     let letters = b"ACDEFGHIKLMNPQRSTVWY";
@@ -518,15 +476,16 @@ struct Outcome {
     entries: BTreeMap<String, Entry>,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
-enum Entry {
-    File(u64),
-    Dir,
+/// The directory of a run, with the output directory `d` in it.
+fn run_dir(name: &str) -> RestoredDir {
+    let dir = RestoredDir::new(&format!("losat-mkdb-rename-{name}"));
+    std::fs::create_dir_all(dir.join("d")).unwrap();
+    dir
 }
 
 fn run(case_name: &str, kind: Kind, setup: Option<&Setup>) -> Outcome {
-    let tmp = TempDir::new(case_name);
-    let d = tmp.0.join("d");
+    let tmp = run_dir(case_name);
+    let d = tmp.join("d");
     let (input, args): (String, &[&str]) = match kind {
         Kind::P5 => (
             PROT.into(),
@@ -576,7 +535,7 @@ fn run(case_name: &str, kind: Kind, setup: Option<&Setup>) -> Outcome {
             ],
         ),
     };
-    std::fs::write(tmp.0.join("in.fa"), input).unwrap();
+    std::fs::write(tmp.join("in.fa"), input).unwrap();
     match setup {
         None => {}
         Some(Setup::Blocked(names)) => names.iter().for_each(|n| blocked(&d.join(n))),
@@ -588,35 +547,23 @@ fn run(case_name: &str, kind: Kind, setup: Option<&Setup>) -> Outcome {
             blocked(&d.join(block));
         }
     }
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    command.current_dir(&tmp.0);
+    let mut command = losat();
+    command.current_dir(&*tmp);
     // `$HOME/.ncbirc` is read like the one of the current directory: it would change the
     // search path that the messages name.
-    empty_home(&mut command, &tmp.0);
+    empty_home(&mut command, &tmp);
     command
         .arg("makeblastdb")
         .args(["-in", "in.fa"])
         .args(args)
         .arg("-out")
         .arg(d.join("db"));
-    for (name, _) in std::env::vars_os() {
-        let name = name.to_string_lossy().into_owned();
-        if name.starts_with("LOSAT_")
-            || name.starts_with("NCBI_CONFIG")
-            || name == "BLASTDB"
-            || name == "BLASTDB_LMDB_MAP_SIZE"
-            || name == "MAX_LMDB_TXN_ENTRY"
-            || name.starts_with("LMDB_")
-        {
-            command.env_remove(name);
-        }
-    }
     let output = command.output().expect("run losat makeblastdb");
     let mask = |bytes: &[u8]| {
         masked(
             &String::from_utf8_lossy(bytes),
             d.to_str().unwrap(),
-            tmp.0.to_str().unwrap(),
+            tmp.to_str().unwrap(),
         )
     };
     let mut entries = BTreeMap::new();
@@ -651,77 +598,11 @@ fn run(case_name: &str, kind: Kind, setup: Option<&Setup>) -> Outcome {
 
 /// The time, the seconds, the output directory and the run directory of a message masked.
 fn masked(text: &str, d: &str, c: &str) -> String {
-    let mut out = text.replace(d, "<D>").replace(c, "<C>");
-    for (start, end, fill) in [
-        ("current time: ", "\n", "<T>"),
-        (" sequences in ", " seconds.", "<S>"),
-    ] {
-        let mut at = 0;
-        while let Some(i) = out[at..].find(start) {
-            let from = at + i + start.len();
-            let Some(j) = out[from..].find(end) else {
-                break;
-            };
-            out.replace_range(from..from + j, fill);
-            at = from + fill.len();
-        }
-    }
-    out
-}
-
-/// The name of a file that holds the build's date: its size is not compared.
-fn dated(name: &str) -> bool {
-    [".pin", ".nin", ".pjs", ".njs", ".pal", ".nal"]
-        .iter()
-        .any(|ext| name.ends_with(ext))
-}
-
-fn entry_text(name: &str, entry: &Entry) -> String {
-    match entry {
-        Entry::Dir => format!("{name}/"),
-        Entry::File(_) if dated(name) => format!("{name}:*"),
-        Entry::File(size) => format!("{name}:{size}"),
-    }
-}
-
-fn listing(entries: &BTreeMap<String, Entry>) -> String {
-    entries
-        .iter()
-        .map(|(name, entry)| entry_text(name, entry))
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn delta(entries: &BTreeMap<String, Entry>, clean: &BTreeMap<String, Entry>) -> String {
-    let mut out = Vec::new();
-    for name in entries
-        .keys()
-        .chain(clean.keys())
-        .collect::<std::collections::BTreeSet<_>>()
-    {
-        match (entries.get(name), clean.get(name)) {
-            (None, _) => out.push(format!("-{name}")),
-            (Some(entry), None) => out.push(format!("+{}", entry_text(name, entry))),
-            (Some(a), Some(b)) if a != b => match (a, b) {
-                (Entry::File(_), Entry::File(_)) if dated(name) => {}
-                (Entry::File(a), Entry::File(b)) => out.push(format!("~{name}:{b}>{a}")),
-                _ => out.push(format!("~{}", entry_text(name, a))),
-            },
-            _ => {}
-        }
-    }
-    out.join(" ")
+    undated_log(&text.replace(d, "<D>").replace(c, "<C>"))
 }
 
 fn is_many(kind: Kind) -> bool {
     matches!(kind, Kind::Many | Kind::ManyHash)
-}
-
-/// Root reads any directory: the cases that need an unreadable one say nothing then.
-fn running_as_root(tag: &str) -> bool {
-    let tmp = TempDir::new(&format!("root-check-{tag}"));
-    blocked(&tmp.0);
-    std::fs::read_dir(tmp.0.join("u")).is_ok()
 }
 
 /// LOSAT's exit status and standard error for `case`: makeblastdb's, but where a volume file kept
@@ -738,7 +619,7 @@ fn expected_end(case: &Case) -> (i32, &'static str) {
 
 #[test]
 fn renames_that_fail_and_lock_files_end_as_makeblastdb_ends() {
-    if running_as_root("table") {
+    if running_as_root() {
         eprintln!("skipped (running as root)");
         return;
     }
@@ -749,7 +630,7 @@ fn renames_that_fail_and_lock_files_end_as_makeblastdb_ends() {
             let clean = run(case.name, case.kind, None);
             delta(&outcome.entries, &clean.entries)
         } else {
-            listing(&outcome.entries)
+            entries_text(&outcome.entries)
         };
         let got = (outcome.status, outcome.stdout, outcome.stderr, files);
         let (status, stderr) = expected_end(case);
@@ -771,7 +652,7 @@ fn renames_that_fail_and_lock_files_end_as_makeblastdb_ends() {
 /// size makeblastdb leaves.
 #[test]
 fn the_lock_files_makeblastdb_leaves_hold_the_bytes_of_an_unused_lock_region() {
-    if running_as_root("bytes") {
+    if running_as_root() {
         eprintln!("skipped (running as root)");
         return;
     }
@@ -782,17 +663,17 @@ fn the_lock_files_makeblastdb_leaves_hold_the_bytes_of_an_unused_lock_region() {
     for (name, lock) in [("L_pdb_dir", "db.pdb-lock"), ("L_ptf_dir", "db.ptf-lock")] {
         let case = CASES.iter().find(|case| case.name == name).unwrap();
         let tmp_name = format!("{name}-bytes");
-        let tmp = TempDir::new(&tmp_name);
+        let tmp = run_dir(&tmp_name);
         // The same run as `run`, kept to read the file.
-        let d = tmp.0.join("d");
-        std::fs::write(tmp.0.join("in.fa"), PROT).unwrap();
+        let d = tmp.join("d");
+        std::fs::write(tmp.join("in.fa"), PROT).unwrap();
         let Setup::Blocked(names) = &case.setup else {
             unreachable!()
         };
         names.iter().for_each(|n| blocked(&d.join(n)));
-        let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-        command.current_dir(&tmp.0);
-        empty_home(&mut command, &tmp.0);
+        let mut command = losat();
+        command.current_dir(&*tmp);
+        empty_home(&mut command, &tmp);
         let status = command
             .args([
                 "makeblastdb",
@@ -804,7 +685,6 @@ fn the_lock_files_makeblastdb_leaves_hold_the_bytes_of_an_unused_lock_region() {
                 "-out",
             ])
             .arg(d.join("db"))
-            .env_remove("BLASTDB")
             .output()
             .unwrap()
             .status

@@ -73,6 +73,14 @@ search = pylosat.Search("blastn", taxids="9606", evalue=1e-5)
 outcome = search.run(query, pylosat.Database("core_nt"), outfmt="6")
 ```
 
+`search.resolve(db)` tells which database the search will use, without a search: it opens the database as the search does and raises the search's own error if the database is not there or cannot serve an id list.
+
+```python
+database = search.resolve(pylosat.Database("core_nt"))
+database.volumes        # the paths of its volumes, without extension
+database.files          # the names of its files that are there, as `blastdbcmd -metadata` lists them
+```
+
 ## Results
 
 `outcome.hsps` is an `HspTable` of 32 columns. Any Arrow consumer reads it without a copy, through the Arrow PyCapsule interface: `polars.DataFrame(hsps)`, `pyarrow.table(hsps)`, `pandas.DataFrame.from_arrow(hsps)`. pylosat itself needs no Arrow library. The columns have the names of `-outfmt`, the default report's first (`qaccver saccver pident length mismatch gapopen qstart qend sstart send evalue bitscore`), then `score nident positive gaps qlen slen qframe sframe sstrand qseq sseq`, then pylosat's own `query_strand sum_n comp_adjust_method index q_idx s_idx rank round occurrence`.
@@ -87,6 +95,15 @@ psiblast's rounds of each query follow one another in the table, round 1 first: 
 
 `search.run_to_file(query, subject, outfmt="14", path="report.xml")` is the command line's `-out`, and the way to outfmt 13 and 14: their side files lie next to `path`. It returns a `FileOutcome`: what the command line writes to its standard error, as `diagnostics_bytes` and as the text `diagnostics`.
 
+`search.run_into(query, subject, outfmt="0", output=file)` writes the same bytes to an object of yours that takes bytes, as the search makes them, so that pylosat never holds a large report whole. It returns a `FileOutcome` too:
+
+```python
+with gzip.open("report.txt.gz", "wb") as file:
+    search.run_into(query, subject, outfmt="0", output=file)
+```
+
+`output` is a file opened in binary mode, or any object with a `write` method that takes bytes: a pipe, a socket's file, an `io.BytesIO`. You close it. An exception that it raises stops the search at its next write of the report and comes back as it is, with `bytes_written`, the count of the bytes that it had taken. Outfmt 13 and 14 need `run_to_file`.
+
 ## Long searches
 
 ```python
@@ -98,11 +115,26 @@ for batch in batches:
 
 `batches` searches one of NCBI's query batches at a time, so a run holds the results of one batch. Their rows and statistics, one batch after the other, are those of the whole search. Leaving the loop stops the search.
 
-The GIL is released while a search runs, so other Python threads go on. Python cannot stop a thread inside its process, so Ctrl-C takes effect between two query batches, in `batches` and in a `run` without reports. A `run` with reports is one call of the engine, and Ctrl-C takes effect when it returns.
+The GIL is released while a search runs, so other Python threads go on. Python cannot stop a thread inside its process, so Ctrl-C takes effect between two query batches, in `batches` and in a `run` without reports. A `run` with reports, a `run_to_file` and a `run_into` are one call of the engine, and Ctrl-C takes effect when it returns (in `run_into` also in a call of your `output` that lets Python handle signals: Python code, or a buffered file).
+
+## Reading the inputs once
+
+`search.read(query, subject)` reads FASTA inputs into records, which `run`, `run_to_file`, `run_into` and `batches` take in place of the `Sequences`. Searches with other options then do not read the files again, and give the same results as with the `Sequences`:
+
+```python
+read = search.read(query, subject)
+for record in read.query:
+    print(record.index, record.id, record.length, record.title, record.warnings)
+for evalue in (1e-5, 1e-20):
+    other = pylosat.Search("blastn", task="megablast", evalue=evalue)
+    other.run_to_file(read.query, read.subject, outfmt="6", path=f"hits_{evalue}.tsv")
+```
+
+`record.id` is the id that the reports write (`qaccver`, `saccver`), and `record.warnings` holds the reader's messages about the record. Either input can be read alone: `search.read(query).query` goes with a `Database` or into a session. Where the reader refuses a query record, `read.query_error` is the exception that a search raises when it reaches that record. The records fit every search of the same program and `parse_deflines` (with it, also the query's `strand`); another raises `ArgumentError`. With `parse_deflines`, read the query and the subject in one call: a search of records of two calls, or of records beside `Sequences`, raises `SearchError` where a query has the id of a subject with other contents.
 
 ## Searching one database many times
 
-Open a database once with `search.open_session(pylosat.Database("db"))` to search other queries across calls without opening it again (a session takes a `Database`, not subject records). Its `run`, `run_to_file` and `batches` take the arguments of `Search` without the subject and give the same results and errors; `close()` or the end of the `with` block closes the database. A session helps when the next query depends on the last result; when all queries are known at the start, one call with all of them is faster, and much faster for short queries.
+Open a database once with `search.open_session(pylosat.Database("db"))` to search other queries across calls without opening it again (a session takes a `Database`, not subject records). Its `run`, `run_to_file`, `run_into` and `batches` take the arguments of `Search` without the subject and give the same results and errors; `close()` or the end of the `with` block closes the database. A session helps when the next query depends on the last result; when all queries are known at the start, one call with all of them is faster, and much faster for short queries.
 
 ```python
 seen = set()
@@ -138,7 +170,7 @@ print(pylosat.blast_formatter("-archive", "results.asn", "-outfmt", "8").text)
 
 `ArgumentError` (the options), `InputError` (a FASTA input that does not open, or a subject record that the reader refuses) and `SearchError` (the search, a query record that the reader refuses, in its query batch as on the command line, subject records that only the search's format refuses under `-parse_deflines`, such as an accession with and without a version where one of the two records has no title, or a tool) derive from `LosatError`, each with the command line's message for the same failure: `message_bytes` holds its bytes, and `str(error)` is the text. A search's message of NCBI's keeps its newlines; LOSAT's own refusals have no `Error: ` and no last newline; an input's error, a tool's and that of a start that ends the program are the command line's text without its last newlines; text that a search writes before the failure, such as a warning, is not in the message.
 
-Every text that pylosat gives of what the command line writes (`str(error)`, `outcome.diagnostics`, `batch.diagnostics`, `ToolOutput.diagnostics` and `.text`, `FileOutcome.diagnostics` from `run_to_file`) has one U+FFFD per maximal ill-formed subpart of its bytes, as `bytes.decode("utf-8", "replace")` gives; the bytes are `message_bytes`, `diagnostics_bytes` and `ToolOutput.bytes`.
+Every text that pylosat gives of what the command line writes (`str(error)`, `outcome.diagnostics`, `batch.diagnostics`, `ToolOutput.diagnostics` and `.text`, `FileOutcome.diagnostics` from `run_to_file` and `run_into`) has one U+FFFD per maximal ill-formed subpart of its bytes, as `bytes.decode("utf-8", "replace")` gives; the bytes are `message_bytes`, `diagnostics_bytes` and `ToolOutput.bytes`.
 
 ## Development
 

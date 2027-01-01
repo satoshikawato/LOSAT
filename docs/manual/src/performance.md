@@ -1,3 +1,5 @@
+<!-- description: Compare LOSAT and NCBI BLAST+ speed, -num_threads scaling, and peak memory on core_nt and published tools, plus DIAMOND, MMseqs2, and out-of-memory advice. -->
+
 # Threads, speed and memory
 
 LOSAT writes the output of NCBI BLAST+ 2.17.0, apart from [listed differences](differences.md), usually in less time and with less memory:

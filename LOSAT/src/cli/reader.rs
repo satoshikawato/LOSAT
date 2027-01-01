@@ -249,7 +249,7 @@ impl std::error::Error for ArgvError {}
 )]
 pub(crate) enum Caller {
     /// A caller that runs no NCBI application start (the engine's own argv: BLASTN's repeat
-    /// search, the tests): `-logfile`, `-conffile` and `-dryrun` are refused
+    /// search, a program's defaults; the tests): `-logfile`, `-conffile` and `-dryrun` are refused
     /// (`toolkit_file_word_refusal`; makeblastdb keeps its own `-logfile`), and so are the
     /// versions (`version_word_refusal`) and `-xmlhelp` (`xml_help_refusal`).
     NoStart,

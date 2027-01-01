@@ -1,3 +1,5 @@
+<!-- description: LOSAT is an independent Rust reimplementation of 21 local NCBI BLAST+ tools for search, databases, masking, and archives, plus rpsbproc, in one executable. -->
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/losat-logo-white.svg">
   <img src="images/losat-logo.svg" alt="LOSAT" width="420">

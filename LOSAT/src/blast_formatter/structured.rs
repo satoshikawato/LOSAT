@@ -423,9 +423,10 @@ pub(super) struct Document {
     /// program and service of its search: the report names one program.
     last_query: Option<([Vec<u8>; 2], LastQuery)>,
     last_place: Option<QueryPlace>,
-    /// The letters of the query of the last result held, in an archive with a database: a PSSM's
-    /// results are a later round of that query only if its query can have them (`one_query`).
-    held_letters: Option<Vec<u8>>,
+    /// The letters of the query of the last result held, in an archive with a database, and the
+    /// start of its `-query_loc`: a PSSM's results are a later round of that query only if its
+    /// query can have them (`one_query`).
+    held_letters: Option<(Vec<u8>, u32)>,
     /// Iterations / `-subject` searches of the currently held XML2/JSON query (`holds_back()`).
     held_iters: Vec<HeldIter<'static>>,
     buf: Vec<u8>,
@@ -1160,7 +1161,7 @@ impl Document {
         let of_pssm = matches!(request_queries, Queries::Pssm(_));
         let later_round = of_pssm
             && match (&self.held_letters, query_letters(0)) {
-                (Some(held), Some(letters)) => one_query(held, &letters),
+                (Some((held, from)), Some(letters)) => one_query((held, *from), &letters),
                 _ => true,
             };
         let object_subjects = ObjectSubjects {
@@ -1355,7 +1356,8 @@ impl Document {
         let last = sets.len().checked_sub(1);
         let last = last.filter(|&last| holds_back && last + 1 == queries.len());
         let held = last.filter(|_| args.database.is_some());
-        self.held_letters = held.and_then(query_letters);
+        let from = args.options.query_range.from;
+        self.held_letters = held.and_then(query_letters).map(|held| (held, from));
         if holds_back && !of_pssm {
             self.last_query = None;
             self.last_place = last.and_then(|q| match join_query(q)? {

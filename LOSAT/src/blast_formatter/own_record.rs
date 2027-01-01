@@ -828,12 +828,22 @@ pub(super) fn letters_of(bioseq: Bioseq<'_>) -> Option<Vec<u8>> {
     whole.then(|| map.letters(0, end, &mut out)).map(|()| out)
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:90-127
 /// Whether a round whose query has the letters `next` can be of the query of the round before,
-/// `held`: a PSSM has `X` where the search replaced a letter of the user's query, and keeps it.
-pub(super) fn one_query(held: &[u8], next: &[u8]) -> bool {
+/// `held`. A PSSM has `X` where the search replaced or masked a letter of the user's query, and
+/// deltablast's holds the `-query_loc` alone, which begins at `from` in `held`.
+pub(super) fn one_query((held, from): (&[u8], u32), next: &[u8]) -> bool {
+    let searched = match held.len() == next.len() {
+        true => Some(held),
+        false => held
+            .get(from as usize..)
+            .and_then(|part| part.get(..next.len())),
+    };
     let kept = |letter: u8| letter == b'X' || PROTEIN_KINDS[usize::from(letter)] == 3;
-    let mut pairs = held.iter().zip(next);
-    held.len() == next.len() && pairs.all(|(&held, &next)| held == next || !kept(held))
+    searched.is_some_and(|searched| {
+        let mut pairs = searched.iter().zip(next);
+        pairs.all(|(&held, &next)| held == next || next == b'X' || !kept(held))
+    })
 }
 
 /// The query record `bioseq` of a later round's PSSM with the letters of the user's query, for an

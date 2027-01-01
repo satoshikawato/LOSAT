@@ -622,6 +622,26 @@ fn a_report_holds_the_rounds_of_one_query_alone() {
         reported_queries(&pssms.concat()),
         [["first title"], ["second title"]]
     );
+    // deltablast -query_loc 6-35 -lcase_masking: the PSSM holds the 30 letters searched, `X` for one.
+    let mut text = archive_with_db("own_dl");
+    for (whole, cut) in [
+        ("length 30", "length 35"),
+        ("ncbieaa \"INPF", "ncbieaa \"AAAAAINPF"),
+        ("ncbistdaa '090D0E06", "ncbistdaa '090D1506"),
+        (
+            "      format-options {",
+            "      program-options {\n        {\n          name \"RequiredStart\",\n          value \
+             integer 5\n        },\n        {\n          name \"RequiredEnd\",\n          value \
+             integer 34\n        }\n      },\n      format-options {",
+        ),
+    ] {
+        assert!(text.contains(whole), "{whole}");
+        text = text.replacen(whole, cut, 1);
+    }
+    assert_eq!(reported_queries(&text), [two("the user query")]);
+    let elsewhere = text.replacen("value integer 5\n", "value integer 4\n", 1);
+    assert_ne!(elsewhere, text);
+    assert_eq!(reported_queries(&elsewhere).len(), 2);
 }
 
 fn assert_ends(text: &str, formats: &[&str], message: &str) {

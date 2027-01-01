@@ -197,10 +197,13 @@ pub struct HspRecord {
     /// The composition-based statistics method that scored the HSP, where the program has one:
     /// 0 none, 1 `Composition-based stats`, 2 `Compositional matrix adjust`.
     pub comp_adjust_method: Option<u8>,
-    /// The aligned query row, `-` for gaps, where the search renders it. In blastn, blastx, tblastn,
-    /// tblastx and rpstblastn its masked letters are in lower case, as in outfmt 0.
+    /// The aligned query row, `-` for gaps, where the search renders it. Its masked letters are in
+    /// lower case where outfmt 0 shows them so: in every program but psiblast, whose rounds show
+    /// none of the query (a PHI-BLAST search does), and tblastn with a PSSM.
     pub query_aligned: Option<String>,
-    /// The aligned subject row, `-` for gaps, where the search renders it.
+    /// The aligned subject row, `-` for gaps, where the search renders it. Its masked letters
+    /// (`-lcase_masking`, `-db_soft_mask`, `-db_hard_mask`) are in lower case where outfmt 0 shows
+    /// them so (tblastn shows none of `-lcase_masking`).
     pub subject_aligned: Option<String>,
 }
 
@@ -2183,8 +2186,8 @@ pub(super) fn records(
             // fewer where the query is masked (rpsblast's in the searches that do not count them
             // again, `counts_identities_again`), and have the positives of outfmt 0: the record
             // counts both on the rows, as the tables do, whose positives are the identities. The
-            // query's row shows its masked letters in lower case
-            // (`blastx::report::lower_row_masks`); the tables count them as the letters they are.
+            // query's row shows its masked letters in lower case; the tables count them as the
+            // letters they are.
             let on_rows = match program {
                 Program::Rpsblast | Program::Rpstblastn => record
                     .query_seq

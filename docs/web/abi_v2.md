@@ -493,7 +493,7 @@ frames. BLASTX rows are the rows of outfmt 0: the query translated in its frame 
 `-query_gencode` (`query_frame` 1 to 3 or -1 to -3; residues of the query's masked
 regions in lowercase) and the protein subject (`subject_frame` null); with `-query_loc` and
 `-subject_loc` the coordinates and `query_frame` are those of the whole records, as outfmt 6
-prints them.
+prints them. BLASTP rows, too, have the masked residues of outfmt 0 in lowercase.
 
 | Field | Type | Meaning |
 |---|---|---|

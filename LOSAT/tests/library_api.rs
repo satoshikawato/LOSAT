@@ -5070,15 +5070,16 @@ fn a_psiblast_call_with_xml2_and_another_format_writes_each_format_alone_for_a_f
     }
 }
 
-/// The variable that runs [`blastp_blocks_hand_over_child`] and
-/// [`blastp_blocks_hand_over_writer_child`] in their child processes, with their `-outfmt`.
+/// The variable that runs [`blocks_hand_over_child`] and [`blocks_hand_over_writer_child`] in their
+/// child processes, with their program and `-outfmt` ([`hand_over_case`]).
 const HAND_OVER_CHILD: &str = "LOSAT_TEST_HAND_OVER_CHILD";
 
-/// A `-query` file, its `-db` names and the options with which a blastp block alone refuses and the
+/// A `-query` file, its `-db` names and the options with which a psiblast block alone refuses and the
 /// search of all queries writes `outfmt` (`BATCH_SIZE=1`, `PRE_FETCH_SEQS_LIMIT=2`, blocks of 1),
 /// the databases in `directory` where the case makes them. Outfmt 5: a lookup that is cut at two
 /// sequences (input M3 of review 13 of #2201). The others: definition lines of one record, which a
-/// query outside the block loads (input M1, `RefusedByBlocks` of `blastp_prelim_blocks.rs`).
+/// query outside the block loads (input M1, `RefusedByBlocks` of `blastp_prelim_blocks.rs`). blastp,
+/// whose inputs these were, looks no id up since #2709: its blocks write them.
 fn refused_by_blocks(outfmt: &str, directory: &Path) -> (String, String, &'static [&'static str]) {
     if outfmt == "5" {
         let db = ["psort_h2", "psort_hr"];
@@ -5126,26 +5127,38 @@ fn refused_by_blocks(outfmt: &str, directory: &Path) -> (String, String, &'stati
     )
 }
 
-/// The record of `LOSAT_X_REACH` in `reach` shows a call's search in blocks and, after it, the
-/// search of all queries: without the hand-over a test of it would show nothing.
-fn assert_handed_over(reach: &Path, outfmt: &str) {
+/// The record of `LOSAT_X_REACH` in `reach` shows a call's search in blocks and, where it is
+/// `handed_over`, the search of all queries after it (else not): without it a test of the hand-over
+/// would show nothing.
+fn assert_blocks_ran(reach: &Path, handed_over: bool, case: &str) {
     let sides: String = take_files(reach)
         .into_iter()
         .map(|(_, bytes)| String::from_utf8(bytes).unwrap())
         .collect();
+    let row = format!("LOSAT_X_BPQBLOCK\t1\t{}\t", u8::from(handed_over));
     assert!(
-        sides.contains("LOSAT_X_BPQBLOCK\t1\t1\t"),
-        "outfmt {outfmt} was not handed over: {sides}"
+        sides.contains(&row),
+        "{case}: wanted handed over {handed_over}: {sides}"
     );
 }
 
-/// A blastp block that LOSAT refuses hands the call over to the search of all queries
+/// A psiblast block that LOSAT refuses hands the call over to the search of all queries
 /// (`blast_engine/x_hand_over.rs`): a call's files get the bytes of the command line's search of all
-/// queries, each once.
+/// queries, each once. psiblast has no such input in outfmt 13 to 16, and blastp none at all
+/// (`a_block_that_refuses_hands_the_run_over_to_the_search_of_all_queries` of
+/// `blastp_prelim_blocks.rs`): its blocks write the same inputs, each byte once too.
 #[test]
-fn a_blastp_call_that_its_blocks_hand_over_writes_each_byte_once() {
-    for outfmt in ["0", "5", "13", "15"] {
-        hand_over_in_child("blastp_blocks_hand_over_child", outfmt);
+fn a_call_that_its_blocks_hand_over_writes_each_byte_once() {
+    for (program, outfmt) in [
+        ("psiblast", "0"),
+        ("psiblast", "5"),
+        ("psiblast", "7 std qcovs"),
+        ("blastp", "0"),
+        ("blastp", "5"),
+        ("blastp", "13"),
+        ("blastp", "15"),
+    ] {
+        hand_over_in_child("blocks_hand_over_child", program, outfmt);
     }
 }
 
@@ -5153,15 +5166,25 @@ fn a_blastp_call_that_its_blocks_hand_over_writes_each_byte_once() {
 /// (`x_hand_over::XWritten`), with which the bytes of the search of all queries are compared. A call
 /// with several outputs is not searched in blocks (`x_query_block_plan`).
 #[test]
-fn a_blastp_call_with_a_writer_that_its_blocks_hand_over_writes_each_byte_once() {
-    for outfmt in ["0", "5", "15", "1"] {
-        hand_over_in_child("blastp_blocks_hand_over_writer_child", outfmt);
+fn a_call_with_a_writer_that_its_blocks_hand_over_writes_each_byte_once() {
+    for (program, outfmt) in [
+        ("psiblast", "0"),
+        ("psiblast", "5"),
+        ("psiblast", "1"),
+        ("blastp", "0"),
+        ("blastp", "5"),
+        ("blastp", "15"),
+        ("blastp", "1"),
+    ] {
+        hand_over_in_child("blocks_hand_over_writer_child", program, outfmt);
     }
 }
 
-/// Runs the child test `test` for `outfmt`; its call must be handed over.
-fn hand_over_in_child(test: &str, outfmt: &str) {
+/// Runs the child test `test` for `program` and `outfmt`; its call must be handed over in psiblast
+/// and not in blastp.
+fn hand_over_in_child(test: &str, program: &str, outfmt: &str) {
     let reach = temp_path("handoverreach");
+    let case = format!("{program} {outfmt}");
     run_in_child(
         test,
         &[
@@ -5169,24 +5192,31 @@ fn hand_over_in_child(test: &str, outfmt: &str) {
             ("BATCH_SIZE", "1"),
             ("LOSAT_X_BPQBLOCK", "1"),
             ("LOSAT_X_REACH", reach.to_str().unwrap()),
-            (HAND_OVER_CHILD, outfmt),
+            (HAND_OVER_CHILD, &case),
         ],
     );
-    assert_handed_over(&reach, outfmt);
+    assert_blocks_ran(&reach, program == "psiblast", &case);
+}
+
+/// The program and the `-outfmt` of [`HAND_OVER_CHILD`]; `None` without it.
+fn hand_over_case() -> Option<(Program, String)> {
+    let case = std::env::var(HAND_OVER_CHILD).ok()?;
+    let (program, outfmt) = case.split_once(' ').expect("the program and its -outfmt");
+    Some((Program::parse(program).unwrap(), outfmt.to_owned()))
 }
 
 /// The run of the first test above in its child process; without [`HAND_OVER_CHILD`] it does
 /// nothing.
 #[test]
-fn blastp_blocks_hand_over_child() {
-    let Ok(outfmt) = std::env::var(HAND_OVER_CHILD) else {
+fn blocks_hand_over_child() {
+    let Some((program, outfmt)) = hand_over_case() else {
         return;
     };
     let (inputs_directory, directory) = (temp_path("handoverinput"), temp_path("handover"));
     std::fs::create_dir_all(&inputs_directory).unwrap();
     std::fs::create_dir_all(&directory).unwrap();
     let (query, db, options) = refused_by_blocks(&outfmt, &inputs_directory);
-    let search = validate(Program::Blastp, options).unwrap();
+    let search = validate(program, options).unwrap();
     let (records, _) = read_inputs(&search, &std::fs::read(&query).unwrap(), &[]).unwrap();
     let inputs = Inputs::database(&records, &db).named(&query, "ignored");
     let out = directory.join("report.out");
@@ -5195,7 +5225,8 @@ fn blastp_blocks_hand_over_child() {
     losat::write_reach_report();
     let files = take_files(&directory);
     let output = command(env!("CARGO_BIN_EXE_losat"))
-        .args(["blastp", "-query", query.as_str(), "-db", db.as_str()])
+        .arg(program.name())
+        .args(["-query", query.as_str(), "-db", db.as_str()])
         .args(options)
         .args(["-outfmt", outfmt.as_str(), "-out"])
         .arg(&out)
@@ -5203,22 +5234,28 @@ fn blastp_blocks_hand_over_child() {
         .output()
         .expect("run the command line");
     assert!(output.status.success(), "{output:?}");
-    assert!(files == take_files(&directory), "outfmt {outfmt}: files");
-    assert_eq!(diagnostics, output.stderr, "outfmt {outfmt}: the posts");
+    assert!(
+        files == take_files(&directory),
+        "{program} outfmt {outfmt}: files"
+    );
+    assert_eq!(
+        diagnostics, output.stderr,
+        "{program} outfmt {outfmt}: the posts"
+    );
     let _ = std::fs::remove_dir_all(&inputs_directory);
 }
 
 /// The run of the second test above in its child process; without [`HAND_OVER_CHILD`] it does
 /// nothing.
 #[test]
-fn blastp_blocks_hand_over_writer_child() {
-    let Ok(outfmt) = std::env::var(HAND_OVER_CHILD) else {
+fn blocks_hand_over_writer_child() {
+    let Some((program, outfmt)) = hand_over_case() else {
         return;
     };
     let directory = temp_path("handoverinput");
     std::fs::create_dir_all(&directory).unwrap();
     let (query, db, options) = refused_by_blocks(&outfmt, &directory);
-    let search = validate(Program::Blastp, options).unwrap();
+    let search = validate(program, options).unwrap();
     let (records, _) = read_inputs(&search, &std::fs::read(&query).unwrap(), &[]).unwrap();
     let inputs = Inputs::database(&records, &db).named(&query, "ignored");
     let mut written = Vec::new();
@@ -5232,15 +5269,22 @@ fn blastp_blocks_hand_over_writer_child() {
     .unwrap();
     losat::write_reach_report();
     let output = command(env!("CARGO_BIN_EXE_losat"))
-        .args(["blastp", "-query", query.as_str(), "-db", db.as_str()])
+        .arg(program.name())
+        .args(["-query", query.as_str(), "-db", db.as_str()])
         .args(options)
         .args(["-outfmt", outfmt.as_str()])
         .env("LOSAT_X_BPQBLOCK", "0")
         .output()
         .expect("run the command line");
     assert!(output.status.success(), "{output:?}");
-    assert!(written == output.stdout, "outfmt {outfmt}: the writer");
-    assert_eq!(diagnostics, output.stderr, "outfmt {outfmt}: the posts");
+    assert!(
+        written == output.stdout,
+        "{program} outfmt {outfmt}: the writer"
+    );
+    assert_eq!(
+        diagnostics, output.stderr,
+        "{program} outfmt {outfmt}: the posts"
+    );
     let _ = std::fs::remove_dir_all(&directory);
 }
 

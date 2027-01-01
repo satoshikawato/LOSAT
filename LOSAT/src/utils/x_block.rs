@@ -5,7 +5,6 @@
 
 use super::x_kept::XKept;
 use super::x_mapped::{x_pool_idle_bytes, XPool};
-use std::mem::MaybeUninit;
 
 /// No NCBI counterpart: the mapped blocks that are done, for the next block of any thread
 /// (`x_free_idle_blocks` frees them).
@@ -62,23 +61,9 @@ pub(crate) const fn x_words<T>(n: usize) -> usize {
 }
 
 /// No NCBI counterpart: the part of an `XBlock` that no array holds yet.
-pub(crate) struct XRoom<'a>(&'a mut [MaybeUninit<u128>]);
+pub(crate) struct XRoom<'a>(&'a mut [std::mem::MaybeUninit<u128>]);
 
 impl<'a> XRoom<'a> {
-    /// The next `n` elements of the room, not written yet (a panic when the room is too small).
-    #[inline]
-    fn cut<T: Copy>(&mut self, n: usize) -> &'a mut [MaybeUninit<T>] {
-        const { assert!(std::mem::align_of::<T>() <= std::mem::align_of::<u128>()) };
-        let (words, rest) = std::mem::take(&mut self.0).split_at_mut(x_words::<T>(n));
-        self.0 = rest;
-        let base = words.as_mut_ptr().cast::<MaybeUninit<T>>();
-        // SAFETY: `words` is at least `n * size_of::<T>()` bytes (`x_words`; a size that overflows is
-        // more words than the room has, so `split_at_mut` panicked), aligned for `u128` and so for
-        // `T`, borrowed for `'a` by this array alone (`split_at_mut`); a `MaybeUninit` element needs
-        // no initialized bytes.
-        unsafe { std::slice::from_raw_parts_mut(base, n) }
-    }
-
     /// The next `n` elements of the room, set to `value(0)`, `value(1)`, ... (a panic when the room
     /// is too small).
     #[inline]
@@ -87,22 +72,20 @@ impl<'a> XRoom<'a> {
         n: usize,
         mut value: impl FnMut(usize) -> T,
     ) -> &'a mut [T] {
-        let array = self.cut(n);
+        const { assert!(std::mem::align_of::<T>() <= std::mem::align_of::<u128>()) };
+        let (words, rest) = std::mem::take(&mut self.0).split_at_mut(x_words::<T>(n));
+        self.0 = rest;
+        let base = words.as_mut_ptr().cast::<std::mem::MaybeUninit<T>>();
+        // SAFETY: `words` is at least `n * size_of::<T>()` bytes (`x_words`; a size that overflows is
+        // more words than the room has, so `split_at_mut` panicked), aligned for `u128` and so for
+        // `T`, borrowed for `'a` by this array alone (`split_at_mut`); a `MaybeUninit` element needs
+        // no initialized bytes.
+        let array = unsafe { std::slice::from_raw_parts_mut(base, n) };
         for (i, element) in array.iter_mut().enumerate() {
             element.write(value(i));
         }
         // SAFETY: the loop above wrote every element, and `MaybeUninit<T>` has `T`'s layout.
         unsafe { &mut *(std::ptr::from_mut(array) as *mut [T]) }
-    }
-
-    /// An empty list with the next `n` elements of the room as its own (a panic when the room is too
-    /// small). Its memory is touched only as far as it is filled.
-    #[inline]
-    pub(crate) fn list<T: Copy>(&mut self, n: usize) -> XList<'a, T> {
-        XList {
-            room: self.cut(n),
-            len: 0,
-        }
     }
 
     /// The words that no array holds yet.
@@ -113,37 +96,6 @@ impl<'a> XRoom<'a> {
     /// The same room for arrays that are done before the next array is cut from it.
     pub(crate) fn scratch(&mut self) -> XRoom<'_> {
         XRoom(&mut *self.0)
-    }
-}
-
-/// No NCBI counterpart: a list in an `XBlock` (`XRoom::list`). It never grows: its maker knows a bound
-/// of its length, and `push` panics beyond it.
-pub(crate) struct XList<'a, T> {
-    room: &'a mut [MaybeUninit<T>],
-    len: usize,
-}
-
-impl<T: Copy> XList<'_, T> {
-    #[inline]
-    pub(crate) fn push(&mut self, value: T) {
-        self.room[self.len].write(value);
-        self.len += 1;
-    }
-
-    #[inline]
-    pub(crate) fn clear(&mut self) {
-        self.len = 0;
-    }
-}
-
-impl<T: Copy> std::ops::Deref for XList<'_, T> {
-    type Target = [T];
-
-    #[inline]
-    fn deref(&self) -> &[T] {
-        // SAFETY: `push` wrote the first `len` elements of `room` (its index was in bounds), nothing
-        // else changes `len` but `clear`, and `MaybeUninit<T>` has `T`'s layout.
-        unsafe { std::slice::from_raw_parts(self.room.as_ptr().cast::<T>(), self.len) }
     }
 }
 

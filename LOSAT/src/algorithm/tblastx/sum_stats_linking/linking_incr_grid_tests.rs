@@ -42,3 +42,16 @@ fn a_cell_gives_its_hsps_and_an_absent_one_none() {
         assert!(grid.cell(u64::MAX - 1).is_empty());
     }
 }
+
+// No NCBI counterpart: the lists a thread keeps for its next group are empty and short.
+#[test]
+fn a_thread_keeps_only_short_lists() {
+    let mut short: Vec<u32> = Vec::with_capacity(8);
+    short.extend([1, 2, 3]);
+    let at = short.as_ptr();
+    let kept = x_emptied(short);
+    assert!(kept.is_empty());
+    assert_eq!((kept.as_ptr(), kept.capacity()), (at, 8));
+    let long: Vec<u32> = (0..1025).collect();
+    assert_eq!(x_emptied(long).capacity(), 0);
+}

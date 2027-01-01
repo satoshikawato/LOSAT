@@ -184,6 +184,7 @@
 //! `LOSAT_LINK_STATS=1` prints the counters of every group (`IncrStats`), and
 //! `LOSAT_LINK_WIDE_KEYS=1` links every group with the u128 key.
 
+use std::cell::Cell;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::sync::OnceLock;
@@ -196,7 +197,7 @@ use crate::stats::sum_statistics::{
 };
 
 use super::params::LinkHspCutoffs;
-use crate::utils::x_block::{x_words, XBlock, XList, XRoom};
+use crate::utils::x_block::{x_words, XBlock, XRoom};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:465-467
 // The same expressions over the default gap_size and overlap_size of HSP linking.
@@ -890,8 +891,8 @@ fn link_group<'g, K: LinkKey>(
     let ignore_small_gaps = cutoffs.ignore_small_gaps();
 
     // No NCBI counterpart: the group's arrays lie in one block (`XBlock`), cut in the order below;
-    // the arrays that are done before the rounds use the room of the trees and the lists, which are
-    // cut last (the key tree alone has 2 n words or more, and none of those arrays needs more than n).
+    // the arrays that are done before the rounds use the room of the trees, which are cut last (the
+    // key tree alone has 2 n words or more, and none of those arrays needs more than n).
     let above = |cutoff: i32| {
         group_hits
             .iter()
@@ -915,10 +916,7 @@ fn link_group<'g, K: LinkKey>(
             + x_words::<u32>(Grid::slots(in_grid))
             + 2 * x_words::<u32>(in_sweep)
             + x_words::<K>(in_sweep + 1)
-            + MaxTree::<K>::words(n)
-            // The lists of the passes: sum_changed_list; leaf_list, seeds, addback_hsps, removed.
-            + x_words::<u32>(2 * n)
-            + 4 * x_words::<u32>(n),
+            + MaxTree::<K>::words(n),
     );
     let mut room = block.room();
 
@@ -961,11 +959,20 @@ fn link_group<'g, K: LinkKey>(
     let prev_active = room.array(n, |i| if i > 0 { (i - 1) as u32 } else { NONE });
     let mut active_head: u32 = 0;
     let mut children = [(); 2].map(|()| Children::new(n, &mut room));
-    // Per pass: queued for a method, sum changed in this pass, leaf to write. Their lists are cut
-    // after the tree.
+    // Per pass: queued for a method, sum changed in this pass, leaf to write. Their lists (`seeds`,
+    // `sum_changed_list`, `leaf_list`) and the heap are of the passes after the first, which visits
+    // every HSP above the cutoff and writes every leaf.
     let mut queued = [(); 2].map(|()| room.array(n, |_| false));
     let mut sum_changed = [(); 2].map(|()| room.array(n, |_| false));
     let leaf_dirty = room.array(n, |_| false);
+    let PassLists {
+        mut sum_changed_list,
+        mut leaf_list,
+        mut seeds,
+        mut addback_hsps,
+        mut removed,
+        mut heap,
+    } = X_PASS_LISTS.take();
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:702-745
     // The grid of the index-0 scan (module documentation, "Index 0"): W x W cells over
@@ -1037,20 +1044,6 @@ fn link_group<'g, K: LinkKey>(
     let fen = room.array(msz + 1, |_| K::default());
 
     let mut tree = MaxTree::<K>::new(n, &mut room);
-    // The lists of the passes, last, since their room is touched only as far as they are filled. All
-    // but `removed` and `addback_hsps` are of the passes after the first, as is the heap: the first
-    // visits every HSP above the cutoff and writes every leaf. Each has room for the most it can hold:
-    // - `sum_changed_list` holds `2 * HSP + method`; a pass visits an HSP once for each method.
-    let mut sum_changed_list = room.list::<u32>(2 * n);
-    // - `leaf_list`, `seeds`: `leaf_dirty` and `queued[0]` let an HSP in once until the pass empties
-    //   them.
-    let mut leaf_list = room.list::<u32>(n);
-    let mut seeds = room.list::<u32>(n);
-    // - `removed`, and `addback_hsps` (one a round): a round that adds to them removes an HSP or more,
-    //   which is not removed again.
-    let mut addback_hsps = room.list::<u32>(n);
-    let mut removed = room.list::<u32>(n);
-    let mut heap: BinaryHeap<Reverse<u32>> = BinaryHeap::new();
     // Every word of the block is cut but those of equal `so` values, which have one rank, and those
     // of the grid's slots, which are for its cells.
     debug_assert_eq!(
@@ -1121,8 +1114,44 @@ fn link_group<'g, K: LinkKey>(
             break;
         }
     }
+    X_PASS_LISTS.set(PassLists {
+        sum_changed_list: x_emptied(sum_changed_list),
+        leaf_list: x_emptied(leaf_list),
+        seeds: x_emptied(seeds),
+        addback_hsps: x_emptied(addback_hsps),
+        removed: x_emptied(removed),
+        heap: x_emptied(heap.into_vec()).into(),
+    });
 
     (group_hits, stats)
+}
+
+/// The lists of a group's rounds, which grow as they are filled.
+#[derive(Default)]
+struct PassLists {
+    sum_changed_list: Vec<(u8, u32)>,
+    leaf_list: Vec<u32>,
+    seeds: Vec<u32>,
+    addback_hsps: Vec<u32>,
+    removed: Vec<u32>,
+    heap: BinaryHeap<Reverse<u32>>,
+}
+
+thread_local! {
+    /// No NCBI counterpart: the thread's lists of its last group, empty, for its next one: most
+    /// groups have a few HSPs, and the threads of WebAssembly share one allocator behind one lock
+    /// (`utils/x_kept.rs`).
+    static X_PASS_LISTS: Cell<PassLists> = Cell::default();
+}
+
+/// No NCBI counterpart: `list` emptied for the next group, without its memory when that is the
+/// memory of a long list (more than 1,024 elements).
+fn x_emptied<T>(mut list: Vec<T>) -> Vec<T> {
+    list.clear();
+    if list.capacity() > 1024 {
+        list = Vec::new();
+    }
+    list
 }
 
 // No NCBI counterpart for the struct and the function boundary: link_group's locals that its
@@ -1168,12 +1197,12 @@ struct LinkRounds<'r, 'b, K> {
     children: &'r mut [Children<'b>; 2],
     queued: &'r mut [&'b mut [bool]; 2],
     sum_changed: &'r mut [&'b mut [bool]; 2],
-    sum_changed_list: &'r mut XList<'b, u32>,
+    sum_changed_list: &'r mut Vec<(u8, u32)>,
     leaf_dirty: &'r mut [bool],
-    leaf_list: &'r mut XList<'b, u32>,
-    seeds: &'r mut XList<'b, u32>,
-    addback_hsps: &'r mut XList<'b, u32>,
-    removed: &'r mut XList<'b, u32>,
+    leaf_list: &'r mut Vec<u32>,
+    seeds: &'r mut Vec<u32>,
+    addback_hsps: &'r mut Vec<u32>,
+    removed: &'r mut Vec<u32>,
     heap: &'r mut BinaryHeap<Reverse<u32>>,
     grid: &'r Grid<'b>,
     qorder: &'r mut [u32],
@@ -1375,8 +1404,7 @@ impl<K: LinkKey> LinkRounds<'_, '_, K> {
                 let mut next0 = 0usize;
                 if !sweep {
                     heap.clear();
-                    heap.extend(seeds.iter().map(|&x| Reverse(x)));
-                    seeds.clear();
+                    heap.extend(seeds.drain(..).map(Reverse));
                 }
                 loop {
                     // The next HSP to visit: in list order (the first pass walks the list, the others
@@ -1570,7 +1598,7 @@ impl<K: LinkKey> LinkRounds<'_, '_, K> {
                         // Only later passes read the changed sums, and the first writes every leaf.
                         if sum_moved && !first_pass {
                             sum_changed[m][x] = true;
-                            sum_changed_list.push((2 * x + m) as u32);
+                            sum_changed_list.push((m as u8, x as u32));
                             if !leaf_dirty[x] {
                                 leaf_dirty[x] = true;
                                 leaf_list.push(x as u32);
@@ -1622,9 +1650,8 @@ impl<K: LinkKey> LinkRounds<'_, '_, K> {
                 leaf_dirty[x as usize] = false;
             }
             leaf_list.clear();
-            for &entry in sum_changed_list.iter() {
-                let entry = entry as usize;
-                sum_changed[entry % 2][entry / 2] = false;
+            for &(m, x) in sum_changed_list.iter() {
+                sum_changed[m as usize][x as usize] = false;
             }
             sum_changed_list.clear();
 

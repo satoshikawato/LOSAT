@@ -66,35 +66,6 @@ fn a_block_is_mapped_from_the_threshold_on() {
 }
 
 #[test]
-fn a_list_holds_what_was_pushed_since_it_was_cleared() {
-    let mut block = XBlock::new(x_words::<u32>(3) + x_words::<u8>(3));
-    let mut room = block.room();
-    let mut list = room.list::<u32>(3);
-    let beside = room.array(3, |i| i as u8);
-    assert!(list.is_empty());
-    for value in [5, 6, 7] {
-        list.push(value);
-    }
-    assert_eq!(*list, [5, 6, 7]);
-    list.clear();
-    assert!(list.is_empty());
-    list.push(8);
-    assert_eq!(*list, [8]);
-    assert_eq!(beside, [0, 1, 2]);
-    assert_eq!(room.words_left(), 0);
-}
-
-#[test]
-#[should_panic]
-fn a_full_list_panics() {
-    let mut block = XBlock::new(1);
-    let mut list = block.room().list::<u32>(3);
-    for value in 0..4 {
-        list.push(value);
-    }
-}
-
-#[test]
 fn short_blocks_are_the_threads_own() {
     let words = X_KEPT_BYTES / std::mem::size_of::<u128>();
     let at = |block: &XBlock| block.0.as_ptr() as usize;

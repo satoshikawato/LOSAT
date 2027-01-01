@@ -486,8 +486,8 @@ where
     lap.lap(LinkStage::Sort);
     // No NCBI counterpart: the arrays that the calling thread's steps lend each other go back to the
     // system after the sort (`sort_in_place`), the groups and the replay. A list whose arrays are all
-    // below `X_MAPPED_FROM` (a group's block takes under 288 bytes per HSP) asks nothing.
-    let mapped = x_is_mapped(hits.len().saturating_mul(288));
+    // below `X_MAPPED_FROM` (a group's block takes under 256 bytes per HSP) asks nothing.
+    let mapped = x_is_mapped(hits.len().saturating_mul(256));
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:522-531
     // The groups linked as disjoint sub-slices of the one sorted list, with no cut and no second

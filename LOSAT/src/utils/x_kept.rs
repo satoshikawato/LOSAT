@@ -10,7 +10,7 @@
 
 use std::cell::RefCell;
 
-/// No NCBI counterpart: the size of a kept buffer, in bytes: the arrays of a group of about 130 HSPs,
+/// No NCBI counterpart: the size of a kept buffer, in bytes: the arrays of a group of 130 to 156 HSPs,
 /// or the positions of 4,096 HSPs. The work on a longer list hides its allocation.
 pub(crate) const X_KEPT_BYTES: usize = 32 << 10;
 

@@ -436,7 +436,7 @@ Typed results omit the IDs of zero-hit queries; a report such as `-outfmt 7` or 
 | `5`, `13`–`16` | the query's messages, if it has any (such as an `O` replaced by `X`) | the message that says why, where there is one |
 | `6`, `10`, `20` | no rows | no rows |
 
-In multi-round `psiblast` and `deltablast`, `# BLAST processed` counts each round that ran for each query. In `deltablast` it also counts the domain section of each query (`show_domain_hits=True`) and, in round 1 with subject sequences, each subject.
+In multi-round `psiblast` and `deltablast`, `# BLAST processed` counts each round that ran for each query. In `deltablast`, also with one round, it counts the domain section of each query too (`show_domain_hits=True`), and with subject sequences it counts round 1 once for each subject.
 
 ### From a Biopython `SeqRecord`
 

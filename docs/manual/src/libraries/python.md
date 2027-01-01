@@ -202,7 +202,7 @@ print(database.molecule, database.volumes, database.files)
 What `resolve` does not check or report:
 
 - Only `-db` is resolved, not `-filtering_db`, `-use_index`, window masker files, or taxonomy name files.
-- Files that a search first opens to read a sequence, a header, or an ID (`.nsq`, `.nhr`, ID indexes, and their protein counterparts) are not checked: a missing file is absent from `files`, and a search that reads it fails. Hit IDs are not looked up.
+- Files that a search first opens to read a sequence, a header, or an ID (`.nsq`, `.nhr`, ID indexes, and their protein counterparts) are not checked: a missing file is absent from `files`, and a search that reads it fails. An index that a list of the search needs (`seqidlist`, `taxids`, ...) is read here too. Hit IDs are not looked up.
 - Errors from other options (`-matrix`, `-word_size`), format-specific database refusals (such as a database named `SRA` with `-outfmt 8`), and post-opening refusals (mask data or zero sequences) appear only when searching.
 - For an alias file that gives its counts (`NSEQ`, `LENGTH`) and names an ID or OID list (`OIDLIST`), messages and read errors for that list occur at the first sequence read unless the search supplies its own filter list (`-taxids`, `-seqidlist`, `-gilist`, ...).
 - Nothing stays open or locked, so later changes on disk are seen by the search. For title, date, or sequence count, run `blastdbcmd` with `-info` or `-metadata`.

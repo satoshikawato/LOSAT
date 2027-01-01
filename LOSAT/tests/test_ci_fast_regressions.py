@@ -1192,14 +1192,15 @@ class CopyRowTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             db_fixtures.cut_copies((PAIRWISE_HEAD + a + copy).encode(), "0", 1)
 
-    def test_outfmt_5_drops_a_last_copy_only(self):
+    def test_outfmt_5_drops_the_copies_and_numbers_the_iterations_again(self):
         a, b = xml_iteration(1, "A a protein", ["s1", "s2"]), xml_iteration(2, "B", [])
-        whole = (XML_HEAD + a + b + xml_iteration(3, "COPY", ["s1"]) + XML_TAIL).encode()
-        self.assertEqual(db_fixtures.cut_copies(whole, "5", 1), (XML_HEAD + a + b + XML_TAIL).encode())
-        self.assertEqual(db_fixtures.subjects_per_query(whole, "5"), [2, 0, 1])
-        middle = (XML_HEAD + a + xml_iteration(2, "COPY", []) + xml_iteration(3, "B", []) + XML_TAIL).encode()
-        two = (XML_HEAD + a + xml_iteration(2, "COPY", []) + xml_iteration(3, "COPY2", []) + XML_TAIL).encode()
-        for wrong, copies in ((middle, 1), (two, 2), (whole, 2)):
+        kept = (XML_HEAD + a + b + XML_TAIL).encode()
+        whole = (XML_HEAD + a + xml_iteration(2, "COPY", ["s1"]) + xml_iteration(3, "B", [])
+                 + xml_iteration(4, "COPY2", []) + XML_TAIL).encode()
+        self.assertEqual(db_fixtures.cut_copies(whole, "5", 2), kept)
+        self.assertEqual(db_fixtures.subjects_per_query(whole, "5"), [2, 1, 0, 0])
+        unnumbered = whole.replace(b"<Iteration_query-ID>Query_3<", b"<Iteration_query-ID>lcl|B<")
+        for wrong, copies in ((whole, 1), (whole, 3), (unnumbered, 2)):
             with self.assertRaises(ValueError):
                 db_fixtures.cut_copies(wrong, "5", copies)
 
@@ -1220,42 +1221,47 @@ class CopyRowTests(unittest.TestCase):
     def test_the_oracle_file_is_checked_against_the_query_file_and_the_batches(self):
         a, b = ">A a protein\nMKVLA\nGG\n", ">B\nWWWW\n"
         copy_a, copy_b, copy2_b = ">COPY\nMKVLAGG\n", ">COPY\nWWWW\n", ">COPY2\nWWWW\n"
+        oracle = [a, copy_a, b, copy2_b]
         with tempfile.TemporaryDirectory() as name:
             tmp = Path(name)
-            self.assertEqual(db_fixtures.copy_oracle_problems(self.oracle_row(tmp, [a, b], [a, b, copy_b])), [])
-            self.assertEqual(db_fixtures.copy_count(self.oracle_row(tmp, [a, b], [a, b, copy_b])), 1)
-            for outfmt in ("0", "5", "7"):
+            self.assertEqual(db_fixtures.copy_count(self.oracle_row(tmp, [a, b], oracle)), 2)
+            for outfmt in ("0", "5", "6", "7"):
                 self.assertEqual(db_fixtures.copy_oracle_problems(
-                    self.oracle_row(tmp, [a, b], [a, b, copy_b], outfmt=outfmt)), [], outfmt)
-            # Two batches of LOSAT's run (BATCH_SIZE=1): each query is followed by its copy, and the oracle's
-            # BATCH_SIZE (8: 7 + 7 and 4 + 4) makes each copy end a batch.
-            two = self.oracle_row(tmp, [a, b], [a, copy_a, b, copy2_b], extra_args="BATCH_SIZE=1 -comp_based_stats 2u",
+                    self.oracle_row(tmp, [a, b], oracle, outfmt=outfmt)), [], outfmt)
+            # Two batches of LOSAT's run (BATCH_SIZE=1): the oracle's BATCH_SIZE (8: 7 + 7 and 4 + 4) keeps each
+            # query and its copy in one batch.
+            two = self.oracle_row(tmp, [a, b], oracle, extra_args="BATCH_SIZE=1 -comp_based_stats 2u",
                                   words=" BATCH_SIZE=8")
             self.assertEqual(db_fixtures.copies_cell(two)[1], {"BATCH_SIZE": "8"})
             self.assertEqual(db_fixtures.copy_oracle_problems(two), [])
-            # Without the oracle's own BATCH_SIZE each query is alone in its batch, and the copies too.
+            # Without the oracle's own BATCH_SIZE each query is alone in its batch, and the copies too; with a
+            # BATCH_SIZE of both queries the oracle's one batch is not LOSAT's two.
             self.assertTrue(db_fixtures.copy_oracle_problems({**two, "covers": f"ncbi-copies: {tmp / 'o.faa'}"}))
+            self.assertTrue(db_fixtures.copy_oracle_problems(
+                {**two, "covers": f"ncbi-copies: {tmp / 'o.faa'} BATCH_SIZE=20"}))
             # A hit-list limit is allowed: NCBI's redo ends no match of a query that another query follows.
             for limit, outfmt in (("-max_target_seqs 1", "6"), ("-num_descriptions 1 -num_alignments 1", "0")):
                 self.assertEqual(db_fixtures.copy_oracle_problems(self.oracle_row(
-                    tmp, [a, b], [a, b, copy_b], extra_args=f"{limit} -comp_based_stats 2u", outfmt=outfmt)), [], limit)
-            # A batch-ending query without its copy, a copy of other residues or before its query, a copy row of
-            # outfmt 5 whose copy is not last, another program, format or kind.
+                    tmp, [a, b], oracle, extra_args=f"{limit} -comp_based_stats 2u", outfmt=outfmt)), [], limit)
+            # No copy, a query without its copy (the first or the last), a copy of other residues, before its query
+            # or twice, two copies with one id, another program or format, another query, a query named as a copy.
             wrong = [
-                self.oracle_row(tmp, [a, b], [a, b]),
-                self.oracle_row(tmp, [a, b], [a, b, copy_a]),
-                self.oracle_row(tmp, [a, b], [copy_b, a, b]),
-                self.oracle_row(tmp, [a, b], [a, copy_a, b, copy2_b]),
-                self.oracle_row(tmp, [a, b], [a, copy_a, b, copy2_b], extra_args="BATCH_SIZE=1", words=" BATCH_SIZE=8",
-                                outfmt="5"),
-                self.oracle_row(tmp, [a, b], [a, b, copy_b], program="psiblast"),
-                self.oracle_row(tmp, [a, b], [a, b, copy_b], outfmt="6 qseqid sseqid"),
-                self.oracle_row(tmp, [a, b], [a, b, copy_b], outfmt="11"),
-                self.oracle_row(tmp, [a, ">B other\nWWWW\n"], [a, b, copy_b]),
-                self.oracle_row(tmp, [a, copy_b], [a, copy_b, ">COPY2\nWWWW\n"]),
+                ([a, b], [a, b], {}),
+                ([a, b], [a, b, copy_b], {}),
+                ([a, b], [a, copy_a, b], {}),
+                ([a, b], [a, copy_b, b, copy2_b], {}),
+                ([a, b], [copy_a, a, b, copy2_b], {}),
+                ([b], [b, copy_b, copy2_b], {}),
+                ([a, b], [a, copy_a, b, copy_b], {}),
+                ([a, b], oracle, {"program": "psiblast"}),
+                ([a, b], oracle, {"outfmt": "6 qseqid sseqid"}),
+                ([a, b], oracle, {"outfmt": "11"}),
+                ([a, ">B other\nWWWW\n"], oracle, {}),
+                ([copy_b], [copy_b, copy2_b], {}),
             ]
-            for row in wrong:
-                self.assertTrue(db_fixtures.copy_oracle_problems(row), (row["query"], row["outfmt"], row["program"]))
+            for number, (query, whole, cells) in enumerate(wrong):
+                with self.subTest(number):
+                    self.assertTrue(db_fixtures.copy_oracle_problems(self.oracle_row(tmp, query, whole, **cells)))
             with self.assertRaises(SystemExit):
                 db_fixtures.copies_cell({**two, "covers": f"ncbi-copies: {tmp / 'o.faa'} -evalue 1"})
             # Only the variables that place the queries in batches and chunks may differ in the oracle run.
@@ -1276,34 +1282,34 @@ class CopyRowTests(unittest.TestCase):
         self.assertEqual(db_fixtures.query_chunks(19800, {"CHUNK_SIZE": " "}), 2)
 
     def test_a_copy_stays_in_its_batch_and_each_batch_is_searched_in_one_chunk(self):
-        a, b, copy_b = ">A a protein\nMKVLA\nGG\n", ">B\nWWWW\n", ">COPY\nWWWW\n"
+        a, b, copy_a, copy_b = ">A a protein\nMKVLA\nGG\n", ">B\nWWWW\n", ">COPY\nMKVLAGG\n", ">COPY2\nWWWW\n"
+        oracle = [a, copy_a, b, copy_b]
         with tempfile.TemporaryDirectory() as name:
             tmp = Path(name)
-            # [A, B] is one batch of LOSAT's run (11 residues); with BATCH_SIZE=11 for the oracle the batch ends at B
-            # and the copy leaves it.
-            self.assertEqual(db_fixtures.copy_oracle_problems(self.oracle_row(tmp, [a, b], [a, b, copy_b])), [])
-            leaves = db_fixtures.copy_oracle_problems(self.oracle_row(tmp, [a, b], [a, b, copy_b], words=" BATCH_SIZE=11"))
-            self.assertTrue(any("does not end with its one copy" in problem for problem in leaves), leaves)
+            # [A, B] is one batch of LOSAT's run (11 residues); with BATCH_SIZE=18 for the oracle the batch ends at B
+            # and its copy leaves it.
+            leaves = db_fixtures.copy_oracle_problems(self.oracle_row(tmp, [a, b], oracle, words=" BATCH_SIZE=18"))
+            self.assertTrue(any("does not end with a copy" in problem for problem in leaves), leaves)
             # CHUNK_SIZE=106 (6 residues a chunk beside the overlap of 100): LOSAT's batch of 11 residues is one chunk,
-            # the oracle's of 15 two; the oracle's own CHUNK_SIZE=200 keeps it in one.
-            row = self.oracle_row(tmp, [a, b], [a, b, copy_b], extra_args="CHUNK_SIZE=106 -comp_based_stats 2u")
+            # the oracle's of 22 three; the oracle's own CHUNK_SIZE=200 keeps it in one.
+            row = self.oracle_row(tmp, [a, b], oracle, extra_args="CHUNK_SIZE=106 -comp_based_stats 2u")
             self.assertEqual(db_fixtures.copy_oracle_problems(row),
-                             ["the oracle batch of queries [0, 1, 2] (15 residues) is searched in 2 chunks; a copy "
+                             ["the oracle batch of queries [0, 1, 2, 3] (22 residues) is searched in 3 chunks; a copy "
                               "row's batches are searched in one"])
             self.assertEqual(db_fixtures.copy_oracle_problems({**row, "covers": f"ncbi-copies: {tmp / 'o.faa'} "
                                                                                  "CHUNK_SIZE=200"}), [])
             # CHUNK_SIZE=105: LOSAT's own batch of 11 residues is split too.
             both = db_fixtures.copy_oracle_problems({**row, "extra_args": "CHUNK_SIZE=105 -comp_based_stats 2u"})
             self.assertEqual([problem.split(" (")[0] for problem in both],
-                             ["the oracle batch of queries [0, 1, 2]", "the LOSAT batch of queries [0, 1]"])
+                             ["the oracle batch of queries [0, 1, 2, 3]", "the LOSAT batch of queries [0, 1]"])
 
     @unittest.skipUnless(os.name == "posix", "the stand-in NCBI program is a shell script")
     def test_freeze_keeps_the_whole_output_and_writes_its_cut(self):
         # A stand-in NCBI that prints the query file it was given as outfmt 6 rows: the oracle's, never the row's.
-        a, b, copy_b = ">A\nMKV\n", ">B\nWW\n", ">COPY\nWW\n"
+        b, copy_b = ">B\nWW\n", ">COPY\nWW\n"
         with tempfile.TemporaryDirectory() as name:
             tmp = Path(name)
-            row = {**self.oracle_row(tmp, [a, b], [a, b, copy_b]), "rc": "", "stdout_sha256": "",
+            row = {**self.oracle_row(tmp, [b], [b, copy_b]), "rc": "", "stdout_sha256": "",
                    "stdout_bytes": "", "stderr_sha256": "", "db": "d"}
             bin_dir, frozen = tmp / "bin", tmp / "frozen"
             bin_dir.mkdir()
@@ -1319,15 +1325,15 @@ class CopyRowTests(unittest.TestCase):
                     contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(db_fixtures.freeze(argparse.Namespace(ncbi_bin=str(bin_dir), program="", only="")), 0)
                 self.assertEqual(db_fixtures.copy_row_problems(row), [])
-                (frozen / "db.x.c.6.out").write_bytes(b"A\ts1\tnone\n")
+                (frozen / "db.x.c.6.out").write_bytes(b"B\ts2\tnone\n")
                 self.assertEqual(db_fixtures.copy_row_problems(row), ["the cut of db.x.c.6.copies.out is not db.x.c.6.out"])
-            self.assertEqual((frozen / "db.x.c.6.copies.out").read_bytes(), b"A\ts1\tnone\nB\ts1\tnone\nCOPY\ts1\tnone\n")
-            self.assertEqual(row["stdout_bytes"], str(len(b"A\ts1\tnone\nB\ts1\tnone\n")))
+            self.assertEqual((frozen / "db.x.c.6.copies.out").read_bytes(), b"B\ts1\tnone\nCOPY\ts1\tnone\n")
+            self.assertEqual(row["stdout_bytes"], str(len(b"B\ts1\tnone\n")))
             self.assertEqual((row["rc"], row["stderr_sha256"]), ("0", ""))
             # The copy's own report changes from run to run (NCBI reads past its array): a whole output whose cut is
             # the new run's is kept; one whose cut differs is replaced.
-            (frozen / "db.x.c.6.copies.out").write_bytes(b"A\ts1\tnone\nB\ts1\tnone\nCOPY\ts9\tother\n")
-            for whole, kept in ((b"A\ts1\tnone\nB\ts1\tnone\nCOPY\ts9\tother\n", True), (b"A\ts2\tnone\n", False)):
+            (frozen / "db.x.c.6.copies.out").write_bytes(b"B\ts1\tnone\nCOPY\ts9\tother\n")
+            for whole, kept in ((b"B\ts1\tnone\nCOPY\ts9\tother\n", True), (b"B\ts2\tnone\n", False)):
                 (frozen / "db.x.c.6.copies.out").write_bytes(whole)
                 with unittest.mock.patch.object(db_fixtures, "read_manifest", lambda: ({}, [row])), \
                         unittest.mock.patch.object(db_fixtures, "write_manifest", lambda *a: None), \
@@ -1335,21 +1341,26 @@ class CopyRowTests(unittest.TestCase):
                         contextlib.redirect_stdout(io.StringIO()):
                     db_fixtures.freeze(argparse.Namespace(ncbi_bin=str(bin_dir), program="", only=""))
                 self.assertEqual((frozen / "db.x.c.6.copies.out").read_bytes(),
-                                 whole if kept else b"A\ts1\tnone\nB\ts1\tnone\nCOPY\ts1\tnone\n")
-            # A stderr that names no copy (a warning of the arguments) is the row's own and is frozen; NCBI's oracle
-            # run must exit 0 with a stderr that names no copy.
+                                 whole if kept else b"B\ts1\tnone\nCOPY\ts1\tnone\n")
+            # A warning of the arguments and those of the original queries are the row's own and are frozen, a copy's
+            # is left out; NCBI's oracle run must exit 0, and no other line may name a copy.
             script.write_text(script.read_text() + "echo 'Warning: [blastp] Examining 5 or more matches is "
-                                                   "recommended' >&2\n")
+                              "recommended\nWarning: [blastp] Query_1 B: an invalid query\n"
+                              "Warning: [blastp] Query_2 COPY: an invalid query' >&2\n")
             with unittest.mock.patch.object(db_fixtures, "read_manifest", lambda: ({}, [row])), \
                     unittest.mock.patch.object(db_fixtures, "write_manifest", lambda *a: None), \
                     unittest.mock.patch.object(db_fixtures, "FROZEN", frozen), \
                     contextlib.redirect_stdout(io.StringIO()):
                 db_fixtures.freeze(argparse.Namespace(ncbi_bin=str(bin_dir), program="", only=""))
                 self.assertEqual(db_fixtures.copy_row_problems(row), [])
-            warning = b"Warning: [blastp] Examining 5 or more matches is recommended\n"
+            warning = (b"Warning: [blastp] Examining 5 or more matches is recommended\n"
+                       b"Warning: [blastp] Query_1 B: an invalid query\n")
+            self.assertEqual(db_fixtures.cut_copies_stderr(
+                b"Warning: [blastp] Query_2 COPY: x\nWarning: [blastp] Query_5 C: x\n"),
+                b"Warning: [blastp] Query_3 C: x\n")
             self.assertEqual((frozen / "db.x.c.6.err").read_bytes(), warning)
             self.assertEqual(row["stderr_sha256"], db_fixtures.sha256(warning))
-            for stand_in in ("#!/bin/sh\necho 'Warning: [blastp] Query_3 COPY: an invalid query' >&2\n",
+            for stand_in in ("#!/bin/sh\necho 'Error: [blastp] COPY: a message' >&2\n",
                              "#!/bin/sh\nexit 3\n"):
                 script.write_text(stand_in)
                 with unittest.mock.patch.object(db_fixtures, "read_manifest", lambda: ({}, [row])), \

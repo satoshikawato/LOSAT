@@ -12,7 +12,6 @@ use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering as AtomicOrdering};
 use std::sync::OnceLock;
 
-use crate::algorithm::tblastx::lookup::QueryContext;
 use crate::common::{GapEditOp, Hit};
 use crate::config::ScoringMatrix;
 use crate::core::blast_seg::{SegMasker, SegParams};
@@ -31,7 +30,6 @@ use crate::core::composition_adjustment::redo_alignment::{
 };
 use crate::sequence::shared_letters::SharedLetters;
 use crate::stats::karlin::evalue_from_raw_score_with_log_k;
-use crate::stats::search_space::SearchSpace;
 use crate::stats::{blast_spouge_stoe, e_to_p, p_to_e, BlastGumbelBlk, KarlinParams};
 use crate::utils::matrix::{blosum62_score_ncbistdaa_direct, ncbistdaa, protein_score};
 
@@ -230,110 +228,6 @@ pub(crate) struct BlastpKappaQueryWorkspace {
     pub redo_query_info: BlastCompoQueryInfo,
     pub query_length: i32,
     pub length_adjustment: i32,
-    /// What the adjustment of the query's E-values with a composition P-value reads
-    /// ([`evalue_adjust_contexts`]): not the query's own values, in general.
-    pub evalue_adjust_context: EvalueAdjustContext,
-}
-
-/// The three values of `queryInfo->contexts[context_index]` that NCBI's redo reads when it
-/// adjusts a query's E-values with a composition P-value (the unified P-values of
-/// `-comp_based_stats 1u`, `2u` and `3u`; `adjust_evalues_for_composition`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct EvalueAdjustContext {
-    pub query_length: i32,
-    pub length_adjustment: i32,
-    pub eff_searchsp: f64,
-}
-
-/// What LOSAT's refusal of unified P-values names ([`evalue_adjust_contexts`]): the program
-/// ("... are not supported by LOSAT's BLASTP") and each query's id as the reports show it.
-#[derive(Clone, Copy)]
-pub(crate) struct UnifiedPRefusal<'a> {
-    pub program: &'a str,
-    pub query_ids: &'a [std::sync::Arc<[u8]>],
-}
-
-/// LOSAT's refusal of unified P-values for query `query`, whose E-values NCBI adjusts with the
-/// search space 0 of the query after it ([`evalue_adjust_contexts`]).
-fn unified_p_without_search_space(refusal: UnifiedPRefusal<'_>, query: usize) -> anyhow::Error {
-    let id = |q: usize| String::from_utf8_lossy(&refusal.query_ids[q]).into_owned();
-    anyhow::anyhow!(
-        "unified P-values (a 'u' after the -comp_based_stats mode) are not supported by LOSAT's {} for query {}, which is followed in its query batch by a query without a search space ({}: no residue that can be scored, and -searchsp is not given or is 0): NCBI BLAST+ 2.17.0 adjusts a query's e-values with the search space of the next query",
-        refusal.program,
-        id(query),
-        id(query + 1)
-    )
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3542-3543,3590-3592,3675-3683
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:773-784,846-847
-/// Each query's [`EvalueAdjustContext`], in query order: what NCBI's
-/// `&queryInfo->contexts[context_index]` holds when the redo adjusts the query's E-values with a
-/// composition P-value.
-///
-/// NCBI passes the context index after the loop over the query's frames has advanced it, so for
-/// BLASTP (one frame) the context is the NEXT query's of the query batch (`query_batches`, each
-/// query's batch as a range: `kappa_query_batches`): its length, its length adjustment and its
-/// effective search space. For a query that is not valid the length adjustment is 0 and the
-/// search space is the `-searchsp` value (0 when not given). Reproduced (PD-LOSAT-NCBI-DEFECTS
-/// rule 2).
-///
-/// For the last query of a batch NCBI reads past the batch's contexts (heap bytes: its reports
-/// differ from run to run). LOSAT reads the query's own context there, which is what NCBI
-/// reads for that query when a copy of it follows in the same batch and the batch is searched
-/// in the same chunks (the exception of PD-LOSAT-NCBI-DEFECTS for unified P-values; the redo
-/// also ends no match early then, `ResolvedBlastpArgs::redone_match_heap`).
-///
-/// A next query whose effective search space is 0 makes NCBI's scale infinite: NCBI reports
-/// every E-value of the query before it as 0, an alignment whose E-value was 0 without an
-/// E-value (the product of 0 and infinity is not a number), and drops a match of such alignments
-/// only. With unified P-values that batch is refused (`refuse` is `Some`; the error is a
-/// `ErrorAfterBatchReports` of the batch's first query, so the reports of the batches before are
-/// written first, and its text names the two queries).
-pub(crate) fn evalue_adjust_contexts(
-    contexts: &[QueryContext],
-    search_spaces: &[SearchSpace],
-    query_batches: &[std::ops::Range<usize>],
-    options_searchsp: i64,
-    refuse: Option<UnifiedPRefusal<'_>>,
-) -> Result<Vec<EvalueAdjustContext>> {
-    let context_of = |q_idx: usize| {
-        let ctx = &contexts[q_idx];
-        if ctx.is_valid && ctx.aa_len > 0 {
-            EvalueAdjustContext {
-                query_length: ctx.aa_len as i32,
-                length_adjustment: search_spaces[q_idx].length_adjustment as i32,
-                eff_searchsp: search_spaces[q_idx].effective_space,
-            }
-        } else {
-            EvalueAdjustContext {
-                query_length: ctx.aa_len as i32,
-                length_adjustment: 0,
-                eff_searchsp: options_searchsp as f64,
-            }
-        }
-    };
-    let mut adjust_contexts = Vec::with_capacity(contexts.len());
-    for (q_idx, ctx) in contexts.iter().enumerate() {
-        let batch = &query_batches[q_idx];
-        if q_idx + 1 < batch.end {
-            let next = context_of(q_idx + 1);
-            if let Some(refusal) = refuse {
-                if ctx.is_valid && ctx.aa_len > 0 && next.eff_searchsp == 0.0 {
-                    // Before the batch's redo: none of its fetches read a header.
-                    return Err(crate::blastinput::app::ErrorAfterBatchReports::of_batch(
-                        batch.start,
-                        unified_p_without_search_space(refusal, q_idx),
-                    )
-                    .into());
-                }
-            }
-            adjust_contexts.push(next);
-        } else {
-            adjust_contexts.push(context_of(q_idx));
-        }
-    }
-    Ok(adjust_contexts)
 }
 
 #[derive(Clone)]
@@ -1109,7 +1003,6 @@ pub(crate) fn build_query_workspace(
     query_length: i32,
     length_adjustment: i32,
     effective_space: f64,
-    evalue_adjust_context: EvalueAdjustContext,
 ) -> BlastpKappaQueryWorkspace {
     let seq = BlastCompoQuerySequence::in_ncbistdaa_block(query_block.clone());
     let query = seq.data();
@@ -1125,7 +1018,6 @@ pub(crate) fn build_query_workspace(
         redo_query_info,
         query_length,
         length_adjustment,
-        evalue_adjust_context,
     }
 }
 
@@ -1336,24 +1228,28 @@ fn recompute_num_identities_impl<const BLOSUM62: bool>(
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:147-158
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:126-127,147-158
 /// `s_AdjustEvaluesForComposition`: the E-values of a match's HSPs combined with the composition
-/// P-value of the pair. `query_context` is what NCBI's `query_context` holds
-/// ([`evalue_adjust_contexts`]: the next query's values, or the query's own for the last query
-/// of a batch); its effective search space is above 0 (a batch where it is 0 is refused), so the
-/// scale is finite and above 0.
+/// P-value of the pair, scaled with the length, the length adjustment and the effective search
+/// space of the query itself.
+///
+/// NCBI documents its parameter as the query's own context (`:126-127`) but passes the one after it
+/// (`:3543`, `:3590-3592`, `:3675-3683`: the index has been advanced past the query's frames): the
+/// next query's of the batch, or bytes past the array for the last one. LOSAT does not copy that
+/// (PD-LOSAT-NCBI-DEFECTS). A query with a match has letters to score, so its search space is above
+/// 0 and the scale is finite and above 0.
 fn adjust_evalues_for_composition(
     hsp_list: &mut BlastpHspList,
     comp_p_value: f64,
-    query_context: &EvalueAdjustContext,
+    query: &BlastpKappaQueryWorkspace,
     subject_length: i32,
     lambda_ratio: f64,
 ) {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:205-209
     let _ = lambda_ratio;
-    let query_eff = (query_context.query_length - query_context.length_adjustment).max(1) as f64;
-    let subject_eff = ((subject_length - query_context.length_adjustment) as f64).max(1.0);
-    let dblen_eff = query_context.eff_searchsp / query_eff;
+    let query_eff = (query.query_length - query.length_adjustment).max(1) as f64;
+    let subject_eff = ((subject_length - query.length_adjustment) as f64).max(1.0);
+    let dblen_eff = query.redo_query_info.eff_search_space / query_eff;
     let db_to_sequence_scale = subject_eff / dblen_eff;
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:172-176
@@ -1461,7 +1357,7 @@ fn evaluate_and_purge(
         adjust_evalues_for_composition(
             hsp_list,
             comp_p_value,
-            &query_workspace.evalue_adjust_context,
+            query_workspace,
             subject_length,
             lambda_ratio.unwrap_or(1.0),
         );

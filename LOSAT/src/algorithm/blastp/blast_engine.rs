@@ -2119,9 +2119,9 @@ fn validate_requested_blastp_support(args: &ResolvedBlastpArgs) -> Result<()> {
     // frequency-ratios-only PSSMs, and the search's contexts, cutoffs, traceback, redo and later
     // rounds read them.
     // Unified P-values (a `u` after the mode, BLASTP only) run in the composition-based redo
-    // (`kappa::evalue_adjust_contexts`: each query's E-values take the lengths and the search
-    // space that NCBI 2.17.0 reads, the next query's of the batch; item X5 of line RG). A search
-    // that IDENTITY resets to mode 0 has none (`identity_cbs_reset`).
+    // (`kappa::evaluate_and_purge`: each query's E-values take the query's own lengths and search
+    // space, where NCBI 2.17.0 reads the next query's; PD-LOSAT-NCBI-DEFECTS). A search that
+    // IDENTITY resets to mode 0 has none (`identity_cbs_reset`).
     // Every composition mode runs (item SC5 of line NP). Mode 0 runs BLASTP's ordinary traceback
     // (`traceback.rs`), psiblast's first round of a FASTA query too (with psiblast's hit list
     // size, `traceback_hitlist_size`), and the PSSM's of psiblast `-in_pssm` and of its later
@@ -9075,11 +9075,10 @@ impl AllQueriesSearch<'_> {
                 // search and of its reports (`rps_hooks::batch_report_error`: a refusal of a volume's
                 // search at the first batch with a valid query, the first one NCBI searches). LOSAT
                 // searches all batches together: the batches before are searched again alone. A
-                // failure that the first search meets before its redo (unified P-values refused for a batch,
-                // `redo_run::evalue_adjust_contexts`) may come after a batch whose failure only the
-                // redo finds (`-use_sw_tback`): the search again then fails at that earlier batch,
-                // which NCBI reached first, and the batches before it are searched again in turn
-                // (review R3 of line RG item X5, M1).
+                // failure that the first search meets before its redo (`split_steps::batch_failure`)
+                // may come after a batch whose failure only the redo finds (`-use_sw_tback`): the
+                // search again then fails at that earlier batch, which NCBI reached first, and the
+                // batches before it are searched again in turn.
                 // The failing batch is the one whose first query the error names (every step of
                 // this search names it: `split_steps::batch_failure`).
                 let as_failure = |result: Result<()>| match result {
@@ -9263,9 +9262,8 @@ fn write_failed_batch(
 // (`x_block_search_refuses_nothing`): a block search would have written the reports of the
 // blocks before. A failure of a batch after the reports of the batches before
 // (`ErrorAfterBatchReports`: a search space past NCBI's `Int8`, a setup count LOSAT refuses, a
-// definition line that does not read, `-use_sw_tback`'s failed or endless redo, unified P-values
-// refused for a batch) is the block's, written as the search of all queries
-// writes it (`run_one_block`, `XBlockFailure`). Both lookup tables
+// definition line that does not read, `-use_sw_tback`'s failed or endless redo) is the block's,
+// written as the search of all queries writes it (`run_one_block`, `XBlockFailure`). Both lookup tables
 // (`AaLookupTable`, and `CompressedAaLookupTable` of blastp-fast) take it.
 // No NCBI counterpart: chooses LOSAT's path; it does not change any value NCBI computes.
 #[allow(clippy::too_many_arguments)]
@@ -9293,21 +9291,16 @@ fn x_query_block_plan(
     // reported pair is checked against the scope of the run's queries (`check_subject_finds`),
     // which a block's call, that knows its own queries alone, would refuse where NCBI writes the
     // found query.
-    // A `-use_sw_tback` search and a search with unified P-values without a search space given
-    // (`-searchsp`) run in blocks. Their failures of a batch after the reports of the batches
-    // before are the block's (`ErrorAfterBatchReports` of the call, naming the call's first query
-    // of the batch): a later batch's Smith-Waterman redo that fails NCBI's traceback
-    // (`redo_run::sw_batch_failed`; NCBI's crash there is LOSAT's refusal), the redo that NCBI
-    // never ends (LOSAT's refusal, `redo_run::sw_endless`), and the unified P-values' refusal of a
-    // batch in which a query is followed by one without a search space
-    // (`kappa::evalue_adjust_contexts`, before the batch's redo). Each reads the state of its batch
+    // A `-use_sw_tback` search runs in blocks. Its failures of a batch after the reports of the
+    // batches before are the block's (`ErrorAfterBatchReports` of the call, naming the call's first
+    // query of the batch): a later batch's Smith-Waterman redo that fails NCBI's traceback
+    // (`redo_run::sw_batch_failed`; NCBI's crash there is LOSAT's refusal), and the redo that NCBI
+    // never ends (LOSAT's refusal, `redo_run::sw_endless`). Each reads the state of its batch
     // alone, and a block holds whole batches: the redo's status of a batch starts at 0 at each
-    // batch (`x_redo_par::XSwBatch`, `smith_waterman_match::SwBatchStatus`), an E-value context is
-    // the next query's of the same batch, and the refusal's text names the two queries by their
-    // ids. `run_one_block` writes the failure as the search of all queries does: the block's
-    // batches before the failed one are searched again, and where that search fails at an earlier
-    // batch of the block (the redo's failure, which the first search only meets after the
-    // unified P-values' refusal of a later batch), that batch is the failed one in turn.
+    // batch (`x_redo_par::XSwBatch`, `smith_waterman_match::SwBatchStatus`). `run_one_block` writes
+    // the failure as the search of all queries does: the block's batches before the failed one are
+    // searched again, and where that search fails at an earlier batch of the block, that batch is
+    // the failed one in turn.
     if args.subject_finds.is_some()
         || args.query_range.is_some()
         || args.window_size < 0
@@ -15140,13 +15133,6 @@ fn search_head<'a>(
     // Each query's batch (`redo_run::kappa_query_batches`): the heaps that its redo's early
     // termination test reads.
     let kappa_query_batches = redo_run::kappa_query_batches(query_ids.len(), &query_batches);
-    let evalue_adjust_contexts = redo_run::evalue_adjust_contexts(
-        &args,
-        &contexts,
-        &search_spaces,
-        &kappa_query_batches,
-        &query_ids,
-    )?;
     // What the redo's plan and its paths read (`redo_run::RedoInputs`).
     let redo = redo_run::RedoInputs {
         args: &args,
@@ -15158,7 +15144,6 @@ fn search_head<'a>(
         gapped_params: &gapped_params,
         gapped_gumbel: &gapped_gumbel,
         kappa_query_batches: &kappa_query_batches,
-        evalue_adjust_contexts: &evalue_adjust_contexts,
         build_redo_align_params: &build_redo_align_params,
         fetch_excluded: listed_subjects
             .as_ref()

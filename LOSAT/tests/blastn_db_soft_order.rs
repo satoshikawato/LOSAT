@@ -190,25 +190,32 @@ fn two_sequences() -> [String; 2] {
     [(); 2].map(|()| sequences.next().unwrap().to_owned())
 }
 
-/// Writes `masks` (from, to and the sequence's number from 1) as algorithm 11's into `path`.
+/// Writes `masks` (from, to and the sequence's number from 1, the masks of a sequence together) as
+/// algorithm 11's into `path`.
 fn write_masks(path: &Path, masks: &[(usize, usize, usize)]) {
-    let masks: Vec<String> = masks
-        .iter()
-        .map(|(from, to, id)| format!("{{ from {from}, to {to}, id local id {id} }}"))
+    let sequences: Vec<String> = masks
+        .chunk_by(|a, b| a.2 == b.2)
+        .map(|masks| {
+            let masks: Vec<String> = masks
+                .iter()
+                .map(|(from, to, id)| format!("{{ from {from}, to {to}, id local id {id} }}"))
+                .collect();
+            format!(" packed-int {{\n{}\n }}", masks.join(",\n"))
+        })
         .collect();
     std::fs::write(
         path,
         format!(
             "Blast-db-mask-info ::= {{\n algo-id 2,\n algo-program dust,\n algo-options \"step \
-             back\",\n masks {{\n masks {{\n packed-int {{\n{}\n }}\n }},\n more FALSE\n }}\n}}\n",
-            masks.join(",\n")
+             back\",\n masks {{\n masks {{\n{}\n }},\n more FALSE\n }}\n}}\n",
+            sequences.join(",\n")
         ),
     )
     .unwrap();
 }
 
-/// The masks that leave `ranges` of sequence `id` (`length` letters) as its scan ranges, in this
-/// order (between two pairs of masks the complement leaves nothing).
+/// The masks that leave `ranges` of the first `length` letters of sequence `id` as its scan ranges, in
+/// this order (between two pairs of masks the complement leaves nothing).
 fn masks_around(ranges: &[(usize, usize)], length: usize, id: usize) -> Vec<(usize, usize, usize)> {
     ranges
         .iter()
@@ -219,7 +226,9 @@ fn masks_around(ranges: &[(usize, usize)], length: usize, id: usize) -> Vec<(usi
 /// Writes `<case>.fna` and `<case>.asnt` into `dir`: `length` letters of a fixed generator with
 /// `two_subjects`' first sequence at 0 and its second at `second` (a multiple of 512 after the start
 /// of its chunk: its diagonals keep their buckets), and masks that leave the ranges 900-1199, and
-/// 1000-1499 and 100-599 from `second`, in this order.
+/// 1000-1499 and 100-599 from `second`, in this order. The last letter has no mask: the list of a
+/// chunk's ranges ends at the first one that starts at the chunk's end or after
+/// (`SubjectSplitState::next_chunk`), as one after a mask up to the last letter would.
 fn write_one_sequence(dir: &Path, case: &str, length: usize, second: usize) {
     let mut state = 0x5EED_0006_u64;
     let mut letters: Vec<u8> = (0..length)
@@ -242,7 +251,7 @@ fn write_one_sequence(dir: &Path, case: &str, length: usize, second: usize) {
     ];
     write_masks(
         &dir.join(format!("{case}.asnt")),
-        &masks_around(&ranges, length, 1),
+        &masks_around(&ranges, length - 1, 1),
     );
 }
 

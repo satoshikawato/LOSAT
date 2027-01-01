@@ -13,7 +13,8 @@ and `to + 1` to the end, so each pair leaves the scan range `from` to `to`, and 
   second sequence, whose ranges step back).
 - `one_long`, `two_chunks`, `several_subjects` and `several_in_order`: the tests write the sequences and the masks
   (`DB_SOFT_ORDER_DIR=<dir>` keeps them); the query is `two_subjects.q.fna`. `several_in_order` has the sequences of
-  `several_subjects` with masks in the order of their start.
+  `several_subjects` with masks in the order of their start. In `one_long` and `two_chunks` the masks leave the last
+  letter of the sequence.
 
 The database of each case (`in_order` from `two_subjects.fna`, `several_in_order` from `several_subjects.fna`, `volume_1` and `volume_2` from its first and second
 sequence; the query of these cases is `two_subjects.q.fna`), then its searches (`BLAST_USAGE_REPORT=false`), each with

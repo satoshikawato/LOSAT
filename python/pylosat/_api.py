@@ -907,9 +907,9 @@ class Search:
         values are those of the row that NCBI BLAST+ writes for it (`frames` `0/0`, an empty `btop`,
         the title of the subject before it). The command line searches all queries in one run, this
         call one query batch at a time: after the first batch a value can differ where a database
-        sequence has the id of another or the generated id of a query (`Query_2`), and `qcovs` and
-        `qcovus` can be refused where only a later batch shows that two sequences with matching ids
-        are copies of one record.
+        sequence has the id of another or the generated id of a query (`Query_2`), and outside
+        `blastn` and `tblastx` `qcovs` and `qcovus` can be refused where only a later batch shows
+        that two sequences with matching ids are copies of one record.
         """
         formats = _formats(outfmt)
         chosen = _columns(columns, formats)

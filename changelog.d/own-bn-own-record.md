@@ -1,0 +1,8 @@
+- `blastn` (every `-task`) shows the sequence that was really hit, whatever its ID, as `tblastx` does: a hit has the title, IDs,
+  length, percent identity, letters and database masks of that sequence, in every output format, SAM and the archive included,
+  with `-db` and `-subject`. This helps where two sequences share an ID, where a query and a subject do (a search of a file
+  against itself with `-parse_deflines`), and where `-db` lists a database made with `-parse_seqids` beside one made without.
+  NCBI BLAST+ 2.17.0 looks each hit up again by its ID there. It can show another sequence's title, length, identity, letters,
+  clipping or masks, write `Unknown`, write two sequences as one hit, or stop. Many such searches that LOSAT refused now run.
+  Scores, E-values and the hits found do not change; coordinates change only with `-subject_loc`, as for `tblastx`
+  ([record](docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2700.md)).

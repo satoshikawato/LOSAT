@@ -6309,7 +6309,7 @@ Scheduling (each value computed by one thread with the original function; order 
   `LOSAT/tests/blastn_diag_lv.rs` (`the_lean_folds_give_the_same_report`).
   Evidence (ws, node 1 timed, dev f664ceee against perf/dc-fold-lean 33397e4a, medians of the per-pair ratios,
   pairs in rotated order, every output dev's; v4-A15 ab9 and the many-pair runs fin6), taken with a memo of the
-  latest insert of each bucket of the diagonal hash, since removed (#<PR>), and not by this switch alone: 31,168
+  latest insert of each bucket of the diagonal hash, since removed (#2740), and not by this switch alone: 31,168
   dmel cDNAs against 3 Mb of dmel genome with `-subject`, 16 threads 1.842 -> 1.611 s (x0.872, 8 of 8 pairs), 8
   threads 3.083 -> 2.660 s (x0.862), 1 thread x0.998 (then the reference fold); the same queries against that genome
   as `-db`, 16 threads 2.065 -> 1.786 s (x0.864); 1,775 cDNAs x0.890 (16 threads, 60 pairs); 236 cDNAs x0.995 /

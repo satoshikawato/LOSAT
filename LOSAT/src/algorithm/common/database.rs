@@ -12891,12 +12891,18 @@ fn prefetch_selection<'s>(
     // subjects of `ParsedSubject::hidden_by_query`, whose lookups then neither stop nor fail it;
     // this one acts on the subjects left (no find noted, as in the programs without
     // `PrefetchQueries::finding`, such as BLASTX and TBLASTN), after `stops`, and only on a load
-    // that would write a text.
+    // that would write a text. A subject that is its own record (BLASTP, RPSBLAST and TBLASTX
+    // write every hit as the sequence that was hit, `ParsedSubject::own_record`) is never taken:
+    // its Seq-align id names the record itself, which no query of the scope takes the place of,
+    // so its load writes its text of a damaged taxonomy file wherever the id meets a query's
+    // (NCBI 2.17.0 with other ids for the query and the hit, review 2 of PR 2709, N1,
+    // 2027-01-01).
     let load_texts = std::cell::OnceCell::new();
     let query_scope = std::cell::OnceCell::new();
     let taken_by_query = |subject: &PrefetchSubject<'_>| {
         subject.parsed.is_some_and(|parsed| {
-            !subject.stops()
+            parsed.own_record().is_none()
+                && !subject.stops()
                 && parsed.load_writes_text(*load_texts.get_or_init(|| run.loads_can_post(db)))
                 && queries.surely_finds(parsed.reported_keys(), &query_scope)
         })

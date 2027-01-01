@@ -4672,6 +4672,67 @@ fn only_a_query_found_by_the_id_itself_takes_a_subject_from_the_prefetch() {
     assert_eq!(text(&[]), written);
 }
 
+/// A subject that is its own record (BLASTP's, RPSBLAST's and TBLASTX's hits, `ParsedSubject::into_own`)
+/// is never taken from the prefetch's loads by a query that holds its id: its load reads the
+/// record itself and writes its text of the damaged taxonomy database, as where no query has the
+/// id (the fixture and the queries of `only_a_query_found_by_the_id_itself_takes_a_subject_from_the_prefetch`;
+/// NCBI 2.17.0 blastp with other ids for the query and the hit writes the text, review 2 of PR 2709,
+/// N1, 2027-01-01).
+#[test]
+fn a_subject_that_is_its_own_record_is_not_taken_from_the_prefetch_by_a_query() {
+    use crate::seqid::relation::QueryIndex;
+    let cwd = empty_cwd("pfwown");
+    let db = db_search("x7r/pweak_tax", Some(&variant("bad_magic")), &cwd);
+    let parsed = parsed_subjects(&db);
+    let named = parsed
+        .iter()
+        .position(|subject| {
+            subject.alignment_fasta() == b"sp|P0C000|NAMEA_HUMAN"
+                && subject.load_writes_text(true)
+                && !subject.load_writes_text(false)
+        })
+        .expect("sp|P0C000|NAMEA_HUMAN with a taxid") as u32;
+    let own = parsed[named as usize].clone().into_own(named);
+    assert_eq!(own.own_record(), Some(named));
+    let text = |subject: &crate::report::db_subject::ParsedSubject, queries: &[&str]| {
+        let ids: Vec<_> = queries
+            .iter()
+            .map(|text| {
+                crate::seqid::parse::seq_id_from_text(
+                    text.as_bytes(),
+                    crate::seqid::accguide::parse_flags::ANY_RAW,
+                    &mut |_| {},
+                )
+                .expect("a Seq-id")
+            })
+            .collect();
+        let scope = || QueryIndex::of_shown(ids.iter().enumerate());
+        let batch = [PrefetchSubject::unflipped(named, Some(subject))];
+        let posts = batch_prefetch(
+            &db,
+            &TaxdbRun::default(),
+            std::iter::empty(),
+            batch,
+            "BLASTP",
+            &PrefetchQueries::new(0, Some(0), &scope),
+        )
+        .unwrap();
+        String::from_utf8(posts.text()).unwrap()
+    };
+    let written = "Error: [blastp] Error: Tax database file has wrong magic number.\n";
+    // The control: the other program's subject is taken by the query of its id.
+    assert_eq!(
+        text(&parsed[named as usize], &["sp|P0C000|NAMEA_HUMAN"]),
+        ""
+    );
+    assert_eq!(text(&own, &["sp|P0C000|NAMEA_HUMAN"]), written);
+    assert_eq!(
+        text(&own, &["sp|P0C000|NAMEA_HUMAN", "sp|P0C000|NAMEA_HUMAN"]),
+        written
+    );
+    assert_eq!(text(&own, &[]), written);
+}
+
 // Review 1 of line RG item X7-1r, D1: the prefetch keeps a stopping subject whose load would
 // write a text and whose own id a query of the batch's scope holds (form B leaves out only the
 // loads of the others), so `prefetch_stop` has its stopping subject and refuses it as a stop that

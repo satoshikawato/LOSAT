@@ -1721,6 +1721,10 @@ fn x_claim_subject_chunks<const UNGAPPED: bool, const HARD: bool, const DEFERRED
         if DEFERRED && deferred.is_some_and(StageBlock::x_failed) {
             return found;
         }
+        // A job's first chunk: its claimant searches the whole job (`XChunkClaims::claimant`).
+        if i == 0 || job_ends.binary_search(&i).is_ok() {
+            scratches.1.diag_hash.spec_stretch_begin();
+        }
         let known = start.as_ref().filter(|_| i == 0);
         if let Some(start) = known {
             scratches.1.diag_hash.begin_exact(start);
@@ -1811,6 +1815,8 @@ pub(super) fn collect_subject_prelim<
         ..
     } = subject;
     let mut combined_prelim_hits: Vec<PrelimHit> = Vec::new();
+    // The chunks that this table searches itself (a job on the pool is a stretch of its own).
+    subject_scratch.diag_hash.spec_stretch_begin();
     // The bytes at hand of a deferred sequence: none yet, so its first chunk's are read.
     let mut window = deferred_window::<DEFERRED>(deferred);
     let mut held = HeldLetters::none(subject);
@@ -2021,6 +2027,7 @@ pub(super) fn collect_subject_prelim<
                             .par_iter()
                             .enumerate()
                             .map_init(new_scratches, |state, (job_index, job)| {
+                                state.1.diag_hash.spec_stretch_begin();
                                 let mut known = job_index == 0 && begin_known(&mut state.1);
                                 let mut lists = Vec::with_capacity(job.len());
                                 search_job::<UNGAPPED, HARD, DEFERRED>(
@@ -2045,6 +2052,7 @@ pub(super) fn collect_subject_prelim<
                             .par_iter()
                             .enumerate()
                             .map_init(new_scratches, |state, (index, chunk)| {
+                                state.1.diag_hash.spec_stretch_begin();
                                 let known = index == 0 && begin_known(&mut state.1);
                                 // Empty after a failed read.
                                 let mut found = (Vec::new(), HandOver::Nothing);

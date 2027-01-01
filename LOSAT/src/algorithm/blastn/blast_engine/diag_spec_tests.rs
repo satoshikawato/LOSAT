@@ -129,7 +129,7 @@ type Chunk = (i32, Vec<Hit>);
 
 /// The search of a sequence on `h`: every chunk's decisions, and its end.
 fn search(h: &mut DiagHashTable, chunks: &[Chunk]) -> Vec<Vec<Decision>> {
-    search_with(h, chunks, ROOMY, 0)
+    search_with(h, chunks, Some(ROOMY), 0)
 }
 
 /// The bytes and the letters that no chunk of these tests spends on its notes.
@@ -148,21 +148,25 @@ fn spend_left(h: &DiagHashTable) -> Option<(usize, u64)> {
     spec.room.map(|room| (room, spec.walk))
 }
 
-/// `search` whose chunks may `spend` so much on their notes each (`allow`). With `parts`, the second half of a
+/// `search` whose chunks may `spend` so much on their notes each (`allow`; `None`: what
+/// `spec_chunk_begin` gives them, in one stretch). With `parts`, the second half of a
 /// chunk's hits on a table without the history is a stage split into so many partitions
 /// (`x_pair_seed_part.rs`).
 fn search_with(
     h: &mut DiagHashTable,
     chunks: &[Chunk],
-    spend: (usize, u64),
+    spend: Option<(usize, u64)>,
     parts: usize,
 ) -> Vec<Vec<Decision>> {
     let mut dto = 0i32;
     let mut decisions = Vec::new();
+    h.spec_stretch_begin();
     for (len, hits) in chunks {
         let len = *len as usize;
         h.spec_chunk_begin(len);
-        allow(h, spend);
+        if let Some(spend) = spend {
+            allow(h, spend);
+        }
         let split = h.is_spec() && parts > 0;
         let cut = if split { hits.len() / 2 } else { hits.len() };
         let mut got: Vec<Decision> = hits[..cut].iter().map(|&hit| one_hit(h, hit)).collect();
@@ -817,7 +821,7 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
                 _ => ROOMY,
             };
             let parts = [0, 0, 2, 8, 3][sequence % 5];
-            let got = search_with(&mut worker, &chunks, spend, parts);
+            let got = search_with(&mut worker, &chunks, Some(spend), parts);
             let found = worker.hand_over(known);
             assert!(worker.spec.is_some(), "the next sequence has no history");
             let (stepped, dropped) = match &found {
@@ -953,6 +957,7 @@ fn notes_never_hold_more_than_the_packed_sequence() {
     for (case, (len, hits)) in repeat_cases(&mut rng).into_iter().enumerate() {
         let most = len as usize / 4 + FIXED_BYTES;
         worker.begin_spec();
+        worker.spec_stretch_begin();
         worker.spec_chunk_begin(len as usize);
         assert_eq!(spend_left(&worker), Some((most, len as u64)));
         allow(&mut worker, (most, ROOMY.1));
@@ -980,6 +985,149 @@ fn notes_never_hold_more_than_the_packed_sequence() {
     }
     eprintln!("chunks with notes {kept}, that dropped them {given_up}");
     assert!(kept > 0 && given_up > 0);
+}
+
+/// The bytes of the notes of each chunk that `found` hands over, and whether it dropped them.
+fn notes_in(found: &HandOver) -> Vec<(usize, bool)> {
+    let HandOver::Searched(found) = found else {
+        return vec![(0, false)];
+    };
+    let mut left = found.chunks();
+    std::iter::from_fn(|| next_chunk(&mut left))
+        .map(|chunk| {
+            let buckets: Vec<_> = chunk.histories().collect();
+            let bytes = buckets.iter().map(|b| 4 * b.notes.len()).sum();
+            (bytes, dropped(&buckets))
+        })
+        .collect()
+}
+
+/// A sequence that hard masks cut into many short chunks: the notes of all its chunks so far hold at
+/// most a quarter of a byte for each of their letters and the bytes of the table's fixed arrays once,
+/// also where a stage is split. Searched in jobs of 50 chunks by another table, as the pool does, each
+/// job does, whatever that table searched before it. A chunk past that drops its notes alone, and every
+/// form gives the one-thread decisions.
+#[test]
+fn the_notes_of_many_short_chunks_share_one_room() {
+    const JOB: usize = 50;
+    let mut rng = Rng(0xBF58_476D_1CE4_E5B9);
+    let (mut kept, mut given_up, mut kept_after) = (0, 0, 0);
+    let (mut stand, mut again) = (0, 0);
+    for case in 0..8 {
+        let mut ncbi = DiagHashTable::new(0);
+        let mut checks = [OrdinalCheck::new(0), OrdinalCheck::new(0)];
+        let mut worker = DiagHashTable::new(0);
+        let mut chunk_table = DiagHashTable::new(0);
+        worker.begin_spec();
+        chunk_table.begin_spec();
+        for sequence in 0..3 {
+            let chunks: Vec<Chunk> = (0..3 * JOB)
+                .map(|_| {
+                    let len = 400 + rng.below(1200);
+                    let hits = match rng.below(4) {
+                        0 => repeat_hits(&mut rng, len, 60, (171, 30), 40),
+                        1 => repeat_hits(&mut rng, len, 60, (512, 6), 700),
+                        _ => chunk_hits(&mut rng, len, false),
+                    };
+                    (len, hits)
+                })
+                .collect();
+            let want = search(&mut ncbi, &chunks);
+            // The chunks of `notes` are those of `chunks` from a stretch's start on.
+            let mut holds = |chunks: &[Chunk], notes: &[(usize, bool)], at: &str| {
+                assert_eq!(chunks.len(), notes.len(), "{at}");
+                let (mut letters, mut bytes, mut before) = (0, 0, false);
+                for ((len, _), &(more, dropped)) in chunks.iter().zip(notes) {
+                    letters += *len as usize;
+                    bytes += more;
+                    let most = letters / 4 + FIXED_BYTES;
+                    assert!(bytes <= most, "{at}: {bytes} bytes of {most}");
+                    kept += usize::from(more > 0);
+                    given_up += usize::from(dropped);
+                    kept_after += usize::from(before && more > 0);
+                    before |= dropped;
+                }
+            };
+            let at = format!("case {case}, sequence {sequence}");
+            let got = search_with(&mut worker, &chunks, None, [0, 3][case % 2]);
+            let alone = worker.hand_over(false);
+            holds(&chunks, &notes_in(&alone), &at);
+            // The jobs in any order on one table: what each hands over is the same.
+            let mut jobs = |order: [usize; 3]| {
+                let mut found = [const { Vec::new() }; 3];
+                for job in order {
+                    chunk_table.spec_stretch_begin();
+                    for (len, hits) in chunks.chunks(JOB).nth(job).expect("three jobs") {
+                        let (mut dto, len) = (0, *len as usize);
+                        chunk_table.spec_chunk_begin(len);
+                        let got: Vec<_> = (hits.iter())
+                            .map(|&hit| one_hit(&mut chunk_table, hit))
+                            .collect();
+                        let h = &mut chunk_table;
+                        advance_diag_table_offset(&mut dto, 0, len, false, &mut [], &mut [], h);
+                        found[job].push((got, chunk_table.hand_over(false)));
+                    }
+                }
+                found
+            };
+            let (found, other) = (jobs([0, 1, 2]), jobs([2, 0, 1]));
+            let notes = |found: &[(Vec<Decision>, HandOver)]| {
+                (found.iter())
+                    .flat_map(|(_, found)| notes_in(found))
+                    .collect::<Vec<_>>()
+            };
+            let mut got_in_jobs = Vec::new();
+            let mut found_in_jobs = Vec::new();
+            for (job, (found, other)) in found.into_iter().zip(&other).enumerate() {
+                let notes_found = notes(&found);
+                assert_eq!(notes_found, notes(other), "{at}: job {job}");
+                let chunks = chunks.chunks(JOB).nth(job).expect("three jobs");
+                holds(chunks, &notes_found, &format!("{at}, job {job}"));
+                for (got, found) in found {
+                    got_in_jobs.push(got);
+                    found_in_jobs.push(found);
+                }
+            }
+            // (As one record: `append_spec_chunks` has no form in a build without threads.)
+            let in_jobs = HandOver::Searched(Packed::of(&searched_in(found_in_jobs)));
+            for ((found, got), check) in [(alone, &got), (in_jobs, &got_in_jobs)]
+                .into_iter()
+                .zip(&mut checks)
+            {
+                match settle(check, found, &chunks, (got, &want), &ncbi) {
+                    Settled::Again | Settled::AgainAlike => again += 1,
+                    _ => stand += 1,
+                }
+            }
+        }
+    }
+    eprintln!(
+        "chunks with notes {kept} (after one without them {kept_after}), that dropped them {given_up}; \
+         sequences that stand {stand}, searched again {again}"
+    );
+    for reached in [kept, kept_after, given_up, stand, again] {
+        assert!(reached > 0);
+    }
+}
+
+/// One record of the chunks that `found` hands over one by one.
+fn searched_in(found: Vec<HandOver>) -> Searched {
+    let mut all = Searched::default();
+    for found in found {
+        match found {
+            HandOver::Quiet { len, scans } => {
+                all.words.push(len);
+                all.counts.scans += u64::from(scans);
+            }
+            HandOver::Searched(found) => {
+                all.words.extend_from_slice(found.chunks());
+                all.counts += found.counts();
+            }
+            found => panic!("a chunk's record: {found:?}"),
+        }
+    }
+    all.asks = true;
+    all
 }
 
 /// The extensions of the rejected hits that a chunk notes walk at most its length and the letters that
@@ -1041,7 +1189,7 @@ fn a_chunk_that_drops_its_notes_passes_by_length_or_is_searched_again() {
             for cells in [0, 1, 3, 40] {
                 let mut worker = DiagHashTable::new(0);
                 worker.begin_spec();
-                let got = search_with(&mut worker, &chunks, (120, ROOMY.1), parts);
+                let got = search_with(&mut worker, &chunks, Some((120, ROOMY.1)), parts);
                 let found = worker.hand_over(false);
                 let HandOver::Searched(searched) = &found else {
                     panic!("a chunk that asks");

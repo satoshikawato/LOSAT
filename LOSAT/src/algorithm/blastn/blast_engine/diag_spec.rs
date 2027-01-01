@@ -162,12 +162,24 @@
 //! of a bucket whose reach is 0, and none of a chunk whose scan stepped back into a closed run (the
 //! largest reach): its sequence is searched again.
 //!
-//! What the notes may cost is bounded by what is there without them, for each chunk (`spend`):
-//! - their bytes by a quarter of the chunk's letters, as its packed sequence has, and the table's fixed
-//!   arrays, the heads of its chains and the states of its buckets (`FIXED_BYTES`; `Spec::room`);
-//! - the letters that the extensions of noted rejected hits walk by the chunk's letters and those that
-//!   its own extensions walked, as a search again scans the one and walks the other (`Spec::walk`). A
-//!   noted insert walks nothing more.
+//! What the notes may cost is bounded by what is there without them (`spend`):
+//! - their bytes, over the chunks of a stretch, by a quarter of the letters of its chunks so far, as
+//!   their packed sequence has, and once by the table's fixed arrays, the heads of its chains and the
+//!   states of its buckets (`FIXED_BYTES`; `Spec::room`). A stretch is the chunks of one sequence that a
+//!   table searches one after another (`spec_stretch_begin`): the sequence, or, where the pool's threads
+//!   search its chunks, a job of them. What a chunk leaves of the room the next ones have;
+//! - the letters that the extensions of a chunk's noted rejected hits walk by the chunk's letters and
+//!   those that its own extensions walked, as a search again scans the one and walks the other
+//!   (`Spec::walk`). A noted insert walks nothing more.
+//!
+//! The notes wait for the hand-over of their sequence, which hard masks can cut into very many short
+//! chunks, so a chunk has no fixed part of its own. The jobs of a sequence are known before its search
+//! (`prelim_subject.rs`, `job_takes`: at most `MAX_DBSEQ_LEN` letters, and two that follow each other
+//! have more), so which chunks drop their notes does not depend on which thread takes a job, nor when
+//! (only a stage split among idle threads can drop more, below); and the jobs that wait for the merge of
+//! an earlier one are bounded as the merged ones are. The fixed part is a small share of the quarter of
+//! a job of that many letters, so the notes of a sequence hold little more than a quarter of a byte for
+//! each of its letters and the fixed part once.
 //!
 //! An extension counts as the letters of the segment that it found, on both sides of that bound. It
 //! also reads letters past the segment's ends until its score has dropped by the X-drop; the chunk's
@@ -175,8 +187,8 @@
 //! strict one on the time: the notes can take longer than a search again where the noted hits read
 //! more past their segments than the chunk's own do, as with a very large `-xdrop_ungap`.
 //!
-//! When a chunk passes one of the two, as it does in tandem repeats of a short unit, it drops all its
-//! notes and takes no more, and no rejected hit is extended for them (`drop_notes`). Its buckets keep
+//! When a chunk would pass one of the two, as it does in tandem repeats of a short unit, it drops all
+//! its notes and takes no more, and no rejected hit is extended for them (`drop_notes`). Its buckets keep
 //! their reach, which needs no notes: the check passes the chunk by the lengths, or the sequence is
 //! searched again. So the results never depend on when a chunk drops its notes.
 //!
@@ -213,10 +225,10 @@
 //! bytes, 4 for the word's length, and 16 for each run that needs its notes, for each cell it wrote
 //! before its question (at most its inserts there) and for each hit noted after: the hits that
 //! insert, and at most the rejected ones (and 16 for the runs after the last of them). The notes of
-//! a chunk are at most a quarter of a byte for each of its letters, as the packed chunk is, and
-//! `FIXED_BYTES` ("The replay"). While a chunk is searched they are in buffers of their buckets, which
-//! can have as much room again as they grow, and which its end gives back. A record is one heap block
-//! with 36 bytes more (`Packed`). A sequence's
+//! a stretch of chunks are at most a quarter of a byte for each of its letters, as the packed chunks
+//! are, and `FIXED_BYTES` once ("The replay"). While a chunk is searched they are in buffers of their
+//! buckets, which can have as much room again as they grow, and which its end gives back. A record is
+//! one heap block with 36 bytes more (`Packed`). A sequence's
 //! entry in the block's list of results is 56 bytes (32 without the hand-over). The blocks of a
 //! database count all of it within their bound (`x_waiting_bytes`).
 //!
@@ -389,8 +401,8 @@ const CELL: u32 = 16;
 const fn bytes_of(n: usize) -> usize {
     n * std::mem::size_of::<Note>()
 }
-/// The bytes that a table takes for its buckets whatever its hits are: a chunk's notes may take as
-/// many, and a quarter of one for each of its letters (module doc, "The replay").
+/// The bytes that a table takes for its buckets whatever its hits are: the notes of a stretch of chunks
+/// may take as many, and a quarter of one for each of its letters (module doc, "The replay").
 const FIXED_BYTES: usize =
     DiagCells::HEADS_BYTES + DIAGHASH_NUM_BUCKETS * std::mem::size_of::<SpecBucket>();
 /// The first search rejected the hit (else it inserted).
@@ -536,6 +548,9 @@ pub(super) struct Spec {
     /// The bytes that the chunk's notes may still take (module doc, "The replay"); `None` when it keeps
     /// none any more, and between two chunks.
     room: Option<usize>,
+    /// The bytes that the notes of the stretch's chunks before this one left of the room of all chunks
+    /// so far, this one's included.
+    stretch_room: usize,
     /// The letters that the extensions of rejected hits may still walk for the notes: the chunk's
     /// length, and those that its own extensions walk (`note_walked`).
     walk: u64,
@@ -560,6 +575,7 @@ impl Spec {
             buckets: vec![SpecBucket::default(); DIAGHASH_NUM_BUCKETS],
             notes: vec![Vec::new(); DIAGHASH_NUM_BUCKETS],
             room: None,
+            stretch_room: FIXED_BYTES,
             walk: 0,
             closed_level: i32::MIN,
             stale_below: i32::MIN,
@@ -764,6 +780,7 @@ impl Spec {
         let words = &mut self.found.words;
         let start = words.len();
         words.extend([len | HISTORIES, 0]);
+        let mut note_bytes = 0;
         for bucket in buckets_in(std::mem::take(&mut self.several)) {
             let b = &mut self.buckets[bucket];
             let mut notes = std::mem::take(&mut self.notes[bucket]);
@@ -779,10 +796,7 @@ impl Spec {
                 if b.before > 1 {
                     notes.extend([b.before, 0, 0, RUN]);
                 }
-                if crate::utils::xstats::on() {
-                    let bytes = std::mem::size_of_val(notes.as_slice()) as u64;
-                    X_NOTE_BYTES.fetch_add(bytes, Ordering::Relaxed);
-                }
+                note_bytes += std::mem::size_of_val(notes.as_slice());
             }
             push_history(
                 words,
@@ -795,6 +809,11 @@ impl Spec {
             );
         }
         words[start + 1] = (words.len() - start - 2) as u32;
+        // (What is handed over is at most what `spend` counted, which is at most the room.)
+        self.stretch_room = self.stretch_room.saturating_sub(note_bytes);
+        if crate::utils::xstats::on() {
+            X_NOTE_BYTES.fetch_add(note_bytes as u64, Ordering::Relaxed);
+        }
         self.closed_level = i32::MIN;
         self.stale_below = i32::MIN;
     }
@@ -1512,12 +1531,23 @@ impl DiagHashTable {
         debug_assert!((self.spec.as_ref()).is_some_and(|spec| spec.several == [0; LANES]));
     }
 
+    /// The start of a stretch on a table searched without the history: of the chunks of a sequence that
+    /// it searches one after another, whose notes share their room (module doc, "The replay"). Nothing
+    /// on any other table.
+    #[inline]
+    pub(super) fn spec_stretch_begin(&mut self) {
+        if let Some(spec) = self.spec.as_deref_mut() {
+            spec.stretch_room = FIXED_BYTES;
+        }
+    }
+
     /// The start of a chunk of `len` letters, on a table searched without the history: what its notes
     /// may cost (`Spec::room`, `Spec::walk`). Nothing on any other table.
     #[inline]
     pub(super) fn spec_chunk_begin(&mut self, len: usize) {
         if let Some(spec) = self.spec.as_deref_mut() {
-            spec.room = Some(len / 4 + FIXED_BYTES);
+            spec.stretch_room += len / 4;
+            spec.room = Some(spec.stretch_room);
             spec.walk = len as u64;
         }
     }
@@ -1692,6 +1722,7 @@ impl DiagHashTable {
                 buckets: from.buckets.clone(),
                 notes: from.notes.clone(),
                 room: from.room,
+                stretch_room: from.stretch_room,
                 walk: from.walk,
                 closed_level: from.closed_level,
                 stale_below: from.stale_below,

@@ -20,8 +20,8 @@
 // (AHEAD of the page before), not to a thread. A thread that would wait for a page of a read in order reads the pages
 // after it meanwhile (`readOn`): the more threads wait, the more reads of the Blobs run side by side, which is what makes
 // them fast (Chromium: one worker reads 0.3 GB/s in pieces of 1 MiB, 16 workers 1.3 GB/s). They read at most a quarter
-// of what the store begins with ahead (one read for each thread), so that what was read ahead is still kept when its read
-// comes, also beside the reads of an index.
+// of what the store begins with ahead (one read for each thread), so that the letters read ahead are still kept when their
+// read comes, also beside the reads of an index.
 //
 // Memory. A run begins with KEEP_BYTES for each of its threads. A page that must make room is one that no thread used
 // lately (`frame`, the clock algorithm). A page that was used, went and is read again shows that more memory would have

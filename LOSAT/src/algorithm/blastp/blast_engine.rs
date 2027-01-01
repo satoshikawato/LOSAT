@@ -2718,15 +2718,16 @@ fn record_tabular_ids(
 }
 
 /// The tabular ids of the subjects `set` under `-parse_deflines` (`record_tabular_ids`, made once
-/// for the whole set), with the `parsed` records of the set's subjects. The refusal of the first
-/// record whose ids LOSAT refuses, as one call that reads the set's records meets it first.
+/// for the whole set, from the set's one table of records: that of `own`'s kind), with the
+/// `parsed` records of the set's subjects. The refusal of the first record whose ids LOSAT
+/// refuses, as one call that reads the set's records meets it first.
 fn parsed_ids_of<'a>(
     set: FastaSubjects<'a>,
-    show_gis: bool,
+    (show_gis, own): (bool, bool),
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     program: &str,
 ) -> Result<crate::blastinput::coded_subjects::ParsedIdsOf<'a>> {
-    let ids = set.parsed_ids(show_gis, record_tabular_ids);
+    let ids = set.parsed_ids((show_gis, own), record_tabular_ids);
     if let Some((index, problem)) = ids.problem {
         let subject = parsed[index]
             .as_ref()
@@ -16508,8 +16509,12 @@ fn prefetch_call<'a>(
                     let set = subject_source
                         .fasta()
                         .expect("a call with parsed records has a subject set");
-                    let ids =
-                        parsed_ids_of(set, args.show_gis, records_parsed, args.program_name())?;
+                    let ids = parsed_ids_of(
+                        set,
+                        (args.show_gis, args.shows_own_records()),
+                        records_parsed,
+                        args.program_name(),
+                    )?;
                     set_accessions = ids.accessions;
                     ids.ids.into()
                 }

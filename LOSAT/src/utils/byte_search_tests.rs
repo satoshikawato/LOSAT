@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 /// The texts of the search tests (also of `ncbi_str`'s `NStr::Replace` and `PrintableString`,
 /// and of the header writer): lengths across one and two blocks of `find_first` and beyond, from
@@ -6,24 +7,16 @@ use super::*;
 /// bytes that makeblastdb's titles and the report's titles search for, and texts of every byte.
 pub(crate) fn search_texts() -> Vec<Vec<u8>> {
     const ALPHABET: &[u8] = b"ab\\t\x01\t. [";
-    let mut state: u64 = 0x2545_f491_4f6c_dd1d;
-    let mut next = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
     let mut texts = Vec::new();
     for len in (0..=100).chain([127, 128, 129, 300]) {
         for round in 0..12 {
             // Some texts draw from the first two letters only, where every needle of them
             // occurs many times and overlaps itself; some from every byte.
             let text = match round % 4 {
-                0 => (0..len).map(|_| ALPHABET[(next() % 2) as usize]).collect(),
-                1 => (0..len).map(|_| next() as u8).collect(),
-                _ => (0..len)
-                    .map(|_| ALPHABET[(next() % ALPHABET.len() as u64) as usize])
-                    .collect(),
+                0 => (0..len).map(|_| ALPHABET[random.below(2_usize)]).collect(),
+                1 => (0..len).map(|_| random.next() as u8).collect(),
+                _ => random.picks(ALPHABET, len),
             };
             texts.push(text);
         }

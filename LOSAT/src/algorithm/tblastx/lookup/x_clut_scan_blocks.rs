@@ -1,18 +1,21 @@
 //! The block scan of LOSAT_X_CLUTBLOCK (`x_clut_scan.rs`, whose module text describes it): its list,
-//! the lister of each target (`x_list_avx2`, `x_list_neon`) and the scan of the ranges by blocks.
+//! the lister of each target (`x_list_avx2`, `x_list_neon`, `x_list_wasm`) and the scan of the
+//! ranges by blocks.
 
 use super::*;
+use crate::algorithm::blastn::alignment::gapped::x_same_matrix;
 use crate::algorithm::tblastx::x_scan_byte::vector::{X_LIST_STEP, X_MASK_POS};
 use crate::algorithm::tblastx::x_scan_byte::vector_detected;
-use crate::utils::x_hint::prefetch;
+use crate::utils::x_hint::{prefetch, X_HINT};
 use std::cell::RefCell;
 
 // No NCBI counterpart: reads LOSAT_X_CLUTBLOCK once and the CPU's features; it does not change any
 // value NCBI computes.
 /// EXPERIMENT (LOSAT_X_CLUTBLOCK): whether the scans of the compressed tables of tblastn and blastx
 /// run by blocks (module text): a switch of the strict set, on unless it is `0`, on CPUs with the
-/// vector forms (`vector_detected`: AVX2 and POPCNT on x86-64, always on aarch64) only.
-pub(super) fn x_block_scan_on() -> bool {
+/// vector forms (`vector_detected`: AVX2 and POPCNT on x86-64, always on aarch64 and on wasm32
+/// built with simd128) only.
+pub(in crate::algorithm::tblastx) fn x_block_scan_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| vector_detected() && crate::utils::xswitch::on("LOSAT_X_CLUTBLOCK"))
 }
@@ -62,7 +65,7 @@ impl XScanList {
         }
         if self.checked_word != W
             || self.checked_alphabet != table.alphabet
-            || self.checked != *table.scaled
+            || !x_same_matrix(&self.checked, table.scaled)
         {
             self.checked = *table.scaled;
             self.checked_alphabet = table.alphabet;
@@ -445,6 +448,177 @@ unsafe fn x_list_neon<const W: usize>(
 #[cfg(target_arch = "aarch64")]
 use x_list_neon as x_list;
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:274-341
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:859-909
+// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:55-57 (PV_TEST)
+/// `x_list_neon`'s listing with simd128: the same arguments, starts, entries and steps of sixteen
+/// starts. The digits come from two `swizzle`s, a compare marks the codes from 32. The pairs of
+/// digits are formed once, into an array of their own, before the steps: simd128 has no multiply of
+/// 8-bit lanes, so a step's sixteen pairs take two widening multiplies and a narrowing.
+///
+/// # Safety
+///
+/// `digits` is `x_scan_digits::<W>` of `table`'s letters where [`XScanTable::covers`] holds (the
+/// loads read the presence bits of indexes below `A^W` without bounds checks).
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+unsafe fn x_list_wasm<const W: usize>(
+    table: &XScanTable<'_>,
+    digits: &[u8; 32],
+    letters: &[u8],
+    b0: u32,
+    index: &mut [u32],
+    s_off: &mut [u32],
+) -> usize {
+    use std::arch::wasm32::*;
+    use std::mem::MaybeUninit;
+    const { assert!(matches!(W, 5..=7)) };
+    /// Starts a step.
+    const STEP: usize = 16;
+    /// The letters of a block in whole steps, and one step past them.
+    const ROOM: usize = (X_SCAN_BLOCK + 6).next_multiple_of(STEP) + STEP;
+    let n = letters.len() + 1 - W;
+    // Each step stores its indexes at its starts and eight offsets at the list's end, twice.
+    let places = n.next_multiple_of(STEP);
+    assert!(n <= X_SCAN_BLOCK && index.len() >= places && s_off.len() >= places);
+    debug_assert!(table.covers::<W>());
+    let a = table.alphabet;
+    let mut digit = [MaybeUninit::<u8>::uninit(); ROOM];
+    let mut mark = [MaybeUninit::<u8>::uninit(); ROOM];
+    let mut pair = [MaybeUninit::<u8>::uninit(); ROOM];
+    let (digit, mark, pair) = (
+        digit.as_mut_ptr().cast::<u8>(),
+        mark.as_mut_ptr().cast::<u8>(),
+        pair.as_mut_ptr().cast::<u8>(),
+    );
+    let top = u8x16_splat((a - 1) as u8);
+    let a1 = u8x16_splat(a as u8);
+    let a2 = u8x16_splat((a * a) as u8);
+    // SAFETY: 32 digits; each load of `letters` reads 16 letters of it or of a copy; the three
+    // arrays are written from 0 to the letters' whole steps and one step on, at most ROOM (a pair
+    // reads one digit past its step).
+    unsafe {
+        let lo = v128_load(digits.as_ptr().cast());
+        let hi = v128_load(digits.as_ptr().add(16).cast());
+        let mut k = 0usize;
+        while k < letters.len() {
+            let input = if k + STEP <= letters.len() {
+                v128_load(letters.as_ptr().add(k).cast())
+            } else {
+                let mut tail = [0xFFu8; STEP];
+                tail[..letters.len() - k].copy_from_slice(&letters[k..]);
+                v128_load(tail.as_ptr().cast())
+            };
+            // `swizzle` gives 0 for a place from 16: a code below 32 is read by one of the two, a
+            // code from 32 by none.
+            let mapped = v128_or(
+                u8x16_swizzle(lo, input),
+                u8x16_swizzle(hi, v128_xor(input, u8x16_splat(16))),
+            );
+            let outside = u8x16_gt(input, u8x16_splat(31));
+            v128_store(mark.add(k).cast(), v128_or(u8x16_gt(mapped, top), outside));
+            v128_store(digit.add(k).cast(), u8x16_min(mapped, top));
+            k += STEP;
+        }
+        v128_store(mark.add(k).cast(), u8x16_splat(0xFF));
+        v128_store(digit.add(k).cast(), top);
+        let mut j = 0usize;
+        while j < k {
+            let d = v128_load(digit.add(j).cast());
+            let next = v128_load(digit.add(j + 1).cast());
+            // A pair is at most A * A - 1 <= 224: the narrowing keeps it.
+            let low = u16x8_add(u16x8_extend_low_u8x16(d), u16x8_extmul_low_u8x16(next, a1));
+            let high = u16x8_add(
+                u16x8_extend_high_u8x16(d),
+                u16x8_extmul_high_u8x16(next, a1),
+            );
+            v128_store(pair.add(j).cast(), u8x16_narrow_i16x8(low, high));
+            j += STEP;
+        }
+        // Read for starts past `n` only (their marks are set): any value that keeps an index below
+        // `A^W`.
+        v128_store(pair.add(k).cast(), top);
+    }
+    let bts = table.pv_bts;
+    let pv = table.pv.as_ptr();
+    let mut listed = 0usize;
+    // SAFETY: a step's loads end at `k + W - 1 + 16 <= places + W - 1`, at most 15 past the letters
+    // (`n + W - 1`), and at least 16 past them are written above; its indexes are below A^W, whose
+    // presence words `pv` holds (covers); its stores end at `k + 16 <= places` (`listed <= k`, then
+    // `<= k + 8`); a mask's half has eight bits.
+    unsafe {
+        let a4 = u16x8_splat((a * a * a * a) as u16);
+        let mut k = 0usize;
+        while k < n {
+            let mut skip = v128_load(mark.add(k).cast());
+            for j in 1..W {
+                skip = v128_or(skip, v128_load(mark.add(k + j).cast()));
+            }
+            let live = !u32::from(u8x16_bitmask(skip)) & 0xFFFF;
+            let pair0 = v128_load(pair.add(k).cast());
+            let pair2 = v128_load(pair.add(k + 2).cast());
+            let four0 = u16x8_add(
+                u16x8_extend_low_u8x16(pair0),
+                u16x8_extmul_low_u8x16(pair2, a2),
+            );
+            let four1 = u16x8_add(
+                u16x8_extend_high_u8x16(pair0),
+                u16x8_extmul_high_u8x16(pair2, a2),
+            );
+            let fifth = if W == 5 {
+                v128_load(digit.add(k + 4).cast())
+            } else {
+                v128_load(pair.add(k + 4).cast())
+            };
+            let mut high0 = u16x8_extend_low_u8x16(fifth);
+            let mut high1 = u16x8_extend_high_u8x16(fifth);
+            if W == 7 {
+                let seventh = v128_load(digit.add(k + 6).cast());
+                high0 = u16x8_add(high0, u16x8_extmul_low_u8x16(seventh, a2));
+                high1 = u16x8_add(high1, u16x8_extmul_high_u8x16(seventh, a2));
+            }
+            let step = index.as_mut_ptr().add(k);
+            for (j, four, high) in [(0, four0, high0), (8, four1, high1)] {
+                let low = u32x4_add(
+                    u32x4_extend_low_u16x8(four),
+                    u32x4_extmul_low_u16x8(high, a4),
+                );
+                v128_store(step.add(j).cast(), low);
+                let upper = u32x4_add(
+                    u32x4_extend_high_u16x8(four),
+                    u32x4_extmul_high_u16x8(high, a4),
+                );
+                v128_store(step.add(j + 4).cast(), upper);
+            }
+            let mut bits = 0u32;
+            for j in 0..STEP {
+                let i = *step.add(j);
+                let word = *pv.add((i >> bts) as usize);
+                bits = (bits >> 1) | ((word >> (i & PV_ARRAY_MASK as u32)) << 31);
+            }
+            let mask = ((bits >> 16) & live) as usize;
+            for (j, half) in [(0, mask & 0xFF), (8, mask >> 8)] {
+                let row = u16x8_load_extend_u8x8(X_MASK_POS.0[half].as_ptr().cast());
+                let first = u32x4_splat(b0 + (k + j) as u32);
+                let out = s_off.as_mut_ptr().add(listed);
+                v128_store(out.cast(), u32x4_add(first, u32x4_extend_low_u16x8(row)));
+                v128_store(
+                    out.add(4).cast(),
+                    u32x4_add(first, u32x4_extend_high_u16x8(row)),
+                );
+                listed += half.count_ones() as usize;
+            }
+            k += STEP;
+        }
+    }
+    for (j, &s) in s_off[..listed].iter().enumerate() {
+        index[j] = index[(s - b0) as usize];
+    }
+    listed
+}
+
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+use x_list_wasm as x_list;
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:496-500
 /// The `len` letters of `subject` from `from`, read as 0 past its end (`scan_subject`'s padded
 /// word), in `padded` where they pass it.
@@ -550,13 +724,15 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
                         .zip(&s_off[..listed])
                     {
                         // Cache hints only (as in `for_each_cell`).
-                        prefetch(
-                            starts
-                                .as_ptr()
-                                .wrapping_add(window[X_STARTS_AHEAD] as usize),
-                        );
-                        let later = starts[window[X_HITS_AHEAD] as usize] as usize;
-                        prefetch(self.hits.as_ptr().wrapping_add(later));
+                        if X_HINT {
+                            prefetch(
+                                starts
+                                    .as_ptr()
+                                    .wrapping_add(window[X_STARTS_AHEAD] as usize),
+                            );
+                            let later = starts[window[X_HITS_AHEAD] as usize] as usize;
+                            prefetch(self.hits.as_ptr().wrapping_add(later));
+                        }
                         if !x_copy_cell(
                             self.cell(window[0] as usize),
                             s as usize,
@@ -580,4 +756,4 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
 
 #[cfg(test)]
 #[path = "x_clut_scan_tests.rs"]
-mod tests;
+pub(in crate::algorithm::tblastx) mod tests;

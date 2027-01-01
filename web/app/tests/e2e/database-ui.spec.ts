@@ -8,6 +8,7 @@ import { axeViolations } from './support/axe';
 import { ENGINE, NO_ENGINE_REASON } from './support/engine';
 import { REPOSITORY } from './support/harness-server';
 import { NATIVE, nativeFolder, NO_NATIVE_REASON } from './support/native';
+import { reload } from './support/navigate';
 import { chooseRun, described, openParameters, openSearch, paste, program, result, submit, waitStatus } from './support/search';
 import { test } from './support/test';
 
@@ -142,7 +143,7 @@ test.describe('local BLAST database (-db) and repeats database (-filtering_db) U
     // (S4-5: it said "folder", the other button).
     await setSubjectDbFiles(page, [{ name: 'again.pin', mimeType: 'application/octet-stream', buffer: Buffer.from('n') }]);
     await expect(page.getByTestId('subject-db-selected')).toContainText('again');
-    await page.reload({ waitUntil: 'domcontentloaded' });
+    await reload(page, 'domcontentloaded');
     await described(page);
     await expect(page.getByTestId('subject-source-database')).toBeChecked();
     await expect(page.getByTestId('subject-db-reload')).toContainText('Previous database: again. Choose the files again.');
@@ -161,7 +162,7 @@ test.describe('local BLAST database (-db) and repeats database (-filtering_db) U
       await chooseDatabaseSource(page);
       await page.getByTestId('subject-db-folder-input').setInputFiles(dir);
       await expect(page.getByTestId('subject-db-selected')).toContainText('nucdb/nt');
-      await page.reload({ waitUntil: 'domcontentloaded' });
+      await reload(page, 'domcontentloaded');
       await described(page);
       await expect(page.getByTestId('subject-db-reload')).toContainText('Previous database: nucdb/nt. Choose the folder again.');
       await paste(page, 'query', '>q\nACGTACGTACGTACGTACGT\n');

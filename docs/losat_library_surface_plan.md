@@ -689,6 +689,8 @@ API は決まっていない。測った数字を保守者に示し、足すか�
 |---|---|---|---|---|
 | DB の道具 3 つ | `run_makeprofiledb`、`run_blastdb_aliastool`、`run_blastdbcheck`。形は `run_makembindex` と同じ（引数の語、標準入力の代わりの reader、標準出力と標準エラーの代わりの writer） | `makeprofiledb`、`blastdb_aliastool`、`blastdbcheck` | `makeprofiledb.cpp:1920-1923`、`blastdb_aliastool.cpp:704-707`、`blastdbcheck.cpp:1555-1559` の `main` | 作る file、標準出力、標準エラー、失敗の文が、同じ commit のコマンドラインと一致する。`blastdbcheck` の無作為抽出は呼び出しごとに変わるので、抽出の無い検査で比べる |
 | `rpsbproc` | `run_rpsbproc`。形は `run_blast_formatter` と同じ。ドメインのデータファイルはディスクから読む | `rpsbproc` | `rpsbproc_main.cpp:1870`（RpsbProc 0.5.1）の `main` | 標準出力、標準エラー、`-o` の file、失敗の文が、同じ commit のコマンドラインと一致する |
+| `rpsblast` | `Program::Rpsblast`。検索の入口（`run`、`run_collect`、`run_batches`、`run_to_file`、セッション、`describe`、`validate`）は他のプログラムと同じ。`Program::ALL` は配列をやめてスライスにする | `Search("rpsblast")` | `rpsblast_app.cpp:324` の `main` | 各 `-outfmt` の出力、標準エラー、失敗の文が、同じ commit のコマンドラインと一致する。HSP の値は表の列と一致する |
+| `rpstblastn` | `Program::Rpstblastn`。検索の入口は `rpsblast` と同じ。クエリーは塩基配列で、6 つの読み枠を検索する | `Search("rpstblastn")` | `rpstblastn_app.cpp:319` の `main` | `rpsblast` と同じ |
 
 LOSAT Web には足さない。
 

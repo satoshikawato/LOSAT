@@ -799,7 +799,7 @@ fn blocks_with_sequences_that_pass_give_one_thread_decisions() {
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 #[test]
-fn long_sequences_merged_at_their_hand_over_give_one_thread_decisions() {
+fn long_sequences_settled_at_their_hand_over_give_one_thread_decisions() {
     const CHUNKS: usize = 4;
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     let mut ncbi = DiagHashTable::new(0);
@@ -848,36 +848,62 @@ fn long_sequences_merged_at_their_hand_over_give_one_thread_decisions() {
             got.extend(search(&mut chunk_table, chunk, &mut 0));
             let found = chunk_table.hand_over(false);
             quiet += usize::from(matches!(found, HandOver::Quiet { .. }));
-            worker.keep_apart((Vec::with_capacity(8), found));
+            worker.keep_apart(KeptChunk {
+                offset: 0,
+                overlap: 0,
+                hits: Vec::with_capacity(8),
+                found,
+            });
         }
         // It never waits for a later record, with a hit or without one.
         let found = worker.hand_over_kept(false, rng.below(2) == 0);
         let Some(HandOver::Apart(apart)) = found else {
-            panic!("a long sequence is merged at its hand-over: {found:?}");
+            panic!("a long sequence stays apart: {found:?}");
         };
         assert!(worker.is_spec() && worker.apart.is_empty(), "nothing stays");
         assert!(worker.end_of_block().is_none(), "nothing stays");
         assert_eq!(apart.before.is_empty(), waiting == 0);
         assert_eq!(apart.before.capacity(), apart.before.len());
-        assert!(apart.chunks.iter().all(|(hits, _)| hits.capacity() == 0));
-        let Ok(settled) = check.merge_apart(
-            *apart,
-            &mut owner,
-            |table| table,
-            |table| {
-                let found = std::mem::take(&mut table.apart);
-                assert_eq!(found.len(), CHUNKS);
-                let mut merge = OrdinalCheck::of_table(table);
-                let of_chunk = |((chunk, got), (_, found))| {
-                    let want = search(&mut ncbi, chunk, &mut 0);
-                    settle(&mut merge, found, chunk, (got, &want), &ncbi, &mut 0)
-                };
-                let each = chunks.chunks(1).zip(got.chunks(1)).zip(found);
-                let settled: Vec<Settled> = each.map(of_chunk).collect();
-                merge.begin_again(table);
-                Ok::<_, std::convert::Infallible>(settled)
-            },
-        );
+        assert!(apart.chunks.iter().all(|chunk| chunk.hits.capacity() == 0));
+        let mut apart = *apart;
+        let passes = check.passes_apart(&mut apart);
+        // The chunks before the first that does not pass are settled, with the one-thread decisions.
+        let passed = (apart.chunks.iter())
+            .take_while(|chunk| matches!(chunk.found, HandOver::Nothing))
+            .count();
+        assert_eq!(passes, passed == CHUNKS);
+        for (chunk, got) in chunks.chunks(1).zip(got.chunks(1)).take(passed) {
+            let want = search(&mut ncbi, chunk, &mut 0);
+            assert_eq!(inserted(got), inserted(&want), "a chunk that passes");
+        }
+        let mut settled = vec![Settled::Passed; passed];
+        if !passes {
+            // The lengths are those at the start of the first chunk that does not pass.
+            assert_eq!(check.lengths.offset, ncbi.offset);
+            let Ok(()) = check.search_apart(
+                &mut apart,
+                &mut owner,
+                |table| table,
+                |table| {
+                    let found = std::mem::take(&mut table.apart);
+                    assert_eq!(found.len(), CHUNKS);
+                    let mut merge = OrdinalCheck::of_table(table);
+                    let of_chunk = |((chunk, got), mut kept): ((&[Chunk], _), KeptChunk)| {
+                        let want = search(&mut ncbi, chunk, &mut 0);
+                        let found = std::mem::replace(&mut kept.found, HandOver::Nothing);
+                        table.keep_apart(kept);
+                        settle(&mut merge, found, chunk, (got, &want), &ncbi, &mut 0)
+                    };
+                    let (before, rest) = (0..passed, found.into_iter().skip(passed));
+                    let each = chunks.chunks(1).zip(got.chunks(1)).skip(before.len());
+                    settled.extend(each.zip(rest).map(of_chunk));
+                    merge.begin_again(table);
+                    Ok::<_, std::convert::Infallible>(())
+                },
+            );
+            assert_eq!(apart.chunks.len(), CHUNKS - passed);
+            assert!(owner.apart.is_empty(), "nothing stays");
+        }
         assert_eq!(lengths(&check.lengths), lengths_of(&ncbi));
         assert_eq!(check.lengths.offset, ncbi.offset);
         let again: Vec<usize> = (0..CHUNKS)

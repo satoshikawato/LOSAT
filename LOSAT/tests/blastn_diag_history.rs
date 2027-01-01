@@ -417,8 +417,11 @@ fn searched_again(stderr: &str) -> (u64, u64) {
 /// dense sequence in the second. The chunks with a dense sequence decide otherwise than on the
 /// one-thread table, and they alone are searched again: at least their letters, and fewer than those
 /// of the first long sequence. Sixteen threads can have both long sequences in work at once.
-/// `LOSAT_X_BNUNITS=0` merges by batches of chunks, and `LOSAT_X_BNREAD=0` gives the hand-over the
-/// whole sequence. On a database cut short in its first long sequence, whose last byte is read with
+/// Any thread merges and finishes a long sequence after its hand-over: with `-subject_besthit` the
+/// filter after each chunk, with `-ungapped` the re-evaluation on the sequence's letters.
+/// `LOSAT_X_BNUNITS=0` searches by batches of chunks, `LOSAT_X_BNREAD=0` gives the hand-over the whole
+/// sequence, `LOSAT_X_BNHANDANY=0` has one thread hand every sequence over, and without the two
+/// streams the results are handed over when they are all there. On a database cut short in its first long sequence, whose last byte is read with
 /// its block, the search ends with one thread's error.
 #[test]
 fn megablast_short_and_long_sequences_in_turn_match_one_thread() {
@@ -444,11 +447,21 @@ fn megablast_short_and_long_sequences_in_turn_match_one_thread() {
     );
     let db = dir.join("db");
     make_database(&subjects, &db, None);
-    let switches: &[&[(&str, &str)]] =
-        &[&[], &[("LOSAT_X_BNUNITS", "0")], &[("LOSAT_X_BNREAD", "0")]];
+    let switches: &[&[(&str, &str)]] = &[
+        &[],
+        &[("LOSAT_X_BNUNITS", "0")],
+        &[("LOSAT_X_BNREAD", "0")],
+        &[("LOSAT_X_BNHANDANY", "0")],
+        &[("LOSAT_X_BNDBSTREAM", "0"), ("LOSAT_X_BNSTREAM", "0")],
+    ];
     for (option, file) in [("-db", &db), ("-subject", &subjects)] {
         let target = [OsStr::new(option), file.as_os_str()];
-        for options in [MEGABLAST, &["-task", "megablast", "-ungapped"]] {
+        for options in [
+            MEGABLAST,
+            &["-task", "megablast", "-ungapped"],
+            &["-task", "megablast", "-subject_besthit"],
+            &["-task", "megablast", "-subject_besthit", "-ungapped"],
+        ] {
             matches_one_thread(&dir, options, target, &[2, 4, 16], switches);
         }
         for switches in switches {

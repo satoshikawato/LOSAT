@@ -602,9 +602,9 @@ unsafe fn copy_two(
     }
     let mut at = long;
     while at != l {
-        // The pairs of a cell of four hits or more, all before `lim`: the first step wrote its first
-        // four, and its later writes start after the cell's pairs. Every `from + 4 <= numhits`, so
-        // each load and store stays inside the chain and the cell's pairs.
+        // The pairs of a cell of four hits or more, all before `lim`: the first step wrote its
+        // first four, and its later writes start after the cell's pairs. Every `from + 4 <=
+        // numhits`, so each load and store stays inside the chain and the cell's pairs.
         let d = *at;
         at = at.add(1);
         let s_off = (*d).s_off;
@@ -662,8 +662,9 @@ pub(super) unsafe fn write_cell_vector(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:103-105,110-114 (cited at
 // `write_chain`)
-/// `write_chain` with four pairs written at once (`put_four`). A chain that has `X_CHAIN_RUN` query offsets inside the overflow array from its start writes its
-/// first `X_CHAIN_RUN` pairs without reading its hit count, and loops only past them.
+/// `write_chain` with four pairs written at once (`put_four`). A chain that has `X_CHAIN_RUN` query
+/// offsets inside the overflow array from its start writes its first `X_CHAIN_RUN` pairs without
+/// reading its hit count, and loops only past them.
 ///
 /// # Safety
 /// As `write_chain`; the CPU has the vector forms.

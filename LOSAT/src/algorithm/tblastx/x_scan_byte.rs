@@ -47,14 +47,14 @@
 //! 32768 + it (`X_PAIR_ROOM`). The pairs and the `s_range` of every call are still NCBI's.
 //!
 //! LOSAT_X_COPYTWO: with the vector forms, a block's hits are copied in two steps (`copy_two`). The
-//! copy before (`copy_block_hold`) branches, for every candidate, on whether the cell's hits are its
-//! own entries or a chain of the overflow array. Where a table has both, as one of a few proteins or
-//! more has, which of them comes next is hard to predict, and the chain's end is one more such
-//! branch. `copy_two` goes as before up to a block's first chain; from there it writes the four
-//! integers of every candidate's cell, which are its pairs if the hits are its own, and lists the
-//! chains, and then writes the listed chains over them, `X_CHAIN_FIXED` hits without a branch on
-//! their number. The pairs, their order and `s_range` of every call are those of the copy before
-//! (unit tests `x_scan_byte_equals_ncbi_scan_on_random_subjects`,
+//! copy before (`copy_block_hold`) branches, for every candidate, on whether the cell's hits are
+//! its own entries or a chain of the overflow array. Where a table has both, as one of a few
+//! proteins or more has, which of them comes next is hard to predict, and the chain's end is one
+//! more such branch. `copy_two` goes as before up to a block's first chain; from there it writes
+//! the four integers of every candidate's cell, which are its pairs if the hits are its own, and
+//! lists the chains, and then writes the listed chains over them, `X_CHAIN_FIXED` hits without a
+//! branch on their number. The pairs, their order and `s_range` of every call are those of the copy
+//! before (unit tests `x_scan_byte_equals_ncbi_scan_on_random_subjects`,
 //! `the_copy_stage_equals_ncbis_statements_at_every_exit`); nothing is written past a chain's hits.
 //! With the plain loops nothing changes. `LOSAT_X_COPYTWO=0` runs the copy before, which, like the
 //! vector copy of a list of positions, writes a chain's first `X_CHAIN_RUN` pairs as one run where
@@ -217,8 +217,8 @@ const _: () = assert!(X_CHAIN_FIXED.is_multiple_of(4) && X_CHAIN_FIXED > AA_HITS
 
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): offset-array entries needed after `array_size`. A cell of up
 /// to `AA_HITS_PER_CELL` hits is written as `AA_HITS_PER_CELL + 1` pairs, a chain of `n` hits as
-/// `n` rounded up to four, or as at least `X_CHAIN_RUN` (`write_chain_vector`): a chain is written only
-/// where its `n > AA_HITS_PER_CELL` hits fit, so its run ends at most `X_CHAIN_RUN -
+/// `n` rounded up to four, or as at least `X_CHAIN_RUN` (`write_chain_vector`): a chain is written
+/// only where its `n > AA_HITS_PER_CELL` hits fit, so its run ends at most `X_CHAIN_RUN -
 /// (AA_HITS_PER_CELL + 1)` entries after `array_size`.
 pub(crate) const X_SCAN_BYTE_SLACK: usize = X_CHAIN_RUN - (AA_HITS_PER_CELL + 1);
 const _: () = assert!(X_SCAN_BYTE_SLACK > AA_HITS_PER_CELL);
@@ -532,9 +532,9 @@ pub(crate) fn x_table_presence(mode: XScanByte, lookup: &BlastAaLookupTable) -> 
 
 // No NCBI counterpart: LOSAT_X_STATS counters; they do not change any value NCBI computes.
 /// Units scanned by `x_scan_one_range_byte`, their scan calls, the calls whose vector copy went
-/// in two steps (`[0]`, `[1]`, `[2]`, `twos=`; LOSAT_X_COPYTWO), the calls whose vector candidate stage
-/// listed by masks (`[3]`, `steps=`; LOSAT_X_LISTSTEP), and the calls whose vector forms listed
-/// subject offsets and copied on held pointers (`[4]`, `holds=`; LOSAT_X_COPYHOLD).
+/// in two steps (`[0]`, `[1]`, `[2]`, `twos=`; LOSAT_X_COPYTWO), the calls whose vector candidate
+/// stage listed by masks (`[3]`, `steps=`; LOSAT_X_LISTSTEP), and the calls whose vector forms
+/// listed subject offsets and copied on held pointers (`[4]`, `holds=`; LOSAT_X_COPYHOLD).
 static COUNTS: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
 
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): counts one unit and its `calls` for the
@@ -853,9 +853,9 @@ fn x_copy_hold() -> bool {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:83-127
 /// The scan of one call (module text), with the vector forms when `vector` (and their copy in
-/// two steps when `two`, LOSAT_X_COPYTWO; their list by masks when `step`, LOSAT_X_LISTSTEP) on the table and
-/// presence bytes of `held` (`XByteTable`); the block where it stops is kept in `held`, and
-/// copied on from there when this call resumes it. `T` is the list entry (`XCand`;
+/// two steps when `two`, LOSAT_X_COPYTWO; their list by masks when `step`, LOSAT_X_LISTSTEP) on the
+/// table and presence bytes of `held` (`XByteTable`); the block where it stops is kept in `held`,
+/// and copied on from there when this call resumes it. `T` is the list entry (`XCand`;
 /// LOSAT_X_COPYHOLD). `base` is added once a block to the subject offset of its first word, from
 /// which both stages name the block's words, so no candidate and no hit pays for it.
 #[allow(clippy::too_many_arguments)]

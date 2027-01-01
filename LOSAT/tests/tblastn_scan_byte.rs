@@ -13,12 +13,13 @@
 //! `[X_STATS] TBNSCANBYTE units= calls= vector= twos= steps= holds=` line (`LOSAT_X_STATS=1`), the
 //! `[X_STATS] TBNSCANBF` line of the branch-free scan before it. `LOSAT_X_COPYTWO` (in the strict
 //! set) copies a block's hits in two steps in the vector forms; `twos=` counts the scan calls
-//! whose copy did, and `the_two_step_copy_changes_no_report` compares it with `=0`. `LOSAT_X_LISTSTEP`
-//! (in the strict set) writes a block's candidate list eight words a step by masks in the vector
-//! candidate stage; `steps=` counts the scan calls that did, and `the_list_masks_change_no_report`
-//! compares it with `=0`. `LOSAT_X_COPYHOLD` (in the strict set) lists the words' subject offsets
-//! and copies on pointers held through the block in the vector forms; `holds=` counts the scan calls
-//! that did, and `the_held_copy_changes_no_report` compares it with `=0`.
+//! whose copy did, and `the_two_step_copy_changes_no_report` compares it with `=0`.
+//! `LOSAT_X_LISTSTEP` (in the strict set) writes a block's candidate list eight words a step by
+//! masks in the vector candidate stage; `steps=` counts the scan calls that did, and
+//! `the_list_masks_change_no_report` compares it with `=0`. `LOSAT_X_COPYHOLD` (in the strict set)
+//! lists the words' subject offsets and copies on pointers held through the block in the vector
+//! forms; `holds=` counts the scan calls that did, and `the_held_copy_changes_no_report` compares
+//! it with `=0`.
 //!
 //! The queries are the first protein of `tests/fasta/PemoMJNVA.faa` (few candidate words, a sparse
 //! table) and all 115 of them (four query batches, no sparse table; the offset array fills, so the

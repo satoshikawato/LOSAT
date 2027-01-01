@@ -207,9 +207,9 @@ fn calls_of<T: XCand>(
 fn x_scan_byte_equals_ncbi_scan_on_random_subjects() {
     RESUMED.with(|r| r.set(0));
     let mut rng = Random::xorshift(0x2545_f491_4f6c_dd1d);
-    // (vector, two, step): the plain loops, the vector forms with `list`, those with the copy in two
-    // steps (LOSAT_X_COPYTWO), and the list by masks (LOSAT_X_LISTSTEP, the default) with and without
-    // the two steps. Each with every list entry (`ENTRIES`, LOSAT_X_COPYHOLD).
+    // (vector, two, step): the plain loops, the vector forms with `list`, those with the copy in
+    // two steps (LOSAT_X_COPYTWO), and the list by masks (LOSAT_X_LISTSTEP, the default) with and
+    // without the two steps. Each with every list entry (`ENTRIES`, LOSAT_X_COPYHOLD).
     let forms = with_entries(if vector_detected() {
         &[
             (false, false, false),

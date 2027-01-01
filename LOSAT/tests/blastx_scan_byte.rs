@@ -169,8 +169,8 @@ fn the_scan_on_presence_bytes_gives_the_reports_of_the_scans_before() {
                     blastx(&args, &[DIRECT, SPARSE]),
                     Some((sparse, !sparse)),
                 ),
-                // The vector copy that tests every cell (`LOSAT_X_COPYTWO=0`; the direct arm copies in
-                // two steps where the CPU has the vector forms).
+                // The vector copy that tests every cell (`LOSAT_X_COPYTWO=0`; the direct arm copies
+                // in two steps where the CPU has the vector forms).
                 (
                     "direct, one-step copy",
                     blastx(&args, &[DIRECT, ("LOSAT_X_COPYTWO", "0")]),

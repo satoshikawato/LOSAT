@@ -29,10 +29,10 @@ const OCTET_WRAP: usize = 78;
 /// The bytes that `hex_block` takes: more than the digits of a line stand for, a multiple of 16.
 const HEX_BLOCK: usize = 48;
 
-/// The two hexadecimal digits of each byte of `bytes`. The compiler vectorizes this spelling (x86-64:
-/// 2.6 instructions a byte of a long string in `octets_part`, 7.2 from a table of the 256 pairs). Of
-/// one that writes the high digits and then the low ones into the result it vectorizes the digits
-/// alone, not their pairing.
+/// The two hexadecimal digits of each byte of `bytes`. The compiler vectorizes this spelling
+/// (x86-64: 2.6 instructions a byte of a long string in `octets_part`, 7.2 from a table of the 256
+/// pairs). Of one that writes the high digits and then the low ones into the result it vectorizes
+/// the digits alone, not their pairing.
 #[inline(always)]
 fn hex_block(bytes: &[u8; HEX_BLOCK]) -> [[u8; 2]; HEX_BLOCK] {
     let digit = |nibble: u8| nibble + b'0' + u8::from(nibble > 9) * (b'A' - b'0' - 10);
@@ -219,8 +219,9 @@ impl<'b> AsnTextEncoder<'b> {
 
     // NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:868-895
     // NCBI reference (598d8ae6): c++/include/util/strbuffer.inl:381-393
-    /// The digits of the next bytes of an OCTET STRING, the first of `block` and at most `left` of them,
-    /// up to the end of a line; returns how many bytes they are.
+    /// The digits of the next bytes of an OCTET STRING, on a new line if this one is full, up to the
+    /// end of the line: the first bytes of `block`, at most `left` of them (what `block` holds
+    /// behind those is not written). Returns how many bytes they are.
     ///
     /// Each byte's wrap test comes before its two digits: after a test the line holds
     /// `line_length` < `OCTET_WRAP` bytes, and the tests of the next bytes fail until the line
@@ -423,9 +424,10 @@ impl Encoder for AsnTextEncoder<'_> {
     /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:868-895
     /// NCBI reference (598d8ae6): c++/include/util/strbuffer.inl:381-393
     ///
-    /// Every line of the part is written from a block (`octet_line`), the last ones from a copy of the
-    /// bytes left with zeros behind them. A part's first test of the line reads the column where the
-    /// part before it ended (`line_length`).
+    /// Every line of the part is written from a block (`octet_line`), the last ones from a copy of
+    /// the bytes left with zeros behind them, as many as make a block from any of those bytes on.
+    /// A part's first test of the line reads the column where the part before it ended
+    /// (`line_length`).
     fn octets_part(&mut self, value: &[u8], at: usize) -> usize {
         if at == 0 {
             self.put(b"'");

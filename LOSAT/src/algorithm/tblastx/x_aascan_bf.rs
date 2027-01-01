@@ -236,17 +236,20 @@ fn x_bits_in_backbone(lookup: &BlastAaLookupTable) -> bool {
     }
 }
 
-/// The mask of a table of word size 3 and 5-bit letters.
-const X_MASK_W3C5: usize = (1 << 15) - 1;
+/// The mask of a table of `word` 5-bit letters.
+const fn x_mask_c5(word: usize) -> usize {
+    (1 << (5 * word)) - 1
+}
 
-/// `x_candidates::<3, 5>` for the mask `X_MASK_W3C5`, as a
-/// counted loop over the new letters with the candidate's position kept shifted: the same
-/// rolling index (`ComputeTableIndexIncremental`), presence test and candidates.
+/// [`x_candidates`] for a table of `WORD` 5-bit letters and the mask `x_mask_c5(WORD)`, as a
+/// counted loop over the new letters with the shifts and the mask as constants and the
+/// candidate's position kept shifted: the same rolling index (`ComputeTableIndexIncremental`),
+/// presence test and candidates.
 ///
 /// # Safety
-/// As [`x_block_candidates`], for a table of word size 3 whose mask is `X_MASK_W3C5`.
+/// As [`x_block_candidates`], for a table of word size `WORD` whose mask is `x_mask_c5(WORD)`.
 #[inline(always)]
-unsafe fn x_candidates_w3c5<C: XCell, B: XScanBase>(
+unsafe fn x_candidates_c5<const WORD: usize, C: XCell, B: XScanBase>(
     subject: &[u8],
     cells: XScanCells<'_, C>,
     block: (usize, usize),
@@ -254,13 +257,15 @@ unsafe fn x_candidates_w3c5<C: XCell, B: XScanBase>(
     cand: &mut [MaybeUninit<u64>; X_BLOCK],
     base: B,
 ) -> usize {
-    debug_assert!(block.0 <= block.1 && block.1 - block.0 < X_BLOCK && block.1 + 2 < subject.len());
-    debug_assert_eq!(cells.mask(), X_MASK_W3C5);
+    debug_assert!(
+        block.0 <= block.1 && block.1 - block.0 < X_BLOCK && block.1 + WORD <= subject.len()
+    );
+    debug_assert!(cells.word_length() == WORD && cells.mask() == x_mask_c5(WORD));
     let pv = cells.pv_ptr();
     let words = block.1 - block.0 + 1;
-    // SAFETY: the new letter of the word at `s` is `subject[s + 2]`, read for `s <= block.1`,
-    // and `block.1 + 3 <= subject.len()` (the caller's contract).
-    let letters = unsafe { subject.as_ptr().add(block.0 + 2) };
+    // SAFETY: the new letter of the word at `s` is `subject[s + WORD - 1]`, read for
+    // `s <= block.1`, and `block.1 + WORD <= subject.len()` (the caller's contract).
+    let letters = unsafe { subject.as_ptr().add(block.0 + WORD - 1) };
     let out = cand.as_mut_ptr().cast::<u64>();
     let mut ix = *index;
     let mut n = 0usize;
@@ -269,9 +274,9 @@ unsafe fn x_candidates_w3c5<C: XCell, B: XScanBase>(
         // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:121-127
         // SAFETY: as above.
         let new_char = unsafe { *letters.add(k) } as usize;
-        ix = ((ix << 5) | new_char) & X_MASK_W3C5;
+        ix = ((ix << 5) | new_char) & x_mask_c5(WORD);
         // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:55-57 (PV_TEST)
-        // SAFETY: `ix <= X_MASK_W3C5`, the table's mask, so its entry `ix >> 5` is in the
+        // SAFETY: `ix <= x_mask_c5(WORD)`, the table's mask, so its entry `ix >> 5` is in the
         // presence vector (`XScanCells::new`), whatever the letter codes.
         let bit = (unsafe { *pv.add(ix >> PV_ARRAY_BTS) } >> (ix & PV_ARRAY_MASK)) & 1;
         // SAFETY: `n <= k < X_BLOCK`.
@@ -311,33 +316,32 @@ pub(crate) unsafe fn x_block_candidates<C: XCell, B: XScanBase>(
     cand: &mut [MaybeUninit<u64>; X_BLOCK],
     base: B,
 ) -> usize {
-    let (word_length, charsize) = (cells.word_length(), cells.charsize());
-    // tblastn's and blastx's table (word size 3, 5-bit letters) with the shifts and the mask as
-    // constants, the other tables of two to four 5-bit letters with the shifts.
-    // SAFETY: the caller's contract is that of the candidate loops, each called for the
-    // table shape it reads (`x_candidates_w3c5` only when `cells.mask()` is `X_MASK_W3C5`).
+    // The tables of two to four 5-bit letters (every table of these word sizes that the builders
+    // make) with the shifts and the mask as constants.
+    let c5 = |word| {
+        cells.word_length() == word && cells.charsize() == 5 && cells.mask() == x_mask_c5(word)
+    };
+    // SAFETY: the caller's contract is that of the candidate loops, each called for the table
+    // shape it reads (`x_candidates_c5::<WORD>` only when `c5(WORD)`).
     unsafe {
-        if word_length == 3 && charsize == 5 && cells.mask() == X_MASK_W3C5 {
-            x_candidates_w3c5(subject, cells, block, index, cand, base)
+        if c5(3) {
+            x_candidates_c5::<3, C, B>(subject, cells, block, index, cand, base)
+        } else if c5(4) {
+            x_candidates_c5::<4, C, B>(subject, cells, block, index, cand, base)
+        } else if c5(2) {
+            x_candidates_c5::<2, C, B>(subject, cells, block, index, cand, base)
         } else {
-            match (word_length, charsize) {
-                (2, 5) => x_candidates::<2, 5, C, B>(subject, cells, block, index, cand, base),
-                (3, 5) => x_candidates::<3, 5, C, B>(subject, cells, block, index, cand, base),
-                (4, 5) => x_candidates::<4, 5, C, B>(subject, cells, block, index, cand, base),
-                _ => x_candidates::<0, 0, C, B>(subject, cells, block, index, cand, base),
-            }
+            x_candidates(subject, cells, block, index, cand, base)
         }
     }
 }
 
-/// [`x_block_candidates`] for one table shape. `WORD` and
-/// `CHARSIZE` are the table's word size and letter width when known at compile time (they are
-/// then `cells`'), 0 to read them from `cells`.
+/// [`x_block_candidates`] for any table shape, read from `cells`.
 ///
 /// # Safety
 /// As [`x_block_candidates`].
 #[inline(always)]
-unsafe fn x_candidates<const WORD: usize, const CHARSIZE: usize, C: XCell, B: XScanBase>(
+unsafe fn x_candidates<C: XCell, B: XScanBase>(
     subject: &[u8],
     cells: XScanCells<'_, C>,
     block: (usize, usize),
@@ -345,13 +349,7 @@ unsafe fn x_candidates<const WORD: usize, const CHARSIZE: usize, C: XCell, B: XS
     cand: &mut [MaybeUninit<u64>; X_BLOCK],
     base: B,
 ) -> usize {
-    let word_length = if WORD != 0 { WORD } else { cells.word_length() };
-    let charsize = if CHARSIZE != 0 {
-        CHARSIZE
-    } else {
-        cells.charsize()
-    };
-    debug_assert!(word_length == cells.word_length() && charsize == cells.charsize());
+    let (word_length, charsize) = (cells.word_length(), cells.charsize());
     debug_assert!(
         block.0 <= block.1 && block.1 - block.0 < X_BLOCK && block.1 + word_length <= subject.len()
     );

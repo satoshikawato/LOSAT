@@ -5151,7 +5151,8 @@ these programs named above may be gone; the rows of the other programs are as th
       convert2blastmask -in sid_x.faa -parse_seqids -masking_algorithm repeat -masking_options x -outfmt maskinfo_asn1_text -out sid_x.asnt
       makeblastdb -in sid_x.faa -dbtype prot -parse_seqids -title sid_x -mask_data sid_x.asnt -out sid_x
 
-  (`-masking_options x` is the letter x for both.)
+  (`-masking_options x` is the letter x for both.) `sid_c` (rows `db.pmask.bx.soft.copies.40.2` and
+  `db.pmask.bx.hard.copies.40.4`), made the same way, is a copy of `sid_a`'s record with `sid_b`'s masks.
 - `ids/weak_untitled.faa` (row `db.id.blastx.weak_untitled.0`): the two records without masks, the first, `gb|AAA00001.1|`, without
   a title, the second as `gb|AAA00001|`. NCBI's own run writes `CScope::GetSynonyms: ... is resolved to another Bioseq` on
   standard error while it makes a title from the first one's ids.

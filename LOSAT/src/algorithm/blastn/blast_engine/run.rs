@@ -1165,7 +1165,7 @@ impl DiagHashTable {
             }
         }
         // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): this insert writes `level` into one cell
-        // of this bucket (the match, a take-over or the new cell at the head). No NCBI counterpart;
+        // of this bucket (the match, a take-over or a new cell). No NCBI counterpart;
         // with the switch off `max_level` is empty and this is one length test.
         if let Some(max_level) = self.max_level.get_mut(bucket) {
             if *max_level < level {

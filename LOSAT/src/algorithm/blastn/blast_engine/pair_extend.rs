@@ -604,28 +604,20 @@ fn extend_pairs_in<const EXT_FIRST: bool, const FULL_WORD: bool, const HISTORY: 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:674
         let s_end_pos_i32 = s_end_pos as i32;
         let window_end = last_hit + window_size as i32;
-        // With `FULL_WORD` the word type is known here: a single word, not moved. The call would set
-        // up its nine arguments for every hit to return this.
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:531
-        let full_word_type = (1, 0, q_off, s_off);
         if two_hits && (hit_saved || s_end_pos_i32 > window_end) {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:674-680
             // s_TypeOfWord uses query_mask to skip masked seeds
-            let (wt, ext, q_off_adj, s_off_adj) = if FULL_WORD {
-                full_word_type
-            } else {
-                type_of_word(
-                    q_off,
-                    s_off,
-                    small_na_word.is_some() || !query_mask.is_empty(),
-                    q_context_end,
-                    s_range,
-                    word_length,
-                    lut_word_length,
-                    true, // check for double-word extension
-                    &mut is_seed_masked,
-                )
-            };
+            let (wt, ext, q_off_adj, s_off_adj) = type_of_word(
+                q_off,
+                s_off,
+                small_na_word.is_some() || !query_mask.is_empty(),
+                q_context_end,
+                s_range,
+                word_length,
+                lut_word_length,
+                true, // check for double-word extension
+                &mut is_seed_masked,
+            );
             word_type = wt;
             extended = ext;
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:674-680
@@ -674,21 +666,17 @@ fn extend_pairs_in<const EXT_FIRST: bool, const FULL_WORD: bool, const HISTORY: 
             // In NCBI, check_masks is TRUE by default (only FALSE when lut->stride is true)
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:718-725
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:718-725
-            let (wt, ext, q_off_adj, s_off_adj) = if FULL_WORD {
-                full_word_type
-            } else {
-                type_of_word(
-                    q_off,
-                    s_off,
-                    small_na_word.is_some() || !query_mask.is_empty(),
-                    q_context_end,
-                    s_range,
-                    word_length,
-                    lut_word_length,
-                    false, // skip double-word check (not in two-hit block)
-                    &mut is_seed_masked,
-                )
-            };
+            let (wt, ext, q_off_adj, s_off_adj) = type_of_word(
+                q_off,
+                s_off,
+                small_na_word.is_some() || !query_mask.is_empty(),
+                q_context_end,
+                s_range,
+                word_length,
+                lut_word_length,
+                false, // skip double-word check (not in two-hit block)
+                &mut is_seed_masked,
+            );
             if wt == 0 {
                 // Non-word, skip this hit
                 continue;

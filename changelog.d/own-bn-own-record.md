@@ -6,5 +6,6 @@
   sequence's title, length, identity, letters, clipping or masks, write `Unknown`, write two sequences as one hit, or stop.
   Many such searches that LOSAT refused now run. Scores, E-values and the hits found do not change; coordinates change only
   with `-subject_loc`, as for `tblastx`. `blastn` and `tblastx` no longer read the ID index files of a database (`.nsi`, `.nni`,
-  `.nti` and the file paired with each) for their hits, so `-logfile` may name one; with an ID list (`-gilist`, `-seqidlist`)
-  or `-import_search_strategy` it is refused as before ([record](docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2700.md)).
+  `.nti` and the file paired with each) for their hits, so `-logfile` may name one on the command line and in the library
+  (not in LOSAT Web); the index that an ID list reads is still refused: the GI index (`.nni`, `.nnd`) with `-gilist`,
+  all of them with `-seqidlist` or `-import_search_strategy` ([record](docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2700.md)).

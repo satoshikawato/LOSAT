@@ -26,10 +26,10 @@
 // Memory. A run begins with KEEP_BYTES for each of its threads. A page that must make room is one that no thread used
 // lately (`frame`, the clock algorithm). A page that was used, went and is read again shows that more memory would have
 // saved the read, if the store had room for all that went since (as Linux decides from its refault distance,
-// mm/workingset.c). The store takes a frame more for it, up to STORE_BYTES, once such reads have cost the run
-// PAY_BEFORE_GROWTH times the store that would have saved them (READ_PAGES). So a search that reads a database in order a
-// few times keeps what it kept at its start, one that reads it for each of many batches of its queries keeps it all where it
-// fits, and one that reads here and there, at a millisecond for each page, soon keeps what it comes back to. A frame's
+// mm/workingset.c). The store takes that memory, up to STORE_BYTES, where such reads take a larger share of the threads' time
+// than it is of WORTH_BYTES: a part of the run's time is worth the same part of its memory. So a search that reads a database
+// for each batch of its queries keeps it all where it fits and the batches are short, and one that computes for long between
+// its reads, or reads the database once, keeps what it kept at its start. A frame's
 // memory is taken when it is first written, and goes when the workers of the ended run next collect their garbage. The
 // array of a Blob's read is given back as soon as its bytes are copied (input-source.ts `giveBack`): left to the
 // collector, the arrays of 16 threads took 5 GB in Firefox.
@@ -48,13 +48,11 @@ export const STORE_BYTES = 1024 * 1024 * 1024;
  * from 1 to 8 MiB.
  */
 export const AHEAD_BYTES = 2 * 1024 * 1024;
-/** What a read of a Blob costs beside its bytes, in pages: about a millisecond, in which 1 MiB is read. */
-const READ_PAGES = 16;
 /**
- * The cost of the reads that more memory would have saved, in pages for each page of the store that saves them, at which the
- * run takes that memory. Less gives memory to searches that end soon after (dc-megablast reads its database 5 times).
+ * The memory whose worth is all of a run's time (`grow`): more than a browser with 16 threads takes (2 to 7 GB), as the
+ * other threads also wait for a read.
  */
-const PAY_BEFORE_GROWTH = 8;
+const WORTH_BYTES = 8 * 1024 * 1024 * 1024;
 /** The longest wait before a thread looks again (thread-host.ts). */
 export const WAIT_SLICE_MS = 100;
 
@@ -74,9 +72,11 @@ const HAND = 6;
 /** The pages that went, counted modulo COUNT + 1. */
 const GONE = 7;
 const WAITING = 8;
-/** What the reads cost (READ_PAGES) that took again what a store with all of its frames would have kept. */
+/** The time of the reads that more memory would have saved, of all threads, in units of 0.1 ms. */
 const AGAIN = 10;
-const HEAD_INTS = 11;
+/** The run's threads. */
+const THREADS = 11;
+const HEAD_INTS = 12;
 // Then the first page of each file and the number of pages, then the pages' words, then the frames' words, then the bytes.
 
 /**
@@ -141,6 +141,7 @@ export function makeStore(sizes: readonly number[], threads: number, shared: boo
   ints[FILES] = sizes.length;
   ints[PAGES] = pages;
   ints[FRAMES] = frames;
+  ints[THREADS] = threads;
   ints[LIMIT] = ints[START] = Math.min(frames, start);
   // Eight places of the files are read in order at once at most (LOSAT/src/seqdb/file.rs `IN_ORDER_WINDOWS`).
   ints[MOST_AHEAD] = Math.min(AHEAD_BYTES / PAGE_BYTES, Math.floor(start / 8));
@@ -165,6 +166,11 @@ export class KeptStore {
   private readonly framesAt: number;
   /** The page of each file where this thread's last read ended: the next read's use of it is the same use. */
   private readonly lastPages = new Map<number, number>();
+  /** When this thread got the store: when the run began. */
+  private readonly began = performance.now();
+  /** Of the pages that this thread has claimed for a read: those that more memory would have kept, and the frames for that. */
+  private again = 0;
+  private room = 0;
 
   /** Takes the array of each read once its bytes are copied. */
   private readonly giveBack: ((data: Uint8Array) => unknown) | undefined;
@@ -212,7 +218,7 @@ export class KeptStore {
         // A page elsewhere is read alone: nothing shows that the pages after it will be asked for.
         const alone = page > 0 && this.aheadOf(first, page) === 1;
         if (alone || !this.readOn(first, page + 1, size, read)) this.wait(first + page);
-      } else if (this.claim(first + page, 1 + READ_PAGES)) {
+      } else if (this.claim(first + page)) {
         const ahead = this.aheadOf(first, page);
         const stop = this.claimTo(first, page + 1, Math.max(pagesOf(end), Math.min(pagesOf(size), page + ahead)));
         const data = this.fill(first, page, stop, pagesOf(end), ahead, size, read);
@@ -249,29 +255,37 @@ export class KeptStore {
     }
   }
 
-  /**
-   * Takes the page at `pageAt` for this thread to read, unless it is kept or another thread reads it; `cost`: what the page
-   * adds to the cost of its read, in pages.
-   */
-  private claim(pageAt: number, cost: number): boolean {
+  /** Takes the page at `pageAt` for this thread to read, unless it is kept or another thread reads it. */
+  private claim(pageAt: number): boolean {
     const { ints } = this;
     const word = Atomics.load(ints, pageAt);
     if (word > 0 || word === FILLING || Atomics.compareExchange(ints, pageAt, word, FILLING) !== word) return false;
     if (word !== 0) {
-      // The page was kept and used: it would still be, with a frame more for each page that went since.
+      // The page was kept and used: it would still be, with a frame more for each page that went since at most.
       const since = (Atomics.load(ints, GONE) - (-2 - word)) & COUNT;
-      const limit = Atomics.load(ints, LIMIT);
-      if (limit < this.frames && since <= this.frames - ints[START]! && Atomics.add(ints, AGAIN, cost) >= PAY_BEFORE_GROWTH * (limit + since)) {
-        Atomics.compareExchange(ints, LIMIT, limit, limit + 1);
+      if (since <= this.frames - ints[START]!) {
+        this.again++;
+        this.room = Math.max(this.room, Atomics.load(ints, LIMIT) + since);
       }
     }
     return true;
   }
 
+  /** After a read of `ms` that took `again` pages which a store of `room` frames would have kept: takes as many frames more, where that memory is worth its time. */
+  private grow(ms: number, again: number, room: number): void {
+    const { ints } = this;
+    const limit = Atomics.load(ints, LIMIT);
+    if (limit >= this.frames) return;
+    const units = Math.round(10 * ms);
+    const spent = (Atomics.add(ints, AGAIN, units) + units) / 10;
+    const time = ints[THREADS]! * (performance.now() - this.began);
+    if (spent * WORTH_BYTES >= time * room * PAGE_BYTES) Atomics.compareExchange(ints, LIMIT, limit, Math.min(this.frames, limit + again));
+  }
+
   /** Claims the file's pages from `from` on, up to `until` or to the first that it cannot claim, and returns where it ended. */
   private claimTo(first: number, from: number, until: number): number {
     let page = from;
-    while (page < until && this.claim(first + page, 1)) page++;
+    while (page < until && this.claim(first + page)) page++;
     return page;
   }
 
@@ -294,7 +308,7 @@ export class KeptStore {
     const pages = pagesOf(size);
     const until = Math.min(pages, from + Math.floor(this.ints[START]! / 4));
     let page = from;
-    while (page < until && !this.claim(first + page, 1 + READ_PAGES)) page++;
+    while (page < until && !this.claim(first + page)) page++;
     if (page >= until) return false;
     const stop = this.claimTo(first, page + 1, Math.min(pages, page + this.mostAhead));
     try {
@@ -311,12 +325,15 @@ export class KeptStore {
    * them; a page that finds no frame is given up. Returns their bytes.
    */
   private fill(first: number, from: number, stop: number, asked: number, ahead: number, size: number, read: PieceRead): Uint8Array {
-    const { ints } = this;
+    const { ints, again, room } = this;
+    this.again = this.room = 0;
     let page = from;
     try {
       const start = from * PAGE_BYTES;
       const end = Math.min(size, stop * PAGE_BYTES);
+      const before = performance.now();
       const data = read(start, end);
+      if (again > 0) this.grow(performance.now() - before, again, room);
       if (data.length !== end - start) throw new Error(`a read of ${end - start} bytes of a file gave ${data.length}`);
       for (; page < stop; page++) {
         const index = this.frame();

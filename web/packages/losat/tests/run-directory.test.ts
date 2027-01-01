@@ -4,7 +4,7 @@
 // writable directory, the overlay of the run's files on the user's (line NP WW4b1, D-WW4b-1, 2026-11-27): each call
 // that makeblastdb's `std::fs` makes, answered as Linux answers it, and the files that the run leaves. The bytes that the
 // reads keep: one store for the run, which its threads share (line NP WW4m, 2026-11-30).
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { DirectoryFrame } from '../src/domain/tool-frames.ts';
 import { CHUNK_BYTES, FILE_FD_BASE, KEEP_BYTES, OUTSIDE_DIRECTORY, OUTSIDE_FD, PAGE_BYTES, pathNames, PREOPEN_FD, RUN_DIRECTORY, RunDirectory, TABLE_BYTES } from '../src/infra/reactor/run-directory.ts';
 import type { BlobReader } from '../src/infra/reactor/input-source.ts';
@@ -310,7 +310,10 @@ describe("the run's working directory", () => {
     const blocks = new Set(subjects.map((at) => Math.floor(at / PAGE_BYTES)));
     expect(blocks.size * PAGE_BYTES).toBeGreaterThan(KEEP_BYTES);
     const reads: number[] = [];
-    for (let pass = 0; pass < 4; pass++) {
+    // Each look at the clock is 0.1 ms after the last: the reads of the Blob take a large share of the run.
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => (now += 0.1));
+    for (let pass = 0; pass < 3; pass++) {
       for (const at of subjects) {
         pread(at + 299, 1);
         pread(at, 300);
@@ -318,8 +321,9 @@ describe("the run's working directory", () => {
       }
       reads.push(reader.reads.splice(0).reduce((sum, [start, end]) => sum + (end - start) / PAGE_BYTES, 0));
     }
-    // The run keeps more in the third pass, once it has read as much again: the fourth finds every page.
-    expect(reads[3]).toBe(0);
+    vi.restoreAllMocks();
+    // The run keeps more as it reads again what went: the third pass finds every page.
+    expect(reads[2]).toBe(0);
     expect(directory.keptBytes).toBeGreaterThan(KEEP_BYTES);
   });
 

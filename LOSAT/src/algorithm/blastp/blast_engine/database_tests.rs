@@ -1265,8 +1265,9 @@ mod x_db_cut_blocks {
         let _ = std::fs::remove_dir_all(multi_dir);
     }
 
-    /// The database `name` of `generated_database` behind an alias file whose OID list keeps the
-    /// sequences that `keep` names, in `dir`.
+    /// The database `name` of `generated_database` behind an alias file whose OID list keeps, of each
+    /// volume, the sequences that `keep` names by their OID in the volume (`seqdb::oid_list`), in
+    /// `dir`.
     fn listed_database(
         dir: &Path,
         name: &str,
@@ -1286,9 +1287,11 @@ mod x_db_cut_blocks {
         )
         .unwrap();
         let database = open_path(dir.join(label).to_str().unwrap());
+        let volumes = database.db.volumes();
+        let kept = |oids: u32| (0..oids as usize).filter(|&oid| keep(oid)).count();
         assert_eq!(
             database.db.num_seqs() as usize,
-            (0..oids).filter(|&oid| keep(oid)).count(),
+            volumes.iter().map(|v| kept(v.num_oids())).sum::<usize>(),
             "{label}"
         );
         database
@@ -1298,7 +1301,7 @@ mod x_db_cut_blocks {
     // them, and the workers of the window take such blocks in units (`XUnits`). The kernel sees the
     // same sequences from the same diagonal offsets, and the hit lists receive the same updates, as
     // with a task per block: every third sequence, runs of 1 to 5 between gaps, both with the long
-    // sequences 100 and 250, and the whole database, on one volume and on several.
+    // sequences 100 and 250 on one volume, and the whole database, on one volume and on several.
     #[test]
     fn a_list_of_scattered_sequences_gives_the_search_of_its_blocks() {
         let (single_dir, single_name) = generated_database("list1", "3GB");

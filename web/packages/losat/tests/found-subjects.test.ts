@@ -4,10 +4,11 @@
 // the run's `shownIds`). Decision D-53-2 (WUX-3 W1 review round 3, Low-C, 2026-12-17): the response also gives the
 // found subject's letters that every output shows for it, the found query's, which the run's `shownIds` keep for the
 // app in place of the record's. `ReactorAbi.run` reads the response over a fake engine; with LOSAT_WEB_REACTORS (the
-// folder of web/adapter/tools/build_reactors.py's output, as database.test.ts) the serial reactor runs BLASTN over the
-// x76 fixtures, whose outfmt 6 shows the subject `gb|KCW91004|` (360 letters) as the query `KCW91004.1` (NCBI's frozen
-// row db.x76.blastn.weak_unver.p2.f6) of 960 letters (`slen`), by itself and in the Engine worker's run
+// folder of web/adapter/tools/build_reactors.py's output, as database.test.ts) the serial reactor runs PSIBLAST over the
+// x76 fixtures, whose table shows the subject `gb|KCW91004|` (120 letters) as the query `KCW91004.1` (NCBI's frozen
+// row db.x76.psiblast.weak_unver.p2.f7) of 320 letters (`slen`), by itself and in the Engine worker's run
 // (`EngineRuntime.run`), whose `shownIds` the app stores with the run (coordinator.ts) and names the records by.
+// BLASTN writes every hit as itself (#2700), so a run of it reports no found subject.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -102,12 +103,12 @@ describe("the database response of a run of -db (ABI v2 §9, version 22)", () =>
 });
 
 describe.skipIf(REACTORS === undefined)('a run that finds a subject as a query, on the serial reactor', () => {
-  it("names the subject as every row of outfmt 6 does (NCBI's db.x76.blastn.weak_unver.p2.f6)", async () => {
+  it("names the subject as every row of the table does (NCBI's db.x76.psiblast.weak_unver.p2.f7)", async () => {
     const { module } = await compileReactor(readFileSync(join(REACTORS!, 'losat-web-serial.wasm')));
     const { abi } = await instantiateSerial(module, new RunDirectory(undefined, () => new Uint8Array(0)));
-    const argv = ['blastn', '-query', 'q', '-subject', 's', '-evalue', '1e-10', '-parse_deflines', '-num_threads', '1'];
+    const argv = ['psiblast', '-query', 'q', '-subject', 's', '-evalue', '1e-10', '-parse_deflines', '-num_threads', '1'];
     const fixture = (path: string) => readFileSync(join(LOSAT, path));
-    const inputs = abi.registerInputs(argv, fixture('tests/db_search/x76/qnn_weak_unver_2.fna'), fixture('tests/db_search/x76/kcn.fa'));
+    const inputs = abi.registerInputs(argv, fixture('tests/db_search/x76/qpp_weak_unver_2.faa'), fixture('tests/db_search/x76/kcp.fa'));
     expect(shownId(inputs.shownIds, 'subject', 6)).toBe('KCW91004');
     const streams = new Map<number, Uint8Array[]>();
     const { found, ...rest } = abi.run(argv, inputs.query!.handle, inputs.subject!.handle, (stream, bytes) => {
@@ -117,12 +118,14 @@ describe.skipIf(REACTORS === undefined)('a run that finds a subject as a query, 
     expect(rest).toEqual({});
     abi.release(inputs.query!.handle);
     abi.release(inputs.subject!.handle);
-    expect(found).toEqual([{ index: 6, shownId: 'KCW91004.1', length: 960 }]);
-    expect(inputs.subject!.records.lengths[6]).toBe(360);
+    expect(found).toEqual([{ index: 6, shownId: 'KCW91004.1', length: 320 }]);
+    expect(inputs.subject!.records.lengths[6]).toBe(120);
     const shown = withFoundSubjects(inputs.shownIds, found);
     const text = (stream: number) => Buffer.concat(streams.get(stream) ?? []).toString();
     const rows = text(6).split('\n').filter(Boolean);
-    expect(rows.join('\n')).toBe(fixture('tests/fixtures/db_search/db.x76.blastn.weak_unver.p2.f6.out').toString().trimEnd());
+    // The rows of the frozen outfmt 7, without its comment lines.
+    const frozen = fixture('tests/fixtures/db_search/db.x76.psiblast.weak_unver.p2.f7.out').toString().split('\n');
+    expect(rows).toEqual(frozen.filter((line) => line !== '' && !line.startsWith('#')));
     const records = text(1).split('\n').filter(Boolean).map((line) => JSON.parse(line) as { q_idx: number; s_idx: number });
     expect(records.length).toBe(rows.length);
     for (const [index, record] of records.entries()) {
@@ -134,9 +137,9 @@ describe.skipIf(REACTORS === undefined)('a run that finds a subject as a query, 
     expect(shownId(shown, 'subject', 6)).toBe('KCW91004.1');
     expect(shownId(shown, 'subject', 7)).toBe('kcb3');
     // Its letters are the found query's, which the run's table of `saccver slen` shows for it (the format's stream 4).
-    expect(shown.subjectLengths).toEqual({ 6: 960 });
+    expect(shown.subjectLengths).toEqual({ 6: 320 });
     const slenArgv = [...argv, '-outfmt', '6 saccver slen'];
-    const again = abi.registerInputs(slenArgv, fixture('tests/db_search/x76/qnn_weak_unver_2.fna'), fixture('tests/db_search/x76/kcn.fa'));
+    const again = abi.registerInputs(slenArgv, fixture('tests/db_search/x76/qpp_weak_unver_2.faa'), fixture('tests/db_search/x76/kcp.fa'));
     const table: Uint8Array[] = [];
     expect(
       abi.run(slenArgv, again.query!.handle, again.subject!.handle, (stream, bytes) => {
@@ -152,15 +155,33 @@ describe.skipIf(REACTORS === undefined)('a run that finds a subject as a query, 
       expect(saccver, slens[index]).toBe(shownId(shown, 'subject', record.s_idx));
       if (record.s_idx === 6) expect(Number(slen), slens[index]).toBe(shown.subjectLengths?.[6]);
     }
-    expect(slens).toContain('KCW91004.1\t960');
+    expect(slens).toContain('KCW91004.1\t320');
+  });
+
+  it("reports none in BLASTN, whose rows name the subject itself (db.x76.blastn.weak_unver.p2.f6)", async () => {
+    const { module } = await compileReactor(readFileSync(join(REACTORS!, 'losat-web-serial.wasm')));
+    const { abi } = await instantiateSerial(module, new RunDirectory(undefined, () => new Uint8Array(0)));
+    const argv = ['blastn', '-query', 'q', '-subject', 's', '-evalue', '1e-10', '-parse_deflines', '-num_threads', '1'];
+    const fixture = (path: string) => readFileSync(join(LOSAT, path));
+    const inputs = abi.registerInputs(argv, fixture('tests/db_search/x76/qnn_weak_unver_2.fna'), fixture('tests/db_search/x76/kcn.fa'));
+    const table: Uint8Array[] = [];
+    const { found } = abi.run(argv, inputs.query!.handle, inputs.subject!.handle, (stream, bytes) => {
+      if (stream === 6) table.push(bytes.slice());
+    });
+    abi.release(inputs.query!.handle);
+    abi.release(inputs.subject!.handle);
+    expect(found).toEqual([]);
+    const rows = Buffer.concat(table).toString();
+    expect(rows).toBe(fixture('tests/fixtures/db_search/db.x76.blastn.weak_unver.p2.f6.out').toString());
+    expect(rows.split('\n').filter(Boolean).map((row) => row.split('\t')[1])).toContain(shownId(inputs.shownIds, 'subject', 6));
   });
 
   it("gives the found query's ID in the shownIds of the Engine worker's run, which the app stores and shows", async () => {
     const { module } = await compileReactor(readFileSync(join(REACTORS!, 'losat-web-serial.wasm')));
-    const argv = ['blastn', '-query', 'q', '-subject', 's', '-evalue', '1e-10', '-parse_deflines'];
+    const argv = ['psiblast', '-query', 'q', '-subject', 's', '-evalue', '1e-10', '-parse_deflines'];
     const fixture = (path: string) => readFileSync(join(LOSAT, path));
-    const query = fixture('tests/db_search/x76/qnn_weak_unver_2.fna');
-    const subject = fixture('tests/db_search/x76/kcn.fa');
+    const query = fixture('tests/db_search/x76/qpp_weak_unver_2.faa');
+    const subject = fixture('tests/db_search/x76/kcp.fa');
     // The records of the inputs, as the app's dataset gives them.
     const { abi } = await instantiateSerial(module, new RunDirectory(undefined, () => new Uint8Array(0)));
     const inputs = abi.registerInputs(argv, query, subject);
@@ -172,7 +193,7 @@ describe.skipIf(REACTORS === undefined)('a run that finds a subject as a query, 
         type: 'run',
         generation: 1,
         runId: 'r1',
-        program: 'blastn',
+        program: 'psiblast',
         argv,
         threads: 1,
         query: { pieces: inputPieces(query, 1000), records: inputs.query!.records, key: 'q' },
@@ -184,7 +205,7 @@ describe.skipIf(REACTORS === undefined)('a run that finds a subject as a query, 
     runtime.dispose();
     expect(shownId(result.shownIds!, 'subject', 6)).toBe('KCW91004.1');
     expect(shownId(result.shownIds!, 'subject', 7)).toBe('kcb3');
-    expect(result.shownIds?.subjectLengths).toEqual({ 6: 960 });
+    expect(result.shownIds?.subjectLengths).toEqual({ 6: 320 });
     expect(result.shownIds?.query).toEqual(inputs.shownIds.query);
   });
 });

@@ -56,9 +56,9 @@
 <Hit>
   <Hit_num>2</Hit_num>
   <Hit_id>kco1</Hit_id>
-  <Hit_def>q own_lcl pos2</Hit_def>
+  <Hit_def>kc12c own_lcl subject</Hit_def>
   <Hit_accession>kco1</Hit_accession>
-  <Hit_len>960</Hit_len>
+  <Hit_len>360</Hit_len>
   <Hit_hsps>
     <Hsp>
       <Hsp_num>1</Hsp_num>
@@ -71,13 +71,13 @@
       <Hsp_hit-to>360</Hsp_hit-to>
       <Hsp_query-frame>1</Hsp_query-frame>
       <Hsp_hit-frame>1</Hsp_hit-frame>
-      <Hsp_identity>103</Hsp_identity>
-      <Hsp_positive>103</Hsp_positive>
+      <Hsp_identity>360</Hsp_identity>
+      <Hsp_positive>360</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>360</Hsp_align-len>
       <Hsp_qseq>ATCATCGACGCTCCGTTCCACCACACCCACTCTAACGGTATCGCTACCGAAGACCACACCCGTTTCTCTATGTACGGTCCGACCCTGTGCGGTTGGTACGGTACCGGTATGGCTGACACCAACGCTGTTAACGGTTTCTACGAAATGCGTTGGGAATACTTCACCGCTATCTGCTCTTGGATCTTCGGTTGCGTTATCTGGCAGAAACACTGGTACTCTATGAACGTTTTCCGTAACAACCCGTGGGGTCTGTGCCAGGTTAAACAGAAACGTGACCGTCTGGCTCCGCGTTCTTCTATCTACGAAGGTATGCACATCGCTGACATGCACCCGCTGGCTATCATGATCAAAATGGCTTGG</Hsp_qseq>
-      <Hsp_hseq>CAGTTCTCTCCGATGGCTTTCAAAACCACCCTGTGGGACCCGGTTTCTGGTGAATCTATCGCTTTCGCTGTTTGCGACAACAACGGTGACGACAACAAAGTTGAATCTACCTACGACTTCGAACGTGCTACCCAGCTGCACCAGATCTGGTCTAACAACACCCCGCACGCTTTCCAGATGTGCCAGTCTCTGAACCGTAAAATCACCGGTACCTCTGTTCCGGGTCGTCACCTGGACCCGGGTGCTATCGGTCGTATCATCGGTCGTCGTGACTCTGGTGACTCTCAGGAAGGTGACAACCCGGACTCTGAAGACCACCGTGTTGCTACCTCTCACAACCGTCGTGAAGAATCTACCTGC</Hsp_hseq>
-      <Hsp_midline>    ||    |   |     | | |||  |      |     | | | |  ||    | |  |||| || | | ||     | |     ||      | | |     ||     |||  | |   || || |    |  || | ||  | |   |  ||  | |       | |     |  |     |               |        |    |  |     |  ||   ||                |     |    |            ||    ||| |     |   | |   ||   |    ||  |  ||       | | |               ||    | || </Hsp_midline>
+      <Hsp_hseq>ATCATCGACGCTCCGTTCCACCACACCCACTCTAACGGTATCGCTACCGAAGACCACACCCGTTTCTCTATGTACGGTCCGACCCTGTGCGGTTGGTACGGTACCGGTATGGCTGACACCAACGCTGTTAACGGTTTCTACGAAATGCGTTGGGAATACTTCACCGCTATCTGCTCTTGGATCTTCGGTTGCGTTATCTGGCAGAAACACTGGTACTCTATGAACGTTTTCCGTAACAACCCGTGGGGTCTGTGCCAGGTTAAACAGAAACGTGACCGTCTGGCTCCGCGTTCTTCTATCTACGAAGGTATGCACATCGCTGACATGCACCCGCTGGCTATCATGATCAAAATGGCTTGG</Hsp_hseq>
+      <Hsp_midline>||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||</Hsp_midline>
     </Hsp>
   </Hit_hsps>
 </Hit>

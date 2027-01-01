@@ -78,17 +78,17 @@
                 "description": [
                   {
                     "id": "kco1",
-                    "title": "q own_lcl pos2"
+                    "title": "kc12c own_lcl subject"
                   }
                 ],
-                "len": 960,
+                "len": 360,
                 "hsps": [
                   {
                     "num": 1,
                     "bit_score": 665.914,
                     "score": 360,
                     "evalue": 0,
-                    "identity": 103,
+                    "identity": 360,
                     "query_from": 601,
                     "query_to": 960,
                     "query_strand": "Plus",
@@ -98,8 +98,8 @@
                     "align_len": 360,
                     "gaps": 0,
                     "qseq": "ATCATCGACGCTCCGTTCCACCACACCCACTCTAACGGTATCGCTACCGAAGACCACACCCGTTTCTCTATGTACGGTCCGACCCTGTGCGGTTGGTACGGTACCGGTATGGCTGACACCAACGCTGTTAACGGTTTCTACGAAATGCGTTGGGAATACTTCACCGCTATCTGCTCTTGGATCTTCGGTTGCGTTATCTGGCAGAAACACTGGTACTCTATGAACGTTTTCCGTAACAACCCGTGGGGTCTGTGCCAGGTTAAACAGAAACGTGACCGTCTGGCTCCGCGTTCTTCTATCTACGAAGGTATGCACATCGCTGACATGCACCCGCTGGCTATCATGATCAAAATGGCTTGG",
-                    "hseq": "CAGTTCTCTCCGATGGCTTTCAAAACCACCCTGTGGGACCCGGTTTCTGGTGAATCTATCGCTTTCGCTGTTTGCGACAACAACGGTGACGACAACAAAGTTGAATCTACCTACGACTTCGAACGTGCTACCCAGCTGCACCAGATCTGGTCTAACAACACCCCGCACGCTTTCCAGATGTGCCAGTCTCTGAACCGTAAAATCACCGGTACCTCTGTTCCGGGTCGTCACCTGGACCCGGGTGCTATCGGTCGTATCATCGGTCGTCGTGACTCTGGTGACTCTCAGGAAGGTGACAACCCGGACTCTGAAGACCACCGTGTTGCTACCTCTCACAACCGTCGTGAAGAATCTACCTGC",
-                    "midline": "    ||    |   |     | | |||  |      |     | | | |  ||    | |  |||| || | | ||     | |     ||      | | |     ||     |||  | |   || || |    |  || | ||  | |   |  ||  | |       | |     |  |     |               |        |    |  |     |  ||   ||                |     |    |            ||    ||| |     |   | |   ||   |    ||  |  ||       | | |               ||    | || "
+                    "hseq": "ATCATCGACGCTCCGTTCCACCACACCCACTCTAACGGTATCGCTACCGAAGACCACACCCGTTTCTCTATGTACGGTCCGACCCTGTGCGGTTGGTACGGTACCGGTATGGCTGACACCAACGCTGTTAACGGTTTCTACGAAATGCGTTGGGAATACTTCACCGCTATCTGCTCTTGGATCTTCGGTTGCGTTATCTGGCAGAAACACTGGTACTCTATGAACGTTTTCCGTAACAACCCGTGGGGTCTGTGCCAGGTTAAACAGAAACGTGACCGTCTGGCTCCGCGTTCTTCTATCTACGAAGGTATGCACATCGCTGACATGCACCCGCTGGCTATCATGATCAAAATGGCTTGG",
+                    "midline": "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
                   }
                 ]
               }

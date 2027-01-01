@@ -55,10 +55,10 @@
 </Hit>
 <Hit>
   <Hit_num>2</Hit_num>
-  <Hit_id>gb|KCW91004.2|</Hit_id>
-  <Hit_def>q weak_unver v2 pos2</Hit_def>
+  <Hit_id>gb|KCW91004|</Hit_id>
+  <Hit_def>kc12c weak_unver subject</Hit_def>
   <Hit_accession>KCW91004</Hit_accession>
-  <Hit_len>960</Hit_len>
+  <Hit_len>360</Hit_len>
   <Hit_hsps>
     <Hsp>
       <Hsp_num>1</Hsp_num>
@@ -71,13 +71,13 @@
       <Hsp_hit-to>360</Hsp_hit-to>
       <Hsp_query-frame>1</Hsp_query-frame>
       <Hsp_hit-frame>1</Hsp_hit-frame>
-      <Hsp_identity>91</Hsp_identity>
-      <Hsp_positive>91</Hsp_positive>
+      <Hsp_identity>360</Hsp_identity>
+      <Hsp_positive>360</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>360</Hsp_align-len>
       <Hsp_qseq>TTCAACAAACACAACCTGATGAAACCGGCTCCGCACGACAACAAACTGGGTTCTTGCCGTAAAAACTCTTGGAACTTCCACTACCGTGAACACCCGGAACAGAACTCTAACGTTACCTGCCCGACCCGTTGCTACCCGGCTACCAACATGACCAACGACGGTGCTGACGTTGACAAACGTTACATCTTCCAGCCGCACGAAATGCAGCCGCTGAAATGCGAAACCGGTTGGTGGAACCCGCAGGACGCTCTGACCCGTAACATCTACTCTAAACGTGCTAAATCTGAATACATCGACATGGTTTGGCAGGTTAAAATGCAGCTGACCGAAAACGCTGAAATGCAGTACGGTATCCGTGCT</Hsp_qseq>
-      <Hsp_hseq>TGGTTCCTGCAGCCGACCTACAACATGTCTAACCCGATCGACGTTCAGGCTAAACTGTACTCTCGTCGTATCACCAACCAGTTCACCCACGCTTTCTGGCTGCACGACATGATCATCTTCGGTGACAACTCTATCTCTGACTGCTTCCCGCACCTGAACGAAGAACCGTCTCCGGCTTCTCAGCACATGTACCTGCGTCGTTCTAACAAATTCATGGCTGTTGAAGGTGTTGCTCCGGGTTGGGAAAAATGCCAGTGCGTTGGTGCTAACCCGGCTCCGAAATGCACCATCCCGCAGAACTGCGGTCGTTGCATCGCTTCTTCTTCTCAGTTCGTTATCTCTCAGACCGACGCTTACTGC</Hsp_hseq>
-      <Hsp_midline>|    |   ||          ||   | ||   |    | ||   | || |                 |   | |  ||| | |    |          | | ||   |   | | || |     |   |    | | |    |  |  |  |    |||  |       |        | |   | |  | | ||         |     | |     |     |||              |||           |                  | | ||||       |    | |      | |     |            |  |   || |      |||  ||           </Hsp_midline>
+      <Hsp_hseq>TTCAACAAACACAACCTGATGAAACCGGCTCCGCACGACAACAAACTGGGTTCTTGCCGTAAAAACTCTTGGAACTTCCACTACCGTGAACACCCGGAACAGAACTCTAACGTTACCTGCCCGACCCGTTGCTACCCGGCTACCAACATGACCAACGACGGTGCTGACGTTGACAAACGTTACATCTTCCAGCCGCACGAAATGCAGCCGCTGAAATGCGAAACCGGTTGGTGGAACCCGCAGGACGCTCTGACCCGTAACATCTACTCTAAACGTGCTAAATCTGAATACATCGACATGGTTTGGCAGGTTAAAATGCAGCTGACCGAAAACGCTGAAATGCAGTACGGTATCCGTGCT</Hsp_hseq>
+      <Hsp_midline>||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||</Hsp_midline>
     </Hsp>
   </Hit_hsps>
 </Hit>
@@ -102,10 +102,10 @@
 <Iteration_hits>
 <Hit>
   <Hit_num>1</Hit_num>
-  <Hit_id>gb|KCW91004.2|</Hit_id>
-  <Hit_def>q weak_unver v2 pos2</Hit_def>
+  <Hit_id>gb|KCW91004|</Hit_id>
+  <Hit_def>kc12c weak_unver subject</Hit_def>
   <Hit_accession>KCW91004</Hit_accession>
-  <Hit_len>960</Hit_len>
+  <Hit_len>360</Hit_len>
   <Hit_hsps>
     <Hsp>
       <Hsp_num>1</Hsp_num>
@@ -118,13 +118,13 @@
       <Hsp_hit-to>360</Hsp_hit-to>
       <Hsp_query-frame>1</Hsp_query-frame>
       <Hsp_hit-frame>1</Hsp_hit-frame>
-      <Hsp_identity>91</Hsp_identity>
-      <Hsp_positive>91</Hsp_positive>
+      <Hsp_identity>360</Hsp_identity>
+      <Hsp_positive>360</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>360</Hsp_align-len>
       <Hsp_qseq>TTCAACAAACACAACCTGATGAAACCGGCTCCGCACGACAACAAACTGGGTTCTTGCCGTAAAAACTCTTGGAACTTCCACTACCGTGAACACCCGGAACAGAACTCTAACGTTACCTGCCCGACCCGTTGCTACCCGGCTACCAACATGACCAACGACGGTGCTGACGTTGACAAACGTTACATCTTCCAGCCGCACGAAATGCAGCCGCTGAAATGCGAAACCGGTTGGTGGAACCCGCAGGACGCTCTGACCCGTAACATCTACTCTAAACGTGCTAAATCTGAATACATCGACATGGTTTGGCAGGTTAAAATGCAGCTGACCGAAAACGCTGAAATGCAGTACGGTATCCGTGCT</Hsp_qseq>
-      <Hsp_hseq>TGGTTCCTGCAGCCGACCTACAACATGTCTAACCCGATCGACGTTCAGGCTAAACTGTACTCTCGTCGTATCACCAACCAGTTCACCCACGCTTTCTGGCTGCACGACATGATCATCTTCGGTGACAACTCTATCTCTGACTGCTTCCCGCACCTGAACGAAGAACCGTCTCCGGCTTCTCAGCACATGTACCTGCGTCGTTCTAACAAATTCATGGCTGTTGAAGGTGTTGCTCCGGGTTGGGAAAAATGCCAGTGCGTTGGTGCTAACCCGGCTCCGAAATGCACCATCCCGCAGAACTGCGGTCGTTGCATCGCTTCTTCTTCTCAGTTCGTTATCTCTCAGACCGACGCTTACTGC</Hsp_hseq>
-      <Hsp_midline>|    |   ||          ||   | ||   |    | ||   | || |                 |   | |  ||| | |    |          | | ||   |   | | || |     |   |    | | |    |  |  |  |    |||  |       |        | |   | |  | | ||         |     | |     |     |||              |||           |                  | | ||||       |    | |      | |     |            |  |   || |      |||  ||           </Hsp_midline>
+      <Hsp_hseq>TTCAACAAACACAACCTGATGAAACCGGCTCCGCACGACAACAAACTGGGTTCTTGCCGTAAAAACTCTTGGAACTTCCACTACCGTGAACACCCGGAACAGAACTCTAACGTTACCTGCCCGACCCGTTGCTACCCGGCTACCAACATGACCAACGACGGTGCTGACGTTGACAAACGTTACATCTTCCAGCCGCACGAAATGCAGCCGCTGAAATGCGAAACCGGTTGGTGGAACCCGCAGGACGCTCTGACCCGTAACATCTACTCTAAACGTGCTAAATCTGAATACATCGACATGGTTTGGCAGGTTAAAATGCAGCTGACCGAAAACGCTGAAATGCAGTACGGTATCCGTGCT</Hsp_hseq>
+      <Hsp_midline>||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||</Hsp_midline>
     </Hsp>
   </Hit_hsps>
 </Hit>

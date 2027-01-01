@@ -229,11 +229,11 @@ impl Outcome {
     /// record without letters has no cover to divide: its `query_cover` is `None` and the text
     /// `N/A`, as outfmt 6's `qcovs` has it there without `-query_loc` (NCBI's table divides by the
     /// length 0, which gives no defined value). Only the PHI-BLAST round has hits under such a
-    /// record, where it comes before the query searched (`HspRecord::q_idx`). Where the table
-    /// (not blastp's or tblastx's) shows in one row subjects whose Seq-ids match but which are not
-    /// one FASTA id (`-subject` records under `-parse_deflines`, such as `emb||X` and `gb||X`),
-    /// each of them has the row's cover, of the HSPs of all of them, where `qcovs` writes that cover on the rows of the first
-    /// and `N/A` on those of the later ones.
+    /// record, where it comes before the query searched (`HspRecord::q_idx`). Where the table (not
+    /// blastp's, rpsblast's or tblastx's) shows in one row subjects whose Seq-ids match but which
+    /// are not one FASTA id (`-subject` records under `-parse_deflines`, such as `emb||X` and
+    /// `gb||X`), each of them has the row's cover, of the HSPs of all of them, where `qcovs` writes
+    /// that cover on the rows of the first and `N/A` on those of the later ones.
     ///
     /// `None`: where the call does not ask for them; where NCBI's table has no row for the subject,
     /// as its read of the subject's HSPs throws (BLASTX's and TBLASTN's HSP whose row is empty or

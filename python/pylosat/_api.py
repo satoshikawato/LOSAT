@@ -390,9 +390,9 @@ class SubjectHits:
     where that is above 100. It is `None` (its text `N/A`) for a query record without letters,
     which the PHI-BLAST round names where such records come before the query it searched. The
     `qcovs` column adds 0.5 below 99 only, so a cover from 99.5 % to below 100 % is 100 here and 99
-    there. Where the table (not blastp's or tblastx's) shows in one row subjects whose Seq-ids match
-    but which are not one FASTA id (subject records read with `parse_deflines`, such as `emb||X` and
-    `gb||X`), each of
+    there. Where the table (not blastp's, rpsblast's or tblastx's) shows in one row subjects whose
+    Seq-ids match but which are not one FASTA id (subject records read with `parse_deflines`, such
+    as `emb||X` and `gb||X`), each of
     them has that row's values, with the cover of the HSPs of all of them, where `qcovs` gives that
     cover on the rows of the first and `N/A` on those of the later ones.
 

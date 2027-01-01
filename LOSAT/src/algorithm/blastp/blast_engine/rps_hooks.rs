@@ -671,6 +671,8 @@ pub(super) fn rps_search(
                 &workers,
             ),
         };
+        // A stopped search's results are parts: nothing reads them.
+        pool.stop().check()?;
         if position == 0 {
             let moved = results.moved_lengths();
             moved_lengths.extend(moved.iter().map(|moved| (moved.query, moved.lengths)));

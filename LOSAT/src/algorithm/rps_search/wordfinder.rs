@@ -27,6 +27,7 @@ use crate::algorithm::blastp::extension::BlastpUngappedData;
 use crate::algorithm::pssm_search::rows::PssmRows;
 use crate::algorithm::pssm_search::ungapped::{pssm_extend_one_hit, pssm_extend_two_hit};
 use crate::seqdb::rps::{RPS_BUCKET_BITS, RPS_BUCKET_SIZE, RPS_WORDSIZE};
+use crate::utils::stop::Stop;
 
 /// One entry of the diagonal table (`DiagStruct`: a 31-bit signed `last_hit` and a 1-bit
 /// `flag`), packed in a `u32` as NCBI's bit fields are. The table is a `Vec<u32>` so that a
@@ -217,6 +218,9 @@ pub(crate) struct RpsWordParams<'a> {
     pub(crate) cutoff: i32,
     /// `cutoffs->x_dropoff` of the query.
     pub(crate) dropoff: i32,
+    /// The request to stop the search: a look before each group of buckets, whose hits are left
+    /// (the next scan opens its first group anew, as after a scan with too many hits).
+    pub(crate) stop: Stop<'a>,
 }
 
 /// The scratch of one worker's word finder: its diagonal table and buckets.
@@ -597,6 +601,11 @@ fn run_sliding_fast<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
     let table = &mut diag.array[..=diag_mask as usize];
     let mut prev_bucket = usize::MAX;
     for group in 0..buckets.groups() {
+        if params.stop.asked() {
+            break;
+        }
+        #[cfg(test)]
+        params.stop.note("rps scan");
         if !buckets.needs_pass(group) {
             continue;
         }
@@ -678,6 +687,9 @@ fn run_sliding_multipass<const TWO_HIT: bool, const PAIR: bool>(
 
     let num_groups = buckets.groups();
     for group in 1..num_groups {
+        if params.stop.asked() {
+            break;
+        }
         if !buckets.needs_pass(group) {
             continue;
         }
@@ -837,7 +849,7 @@ fn finish_multipass_group<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
                 );
             }
         }
-        if s > last_offset {
+        if s > last_offset || params.stop.asked() {
             break;
         }
         if group == 0 {
@@ -907,7 +919,7 @@ fn two_hit<R: PssmRows, const PAIR: bool>(
     let table = &mut diag.array[..=diag_mask as usize];
     let last_offset = subject.len() as i32 - wordsize;
     let mut first_offset = 0i32;
-    while first_offset <= last_offset {
+    while first_offset <= last_offset && !params.stop.asked() {
         scan_subject(
             &params.table,
             subject,
@@ -959,7 +971,7 @@ fn one_hit<R: PssmRows>(
     let table = &mut diag.array[..=diag_mask as usize];
     let last_offset = subject.len() as i32 - wordsize;
     let mut first_offset = 0i32;
-    while first_offset <= last_offset {
+    while first_offset <= last_offset && !params.stop.asked() {
         scan_subject(
             &params.table,
             subject,

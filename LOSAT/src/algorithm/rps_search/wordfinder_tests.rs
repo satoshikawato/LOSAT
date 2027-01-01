@@ -76,6 +76,7 @@ fn diagonals_a_table_length_apart_share_an_entry_across_buckets() {
         window: 40,
         cutoff: 1,
         dropoff: 20,
+        stop: Stop::NONE,
     };
     let hits_with_table = |length: i32| {
         let mut scratch = RpsWordScratch {
@@ -128,6 +129,7 @@ fn a_used_table_gives_the_hits_of_a_fresh_one() {
         window: 40,
         cutoff: 1,
         dropoff: 20,
+        stop: Stop::NONE,
     };
     let query = [1u8, 1, 1, 1, 1, 1, 20, 1, 1, 1, 1];
     let other = [1u8; 30];
@@ -224,6 +226,7 @@ fn a_table_kept_from_another_volume_gives_the_hits_of_a_fresh_one() {
         window: 40,
         cutoff: 1,
         dropoff: 20,
+        stop: Stop::NONE,
     };
     let b = RpsWordParams {
         rows: RpsRows {
@@ -307,6 +310,7 @@ fn the_initial_hsps_do_not_depend_on_the_groups_of_buckets() {
             window,
             cutoff: 1,
             dropoff: 20,
+            stop: Stop::NONE,
         };
         let mut scratch = RpsWordScratch {
             diag: RpsDiagTable::new(),
@@ -412,6 +416,7 @@ fn bucket_sliding_ring_matches_full_table_for_two_hit_and_one_hit() {
             window,
             cutoff: 1,
             dropoff: 20,
+            stop: Stop::NONE,
         };
         let ncbi_len = diag_array_length(rows_count as i32, window);
         let mut full_scratch = RpsWordScratch {
@@ -538,6 +543,7 @@ fn extend_pair_gives_the_hits_of_the_general_extension() {
             window,
             cutoff: 1,
             dropoff: 20,
+            stop: Stop::NONE,
         };
         let label = format!("Lc={} past={}", kind.length, kind.past.is_some());
         let (mut full_on, mut full_off) = (fresh_full(), fresh_full());

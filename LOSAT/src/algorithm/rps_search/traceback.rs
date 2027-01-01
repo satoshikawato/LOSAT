@@ -26,6 +26,7 @@ use crate::algorithm::pssm_search::traceback0::{trace_hsps, TraceHsps, TraceSubj
 use crate::common::GapEditOp;
 use crate::stats::BlastGumbelBlk;
 use crate::stats::KarlinParams;
+use crate::utils::stop::Stop;
 
 /// What the traceback of every query of a volume reads besides the query.
 pub(crate) struct RpsTraceback<'a> {
@@ -72,6 +73,8 @@ pub(crate) struct RpsTraceback<'a> {
     pub(crate) start_lambda: f64,
     /// The program of LOSAT's refusals (`RPSBLAST`, `RPSTBLASTN`).
     pub(crate) program: &'static str,
+    /// The request to stop the search: a look before each profile's traceback.
+    pub(crate) stop: Stop<'a>,
 }
 
 /// The memory of one worker's traceback.
@@ -382,6 +385,11 @@ impl RpsTraceback<'_> {
         let mut hit_list: Option<BlastpHitList> = None;
         let mut k_mark: Option<u32> = None;
         for list in lists {
+            if self.stop.asked() {
+                break;
+            }
+            #[cfg(test)]
+            self.stop.note("rps traceback");
             let oid = list.oid as usize;
             // The profile as NCBI's traceback reads it: `L_pin` (its `.pin` length) its length,
             // its `.psq` letters, its rows from its offset (`TracebackProfile`).

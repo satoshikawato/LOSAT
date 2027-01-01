@@ -142,6 +142,11 @@ impl RpsTraceback<'_> {
             h: batch_kbp.h,
         };
         for list in lists {
+            if self.stop.asked() {
+                break;
+            }
+            #[cfg(test)]
+            self.stop.note("rps redo");
             let oid = list.oid as usize;
             k_mark = Some(list.oid);
             if list.hsps.is_empty() {

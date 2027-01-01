@@ -445,6 +445,11 @@ impl RpsPrelim<'_> {
         // rows leaves the regions of later profiles past the tree's end.
         tree.reset_with_bounds(0, self.concat_length + 1, 0, subject_len as i32 + 1);
         for init in init_hsps {
+            if self.word.stop.asked() {
+                break;
+            }
+            #[cfg(test)]
+            self.word.stop.note("rps gapped");
             let mut init = *init;
             let context = context_of(self.offsets, init.q_off);
             let query_start = self.offsets[context];

@@ -702,6 +702,7 @@ impl RpsRun<'_> {
         pool: &crate::utils::threading::SearchPool<'_>,
         workers: &RpsWorkers,
     ) -> RpsVolumeResults {
+        let stop = pool.stop();
         let rows = files.rows();
         let offsets = files.offsets();
         let scale = files.aux.scale;
@@ -823,6 +824,7 @@ impl RpsRun<'_> {
                 self.gapped.lambda
             },
             program: self.program,
+            stop,
         };
         let prelim_karlin = KarlinParams {
             lambda: self.gapped.lambda / scale,
@@ -875,6 +877,7 @@ impl RpsRun<'_> {
                     window: self.window,
                     cutoff: cutoffs.word_cutoff,
                     dropoff: cutoffs.x_dropoff,
+                    stop,
                 },
                 rows,
                 offsets,
@@ -1031,25 +1034,33 @@ impl RpsRun<'_> {
         let run_unit = |scratch: &mut RpsScratch, unit: usize| {
             let (q_idx, context) = units[unit];
             let frame = &self.queries[q_idx].frames[context];
-            // The worker's table (of the unit's length) and buckets (of the volume's rows) for
-            // this volume (what the worker kept stays).
-            scratch
-                .prelim
-                .word
-                .prepare_for(rows.len(), concat_length, self.window, longest);
-            let mut hsps = Vec::new();
-            let subject_seq = &frame.aa_seq[1..];
-            let searched = cells
-                .table_for(&subject_seq[..subject_seq.len() - 1])
-                .and_then(|table| {
-                    prelim_of(q_idx, context, table).search_frame(
-                        &mut scratch.prelim,
-                        subject_seq,
-                        frame.frame,
-                        &mut hsps,
-                    )
-                })
-                .map(|()| hsps);
+            // Once the caller asked to stop, a unit is taken and left empty (the results are dropped,
+            // `rps_hooks::rps_search`).
+            let searched = if stop.asked() {
+                Ok(Vec::new())
+            } else {
+                #[cfg(test)]
+                stop.note("rps units");
+                // The worker's table (of the unit's length) and buckets (of the volume's rows) for
+                // this volume (what the worker kept stays).
+                scratch
+                    .prelim
+                    .word
+                    .prepare_for(rows.len(), concat_length, self.window, longest);
+                let mut hsps = Vec::new();
+                let subject_seq = &frame.aa_seq[1..];
+                cells
+                    .table_for(&subject_seq[..subject_seq.len() - 1])
+                    .and_then(|table| {
+                        prelim_of(q_idx, context, table).search_frame(
+                            &mut scratch.prelim,
+                            subject_seq,
+                            frame.frame,
+                            &mut hsps,
+                        )
+                    })
+                    .map(|()| hsps)
+            };
             *searched_units[unit]
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(searched);

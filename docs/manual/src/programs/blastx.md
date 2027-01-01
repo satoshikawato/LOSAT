@@ -49,7 +49,7 @@ Details for `blastx`: [Differences from NCBI BLAST+](../differences.md) and [the
 - **Short ungapped linking (`-ungapped -window_size 0`).** With a very short query against one very short subject NCBI crashes; LOSAT writes the linked hits ([short queries against one subject](../differences.md#very-many-short-queries-or-a-very-short-query-against-one-subject)).
 - **`-use_sw_tback` in E-value mode (`-sum_stats false` or `-max_intron_length` `1`–`4`).** Where a hit's frame lies past NCBI's lists of kept alignments (with one query in a batch, such as a one-query search or a query that fills a 10,002-letter batch: every hit outside frame `+1`), NCBI crashes, fails or reads other memory; LOSAT keeps the alignment and writes the same report in every run ([details](../differences.md#blastx--use_sw_tback-in-e-value-mode)).
 - **Compressed word-table banks (`-word_size` `5`–`7`, low `-threshold`).** Allocates beyond 1024 overflow banks without aborting.
-- **Hit sequence identity and metadata.** Every hit shows the protein sequence that was hit—rather than looking it up again by ID as NCBI BLAST+ does—in every output format, with `-db` and `-subject` ([each hit shows the sequence that was hit](../differences.md#each-hit-shows-the-sequence-that-was-hit)).
+- **Hit sequence identity and metadata.** LOSAT shows every hit with the protein sequence that was hit, in every output format, with `-db` and `-subject`; NCBI BLAST+ looks the hit up again by its ID ([each hit shows the sequence that was hit](../differences.md#each-hit-shows-the-sequence-that-was-hit)).
 
 ## What LOSAT refuses
 

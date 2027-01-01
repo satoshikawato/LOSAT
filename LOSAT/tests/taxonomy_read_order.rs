@@ -649,13 +649,13 @@ fn expected_taxonomy_fixture(name: &str) -> Vec<u8> {
 // none). NCBI loads nothing of it, so with the damaged
 // `bad_magic` it writes no text of the taxonomy database: exit status 0, its rows
 // (`found.<program>.txt`), an empty standard error. BLASTP and BLASTN write the same
-// (their prefetch leaves the found sequence out); BLASTX and TBLASTN, whose prefetch notes no
-// find, still refuse it, with no text of the taxonomy database
-// before the refusal (`common::database::batch_prefetch`). TBLASTX loads each hit's own record,
-// taxid 9606 too: the same rows, and the text of the damaged file that NCBI writes, once, where
-// the sequence's id is lcl|Quera_1 or lcl|Queru_1 (which are not the query's).
+// (their prefetch leaves the found sequence out); TBLASTN, whose prefetch notes no find, still
+// refuses it, with no text of the taxonomy database before the refusal
+// (`common::database::batch_prefetch`). BLASTX and TBLASTX load each hit's own record, taxid 9606
+// too: the same rows, and the text of the damaged file that NCBI writes, once, where the sequence's
+// id is lcl|Quera_1 or lcl|Queru_1 (which are not the query's).
 #[test]
-fn a_found_sequence_with_a_taxid_is_not_looked_up_but_by_tblastx() {
+fn a_found_sequence_with_a_taxid_is_looked_up_by_blastx_and_tblastx_alone() {
     for (program, db, query) in [
         ("blastp", "r4ptaxo1", "r4qa.fa"),
         ("blastx", "r4ptaxo1", "r4nq.fa"),
@@ -698,7 +698,7 @@ fn a_found_sequence_with_a_taxid_is_not_looked_up_but_by_tblastx() {
             .expect("run LOSAT CLI");
         std::fs::remove_dir_all(&home).unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
-        if matches!(program, "blastx" | "tblastn") {
+        if program == "tblastn" {
             assert_eq!(output.status.code(), Some(1), "{program}: {stderr}");
             assert!(output.stdout.is_empty(), "{program}");
             assert_eq!(stderr.lines().count(), 1, "{program}: {stderr}");
@@ -711,6 +711,7 @@ fn a_found_sequence_with_a_taxid_is_not_looked_up_but_by_tblastx() {
         let expected = expected_taxonomy_fixture(&format!("found.{program}.txt"));
         assert_eq!(output.status.code(), Some(0), "{program}: {stderr}");
         let posted = match program {
+            "blastx" => "Error: [blastx] Error: Tax database file has wrong magic number.\n",
             "tblastx" => "Error: [tblastx] Error: Tax database file has wrong magic number.\n",
             _ => "",
         };

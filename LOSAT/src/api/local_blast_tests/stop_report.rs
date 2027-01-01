@@ -1,4 +1,4 @@
-//! A stop between the search and the end of the call: what the six programs do there for each
+//! A stop between the search and the end of the call: what the programs do there for each
 //! reported subject, row and piece of a report ends at the unit after the one that the stop
 //! meets (`Stop::note` counts the units).
 //!
@@ -11,7 +11,8 @@ use super::support::{fixture_letters, fixture_sequence, read_records, temp_path}
 use crate::api::{run, run_batches, run_collect, run_to_file, Error, Program, StopSignal};
 use crate::lib_child_support;
 
-/// The six programs of the library, each with the options of its searches here.
+/// The library's programs that search sequences, each with the options of its searches here
+/// (rpsblast's reports are blastp's code: `stop_rpsblast.rs`).
 const PROGRAMS: [(Program, &[&str]); 6] = [
     (Program::Blastn, &["-task", "blastn"]),
     (Program::Blastp, &[]),

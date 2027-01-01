@@ -661,32 +661,26 @@ fn x_scan_one_range_compact(
                 base,
             )
         };
-        for c in &cand[..n] {
-            // SAFETY: the first `n` candidates were written above.
-            let c = unsafe { c.assume_init() };
-            let s_off = (c >> 32) as u32;
-            let ix = (c & 0xffff_ffff) as usize;
-            // SAFETY: `ix <= table.mask()` (a candidate's masked index), so its word `ix >> 5`
-            // is below `pv.len()` (`XScanCells::new`), which is `rank.len()` (asserted above).
-            // Its bit is set, so its rank is below the number of bits set, the number of kept
-            // cells (`x_compact`, and the compacted builders of `lookup/x_pair_lut.rs`); this
-            // scan reads the cell without a check per hit (debug builds check it).
-            let cell = unsafe {
-                let word = ix >> PV_ARRAY_BTS;
-                let below = *pv.add(word) & ((1u32 << (ix & PV_ARRAY_MASK)) - 1);
-                let at = *rank.add(word) as usize + below.count_ones() as usize;
-                debug_assert!(at < kept, "rank {at} past the {kept} kept cells");
-                &*cells.add(at)
-            };
-            let numhits = cell.num_used;
-            if numhits > array_size - totalhits {
-                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:118-123
-                s_range[1] = (s_off - base) as i32;
-                return totalhits;
-            }
-            // SAFETY: PROBE, as in `x_map_one_range`.
-            unsafe { x_copy_hits(cell, overflow, dest.add(totalhits as usize), s_off) };
-            totalhits += numhits;
+        // SAFETY: PROBE.
+        let stop = unsafe {
+            x_copy_block(
+                &cand[..n],
+                |ix| {
+                    let ix = ix as usize;
+                    let word = ix >> PV_ARRAY_BTS;
+                    let below = *pv.add(word) & ((1u32 << (ix & PV_ARRAY_MASK)) - 1);
+                    *rank.add(word) as usize + below.count_ones() as usize
+                },
+                cells,
+                overflow,
+                dest,
+                &mut totalhits,
+                array_size,
+            )
+        };
+        if let Some(s_off) = stop {
+            s_range[1] = (s_off - base) as i32;
+            return totalhits;
         }
         block_first = block_last + 1;
     }
@@ -1026,25 +1020,21 @@ fn x_map_one_range<F: XFind, I: XWordIndex, const WORD: usize>(
                 block_first as u32 + base,
             )
         };
-        for c in &block.cand[..n] {
-            // SAFETY: `x_list` wrote the first `n` candidates.
-            let c = unsafe { c.assume_init() };
-            let s_off = (c >> 32) as u32;
-            let at = unsafe { find.x_cell(c as u32) };
-            debug_assert!(at < lookup.backbone.len() - X_COMPACT_END);
-            // SAFETY: a candidate's number is not 0, and the map's numbers go to the number of
-            // kept cells (`x_cell_numbers`), which the backbone holds (`x_compact`, and the
-            // compacted builders of `lookup/x_pair_lut.rs`).
-            let cell = unsafe { cells.add(at) };
-            // SAFETY: as above.
-            let (numhits, cursor) = unsafe { ((*cell).num_used, (*cell).cursor()) };
-            if numhits > array_size - totalhits {
-                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:118-123
-                s_range[1] = (s_off - base) as i32;
-                return totalhits;
-            }
-            unsafe { x_copy_hits(cell, overflow, dest.add(totalhits as usize), s_off) };
-            totalhits += numhits;
+        // SAFETY: PROBE.
+        let stop = unsafe {
+            x_copy_block(
+                &block.cand[..n],
+                |kept| find.x_cell(kept),
+                cells,
+                overflow,
+                dest,
+                &mut totalhits,
+                array_size,
+            )
+        };
+        if let Some(s_off) = stop {
+            s_range[1] = (s_off - base) as i32;
+            return totalhits;
         }
         block_first = block_last + 1;
     }
@@ -1054,50 +1044,73 @@ fn x_map_one_range<F: XFind, I: XWordIndex, const WORD: usize>(
     totalhits
 }
 
-/// PROBE: the copy of a cell's hits.
-#[inline(always)]
-unsafe fn x_copy_hits(
+/// PROBE: a cell whose hits are in the overflow array, and where they go.
+#[derive(Clone, Copy)]
+struct XLong {
     cell: *const BackboneCell,
-    overflow: *const i32,
-    d: *mut BlastOffsetPair,
     s_off: u32,
-) {
+    at: u32,
+}
+
+/// PROBE: copies the hits of a block's candidates; the subject offset of the first that has no room.
+#[inline(always)]
+unsafe fn x_copy_block(
+    cand: &[MaybeUninit<u64>],
+    cell_of: impl Fn(u32) -> usize,
+    cells: *const BackboneCell,
+    overflow: *const i32,
+    dest: *mut BlastOffsetPair,
+    totalhits: &mut i32,
+    array_size: i32,
+) -> Option<u32> {
     unsafe {
-        let (hits, cursor) = ((*cell).num_used as usize, (*cell).cursor());
-        let run = overflow.wrapping_add(cursor);
-        // A cell's own entries come from one load of the whole cell; a cell with its own entries
-        // reads itself in the run's place, and what that writes is written over.
-        let src =
-            std::hint::select_unpredictable(hits <= AA_HITS_PER_CELL, cell.cast::<i32>(), run);
-        let second = hits.clamp(4, 8) - 4;
-        x_put4(d.add(second), src.add(second), s_off);
-        x_put_first(d, cell, src, s_off);
-        let mut i = 8;
-        while i < hits {
-            let from = i.min(hits - 4);
-            x_put4(d.add(from), src.add(from), s_off);
-            i += 4;
+        let mut long = [MaybeUninit::<XLong>::uninit(); X_BLOCK];
+        let longs = long.as_mut_ptr().cast::<XLong>();
+        let (mut n, mut total, mut stop) = (0usize, *totalhits, None);
+        for c in cand {
+            let c = c.assume_init();
+            let s_off = (c >> 32) as u32;
+            let cell = cells.add(cell_of(c as u32));
+            let hits = (*cell).num_used;
+            if hits > array_size - total {
+                stop = Some(s_off);
+                break;
+            }
+            x_put_cell(dest.add(total as usize), cell, s_off);
+            longs.add(n).write(XLong {
+                cell,
+                s_off,
+                at: total as u32,
+            });
+            n += usize::from(hits > AA_HITS_PER_CELL as i32);
+            total += hits;
         }
+        *totalhits = total;
+        for i in 0..n {
+            let XLong { cell, s_off, at } = *longs.add(i);
+            let (hits, src) = ((*cell).num_used as usize, overflow.add((*cell).cursor()));
+            let d = dest.add(at as usize);
+            let second = hits.min(8) - 4;
+            x_put4(d, src, s_off);
+            x_put4(d.add(second), src.add(second), s_off);
+            let mut i = 8;
+            while i < hits {
+                let from = i.min(hits - 4);
+                x_put4(d.add(from), src.add(from), s_off);
+                i += 4;
+            }
+        }
+        stop
     }
 }
 
-/// PROBE: the first four pairs: the cell's three entries, or the run's first four.
+/// PROBE: the cell's three entries (and a fourth pair, written over later).
 #[inline(always)]
-unsafe fn x_put_first(
-    d: *mut BlastOffsetPair,
-    cell: *const BackboneCell,
-    src: *const i32,
-    s_off: u32,
-) {
+unsafe fn x_put_cell(d: *mut BlastOffsetPair, cell: *const BackboneCell, s_off: u32) {
     #[cfg(target_arch = "x86_64")]
     unsafe {
         use std::arch::x86_64::*;
-        let c = _mm_loadu_si128(cell.cast());
-        let own = _mm_cmplt_epi32(_mm_shuffle_epi32::<0>(c), _mm_set1_epi32(4));
-        let q = _mm_or_si128(
-            _mm_and_si128(own, _mm_shuffle_epi32::<0b11_11_10_01>(c)),
-            _mm_andnot_si128(own, _mm_loadu_si128(src.cast())),
-        );
+        let q = _mm_shuffle_epi32::<0b11_11_10_01>(_mm_loadu_si128(cell.cast()));
         let s = _mm_set1_epi32(s_off as i32);
         _mm_storeu_si128(d.cast(), _mm_unpacklo_epi32(q, s));
         _mm_storeu_si128(d.add(2).cast(), _mm_unpackhi_epi32(q, s));
@@ -1106,8 +1119,7 @@ unsafe fn x_put_first(
     unsafe {
         use std::arch::aarch64::*;
         let c = vld1q_s32(cell.cast());
-        let own = vcltq_s32(vdupq_laneq_s32::<0>(c), vdupq_n_s32(4));
-        let q = vbslq_s32(own, vextq_s32::<1>(c, c), vld1q_s32(src));
+        let q = vextq_s32::<1>(c, c);
         let s = vdupq_n_s32(s_off as i32);
         vst1q_s32(d.cast(), vzip1q_s32(q, s));
         vst1q_s32(d.add(2).cast(), vzip2q_s32(q, s));

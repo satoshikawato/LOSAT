@@ -196,8 +196,8 @@ impl Collision {
 /// at the resolution of a batch's finds (`query_batch::SubjectFinds::resolve`), at the report
 /// (`report::query_bioseq::check` with `Named::Record`), and where a search writes no such find:
 /// the PSSM's query (`pssm_search::PsiSearch::join_subject_scope`) and the library's records that
-/// left the scope of their reading (`api::read_inputs`, `api::run::check_inputs`). TBLASTN and
-/// TBLASTX, whose hits are their own records, refuse no find (line RG-ID E1 and E2).
+/// left the scope of their reading (`api::read_inputs`, `api::run::check_inputs`). BLASTN,
+/// TBLASTN and TBLASTX, whose hits are their own records, refuse no find (line RG-ID E1 and E2).
 pub fn subject_find_refusal(id: &ParsedSeqId, program: &str) -> anyhow::Error {
     let mut fasta = Vec::new();
     label::fasta(id, &mut fasta);

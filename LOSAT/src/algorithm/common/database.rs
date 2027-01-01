@@ -11612,11 +11612,12 @@ pub(crate) fn subject_read_texts<'s>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:877-890
 /// Filters a single query's one-by-one report subject keys (`ranks`, in hit-list order) to match
 /// the `Hit` reads NCBI actually makes:
-/// - When `joins_copies` is true (BLAST XML, XML2, JSON; in BLASTX and TBLASTX as [`CopyReads`]
-///   says), a `Hit` is read once: the keys that join its first (`joins_in_hit`, as
-///   `blast_xml::hit_ranges`) are dropped. In a program that shows every hit as its own sequence
-///   (`ParsedSubject::own_record`) the read is that of the copy of the lowest ordinal id, which
-///   NCBI's lookup loads, and by which the writers name the `Hit`.
+/// - When `joins_copies` is true (BLAST XML, XML2, JSON; BLASTN, TBLASTN and TBLASTX, which write
+///   every hit as its own sequence, read as [`CopyReads`] says instead), a `Hit` is read once: the
+///   keys that join its first (`joins_in_hit`, as `blast_xml::hit_ranges`) are dropped. In a
+///   program that shows every hit as its own sequence (`ParsedSubject::own_record`) the read is
+///   that of the copy of the lowest ordinal id, which NCBI's lookup loads, and by which the writers
+///   name the `Hit`.
 /// - Drops keys never reached by any report (`HitLoads::reached`).
 /// - When `ends_on_throw` is true (`AfterThrow::EndsReport` / `EndsRun`), truncates immediately
 ///   after the first key whose lookup throws in the query's report (`ScopeLoads::stops_report` of
@@ -11698,7 +11699,7 @@ where
 // The prefetch loads each Seq-align id once, and the lookup gives the copy of a record with the
 // lowest ordinal id: it never loads the others, nor asks for their taxids.
 /// The subjects by which the reports that join copies name their `Hit`s, in a program that shows
-/// every hit as its own sequence ([`one_by_one_query_reads`] of each of `queries`, the subjects of
+/// every hit as its own sequence ([`CopyReads::report_reads`] of each of `queries`, the subjects of
 /// a query's hit list): the other copies of a `Hit` are not shown, and neither a batch's prefetch
 /// nor a `Hit`'s lookups ask for their taxids. `copies`: how the report reads them, which reads
 /// a copy of its own too ([`CopyReads::joins`]).
@@ -11728,8 +11729,8 @@ pub(crate) fn is_later_copy(
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-699 (cited at `batch_map`)
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:819-838 (cited above)
-/// How the first format of BLASTX or TBLASTX, which write every hit as its own sequence, reads the
-/// copies of one record that follow each other in a hit list, for the texts about the taxonomy
+/// How the first format of BLASTN, TBLASTN or TBLASTX, which write every hit as its own sequence,
+/// reads the copies of one record that follow each other in a hit list, for the texts about the taxonomy
 /// database. NCBI loads the copy of the lowest ordinal id alone, which names the hit that the
 /// copies make. LOSAT reads each copy only where the report shows a value that hangs on each one's
 /// own taxonomy entry.

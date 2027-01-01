@@ -2099,13 +2099,9 @@ impl FoundWriters<'_> {
     /// `blastn::anchored::AnchoredSequences` reads too). Their description tables in outfmt 1 to 4
     /// are the pairwise report's. BLASTX's, RPSTBLASTN's too (`blastx::report`'s `found_records` and
     /// its rows, `pairwise_hits`: the found query's nucleotide letters as they are in the protein
-    /// row's place, its length; `blastx::anchored::AnchoredSequences` reads them too), and TBLASTN's
-    /// (`tblastn::stage_e_report::render`'s `found_list` and its rows, `found_query_rows`: the found
-    /// protein query's letters as the display reads and translates them in the nucleotide row's
-    /// place, `query_anchored::aln_vec::read_aln_rows` as blast_formatter's, its length and frame,
-    /// and the per-HSP skip where that translation throws; `tblastn::anchored::AnchoredSequences`
-    /// reads the found letters in the found Bioseq's molecule, `shown_bioseq::FoundBioseq::protein`)
-    /// write them in both, with the query's own Bioseq on the query's row (line RG item X7-3 PR-D).
+    /// row's place, its length; `blastx::anchored::AnchoredSequences` reads them too) write them
+    /// in both, with the query's own Bioseq on the query's row (line RG item X7-3 PR-D). TBLASTN
+    /// and TBLASTX write each hit as the sequence that was hit, and find none.
     pub(crate) fn finds_of(&self, writer: &FoundWriter<'_>) -> WrittenFinds {
         match writer {
             FoundWriter::Xml | FoundWriter::Structured => WrittenFinds::Refused,
@@ -2125,11 +2121,9 @@ impl FoundWriters<'_> {
     /// (`common::database::BatchPrefetch::prefetch_fails_in`): their reports read one by one only
     /// where the prefetch is off, throws at an unranged row or fails at another sequence. The guard
     /// refuses all the same, but for a profile past RPSTBLASTN's cut, which no report reads.
-    /// Only BLASTX's walk (with RPSTBLASTN's) loads such a sequence for its reports (X7-3 PR-D);
-    /// TBLASTN's leaves it out, but its loads still count the batch's prefetch as failed, and its
-    /// default tables, BLAST XML and the organism report read a throw of the call's record
-    /// (`common::database::BatchPrefetch::prefetch_fails_among`). BLASTP's walk
-    /// leaves it out (`db_subject::CallReads::found`), as do BLASTN's and TBLASTX's, and
+    /// Only BLASTX's walk (with RPSTBLASTN's) loads such a sequence for its reports (X7-3 PR-D).
+    /// BLASTP's walk
+    /// leaves it out (`db_subject::CallReads::found`), as do BLASTN's, TBLASTN's and TBLASTX's, and
     /// psiblast's and deltablast's next or saved PSSM takes the found query's letters without a
     /// load (line RG-XT item X7-2d, `blastp::blast_engine::psi_round::SubjectKeys::letters`), so
     /// their reports write NCBI's bytes for a found sequence whose lookup throws (rows
@@ -3356,21 +3350,17 @@ pub(crate) struct SeenRun<'s, 'r> {
     pub shown: std::cell::OnceCell<bool>,
     pub taxdb: bool,
     /// Whether the run loads a reported sequence that its scope finds as a query, of which NCBI
-    /// loads nothing: the walks of BLASTP, BLASTN and TBLASTX leave such a sequence out (step 0
-    /// of line RG item X7-2a-2, `db_subject::CallReads::found`), and so do psiblast's and
-    /// deltablast's PSSM reads after a round's report (line RG-XT item X7-2d,
-    /// `blastp::blast_engine::database::PssmReads::after_reads`), but not the walks of BLASTX and
-    /// RPSTBLASTN (X7-3 PR-D). TBLASTN's walk leaves it out too
-    /// (`tblastn::database::found_keys`), but its prefetch and the texts of its reports' reads
-    /// (`TblastnDatabase::batch_prefetch`) still read it. Its load's texts of the taxonomy
+    /// loads nothing: the walks of BLASTP, BLASTN, TBLASTN and TBLASTX leave such a sequence out
+    /// (step 0 of line RG item X7-2a-2, `db_subject::CallReads::found`; the last three write each
+    /// hit as the sequence that was hit), and so do psiblast's and deltablast's PSSM reads after a
+    /// round's report (line RG-XT item X7-2d, `blastp::blast_engine::database::PssmReads::after_reads`),
+    /// but not the walks of BLASTX and RPSTBLASTN (X7-3 PR-D). A load's texts of the taxonomy
     /// database (`load_texts`) and its warning of a UTF8String header then keep LOSAT's refusal.
     /// So does a load that throws (`ParsedSubject::lookup_throws`) in the pairwise report and the
-    /// query-anchored formats of BLASTX and RPSTBLASTN, which read their walk's load, and of
-    /// TBLASTN, whose loads still count the batch's prefetch as failed there
+    /// query-anchored formats of BLASTX and RPSTBLASTN, which read their walk's load
     /// (`FoundWriters::reads_found_loads`; a generated-id find keeps their refusal anyway,
     /// `PAIRWISE_EFFECT`), until line RG-KB's item x73-finds passes the finds of BLASTX and
-    /// RPSTBLASTN to their walks and TBLASTN's to its prefetch (`PrefetchQueries::finding`), and
-    /// removes this guard
+    /// RPSTBLASTN to their walks (`PrefetchQueries::finding`), and removes this guard
     /// (`common::database::BatchPrefetch::prefetch_fails_among`'s open case).
     pub loads_found: bool,
     pub load_texts: bool,

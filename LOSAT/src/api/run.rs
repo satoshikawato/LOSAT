@@ -1211,9 +1211,9 @@ fn psiblast_args(
 /// in the ids of the call's own reading of them all (`call_reading`), where the search writes or
 /// refuses the finds as the command line does for the same records in one file. Without the ids of
 /// any reading (`Inputs::new`), a query that the subjects find as a record with other contents ends
-/// the queries, except in the programs whose hits are their own records
-/// (`input::hits_are_own_records`). A query that is one record with a subject carries that mark in a call of a
-/// query-anchored format (outfmt 1 to 4), as in one reading of both.
+/// the queries, except in BLASTX and TBLASTX (`input::hits_are_own_records`). A query that is one
+/// record with a subject carries that mark in a call of a query-anchored format (outfmt 1 to 4), as
+/// in one reading of both.
 pub(super) fn check_inputs(
     search: &Search,
     inputs: Inputs<'_>,

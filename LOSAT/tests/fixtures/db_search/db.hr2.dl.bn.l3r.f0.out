@@ -20,6 +20,7 @@ Length=288
 Sequences producing significant alignments:                          (Bits)  Value
 
 XX_000001.1 X protein                                                 532     6e-156
+XX_000001.1 X protein                                                 267     6e-76 
 
 
 >XX_000001.1 X protein
@@ -35,23 +36,26 @@ Sbjct  1    CGTGTTCGTCGTACCTGGCATGGTACCTCTTACGGTGAACGTCTGTTTGATGTTTGTTAC  60
 
 Query  61   CCGCGTTACGGTTACGCTACCGATTGTTGTcagcagcagcagcagcagcagcagcagcag  120
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  61   CCGCGTTACGGTTACGCTACCGATTGTTGTCAGCAGCAGCAGCAGCAGCAGCAGCAGCAG  120
+Sbjct  61   CCGCGTTACGGTTACGCTACCGATTGTTGTcagcagcagcagcagcagcagcagcagcag  120
 
 Query  121  cagcagcagcagcagcagcaTATTTACGCTCGTATGCGTTGGCATACCATTCTGTCTGCT  180
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  121  CAGCAGCAGCAGCAGCAGCATATTTACGCTCGTATGCGTTGGCATACCATTCTGTCTGCT  180
+Sbjct  121  cagcagcagcagcagcagcaTATTTACGCTCGTATGCGTTGGCATACCATTCTGTCTGCT  180
 
 Query  181  GATCGTAAACAGGTTGATAAAATGATTACCCTGGCTGATTGGGAACCGGAACTGCCGGAT  240
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  181  GATCGTAAACaggttgataaaatgattaccctggctgattGGGAACCGGAACTGCCGGAT  240
+Sbjct  181  GATCGTAAACAGGTTGATAAAATGATTACCCTGGCTGATTGGGAACCGGAACTGCCGGAT  240
 
 Query  241  GCTGCTCATCATTGTTCTCCGCCGCAGGATTGGCATAAAATGGATCTG  288
             ||||||||||||||||||||||||||||||||||||||||||||||||
 Sbjct  241  GCTGCTCATCATTGTTCTCCGCCGCAGGATTGGCATAAAATGGATCTG  288
 
 
+>XX_000001.1 X protein
+Length=288
+
  Score = 267 bits (144),  Expect = 6e-76
- Identities = 243/294 (83%), Gaps = 12/294 (4%)
+ Identities = 246/294 (84%), Gaps = 12/294 (4%)
  Strand=Plus/Plus
 
 Query  1    CGTGTTCGTCGTACCTGGCATGGTACCTCTTACGGTGAACGTCTGTTTGATGTTTGTTAC  60
@@ -59,16 +63,16 @@ Query  1    CGTGTTCGTCGTACCTGGCATGGTACCTCTTACGGTGAACGTCTGTTTGATGTTTGTTAC  60
 Sbjct  1    CGTGTTCGTCGTACCTGGCATGGTACCTCTTACGGTGAACGTCTGTTTGATGTTTGTTAC  60
 
 Query  61   CCGCGTTACGGTTACGCTACCGATTGTTGTca-gca-gcagcagcagcagcag-cag-ca  116
-            ||||||||||||||||||||||||||||||||                          ||
-Sbjct  61   CCGCGTTACGGTTACGCTACCGATTGTTGTCAGCAGCAGCAGCAGCA-GCAGCAGCAGCA  119
+            |||||||||||||||||||||||||||||||  | | ||    |||  | ||  | | | 
+Sbjct  61   CCGCGTTACGGTTACGCTACCGATTGTTGTCTCGTATGCGTTGGCAT-ACCATTCTGTCT  119
 
 Query  117  gcagcagcagcagcagcagca-gcaTATTTACGCTCGTATGCGTTGGCATACCATTCTGT  175
-            ||||          |       ||||||||||||||||||||||||||||||||||||||
-Sbjct  120  GCAG-CAG-CAGC-A-GCAGCAGCATATTTACGCTCGTATGCGTTGGCATACCATTCTGT  175
+            || | | | | |  | |||   ||||||||||||||||||||||||||||||||||||||
+Sbjct  120  GCTG-ATC-GTAA-A-CAGGTTGCATATTTACGCTCGTATGCGTTGGCATACCATTCTGT  175
 
 Query  176  CTGCTGATCGTAAACAGGTTGATAAAATGATTACC-CTGGCTGATTGGGAACCGGAACTG  234
-            ||||||||||||||||||||||||||     |  | ||||||||||||||||||||||||
-Sbjct  176  CTGCTGATCGTAAACaggttgataaa-atgattaccctggctgattGGGAACCGGAACTG  234
+            |||||||||||||||   |   |    |   |  | ||  ||   |||||||||||||||
+Sbjct  176  CTGCTGATCGTAAACctctctctctc-tctctctctctctctctctGGGAACCGGAACTG  234
 
 Query  235  CCGGATGCTGCTCATCATTGTTCTCCGCCGCAGGATTGGCATAAAATGGATCTG  288
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||
@@ -76,12 +80,12 @@ Sbjct  235  CCGGATGCTGCTCATCATTGTTCTCCGCCGCAGGATTGGCATAAAATGGATCTG  288
 
 
  Score = 89.8 bits (48),  Expect = 1e-22
- Identities = 12/52 (23%), Gaps = 1/52 (2%)
+ Identities = 51/52 (98%), Gaps = 1/52 (2%)
  Strand=Plus/Plus
 
 Query  149  CTCGTATGCGTTGGCATACCATTCTGTCTGCTGATCGTAAACAGGTTG-ATA  199
-            |                 |        | || |       |   |  | |||
-Sbjct  91   CAGCAGCAGCAGCAGCAGCAGCAGCAGCAGCAGCAGCAGCAGCAGCAGCATA  142
+            |||||||||||||||||||||||||||||||||||||||||||||||| |||
+Sbjct  91   CTCGTATGCGTTGGCATACCATTCTGTCTGCTGATCGTAAACAGGTTGCATA  142
 
 
 

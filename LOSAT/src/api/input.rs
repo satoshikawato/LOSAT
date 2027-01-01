@@ -231,7 +231,8 @@ pub fn read_input_file(role: Role, path: &std::path::Path) -> Result<Vec<u8>, Er
 /// and `-subject` files: the records that `read_fasta` gives, and with `-parse_deflines` in the
 /// search's argv the ids of their deflines. The subjects come first, in one scope of ids with the
 /// queries, as NCBI reads them: a query and a subject with one id are one sequence to the reports, but for
-/// BLASTX and TBLASTX, which write each hit with its own record.
+/// BLASTN, BLASTX and TBLASTX, which write each hit with its own record. In BLASTN a query whose id a
+/// subject with other contents has is refused here all the same.
 ///
 /// A search with `-parse_deflines` takes its records from here; a search of a database gives no
 /// subject bytes. Returns `(query, subject)`: every query record, or the reader's error
@@ -879,10 +880,12 @@ fn refuse_subject_finds(
 }
 
 // No NCBI counterpart: NCBI's reports read the record that its scope finds by the hit's id.
-/// Whether the reports of `program` show each hit as the record that it is aligned to, whatever
-/// other record has its id (PD-LOSAT-NCBI-DEFECTS, line RG-ID): a query's id on a `-subject` record
-/// then decides nothing, and no query is refused for it. A program joins as its engine takes that
-/// form; the function goes with the last one.
+/// Whether the library searches records of `program` that are not one reading's whatever ids they
+/// share: its reports show each hit as the record that it is aligned to (PD-LOSAT-NCBI-DEFECTS,
+/// line RG-ID), so a query's id on a `-subject` record decides nothing, and no query is refused for
+/// it. BLASTN's reports do so too, and its library calls still refuse such a query (the manual's
+/// item 7 of `refusals-edge-cases.md`). A program joins as its engine takes that form; the function
+/// goes with the last one.
 fn hits_are_own_records(program: Program) -> bool {
     matches!(
         program,
@@ -1017,10 +1020,11 @@ impl<'a> Inputs<'a> {
     /// The query and subject records, shown as `query` and `subject`.
     ///
     /// Under `-parse_deflines`, the search refuses (not in BLASTX and TBLASTX, which show every
-    /// record as itself) a query that a subject record finds as a record with other contents, as [`read_inputs`] refuses it, also where the queries and the subjects
-    /// come from two readings, where it meets a reader's error on that query ([`QueryEnd`]): after
-    /// the checks of the options and of the formats, and the reports of the query batches before
-    /// the batch of that query; [`InputRecords::inputs`] keeps the ids of one reading, with which
+    /// record as itself) a query that a subject record finds as a record with other contents, as
+    /// [`read_inputs`] refuses it, also where the queries and the subjects come from two readings,
+    /// where it meets a reader's error on that query ([`QueryEnd`]): after the checks of the
+    /// options and of the formats, and the reports of the query batches before the batch of that
+    /// query; [`InputRecords::inputs`] keeps the ids of one reading, with which
     /// the search treats such a query as the command line does. A query of a subject record's
     /// defline and letters is one record with it, as in one reading of both, also where they come
     /// from two readings (the query-anchored formats, outfmt 1 to 4, stack the subject's rows on

@@ -1680,7 +1680,8 @@ Rebuilding less:
   (0.72 MB) are one block, so one thread searches. With it both are about 64 blocks at 16 threads; a database of at
   least 4 x threads MiB keeps blocks of 1 MiB, and one thread is unchanged. The cut only moves where blocks end: the
   merge in ordinal order makes each sequence's decisions those of the one-thread loop, whatever the worker's scratch
-  searched before it (`diag_spec.rs`; not with two hits where stored soft masks are out of order). A search that fails (a damaged database)
+  searched before it (`diag_spec.rs`; a two-hit search on the diagonal hash whose stored soft masks are out of order
+  has no parallel stage). A search that fails (a damaged database)
   returns the one-thread order's error: the blocks of 1 MiB are read again in order up to the first error, because a
   smaller block can meet another error first or name another byte range. Memory: a worker holds one block of at most
   the cut (or one longer sequence); more threads search at once, each with its scratch, as in the parallel `-subject`
@@ -1747,8 +1748,8 @@ Rebuilding less:
   arenas kept the freed space to the end (103 MiB free in them at exit; probe of the live allocations by thread and
   region, v4-B session 10). The order of the merges is the one-thread order, every block is searched once, and a
   thread keeps one scratch for the blocks it claims in increasing order (the hand-over makes each sequence's decisions
-  those of the one-thread loop, whatever the scratch searched before it: `diag_spec.rs`; not with two hits where
-  stored soft masks are out of order); a failed search returns the first
+  those of the one-thread loop, whatever the scratch searched before it: `diag_spec.rs`; a two-hit search on the
+  diagonal hash whose stored soft masks are out of order has no parallel stage); a failed search returns the first
   error in ordinal order after merging the blocks before it, as a round does, and blocks not yet claimed are not
   searched. Memory measured on the workstation (node 0, untimed, v4-MEM's `mem_run.py`: VmHWM and RssAnon every 50 ms;
   both arms and NCBI 2.17.0 `-db` in the same run; every output equal to NCBI's `-num_threads 1` output; v4-B
@@ -1807,7 +1808,7 @@ Rebuilding less:
 - `LOSAT_X_BNDCONE=1` (BLASTN `-task dc-megablast`, speed; in the strict set from the pull request that added it
   (perf/dc-one-thread, evidence at the end of this entry): on unless it is `0`; acts only where a chunk in scope has
   one thread: a search with no pool of two threads or more, and, since #2552, a subject or a chunk of a long
-  subject searched as a task of the pool; nothing while
+  subject searched as a task of the pool, or a subject of several that are searched in order on one table; nothing while
   `LOSAT_X_PAIRPARDISC` / `LOSAT_X_PAIRPARDISCARR` is `0`) the seed stages of `LOSAT_X_PAIRPARDISC` (diagonal hash) and
   `LOSAT_X_PAIRPARDISCARR` (diagonal array) also run on one thread: a chunk in their scope (masked or not, `scan_range` 0, no
   debug or trace) is scanned and folded on this thread, since #2552 each scan range as one strip with one fold per 4,096
@@ -3673,8 +3674,7 @@ Rebuilding less:
   writes are those of `=0` also after a failed write (decision X-171-3); where the bytes differ the output takes nothing more and the run
   ends with a LOSAT internal error. NCBI's failure of a batch after the
   reports of the batches before (a definition line that does not read, a search space past `Int8`, a setup count
-  LOSAT refuses; with `-db` or `-subject`, `-use_sw_tback`'s failed or endless redo and unified P-values refused for
-  a batch) is written as the search of all queries writes it: the run is taken back to the block's start
+  LOSAT refuses; with `-db` or `-subject`, `-use_sw_tback`'s failed or endless redo) is written as the search of all queries writes it: the run is taken back to the block's start
   (the taxonomy run, the header reads and the load texts) and the block's batches before the failed one are
   searched again as one call. An empty database takes the search of all queries, and so does psiblast's one round
   in outfmt 13 to 16 against a database in which a sequence has parsed Seq-ids or a taxonomy database whose
@@ -5564,7 +5564,7 @@ Scheduling (each value computed by one thread with the original function; order 
 - `LOSAT_X_DCLATEST=1` (BLASTN `-task dc-megablast`, and megablast given template options, wherever
   `LOSAT_X_PAIRPARDISC`'s stage of the diagonal hash runs: a query block over 8000 letters, a subject searched
   by its owner on two threads or more, or, with `LOSAT_X_BNDCONE`, one thread (since #2552 also a subject or
-  chunk task of the pool), masked or not, with or without
+  chunk task of the pool, or a subject of several that are searched in order on one table), masked or not, with or without
   `LOSAT_X_PAIRPARFOLD`'s partitions, except in a `-db_soft_mask` search where a sequence has masks out of order; in the strict set from the pull request that added it, 2026-11-24: `LOSAT_X_DCLATEST=0` turns
   it off) folds the stage's seeds into a map of each diagonal's latest insert (`blast_engine/x_dc_latest.rs`,
   argument in its header) instead of NCBI's diagonal hash (512 buckets of chains whose stale cells later
@@ -5600,7 +5600,8 @@ Scheduling (each value computed by one thread with the original function; order 
   the search reads has masks out of the order of their start, every chunk of the search goes to the chains, those
   whose ranges ascend too (`prelim_subject.rs` `ranges_can_step_back`, decided once for the search by the check of
   the masks before the first subject, `ResolvedMask::check_losat_limits`; `LOSAT_X_REACH` records the reference side), on every
-  path that folds on the maps (the owner's map, the partitions', one thread or many). `[TIMING] x_dc_latest:
+  path that folds on the maps (the owner's map, the partitions', one thread or many). Such a search takes its
+  sequences and their chunks in order at any thread count (`ScanBatch::one_table`). `[TIMING] x_dc_latest:
   stages= back= grows= buckets= reg_calls=` counts the stages folded on the maps, the chunks sent to the chains
   because the search's ranges can step back, the maps' growths, their largest size and the calls of the fold with the map
   in registers (`LOSAT_X_DCFOLDREG`, above). The unit tests of `x_dc_latest.rs`

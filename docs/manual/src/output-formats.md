@@ -82,6 +82,7 @@ Written at search end by `blastn` (`tblastx`/`blastx` fail with `SAM format is o
 ## Differences from NCBI BLAST+
 
 - `-outfmt 17` `@PG` `CL:` holds LOSAT's command line, and version fields in `0`–`5`, `7`, `11`, `13`–`17` name LOSAT.
+- In every format, `blastn`, `blastx`, `rpstblastn` and `tblastx` show the sequence that was hit where IDs are shared or cannot be looked up ([Differences](differences.md#each-hit-shows-the-sequence-that-was-hit)).
 - A few reports that NCBI cannot finish (it crashes or never ends) are refused after the part NCBI writes ([What LOSAT refuses](refusals.md), Output).
 
 ## Examples

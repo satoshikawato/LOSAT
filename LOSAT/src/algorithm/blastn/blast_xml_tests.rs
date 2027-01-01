@@ -1,7 +1,7 @@
 use super::*;
 use crate::algorithm::blastn::hsp::{BlastnHsp, BlastnHspList};
 use crate::blastinput::seq_range::QueryInput;
-use crate::report::blast_xml::{BlastXmlWriter, FoundHits, REFERENCE_MEGABLAST};
+use crate::report::blast_xml::{BlastXmlWriter, REFERENCE_MEGABLAST};
 use crate::report::blast_xml2::framing::{prolog_bytes, TAIL15, TAIL16};
 use crate::report::blast_xml2::{Xml2Carry, Xml2Kind, Xml2Run, Xml2Target, Xml2Writer};
 
@@ -91,16 +91,15 @@ fn call<W: StructuredXml>(
 ) -> Result<()> {
     let hit_lists: Vec<Option<BlastnHitList>> = queries.iter().map(|_| None).collect();
     let subjects = records("Subject", &[b"subject"]);
-    let hits = (&subjects[..], Default::default(), &hit_lists[..]);
+    let hits = (&subjects[..], &hit_lists[..]);
     call_with_hits(document, queries, hits, (epilog, stops), out, only_xml2)
 }
 
-/// `call` against the records `subjects`, of which the scope finds those of `found` as queries,
-/// with the final hit lists `hit_lists` of the queries.
+/// `call` against the records `subjects`, with the final hit lists `hit_lists` of the queries.
 fn call_with_hits<W: StructuredXml>(
     document: &mut W,
     queries: &[FastaRecord],
-    (subjects, found, hit_lists): (&[FastaRecord], FoundHits<'_>, &[Option<BlastnHitList>]),
+    (subjects, hit_lists): (&[FastaRecord], &[Option<BlastnHitList>]),
     (epilog, stops): (bool, bool),
     out: &mut Vec<u8>,
     only_xml2: bool,
@@ -124,11 +123,11 @@ fn call_with_hits<W: StructuredXml>(
         masks: Vec::new(),
         searched: Vec::new(),
         subjects: XmlSubjects::Records {
-            joins_ids: true,
+            joins_ids: false,
             records: subjects,
             length: &length,
             protein: false,
-            found,
+            found: Default::default(),
         },
         taxdb_notes: Default::default(),
         letters: SubjectLetters::new(subjects, None),
@@ -501,27 +500,21 @@ fn whole_list(s_idx: u32) -> BlastnHspList {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:142-165
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
-// Two subjects shown in one `Hit` (`pdb|1ABC|A` and `pdb|1ABC|`, whose ids match), of which the
-// scope finds one as the query: each HSP is read by its own subject's id, in either order (NCBI
-// 2.17.0's outputs are `tests/fixtures/outfmt16/pd_join_*`, read by `parse_deflines_subject.rs`).
+// Two subjects whose ids match (`pdb|1ABC|A` and `pdb|1ABC|`), which NCBI shows in one `Hit`: each
+// is a `Hit` of its own, with its own title and letters, in either order.
 #[test]
-fn each_hsp_of_a_joined_hit_reads_its_own_subject() {
+fn two_subjects_whose_ids_match_are_two_hits_of_their_own_letters() {
     use crate::blastinput::fasta_reader::believed::BelievedIds;
     use crate::blastinput::fasta_reader::RecordSource;
-    use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
     let queries = records("Query", &[b"query"]);
-    let rows = |found_s_idx: u32| {
-        // The subjects' own letters differ from the query's: in the first letter, in the last.
+    // The subjects' own letters differ from the query's: in the first letter, in the last.
+    let one = [b"T", &LETTERS[1..]].concat();
+    let two = [&LETTERS[..LETTERS.len() - 1], b"T"].concat();
+    for ids in [["pdb|1ABC|A", "pdb|1ABC|"], ["pdb|1ABC|", "pdb|1ABC|A"]] {
         let mut subjects = records("Subject", &[b"one", b"two"]);
-        subjects[0].sequence[0] = b'T';
-        subjects[1].sequence[LETTERS.len() - 1] = b'T';
-        for (s_idx, subject) in (0u32..).zip(&mut subjects) {
-            let id: &[u8] = if s_idx == found_s_idx {
-                b"pdb|1ABC|A"
-            } else {
-                b"pdb|1ABC|"
-            };
-            let ids = crate::seqid::parse::parse_ids(id, 0, &mut |_| {}).unwrap();
+        for ((subject, letters), id) in subjects.iter_mut().zip([&one, &two]).zip(ids) {
+            subject.sequence = letters.clone();
+            let ids = crate::seqid::parse::parse_ids(id.as_bytes(), 0, &mut |_| {}).unwrap();
             subject.source = Some(Box::new(RecordSource {
                 believed: Some(std::sync::Arc::new(BelievedIds::new(
                     ids.into_iter().flatten().collect(),
@@ -530,20 +523,6 @@ fn each_hsp_of_a_joined_hit_reads_its_own_subject() {
                 ..Default::default()
             }));
         }
-        let mut seen = FoundShown::default();
-        let query = QueryRecordRef {
-            believed: None,
-            local_id: "Query_1",
-            title: b"query",
-            length: LETTERS.len(),
-            letters: LETTERS,
-            source: None,
-        };
-        assert!(seen.note_generated((0, found_s_idx), Some(query), false));
-        let found = FoundHits {
-            query_bioseqs: seen.numbered_from(0),
-            protein: false,
-        };
         let hit_lists = [Some(BlastnHitList {
             hsplist_count: 2,
             hsplist_max: 2,
@@ -557,23 +536,22 @@ fn each_hsp_of_a_joined_hit_reads_its_own_subject() {
         call_with_hits(
             &mut BlastXmlWriter::new(0),
             &queries,
-            (&subjects, found, &hit_lists),
+            (&subjects, &hit_lists),
             (true, false),
             &mut out,
             false,
         )
         .unwrap();
         let text = String::from_utf8(out).unwrap();
-        assert_eq!(text.matches("<Hit>").count(), 1, "{text}");
-        text.split("<Hsp_hseq>")
-            .skip(1)
-            .map(|rest| rest.split('<').next().unwrap().as_bytes().to_vec())
-            .collect::<Vec<_>>()
-    };
-    let one = [b"T", &LETTERS[1..]].concat();
-    let two = [&LETTERS[..LETTERS.len() - 1], b"T"].concat();
-    assert_eq!(rows(0), [LETTERS, &two[..]]);
-    assert_eq!(rows(1), [&one[..], LETTERS]);
+        let values = |tag: &str| -> Vec<Vec<u8>> {
+            text.split(&format!("<{tag}>"))
+                .skip(1)
+                .map(|rest| rest.split('<').next().unwrap().as_bytes().to_vec())
+                .collect()
+        };
+        assert_eq!(values("Hit_def"), [b"one", b"two"], "{ids:?}");
+        assert_eq!(values("Hsp_hseq"), [&one[..], &two], "{ids:?}");
+    }
 }
 
 /// A query, a sequence that lacks one of its letters, on both strands, and the query row that NCBI

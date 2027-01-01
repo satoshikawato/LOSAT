@@ -1067,7 +1067,7 @@ fn two_sequences_whose_ids_match_are_two_hits() {
 #[test]
 fn a_call_whose_formats_all_failed_alone_ends_the_run() {
     for hits in [false, true] {
-        assert_failing_first_batch_ends_the_run("blastx", hits);
+        assert_failing_first_batch_ends_the_run("blastx", 10_002, hits);
     }
 }
 

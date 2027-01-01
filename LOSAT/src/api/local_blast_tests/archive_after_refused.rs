@@ -136,9 +136,9 @@ fn an_archive_after_a_refused_format_that_reads_one_by_one_saves_none_of_its_pos
     }
 }
 
-/// The tables stop at the first query's row of `gnl|PIG|x001`, whose lookup throws (those of BLASTX
-/// and TBLASTX, which show each hit's own record, look nothing up and write both queries' rows), and
-/// the archive
+/// The tables stop at the first query's row of `gnl|PIG|x001`, whose lookup throws (those of BLASTN,
+/// BLASTX and TBLASTX, which show each hit's own record, look nothing up and write both queries'
+/// rows), and the archive
 /// goes on: it has the reader's warning of the last query, whose record holds a character that the
 /// reader skips, and NCBI's posts of the bytes of its title that the stream of the batch's search
 /// strategy request replaces, as outfmt 11 alone. Every program; also a second archive. The query

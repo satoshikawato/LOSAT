@@ -2036,7 +2036,7 @@ impl SubjectFound {
     ) -> crate::report::archive::requests::FoundQueries<'a> {
         crate::report::archive::requests::FoundQueries {
             archived: found.map_or(&[], |found| found.finds.archived()),
-            records: crate::report::archive::requests::FoundRecords::From(input, 0),
+            records: crate::report::archive::requests::FoundRecords(input, 0),
         }
     }
 
@@ -3751,7 +3751,7 @@ fn search(
         report_database_subjects(reported.as_ref(), database, outputs)?;
         drop(database_stores);
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
-        // `db_subject::RunLoads`)
+        // `db_subject::HitLoads::reaches`)
         // A report whose load ends the run ends NCBI's application there: no batch after it is
         // prefetched, so a stop of a later batch's prefetch is never reached
         // (`HitLoads::reaches`; review 3 of line DBID pfoff-3, N1). The writer ends the run at

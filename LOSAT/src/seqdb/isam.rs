@@ -261,17 +261,9 @@ fn line_starts(page: &[u8]) -> impl Iterator<Item = usize> + '_ {
 }
 
 /// The sample that `x_StringSearch` compares next between the samples `start` and `stop` (their
-/// sum as an unsigned 32-bit number, halved), one step for [`StringIsam::string_search_into`] and
-/// [`StringIsam::may_find_term_starting_with`], which follows its way.
+/// sum as an unsigned 32-bit number, halved).
 fn sample_between(start: i64, stop: i64) -> i64 {
     i64::from(((stop + start) as u32) >> 1)
-}
-
-/// Whether `diff_char` of `term_in` and `begin` (ignoring case) gives a key that starts with
-/// `term_in`: the whole term matches, whatever follows it.
-fn starts_with_term(term_in: &[u8], begin: &[u8]) -> bool {
-    let diff = diff_char(term_in, begin, true);
-    diff == -1 || diff as usize == term_in.len()
 }
 
 /// One line of the data file as `x_ExtractData` gives it: the key and the text after its
@@ -338,8 +330,7 @@ pub(super) fn open_files(index: &Path, data: &Path) -> Result<(DbFile, DbFile), 
 /// it (`index`, `data`): `None` where the volume has none ([`index_exists`]), the constructor's
 /// exception where one of them does not open ([`open_files`]), else both open. The one owner of
 /// "this volume has an ISAM and it opens", which the lookups (`StringIsam::open_existing`,
-/// `NumericIsam::open_pig_volume`) and the search's question whether a lookup can stop on it
-/// (`SeqDb::isams_may_fail_to_open`) both ask; neither reads a byte here.
+/// `NumericIsam::open_pig_volume`) ask; no byte is read here.
 pub(super) fn open_if_exists(
     index: &Path,
     data: &Path,
@@ -811,52 +802,6 @@ impl StringIsam {
         } else {
             Ok(SearchResult::Found)
         }
-    }
-
-    // No NCBI counterpart: a question that LOSAT asks once for the terms of every generated
-    // query id instead of searching each (`lookup::SeqidLookup::may_find_generated_ids`).
-    /// Whether `x_StringSearch` ([`Self::string_search_into`]) of a term that starts with `prefix`
-    /// (in any ASCII case, as the search compares) may find a line: a necessary condition of a
-    /// find, the same for every such term. The search of each such term goes the way of
-    /// `prefix`'s over the samples as long as no sample's key starts with `prefix`: each step is
-    /// decided at the first byte where the sample's key differs from the term, which is then one
-    /// of `prefix` (`diff_char`, `diff_sample`; also where the index file ends inside the key), and
-    /// none of those keys is the term's. So where no sample on the way starts with `prefix`, every
-    /// such term ends at the same page (or none), finds a line there only where one starts with
-    /// `prefix`, and reads nothing that this does not read (the term's bounds check,
-    /// `out_of_bounds`, which this does not make, only ends a search sooner). No order of the keys
-    /// is assumed. Every line found by such a term starts with `prefix` (`diff_char`), so a key
-    /// that starts with it is found here where the keys are sorted.
-    pub(super) fn may_find_term_starting_with(&self, prefix: &[u8]) -> Result<bool, SeqDbError> {
-        if !self.initialized {
-            return Ok(false);
-        }
-        let mut start: i64 = 0;
-        let mut stop: i64 = i64::from(self.num_samples) - 1;
-        let mut sample_num: i64 = -1;
-        while stop >= start {
-            sample_num = sample_between(start, stop);
-            let (_, key_data) = self.diff_sample(prefix, sample_num)?;
-            // The terms' searches part here (or one of them matches the sample).
-            if starts_with_term(prefix, &key_data) {
-                return Ok(true);
-            }
-            // The first difference, a byte of `prefix`, as `string_search_into` takes it.
-            let diff = diff_char(prefix, &key_data, true) as usize;
-            let key_byte = key_data.get(diff).copied().unwrap_or(0);
-            if prefix[diff].to_ascii_lowercase() < key_byte.to_ascii_lowercase() {
-                sample_num -= 1;
-                stop = sample_num;
-            } else {
-                start = sample_num + 1;
-            }
-        }
-        if sample_num < 0 || sample_num >= i64::from(self.num_samples) {
-            return Ok(false);
-        }
-        let page = self.load_page(sample_num, sample_num + 1)?;
-        let found = line_starts(&page).any(|indexp| starts_with_term(prefix, &page[indexp..]));
-        Ok(found)
     }
 
     /// `x_StringSearch` for one term: every line of the volume that matches it, ignoring ASCII

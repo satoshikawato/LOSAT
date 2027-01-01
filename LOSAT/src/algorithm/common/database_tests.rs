@@ -701,7 +701,7 @@ fn a_batch_loads_its_seq_aligns_subjects_or_what_its_reports_read() {
         .collect()
     };
     assert_eq!(
-        walk(None, XmlCuts::NONE),
+        walk(None, XmlCuts::of(false, &|_| false)),
         [
             (0..2, vec![2, 1], Prefetched),
             (2..4, vec![0, 3], Prefetched)
@@ -711,7 +711,7 @@ fn a_batch_loads_its_seq_aligns_subjects_or_what_its_reports_read() {
     // The prefetch off (limit 2: batch 0..2 has 3 Seq-aligns, 2..4 has 3): each query's
     // report reads, by query.
     assert_eq!(
-        walk(Some(2), XmlCuts::NONE),
+        walk(Some(2), XmlCuts::of(false, &|_| false)),
         [
             (0..1, vec![2], Read(Never)),
             (1..2, vec![1], Read(Never)),
@@ -744,8 +744,11 @@ fn a_batch_loads_its_seq_aligns_subjects_or_what_its_reports_read() {
     };
     assert_eq!(spans(Prefetched, XmlCuts::of(true, &cut), 1..3), [1..3]);
     assert_eq!(spans(Read(Every), XmlCuts::of(true, &cut), 1..4), [3..4]);
-    assert_eq!(spans(Read(Every), XmlCuts::NONE, 1..3), [1..2, 2..3]);
-    assert_eq!(spans(Read(Never), XmlCuts::NONE, 2..2), []);
+    assert_eq!(
+        spans(Read(Every), XmlCuts::of(false, &|_| false), 1..3),
+        [1..2, 2..3]
+    );
+    assert_eq!(spans(Read(Never), XmlCuts::of(false, &|_| false), 2..2), []);
 }
 
 /// The subjects of the database `name` of `tests/db_search/ids` by ordinal id.
@@ -1586,7 +1589,7 @@ fn the_check_of_the_sort_reads_no_hsp_where_no_handle_is_empty() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
 // Line DBID item pdbblank, reviews 2 (S2) and 3 (S-a) (rows db.kb12i.blastp.pv4.f0s1 to f0s4, and
-// db.id.blastn.look.all.0s2): an empty Bioseq handle whose lookup gives another sequence first is
+// db.kb12i.blastn.nv4.f0s1): an empty Bioseq handle whose lookup gives another sequence first is
 // written as any subject, and with -sorthits 1 to 4 refused where the sort puts it next to a hit
 // whose Seq-align id matches its own, which NCBI then shows with it as one hit. Where the sort
 // keeps the two apart (pv4's -sorthits 1 and 3: pdb|1ABC|, gb|JHT00002.1|, pdb|1ABC|A) and where no

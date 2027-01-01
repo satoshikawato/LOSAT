@@ -16,7 +16,7 @@
 use anyhow::{Context, Result};
 
 use super::hsp::BlastnHitList;
-use super::pairwise::{found_rows_into, xml_rows_into};
+use super::pairwise::xml_rows_into;
 use super::x_subject_store::SubjectLetters;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::common::GapEditOp;
@@ -287,40 +287,27 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
                 |first, s_idx| xml.subjects.joins(first, s_idx),
             );
             for range in ranges {
-                let s_idx = lists[range.start].hsps[0].s_idx as usize;
-                let (subject, length) = subjects.hit(Some(q_idx), s_idx, program)?;
+                // The names are those of the copy that NCBI's lookup gives first.
+                let (named, oid) = (lists[range.clone()].iter())
+                    .filter_map(|list| Some((list.hsps.first()?.s_idx, list.oid)))
+                    .min()
+                    .context("a BLASTN hit without an HSP")?;
+                let (subject, length) = subjects.hit(Some(q_idx), named as usize, program)?;
                 let hit = XmlHit::of(subject, length);
                 // NCBI's messages about the taxonomy database: opening and the volume's lookup
                 // at the first `Hit` that needs them, the lookup of the `Hit` every time.
-                posts.hit(
-                    sink.position(),
-                    &hit,
-                    lists[range.start].oid,
-                    titles,
-                    |texts| {
-                        if posting {
-                            taxdb_printer.at_names(subject, texts)
-                        } else {
-                            Ok(())
-                        }
-                    },
-                )?;
+                posts.hit(sink.position(), &hit, oid, titles, |texts| {
+                    if posting {
+                        taxdb_printer.at_names(subject, texts)
+                    } else {
+                        Ok(())
+                    }
+                })?;
                 sink.hit(&hit, |hsps| {
                     let q_offset = xml.query_records.record(q_idx).map_or(0, |r| r.offset);
                     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:142-165
                     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
-                    // Each HSP's rows are read by its own Seq-align's ids. The rows of a sequence
-                    // whose Bioseq the scope finds as a query read that query's letters
-                    // (`XmlSubjects::found`), asked for each list of the `Hit`: a later list can
-                    // be another subject's (`hit_ranges`).
-                    let found_and_hsps = lists[range].iter().flat_map(|hsp_list| {
-                        let found = hsp_list
-                            .hsps
-                            .first()
-                            .and_then(|hsp| xml.subjects.found(q_idx, hsp.s_idx as usize));
-                        hsp_list.hsps.iter().map(move |hsp| (found, hsp))
-                    });
-                    for (found, hsp) in found_and_hsps {
+                    for hsp in lists[range].iter().flat_map(|list| &list.hsps) {
                         let identities = read_num_ident(hsp.num_ident as i64, None);
                         if hsps.unaligned([XmlHsp::unaligned(
                             hsp.raw_score,
@@ -340,22 +327,13 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
                             )
                             .into());
                         }
-                        match found {
-                            Some(found) => found_rows_into(
-                                hsp,
-                                xml.query_records,
-                                found.letters(),
-                                &mut query_row,
-                                &mut subject_row,
-                            ),
-                            None => xml_rows_into(
-                                hsp,
-                                xml.query_records,
-                                xml.letters,
-                                &mut query_row,
-                                &mut subject_row,
-                            ),
-                        }
+                        xml_rows_into(
+                            hsp,
+                            xml.query_records,
+                            xml.letters,
+                            &mut query_row,
+                            &mut subject_row,
+                        )
                         .context("BLASTN report rows of a final HSP")?;
                         let minus = hsp.query_frame < 0;
                         // NCBI reference (598d8ae6):

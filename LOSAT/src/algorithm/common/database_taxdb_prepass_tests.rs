@@ -1093,19 +1093,15 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
     assert_eq!(instead, Some(vec![oid(first), oid(second)]));
     assert!(run.loaded().is_empty());
     // Line DBID hr-1: the run's record is made in every run (the walks of the reports' loads
-    // read it, not only a prefetch's stop), each record's subjects made once; whether a
-    // prefetch of the run can stop is still asked of the database (BLASTX's scopes).
-    let closed = open(&["ldp"]);
+    // read it, not only a prefetch's stop), each record's subjects made once.
     let run = TaxdbRun::default();
     let mut made = 0;
     run.note_loaded(0, || {
         made += 1;
         std::iter::empty::<PrefetchSubject<'_>>()
     });
-    assert!(!run.prefetch_can_stop(&closed) && made == 1);
+    assert_eq!(made, 1);
     assert!(run.loaded().is_empty());
-    let open_gate = open(&["lda", "ldp"]);
-    assert!(TaxdbRun::default().prefetch_can_stop(&open_gate));
     // Review 4, L3: `ldd` and `ldh` hold one Seq-align id, gi|9000, and the stopping
     // accession: a load of the later one (recorded) by that id loads the first (NCBI's
     // `x_GetOid` takes the lookup's first OID), so the record registers `ldd`, and the
@@ -1864,18 +1860,24 @@ fn the_record_before_a_stop_holds_only_what_ncbis_reports_and_prefetches_loaded(
         traceback: vec![1, holder],
         shown: vec![1],
     };
-    assert_eq!(record(&mts1, Some(1), XmlCuts::NONE), [1]);
+    assert_eq!(record(&mts1, Some(1), XmlCuts::of(false, &|_| false)), [1]);
     assert_eq!(
         native(stop(
-            &record(&mts1, Some(1), XmlCuts::NONE),
+            &record(&mts1, Some(1), XmlCuts::of(false, &|_| false)),
             &stop_queries(1)
         )),
         (1, error.clone())
     );
     // The prefetch on loads the whole traceback, the holder too: NCBI gives the holder for
     // the accession and goes on, which LOSAT refuses.
-    assert_eq!(record(&mts1, None, XmlCuts::NONE), [1, holder]);
-    refused(stop(&record(&mts1, None, XmlCuts::NONE), &stop_queries(1)));
+    assert_eq!(
+        record(&mts1, None, XmlCuts::of(false, &|_| false)),
+        [1, holder]
+    );
+    refused(stop(
+        &record(&mts1, None, XmlCuts::of(false, &|_| false)),
+        &stop_queries(1),
+    ));
     // H2: query 0's outfmt 5 report shows both, but NCBI's XML stream cuts its Iteration
     // before its hits: it loads neither, so the stop is sure; the texts of opening that the
     // model of its reads left go to no load before the stop (NCBI writes its error alone).
@@ -4033,7 +4035,7 @@ fn one_by_one_query_reads_stops_at_throw_and_collapses_joined_copies() {
 // and other letters (records 0 and 1) are two `Hit`s, each read; the copies of record 1, one
 // `Hit`, are read once, as the copy of the lowest ordinal id, wherever it stands in the hit list.
 #[test]
-fn one_by_one_query_reads_reads_each_own_record_once_as_its_first_copy() {
+fn copy_reads_read_each_own_record_once_as_its_first_copy() {
     use crate::report::db_subject::{HitLoads, ParsedSubject};
     use crate::seqid::defline_set::{BlastDefline, DeflineSet};
     use crate::seqid::model::ParsedSeqId;
@@ -4045,20 +4047,24 @@ fn one_by_one_query_reads_reads_each_own_record_once_as_its_first_copy() {
         }]);
         ParsedSubject::new(set).unwrap().into_own(record)
     });
-    let loads = HitLoads::default();
-    let reads = |ranks: &[usize], joins: bool| {
-        one_by_one_query_reads(
-            ranks.iter().copied(),
-            |rank| Some(&subjects[rank]),
-            loads.merged(),
-            joins,
-            false,
-        )
+    let reads = |ranks: &[usize], copies: CopyReads| {
+        let reads = copies.report_reads(ranks.iter().copied(), |rank| subjects.get(rank));
+        Vec::from_iter(reads.into_iter().map(|(_, read)| read))
     };
-    assert_eq!(reads(&[0, 1], true), [0, 1]);
-    assert_eq!(reads(&[3, 1, 2, 0], true), [1, 0]);
-    assert_eq!(reads(&[3, 0, 2], true), [3, 0, 2]);
-    assert_eq!(reads(&[3, 1, 2, 0], false), [3, 1, 2, 0]);
+    assert_eq!(reads(&[0, 1], CopyReads::AtHit), [0, 1]);
+    assert_eq!(reads(&[3, 1, 2, 0], CopyReads::AtHit), [1, 0]);
+    assert_eq!(reads(&[3, 0, 2], CopyReads::AtHit), [3, 0, 2]);
+    assert_eq!(reads(&[3, 1, 2, 0], CopyReads::Each), [3, 1, 2, 0]);
+    // BLASTN's XML and JSON read a `Hit` at its first subject in the hit list.
+    let loads = HitLoads::default();
+    let at_first = one_by_one_query_reads(
+        [3, 1, 2],
+        |rank| subjects.get(rank),
+        loads.merged(),
+        true,
+        false,
+    );
+    assert_eq!(at_first, [3]);
     // A copy is loaded where another query's hit, or another hit of the query, is named by it.
     let loaded = |queries: &[&[usize]]| {
         let queries = queries.iter().map(|ranks| ranks.iter().copied());

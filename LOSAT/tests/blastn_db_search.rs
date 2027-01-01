@@ -167,15 +167,14 @@ fn a_database_search_gives_the_same_report_at_every_thread_count() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// Line RG-KB item dbsm: the NCBI-frozen rows `db.x73.bn.dbsm.*`
-// (`tests/db_search_manifest/blastn.x73.tsv`, `tests/db_search/kbx73/dbsm1`, `dbsm2`): a query
-// found as the masked database's record, whose subject row shows the found letters and then `-`
-// past their end at positions that the Seq-align's row holds (on the minus strand, rows `a2m`,
-// `-` in every column). NCBI places a stored DUST mask there (`-db_soft_mask`), so `-html` draws
-// its font tag on those `-` columns. The db_search rows run on ws only; here each runs at one and
-// four threads and writes the bytes that NCBI froze.
+// The NCBI-frozen rows `db.x73.bn.dbsm.*` (`tests/db_search_manifest/blastn.x73.tsv`,
+// `tests/db_search/kbx73/dbsm1`, `dbsm2`): a query of the same id as the masked database's record
+// and of other length. The record's row shows its own letters with its own stored DUST masks
+// (`-db_soft_mask`) in lower case, also beyond the query's length and on the minus strand (`a2m`).
+// The db_search rows run on ws only; here each runs at one and four threads and writes the bytes
+// that NCBI froze.
 #[test]
-fn a_found_rows_database_masks_past_its_letters_are_ncbis() {
+fn a_record_with_the_querys_id_shows_its_own_database_masks() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let manifest =
         std::fs::read_to_string(root.join("tests/db_search_manifest/blastn.x73.tsv")).unwrap();
@@ -227,7 +226,7 @@ fn a_found_rows_database_masks_past_its_letters_are_ncbis() {
         }
         rows += 1;
     }
-    assert_eq!(rows, 6);
+    assert_eq!(rows, 3);
     let _ = std::fs::remove_dir_all(home);
 }
 

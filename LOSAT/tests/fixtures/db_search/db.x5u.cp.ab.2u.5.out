@@ -35,7 +35,7 @@
       <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>28.4906</Hsp_bit-score>
       <Hsp_score>62</Hsp_score>
-      <Hsp_evalue>0.0357493</Hsp_evalue>
+      <Hsp_evalue>0.0357352</Hsp_evalue>
       <Hsp_query-from>50</Hsp_query-from>
       <Hsp_query-to>100</Hsp_query-to>
       <Hsp_hit-from>157</Hsp_hit-from>
@@ -63,7 +63,7 @@
       <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>18.0902</Hsp_bit-score>
       <Hsp_score>35</Hsp_score>
-      <Hsp_evalue>0.47283</Hsp_evalue>
+      <Hsp_evalue>0.475873</Hsp_evalue>
       <Hsp_query-from>48</Hsp_query-from>
       <Hsp_query-to>91</Hsp_query-to>
       <Hsp_hit-from>64</Hsp_hit-from>
@@ -91,7 +91,7 @@
       <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>23.8682</Hsp_bit-score>
       <Hsp_score>50</Hsp_score>
-      <Hsp_evalue>1.18479</Hsp_evalue>
+      <Hsp_evalue>1.18454</Hsp_evalue>
       <Hsp_query-from>42</Hsp_query-from>
       <Hsp_query-to>77</Hsp_query-to>
       <Hsp_hit-from>300</Hsp_hit-from>
@@ -119,7 +119,7 @@
       <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>23.483</Hsp_bit-score>
       <Hsp_score>49</Hsp_score>
-      <Hsp_evalue>1.256</Hsp_evalue>
+      <Hsp_evalue>1.25594</Hsp_evalue>
       <Hsp_query-from>31</Hsp_query-from>
       <Hsp_query-to>55</Hsp_query-to>
       <Hsp_hit-from>100</Hsp_hit-from>
@@ -147,7 +147,7 @@
       <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>13.0826</Hsp_bit-score>
       <Hsp_score>22</Hsp_score>
-      <Hsp_evalue>2.03406</Hsp_evalue>
+      <Hsp_evalue>2.02943</Hsp_evalue>
       <Hsp_query-from>38</Hsp_query-from>
       <Hsp_query-to>54</Hsp_query-to>
       <Hsp_hit-from>309</Hsp_hit-from>
@@ -175,7 +175,7 @@
       <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>22.7126</Hsp_bit-score>
       <Hsp_score>47</Hsp_score>
-      <Hsp_evalue>2.2849</Hsp_evalue>
+      <Hsp_evalue>2.28414</Hsp_evalue>
       <Hsp_query-from>61</Hsp_query-from>
       <Hsp_query-to>82</Hsp_query-to>
       <Hsp_hit-from>1141</Hsp_hit-from>
@@ -203,7 +203,7 @@
       <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>21.557</Hsp_bit-score>
       <Hsp_score>44</Hsp_score>
-      <Hsp_evalue>5.41443</Hsp_evalue>
+      <Hsp_evalue>5.41329</Hsp_evalue>
       <Hsp_query-from>53</Hsp_query-from>
       <Hsp_query-to>105</Hsp_query-to>
       <Hsp_hit-from>798</Hsp_hit-from>
@@ -231,7 +231,7 @@
       <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>20.7866</Hsp_bit-score>
       <Hsp_score>42</Hsp_score>
-      <Hsp_evalue>8.37397</Hsp_evalue>
+      <Hsp_evalue>8.36874</Hsp_evalue>
       <Hsp_query-from>27</Hsp_query-from>
       <Hsp_query-to>65</Hsp_query-to>
       <Hsp_hit-from>96</Hsp_hit-from>

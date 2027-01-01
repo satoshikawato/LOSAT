@@ -987,44 +987,47 @@ fn a_database_with_the_ids_of_queries_gives_the_results_of_the_records() {
     let (first, parsed): (&[&str], &[&str]) = (&["Query_2"], &["-parse_seqids"]);
     // A sequence of two definition lines, whose `sallgi` is not a query's.
     let two_lines: &[&str] = &["Query_2 first\u{1}other second"];
-    // The ids of the sequences after `e1`, the numbers of their letters, makeblastdb's options and
-    // the formats that are refused, or `None` where the two calls need only end alike. A parsed
-    // database gives a sequence the id that the search makes for a query: outfmt 0 is refused for
-    // each such sequence, outfmt 5 for one that is reported before the query of its id is read
-    // (`Query_7`), not for the id of a query of the first batch.
-    for (name, ids, numbers, options, refused) in [
-        ("same", of_queries, &[2, 5, 7][..], &[][..], Some(&[][..])),
-        (
-            "same-parsed",
-            of_queries,
-            &[2, 5, 7],
-            parsed,
-            Some(&["0", "5"]),
-        ),
-        ("others", of_queries, &[11, 14, 16], &[], None),
-        ("others-parsed", of_queries, &[11, 14, 16], parsed, None),
-        ("no-query-parsed", of_none, &[2, 5, 7], parsed, Some(&[])),
-        ("first-parsed", first, &[2], parsed, Some(&["0"])),
-        ("first-others-parsed", first, &[11], parsed, None),
-        ("two-lines-parsed", two_lines, &[2], parsed, Some(&["0"])),
+    // The ids of the sequences after `e1`, the numbers of their letters and makeblastdb's options.
+    // A parsed database gives a sequence the id that the search makes for a query, whose letters
+    // are its own ("same") or others: each hit shows the letters of its sequence.
+    for (name, ids, numbers, options) in [
+        ("same", of_queries, &[2, 5, 7][..], &[][..]),
+        ("same-parsed", of_queries, &[2, 5, 7], parsed),
+        ("others", of_queries, &[11, 14, 16], &[]),
+        ("others-parsed", of_queries, &[11, 14, 16], parsed),
+        ("no-query-parsed", of_none, &[2, 5, 7], parsed),
+        ("first-parsed", first, &[2], parsed),
+        ("first-others-parsed", first, &[11], parsed),
+        ("two-lines-parsed", two_lines, &[2], parsed),
     ] {
         let mut sequences = record("e1", &query(20));
         for (id, &number) in ids.iter().zip(numbers) {
             sequences.extend(record(id, &query(number)));
         }
         let database = made_database(&dir, name, &sequences, options);
-        let is_refusal = |error: &Error| {
-            let message = error.to_string();
-            message.contains("the id of a query (generated") && message.contains("lcl|Query_")
-        };
-        let is_refused = |formats: &[&str]| {
-            refused.map(|refused: &[&str]| formats.iter().any(|format| refused.contains(format)))
-        };
+        // The first definition line's id of each sequence and its letters.
+        let mut own = vec![("e1", query(20))];
+        for (id, &number) in ids.iter().zip(numbers) {
+            own.push((id.split(' ').next().unwrap(), query(number)));
+        }
         for held in &sets {
             let call = held.against_database(&database);
             let what = format!("{name}, {}", held.name);
-            // Alone, and outfmt 5, whose scope holds the queries of the batches before, beside a
-            // format that reads the length or the letters of the query found for a sequence.
+            // The subject row of every hit, in the order of the reports.
+            let rows = call.same(&[], "4", &["6 sseqid sstart send sseq"]).report();
+            let mut subject_rows = String::new();
+            for row in rows.lines() {
+                let [id, start, end, letters] = row.split('\t').collect::<Vec<_>>()[..] else {
+                    panic!("{what}: {row}");
+                };
+                let (_, sequence) = own.iter().find(|(name, _)| *name == id).unwrap();
+                let [start, end] = [start, end].map(|place| place.parse::<usize>().unwrap());
+                let shown = letters.replace('-', "");
+                assert_eq!(shown.as_bytes(), &sequence[start - 1..end], "{what}: {id}");
+                subject_rows.push_str(letters);
+            }
+            assert_eq!(rows.lines().count(), fasta.len() * own.len(), "{what}");
+            // Alone, and outfmt 5 beside a format that reads the length or the letters.
             for formats in [
                 &["5"][..],
                 &["0"],
@@ -1045,51 +1048,43 @@ fn a_database_with_the_ids_of_queries_gives_the_results_of_the_records() {
                     let what = format!("{what}, {threads} threads, outfmt {formats:?}");
                     cells.cell(&what, || {
                         let ran = call.same(&[], threads, formats);
-                        // Each report is that of its format alone, or where the call fails a
-                        // start of it.
+                        assert!(ran.has_reports(), "{ran:?}");
+                        // Each report is that of its format alone.
                         let alone = call.alone(&[], if formats.len() > 1 { formats } else { &[] });
                         for ((format, report), alone) in ran.reports.iter().zip(alone) {
-                            let same = alone.is_none_or(|alone| match ran.result {
-                                Ok(()) => alone == *report,
-                                Err(_) => alone.starts_with(report),
-                            });
+                            let same = alone.is_some_and(|alone| alone == *report);
                             assert!(same, "outfmt {format} alone writes another report");
                         }
-                        match is_refused(formats) {
-                            Some(true) => {
-                                assert!(ran.result.as_ref().is_err_and(is_refusal), "{ran:?}");
-                            }
-                            Some(false) => assert!(ran.has_reports(), "{ran:?}"),
-                            None => {}
-                        }
+                        let report = ran.report();
+                        let shown: String = match formats {
+                            ["0"] => (report.lines())
+                                .filter(|line| line.starts_with("Sbjct"))
+                                .filter_map(|line| line.split_whitespace().nth(2))
+                                .collect(),
+                            ["5"] => (report.split("<Hsp_hseq>").skip(1))
+                                .filter_map(|rest| rest.split('<').next())
+                                .collect(),
+                            _ => return,
+                        };
+                        assert!(shown == subject_rows, "other subject rows: {ran:?}");
                     });
                 }
                 cells.cell(format!("{what}, collected outfmt {formats:?}"), || {
                     let ended = call.collected(&[], "4", formats);
-                    match is_refused(formats) {
-                        Some(true) => {
-                            let error = ended.map(drop).unwrap_err().error;
-                            assert!(is_refusal(&error), "{error:?}");
-                        }
-                        Some(false) => assert!(!ended.unwrap().hsps.is_empty()),
-                        None => {}
-                    }
+                    assert!(!ended.unwrap().hsps.is_empty());
                 });
             }
             // The batches come from a search of outfmt 6.
             cells.cell(format!("{what}, batches"), || {
                 let steps = call.batches(&[], "4");
-                if refused.is_some() {
-                    let batches = batches(steps);
-                    assert_eq!(batches.len(), 3);
-                    assert!(batches.iter().all(|batch| !batch.hsps.is_empty()));
-                    // A query of the second batch meets the sequences with the ids of queries of
-                    // the batches before, of its own and after.
-                    for id in ids {
-                        let id = id.split(' ').next().unwrap();
-                        let queries = queries_of_subject(&batches[1].hsps, id);
-                        assert_eq!(queries, [3, 4, 5], "{id}");
-                    }
+                let batches = batches(steps);
+                assert_eq!(batches.len(), 3);
+                assert!(batches.iter().all(|batch| !batch.hsps.is_empty()));
+                // A query of the second batch meets the sequences with the ids of queries of the
+                // batches before, of its own and after.
+                for (id, _) in &own {
+                    let queries = queries_of_subject(&batches[1].hsps, id);
+                    assert_eq!(queries, [3, 4, 5], "{id}");
                 }
             });
         }

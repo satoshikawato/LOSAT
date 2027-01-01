@@ -817,74 +817,59 @@ fn x_word_finder_fused_sent<K: XCell, S: BxScoring, const W: usize>(
     let length = subject.len().saturating_sub(1);
     let mut hits = Vec::new();
     let counts = x_with_context_table(batch, kept, |contexts| {
-        // The candidate closure with the extension `two_hit::<$shadow>`.
-        macro_rules! scan {
-            ($shadow:literal) => {
-                x_scan_two_hit_with(
-                    mode,
-                    true,
-                    table,
-                    subject,
-                    length,
-                    &mut diagonals.entries,
-                    mask,
-                    offset,
-                    options.window_size,
-                    word,
-                    |q, s, previous, diff, entry| {
-                        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:560-573
-                        // (as in `x_word_finder_fused`)
-                        let context = contexts.get(q).unwrap_or_else(|| {
-                            batch
-                                .contexts
-                                .partition_point(|c| c.offset as i32 <= q)
-                                .saturating_sub(1)
-                        });
-                        if (q.wrapping_sub(diff) as u32) < batch.contexts[context].offset as u32 {
-                            entry.set_last_hit(s.wrapping_add(offset));
-                            return;
-                        }
-                        let p = &parameters[context];
-                        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:576-582
-                        // (`x_ungap_sent.rs`)
-                        let Some(result) = sent.two_hit::<$shadow, W>(
-                            previous + word,
-                            s as usize,
-                            q as usize,
-                            p.word_xdrop,
-                        ) else {
-                            return;
-                        };
-                        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:588-606
-                        // (as in `x_word_finder_fused`)
-                        let u = result.ungapped_data;
-                        if u.score >= p.word_cutoff {
-                            hits.push(InitHsp {
-                                q_seed: q,
-                                s_seed: s,
-                                q_start: u.q_start,
-                                s_start: u.s_start,
-                                length: u.length,
-                                score: u.score,
-                            });
-                        }
-                        if result.right_extend {
-                            entry.set_flag(1);
-                            entry.set_last_hit(
-                                (result.s_last_off - (word - 1)).wrapping_add(offset),
-                            );
-                        } else {
-                            entry.set_last_hit(s.wrapping_add(offset));
-                        }
-                    },
-                )
-            };
-        }
-        if sent.shadow() {
-            scan!(true)
-        } else {
-            scan!(false)
-        }
+        x_scan_two_hit_with(
+            mode,
+            true,
+            table,
+            subject,
+            length,
+            &mut diagonals.entries,
+            mask,
+            offset,
+            options.window_size,
+            word,
+            |q, s, previous, diff, entry| {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:560-573
+                // (as in `x_word_finder_fused`)
+                let context = contexts.get(q).unwrap_or_else(|| {
+                    batch
+                        .contexts
+                        .partition_point(|c| c.offset as i32 <= q)
+                        .saturating_sub(1)
+                });
+                if (q.wrapping_sub(diff) as u32) < batch.contexts[context].offset as u32 {
+                    entry.set_last_hit(s.wrapping_add(offset));
+                    return;
+                }
+                let p = &parameters[context];
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:576-582
+                // (`x_ungap_sent.rs`)
+                let Some(result) =
+                    sent.two_hit::<W>(previous + word, s as usize, q as usize, p.word_xdrop)
+                else {
+                    return;
+                };
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:588-606
+                // (as in `x_word_finder_fused`)
+                let u = result.ungapped_data;
+                if u.score >= p.word_cutoff {
+                    hits.push(InitHsp {
+                        q_seed: q,
+                        s_seed: s,
+                        q_start: u.q_start,
+                        s_start: u.s_start,
+                        length: u.length,
+                        score: u.score,
+                    });
+                }
+                if result.right_extend {
+                    entry.set_flag(1);
+                    entry.set_last_hit((result.s_last_off - (word - 1)).wrapping_add(offset));
+                } else {
+                    entry.set_last_hit(s.wrapping_add(offset));
+                }
+            },
+        )
     });
     // The rest of word_finder, unchanged.
     diagonals.finish_subject(length)?;

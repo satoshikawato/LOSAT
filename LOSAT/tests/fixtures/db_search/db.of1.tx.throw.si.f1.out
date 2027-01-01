@@ -22,3 +22,70 @@ Sequences producing significant alignments:                          (Bits)  Val
 rep2 two copies of a coding piece                                     252     1e-72  1
 
 
+
+For reading frame +1 of query sequence:
+
+rep2  1    HNLVYVGSARPSVVYSLGIFFVTCKIDGSSTEFLRWESYVVPPCLYRPLPFGSEKARKPL  180
+rep2  301  ............................................................  480
+
+rep2  181  DHYYPLAPRFFSPTVISYTKRGTLGLPVECTICTTHFAQS  300
+rep2  481  ........................................  600
+
+For reading frame +2 of query sequence:
+
+rep2  2    ITWYMSGLRGRV*YIP*EYSLLRVRLTVVAPSSLGGNRMSSPPACIDLSLLEVRRLVNLW  181
+rep2  302  ............*...*...........................................  481
+
+rep2  182  IIITH*RRDFSPQPLSRIRSGER*DYRLSALFVLLISLN  298
+rep2  482  .....*.................*...............  598
+
+For reading frame +3 of query sequence:
+
+rep2  3    *PGICRVCEAECSIFPRNILCYV*D*R**HRVP*VGIVCRPPLLV*TSPFWK*EGS*TFG  182
+rep2  303  *......................*.*.**....*...........*......*...*...  482
+
+rep2  183  SLLPISAAIFLPNRYLVYEAGNARTTG*VHYLYYSFRSI  299
+rep2  483  ...........................*...........  599
+
+For reading frame -1 of query sequence:
+
+rep2  300  GLSEMSSTNSALNR*S*RSPLRIRDNGWGEKSRR*WVIMIQRFTSLLTSKRERSIQAGGD  121
+rep2  600  ..............*.*.................*.........................  421
+
+rep2  120  DIRFPPKELGATTVNLTRNKEYS*GIYYTRPRRPDIYQVM  1
+rep2  420  .......................*................  301
+
+For reading frame -2 of query sequence:
+
+rep2  299  D*AK*VVQIVHSTGSPSVPRFVYEITVGEKNRGANG***SKGLRAFSLPKGRGLYKQGGT  120
+rep2  599  .*..*...............................***.....................  420
+
+rep2  119  TYDSHLRNSVLLPSILHVTKNIPREYTTLGLADPTYTRL  3
+rep2  419  .......................................  303
+
+For reading frame -3 of query sequence:
+
+rep2  298  IERNE*YK*CTQPVVLAFPASYTR*RLGRKIAALMGNNDPKVYEPSHFQKGEVYTSRGGR  119
+rep2  598  .....*..*...............*...................................  419
+
+rep2  118  HTIPT*GTRCYYRQSYT*QRIFLGNILHSASQTRHIPGY  2
+rep2  418  .....*...........*.....................  302
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 7569
+
+
+  Database: User specified sequence set (Input: tests/db_search/of1/txrep2.fa).
+    Posted date:  Unknown
+  Number of letters in database: 300
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

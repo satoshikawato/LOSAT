@@ -1009,7 +1009,7 @@ fn round_push(random: &mut Random, m: usize, n: usize, end: SwEnd, last: (i32, i
 
 // The recording scan of the changed tiles only (the round loop's scans after the first of a window
 // that can scan again) gives the scan of every row that records nothing
-// (`smith_waterman_score_only`, the one `LOSAT_X_SWINC=0` runs) in every round of random windows,
+// (`smith_waterman_score_only`, that of a window of one HSP) in every round of random windows,
 // and its tile bests, recorded columns (decoded) and cuts are those of the recording scan of every
 // tile: with the round loop's pushes, ranges that overlap, adjoin or hold no row, scores of few
 // values for ties, and one scratch across windows of every size, whose buffers keep the values of
@@ -2230,7 +2230,7 @@ fn a_resumed_first_round_scans_every_row_next() {
                 rounds,
             )
         };
-        recorded |= hspcnt > 1 && x_swinc();
+        recorded |= hspcnt > 1;
         let finished = |rounds: &SwRounds| {
             let record = &rounds.scan.record;
             record.rows == 0 && record.columns == 0 && (!recorded || record.bests.capacity() > 0)

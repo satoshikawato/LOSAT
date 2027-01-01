@@ -1451,7 +1451,7 @@ fn tblastx_self_record_merge_throws() {
 // of the record with itself that the merge takes has starts of the query's other matches as its subject
 // positions, so the walk joins two segments of the query's row (alnmerger.cpp:753-771), and `Build` meets
 // the loop and throws (exit 255: `Infinite loop detected.` at alnsegments.cpp:168; fixture row
-// `db.of1.tx.throw.il.f1`).
+// `db.of1.tx.throw.il.f4`).
 #[test]
 fn tblastx_self_record_build_throws() {
     let probe = Probe {
@@ -1626,7 +1626,7 @@ fn tblastx_self_record_merge_never_ends_at_an_internal_error() {
     assert_eq!(met, ["None", "Some(Throws)", "Wraps"], "{ends:?}");
 }
 
-// The HSPs of the plus frame 1 of fixture row `db.sh1ids.tblastx.own.s4.f1.reject`
+// The HSPs of the plus frame 1 of fixture row `db.sh1ids.tblastx.own.s4.f1`
 // (`tests/db_search/README.md`). The first own HSP that the merge takes has the subject start 0,
 // where the query's row has the start of a segment of 22 letters (`P01001.1` and the query before
 // `fill1`'s HSP). The second row's walk puts the HSP's segment of 49 letters there in its place, so

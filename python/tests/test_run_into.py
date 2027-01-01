@@ -575,7 +575,7 @@ def test_an_input_that_is_not_read(tmp_path, small):
         missing = Sequences.from_fasta(tmp_path / "missing.faa")
         Search("blastp").run_into(missing, subject, outfmt="6", output=sink)
     assert (raised.value.bytes_written, raised.value.reports) == (0, [])
-    assert "write" not in sink.calls
+    assert sink.calls == []
 
 
 def test_the_output_may_call_pylosat(small):

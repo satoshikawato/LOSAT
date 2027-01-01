@@ -1702,8 +1702,9 @@ fn the_commands_of_a_call_share_its_domain_database() {
     let blastp = validate(Program::Blastp, &[]).unwrap();
     let inputs = Inputs::new(&query, &subject);
     let mut start = CallStart::new(&blastp, inputs, &[], None, &mut Vec::new()).unwrap();
-    start.command.0 = parse("deltablast");
-    let search = || {
+    // Each search parses its arguments anew, so only the call's databases join the searches.
+    let mut search = || {
+        start.command.0 = parse("deltablast");
         let Commands::Deltablast(mut args) = start.command() else {
             panic!("deltablast's arguments");
         };

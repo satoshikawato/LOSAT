@@ -982,3 +982,76 @@ fn no_format_reads_another_copy_of_its_hit() {
     let own = OwnRecord::new("gb|DUP00001.1| subject record", &letters);
     assert_rows_show_their_records(&argv, &[own], &["gb|DUP00001.1|"]);
 }
+
+// Two copies of one record, `lcl|Subject_1` without a title, of which the second in the order of the
+// ordinal ids has a taxid. A table prints the first word of each copy's title as its id, which for
+// that copy is made with the organism's name (`Homo` with a good database). So with a damaged
+// database the message that says why the id is another one is there, once, with the prefetch and
+// without it; a table without an id reads the first copy alone and has no message.
+fn assert_a_copys_named_id_has_its_message() {
+    let folder = temp_path("named_copies");
+    std::fs::create_dir_all(&folder).expect("database folder");
+    let path = |name: &str| folder.join(name).display().to_string();
+    let letters = fixture_letters("tests/db_search/ids/ndup_q.fna");
+    let letters = String::from_utf8(letters).expect("ASCII letters");
+    let fasta = path("record.fna");
+    std::fs::write(&fasta, format!(">lcl|Subject_1\n{letters}\n")).expect("the record");
+    let made = |name: &str, taxid: &[&str]| {
+        let database = path(name);
+        let mut argv = vec!["-in", &fasta, "-dbtype", "nucl", "-parse_seqids"];
+        argv.extend(["-title", name, "-out", &database]);
+        argv.extend(taxid);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        crate::api::run_makeblastdb(&argv, &mut std::io::empty(), &mut out, &mut err)
+            .unwrap_or_else(|error| panic!("makeblastdb: {error}"));
+        database
+    };
+    let database = format!("{} {}", made("an", &[]), made("bt", &["-taxid", "9606"]));
+    for (program, query) in [("tblastn", "pdup_q.faa"), ("tblastx", "ndup_q.fna")] {
+        let query = format!("tests/db_search/ids/{query}");
+        for (outfmt, messages) in [("6", 1), ("6 sseqid evalue", 1), ("6 evalue", 0)] {
+            let argv = [
+                "losat",
+                program,
+                "-query",
+                &query,
+                "-db",
+                &database,
+                "-evalue",
+                "1e-20",
+                "-max_hsps",
+                "1",
+            ];
+            let (result, sinks, _, posts) =
+                super::support::search_refusing_posts(&argv, &[(outfmt, false)]);
+            let posts = String::from_utf8(posts).expect("UTF-8 messages");
+            assert_eq!(result, Ok(()), "{program} {outfmt}");
+            let found = posts.matches("wrong magic number").count();
+            assert_eq!(found, messages, "{program} {outfmt}: {posts}");
+            let rows = String::from_utf8(sinks[0].clone()).expect("UTF-8 rows");
+            assert_eq!(rows.lines().count(), 2, "{program} {outfmt}: {rows}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_copys_named_id_has_its_message_with_the_prefetch() {
+    let test = "a_copys_named_id_has_its_message_with_the_prefetch";
+    let taxdb = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/bad_magic");
+    let vars = [("BLASTDB", taxdb.to_str().expect("a UTF-8 path"))];
+    if crate::lib_child_support::in_child(module_path!(), test, &vars) {
+        assert_a_copys_named_id_has_its_message();
+    }
+}
+
+#[test]
+fn a_copys_named_id_has_its_message_without_the_prefetch() {
+    let test = "a_copys_named_id_has_its_message_without_the_prefetch";
+    let taxdb = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/bad_magic");
+    let taxdb = taxdb.to_str().expect("a UTF-8 path");
+    let vars = [("BLASTDB", taxdb), ("PRE_FETCH_SEQS_LIMIT", "0")];
+    if crate::lib_child_support::in_child(module_path!(), test, &vars) {
+        assert_a_copys_named_id_has_its_message();
+    }
+}

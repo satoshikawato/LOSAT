@@ -1912,8 +1912,8 @@ fn pairwise_reading(
 /// and `TblastnDatabase::open_for_rows`).
 #[derive(Clone, Copy)]
 struct FirstReads {
-    /// The first format's report.
-    report: Option<crate::blastinput::app::ReportFormat>,
+    /// How its report reads the copies of one record that follow each other.
+    copies: crate::algorithm::common::database::CopyReads,
     /// Whether its writer writes the texts of those reads where it reads each subject
     /// (`ReportFormat::places_subject_reads`).
     places_reads: bool,
@@ -1938,8 +1938,8 @@ impl FirstReads {
         // too, and the XML2 and JSON `Hit`s each taxid that is not 0, which the prefetch does
         // not: the rows of a batch with hits may open the taxonomy database before a later
         // batch's prefetch (`shared::RowLookups`).
+        let spec = first.and_then(|format| super::tabular::tabular_spec(format.outfmt));
         let row_lookups = if taxdb_found {
-            let spec = first.and_then(|format| super::tabular::tabular_spec(format.outfmt));
             crate::algorithm::common::database::RowLookups::of_first_format(
                 report,
                 spec.as_ref()
@@ -1949,7 +1949,11 @@ impl FirstReads {
             crate::algorithm::common::database::RowLookups::None
         };
         FirstReads {
-            report,
+            copies: crate::algorithm::common::database::CopyReads::of_first_format(
+                report,
+                spec.as_ref(),
+                false,
+            ),
             places_reads: report
                 .is_some_and(crate::blastinput::app::ReportFormat::places_subject_reads),
             pairwise: report
@@ -3040,7 +3044,7 @@ fn search(
                 // What the first format reads of the subjects of a report that loads them one by
                 // one (`FirstReads`).
                 let FirstReads {
-                    report: first_report,
+                    copies,
                     places_reads,
                     pairwise,
                     row_lookups,
@@ -3049,9 +3053,6 @@ fn search(
                     pairwise_reading(&resolved, &outputs.formats),
                     taxdb_found,
                 );
-                // Whether it reads the copies of one record that a hit joins once.
-                let joins_copies = first_report
-                    .is_some_and(crate::blastinput::app::ReportFormat::reads_joined_copies_once);
                 // The batch whose loads the loop makes: its refusal where NCBI crashes ends the
                 // run there, after the reports of the batches before (`shared::batch_loads_error`,
                 // `load_stop`).
@@ -3098,8 +3099,7 @@ fn search(
                                 ));
                             } else if taxdb_found || database.parsed_seqids() {
                                 // The subjects that the first format's hits read, each hit once.
-                                let loaded =
-                                    reported.loaded_ranks(hitlists, pairwise, joins_copies)?;
+                                let loaded = reported.loaded_ranks(hitlists, pairwise, copies)?;
                                 let messages = database.batch_prefetch(
                                     reported,
                                     hitlists,
@@ -3155,7 +3155,7 @@ fn search(
                                                 rows,
                                                 row_lookups,
                                                 pairwise,
-                                                joins_copies,
+                                                copies,
                                             )?,
                                         );
                                     } else {
@@ -3164,8 +3164,7 @@ fn search(
                                         query_warning_lines[query].extend(messages);
                                     }
                                 }
-                                let loaded =
-                                    reported.loaded_ranks(shown, pairwise, joins_copies)?;
+                                let loaded = reported.loaded_ranks(shown, pairwise, copies)?;
                                 database.open_for_rows(
                                     reported,
                                     shown,

@@ -619,7 +619,8 @@ pub(super) fn render(
     // review 1; of the `-subject` records whose ids `-parse_deflines` read,
     // `refuse_described_records`, review 2, as the refusal of their titles,
     // `db_subject::check_pairwise_records`). The records shown in one hit
-    // (`db_subject::joins_in_hit`) show one description line, the first's.
+    // (`db_subject::joins_in_hit`) show one description line, that of the copy with the lowest
+    // ordinal id.
     if let Some(rows) = pairwise_hits.as_deref() {
         // Made only where the call makes the rows (review RV2H-2 N7): one view or none per
         // format, by position, read while the formats' refusals are borrowed mutably.

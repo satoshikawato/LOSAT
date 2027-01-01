@@ -351,7 +351,7 @@ impl TblastnDatabase {
         reported: &ReportedSubjects,
         hitlists: &[KappaResultHitList],
     ) -> Result<XmlTaxa> {
-        let ranks = reported.named_hit_ranks(hitlists);
+        let ranks = reported.named_hit_ranks(hitlists, shared::CopyReads::AtHit);
         let (taxids, taxonomy, parsed_taxonomy, notes) = shared::read_reported_taxonomy(
             &self.db,
             &self.taxdb,
@@ -453,7 +453,9 @@ impl TblastnDatabase {
     /// first read of each subject that writes one, with its rank, where a query's report reads
     /// its subjects one by one: in the order of the hit lists, or, for the pairwise report
     /// (`pairwise`: how it reads them), those that it shows in the order that it reads them
-    /// (`pairwise_read_order`, `PairwiseReads::named_subjects`).
+    /// (`pairwise_read_order`, `PairwiseReads::named_subjects`). `copies`: how it reads the copies of
+    /// one record (not asked for the pairwise report, whose hits say it); a read's rank is the key by
+    /// which the writer asks for it.
     pub(super) fn subject_read_texts(
         &self,
         reported: &ReportedSubjects,
@@ -461,31 +463,30 @@ impl TblastnDatabase {
         rows: SubjectFetch,
         row_lookups: shared::RowLookups,
         pairwise: Option<crate::report::pairwise::PairwiseReading>,
-        joins_copies: bool,
+        copies: shared::CopyReads,
     ) -> Result<crate::report::query_warnings::QueryReads> {
         let lists = hitlists
             .iter()
             .flat_map(KappaResultHitList::lists)
             .filter(|list| reads_subject(list, rows));
-        let ranks: Vec<usize> = match pairwise {
+        let ranks: Vec<(usize, usize)> = match pairwise {
             Some(reading) => pairwise_read_order(
                 lists,
                 |rank| Ok(reported.lengths[rank]),
                 |rank| reported.parsed.get(rank).and_then(Option::as_deref),
                 reading,
             )?
-            .named_subjects(),
-            None => shared::one_by_one_query_reads(
-                lists.map(|list| list.oid as usize),
-                |rank| reported.parsed_subject(rank),
-                HitLoads::default().merged(),
-                joins_copies,
-                false,
-            ),
+            .named_subjects()
+            .into_iter()
+            .map(|rank| (rank, rank))
+            .collect(),
+            None => copies.report_reads(lists.map(|list| list.oid as usize), |rank| {
+                reported.parsed_subject(rank)
+            }),
         };
-        let subjects = ranks.into_iter().map(|rank| {
+        let subjects = ranks.into_iter().map(|(key, rank)| {
             (
-                rank as u32,
+                key as u32,
                 reported.ordinals[rank],
                 reported.parsed_subject(rank),
             )
@@ -1092,33 +1093,38 @@ impl ReportedSubjects {
     }
 
     /// The ranks that name the `Hit`s of the queries whose final hit lists are `hitlists`
-    /// (subjects named by rank, `reported_subjects`; `shared::named_hit_subjects`).
-    fn named_hit_ranks(&self, hitlists: &[KappaResultHitList]) -> BTreeSet<usize> {
+    /// (subjects named by rank, `reported_subjects`; `shared::named_hit_subjects`, of a report that
+    /// reads the copies as `copies`).
+    fn named_hit_ranks(
+        &self,
+        hitlists: &[KappaResultHitList],
+        copies: shared::CopyReads,
+    ) -> BTreeSet<usize> {
         let queries =
             (hitlists.iter()).map(|hitlist| reported_ranks(std::slice::from_ref(hitlist)));
-        shared::named_hit_subjects(queries, |rank| self.parsed_subject(rank))
+        shared::named_hit_subjects(queries, |rank| self.parsed_subject(rank), copies)
     }
 
     /// The ranks of the sequences that the prefetch of the query batch whose final hit lists are
     /// `hitlists` (subjects named by rank, `reported_subjects`) loads for the first format, where
     /// its hits join copies of one record: the copy that names each hit, as the reports' reads one
     /// by one (`TblastnDatabase::subject_read_texts`, whose arguments these are; `pairwise` of a hit
-    /// that the report does not show too). `None`: every reported sequence (a format that shows each
-    /// copy as its own row, a batch without copies).
+    /// that the report does not show too). `None`: every reported sequence (a table that shows each
+    /// copy's own taxonomy entry, a batch without copies).
     pub(super) fn loaded_ranks(
         &self,
         hitlists: &[KappaResultHitList],
         pairwise: Option<crate::report::pairwise::PairwiseReading>,
-        joins_copies: bool,
+        copies: shared::CopyReads,
     ) -> Result<Option<BTreeSet<usize>>> {
-        if (pairwise.is_none() && !joins_copies)
+        if copies == shared::CopyReads::Each
             || !reported_ranks(hitlists)
                 .any(|rank| shared::is_later_copy(self.ordinals[rank], self.parsed_subject(rank)))
         {
             return Ok(None);
         }
         let Some(reading) = pairwise else {
-            return Ok(Some(self.named_hit_ranks(hitlists)));
+            return Ok(Some(self.named_hit_ranks(hitlists, copies)));
         };
         let mut loaded = BTreeSet::new();
         for hitlist in hitlists {

@@ -4416,9 +4416,13 @@ fn run_batch_loop(
         .and_then(crate::api::local_blast::FormatOutput::report_format);
     let places_reads =
         first_report.is_some_and(crate::blastinput::app::ReportFormat::places_subject_reads);
-    // Whether it reads the copies of one record that a hit joins once.
-    let joins_copies =
-        first_report.is_some_and(crate::blastinput::app::ReportFormat::reads_joined_copies_once);
+    // How it reads the copies of one record that follow each other.
+    let copies = crate::algorithm::common::database::CopyReads::of_first_format(
+        first_report,
+        (outputs.formats.first())
+            .and_then(|format| report::output_format(format.outfmt).tabular_spec()),
+        false,
+    );
     // The pairwise reports (outfmt 0 to 4) read the subjects that they show as their writers read
     // them (for the loads); the first format places the texts in the order of its reads.
     let pairwise = super::super::database::pairwise_reading(
@@ -4903,7 +4907,7 @@ fn run_batch_loop(
                             hits,
                             &reports.titles.borrow(),
                             pairwise.filter(|_| pairwise_first),
-                            joins_copies,
+                            copies,
                         )
                     };
                     if !prefetch_off(prefetch_format, seq_aligns) && !ordered.is_empty() {
@@ -4983,7 +4987,7 @@ fn run_batch_loop(
                                         &ordered[from..to],
                                         &titles,
                                         pairwise.filter(|_| pairwise_first),
-                                        joins_copies,
+                                        copies,
                                     );
                                     let texts = super::super::database::subject_read_texts(
                                         database,

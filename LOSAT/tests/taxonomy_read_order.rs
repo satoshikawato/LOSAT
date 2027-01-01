@@ -610,6 +610,44 @@ const CASES: &[(&str, &str, &str, &str, &str, &[&str], &str)] = &[
         &["-num_descriptions", "0"],
         "0",
     ),
+    // A table without a field of the taxonomy entry reads the copies once too, at the first of
+    // their rows (the second copy's).
+    (
+        "tblastx.cp6n",
+        "bad_magic",
+        "tblastx",
+        "ndup_at",
+        "ndup_q.fna",
+        &["-max_hsps", "1"],
+        "6",
+    ),
+    (
+        "tblastx.cp20n",
+        "bad_magic",
+        "tblastx",
+        "ndup_at",
+        "ndup_q.fna",
+        &["-max_hsps", "1"],
+        "20 qseqid sseqid",
+    ),
+    (
+        "tblastn.cp6n",
+        "bad_magic",
+        "tblastn",
+        "ndup_at",
+        "pdup_q.faa",
+        &[],
+        "6",
+    ),
+    (
+        "tblastn.cp20n",
+        "bad_magic",
+        "tblastn",
+        "ndup_at",
+        "pdup_q.faa",
+        &[],
+        "20 qseqid sseqid",
+    ),
 ];
 
 /// Cases with the prefetch on, in the form of [`CASES`]: of the two copies of one record that one
@@ -689,6 +727,66 @@ const PREFETCHED: &[(&str, &str, &str, &str, &str, &[&str], &str)] = &[
         &[],
         "18",
     ),
+    // The tables that show nothing of a copy's taxonomy entry.
+    (
+        "tblastx.pf6",
+        "bad_magic",
+        "tblastx",
+        "ndup_at",
+        "ndup_q.fna",
+        &["-max_hsps", "1"],
+        "6",
+    ),
+    (
+        "tblastx.pf20",
+        "bad_magic",
+        "tblastx",
+        "ndup_at",
+        "ndup_q.fna",
+        &["-max_hsps", "1"],
+        "20 sseqid stitle",
+    ),
+    (
+        "tblastn.pf6",
+        "bad_magic",
+        "tblastn",
+        "ndup_at",
+        "pdup_q.faa",
+        &[],
+        "6",
+    ),
+    (
+        "tblastn.pf20",
+        "bad_magic",
+        "tblastn",
+        "ndup_at",
+        "pdup_q.faa",
+        &[],
+        "20 sseqid stitle",
+    ),
+];
+
+/// Cases of the Seq-annots in the form of [`PREFETCHED`]: the prefetch reads for them where
+/// `PRE_FETCH_SEQS_LIMIT` is 2147483647.
+const SEQ_ANNOTS: &[(&str, &str, &str, &str, &str, &[&str], &str)] = &[
+    (
+        "tblastx.pf8",
+        "bad_magic",
+        "tblastx",
+        "ndup_at",
+        "ndup_q.fna",
+        &["-max_hsps", "1"],
+        "8",
+    ),
+    (
+        "tblastn.pf8",
+        "bad_magic",
+        "tblastn",
+        "ndup_at",
+        "pdup_q.faa",
+        &[],
+        "8",
+    ),
 ];
 
 /// Runs a case at `threads` threads, with `PRE_FETCH_SEQS_LIMIT` set to `limit`, with standard
@@ -727,7 +825,8 @@ fn merged(
 fn the_texts_of_the_reports_reads_come_where_ncbi_reads_the_subjects() {
     let off = CASES.iter().map(|case| (case, Some("0")));
     let on = PREFETCHED.iter().map(|case| (case, None));
-    for (case, limit) in off.chain(on) {
+    let annots = SEQ_ANNOTS.iter().map(|case| (case, Some("2147483647")));
+    for (case, limit) in off.chain(on).chain(annots) {
         // NCBI's frozen bytes in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
         let expected = expected_taxonomy_fixture(&format!("{}.txt", case.0));
         for threads in ["1", "4"] {
@@ -738,6 +837,48 @@ fn the_texts_of_the_reports_reads_come_where_ncbi_reads_the_subjects() {
                 case.0,
                 String::from_utf8_lossy(&merged)
             );
+        }
+    }
+}
+
+// A table with a tax id or a name shows each copy's own, so each copy is read: LOSAT writes the
+// damaged file's text for the second copy's tax id, which its row shows (NCBI's rows show the first
+// copy's record twice and write none, `PD-LOSAT-NCBI-DEFECTS #2736`).
+#[test]
+fn a_table_with_the_copies_own_tax_ids_reads_each_copy() {
+    for (program, query) in [("tblastn", "pdup_q.faa"), ("tblastx", "ndup_q.fna")] {
+        for limit in [None, Some("0")] {
+            for (outfmt, rows, texts) in [
+                ("6 sseqid", 2, 0),
+                ("6 staxid", 2, 1),
+                ("6 staxids", 2, 1),
+                ("6 ssciname", 2, 1),
+            ] {
+                let name = format!("{program}.own{}", limit.unwrap_or_default());
+                let options: &[&str] = &["-max_hsps", "1"];
+                let case = (
+                    name.as_str(),
+                    "bad_magic",
+                    program,
+                    "ndup_at",
+                    query,
+                    options,
+                    outfmt,
+                );
+                let merged = merged(&case, "1", limit);
+                let merged = String::from_utf8(merged).unwrap();
+                let posted = (merged.lines())
+                    .filter(|line| line.contains("Tax database file has wrong magic number."))
+                    .count();
+                assert_eq!(
+                    (merged.lines().count() - posted, posted),
+                    (rows, texts),
+                    "{program} {outfmt} {limit:?}: {merged}"
+                );
+                if outfmt == "6 staxid" {
+                    assert!(merged.lines().any(|line| line == "9606"), "{merged}");
+                }
+            }
         }
     }
 }

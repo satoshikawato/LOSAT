@@ -3930,9 +3930,9 @@ impl BatchPrefetch {
     /// hit lists of a range of the call ([`subject_seq_aligns`]), and `fails` tells whether the
     /// prefetch of a range (numbered as the hit lists) would fail at one of its reported subjects
     /// whose lookup throws on the id and that the range's scope does not find as a query
-    /// ([`BatchPrefetch::prefetch_fails_in`]; [`BatchPrefetch::prefetch_fails_among`] for
-    /// TBLASTN, which passes no finds, with its open case), asked of the ranges that prefetch. A query
-    /// of no range is taken both as prefetched and as read one by one.
+    /// ([`BatchPrefetch::prefetch_fails_in`]; none in TBLASTN and TBLASTX, which look no hit up),
+    /// asked of the ranges that prefetch. A query of no range is taken both as prefetched and as read
+    /// one by one.
     pub(crate) fn of(
         format: PrefetchFormat,
         queries: usize,
@@ -4144,29 +4144,10 @@ impl BatchPrefetch {
     /// Whether the prefetch of a batch whose reported subjects are `subjects` fails at one whose
     /// lookup throws on the id ([`batch_prefetch`]'s warning; `ParsedSubject::prefetch_fails`),
     /// before the scope's finds ([`BatchPrefetch::prefetch_fails_in`] with none): the gate of
-    /// [`BatchPrefetch::may_warn_among`] and of deltablast's `psi_round::may_fail_prefetch`, and the
-    /// `fails` of [`BatchPrefetch::of`] of TBLASTN,
-    /// which passes no finds (`PrefetchQueries::found`): a found subject whose lookup throws is
-    /// refused before a report that would read its load (`FoundWriters::reads_found_loads`, X7-3
-    /// PR-D).
-    /// Open case (reviews 1 S2 and 2 S4 of line DBID item dlz-thr-f0): the prefetch itself does
-    /// not fail at a subject that a query of the batch's scope takes ([`PrefetchQueries::hides`]),
-    /// so TBLASTN writes no warning there, as NCBI, but its loads still count the batch as failed;
-    /// and TBLASTN's readers of a throw read the call's record (`HitLoads::thrown`,
-    /// `stops_report`, `HitLoads::merged`), not the report's
-    /// (`HitLoads::thrown_in`, `HitLoads::in_report`), which is the same while every TBLASTN report
-    /// that would read a found subject's throw is refused (its call spans the query batches):
-    /// `TblastnDatabase::open_for_rows` and `subject_read_texts`,
-    /// `tblastn::database::reported_subjects`, `tblastn::stage_e_report`'s default rows and
-    /// `stopped_subject`, `common::tabular::TabularSubjects::stopped_subject`
-    /// (with BLASTN's and TBLASTX's), `blast_xml::HitNames::of` and the organism report
-    /// (`report::tax_report`). Its owner is line RG-KB's item x73-finds, the pull request after
-    /// X7-3 PR-D (#2070): it asks [`BatchPrefetch::prefetch_fails_in`] instead of this, passes
-    /// BLASTX's and RPSTBLASTN's finds to `CallReads::found` (TBLASTN's walk has them,
-    /// `tblastn::database::found_keys`; BLASTX's are made after its walk) and TBLASTN's to
-    /// [`PrefetchQueries::finding`], moves TBLASTN's readers to the report's answer and removes
-    /// `FoundWriters::reads_found_loads`, with outfmt 18 rows and the rows `db.thr.tblastn.*`
-    /// (`BATCH_SIZE=1`: one batch finds the subject as its query, another's lookup throws).
+    /// [`BatchPrefetch::may_warn_among`] and of deltablast's `psi_round::may_fail_prefetch`.
+    /// TBLASTN asked it too, with an open case of a found subject whose lookup throws (line RG-KB
+    /// item x73-finds; rows `db.thr.tblastn.*`). It looks no hit up now and finds no query for one
+    /// (PD-LOSAT-NCBI-DEFECTS #2736), so no prefetch of its fails at a hit's id and the case is gone.
     pub(crate) fn prefetch_fails_among<'s>(
         subjects: impl IntoIterator<Item = Option<&'s crate::report::db_subject::ParsedSubject>>,
     ) -> bool {
@@ -11769,8 +11750,8 @@ pub(crate) fn subject_read_texts<'s>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:877-890
 /// Filters a single query's one-by-one report subject keys (`ranks`, in hit-list order) to match
 /// the `Hit` reads NCBI actually makes:
-/// - When `joins_copies` is true (BLAST XML, XML2, JSON; the organism report of BLASTX and
-///   TBLASTX), a `Hit` is read once: the keys that join its first (`joins_in_hit`, as
+/// - When `joins_copies` is true (BLAST XML, XML2, JSON; in BLASTX and TBLASTX as [`CopyReads`]
+///   says), a `Hit` is read once: the keys that join its first (`joins_in_hit`, as
 ///   `blast_xml::hit_ranges`) are dropped. In a program that shows every hit as its own sequence
 ///   (`ParsedSubject::own_record`) the read is that of the copy of the lowest ordinal id, which
 ///   NCBI's lookup loads, and by which the writers name the `Hit`.
@@ -11791,24 +11772,47 @@ pub(crate) fn one_by_one_query_reads<P>(
 where
     P: std::ops::Deref<Target = crate::report::db_subject::ParsedSubject>,
 {
-    let mut out = Vec::new();
+    let joins: Joins<'_> = &crate::report::db_subject::joins_in_hit;
+    let joins = joins_copies.then_some(joins);
+    let reads = hit_reads(ranks, parsed, loads, joins, ends_on_throw);
+    reads.into_iter().map(|(_, read)| read).collect()
+}
+
+/// Whether the second subject, which follows the first in a hit list, is read with it.
+type Joins<'j> = &'j dyn Fn(
+    &crate::report::db_subject::ParsedSubject,
+    &crate::report::db_subject::ParsedSubject,
+) -> bool;
+
+/// [`one_by_one_query_reads`], each read after the key of its `Hit`'s first subject. `joins`: which
+/// subjects join (`None`: none, nor the keys that are one subject).
+fn hit_reads<P>(
+    ranks: impl IntoIterator<Item = usize>,
+    parsed: impl Fn(usize) -> Option<P>,
+    loads: crate::report::db_subject::ScopeLoads<'_>,
+    joins: Option<Joins<'_>>,
+    ends_on_throw: bool,
+) -> Vec<(usize, usize)>
+where
+    P: std::ops::Deref<Target = crate::report::db_subject::ParsedSubject>,
+{
+    let mut out: Vec<(usize, usize)> = Vec::new();
     // The first subject of the last `Hit`.
     let mut first: Option<usize> = None;
     for rank in ranks {
-        if joins_copies {
+        if let Some(joins) = joins {
             let joins = first.is_some_and(|first| {
                 first == rank
                     || matches!(
                         (parsed(first), parsed(rank)),
-                        (Some(earlier), Some(later))
-                            if crate::report::db_subject::joins_in_hit(&earlier, &later)
+                        (Some(earlier), Some(later)) if joins(&earlier, &later)
                     )
             });
             if joins {
                 // Every `Hit` of a subject that is its own record is read, so the last read is
                 // this `Hit`'s.
                 if parsed(rank).is_some_and(|subject| subject.own_record().is_some()) {
-                    if let Some(read) = out.last_mut() {
+                    if let Some((_, read)) = out.last_mut() {
                         *read = rank.min(*read);
                     }
                 }
@@ -11819,7 +11823,7 @@ where
         if !loads.loads().reached(rank) {
             continue;
         }
-        out.push(rank);
+        out.push((rank, rank));
         if ends_on_throw && loads.stops_report(rank) {
             break;
         }
@@ -11834,15 +11838,17 @@ where
 /// The subjects by which the reports that join copies name their `Hit`s, in a program that shows
 /// every hit as its own sequence ([`one_by_one_query_reads`] of each of `queries`, the subjects of
 /// a query's hit list): the other copies of a `Hit` are not shown, and neither a batch's prefetch
-/// nor a `Hit`'s lookups ask for their taxids.
+/// nor a `Hit`'s lookups ask for their taxids. `copies`: how the report reads them, which reads
+/// a copy of its own too ([`CopyReads::joins`]).
 pub(crate) fn named_hit_subjects<'p>(
     queries: impl IntoIterator<Item = impl IntoIterator<Item = usize>>,
     parsed: impl Fn(usize) -> Option<&'p crate::report::db_subject::ParsedSubject>,
+    copies: CopyReads,
 ) -> std::collections::BTreeSet<usize> {
-    let loads = crate::report::db_subject::HitLoads::default();
     queries
         .into_iter()
-        .flat_map(|ranks| one_by_one_query_reads(ranks, &parsed, loads.merged(), true, false))
+        .flat_map(|ranks| copies.report_reads(ranks, &parsed))
+        .map(|(_, read)| read)
         .collect()
 }
 
@@ -11856,6 +11862,87 @@ pub(crate) fn is_later_copy(
     parsed
         .and_then(crate::report::db_subject::ParsedSubject::own_record)
         .is_some_and(|record| record != ordinal)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-699 (cited at `batch_map`)
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:819-838 (cited above)
+/// How the first format of BLASTX or TBLASTX, which write every hit as its own sequence, reads the
+/// copies of one record that follow each other in a hit list, for the texts about the taxonomy
+/// database. NCBI loads the copy of the lowest ordinal id alone, which names the hit that the
+/// copies make. LOSAT reads each copy only where the report shows a value that hangs on each one's
+/// own taxonomy entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CopyReads {
+    /// The copies are one hit: its one read is that of the copy that names it, by which the writer
+    /// asks for it. The reports of hits, and those that load nothing but in the prefetch.
+    AtHit,
+    /// Each copy has a row without a field of its taxonomy entry: one read as [`Self::AtHit`]'s, at
+    /// the first of these rows. But a printed id (`ids`; `protein`: of a protein database) can be the
+    /// first word of a title made with the organism's name: such a copy is read at its own row.
+    AtFirstRow {
+        ids: crate::report::tabular::PrintedIds,
+        protein: bool,
+    },
+    /// Each copy has a row with its own tax id or a name of it: each is read.
+    Each,
+}
+
+impl CopyReads {
+    /// The reads of the first format `first`, a table of the fields `fields` (`None`: the default
+    /// ones, or no table), over a protein database (`protein`) or a nucleotide one.
+    pub(crate) fn of_first_format(
+        first: Option<crate::blastinput::app::ReportFormat>,
+        fields: Option<&crate::report::tabular::TabularSpec>,
+        protein: bool,
+    ) -> Self {
+        if !first.is_some_and(crate::blastinput::app::ReportFormat::is_table) {
+            CopyReads::AtHit
+        } else if fields.is_some_and(|fields| fields.needs().taxonomy) {
+            CopyReads::Each
+        } else {
+            CopyReads::AtFirstRow {
+                ids: crate::report::tabular::PrintedIds::of(fields),
+                protein,
+            }
+        }
+    }
+
+    /// Whether the report reads `later`, which follows `earlier` in a hit list, with it: two copies
+    /// of one record, neither with a printed id that hangs on its own taxonomy entry.
+    fn joins(
+        self,
+        earlier: &crate::report::db_subject::ParsedSubject,
+        later: &crate::report::db_subject::ParsedSubject,
+    ) -> bool {
+        crate::report::db_subject::joins_in_hit(earlier, later)
+            && match self {
+                CopyReads::AtHit => true,
+                CopyReads::AtFirstRow { ids, protein } => ![earlier, later]
+                    .iter()
+                    .any(|copy| copy.printed_id_reads_source(protein, ids)),
+                CopyReads::Each => false,
+            }
+    }
+
+    /// The reads of a query's report whose subjects are `ranks`, in its order
+    /// ([`one_by_one_query_reads`]): each the key by which the writer asks for it, and the subject
+    /// that is read.
+    pub(crate) fn report_reads<'p>(
+        self,
+        ranks: impl IntoIterator<Item = usize>,
+        parsed: impl Fn(usize) -> Option<&'p crate::report::db_subject::ParsedSubject>,
+    ) -> Vec<(usize, usize)> {
+        let loads = crate::report::db_subject::HitLoads::default();
+        let joins: Joins<'_> = &|earlier, later| self.joins(earlier, later);
+        let joins = (self != CopyReads::Each).then_some(joins);
+        hit_reads(ranks, parsed, loads.merged(), joins, false)
+            .into_iter()
+            .map(|(first, read)| match self {
+                CopyReads::AtHit => (read, read),
+                CopyReads::AtFirstRow { .. } | CopyReads::Each => (first, read),
+            })
+            .collect()
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:819-838 (cited above)
@@ -12517,7 +12604,7 @@ impl<'a> PrefetchQueries<'a> {
     /// the batch. Not one predicate with [`prefetch_selection`]'s
     /// `taken_by_query`, which asks the same scope (`QueryIndex::surely_finds`) about the subjects
     /// left here (no find noted, as in the programs without [`PrefetchQueries::finding`], such as
-    /// BLASTX and TBLASTN) and leaves one out only after the stop is decided, where its load would
+    /// BLASTX) and leaves one out only after the stop is decided, where its load would
     /// write a text and its lookup neither stops nor fails.
     #[inline(always)]
     pub(crate) fn hides(
@@ -12779,7 +12866,7 @@ fn prefetch_selection<'s>(
     // that one leaves out, before `stops` is decided, every find noted for the batch and the
     // subjects of `ParsedSubject::hidden_by_query`, whose lookups then neither stop nor fail it;
     // this one acts on the subjects left (no find noted, as in the programs without
-    // `PrefetchQueries::finding`, such as BLASTX and TBLASTN), after `stops`, and only on a load
+    // `PrefetchQueries::finding`, such as BLASTX), after `stops`, and only on a load
     // that would write a text.
     let load_texts = std::cell::OnceCell::new();
     let query_scope = std::cell::OnceCell::new();
@@ -13827,13 +13914,13 @@ fn stop_lookup_unsure(
     queries: &PrefetchQueries<'_>,
     parsed: &crate::report::db_subject::ParsedSubject,
 ) -> Result<Option<StopUnsure>> {
-    // Reached by a find that `PrefetchQueries::hides` leaves in the prefetch: in BLASTX and
-    // TBLASTN, which note no find for it (no `PrefetchQueries::finding`; rows `db.ldo.bx.query.6`,
-    // `db.ldo.tn.query.6`), and in the programs that note them only by a find that
-    // `report::query_bioseq::check` never sees (psiblast's traceback hit list beyond
-    // `-max_target_seqs`, `ListedTitles::check_prefetched_traceback`): `check` notes every other find, which
-    // `hides` leaves out, or refuses it before the prefetch (`refuse_id_of_a_query`; a later
-    // batch's generated id of outfmt 5 is not in this scope, `GeneratedQueries::held_at_prefetch`).
+    // Reached by a find that `PrefetchQueries::hides` leaves in the prefetch: in BLASTX, which
+    // notes no find for it (no `PrefetchQueries::finding`; row `db.ldo.bx.query.6`), and in the
+    // programs that note them only by a find that `report::query_bioseq::check` never sees
+    // (psiblast's traceback hit list beyond `-max_target_seqs`,
+    // `ListedTitles::check_prefetched_traceback`): `check` notes every other find, which `hides`
+    // leaves out, or refuses it before the prefetch (`refuse_id_of_a_query`; a later batch's
+    // generated id of outfmt 5 is not in this scope, `GeneratedQueries::held_at_prefetch`).
     if queries.holds_query_of(parsed.reported_keys()) {
         return Ok(Some(StopUnsure {
             why: "NCBI's scope holds a query (of the batch, or in outfmt 5 of a batch before) with an id that it takes for this one, or that this one matches weakly, at the batch's prefetch, where it finds that query before it asks the database".to_owned(),

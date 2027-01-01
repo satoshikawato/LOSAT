@@ -9,7 +9,7 @@ import { useKeepFocus } from './useKeepFocus';
 
 const props = defineProps<{ field: NamedFileField; prefix: string }>();
 const id = computed(() => `${props.prefix}-${props.field.key}`);
-const filePick = ref<HTMLElement>();
+const filePick = ref<HTMLElement | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 /** The file's Remove goes as it is pressed: the focus on it goes to Choose file…, and not to the page's body (WA2-AX-04). */
 useKeepFocus(filePick, () => filePick.value?.querySelector('button')?.focus());

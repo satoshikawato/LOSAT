@@ -26,15 +26,15 @@ const NCBI_BLAST = `NCBI BLAST+ ${NCBI_BLAST_VERSION}`;
 const ISSUES = 'https://github.com/satoshikawato/LOSAT/issues';
 
 const titleId = useId();
-const title = ref<HTMLElement>();
-const start = ref<HTMLElement>();
+const title = ref<HTMLElement | null>(null);
+const start = ref<HTMLElement | null>(null);
 /** Start, Cancel, and the line on how far the self-test is, how it ended or why it did not start. */
-const controls = ref<HTMLElement>();
+const controls = ref<HTMLElement | null>(null);
 defineExpose({
   // The panel opens where the footer was, at the end of the page: its text and Start come into view with the heading,
   // which takes the focus only while it holds it (holdFocus): a click on it focuses nothing.
   showHeading: () => {
-    if (title.value === undefined) return;
+    if (title.value === null) return;
     holdFocus(title.value);
     title.value.closest('section')?.scrollIntoView({ block: 'nearest' });
   },

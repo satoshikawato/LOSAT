@@ -290,7 +290,7 @@ function pressedElement(event: Event, page: Document): HTMLElement | undefined {
  * stops.
  */
 export function holdWhilePressed(
-  element: () => HTMLElement | undefined,
+  element: () => HTMLElement | null | undefined,
   pressed: (now: boolean) => void = () => undefined,
   target: Document = document,
 ): () => void {
@@ -530,7 +530,7 @@ export function holdWhilePressed(
       room = 0;
     }
     spaced = undefined;
-    if (next !== undefined) {
+    if (next) {
       if (held !== undefined && held !== next) held.style.removeProperty('min-height');
       // The height that the element has now (a hold of an earlier press included), without its padding and border.
       next.style.minHeight = `${contentHeight(next)}px`;

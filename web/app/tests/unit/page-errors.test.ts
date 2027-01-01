@@ -19,9 +19,11 @@ test("WebKit's own notices are no exceptions", async () => {
     { name: 'XMLHttpRequest cannot load http', message: '/localhost:4173/release.json due to access control checks.' },
     { name: 'Cannot load http', message: '/localhost:4173/assets/engine-worker.js due to access control checks.' },
     { name: 'FetchEvent.respondWith received an error', message: 'Load failed' },
+    { name: '', message: 'Connection terminated unexpectedly' },
   ];
   expect(await said(...notices)).toBeUndefined();
   expect(await said(...notices, { name: 'TypeError', message: 'Load failed' })).toMatch(/threw 1 exception that .*\nTypeError: Load failed$/s);
+  expect(await said({ name: 'Error', message: 'Connection terminated unexpectedly' })).toMatch(/\nError: Connection terminated unexpectedly$/);
   const uncaught = { name: 'Unhandled Promise Rejection', message: 'TypeError: FetchEvent.respondWith received an error: Load failed' };
   expect(await said(...notices, uncaught)).toMatch(/threw 1 exception that .*\nUnhandled Promise Rejection: TypeError: /s);
 });

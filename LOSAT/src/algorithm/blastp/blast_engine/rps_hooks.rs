@@ -475,6 +475,8 @@ pub(super) fn rps_search(
     // The volumes' set-up kept from search to search of the database (`RpsRunState`); worker
     // scratches (`RpsWorkers`) live only for this search and are dropped before prefetch/reports
     // or DELTABLAST's main `-db` rounds.
+    use crate::algorithm::rps_search::engine::probe;
+    let t_call = std::time::Instant::now();
     let mut state = database.rps_state();
     let state = &mut *state;
     let setup = state.setup.get_or_insert_with(|| {
@@ -513,8 +515,19 @@ pub(super) fn rps_search(
         } else {
             None
         };
-        let files = match setup.open(volume, cbs > 0)? {
-            Ok(files) => files,
+        let t_open = std::time::Instant::now();
+        let again = setup.is_checked(volume);
+        let opened = match state.kept.take() {
+            Some(files) => Ok(files),
+            None => setup.open(volume, cbs > 0)?,
+        };
+        let files = match opened {
+            Ok(files) => {
+                if again && probe("P_POP") {
+                    files.populate();
+                }
+                files
+            }
             Err(error) => {
                 let first = run.batches.first().cloned().unwrap_or_default();
                 return Err(rps_volume_error(
@@ -657,6 +670,7 @@ pub(super) fn rps_search(
             options: rps,
             program,
         };
+        let t_search = std::time::Instant::now();
         // The volume's search, or its refusal before any query is searched (the unit's
         // concatenated length), which the first batch with a valid query meets
         // (`RpsRun::refused_volume`). `-sum_stats true` is refused in the search of each query
@@ -688,10 +702,26 @@ pub(super) fn rps_search(
         }
         // The volume's mappings and per-volume data go before the next volume is opened (and
         // before its lists are merged): at most one volume's pages are resident.
+        let t_drop = std::time::Instant::now();
         drop(engine);
         drop(masked);
         let aux_karlin_k = files.aux.karlin_k.clone();
-        drop(files);
+        let t_files = std::time::Instant::now();
+        if probe("P_KEEP") && order.len() == 1 {
+            state.kept = Some(files);
+        } else {
+            drop(files);
+        }
+        if probe("P_TIME") {
+            eprintln!(
+                "[P] vol call_at={} open_to_search={} search={} take_and_drop={} unmap={}",
+                (t_open - t_call).as_micros(),
+                (t_search - t_open).as_micros(),
+                (t_drop - t_search).as_micros(),
+                (t_files - t_drop).as_micros(),
+                t_files.elapsed().as_micros()
+            );
+        }
         // After a failing batch, the volume's lists of the batches before it (`traced` holds only
         // those) are merged still, as NCBI searches each of them over every volume before it
         // reaches the failing one, whose reports they precede (`search_window` of RPSTBLASTN).
@@ -744,6 +774,16 @@ pub(super) fn rps_search(
         }
     }
     drop(workers);
+    if probe("P_TIME") {
+        static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+        let mut last = LAST.lock().unwrap();
+        eprintln!(
+            "[P] call wall={} since_last_call_end={}",
+            t_call.elapsed().as_micros(),
+            last.map_or(0, |last| (t_call - last).as_micros())
+        );
+        *last = Some(std::time::Instant::now());
+    }
     // The reports look the profiles up by ordinal id (`report_ordinal_ids`), batch after batch as
     // NCBI's loop reports them, up to a batch whose search failed: a profile that they would not
     // find among those they report (the first `-max_target_seqs` of each query's merged list)

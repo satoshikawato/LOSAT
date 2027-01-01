@@ -1004,6 +1004,11 @@ impl RpsVolumeFiles {
     /// no cell holds more hits than a scan can take, and every overflow run lies in the array.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:162-173
+    pub(crate) fn populate(&self) {
+        self.rps.populate();
+        self.loo.populate();
+    }
+
     fn presence_bits(&self) -> Result<Vec<u64>, String> {
         let cells = self.cells().expect("checked by the caller");
         let overflow_len = self.overflow().expect("checked by the caller").len();

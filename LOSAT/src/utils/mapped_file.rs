@@ -227,6 +227,12 @@ impl MappedFile {
         }
     }
 
+    pub(crate) fn populate(&self) {
+        if let Inner::Unix { ptr, len } = &self.inner {
+            let _ = unsafe { rustix::mm::madvise(*ptr, *len, rustix::mm::Advice::LinuxPopulateRead) };
+        }
+    }
+
     /// The file's length in bytes.
     pub(crate) fn len(&self) -> usize {
         self.bytes().len()

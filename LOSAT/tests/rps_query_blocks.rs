@@ -6,37 +6,25 @@
 //! batches (`export_search_strategy.rs` checks the latter in blocks and without).
 
 use std::collections::BTreeMap;
-use std::io::Read;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-mod reach_support;
-mod temp_support;
-use temp_support::{empty_home, unique_dir, worker_log_if_unset, TempPath};
+use crate::support::rps::{inflate_database, inflated};
+use crate::support::temp::empty_home;
+use crate::support::{losat, losat_in, test_file, unique_dir, Reach, TempPath};
 
 const SWITCH: &str = "LOSAT_X_BPQBLOCK";
 
-fn tests() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests")
+/// The text of the FASTA file `name` of `tests/fasta/rps`.
+fn fasta(name: &str) -> String {
+    std::fs::read_to_string(test_file("fasta/rps").join(name)).unwrap()
 }
 
 /// A directory with the databases `rps_mini` (one volume) and `rps_mini3v` (three volumes with one
 /// profile each), inflated from `tests/db_search/rps`.
 fn databases(label: &str) -> TempPath {
     let dir = unique_dir(label);
-    let rps = tests().join("db_search/rps");
-    for entry in std::fs::read_dir(&rps).unwrap() {
-        let file = entry.unwrap().file_name().into_string().unwrap();
-        let Some(plain) = file.strip_suffix(".gz") else {
-            continue;
-        };
-        if plain.starts_with("rps_mini.") || plain.starts_with("rps_mini3v.") {
-            let mut bytes = Vec::new();
-            flate2::read::GzDecoder::new(std::fs::File::open(rps.join(&file)).unwrap())
-                .read_to_end(&mut bytes)
-                .unwrap();
-            std::fs::write(dir.join(plain), bytes).unwrap();
-        }
+    for name in ["rps_mini", "rps_mini3v"] {
+        inflate_database(name, &dir);
     }
     dir
 }
@@ -54,7 +42,7 @@ struct Run {
 /// `losat rpsblast -db <db> -query <query> <args>` with the database of `dir`, in an empty
 /// directory of its own, and the number of its searches that wrote their report to its end (the block
 /// search makes one search per block).
-/// `LOSAT_*`, `NCBI_*` and batch variables come from `vars` alone.
+/// The variables that choose a code path or the batches come from `vars` alone.
 fn rpsblast(
     dir: &Path,
     db: &str,
@@ -62,19 +50,9 @@ fn rpsblast(
     args: &[&str],
     vars: &[(&str, &str)],
 ) -> (Run, usize) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && text != "LOSAT_BLASTX_WORKER_LOG")
-            || text.starts_with("NCBI")
-            || matches!(text.as_ref(), "BATCH_SIZE" | "ARCHIVE_FORMAT")
-        {
-            command.env_remove(&name);
-        }
-    }
     let cwd = unique_dir("rps_query_blocks_run");
+    let mut command = losat();
     empty_home(&mut command, dir);
-    let _log = worker_log_if_unset(&mut command, "rps_query_blocks");
     let output = command
         .current_dir(&cwd)
         .env("BLASTDB", dir)
@@ -133,9 +111,7 @@ fn assert_same(run: &Run, reference: &Run, what: &str) {
 fn rpsblast_blocks_write_the_reports_of_the_search_of_all_queries() {
     let dir = databases("rps_query_blocks_reports");
     let query = dir.join("queries.faa");
-    let text = ["xoj.faa", "q40.faa"]
-        .map(|file| std::fs::read_to_string(tests().join("fasta/rps").join(file)).unwrap())
-        .concat();
+    let text = ["xoj.faa", "q40.faa"].map(fasta).concat();
     std::fs::write(&query, text).unwrap();
     let formats: [&[&str]; 11] = [
         &["-outfmt", "0"],
@@ -164,7 +140,7 @@ fn rpsblast_blocks_write_the_reports_of_the_search_of_all_queries() {
                 "{what}: a report"
             );
             assert_eq!(one, 1, "{what}: searches with the switch off");
-            let reach = reach_support::Reach::new("rps_query_blocks");
+            let reach = Reach::new("rps_query_blocks");
             let vars = [batch, (SWITCH, "1"), reach.var()];
             let (run, blocks) = rpsblast(&dir, db, &query, &args, &vars);
             assert_same(&run, &reference, &what);
@@ -182,7 +158,7 @@ fn rpsblast_blocks_write_the_reports_of_the_search_of_all_queries() {
 fn a_block_holds_four_query_batches_for_each_thread() {
     let dir = databases("rps_query_blocks_size");
     let query = dir.join("queries.faa");
-    let text = std::fs::read_to_string(tests().join("fasta/rps/q40.faa")).unwrap();
+    let text = fasta("q40.faa");
     let letters: String = text
         .lines()
         .skip(1)
@@ -204,17 +180,9 @@ fn a_block_holds_four_query_batches_for_each_thread() {
 
 /// Runs a LOSAT tool that makes or reads a database, which must succeed; its standard output.
 fn tool(dir: &Path, args: &[&str]) -> String {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    empty_home(&mut command, dir);
-    let output = command
-        .current_dir(dir)
-        .env_remove("BLASTDB")
-        .args(args)
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{args:?}: {stderr}");
-    String::from_utf8(output.stdout).unwrap()
+    let run = losat_in(dir, args);
+    assert_eq!(run.code, Some(0), "{args:?}: {}", run.stderr);
+    String::from_utf8(run.stdout).unwrap()
 }
 
 /// `rps_mini` of `dir` as the database `name`, with the titles `titles` in place of its profiles'
@@ -271,10 +239,9 @@ fn retitled(dir: &Path, name: &str, titles: [&str; 3]) {
 #[test]
 fn a_subject_refused_in_a_later_block_ends_the_run_after_the_reports_before() {
     let dir = databases("rps_query_blocks_refused");
-    let read = |file: &str| std::fs::read_to_string(tests().join("fasta/rps").join(file)).unwrap();
     let query = dir.join("queries.faa");
     let first = dir.join("first.faa");
-    let (two, one) = (read("ln2b.faa"), read("ln102.faa"));
+    let (two, one) = (fasta("ln2b.faa"), fasta("ln102.faa"));
     std::fs::write(&query, format!("{two}{one}")).unwrap();
     std::fs::write(&first, one).unwrap();
     retitled(&dir, "punct", [", ,", "p102", "p103"]);
@@ -305,11 +272,7 @@ fn a_subject_refused_in_a_later_block_ends_the_run_after_the_reports_before() {
     }
 
     for extension in ["phr", "pin"] {
-        let mut bytes = Vec::new();
-        let file = tests().join(format!("db_search/rps/ln_a.{extension}.gz"));
-        flate2::read::GzDecoder::new(std::fs::File::open(file).unwrap())
-            .read_to_end(&mut bytes)
-            .unwrap();
+        let bytes = inflated(&format!("ln_a.{extension}"));
         std::fs::write(dir.join(format!("rps_mini.{extension}")), bytes).unwrap();
     }
     for threads in ["1", "4"] {

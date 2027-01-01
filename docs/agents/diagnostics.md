@@ -2950,16 +2950,18 @@ Rebuilding less:
   max RSS x0.988 to x0.997.
   On wasm32 the lister takes sixteen starts a step in the same way: the digits come from two byte shuffles of the
   32-entry map, the pairs of digits are formed once for the block in an array of their own, and the presence bits are
-  read by scalar loads. A kept digit map is compared with the table's as machine words (`x_same_matrix`): wasm32
-  compiles `==` of two byte arrays to a loop over the bytes, which took more than the lister's gain on a 300-base query
-  x SwissProt (a scan call per short subject). Measured 2027-01-01 on the workstation (the threaded WASI command under
-  Node 26 with one search thread, one booked core, 3bd01c6b14 against its base 7fa0e376c2, a warm-up and 8 rounds,
-  arms rotated, medians of the per-round ratios of wall time, every output the same bytes): tblastn-fast one protein x
-  69 Mb of the fly genome x0.731, 20 proteins x0.704, 20 proteins x zebrafish cDNAs x0.715, 300 E. coli proteins x E.
-  coli x0.788; tblastn 20 proteins x the same 69 Mb `-word_size 6 -threshold 21` x0.649, `-word_size 7 -threshold 23`
-  x0.689; blastx-fast x SwissProt 300 bases x0.885, 2.1 kb x0.823, 10 kb x0.851, 400 resistance genes x
-  the 4,300 proteins of E. coli `-db` x0.946, `-subject` x0.951. A second base arm took x0.997 to x1.006, `=0` x0.997 to x1.019;
-  max RSS x0.976 to x1.016 (the second base arm x0.992 to x1.012).
+  read by scalar loads; no cache hints are given there (`X_HINT`). The digits kept from the last call are used again
+  where the table's 256 scaled letters (`i32`) are those they were made from. `x_same_matrix` compares them on wasm32
+  in one XOR and OR pass over the letters: `==` of two arrays is wasi-libc's `memcmp` there, a loop over the 1,024
+  bytes, which took more than the lister's gain on a 300-base query x SwissProt (a scan call per short subject).
+  Measured 2027-01-01 on the workstation (the threaded WASI command under Node 26 with one search thread, one booked
+  core, 3bd01c6b14 against its base 7fa0e376c2, a warm-up and 8 rounds, arms rotated, medians of the per-round ratios
+  of wall time, every output the same bytes): tblastn-fast one protein x 69 Mb of the fly genome x0.731, 20 proteins
+  x0.704, 20 proteins x zebrafish cDNAs x0.715, 300 E. coli proteins x E. coli x0.788; tblastn 20 proteins x the same
+  69 Mb `-word_size 6 -threshold 21` x0.649, `-word_size 7 -threshold 23` x0.689; blastx-fast x SwissProt 300 bases
+  x0.885, 2.1 kb x0.823, 10 kb x0.851, 400 resistance genes x the 4,300 proteins of E. coli `-db` x0.946, `-subject`
+  x0.951. A second base arm took x0.997 to x1.006, `=0` x0.997 to x1.019; max RSS x0.976 to x1.016 (the second base
+  arm x0.992 to x1.012).
   Measured 2026-12-24 on the workstation (2x Xeon Gold 6338, node 1, one core, `-num_threads 1`, a probe build with
   the forms as build-time arms against a dev build and a second dev build for the spread, a warm-up and 5 rounds, arms
   rotated; every output the same bytes as dev's, 66 rows): cycles of dev's x0.816 on one protein x the human genome

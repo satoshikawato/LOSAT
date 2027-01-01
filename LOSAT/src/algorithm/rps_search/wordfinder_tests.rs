@@ -186,6 +186,7 @@ const SMALL: RpsRangeSizes = RpsRangeSizes {
     entries: 2_048,
     pass_hits: 50,
     scan_hits: 40_000,
+    kept_words: 700,
     section_words: 90,
 };
 

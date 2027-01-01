@@ -14,16 +14,13 @@ fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// `rps_wide` unpacked, its `.loo` from `loo`.
-fn wide(loo: &str) -> (TempPath, PathBuf) {
+/// `parts` of the database `name` of `tests/db_search/rps` unpacked, its `.loo` from `loo`.
+fn unpacked(name: &str, parts: &[&str], loo: &str) -> (TempPath, PathBuf) {
     let dir = unique_dir(&format!("rps_ranges_{loo}"));
     let packed = root().join("tests/db_search/rps");
-    let parts = [
-        "aux", "pdb", "phr", "pin", "pos", "pot", "psq", "ptf", "pto", "rps",
-    ];
     let mut files: Vec<(String, &str)> = parts
         .iter()
-        .map(|part| (format!("rps_wide.{part}.gz"), *part))
+        .map(|part| (format!("{name}.{part}.gz"), *part))
         .collect();
     files.push((format!("{loo}.loo.gz"), "loo"));
     for (file, part) in files {
@@ -32,10 +29,19 @@ fn wide(loo: &str) -> (TempPath, PathBuf) {
         flate2::read::MultiGzDecoder::new(packed)
             .read_to_end(&mut bytes)
             .unwrap();
-        std::fs::write(dir.join(format!("rps_wide.{part}")), bytes).unwrap();
+        std::fs::write(dir.join(format!("{name}.{part}")), bytes).unwrap();
     }
-    let base = dir.join("rps_wide");
+    let base = dir.join(name);
     (dir, base)
+}
+
+const PARTS: [&str; 10] = [
+    "aux", "pdb", "phr", "pin", "pos", "pot", "psq", "ptf", "pto", "rps",
+];
+
+/// `rps_wide` unpacked, its `.loo` from `loo`.
+fn wide(loo: &str) -> (TempPath, PathBuf) {
+    unpacked("rps_wide", &PARTS, loo)
 }
 
 /// The report of `losat` with `args` on `threads` threads.
@@ -130,5 +136,36 @@ fn a_query_with_alignments_of_several_profiles_is_reported_alike_at_every_thread
             .collect();
         assert_eq!(profiles.len(), 3, "{form:?}");
         assert!(report.lines().count() >= 12, "{form:?}");
+    }
+}
+
+// blast_extend.c:167-178, blast_extend.h:57-60: with this window the second query's hits have offsets
+// above 2^30 in the diagonal table, where NCBI's signed field of 31 bits reads back negative and its
+// two-hit finder drops them: a bug that LOSAT does not copy (PD-LOSAT-NCBI-DEFECTS).
+#[test]
+fn a_window_just_below_2p29_loses_no_hit_of_a_batchs_second_query() {
+    let (_dir, db) = unpacked("rps_mini", &PARTS, "rps_mini");
+    let of = |window: &str, threads: &str| {
+        let query = "tests/fasta/rps/window_2p29.faa";
+        let db = db.to_str().unwrap();
+        let args = [
+            "rpsblast",
+            "-db",
+            db,
+            "-query",
+            query,
+            "-comp_based_stats",
+            "0",
+            "-outfmt",
+            "6",
+            "-window_size",
+            window,
+        ];
+        String::from_utf8(report(&args, threads)).unwrap()
+    };
+    let default = of("40", "1");
+    assert!(default.lines().any(|line| line.starts_with("far2000\t")));
+    for threads in ["1", "4"] {
+        assert_eq!(of("536870000", threads), default, "{threads} threads");
     }
 }

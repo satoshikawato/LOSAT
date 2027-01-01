@@ -50,8 +50,8 @@ use crate::seqdb::rps::{RPS_MAX_SCAN_HITS, RPS_WORDSIZE};
 ///
 /// Its 31 bits have no sign here: a query offset plus `diag_offset` stays below 2^31 for every
 /// window that is searched (`RpsUnit::check_engine_length`). From 2^30 on NCBI's signed field reads
-/// back negative, and its two-hit finder drops the pair (`-window_size` near 2^30, or near 2^29
-/// from a batch's second query on): a bug that LOSAT does not copy (PD-LOSAT-NCBI-DEFECTS).
+/// back negative, and its two-hit finder drops the pair (a `-window_size` just below 2^29, in every
+/// second query of a batch): a bug that LOSAT does not copy (PD-LOSAT-NCBI-DEFECTS).
 ///
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:57-60
 const FLAG: u32 = 1 << 31;
@@ -141,7 +141,9 @@ pub(crate) struct RpsRangeSizes {
     pub(crate) pass_hits: usize,
     /// The hits of one of NCBI's scans (`RPS_MAX_SCAN_HITS`).
     pub(crate) scan_hits: usize,
-    /// The words of a query that a worker lists at a time (`RpsWordList`).
+    /// The most words of a query whose list a worker keeps for the next range (`RpsWordList`).
+    pub(crate) kept_words: usize,
+    /// The words that it lists at a time where it does not keep the list.
     pub(crate) section_words: usize,
 }
 
@@ -149,12 +151,13 @@ impl RpsRangeSizes {
     /// 65,536 entries: a CDD volume has 5 to 15 ranges for a protein. A worker holds a range's table
     /// (256 KB), its hits (2 MB, but up to `scan_hits` of them, 16 MB, where diagonals share
     /// entries; the buckets' blocks add 4 KB for each bucket and segment of 65,536 letters that has
-    /// a hit) and a section's list of words (2 MB, more where many words have few hits).
+    /// a hit) and a list of words (2 MB, more where many words have few hits).
     pub(crate) const SEARCH: Self = Self {
         entries: 1 << PLACE_BITS,
         pass_hits: 1 << 19,
         scan_hits: RPS_MAX_SCAN_HITS as usize,
-        section_words: 1 << 17,
+        kept_words: 1 << 17,
+        section_words: 1 << 12,
     };
 
     /// The ranges of a table of `entries` entries (one for none).
@@ -375,7 +378,8 @@ fn search_entries<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
     buckets.open(first_row..end_row);
     // A worker that goes on with the next range of a query has the list of its words.
     let known = list.at == Some((query, range));
-    let kept = !plan.shared && words <= sizes.section_words;
+    let kept = !plan.shared && plan.ranges > 1 && words <= sizes.kept_words;
+    let section_words = if kept { words } else { sizes.section_words };
     list.at = kept.then_some((query, range + 1));
     // The hits left of NCBI's scan; a scan without `shared` may end anywhere.
     let scan_hits = if plan.shared {
@@ -386,7 +390,7 @@ fn search_entries<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
     let mut room = scan_hits;
     let mut from = 0;
     while from < words {
-        let to = words.min(from + sizes.section_words);
+        let to = words.min(from + section_words);
         from = if known {
             to
         } else {

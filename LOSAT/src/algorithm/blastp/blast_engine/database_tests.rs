@@ -694,12 +694,9 @@ fn test_prelim_hsp(s_idx: u32, raw_score: i32) -> XPrelimHsp {
             gapped_query_start: 1,
             gapped_subject_start: 1,
             raw_score,
-            query_context: 0,
-            query_frame: 0,
-            subject_frame: 0,
             query_length: 20,
-            q_idx: 0,
             s_idx,
+            ..BlastpPreliminaryHsp::blank()
         },
         e_value: 1e-5,
     }
@@ -707,32 +704,20 @@ fn test_prelim_hsp(s_idx: u32, raw_score: i32) -> XPrelimHsp {
 
 fn test_hsp(s_idx: u32, raw_score: i32) -> BlastpHsp {
     BlastpHsp {
-        num: 1,
         identity: 100.0,
         length: 10,
-        mismatch: 0,
-        gapopen: 0,
         q_start: 1,
         q_end: 10,
         s_start: 1,
         s_end: 10,
-        gapped_q_start: 0,
-        gapped_s_start: 0,
         e_value: 1e-5,
         bit_score: 30.0,
         num_ident: 10,
-        query_context: 0,
-        query_frame: 0,
-        subject_frame: 0,
         query_length: 20,
-        q_idx: 0,
         s_idx,
         raw_score,
-        gap_info: None,
         num_positives: 10,
-        comp_adjustment_method: 0,
-        seqalign_ends_from_ops: false,
-        engine_uncounted: false,
+        ..BlastpHsp::blank()
     }
 }
 

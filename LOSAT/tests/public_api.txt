@@ -91,10 +91,11 @@ pub losat::api::Program::Blastn
 pub losat::api::Program::Blastp
 pub losat::api::Program::Blastx
 pub losat::api::Program::Psiblast
+pub losat::api::Program::Rpsblast
 pub losat::api::Program::Tblastn
 pub losat::api::Program::Tblastx
 impl losat::api::Program
-pub const losat::api::Program::ALL: [losat::api::Program; 6]
+pub const losat::api::Program::ALL: &'static [losat::api::Program]
 pub fn losat::api::Program::name(self) -> &'static str
 pub fn losat::api::Program::parse(&str) -> core::result::Result<Self, losat::api::Error>
 impl core::clone::Clone for losat::api::Program

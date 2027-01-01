@@ -135,8 +135,8 @@ useKeepFocus(
     else emit('focus-lost');
   },
 );
-// While the reader is at a plot or a table, the notice does not become shorter as its words or its Cancel go: the page at
-// its top could not keep the row under the pointer.
+// While the reader is at a plot, a table or a row of buttons below it, the notice does not become shorter as its words or its Cancel go: the page at
+// its top could not keep what is under the pointer.
 useHeldHeight(
   () => madeNotice.value,
   () => `${props.state.runId}:${props.state.qIdx}:${props.state.round ?? 0}`,

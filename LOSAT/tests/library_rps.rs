@@ -891,7 +891,10 @@ fn the_inputs_and_options_of_other_programs_are_refused() {
 }
 
 /// `s_idx` is the OID in the whole database, also where an alias takes a range of its OIDs; a hit
-/// outside the range fails with the command line's refusal.
+/// outside the range has its own OID and its own id (#2709; NCBI writes `Unknown` for it: its
+/// `rpsblast` 2.17.0 on this laptop, 2027-01-01, with the alias `fo3rps3v` and `-evalue 10`, has
+/// the ids `Unknown` and `gnl|CDD|103`; on the whole database `rps_mini3v`, `gnl|CDD|102` and
+/// `gnl|CDD|103`, which are LOSAT's).
 #[test]
 fn the_subject_index_is_the_oid() {
     let databases = Databases::of(&["rps_mini3v", "fo3rps3v"]);
@@ -913,13 +916,10 @@ fn the_subject_index_is_the_oid() {
     assert_eq!(range, [(2, b"CDD:103".to_vec())]);
     assert!(whole.contains(&range[0]), "{whole:?}");
 
-    let error = Case::new("q649.faa", databases.name("fo3rps3v"), &["-evalue", "10"])
-        .check_failure("6")
-        .to_string();
-    assert!(
-        error.contains("outside the RPS-BLAST database's alias"),
-        "{error}"
-    );
+    // The hit outside the range (`CDD:102`) is written, with its OID in the whole database.
+    let outside = subjects("fo3rps3v", &["-evalue", "10"]);
+    assert_eq!(outside, whole, "{outside:?}");
+    assert!(outside.iter().any(|(oid, _)| *oid < 2), "{outside:?}");
 }
 
 /// The rows of the subjects (`Inputs::subject_rows`) are those of outfmt 0's description table.

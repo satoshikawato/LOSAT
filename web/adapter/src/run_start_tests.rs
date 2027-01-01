@@ -3138,8 +3138,8 @@ fn a_weak_id_family_is_in_every_output_of_a_run() {
 // Such a pair of which one record has no title: the registration takes it, and the run refuses it
 // in each output that makes titles (outfmt 0), as the CLI's run of that format does. Where the
 // argv asks for another format, stream 0 fails alone (abi_v2.md §5, stream 9) and the others hold
-// what they hold without it, the archive among them; the argv's own outfmt 0 fails the run. TBLASTX
-// writes them all: each hit is the record that was hit.
+// what they hold without it, the archive among them; the argv's own outfmt 0 fails the run. BLASTP
+// (#2709) and TBLASTX write them all: each hit is the record that was hit.
 #[test]
 fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
     use super::tests::{registered_streams, try_registered_streams};
@@ -3153,6 +3153,15 @@ fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
         "NP_000001.1                                                           68.4    4e-18  1",
         "NP_000001 x                                                           68.4    4e-18  1",
         ">NP_000001.1 ",
+        ">NP_000001 x",
+    ];
+    // BLASTP's, from NCBI BLAST+ 2.17.0's `blastp -outfmt 0` of the same search with the ids
+    // NP_000002.1 (for NP_000001 x) and NP_000007.1 (for NP_000001.1), those ids put back, on this
+    // laptop on 2027-01-01 (NCBI gives the untitled record a title of its own).
+    const OWN_NAMES_BLASTP: [&str; 4] = [
+        "NP_000001.1 unnamed protein product                                   108     4e-39",
+        "NP_000001 x                                                           108     4e-39",
+        ">NP_000001.1 unnamed protein product",
         ">NP_000001 x",
     ];
     let names_of = |report: &[u8]| -> Vec<String> {
@@ -3178,8 +3187,13 @@ fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
         };
         let (table, own_11) = (of("6"), of("11"));
         for (streams, argv) in [(&table, "-outfmt 6"), (&own_11, "-outfmt 11")] {
-            if program == "tblastx" {
-                assert_eq!(names_of(&streams[&0]), OWN_NAMES, "{argv}");
+            if matches!(program, "blastp" | "tblastx") {
+                let names = if program == "blastp" {
+                    OWN_NAMES_BLASTP
+                } else {
+                    OWN_NAMES
+                };
+                assert_eq!(names_of(&streams[&0]), names, "{argv}");
                 assert_eq!(streams.get(&STREAM_DISCARD), None, "{argv}");
                 continue;
             }
@@ -3212,9 +3226,14 @@ fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
         let archive = text(&own_11[&STREAM_CUSTOM]);
         assert!(archive.starts_with("Blast4-archive ::= {"), "{program}");
         assert_eq!(text(&table[&STREAM_ARCHIVE]), archive, "{program}");
-        if program == "tblastx" {
+        if matches!(program, "blastp" | "tblastx") {
             let own_0 = registered_streams(&words, query, subject);
-            assert_eq!(names_of(&own_0[&0]), OWN_NAMES, "-outfmt 0");
+            let names = if program == "blastp" {
+                OWN_NAMES_BLASTP
+            } else {
+                OWN_NAMES
+            };
+            assert_eq!(names_of(&own_0[&0]), names, "-outfmt 0");
             continue;
         }
         let error = try_registered_streams(&words, query, subject).unwrap_err();

@@ -23,6 +23,7 @@ test("WebKit's own notices are no exceptions", async () => {
   ];
   expect(await said(...notices)).toBeUndefined();
   expect(await said(...notices, { name: 'TypeError', message: 'Load failed' })).toMatch(/threw 1 exception that .*\nTypeError: Load failed$/s);
+  expect(await said({ name: '', message: 'Connection terminated unexpectedly while saving' })).toMatch(/unexpectedly while saving$/);
   expect(await said({ name: 'Error', message: 'Connection terminated unexpectedly' })).toMatch(/\nError: Connection terminated unexpectedly$/);
   const uncaught = { name: 'Unhandled Promise Rejection', message: 'TypeError: FetchEvent.respondWith received an error: Load failed' };
   expect(await said(...notices, uncaught)).toMatch(/threw 1 exception that .*\nUnhandled Promise Rejection: TypeError: /s);

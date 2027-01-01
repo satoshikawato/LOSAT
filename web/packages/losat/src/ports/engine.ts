@@ -308,8 +308,9 @@ export interface EngineRunRequest {
    * The files of the run's working directory (docs/web/abi_v2.md §3), which the engine opens by the names that the argv
    * gives, as the command line opens them in its directory: the files of the BLAST database of `-db`, `taxdb.*`, the
    * lists of its filters (`-seqidlist`, `-taxidlist`, `-gilist` and their negatives), and BLASTN's database of repeats
-   * (`-filtering_db`, with `-db` or a `subject`; line RG item D4). The engine reads each in place,
-   * the bytes that it asks for at a time; none is copied whole (line WQA D12a, 2026-11-20).
+   * (`-filtering_db`, with `-db` or a `subject`; line RG item D4). The engine reads each in place
+   * (line WQA D12a, 2026-11-20), and the run keeps what it read in memory while there is room, at most 1 GiB (README,
+   * "Databases").
    */
   readonly files?: readonly DirectoryFile[];
   /**
@@ -632,7 +633,7 @@ export interface ToolRunOptions {
    * The files of the run's working directory that the words of the tool name (`-in`, `-ustat`, `-fa_list` and the files it
    * lists, `-ids`, `-exclude_ids`, `-conffile`, a BLAST database of `-infmt blastdb`; for `makeblastdb`, `-in`, `-mask_data`,
    * `-gi_mask` files, `-taxid_map`, a BLAST database of `-input_type blastdb`, `.ncbirc`), as `EngineRunRequest.files` gives
-   * them to a search: the engine reads each in place, never copied whole. A `ToolFile` of an earlier run may be given here.
+   * them to a search: the engine reads each in place. A `ToolFile` of an earlier run may be given here.
    * A tool's run may make, change, rename and remove files in this directory as on Linux (a `makeblastdb` that replaces a
    * database given here), and the given Blobs are never changed. The Engine worker's memory holds, of what it writes, the
    * files up to 1 MiB, those that it opens for reading while it writes them, those given here that it changes, those outside

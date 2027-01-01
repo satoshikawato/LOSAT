@@ -19,53 +19,27 @@
 //! The runs need `/dev/full`: Linux only.
 #![cfg(target_os = "linux")]
 
-mod temp_support;
-
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
 
-use temp_support::{home_and_worker_log, unique_dir, Finished, RunFiles};
+use crate::support::reports::{many_records, NUCLEOTIDES, RESIDUES};
+use crate::support::{
+    argument, db_search, fasta, losat_with_home, test_file, unique_dir, LosatCommand, TempPath,
+};
 
-const NUCLEOTIDES: &str = "ACGT";
-const RESIDUES: &str = "ACDEFGHIKLMNPQRSTVWY";
-
-fn fixture(name: &str) -> String {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/db_search")
-        .join(name)
-        .to_str()
-        .expect("fixture path is UTF-8")
-        .to_string()
-}
-
-/// LOSAT of `args` in the directory `dir`, with an empty home and a worker log (no `LOSAT_`,
-/// `NCBI` or batch variable of the test's environment) and the variables `envs`: the command, and
-/// its files, which live until the run ends.
-fn losat(dir: &Path, args: &[String], envs: &[(&str, &str)]) -> (Command, RunFiles) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI") || text.starts_with("SEQ_ID_") {
-            command.env_remove(name);
-        }
-    }
-    for name in ["BATCH_SIZE", "CHUNK_SIZE", "BLASTDB"] {
-        command.env_remove(name);
-    }
-    let files = home_and_worker_log(&mut command, "losat_prolog_before_query_read");
-    command
-        .current_dir(dir)
-        .args(args)
-        .envs(envs.iter().copied());
-    (command, files)
+/// LOSAT of `args` in the directory `dir`, with an empty home and the variables `envs`: the
+/// command, and its home, which lives until the run ends.
+fn losat(dir: &Path, args: &[String], envs: &[(&str, &str)]) -> (Command, TempPath) {
+    let (mut command, home) = losat_with_home("losat_prolog_before_query_read_home", dir, args);
+    // The runs write to a full device: no worker log.
+    command.env_remove("LOSAT_BLASTX_WORKER_LOG").vars(envs);
+    (command, home)
 }
 
 /// The run of `losat`.
-fn run(dir: &Path, args: &[String], envs: &[(&str, &str)]) -> Finished<Output> {
-    let (mut command, files) = losat(dir, args, envs);
-    let output = command.output().expect("run LOSAT");
-    Finished::new(output, files)
+fn run(dir: &Path, args: &[String], envs: &[(&str, &str)]) -> Output {
+    let (mut command, _home) = losat(dir, args, envs);
+    command.output().expect("run LOSAT")
 }
 
 /// The run of `losat` with `records` written to its standard input, a pipe: its output, and the
@@ -76,41 +50,8 @@ fn run_on_pipe(
     envs: &[(&str, &str)],
     records: &str,
 ) -> (Output, usize) {
-    let (mut command, _files) = losat(dir, args, envs);
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("run LOSAT");
-    let mut input = child.stdin.take().expect("the queries' pipe");
-    let bytes = records.to_string().into_bytes();
-    let writer = std::thread::spawn(move || {
-        let mut written = 0;
-        for chunk in bytes.chunks(4096) {
-            if input.write_all(chunk).is_err() {
-                break;
-            }
-            written += chunk.len();
-        }
-        written
-    });
-    let output = child.wait_with_output().expect("wait for LOSAT");
-    let written = writer.join().expect("the queries' writer");
-    (output, written)
-}
-
-/// 4 MiB of records of `letters`, 960 letters each: more than a pipe holds (64 KiB on Linux by
-/// default, 1 MiB at most for a process without privileges).
-fn records_of(letters: &str) -> String {
-    let line = format!("{}\n", letters.repeat(80 / letters.len()));
-    let mut records = String::new();
-    let mut ordinal = 0;
-    while records.len() < 4 << 20 {
-        ordinal += 1;
-        records.push_str(&format!(">q{ordinal}\n{}", line.repeat(12)));
-    }
-    records
+    let (mut command, _home) = losat(dir, args, envs);
+    crate::support::reports::run_on_pipe(&mut command, records)
 }
 
 /// `program -query <query> <subjects> -outfmt 0 -out /dev/full`.
@@ -132,7 +73,7 @@ fn assert_ends_at_its_prolog_before_it_reads_a_query(
     cases: &[Vec<String>],
 ) {
     let dir = unique_dir(&format!("losat_prolog_before_query_read_{program}"));
-    let records = records_of(letters);
+    let records = many_records(letters);
     let file = dir.join("queries.fa");
     std::fs::write(&file, &records).expect("write the queries");
     let file = file.to_str().expect("temp path is UTF-8").to_string();
@@ -209,7 +150,7 @@ fn assert_ends_before_its_first_batch_without_a_query(
     cases: &[Vec<String>],
 ) {
     let dir = unique_dir(&format!("losat_prolog_before_query_read_batch_{program}"));
-    let records = records_of(letters);
+    let records = many_records(letters);
     let file = dir.join("queries.fa");
     std::fs::write(&file, &records).expect("write the queries");
     let file = file.to_str().expect("temp path is UTF-8").to_string();
@@ -267,8 +208,8 @@ fn blastn_ends_at_its_prolog_before_it_reads_a_query() {
         "blastn",
         NUCLEOTIDES,
         &[
-            vec!["-db".to_string(), fixture("ids/nucl_v5")],
-            vec!["-subject".to_string(), fixture("ids/ids_q.fna")],
+            vec!["-db".to_string(), db_search("ids/nucl_v5")],
+            vec!["-subject".to_string(), db_search("ids/ids_q.fna")],
         ],
     );
 }
@@ -279,8 +220,8 @@ fn blastp_ends_at_its_prolog_before_it_reads_a_query() {
         "blastp",
         RESIDUES,
         &[
-            vec!["-db".to_string(), fixture("ids/prot_v5")],
-            vec!["-subject".to_string(), fixture("ids/ids_q.faa")],
+            vec!["-db".to_string(), db_search("ids/prot_v5")],
+            vec!["-subject".to_string(), db_search("ids/ids_q.faa")],
         ],
     );
 }
@@ -291,8 +232,8 @@ fn psiblast_ends_at_its_prolog_before_it_reads_a_query() {
         "psiblast",
         RESIDUES,
         &[
-            vec!["-db".to_string(), fixture("ids/prot_v5")],
-            vec!["-subject".to_string(), fixture("ids/ids_q.faa")],
+            vec!["-db".to_string(), db_search("ids/prot_v5")],
+            vec!["-subject".to_string(), db_search("ids/ids_q.faa")],
         ],
     );
 }
@@ -302,16 +243,16 @@ fn rpsblast_ends_at_its_prolog_before_it_reads_a_query() {
     assert_ends_at_its_prolog_before_it_reads_a_query(
         "rpsblast",
         RESIDUES,
-        &[vec!["-db".to_string(), fixture("delta/deltatest")]],
+        &[vec!["-db".to_string(), db_search("delta/deltatest")]],
     );
 }
 
 #[test]
 fn deltablast_ends_at_its_prolog_before_it_reads_a_query() {
-    let rpsdb = ["-rpsdb".to_string(), fixture("delta/deltatest")];
-    let mut database = vec!["-db".to_string(), fixture("ids/prot_v5")];
+    let rpsdb = ["-rpsdb".to_string(), db_search("delta/deltatest")];
+    let mut database = vec!["-db".to_string(), db_search("ids/prot_v5")];
     database.extend(rpsdb.clone());
-    let mut subject = vec!["-subject".to_string(), fixture("ids/ids_q.faa")];
+    let mut subject = vec!["-subject".to_string(), db_search("ids/ids_q.faa")];
     subject.extend(rpsdb);
     assert_ends_at_its_prolog_before_it_reads_a_query("deltablast", RESIDUES, &[database, subject]);
 }
@@ -322,8 +263,8 @@ fn tblastx_ends_at_its_prolog_before_it_reads_a_query() {
         "tblastx",
         NUCLEOTIDES,
         &[
-            vec!["-db".to_string(), fixture("ids/nucl_v5")],
-            vec!["-subject".to_string(), fixture("ids/ids_q.fna")],
+            vec!["-db".to_string(), db_search("ids/nucl_v5")],
+            vec!["-subject".to_string(), db_search("ids/ids_q.fna")],
         ],
     );
 }
@@ -334,8 +275,8 @@ fn tblastn_ends_at_its_prolog_before_it_reads_a_query() {
         "tblastn",
         RESIDUES,
         &[
-            vec!["-db".to_string(), fixture("ids/nucl_v5")],
-            vec!["-subject".to_string(), fixture("ids/ids_q.fna")],
+            vec!["-db".to_string(), db_search("ids/nucl_v5")],
+            vec!["-subject".to_string(), db_search("ids/ids_q.fna")],
         ],
     );
 }
@@ -351,8 +292,8 @@ fn blastn_ends_at_a_batch_size_of_0_before_it_reads_a_query() {
         &[("CHUNK_SIZE", "1000")],
         "Empty sequence list",
         &[
-            vec!["-db".to_string(), fixture("ids/nucl_v5")],
-            vec!["-subject".to_string(), fixture("ids/ids_q.fna")],
+            vec!["-db".to_string(), db_search("ids/nucl_v5")],
+            vec!["-subject".to_string(), db_search("ids/ids_q.fna")],
         ],
     );
 }
@@ -368,8 +309,8 @@ fn tblastx_ends_at_a_batch_size_of_0_before_it_reads_a_query() {
         &[("BATCH_SIZE", "0")],
         "Empty sequence list",
         &[
-            vec!["-db".to_string(), fixture("ids/nucl_v5")],
-            vec!["-subject".to_string(), fixture("ids/ids_q.fna")],
+            vec!["-db".to_string(), db_search("ids/nucl_v5")],
+            vec!["-subject".to_string(), db_search("ids/ids_q.fna")],
         ],
     );
 }
@@ -385,8 +326,8 @@ fn tblastn_ends_at_a_batch_size_of_0_before_it_reads_a_query() {
         &[("BATCH_SIZE", "0")],
         "Empty sequence list",
         &[
-            vec!["-db".to_string(), fixture("ids/nucl_v5")],
-            vec!["-subject".to_string(), fixture("ids/ids_q.fna")],
+            vec!["-db".to_string(), db_search("ids/nucl_v5")],
+            vec!["-subject".to_string(), db_search("ids/ids_q.fna")],
         ],
     );
 }
@@ -397,23 +338,19 @@ fn tblastn_ends_at_a_batch_size_of_0_before_it_reads_a_query() {
 /// `-query /dev/stdin`: `-query -` is the default, which keeps the strategy's queries.
 #[test]
 fn blastn_running_tblastx_ends_at_its_batch_sizes_before_it_reads_a_query() {
-    let strategy = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/strategy/import/ss/tblastx.sub.ss")
-        .to_str()
-        .expect("fixture path is UTF-8")
-        .to_string();
+    let strategy = argument(&test_file("fixtures/strategy/import/ss/tblastx.sub.ss"));
     let cases = [
         vec![
             "-import_search_strategy".to_string(),
             strategy.clone(),
             "-db".to_string(),
-            fixture("ids/nucl_v5"),
+            db_search("ids/nucl_v5"),
         ],
         vec![
             "-import_search_strategy".to_string(),
             strategy,
             "-subject".to_string(),
-            fixture("ids/ids_q.fna"),
+            db_search("ids/ids_q.fna"),
         ],
     ];
     for (envs, error) in [
@@ -445,8 +382,8 @@ fn assert_refuses_its_pssm_file_after_its_prolog(program: &str, extra: &[String]
     let dir = unique_dir(&format!("losat_prolog_before_query_read_pssm_{program}"));
     let link = if numbered { "F.1" } else { "dang" };
     std::os::unix::fs::symlink("nowhere/p.asn", dir.join(link)).expect("make the link");
-    let database = fixture("delta/dbs");
-    let query = fixture("delta/q_serpin.faa");
+    let database = db_search("delta/dbs");
+    let query = db_search("delta/q_serpin.faa");
     let args_of = |name: &str| {
         let mut args = [
             program,
@@ -519,7 +456,7 @@ fn psiblast_refuses_a_numbered_pssm_file_after_its_prolog() {
 fn deltablast_refuses_its_pssm_file_after_its_prolog() {
     assert_refuses_its_pssm_file_after_its_prolog(
         "deltablast",
-        &["-rpsdb".to_string(), fixture("delta/deltatest")],
+        &["-rpsdb".to_string(), db_search("delta/deltatest")],
         false,
     );
 }
@@ -527,9 +464,7 @@ fn deltablast_refuses_its_pssm_file_after_its_prolog() {
 /// The PSSM fixture `name` of `tests/fixtures/pssm`, unpacked into the directory `dir` for
 /// `-in_pssm`: its name there.
 fn unpacked_pssm(dir: &Path, name: &str) -> String {
-    let packed = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/pssm")
-        .join(format!("{name}.asn.gz"));
+    let packed = test_file("fixtures/pssm").join(format!("{name}.asn.gz"));
     let packed = std::fs::File::open(packed).expect("open the PSSM");
     let mut file = std::fs::File::create(dir.join(format!("{name}.asn"))).expect("make the PSSM");
     std::io::copy(&mut flate2::read::GzDecoder::new(packed), &mut file).expect("unpack the PSSM");
@@ -538,11 +473,7 @@ fn unpacked_pssm(dir: &Path, name: &str) -> String {
 
 /// The `-subject` file whose record `lcl|Query_1` NCBI's scope finds as the query of `q1_tfp`.
 fn subject_of_the_pssm_query() -> String {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta/psiblast/q1_subj_q1.faa")
-        .to_str()
-        .expect("fixture path is UTF-8")
-        .to_string()
+    argument(&fasta("psiblast/q1_subj_q1.faa"))
 }
 
 fn psiblast_of_pssm(pssm: &str, outfmt: &str, extra: &[&str]) -> Vec<String> {
@@ -565,7 +496,7 @@ fn psiblast_in_pssm_refuses_after_its_prolog() {
     std::os::unix::fs::symlink("nowhere/p.asn", dir.join("dang")).expect("make the link");
     let q1 = unpacked_pssm(&dir, "q1_tfp");
     let ratio = unpacked_pssm(&dir, "ps5_ratio30_noparams");
-    let database = fixture("delta/dbs");
+    let database = db_search("delta/dbs");
     let subject = subject_of_the_pssm_query();
     let db = ["-db", database.as_str()];
     let subjects = ["-subject", subject.as_str()];
@@ -626,7 +557,7 @@ fn psiblast_in_pssm_refuses_after_its_prolog() {
 fn psiblast_in_pssm_ends_at_its_formatter_before_its_refusals() {
     let dir = unique_dir("losat_prolog_before_query_read_in_pssm_formatter");
     std::os::unix::fs::symlink("nowhere/p.asn", dir.join("dang")).expect("make the link");
-    for entry in std::fs::read_dir(fixture("ids")).expect("read the fixtures") {
+    for entry in std::fs::read_dir(db_search("ids")).expect("read the fixtures") {
         let entry = entry.expect("fixture entry");
         if entry.file_name().to_string_lossy().starts_with("prot_v5.") {
             std::fs::copy(entry.path(), dir.join(entry.file_name())).expect("copy the database");
@@ -700,8 +631,8 @@ fn run_with_pssm_file(
     name: &str,
     extra: &[&str],
 ) -> Vec<String> {
-    let database = fixture(database);
-    let domains = fixture("delta/deltatest");
+    let database = db_search(database);
+    let domains = db_search("delta/deltatest");
     let subjects = if database.ends_with(".fa") {
         "-subject"
     } else {
@@ -768,7 +699,7 @@ fn assert_ends_at_its_first_batch_before_its_pssm_file(
 /// came first.
 #[test]
 fn the_first_batchs_read_error_comes_before_the_pssm_file_refusal() {
-    let serpin = fixture("delta/q_serpin.faa");
+    let serpin = db_search("delta/q_serpin.faa");
     let bad = ">gi|abc bad\nMKVLAAGIVG\n";
     let good = std::fs::read_to_string(&serpin).expect("read the query");
     let good_and_bad = format!("{good}\n{bad}");
@@ -804,12 +735,11 @@ fn the_first_batchs_read_error_comes_before_the_pssm_file_refusal() {
 #[test]
 fn the_first_batchs_search_error_comes_before_the_pssm_file_refusal() {
     let all_x = format!(">x\n{}\n", "X".repeat(30));
-    let serpin = fixture("delta/q_serpin.faa");
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let kinase = tests.join("fasta/psiblast/tk.faa");
-    let kinase = kinase.to_str().expect("fixture path is UTF-8");
-    let pattern = tests.join("fixtures/phi/ploop.pat");
-    let pattern = pattern.to_str().expect("fixture path is UTF-8");
+    let serpin = db_search("delta/q_serpin.faa");
+    let kinase = argument(&fasta("psiblast/tk.faa"));
+    let kinase = kinase.as_str();
+    let pattern = argument(&test_file("fixtures/phi/ploop.pat"));
+    let pattern = pattern.as_str();
     let read = |path: &str| std::fs::read_to_string(path).expect("read the query");
     let (serpin_text, kinase_text) = (read(&serpin), read(kinase));
     let phi = [&TWO_ROUNDS[..], &["-phi_pattern", pattern]].concat();
@@ -821,7 +751,10 @@ fn the_first_batchs_search_error_comes_before_the_pssm_file_refusal() {
         path.to_str().expect("temporary path is UTF-8").to_string()
     };
     let short_subjects = short_file("short.fa", ">a\nM\n>b\n\n>c\n\n");
-    let alias = format!("TITLE t\nDBLIST {}\nLENGTH 10\nNSEQ 86\n", fixture("paja"));
+    let alias = format!(
+        "TITLE t\nDBLIST {}\nLENGTH 10\nNSEQ 86\n",
+        db_search("paja")
+    );
     let short_alias = short_file("short.pal", &alias);
     let short_alias = short_alias.trim_end_matches(".pal");
     let without_gumbel = [&TWO_ROUNDS[..], &["-searchsp", "1000"]].concat();
@@ -884,15 +817,17 @@ fn the_first_batchs_search_error_comes_before_the_pssm_file_refusal() {
 /// status 0, no PSSM file, so nothing is refused.
 #[test]
 fn the_first_phi_batchs_errors_come_in_the_runs_order_before_the_pssm_file_refusal() {
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let kinase = tests.join("fasta/psiblast/tk.faa");
-    let kinase = kinase.to_str().expect("fixture path is UTF-8");
-    let pattern = tests.join("fixtures/phi/ploop.pat");
-    let pattern = pattern.to_str().expect("fixture path is UTF-8");
-    let serpin = fixture("delta/q_serpin.faa");
+    let kinase = argument(&fasta("psiblast/tk.faa"));
+    let kinase = kinase.as_str();
+    let pattern = argument(&test_file("fixtures/phi/ploop.pat"));
+    let pattern = pattern.as_str();
+    let serpin = db_search("delta/q_serpin.faa");
     let dir = unique_dir("losat_prolog_before_query_read_phi_order");
     std::os::unix::fs::symlink("nowhere/p.asn", dir.join("dang")).expect("make the link");
-    let alias = format!("TITLE t\nDBLIST {}\nLENGTH 10\nNSEQ 86\n", fixture("paja"));
+    let alias = format!(
+        "TITLE t\nDBLIST {}\nLENGTH 10\nNSEQ 86\n",
+        db_search("paja")
+    );
     std::fs::write(dir.join("short.pal"), alias).expect("write the alias file");
     let database = dir.join("short");
     let database = database.to_str().expect("temporary path is UTF-8");
@@ -900,8 +835,8 @@ fn the_first_phi_batchs_errors_come_in_the_runs_order_before_the_pssm_file_refus
     let phi = [&TWO_ROUNDS[..], &phi].concat();
     let unsearched = [&phi[..], &["-gapopen", "13", "-gapextend", "1"]].concat();
     let word_of_5 = [&phi[..], &["-word_size", "5"]].concat();
-    let empty = tests.join("seqdb/db/empty");
-    let empty = empty.to_str().expect("fixture path is UTF-8");
+    let empty = argument(&test_file("seqdb/db/empty"));
+    let empty = empty.as_str();
     let not_found = "was not found in the query.";
     let too_short = "The average subject length is too short";
     let word_size = "Word-size must be less than 5 for psiblast";
@@ -936,7 +871,7 @@ fn the_first_phi_batchs_errors_come_in_the_runs_order_before_the_pssm_file_refus
 fn a_later_records_read_error_comes_after_the_pssm_file_refusal() {
     let dir = unique_dir("losat_prolog_before_query_read_later_record");
     std::os::unix::fs::symlink("nowhere/p.asn", dir.join("dang")).expect("make the link");
-    let mut queries = std::fs::read(fixture("delta/q_serpin.faa")).expect("read the query");
+    let mut queries = std::fs::read(db_search("delta/q_serpin.faa")).expect("read the query");
     queries.extend_from_slice(b"\n>gi|abc bad\nMKVLAAGIVG\n");
     std::fs::write(dir.join("later.fa"), queries).expect("write the queries");
     let extra = [&TWO_ROUNDS[..], &["-parse_deflines"]].concat();

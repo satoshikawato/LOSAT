@@ -330,8 +330,8 @@ class QueryMessage:
     q_idx: int
     """0-based index of the query record in the inputs, as `Hsp.q_idx`."""
     round: int
-    """The round of psiblast or deltablast whose result has the message, as `Hsp.round`: a query has
-    its messages again in each round. 1 in a search without rounds."""
+    """The round whose result has the message, as `Hsp.round`: psiblast gives a query's messages
+    again in each round, deltablast in round 1 only. 1 in a search without rounds."""
     severity: Literal["Warning", "Error"]
     """`"Warning"` in every result of LOSAT, as NCBI ends the search at an error, or LOSAT refuses
     it."""
@@ -428,6 +428,9 @@ class QueryHits:
         back as another entry (`round`). With `phi_pattern`, round 1 lists each pattern occurrence's
         hits in turn (`Hsp.occurrence`), so a subject found for several occurrences comes back as
         one entry for each.
+
+        In `deltablast` with subject sequences (not a `Database`), round 1 has the subjects in the
+        order of the input, as its reports do, not the best first.
         """
         return [
             SubjectHits(self.q_idx, s_idx, hsps, round, row)

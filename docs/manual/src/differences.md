@@ -109,6 +109,12 @@ In `tblastx` (and in `blastn` running a `tblastx` search strategy), LOSAT writes
 
 NCBI BLAST+ looks each hit up again by its ID. When two sequences share an ID, or a query and a subject do, NCBI can show the other sequence's title, length and identity (for example, 100.000% identity in NCBI against 98.500% in LOSAT for a hit with 3 mismatches in 200, beside the same E-value), write two sequences as one hit, or leave alignments out or stop in `-outfmt 1`–`4`. When the lookup fails (the common case: `-db "a b"` where `a` was made with `-parse_seqids` and `b` without), NCBI writes `Unknown`, leaves the hit or report out, or stops. Record: [the decision record for `tblastx` showing the sequence that was hit](https://github.com/satoshikawato/LOSAT/blob/dev/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2579.md).
 
+### Unified P-values in `blastp`
+
+In `blastp`, a `u` after the mode (`-comp_based_stats 1u`, `2u`, `3u`) asks for unified P-values: a query's E-values are adjusted with a composition P-value. That step needs the query's length, length adjustment and search space. LOSAT uses the query's own for every query, so a query gets the same E-values alone or beside any other queries, and in every run.
+
+NCBI BLAST+ instead uses the length, length adjustment and search space of the next query in its query batch (about 10,000 residues). For the last query of a batch, including a query searched alone, it reads memory past its list of queries, and its report for that query can change from run to run. For a query file with two or more queries, LOSAT's E-values with `1u`–`3u` differ from NCBI BLAST+'s, and a hit near the `-evalue` limit can be listed by one and not by the other; scores and alignments are the same. When `-searchsp` is not given and a query is followed in its batch by one without a residue that can be scored (all `X`, empty, or fully masked by `-seg yes`), LOSAT searches the batch; NCBI BLAST+ reports every E-value of the preceding query as 0. Without `u` (`0`–`3`, default `2`), output matches NCBI. Record: [the decision record for unified P-values in `blastp`](https://github.com/satoshikawato/LOSAT/blob/dev/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2724.md).
+
 ### `-taxids` expansion, and an accession on very many sequences
 
 - `-taxids 1` (the root), with `-db` or in `blastdbcmd`, expands to every taxid in the taxonomy file and finishes; NCBI searches without end.

@@ -122,10 +122,8 @@ fn align_rows_hold_the_query_in_ncbis_int_and_the_subject_at_its_value() {
 // (dev 9db9c19a3e too) with their 64-bit subject positions: HspRecord's `StdSegNullb` holds its
 // query `to` decrement (0 or 1) as a `bool` (12 bytes, not 16) and SubjectRecord's
 // `use_this_seqid` is a thin `&Vec` (8 bytes, not a slice's 16). XmlHsp 112 -> 120 (its position
-// fields from `i32`); SamSequence 88 equals dev (its `record`, a SamId that holds a
-// SubjectRecord, keeps dev's 48, its `length` from `u32` fills a padding, and its `key`, a SamKey,
-// keeps dev's 24 bytes: its new variant `Empty`, a subject's empty Bioseq handle (a reference and
-// an OID, line DBID item pdbblank), fits beside the niche of `Found`'s `Option`); XmlHit 96
+// fields from `i32`); SamSequence 72 (its `record`, a SamId that holds a
+// SubjectRecord, keeps dev's 48, and its `length` from `u32` fills a padding); XmlHit 96
 // unchanged (its length fills a padding); Segments 72 -> 96 (the side list `wide` of its starts,
 // once per scratch; the starts keep dev's 4 bytes each in its `Vec`, seqalign_segments_tests.rs);
 // SequenceBlock 136 equals dev, and so does the
@@ -153,8 +151,7 @@ fn widened_types_have_the_measured_sizes() {
     assert_eq!(size_of::<ChunkOrigin>(), 8);
     assert_eq!(size_of::<crate::report::record::HspRecord<'_>>(), 96);
     assert_eq!(size_of::<crate::report::record::SubjectRecord<'_>>(), 48);
-    assert_eq!(size_of::<crate::report::sam::SamKey<'_>>(), 24);
-    assert_eq!(size_of::<crate::report::sam::SamSequence<'_>>(), 88);
+    assert_eq!(size_of::<crate::report::sam::SamSequence<'_>>(), 72);
     assert_eq!(
         size_of::<crate::report::blast_xml::records::XmlHit<'_>>(),
         96

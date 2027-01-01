@@ -44,7 +44,7 @@
 //! (`x_scan_one_range_held`; the copy loop is the one above). A stop then costs a call, not a
 //! block of words, and the unit path gives the offset array NCBI's size, 4096 + the longest chain
 //! (`search_seed.rs` `x_scan_unit`; `lookup_wrap.c:264-266`; at most the plan's size), instead of
-//! `LOSAT_X_TBNPAIRCAP`'s 32768 + it. The pairs and the `s_range` of every call are still NCBI's.
+//! 32768 + it (`X_PAIR_ROOM`). The pairs and the `s_range` of every call are still NCBI's.
 //!
 //! EXPERIMENT (LOSAT_X_CHAINRUN): with the vector forms, a cell of more than `AA_HITS_PER_CELL`
 //! hits (a chain in the overflow array) is written as one run of `X_CHAIN_RUN` pairs, four at a

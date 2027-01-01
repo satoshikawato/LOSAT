@@ -212,22 +212,15 @@ impl Diagonals {
             x_ungapped: None,
         })
     }
-    /// `diag_array_length` above: the power of two just at least `qlen + window_size`. A negative
-    /// window (a search strategy's) makes it shorter than the query, down to one entry: NCBI's
-    /// loop starts at 1 and never doubles for a sum of 1 or less.
+    /// `diag_array_length` above: the power of two just at least `qlen + window_size`; a sum over
+    /// 2^30, for which NCBI's loop finds none, is refused, after the reports of the batches before.
+    /// A negative window (a search strategy's) makes it shorter than the query, down to one entry:
+    /// NCBI's loop starts at 1 and never doubles for a sum of 1 or less.
     fn array_length(query_length: usize, window: i32) -> Result<usize> {
-        let wanted = match usize::try_from(window) {
-            Ok(window) => query_length.checked_add(window),
-            Err(_) => Some(query_length.saturating_sub(window.unsigned_abs() as usize)),
-        };
-        let n = wanted
-            .and_then(|n| n.max(1).checked_next_power_of_two())
-            .ok_or_else(|| anyhow::anyhow!("BLASTX diagonal length exceeds Int4"))?;
-        ensure!(
-            n <= i32::MAX as usize,
-            "BLASTX diagonal length exceeds Int4"
-        );
-        Ok(n)
+        let query_length = i32::try_from(query_length).unwrap_or(i32::MAX);
+        crate::blastinput::app::check_diag_table_window(query_length, window, "BLASTX")?;
+        let wanted = (i64::from(query_length) + i64::from(window)).max(1);
+        Ok(usize::try_from(wanted)?.next_power_of_two())
     }
     // No NCBI counterpart: `new`'s check of the length without its table. The flow across query
     // chunks (blastx/x_subject_flow.rs) checks a chunk's length where the serial loop makes its

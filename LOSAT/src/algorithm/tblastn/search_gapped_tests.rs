@@ -3,13 +3,13 @@ use crate::algorithm::blastp::gapalign::blast_gapped_alignment_with_traceback_wi
 use crate::algorithm::tblastn::search_seed::{
     XFrame, XFrames, XPlanBuffers, XPlanHome, XSubjectPlan,
 };
-use crate::algorithm::tblastn::stage_d_linking::{link_preliminary_hsps, reap_by_evalue};
+use crate::algorithm::tblastn::stage_d_linking::reap_by_evalue;
 use crate::algorithm::tblastn::trace_tests::{
     append_snapshots, assert_query_state, assert_same_list, assert_six_frame_events,
     assert_stage_d_link_list_matches_trace, atg_around, context_row, default_local_parameters,
     frame_call, gapped_hsps, hex, hsp_row, hsps_of_context, init_row, long_chunk_call,
     long_subject, seeds_by_call, single_gapped_hsp, slices, traceback_outputs, traceback_rows,
-    DefaultParameters, Folder, Row, FRAMES, MULTI_QUERY, PROFILE,
+    Folder, Row, FRAMES, MULTI_QUERY, PROFILE,
 };
 use crate::algorithm::tblastx::translation::{Frame, OwnedFrame};
 use crate::utils::random_tests::Random;
@@ -818,30 +818,19 @@ fn computed_default_parameters_preserve_ncbi_preliminary_link_input() {
     let queries = case.queries();
     let refs = slices(&queries);
     let subject = &case.subject();
-    let DefaultParameters {
-        gapped,
-        gumbel,
-        parameters,
-    } = default_local_parameters(
+    let defaults = default_local_parameters(
         &[(120, true), (70, true), (120, false)],
         subject.len(),
         (subject.len() / 3) as i32,
     );
+    let parameters = &defaults.parameters;
     let word_xdrop: Vec<_> = parameters.cutoffs.iter().map(|p| p.word_xdrop).collect();
     let word_cutoff: Vec<_> = parameters.cutoffs.iter().map(|p| p.word_cutoff).collect();
     let hit_cutoff: Vec<_> = parameters.cutoffs.iter().map(|p| p.hit_cutoff).collect();
     assert_eq!(hit_cutoff, [19, 17, i32::MAX]);
     assert_eq!(word_cutoff, [19, 17, i32::MAX]);
     assert_eq!(word_xdrop, [16, 16, 0]);
-    let seg = SegParams::default();
-    let profile = PreliminaryProfile {
-        seg: Some(&seg),
-        word_xdrop: &word_xdrop,
-        word_cutoff: &word_cutoff,
-        gapped_cutoff: &hit_cutoff,
-        ..PROFILE
-    };
-    let preliminary = preliminary_hsps_of_letters(&refs, subject, 1, profile).unwrap();
+    let preliminary = defaults.stage_c(&refs, subject, 1);
     let trace =
         Folder::new("tlosan_stage_d/run_20260924").trace("multi_query_20260924_default.trace");
     let expected: Vec<_> = trace
@@ -853,17 +842,8 @@ fn computed_default_parameters_preserve_ncbi_preliminary_link_input() {
     assert_eq!(actual, expected);
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1765-1810 and c++/src/algo/blast/core/blast_engine.c:643-676:
     // the scored Stage C list is linked before preliminary E-value reap.
-    let mut linked = link_preliminary_hsps(
-        &preliminary,
-        &[120, 70, 120],
-        &parameters.lengths,
-        subject.len() as i32,
-        &[gapped; 3],
-        Some(&gumbel),
-        &parameters.link.unwrap(),
-    )
-    .unwrap();
-    assert_stage_d_link_list_matches_trace(&linked, &trace, 0);
+    let mut linked = defaults.link(&preliminary, &[120, 70, 120], subject.len() as i32);
+    assert_stage_d_link_list_matches_trace(&linked, &trace, 0, "multi_query");
     reap_by_evalue(&mut linked, parameters.prelim_evalue);
     assert_eq!(linked.hsps.len(), 20);
 }
@@ -877,28 +857,15 @@ fn computed_positive_uneven_gap_inputs_match_ncbi_link_before() {
     let case = Folder::new("tlosan_stage_d/uneven_gap_20260924");
     let query = &case.query();
     let subject = &case.subject();
-    let DefaultParameters {
-        gapped,
-        gumbel,
-        parameters,
-    } = default_local_parameters(
+    let defaults = default_local_parameters(
         &[(query.len(), true)],
         subject.len(),
         (subject.len() / 3) as i32,
     );
-    let word_xdrop = [parameters.cutoffs[0].word_xdrop];
-    let word_cutoff = [parameters.cutoffs[0].word_cutoff];
-    let gapped_cutoff = [parameters.cutoffs[0].hit_cutoff];
+    let parameters = &defaults.parameters;
+    let word_cutoff: Vec<_> = parameters.cutoffs.iter().map(|p| p.word_cutoff).collect();
     assert_eq!(word_cutoff, [10]);
-    let seg = SegParams::default();
-    let profile = PreliminaryProfile {
-        seg: Some(&seg),
-        word_xdrop: &word_xdrop,
-        word_cutoff: &word_cutoff,
-        gapped_cutoff: &gapped_cutoff,
-        ..PROFILE
-    };
-    let preliminary = preliminary_hsps_of_letters(&[query], subject, 1, profile).unwrap();
+    let preliminary = defaults.stage_c(&[query], subject, 1);
     let trace = Folder::new("tlosan_stage_d/uneven_gap_run_20260924")
         .trace("uneven_gap_20260924_default.trace");
     let expected: Vec<_> = trace
@@ -910,17 +877,8 @@ fn computed_positive_uneven_gap_inputs_match_ncbi_link_before() {
     assert_eq!(actual, expected);
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1765-1810 and c++/src/algo/blast/core/blast_engine.c:643-676:
     // the scored Stage C list is linked before preliminary E-value reap.
-    let mut linked = link_preliminary_hsps(
-        &preliminary,
-        &[query.len() as i32],
-        &parameters.lengths,
-        subject.len() as i32,
-        &[gapped],
-        Some(&gumbel),
-        &parameters.link.unwrap(),
-    )
-    .unwrap();
-    assert_stage_d_link_list_matches_trace(&linked, &trace, 0);
+    let mut linked = defaults.link(&preliminary, &[query.len() as i32], subject.len() as i32);
+    assert_stage_d_link_list_matches_trace(&linked, &trace, 0, "uneven_gap");
     reap_by_evalue(&mut linked, parameters.prelim_evalue);
     assert_eq!(linked.hsps.len(), 2);
 }

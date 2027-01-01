@@ -99,24 +99,20 @@
               "num": 1,
               "description": [
                 {
-                  "id": "ref|XM_000061.1|",
-                  "accession": "XM_000061",
-                  "title": "lx first line"
-                },
-                {
                   "id": "ref|NM_100001.1|",
                   "accession": "NM_100001",
-                  "title": "lx second line"
+                  "title": "ntitle 1 of the nucleotide set",
+                  "taxid": 100006
                 }
               ],
-              "len": 300,
+              "len": 480,
               "hsps": [
                 {
                   "num": 1,
                   "bit_score": 278.118,
                   "score": 150,
                   "evalue": 6.68946e-79,
-                  "identity": 38,
+                  "identity": 150,
                   "query_from": 1,
                   "query_to": 150,
                   "query_strand": "Plus",
@@ -126,8 +122,8 @@
                   "align_len": 150,
                   "gaps": 0,
                   "qseq": "TGCCATGACTTATCCACTTTCGAGATAATCATGAAATGCGAATCCCGCCTAAGCCTCGTGTGGGACCAACATAATTTAAACTGTCTGGTTGCATGGACCAAATTAGGTGGAGGCCCAGGTTACAAAATCGAGCCCGCAGCATGGAAACAT",
-                  "hseq": "TCCGGGATGGATTGCGAACGATCCTGGGTGGCGTTCCCAGTATAGATCATGATCAGGATGTTCCATTAGTTAGCGCTTAACCAATCCGTTGTAGCCACTTCGCGACCGACCTATGTCTTTAACGTCCAATGTGGTGCGCGGCCGTACCTG",
-                  "midline": "| |         | |             |   |      | ||    | | | |    |||   |  |        | |||      |||| |   ||      |              | ||            ||      | | |  "
+                  "hseq": "TGCCATGACTTATCCACTTTCGAGATAATCATGAAATGCGAATCCCGCCTAAGCCTCGTGTGGGACCAACATAATTTAAACTGTCTGGTTGCATGGACCAAATTAGGTGGAGGCCCAGGTTACAAAATCGAGCCCGCAGCATGGAAACAT",
+                  "midline": "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
                 }
               ]
             },

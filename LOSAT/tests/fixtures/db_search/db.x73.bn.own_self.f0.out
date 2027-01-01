@@ -24,32 +24,32 @@ bself self record with three copies                                   132     6e
 
 
 >bself self record with three copies
-Length=80
+Length=245
 
  Score = 132 bits (145),  Expect = 6e-36
- Identities = 20/85 (24%), Gaps = 5/85 (6%)
+ Identities = 80/85 (94%), Gaps = 5/85 (6%)
  Strand=Plus/Plus
 
 Query  1    GATCGCTCAACCCATCGGCGTGCATAGGGGTGACAATATT-----GACAAGGGAAGCGGC  55
-            ||      || |   || ||     |    |  |  ||| |||||               
-Sbjct  41   GACAAGGGAAGCGGCCGCCGGATGGATAATTCCCCGTATA--------------------  100
+            ||||||||||||||||||||||||||||||||||||||||     |||||||||||||||
+Sbjct  41   GATCGCTCAACCCATCGGCGTGCATAGGGGTGACAATATTTTTGGGACAAGGGAAGCGGC  100
 
 Query  56   CGCCGGATGGATAATTCCCCGTATA  80
-                                     
-Sbjct  101  -------------------------  125
+            |||||||||||||||||||||||||
+Sbjct  101  CGCCGGATGGATAATTCCCCGTATA  125
 
 
  Score = 127 bits (140),  Expect = 7e-35
- Identities = 0/80 (0%), Gaps = 0/80 (0%)
+ Identities = 76/80 (95%), Gaps = 0/80 (0%)
  Strand=Plus/Plus
 
 Query  1    GATCGCTCAACCCATCGGCGTGCATAGGGGTGACAATATTGACAAGGGAAGCGGCCGCCG  60
-                                                                        
-Sbjct  166  ------------------------------------------------------------  225
+            ||||||||||||| ||||||||||||||||||||||||||||||||||||||||||| ||
+Sbjct  166  GATCGCTCAACCCCTCGGCGTGCATAGGGGTGACAATATTGACAAGGGAAGCGGCCGGCG  225
 
 Query  61   GATGGATAATTCCCCGTATA  80
-                                
-Sbjct  226  --------------------  245
+            ||||| ||||| ||||||||
+Sbjct  226  GATGGTTAATTACCCGTATA  245
 
 
 

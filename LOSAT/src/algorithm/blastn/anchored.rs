@@ -59,7 +59,7 @@ pub(crate) fn shown_masks(
 impl ReportSequences for AnchoredSequences<'_> {
     /// A subject is its own record alone, also a `-subject` record that repeats the query's
     /// (`PD-LOSAT-NCBI-DEFECTS`): NCBI BLAST+ takes the two for one sequence (`CAlnMixSeq`) and
-    /// can stop while it merges them.
+    /// can write one alignment on two rows or stop while it merges them.
     fn subject_is_query(&self, _q_idx: usize, _s_idx: u32) -> bool {
         false
     }

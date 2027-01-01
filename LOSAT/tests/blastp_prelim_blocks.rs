@@ -747,7 +747,7 @@ fn rows_whose_loads_throw_have_ncbis_bytes_with_and_without_blocks() {
         |row| row.contains(".two.bs1.") || row.contains(".tagdualx.blastp.bs1."),
         &arms,
     );
-    assert_eq!((rows, block_runs), (2, 2 * 2));
+    assert_eq!((rows, block_runs), (5, 2 * 5));
     // The formats whose scopes outlive a batch, and the organism report, which the preliminary
     // blocks write: XML (an earlier batch's queries stay), JSON (a report is written after the next
     // batch's queries came), outfmt 18; the holder of the id first and second.
@@ -756,7 +756,7 @@ fn rows_whose_loads_throw_have_ncbis_bytes_with_and_without_blocks() {
         |row| row.starts_with("db.pdbchain.held.blastp."),
         &arms,
     );
-    assert_eq!((rows, block_runs), (3, 2 * 3));
+    assert_eq!((rows, block_runs), (5, 2 * 5));
 }
 
 /// The subject length alone of a hit whose load throws, where a query of one batch holds its id and

@@ -5136,14 +5136,14 @@ BLASTP and RPSBLAST write each hit with the title, ids, length and letters of th
 sections above say what NCBI's own run writes for such a row (another record's title or letters, `Unknown`, length 0, a hit left out or
 joined with the next one, a stop at a database without an accession table, the line `Error pre-fetching sequence data`), or that LOSAT
 refuses the search, the row's frozen bytes are now those of NCBI's run in which each hit is found as itself: parts `ncbi-own:` and
-`ncbi-changed:` of the row's covers cell (`db_search_manifest/README.md`). 673 rows that tested the same thing as a row that is left
-were taken out and 414 were frozen again, so a BLASTP or RPSBLAST row named above may be gone, or have lost its `.reject` ending; the
-rows of the other programs are as they were.
+`ncbi-changed:` of the row's covers cell (`db_search_manifest/README.md`). 665 rows that tested the same thing as a row that is left
+were taken out and 422 were frozen again (three of them as NCBI's own run writes them too), so a BLASTP or RPSBLAST row named above may
+be gone, or have lost its `.reject` ending; the rows of the other programs are as they were.
 
-- `of1/self1_q.fa`, `of1/lo24_q.fa`, `of1/lp17_q.fa`, `of1/lp20_q.fa`, `of1/lp58_q.fa`, `x7s7/v_lat_q.fa`, `../fasta/outfmt0/pd_self_p_q.faa`: copies of
+- `of1/self1_q.fa`, `of1/lo24_q.fa`, `of1/lp17_q.fa`, `of1/lp20_q.fa`, `of1/lp58_q.fa`, `x7s7/v_lat_q.fa`: copies of
   `of1/self1.fa` and the other files of that name, the queries of rows whose query is the `-subject` file too (rows
   `db.of1.bp.self1.f1`, `db.of1.bp.self1.f3`, `db.of1.bp.lo24.f1`, `db.of1.bp.lp17.f2`, `db.of1.bp.lp20.ll20.f1`,
-  `db.of1.bp.lp58.f2`, `db.x7.s7.v.bp.lat`, `pd.self.blastp.m.html.0`): the judge gives the two files new ids apart.
+  `db.of1.bp.lp58.f2`, `db.x7.s7.v.bp.lat`): the judge gives the two files new ids apart.
 - The rows that keep `.reject` (`db.hr2.bp.gmi3.b1.6.reject`, `db.id.blastp.joined.qcovs.6.reject`, `db.id.blastp.look.held.pdb.6.reject`,
   `db.x7.bp.qid2.b1.f5.reject`, `db.x7.bp.b2.bs1.f6.reject`, `db.x7.bp.case2.b1.f6.reject`, `db.x7.bp.tax.b1.f5.reject`,
-  `db.x7.s7.v.bp.map1.reject`) are read by that name in the tests; they are no refusals any more.
+  `db.x7.s7.v.bp.map1.reject`) are read or named by that name in the tests; they are no refusals any more.

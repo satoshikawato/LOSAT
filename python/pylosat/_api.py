@@ -425,9 +425,9 @@ class QueryHits:
         in hit-list order.
 
         With the rounds of `psiblast` or `deltablast`, a subject found again in a later round comes
-        back as another entry (`round`). With `phi_pattern`, round 1 lists each pattern occurrence's hits in turn
-        (`Hsp.occurrence`), so a subject found for several occurrences comes back as one entry
-        for each.
+        back as another entry (`round`). With `phi_pattern`, round 1 lists each pattern occurrence's
+        hits in turn (`Hsp.occurrence`), so a subject found for several occurrences comes back as
+        one entry for each.
         """
         return [
             SubjectHits(self.q_idx, s_idx, hsps, round, row)
@@ -438,8 +438,8 @@ class QueryHits:
         """The first entry from `subjects()` for subject `s_idx`, or `None` if it has no HSPs.
 
         With the rounds of `psiblast` or `deltablast`, its round is the first round in this view
-        with hits for `s_idx`. With `phi_pattern`, round 1 can list `s_idx` in several entries; when its round
-        is 1, this one holds the HSPs of the first pattern occurrence that found it.
+        with hits for `s_idx`. With `phi_pattern`, round 1 can list `s_idx` in several entries; when
+        its round is 1, this one holds the HSPs of the first pattern occurrence that found it.
         """
         return next((hits for hits in self.subjects() if hits.s_idx == s_idx), None)
 

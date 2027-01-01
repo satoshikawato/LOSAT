@@ -1273,7 +1273,7 @@ impl ReportedSubjects {
     /// (`query_reads`; outfmt 0, 5, 13 to 16 and the tabular rows); `row_lookups`: the rows that
     /// look a taxid up (`shared::subject_read_texts`). The subjects are read in the order of the hit
     /// lists, or, for the pairwise report (`pairwise`: how it reads them), those that it shows in
-    /// the order that it reads them (`pairwise_read_order`, `PairwiseReads::subjects`). `cut`,
+    /// the order that it reads them (`pairwise_read_order`, `PairwiseReads::named_subjects`). `cut`,
     /// `every_list`: the lists that the format reads (`BatchResults::read_lists`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn fetch_by_query(
@@ -1301,7 +1301,7 @@ impl ReportedSubjects {
                         |rank| self.parsed.get(rank as usize).and_then(Option::as_deref),
                         reading,
                     )?
-                    .subjects()
+                    .named_subjects()
                     .into_iter()
                     .collect(),
                     None => shared::one_by_one_query_reads(

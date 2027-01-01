@@ -4029,6 +4029,43 @@ fn one_by_one_query_reads_stops_at_throw_and_collapses_joined_copies() {
     );
 }
 
+// A program that shows every hit as its own sequence: two sequences with the same definition lines
+// and other letters (records 0 and 1) are two `Hit`s, each read; the copies of record 1, one
+// `Hit`, are read once, as the copy of the lowest ordinal id, wherever it stands in the hit list.
+#[test]
+fn one_by_one_query_reads_reads_each_own_record_once_as_its_first_copy() {
+    use crate::report::db_subject::{HitLoads, ParsedSubject};
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::ParsedSeqId;
+
+    let subjects = [0, 1, 1, 1].map(|record| {
+        let set = DeflineSet::from(vec![BlastDefline {
+            ids: vec![ParsedSeqId::Gi(1)],
+            ..BlastDefline::default()
+        }]);
+        ParsedSubject::new(set).unwrap().into_own(record)
+    });
+    let loads = HitLoads::default();
+    let reads = |ranks: &[usize], joins: bool| {
+        one_by_one_query_reads(
+            ranks.iter().copied(),
+            |rank| Some(&subjects[rank]),
+            loads.merged(),
+            joins,
+            false,
+        )
+    };
+    assert_eq!(reads(&[0, 1], true), [0, 1]);
+    assert_eq!(reads(&[3, 1, 2, 0], true), [1, 0]);
+    assert_eq!(reads(&[3, 0, 2], true), [3, 0, 2]);
+    assert_eq!(reads(&[3, 1, 2, 0], false), [3, 1, 2, 0]);
+    use crate::blastinput::app::ReportFormat;
+    for (number, once) in [(5, true), (15, true), (18, true), (0, false), (6, false)] {
+        let format = ReportFormat::from_number(number).unwrap();
+        assert_eq!(format.reads_joined_copies_once(), once, "{number}");
+    }
+}
+
 // Review 4 of line RG-KB item 9b-2, R4-N2 and KB-9b2-r18-2: the check of a batch's prefetch loads
 // among the posts of their titles (`TaxdbRun::title_loads_write_texts`) asks the lookups of the
 // run as that batch's prefetch began, not its loads' own.

@@ -4964,7 +4964,7 @@ fn run_batch_loop(
                                         &titles,
                                         pairwise.filter(|_| pairwise_first),
                                         first_report.is_some_and(
-                                            crate::blastinput::app::ReportFormat::joins_adjacent_copies,
+                                            crate::blastinput::app::ReportFormat::reads_joined_copies_once,
                                         ),
                                     );
                                     let texts = super::super::database::subject_read_texts(

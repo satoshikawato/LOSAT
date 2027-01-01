@@ -543,6 +543,82 @@ const CASES: &[(&str, &str, &str, &str, &str, &[&str], &str)] = &[
         &["-task", "megablast"],
         "16",
     ),
+    // Two copies of one record in two databases (`cp`): NCBI loads the first database's alone, at
+    // the hit's first read, and writes its texts there. The copies are of taxid 9606; in `u` only
+    // the first database's has a taxid, and in `n` only the second's, which nothing loads. The
+    // second copy comes first in the hit list.
+    (
+        "blastx.cp5",
+        "bad_magic",
+        "blastx",
+        "txr_p ids/txr_s",
+        "txr_q.fna",
+        &[],
+        "5",
+    ),
+    (
+        "blastx.cp5u",
+        "bad_magic",
+        "blastx",
+        "pdup_tu",
+        "ndup_q.fna",
+        &[],
+        "5",
+    ),
+    (
+        "blastx.cp5n",
+        "bad_magic",
+        "blastx",
+        "pdupe_at",
+        "ndup_q.fna",
+        &[],
+        "5",
+    ),
+    (
+        "blastx.cp0",
+        "bad_magic",
+        "blastx",
+        "txr_p ids/txr_s",
+        "txr_q.fna",
+        &["-num_alignments", "0"],
+        "0",
+    ),
+    (
+        "blastx.cp0a",
+        "bad_magic",
+        "blastx",
+        "pdup_tu",
+        "ndup_q.fna",
+        &["-num_descriptions", "0"],
+        "0",
+    ),
+    (
+        "tblastx.cp5",
+        "bad_magic",
+        "tblastx",
+        "txr_n ids/txr_sn",
+        "txr_q.fna",
+        &["-max_hsps", "1"],
+        "5",
+    ),
+    (
+        "tblastx.cp5n",
+        "bad_magic",
+        "tblastx",
+        "ndup_at",
+        "ndup_q.fna",
+        &["-max_hsps", "1"],
+        "5",
+    ),
+    (
+        "tblastx.cp0",
+        "bad_magic",
+        "tblastx",
+        "txr_n ids/txr_sn",
+        "txr_q.fna",
+        &["-num_alignments", "0"],
+        "0",
+    ),
 ];
 
 /// Runs a case at `threads` threads with standard output and standard error into one file (in a

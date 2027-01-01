@@ -11897,9 +11897,11 @@ pub(crate) fn subject_read_texts<'s>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:877-890
 /// Filters a single query's one-by-one report subject keys (`ranks`, in hit-list order) to match
 /// the `Hit` reads NCBI actually makes:
-/// - When `joins_copies` is true (BLAST XML, XML2, JSON), drops the keys that join the `Hit`
-///   before them as the same record as its first (`joins_as_copy`, matching
-///   `blast_xml::hit_ranges`).
+/// - When `joins_copies` is true (BLAST XML, XML2, JSON; the organism report of BLASTX and
+///   TBLASTX), a `Hit` is read once: the keys that join its first (`joins_in_hit`, as
+///   `blast_xml::hit_ranges`) are dropped. In a program that shows every hit as its own sequence
+///   (`ParsedSubject::own_record`) the read is that of the copy of the lowest ordinal id, which
+///   NCBI's lookup loads, and by which the writers name the `Hit`.
 /// - Drops keys never reached by any report (`HitLoads::reached`).
 /// - When `ends_on_throw` is true (`AfterThrow::EndsReport` / `EndsRun`), truncates immediately
 ///   after the first key whose lookup throws in the query's report (`ScopeLoads::stops_report` of
@@ -11927,10 +11929,17 @@ where
                     || matches!(
                         (parsed(first), parsed(rank)),
                         (Some(earlier), Some(later))
-                            if crate::report::db_subject::joins_as_copy(&earlier, &later)
+                            if crate::report::db_subject::joins_in_hit(&earlier, &later)
                     )
             });
             if joins {
+                // Every `Hit` of a subject that is its own record is read, so the last read is
+                // this `Hit`'s.
+                if parsed(rank).is_some_and(|subject| subject.own_record().is_some()) {
+                    if let Some(read) = out.last_mut() {
+                        *read = rank.min(*read);
+                    }
+                }
                 continue;
             }
             first = Some(rank);

@@ -10682,6 +10682,20 @@ impl PairwiseReads {
             .collect()
     }
 
+    /// [`Self::subjects`] in a program that shows every hit as its own sequence
+    /// ([`ParsedSubject::into_own`]): the subjects of a hit are copies of one record, and NCBI's
+    /// lookup loads the one of the lowest ordinal id, which names the hit
+    /// (`x_pairwise_par::QueryGroup::named_subject`). One read for each hit, at its description
+    /// line or else at its first alignment.
+    pub fn named_subjects(&self) -> Vec<usize> {
+        let mut read = vec![false; self.hits.len()];
+        let described = self.described.iter().map(|&(hit, _)| hit);
+        (described.chain(0..self.aligned))
+            .filter(|&hit| !std::mem::replace(&mut read[hit], true))
+            .filter_map(|hit| self.hits[hit].iter().min().copied())
+            .collect()
+    }
+
     /// The loads of the report by its Seq-align ids, one per subject and hit: the first subject of
     /// hit `h` (`None` of a hit without subjects) at `h`, the later subjects of all hits after
     /// those, in the order of the hits; and the places of those that the description lines load,

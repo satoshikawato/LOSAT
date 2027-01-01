@@ -715,7 +715,7 @@ pub(crate) fn open_for_rows<'h>(
 /// reads: those of its rows that read them, `shown` (those that a report reaches, in report
 /// order), or for the pairwise report (`pairwise`: how it reads them) those that it shows of the
 /// query's hits `ordered` in the order that it reads them (`pairwise_read_order`,
-/// `PairwiseReads::subjects`), but those that no report reaches (`HitLoads::reached`: a load that
+/// `PairwiseReads::named_subjects`), but those that no report reaches (`HitLoads::reached`: a load that
 /// throws has read the candidates' headers, `common::database::load_read_texts`).
 pub(crate) fn read_ordinals(
     shown: &[&TblastxHsp],
@@ -727,7 +727,7 @@ pub(crate) fn read_ordinals(
     match pairwise {
         Some(reading) => {
             pairwise_read_order(ordered, |ordinal| titled_parsed(titles, ordinal), reading)
-                .subjects()
+                .named_subjects()
                 .into_iter()
                 .map(|ordinal| ordinal as u32)
                 .collect()

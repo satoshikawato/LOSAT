@@ -1624,7 +1624,7 @@ pub(super) fn reported_batch(
             // The pairwise report (outfmt 0 to 4) reads the subjects that it shows as its writer
             // reads them.
             let pairwise = options.pairwise_reading();
-            let joins_copies = first_report.is_some_and(ReportFormat::joins_adjacent_copies);
+            let joins_copies = first_report.is_some_and(ReportFormat::reads_joined_copies_once);
             reported.fetch_by_query(
                 database,
                 results,

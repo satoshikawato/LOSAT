@@ -13,6 +13,7 @@ use crate::algorithm::tblastx::translation::{Frame, OwnedFrame};
 use crate::config::ProteinScoringSpec;
 use crate::stats::spouge::lookup_protein_gumbel_params;
 use crate::stats::tables::{lookup_protein_params_gapped, lookup_protein_params_ungapped};
+use crate::utils::random_tests::Random;
 use std::fs;
 
 /// A frame of `letters` (NCBISTDAA) with its two NULLBs.
@@ -2178,13 +2179,10 @@ fn full_translation_traceback_matches_ncbi_post_fence_scores_and_offsets() {
 // fence) of a forward and a reverse frame, under genetic codes 1 and 4.
 #[test]
 fn target_translation_of_a_packed_subject_is_that_of_its_letters() {
-    let mut state = 11u64;
+    let mut random = Random::lcg(11);
     let letters: Vec<u8> = (0..3_000)
         .map(|_| {
-            state = state
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            let draw = (state >> 33) as usize;
+            let draw = random.next() as usize;
             if draw.is_multiple_of(16) {
                 b"RYKMSWBDHVN-rykmswbdhvn"[draw / 16 % 23]
             } else {
@@ -2324,13 +2322,10 @@ fn full_translation_traceback_reads_a_packed_subject_as_its_letters() {
 // of fewer than 12 letters gives what `get(frame, -1, _)` gives it (no residues).
 #[test]
 fn whole_windows_hold_the_whole_translation() {
-    let mut state = 23u64;
+    let mut random = Random::lcg(23);
     let letters: Vec<u8> = (0..9_001)
         .map(|_| {
-            state = state
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            let draw = (state >> 33) as usize;
+            let draw = random.next() as usize;
             if draw.is_multiple_of(16) {
                 b"RYKMSWBDHVN-rykmswbdhvn"[draw / 16 % 23]
             } else {
@@ -2452,17 +2447,9 @@ fn whole_windows_trace_as_the_whole_translation() {
         env!("CARGO_MANIFEST_DIR"),
         "/../docs/evidence/tlosan_stage_c/"
     );
-    let mut state = 31u64;
-    let mut flank = |length: usize| -> Vec<u8> {
-        (0..length)
-            .map(|_| {
-                state = state
-                    .wrapping_mul(6364136223846793005)
-                    .wrapping_add(1442695040888963407);
-                b"ACGT"[(state >> 33) as usize % 4]
-            })
-            .collect()
-    };
+    let mut random = Random::lcg(31);
+    let mut flank =
+        |length: usize| -> Vec<u8> { (0..length).map(|_| random.pick(b"ACGT")).collect() };
     let (mut retried, mut rows, mut flanked, mut widened) = (false, 0, false, false);
     for run in ["run_20260923", "multi_hsp_20260924"] {
         let query = &read_fasta(&format!("{evidence}{run}/query.faa"))[0].1;

@@ -49,8 +49,8 @@ use crate::core::composition_adjustment::redo_alignment::BlastCompoAdjustMode;
 use crate::report::row_letters::RowSide;
 use crate::report::subject_titles::SubjectTitles;
 use crate::report::{
-    write_blastp_pairwise_report, BlastpPairwiseReport, OutputConfig, OutputFormat, PairwiseConfig,
-    PairwiseHit, ReportContext,
+    write_blastp_pairwise_report, BlastpPairwiseReport, OutputFormat, PairwiseConfig, PairwiseHit,
+    ReportContext,
 };
 use crate::stats::compute_blosum62_ideal_karlin_params;
 use crate::stats::karlin::evalue_from_raw_score_with_log_k;
@@ -92,6 +92,8 @@ pub(super) use redo_run::{sw_batch_failed, sw_endless, SwErrorText};
 // The kernel of one subject (`BlastpPrelimKernel::search_subject`): its scan and ungapped
 // extensions, then its gapped half, from the subject's letters to its HSP lists.
 mod prelim_kernel;
+// The scores of the chains of a query's ungapped alignments, which the gapped half drops by.
+mod chain_scores;
 // The preliminary stage of a call after its kernel (`run_call`): the choice of the pool and the
 // call's branch (RPS-BLAST, PSSM, query blocks, a database's blocks, a subject set); the close of
 // its stream and the sort of its preliminary lists.
@@ -312,7 +314,7 @@ struct BlastpSubjectScratch {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:216-227
     init_hsps: Vec<InitHSP>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3524-3527
-    chaining_nodes: Vec<BlastpInitHspNode>,
+    chaining_scores: chain_scores::ChainScores,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3628-3633
     chaining_keep: Vec<bool>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3971-4008
@@ -538,7 +540,7 @@ impl BlastpSubjectScratch {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:223-224
             init_hsps: x_ih_pool::own_array(),
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3524-3527
-            chaining_nodes: Vec::new(),
+            chaining_scores: chain_scores::ChainScores::default(),
             chaining_keep: Vec::new(),
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3971-3975
             preliminary_hsp_list: Vec::new(),
@@ -579,7 +581,7 @@ impl BlastpSubjectScratch {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:229-235
         self.init_hsps.clear();
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3524-3578
-        self.chaining_nodes.clear();
+        self.chaining_scores.clear();
         self.chaining_keep.clear();
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3971-3975
         self.preliminary_hsp_list.clear();
@@ -2489,17 +2491,21 @@ fn no_alignment_sets(
     }
 }
 
-/// Whether rpsblast recounts the identities of its HSPs for the reports of the call: none of them is
-/// a custom table, whose spec reads them its own way, or the BLAST archive or a Seq-annot (outfmt 8,
-/// 9, 12), whose Seq-aligns show the traceback's count (`PrelimRun::rps_recount_identities`;
-/// `ReportFormat::writes_seqaligns`, item PS15a-2).
-fn recounts_rps_identities(reports: &[BlastpReport]) -> bool {
-    reports.iter().all(|report| {
-        !matches!(
-            report,
-            BlastpReport::CustomTabular(_) | BlastpReport::Archive | BlastpReport::Seqalign(_)
-        )
-    })
+/// Whether an RPS search of `app` counts the identities of its HSPs again for the report `outfmt`
+/// (a `-outfmt` value): not for a custom table, whose writer counts on the rows itself, nor for the
+/// Seq-aligns as they are (outfmt 8, 9, 11 and 12, `ReportFormat::writes_seqaligns`), whose
+/// `num_ident` is the traceback's count, nor for the organism report (outfmt 18), which shows none.
+/// A search counts once for all its reports (`PrelimRun::rps_recount_identities`), so the library
+/// searches the formats of the two answers apart (`api::run::call_groups`; 11 and 18 have a search
+/// of their own by `BlastpApp::list_cut`).
+pub(crate) fn rps_counts_again(app: BlastpApp, outfmt: impl AsRef<[u8]>) -> bool {
+    use crate::blastinput::app::{parse_formatting_string, ReportFormat};
+    let outfmt = outfmt.as_ref();
+    super::tabular::custom_tabular_spec(outfmt, app).is_none()
+        && !parse_formatting_string(outfmt)
+            .ok()
+            .and_then(|choice| ReportFormat::from_number(choice.number))
+            .is_some_and(ReportFormat::writes_seqaligns)
 }
 
 /// The pairwise view (`PairwiseView::of`) of the format number `number`: outfmt 0 and the
@@ -2952,7 +2958,6 @@ fn write_blastp_tabular_hit_lists_with<'f, const HAS_FOUND: bool>(
         &str,
     ),
 ) -> Result<()> {
-    let config = OutputConfig::ncbi_compat();
     // Index of the next HSP in the final hit list (collect_hits_from_hit_lists order).
     let mut hsp_index = 0;
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1264-1283,1322-1325
@@ -3120,7 +3125,6 @@ fn write_blastp_tabular_hit_lists_with<'f, const HAS_FOUND: bool>(
                         },
                         hsp.e_value,
                         hsp.bit_score,
-                        &config,
                     )?;
                     if let Some(probe) = probe.as_mut() {
                         writer.flush()?;
@@ -3156,12 +3160,11 @@ fn write_blastp_tabular_hit_lists_with<'f, const HAS_FOUND: bool>(
                 // The Seq-align's ends (`BlastpHsp::seqalign_ends`).
                 let (q_end, s_end) = hsp.seqalign_ends();
                 let marks = probe.as_deref_mut().map(|probe| (probe, hsp_index));
-                crate::report::outfmt6::write_hit_row(writer, marks, &config, || {
+                crate::report::outfmt6::write_hit_row(writer, marks, || {
                     crate::report::outfmt6::HitFields {
                         query_id,
                         // The default fields' subject is `saccver`.
                         subject_id: subject_id.accession_version,
-                        identity: hsp.identity,
                         num_ident: hsp.num_ident,
                         length: counts.length,
                         mismatch: hsp.mismatch,
@@ -4439,14 +4442,6 @@ fn build_restricted_align_array_into(
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign_priv.h:145-150
-struct BlastpInitHspNode {
-    init_index: usize,
-    best_score: i32,
-    next_index: Option<usize>,
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3468-3499
 fn compare_init_hsps_by_query_offset_score(a: &InitHSP, b: &InitHSP) -> std::cmp::Ordering {
     a.ungapped_data
@@ -4533,7 +4528,7 @@ fn chain_blastp_init_hsps(
     gap_open: i32,
     gap_extend: i32,
     keep: &mut Vec<bool>,
-    nodes: &mut Vec<BlastpInitHspNode>,
+    chain_scores: &mut chain_scores::ChainScores,
 ) -> Vec<InitHSP> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3707-3708
     // A list of one ungapped alignment is chained too: its node keeps its own score
@@ -4569,44 +4564,11 @@ fn chain_blastp_init_hsps(
         }
         let end = i;
 
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3551-3578
-        nodes.clear();
-        nodes.extend((start..end).map(|init_index| BlastpInitHspNode {
-            init_index,
-            best_score: init_hsps[init_index].ungapped_data.score,
-            next_index: None,
-        }));
-
-        for k in (0..nodes.len()).rev() {
-            let self_score = nodes[k].best_score;
-            for j in (k + 1)..nodes.len() {
-                let left = init_hsps[nodes[k].init_index];
-                let right = init_hsps[nodes[j].init_index];
-                let left_len = left.ungapped_data.length;
-                let q_diff = right.ungapped_data.q_start - left.ungapped_data.q_start + left_len;
-                let s_diff = right.ungapped_data.s_start - left.ungapped_data.s_start + left_len;
-                if s_diff < 0 {
-                    continue;
-                }
-
-                let mut new_score = self_score + nodes[j].best_score;
-                new_score += (q_diff.min(s_diff) * 3).min(word_cutoff_scores[context_idx]);
-                new_score -= (q_diff - s_diff).abs().max(1);
-                new_score -= gap_open;
-
-                if new_score > nodes[k].best_score {
-                    nodes[k].best_score = new_score;
-                    nodes[k].next_index = Some(j);
-                }
-            }
-        }
-
-        for node in nodes.iter() {
-            if node.best_score - gap_score + word_cutoff_scores[context_idx] - 1
-                < hit_cutoff_scores[context_idx]
-            {
-                keep[node.init_index] = false;
-            }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3551-3636
+        let word_cutoff = word_cutoff_scores[context_idx];
+        let best_scores = chain_scores.best_scores(&init_hsps[start..end], word_cutoff, gap_open);
+        for (kept, &best_score) in keep[start..end].iter_mut().zip(best_scores) {
+            *kept = best_score - gap_score + word_cutoff > hit_cutoff_scores[context_idx];
         }
     }
 
@@ -5499,6 +5461,39 @@ fn looks_tax_names_up(
         .of_formats(outputs.formats.iter().map(|format| format.outfmt))
 }
 
+/// What the RPS programs of blastp's driver do between their options and the opening of the
+/// database (`open_search_database`), on the command line (`search_cli`) and in a search of the
+/// library (`search_database`) alike: deltablast gets the application's settings, with which it
+/// opens its domain database where its first domain search needs it, and rpsblast checks the
+/// database's frequency ratios (`rps_hooks::check_freq_ratio_file`).
+fn before_database(
+    args: &BlastpArgs,
+    resolved: &mut ResolvedBlastpArgs,
+    settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    if let Some(delta) = resolved.delta.as_deref() {
+        delta.set_settings(
+            settings.clone(),
+            looks_tax_names_up(args, resolved, outputs),
+        );
+    }
+    if resolved.rps_search.is_some() {
+        rps_hooks::check_freq_ratio_file(resolved, settings, outputs.diagnostics)?;
+    }
+    Ok(())
+}
+
+/// What follows the opening of the database, for the callers of `before_database`: rpsblast's
+/// `-num_threads 0` is one thread for each volume of the database.
+fn after_database(resolved: &mut ResolvedBlastpArgs, database: Option<&database::BlastpDatabase>) {
+    if let (Some(rps), Some(database)) = (resolved.rps_search.as_deref(), database) {
+        if rps.auto_threads {
+            resolved.num_threads = rps_hooks::volume_count(database);
+        }
+    }
+}
+
 /// What `search_cli` and `run_local_database` do after the options are processed and before the
 /// query: the opening of the database of `-db` (`list`: its taxid or seqid list, `None` for a
 /// search without `-db`), and what the requested reports ask of it. The open's lines that NCBI
@@ -5728,18 +5723,7 @@ fn search_cli(
     // query batch reads it (`ungapped_setup_failure`), and a run without a batch reads no file.
     args.matrix_search = Some(settings.matrix_search.clone());
     let mut resolved = args.check_options(outputs.diagnostics)?;
-    // deltablast opens its domain database where its first domain search needs it.
-    if let Some(delta) = resolved.delta.as_deref() {
-        delta.set_settings(
-            settings.clone(),
-            looks_tax_names_up(&args, &resolved, outputs),
-        );
-    }
-    // rpsblast: NCBI's check of the database's frequency ratios comes between the options and
-    // the database (`rps_hooks::check_freq_ratio_file`).
-    if resolved.rps_search.is_some() {
-        rps_hooks::check_freq_ratio_file(&mut resolved, &settings, outputs.diagnostics)?;
-    }
+    before_database(&args, &mut resolved, &settings, outputs)?;
     // The command line's run opens its database once (its own `HeldBlastp`).
     let database = open_search_database(
         &args,
@@ -5750,12 +5734,7 @@ fn search_cli(
         args.archive.as_ref(),
         &mut HeldBlastp::default(),
     )?;
-    // rpsblast `-num_threads 0`: one thread for each volume of the database.
-    if let (Some(rps), Some(database)) = (resolved.rps_search.as_deref(), database.as_ref()) {
-        if rps.auto_threads {
-            resolved.num_threads = rps_hooks::volume_count(database);
-        }
-    }
+    after_database(&mut resolved, database.as_ref());
     // psiblast sets its subjects up here, before the query (`psiblast_check_subject_letters`);
     // deltablast's subjects are searched together in its round 1 (`CPsiBl2Seq`'s one search of the
     // set), which warns of each subject without letters and runs (NCBI 2.17.0 probes `se1`,
@@ -6427,6 +6406,7 @@ fn search_database(
     args.matrix_search = Some(settings.matrix_search.clone());
     let args: &BlastpArgs = args;
     let mut resolved = resolve_for_formats(args, outputs)?;
+    before_database(args, &mut resolved, settings, outputs)?;
     let database = open_search_database(
         args,
         &mut resolved,
@@ -6437,6 +6417,7 @@ fn search_database(
         &mut *held,
     )?
     .ok_or_else(crate::blastinput::app::missing_subject_error)?;
+    after_database(&mut resolved, Some(&database));
     // The call's later searches read the database (`api::held`).
     held.search_opened(database, |database| {
         search_opened_database(args, resolved, database, query_records, query_end, outputs)
@@ -14869,7 +14850,11 @@ fn search_head<'a>(
         query_batch_skipped: &query_batch_skipped,
         query_chunk,
         reads,
-        rps_recount_identities: recounts_rps_identities(&requested_formats),
+        rps_recount_identities: args.rps_search.is_some()
+            && outputs
+                .formats
+                .iter()
+                .all(|format| rps_counts_again(args.app, format.outfmt)),
         database,
         subjects,
         x_soft_subjects,

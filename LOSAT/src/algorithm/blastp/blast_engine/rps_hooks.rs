@@ -243,9 +243,8 @@ pub(super) struct RpsSearchRun<'a> {
     /// (`rps_search::traceback::formatter_identities`). LOSAT's outfmt 0 and default tabular
     /// writers print the HSP's count, so the engine counts again for them; the tabular writer of
     /// a field list or outfmt 10 counts on the rows itself; the traceback's count says there which
-    /// subjects NCBI reads for `nident` alone (`tabular::needs_rows`). Decided once from the reports that the call
-    /// writes (`call_setup::requested_reports`: no `BlastpReport::CustomTabular`), so that the
-    /// count and the report read one decision.
+    /// subjects NCBI reads for `nident` alone (`tabular::needs_rows`). Decided once from the
+    /// formats that the search writes (`rps_counts_again`).
     pub(super) recount_identities: bool,
 }
 
@@ -477,6 +476,10 @@ pub(super) fn rps_search(
     // or DELTABLAST's main `-db` rounds.
     let mut state = database.rps_state();
     let state = &mut *state;
+    // Another scoring: the `.aux` has changed since the search that made the set-up.
+    if (state.setup.as_ref()).is_some_and(|setup| !setup.is_of(&rps.matrix_search, args.scoring)) {
+        state.setup = None;
+    }
     let setup = state.setup.get_or_insert_with(|| {
         RpsVolumeSetup::new(program)
             .with_scoring(&rps.matrix_search, args.scoring)

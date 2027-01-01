@@ -1,6 +1,7 @@
 use super::*;
 use crate::algorithm::pssm_search::rows::QueryPssm;
 use crate::core::blast_util::BLASTAA_SIZE;
+use crate::utils::random_tests::Random;
 
 /// A PSSM built from BLOSUM62's rows of `query` (NCBIstdaa): the PSSM kernels must then give
 /// the alignments of blastp's matrix kernels.
@@ -394,13 +395,8 @@ fn score_only_reference<R: PssmRows>(
 // a base past it.
 #[test]
 fn the_score_only_dp_equals_its_reference() {
-    let mut state = 7u64;
-    let mut next = |bound: u64| -> u64 {
-        state = state
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        (state >> 33) % bound
-    };
+    let mut random = Random::lcg(7);
+    let mut next = |bound: u64| random.below(bound);
     let mut scratch = PssmGapScratch::new();
     for case in 0..3000 {
         let length = 1 + next(120) as usize;
@@ -690,13 +686,8 @@ fn align_ex_reference<R: PssmRows>(
 // The score-only DP is checked on the same cases against its reference.
 #[test]
 fn align_ex_with_the_window_equals_its_reference() {
-    let mut state = 11u64;
-    let mut next = |bound: u64| -> u64 {
-        state = state
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        (state >> 33) % bound
-    };
+    let mut random = Random::lcg(11);
+    let mut next = |bound: u64| random.below(bound);
     let mut scratch = PssmGapScratch::new();
     for case in 0..4000 {
         let length = 1 + next(120) as usize;

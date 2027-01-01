@@ -103,6 +103,8 @@ mod library_html_posts;
 mod library_out_taxdb;
 #[path = "../library_resolve.rs"]
 mod library_resolve;
+#[path = "../library_rps.rs"]
+mod library_rps;
 #[path = "../library_search_read.rs"]
 mod library_search_read;
 #[path = "../library_strategy.rs"]

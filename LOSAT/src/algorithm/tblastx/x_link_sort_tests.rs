@@ -2,6 +2,7 @@ use super::super::rev_compare_hsps_tbx;
 use super::super::tests::mock_hit;
 use super::*;
 use crate::algorithm::tblastx::blast_gapalign::score_compare_ungapped_hits_ncbi;
+use crate::utils::random_tests::Random;
 
 type Compare = fn(&UngappedHit, &UngappedHit) -> Ordering;
 
@@ -13,25 +14,11 @@ const COMPARATORS: [(&str, Compare); 4] = [
     ("s_FwdCompareHSPsTransl", fwd_compare_hsps_transl),
 ];
 
-/// xorshift64, for reproducible random lists (as in `x_hsp_inplace.rs`).
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n.max(1)
-    }
-}
-
 const FRAMES: [i8; 6] = [1, 2, 3, -1, -2, -3];
 
 /// `n` random HSPs of two queries. A small `span` gives few distinct offsets and scores, so
 /// many HSPs that a comparator calls equal; every record differs in `hsp_list_order`.
-fn random_hits(rng: &mut Rng, n: usize, span: u64) -> Vec<UngappedHit> {
+fn random_hits(rng: &mut Random, n: usize, span: u64) -> Vec<UngappedHit> {
     (0..n)
         .map(|index| {
             let q0 = rng.below(span) as usize;
@@ -40,7 +27,7 @@ fn random_hits(rng: &mut Rng, n: usize, span: u64) -> Vec<UngappedHit> {
             let s_len = 4 + rng.below(3) as usize;
             let score = 38 + rng.below(span.min(40)) as i32;
             let mut hit = mock_hit(q0, q0 + q_len, s0, s0 + s_len, score);
-            hit.ctx_idx = u32::try_from(rng.below(12)).unwrap();
+            hit.ctx_idx = u32::try_from(rng.below(12_u64)).unwrap();
             hit.q_idx = (hit.ctx_idx as usize / 6) as u32;
             hit.q_frame = FRAMES[hit.ctx_idx as usize % 6];
             hit.s_frame = FRAMES[rng.below(6) as usize];
@@ -52,7 +39,7 @@ fn random_hits(rng: &mut Rng, n: usize, span: u64) -> Vec<UngappedHit> {
 
 /// The lists the sorts are tried on: random, already in the comparator's order, and in the
 /// reverse of it (whole runs that descend, with equal neighbours inside them).
-fn arrangements(rng: &mut Rng, n: usize, span: u64, compare: Compare) -> Vec<Vec<UngappedHit>> {
+fn arrangements(rng: &mut Random, n: usize, span: u64, compare: Compare) -> Vec<Vec<UngappedHit>> {
     let random = random_hits(rng, n, span);
     let mut ascending = random.clone();
     ascending.sort_by(compare);
@@ -91,7 +78,7 @@ fn the_comparators_are_total_preorders() {
         |a, b| fwd_compare_hsps_transl(a, b).then_with(|| rev_compare_hsps_transl(a, b));
     let mut all = COMPARATORS.to_vec();
     all.push(("composite of the final sort", composite));
-    let mut rng = Rng(0x243F_6A88_85A3_08D3);
+    let mut rng = Random::xorshift(0x243F_6A88_85A3_08D3);
     for (name, compare) in all {
         let hits = random_hits(&mut rng, 60, 2);
         let mut equal_pairs = 0usize;
@@ -129,7 +116,7 @@ fn the_comparators_are_total_preorders() {
 #[test]
 fn the_index_order_is_todays_at_any_number_of_threads() {
     let short: [usize; 11] = [0, 1, 2, 3, 20, 21, 1999, 2000, 2001, 3999, 4001];
-    let mut rng = Rng(0x0123_4567_89AB_CDEF);
+    let mut rng = Random::xorshift(0x0123_4567_89AB_CDEF);
     for (name, compare) in COMPARATORS {
         // (threshold, list, today's index order)
         let mut cases: Vec<(usize, Vec<UngappedHit>, Vec<usize>)> = Vec::new();
@@ -190,7 +177,7 @@ fn the_index_order_is_todays_at_any_number_of_threads() {
 // vector".
 #[test]
 fn the_index_order_is_todays_from_any_starting_order() {
-    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     for (name, compare) in COMPARATORS {
         for n in [50usize, 2500, 12_000] {
             let hits = random_hits(&mut rng, n, 6);
@@ -243,7 +230,7 @@ fn one_composite_sort_equals_the_two_sorts_in_sequence() {
             rev_compare_hsps_tbx,
         ),
     ];
-    let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+    let mut rng = Random::xorshift(0xD1B5_4A32_D192_ED03);
     for (pair_index, (name, first, second)) in pairs.into_iter().enumerate() {
         let mut disagree = 0usize;
         let mut second_ties_only = 0usize;
@@ -305,7 +292,7 @@ fn one_composite_sort_equals_the_two_sorts_in_sequence() {
 #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
 #[test]
 fn the_board_sort_is_todays() {
-    let mut rng = Rng(0x1319_8A2E_0370_7344);
+    let mut rng = Random::xorshift(0x1319_8A2E_0370_7344);
     for threads in [2usize, 8] {
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(threads)

@@ -38,7 +38,7 @@ FIXTURES = ENGINE / "tests/fixtures/winmask_blastn"
 COUNTS = ENGINE / "tests/winmask/counts/mg1655_u9.obinary"
 TEXT_COUNTS = ENGINE / "tests/winmask/text_counts.tsv"
 WORK = ENGINE / "target/winmask_blastn"
-# NCBI reads these and each one changes the batches or the report (tests/blastn_regression_fixtures.py).
+# NCBI reads these and each one changes the batches or the report (tests/regression_harness.py).
 REPORT_ENV = ("BL2SEQ_LEGACY", "CTOOLKIT_COMPATIBLE", "OLD_FSC", "BATCH_SIZE", "CHUNK_SIZE", "ADAPTIVE_CBS",
               "OVERLAP_CHUNK_SIZE", "PRE_FETCH_SEQS_LIMIT")
 

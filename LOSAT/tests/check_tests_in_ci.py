@@ -4,9 +4,8 @@
 No NCBI counterpart: this checks LOSAT's own CI wiring, not ported behavior.
 
 The SWEBOK audit of 2026-11-04 (KA5) found five `test_*.py` files with 35 tests
-that no workflow ran (`test_audit_blastp_v010.py`, `test_audit_tblastx_v010.py`,
-`test_benchmark_wasm_threading.py`, `test_certify_blastn_v010.py`,
-`test_compare_blastn_parity.py`), so a change to the tools they test could break
+that no workflow ran (among them `test_audit_blastp_v010.py`, `test_audit_tblastx_v010.py`,
+`test_certify_blastn_v010.py` and `test_compare_blastn_parity.py`), so a change to the tools they test could break
 them unseen. The review of this check on 2026-11-07 found
 `LOSAT/tests/test_benchmark_wasi_reuse.js` (the test of the Wasm benchmark runner) unrun;
 `wasm-threading.yml`, which the nightly workflow calls, has run it since 2026-11-08, and

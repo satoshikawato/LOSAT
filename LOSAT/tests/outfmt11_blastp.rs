@@ -14,13 +14,16 @@
 //! nothing written, rc 0), and the `-parse_deflines` runs of line RG-KB item 12i-d3 (`na_*`): a
 //! `-subject` record whose Seq-id is a `pir` or `prf` accession alone, which NCBI's scope finds as
 //! a record before it that holds that name alone (`gb||AB12`) or not, by the Seq-ids of the run's
-//! `-subject` records and of the queries of its first batch. The runs of that kind that LOSAT still
-//! refuses keep NCBI's bytes in `tests/fixtures/outfmt11/na_<case>.out` (`KEPT_REFUSALS`).
+//! `-subject` records and of the queries of its first batch. BLASTP lists each record as itself
+//! (#2709). The runs of that kind that the other programs refuse keep NCBI's bytes in
+//! `tests/fixtures/outfmt11/na_<case>.out` (`KEPT_REFUSALS`).
 //!
 //! Frozen bytes: `tests/fixtures/outfmt11/bp_<case>.out` and `.err`, written by NCBI's `blastp
 //! -num_threads 1 <args> -outfmt 11` run from `LOSAT/` with the case's environment
 //! (S/of8/scripts/freeze_outfmt11_bp_tests.sh of the line OF8 records; the `na_*` cases: three
-//! equal runs of NCBI BLAST+ 2.17.0 on ws, line RG-KB item 12i-d3, 2026-12-23 and 2026-12-24).
+//! equal runs of NCBI BLAST+ 2.17.0 on ws, line RG-KB item 12i-d3, 2026-12-23 and 2026-12-24; of
+//! the 12 whose archive held another record or the query in a hit's place, NCBI's run with other
+//! ids: see [`name_alone`]).
 //! Every case runs at 1, 4, 8 and 16 threads and, with the query-block search forced
 //! (`LOSAT_X_BPQBLOCK=1`, a block of one batch), must give the same bytes: the archive of each
 //! batch is the same document in or out of a block, and the run-level state (the last
@@ -122,9 +125,17 @@ const BATCH_OF_TWO: (&str, &str) = ("BATCH_SIZE", "40");
 const BATCH_OF_THREE: (&str, &str) = ("BATCH_SIZE", "60");
 
 /// A `-parse_deflines` run of line RG-KB item 12i-d3 (`na_*` inputs): `-subject` records that hold
-/// `pir|AB12|` or `prf|AB12|` after a record that holds the name alone `gb||AB12`, whose archive
+/// `pir|AB12|` or `prf|AB12|` after a record that holds the name alone `gb||AB12`. NCBI's archive
 /// lists that record or the `pir` record itself by the Seq-ids that the run's `-subject` records
-/// and the queries of its first batch hold (`report::db_subject::archive_listed`), at every batch.
+/// and the queries of its first batch hold, at every batch, and the query `gb|AB34|NAMEX` for the
+/// `-subject` record of its id. BLASTP lists the record that was hit (PD-LOSAT-NCBI-DEFECTS #2709).
+///
+/// The 12 cases where NCBI's archive of the files as they are differs (`q_s1`, `q_p1`, `q_s5c`,
+/// `q_s5t`, `q_s5p`, `b20_q2_s1`, `b20_qqn_s1`, `b40_q2nq_s1`, `qn_s3a` to `qn_s3d`) hold NCBI
+/// BLAST+ 2.17.0's archive of 2027-01-02 with the `-subject` ids set apart (`lcl|ZZ12|gb||ZZ12`,
+/// `pir|YY12|`, `prf|YY12|`, `gb|ZZ34|NQMEX`, as long as the old ones) and the old ids put back in
+/// its output. The same run of the other 11 cases gives the bytes that NCBI writes with the ids as
+/// they are.
 /// `BATCH_OF_ONE` reads each 26-letter query as a batch of its own, `BATCH_OF_TWO` two queries
 /// (52 letters) and `BATCH_OF_THREE` three (78) to a batch.
 const fn name_alone(
@@ -259,8 +270,8 @@ const CASES: &[Case] = &[
         &[],
         0,
     ),
-    // The record of the name alone twice (no Seq-id of the run holds an `AB` accession in the
-    // GenBank tree), also for `prf`, a third record of another prefix (`gb|CD34|`), a packed
+    // NCBI lists the record of the name alone twice (no Seq-id of the run holds an `AB` accession
+    // in the GenBank tree), also for `prf`, a third record of another prefix (`gb|CD34|`), a packed
     // accession of another tree (`tpg|AB34|`) or of the GenBank tree (`gb|AB345678|`), two
     // queries of two batches, and a query `gb|AB34|NAMEX` after the first batch: the first of the
     // second batch, of one query or of two (the first archive's find is listed at every batch).
@@ -277,8 +288,8 @@ const CASES: &[Case] = &[
         "na_q2nq.faa",
         "na_s1.faa",
     ),
-    // The `pir` or `prf` record itself: a `-subject` record after or before it (with or without
-    // hits) or a query of the first batch holds `gb|AB34|NAMEX` (`emb|` too, in any letter case),
+    // NCBI lists the `pir` or `prf` record itself: a `-subject` record after or before it (with or
+    // without hits) or a query of the first batch holds `gb|AB34|NAMEX` (`emb|` too, in any letter case),
     // also as the last query of a first batch of three, whose second archive lists it so too.
     name_alone("na_q_s3a", &[], "na_q.faa", "na_s3a.faa"),
     name_alone("na_q_s3b", &[], "na_q.faa", "na_s3b.faa"),
@@ -374,8 +385,7 @@ fn query_blocks_do_not_change_the_archives() {
 /// NCBI BLAST+ 2.17.0 writes the archive frozen in `tests/fixtures/outfmt11/na_<name>.out` (its
 /// `-num_threads 1` run from `LOSAT/` with `env`; standard error empty).
 /// `UNSURE_FIND`: the `-subject` record `pir|AB12|` after the record `lcl|AB12|gb||AB12` in the
-/// searches other than blastp and tblastx, whose archives list every record as itself
-/// (`report::db_subject::archive_listed`).
+/// searches other than blastp and tblastx, whose archives list every record as itself.
 struct Kept {
     name: &'static str,
     program: &'static str,

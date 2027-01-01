@@ -889,8 +889,8 @@ pub(crate) fn x_scan_bytes<'a>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:774-800
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:500-515
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516-606
-// word_finder is the original port of this loop for one subject; LOSAT_X_BXDIAGSHADOW and the
-// unit tests of the faster loops compare them with it.
+// word_finder is the original port of this loop for one subject; the unit tests of the
+// faster loops compare them with it.
 /// The reference word finder (the loop of NCBI's BlastAaWordFinder_TwoHit /
 /// _OneHit for one subject), kept verbatim.
 pub(crate) fn word_finder(
@@ -950,7 +950,7 @@ pub(super) fn word_finder_bx_of<S: BxScoring>(
 /// [`word_finder`] with the matrix of `scoring`: BLOSUM62's is `word_finder` itself.
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-pub(super) fn word_finder_any<S: BxScoring>(
+fn word_finder_any<S: BxScoring>(
     scoring: S,
     batch: &PreparedQueryBatch,
     parameters: &[ContextParameters],

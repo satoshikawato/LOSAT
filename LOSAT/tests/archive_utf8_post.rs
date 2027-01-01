@@ -228,29 +228,13 @@ fn child_calls() {
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
 
-/// Removes from `command` the variables that change what the reader prefetches or how it
-/// batches, and LOSAT's and NCBI's switches: it runs with none of them but those its caller sets.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
-/// (`cargo test --all-features`, as in CI) needs that file name, and it selects nothing.
-fn without_reader_variables(command: &mut Command) {
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && text != "LOSAT_BLASTX_WORKER_LOG")
-            || text.starts_with("NCBI")
-            || matches!(&*text, "PRE_FETCH_SEQS_LIMIT" | "BATCH_SIZE" | "BLASTDB")
-        {
-            command.env_remove(name);
-        }
-    }
-}
-
 /// Every environment of `ENVS` in a child process (`child_calls`), with none of the variables
 /// that change what the reader prefetches or how it batches but its own.
 #[test]
 fn the_archive_after_another_format_posts_where_its_own_run_does() {
     for (label, vars) in ENVS {
         let mut command = Command::new(std::env::current_exe().expect("test binary"));
-        without_reader_variables(&mut command);
+        crate::support::clean(&mut command);
         let test = match module_path!().split_once("::") {
             Some((_, path)) => format!("{path}::child_calls"),
             None => "child_calls".to_string(),
@@ -306,13 +290,12 @@ fn deltablast_archive_posts_where_ncbi_does() {
         .collect();
     let mut differences = Vec::new();
     for (iterations, limit, count, posted) in DELTABLAST_RUNS {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-        without_reader_variables(&mut command);
+        let mut command = crate::support::losat();
         if let Some(limit) = limit {
             command.env("PRE_FETCH_SEQS_LIMIT", limit);
         }
         let mut child = command
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .current_dir(crate::support::crate_dir())
             .args(["deltablast", "-db", database, "-rpsdb", DELTABLAST_RPSDB])
             .args([
                 "-evalue",

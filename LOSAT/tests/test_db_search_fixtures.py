@@ -455,6 +455,72 @@ class ShortBtdTest(unittest.TestCase):
             self.assertEqual(rule(ncbi, losat), (ncbi, losat))
 
 
+class CountedRowTests(unittest.TestCase):
+    """The judge of the `ncbi-pident` rows (`counted_row`): NCBI's run with `pident` stands for its 0 of `nident` alone."""
+
+    def problems(self, outfmt: str, own: bytes, wide: bytes | None, part: str = "ncbi-pident",
+                 frozen: bytes | None = None) -> tuple[list[str], bytes | None]:
+        digest = db_search_fixtures.sha256(frozen or wide or b"")
+        row = {"row_id": "r", "outfmt": outfmt, "covers": f"x | {part}", "side_sha256": f".pident.out={digest}"}
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(db_search_fixtures, "FROZEN", Path(folder)):
+            (Path(folder) / "r.out").write_bytes(own)
+            if wide is not None:
+                (Path(folder) / "r.pident.out").write_bytes(wide)
+            return (db_search_fixtures.counted_problems(row),
+                    db_search_fixtures.counted_stdout(row) if wide is not None else None)
+
+    def test_the_marker_is_a_part_of_covers(self):
+        for covers, counted in [("x | ncbi-pident", True), ("x | ncbi-pident | y", True), ("ncbi-pident", False),
+                                ("x ncbi-pident", False), ("x | ncbi-pident but lines 2", True),
+                                ("x | ncbi-pident but lines", False), ("x | ncbi-pident-more", False)]:
+            self.assertEqual(db_search_fixtures.counted_row({"covers": covers}), counted)
+        self.assertEqual(db_search_fixtures.counted_kept({"covers": "x | ncbi-pident but lines 2,11 | y"}), [2, 11])
+        self.assertEqual(db_search_fixtures.counted_kept({"covers": "x | ncbi-pident"}), [])
+
+    def test_the_lines_of_another_record_stay_ncbis(self):
+        own, wide = b"q\to\t0\nq\tQuery_1\t0\n", b"q\to\t300\t100.0\nq\tQuery_1\t300\t100.0\n"
+        kept = "ncbi-pident but lines "
+        self.assertEqual(self.problems("6 qseqid sseqid nident", own, wide, kept + "2"),
+                         ([], b"q\to\t300\nq\tQuery_1\t0\n"))
+        for lines in ("1,2", "3"):  # nothing differs; no such line
+            self.assertEqual(len(self.problems("6 qseqid sseqid nident", own, wide, kept + lines)[0]), 1, lines)
+        # NCBI's count there may be above 0 (a holder's), and its E-value another one with `pident` (a PSSM made of the
+        # subjects as each table's lookups left them). A line that is the same in both runs needs no exception.
+        self.assertEqual(self.problems("6 nident", b"0\n2\n", b"3\t9.5\n59\t9.5\n", kept + "2"), ([], b"3\n2\n"))
+        self.assertEqual(self.problems("6 nident", b"0\n4\n", b"3\t9.5\n4\t9.5\n", kept + "2")[0],
+                         ["line 2 stays NCBI's, but the run with pident has the same line"])
+        own, wide = b"0\t1.0\n2\t1e-31\n", b"3\t1.0\t9.5\n59\t3e-45\t9.5\n"
+        self.assertEqual(self.problems("6 nident evalue", own, wide, kept + "2"), ([], b"3\t1.0\n2\t1e-31\n"))
+        self.assertEqual(len(self.problems("6 nident evalue", own, wide)[0]), 1)
+
+    def test_the_manifest_holds_the_hash_of_the_run_with_pident(self):
+        found, _ = self.problems("6 qseqid nident", b"q\t0\n", b"q\t4\t9.5\n", frozen=b"q\t3\t9.5\n")
+        self.assertEqual(found, ["side_sha256 is not the hash of the frozen r.pident.out"])
+
+    def test_the_run_with_pident_replaces_the_zeros(self):
+        for outfmt, own, wide, shown in [
+                ("6 qseqid nident evalue", b"q\t0\t1.0\nq\t7\t2.0\n", b"q\t3\t1.0\t9.5\nq\t7\t2.0\t50.0\n",
+                 b"q\t3\t1.0\nq\t7\t2.0\n"),
+                ("10 nident frames", b"0,0/0\n", b"3,1/1,9.5\n", b"3,1/1\n"),
+                ("7 qseqid nident", b"# Fields: query id, identical\n# 1 hits found\nq\t0\n",
+                 b"# Fields: query id, identical, % identity\n# 1 hits found\nq\t3\t9.5\n",
+                 b"# Fields: query id, identical\n# 1 hits found\nq\t3\n"),
+                ("6 qseqid nident", b"q\t0\n\nSearch has CONVERGED!\n", b"q\t3\t9.5\n\nSearch has CONVERGED!\n",
+                 b"q\t3\n\nSearch has CONVERGED!\n")]:
+            self.assertEqual(self.problems(outfmt, own, wide), ([], shown))
+
+    def test_other_differences_and_other_tables_are_problems(self):
+        for outfmt, own, wide in [
+                ("6 qseqid nident", b"q\t0\n", None),  # no run with pident
+                ("6 qseqid nident", b"q\t3\n", b"q\t3\t9.5\n"),  # nothing differs
+                ("6 qseqid nident", b"q\t2\n", b"q\t3\t9.5\n"),  # NCBI's count is not 0
+                ("6 qseqid nident", b"q\t0\n", b"p\t3\t9.5\n"),  # another field differs
+                ("6 qseqid nident", b"q\t0\n", b"q\t3\t9.5\nq\t3\t9.5\n"),  # another number of rows
+                ("6 qseqid nident pident", b"q\t0\t0\n", b"q\t3\t9.5\t9.5\n"), ("6 qseqid", b"q\n", b"q\t9.5\n"),
+                ("5 nident", b"0\n", b"3\t9.5\n")]:
+            self.assertEqual(len(self.problems(outfmt, own, wide)[0]), 1, (outfmt, own, wide))
+
+
 class OwnIdTests(unittest.TestCase):
     """The judge of the `ncbi-own` rows (ncbi_own.py); `own-proof` runs it against NCBI's frozen bytes."""
 

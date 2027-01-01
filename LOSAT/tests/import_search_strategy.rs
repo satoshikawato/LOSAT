@@ -26,17 +26,13 @@
 //! "Q1=C"; NCBI prints every alignment once per thread or aborts): the runs at 2, 4 and 8 threads
 //! write the frozen `-num_threads 1` bytes.
 
-use std::path::PathBuf;
+use crate::support::reports::{in_losat_words, without_sam_cl};
+use crate::support::{crate_dir, losat, makeblastdb, scratch};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-const BIN: &str = env!("CARGO_BIN_EXE_losat");
-
-fn engine() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
-
 fn fixtures() -> PathBuf {
-    engine().join("tests/fixtures/strategy/import")
+    crate_dir().join("tests/fixtures/strategy/import")
 }
 
 struct Case {
@@ -78,95 +74,59 @@ fn frozen(name: &str) -> Vec<u8> {
     if matches!(name, "-" | "absent") {
         return Vec::new();
     }
-    crate::outfmt11_blastx::expected_losat_bytes(
-        std::fs::read(fixtures().join("bytes").join(name)).expect("frozen bytes"),
-    )
+    in_losat_words(&fixtures().join("bytes").join(name))
 }
 
-/// One run of the case from `LOSAT/` without LOSAT's switches and batch variables; standard
-/// input is empty.
-fn run(case: &Case, threads: Option<&str>) -> Output {
-    command(case, threads).output().expect("run losat")
+/// One run of the case from `LOSAT/`; standard input is empty. `files` is the directory of the
+/// files of `-out` and `-logfile` of a row that names one.
+fn run(case: &Case, threads: Option<&str>, files: Option<&Path>) -> Output {
+    command(case, threads, files).output().expect("run losat")
 }
 
-/// The file of `-out` of a row that names it (`{out}`), one per row and test process.
-fn out_file(case: &Case) -> Option<PathBuf> {
-    row_file(case, "{out}", "out")
+/// The file of `-out` of a row that names it (`{out}`), in the directory `files`.
+fn out_file(case: &Case, files: Option<&Path>) -> Option<PathBuf> {
+    row_file(case, files, "{out}", "out")
 }
 
-/// The file of `-logfile` of a row that names it (`{log}`), one per row and test process.
-fn log_file(case: &Case) -> Option<PathBuf> {
-    row_file(case, "{log}", "log")
+/// The file of `-logfile` of a row that names it (`{log}`), in the directory `files`.
+fn log_file(case: &Case, files: Option<&Path>) -> Option<PathBuf> {
+    row_file(case, files, "{log}", "log")
 }
 
 /// The file that the word `word` of a row stands for, named with `kind`.
-fn row_file(case: &Case, word: &str, kind: &str) -> Option<PathBuf> {
+fn row_file(case: &Case, files: Option<&Path>, word: &str, kind: &str) -> Option<PathBuf> {
     case.args.iter().any(|arg| arg == word).then(|| {
-        let name = format!("losat_import_{}_{}.{kind}", std::process::id(), case.name);
-        std::env::temp_dir().join(name)
+        let name = format!("losat_import_{}.{kind}", case.name);
+        files.expect("a directory for the row's file").join(name)
     })
 }
 
 /// The command of [`run`].
-fn command(case: &Case, threads: Option<&str>) -> Command {
+fn command(case: &Case, threads: Option<&str>, files: Option<&Path>) -> Command {
     let ss = fixtures().join("ss");
     let ss = ss.to_str().expect("UTF-8 path");
-    let mut command = Command::new(BIN);
+    let mut command = losat();
     command
-        .current_dir(engine())
+        .current_dir(crate_dir())
         .arg(&case.program)
         .args(case.args.iter().map(|arg| match arg.as_str() {
-            "{out}" => out_file(case).expect("the file of {out}").into(),
-            "{log}" => log_file(case).expect("the file of {log}").into(),
+            "{out}" => out_file(case, files).expect("the file of {out}").into(),
+            "{log}" => log_file(case, files).expect("the file of {log}").into(),
             _ => std::ffi::OsString::from(arg.replace("{ss}", ss)),
         }))
         .stdin(Stdio::null());
     if let Some(threads) = threads {
         command.args(["-num_threads", threads]);
     }
-    for (name, _) in std::env::vars() {
-        if name.starts_with("LOSAT_X_")
-            || matches!(
-                name.as_str(),
-                "ARCHIVE_FORMAT" | "BATCH_SIZE" | "CHUNK_SIZE" | "BLASTDB"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
     command
 }
 
-/// The SAM document `document` without the CL tag of its `@PG` line: the bytes from the `\tCL:`
-/// after `\n@PG\tID:0\tVN:` up to the line's `\tPN:` tag (the rule of `freeze_b3.py`
-/// `without_sam_cl`).
-fn without_sam_cl(document: &[u8]) -> Vec<u8> {
-    let find = |needle: &[u8], from: usize| {
-        document
-            .get(from..)?
-            .windows(needle.len())
-            .position(|window| window == needle)
-            .map(|at| at + from)
-    };
-    let Some(pg) = find(b"\n@PG\tID:0\tVN:", 0) else {
-        return document.to_vec();
-    };
-    let line_end = find(b"\n", pg + 1).unwrap_or(document.len());
-    let Some(cl) = find(b"\tCL:", pg + 1).filter(|&at| at < line_end) else {
-        return document.to_vec();
-    };
-    let Some(pn) = find(b"\tPN:", cl).filter(|&at| at < line_end) else {
-        return document.to_vec();
-    };
-    [&document[..cl], &document[pn..]].concat()
-}
-
 fn check(case: &Case, threads: Option<&str>) {
-    let mut output = run(case, threads);
-    if let Some(path) = out_file(case) {
+    let files = scratch("losat_import_row");
+    let mut output = run(case, threads, Some(&files));
+    if let Some(path) = out_file(case, Some(&files)) {
         assert!(output.stdout.is_empty(), "{}: standard output", case.name);
         let written = std::fs::read(&path).ok();
-        let _ = std::fs::remove_file(&path);
         assert_eq!(
             written.is_some(),
             case.out != "absent",
@@ -175,10 +135,9 @@ fn check(case: &Case, threads: Option<&str>) {
         );
         output.stdout = written.unwrap_or_default();
     }
-    if let Some(path) = log_file(case) {
+    if let Some(path) = log_file(case, Some(&files)) {
         assert!(output.stderr.is_empty(), "{}: standard error", case.name);
         output.stderr = std::fs::read(&path).expect("the file of -logfile");
-        let _ = std::fs::remove_file(&path);
     }
     let sam = case
         .args
@@ -296,7 +255,7 @@ fn a_strategy_value_that_losat_does_not_run_is_refused_in_losat_words() {
             out: "-".to_string(),
             err: "-".to_string(),
         };
-        let output = run(&case, None);
+        let output = run(&case, None, None);
         let stderr = String::from_utf8_lossy(&output.stderr);
         let expected_stdout = match expected_prolog {
             Some(name) => {
@@ -387,7 +346,7 @@ fn a_refusal_of_another_programs_strategy_names_the_running_application() {
             out: "-".to_string(),
             err: warnings.to_string(),
         };
-        let output = run(&case, None);
+        let output = run(&case, None, None);
         let stderr = String::from_utf8_lossy(&output.stderr);
         let want = String::from_utf8(frozen(&case.err)).expect("UTF-8 warnings");
         let refusal = stderr.strip_prefix(want.as_str());
@@ -465,7 +424,7 @@ fn other_refusals_of_another_programs_strategy_name_the_running_application() {
             out: "-".to_string(),
             err: "-".to_string(),
         };
-        let mut command = command(&case, None);
+        let mut command = command(&case, None, None);
         if subject.is_some() {
             command.env("BL2SEQ_LEGACY", "1");
         }
@@ -528,7 +487,7 @@ fn other_refusals_of_another_programs_strategy_name_the_running_application() {
                 out: "-".to_string(),
                 err: "-".to_string(),
             };
-            let output = run(&case, None);
+            let output = run(&case, None, None);
             let stderr = String::from_utf8_lossy(&output.stderr);
             let app = program.to_ascii_uppercase();
             let refusal = |name: &str| format!("Error: {name} {words}");
@@ -588,7 +547,10 @@ fn ncbis_posts_of_a_failed_report_name_the_running_application() {
             out: "-".to_string(),
             err: err.to_string(),
         };
-        let output = run(&case, None);
+        let output = command(&case, None, None)
+            .env_remove("LOSAT_BLASTX_WORKER_LOG")
+            .output()
+            .expect("run losat");
         let want = frozen(&case.err);
         // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
         assert!(
@@ -610,30 +572,6 @@ fn ncbis_posts_of_a_failed_report_name_the_running_application() {
         }
     }
     assert!(failed.is_empty(), "{failed:#?}");
-}
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "losat_import_search_strategy_{tag}_{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("create temp dir");
-        Self(dir)
-    }
-
-    fn path(&self) -> &std::path::Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }
 
 /// The strategy file `file` of `ss/` with the positions `start` and `end` (counted from 0, the last
@@ -669,7 +607,7 @@ fn with_query_range(file: &str, start: Option<i32>, end: Option<i32>) -> String 
 /// strategy with that range as `-query_loc`, whose bytes the rows `I.*.qloc.*` hold as NCBI's.
 #[test]
 fn a_saved_query_range_is_searched_to_its_last_letter() {
-    let dir = TempDir::new("range");
+    let dir = scratch("losat_import_search_strategy_range");
     let strategy = dir.path().join("strategy.ss");
     let strategy = strategy.to_str().expect("UTF-8 path");
     let import = |file: &str, more: &[&str]| {
@@ -686,7 +624,7 @@ fn a_saved_query_range_is_searched_to_its_last_letter() {
             out: "-".to_string(),
             err: "-".to_string(),
         };
-        run(&case, None)
+        run(&case, None, None)
     };
     let write = |file: &str, start, end| {
         std::fs::write(strategy, with_query_range(file, start, end)).expect("write the strategy")
@@ -758,7 +696,7 @@ fn a_saved_query_range_is_searched_to_its_last_letter() {
 /// NCBI BLAST+ 2.17.0.
 #[test]
 fn blastn_negative_window_short_subjects_in_database_match_ncbi() {
-    let dir = TempDir::new("bn_short_subj");
+    let dir = scratch("losat_import_search_strategy_bn_short_subj");
     let ss = fixtures().join("ss/s4.blastn.short_subj.ss");
     let want_a = frozen(
         cases()
@@ -782,8 +720,8 @@ fn blastn_negative_window_short_subjects_in_database_match_ncbi() {
         ("dbB", "short_subj_B.fna", &want_b),
     ] {
         let db = dir.path().join(label);
-        let mk = Command::new(BIN)
-            .current_dir(engine())
+        let mk = losat()
+            .current_dir(crate_dir())
             .args([
                 "makeblastdb",
                 "-in",
@@ -798,8 +736,8 @@ fn blastn_negative_window_short_subjects_in_database_match_ncbi() {
             .expect("makeblastdb");
         assert!(mk.status.success(), "{label} makeblastdb: {mk:?}");
         for threads in ["1", "4"] {
-            let out = Command::new(BIN)
-                .current_dir(engine())
+            let out = losat()
+                .current_dir(crate_dir())
                 .args([
                     "blastn",
                     "-import_search_strategy",
@@ -829,7 +767,7 @@ fn blastn_negative_window_short_subjects_in_database_match_ncbi() {
 /// for both `-subject` and `-db` at 1 and 4 threads.
 #[test]
 fn blastp_negative_window_searches_subject_over_5m_residues_as_ncbi() {
-    let dir = TempDir::new("bp_long5m");
+    let dir = scratch("losat_import_search_strategy_bp_long5m");
     let motif = b"MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPCNLWICWIPKEMATPGWWNTDTLHMSEMGLWMHKYPKCMCVMVRPTDQSLRHWKIMHDANFEKLKIFHYMVGHGRTASEG";
     let mut seq = vec![b'A'; 5_000_500];
     for pos in [100usize, 4_999_880, 5_000_200] {
@@ -846,21 +784,7 @@ fn blastp_negative_window_searches_subject_over_5m_residues_as_ncbi() {
         f.write_all(b"\n").expect("write");
     }
     let db = dir.path().join("long5m");
-    let mk = Command::new(BIN)
-        .current_dir(engine())
-        .args([
-            "makeblastdb",
-            "-in",
-            fasta.to_str().expect("utf8"),
-            "-dbtype",
-            "prot",
-            "-out",
-            db.to_str().expect("utf8"),
-        ])
-        .stdin(Stdio::null())
-        .output()
-        .expect("makeblastdb");
-    assert!(mk.status.success(), "makeblastdb: {mk:?}");
+    makeblastdb(&fasta, "prot", &db, &[]);
 
     // Frozen NCBI BLAST+ 2.17.0 `-num_threads 1` bytes (identical for `-subject` and `-db`).
     let want_out = concat!(
@@ -879,8 +803,8 @@ fn blastp_negative_window_searches_subject_over_5m_residues_as_ncbi() {
         ("-db", db.to_str().expect("utf8")),
     ] {
         for threads in ["1", "4"] {
-            let out = Command::new(BIN)
-                .current_dir(engine())
+            let out = losat()
+                .current_dir(crate_dir())
                 .args([
                     "blastp",
                     "-import_search_strategy",
@@ -1014,7 +938,7 @@ fn tblastn_db_hard_mask_merges_frame_over_5m_residues_as_ncbi() {
         }
     };
 
-    let dir = TempDir::new("tbn_hard_long5m");
+    let dir = scratch("losat_import_search_strategy_tbn_hard_long5m");
     let mut rng = Mt19937::seed(1640);
     let mut seq: Vec<u8> = (0..15_600_003).map(|_| rng.next_base()).collect();
     let mut nt = Vec::with_capacity(motif.len() * 3);
@@ -1051,8 +975,8 @@ fn tblastn_db_hard_mask_merges_frame_over_5m_residues_as_ncbi() {
         std::fs::write(&q_faa, format!(">q1\n{motif}\n")).expect("write q.faa");
     }
 
-    let dust = Command::new(BIN)
-        .current_dir(engine())
+    let dust = losat()
+        .current_dir(crate_dir())
         .args([
             "dustmasker",
             "-in",
@@ -1070,24 +994,13 @@ fn tblastn_db_hard_mask_merges_frame_over_5m_residues_as_ncbi() {
         .expect("dustmasker");
     assert!(dust.status.success(), "dustmasker: {dust:?}");
 
-    let mk = Command::new(BIN)
-        .current_dir(engine())
-        .args([
-            "makeblastdb",
-            "-in",
-            long_fna.to_str().expect("utf8"),
-            "-dbtype",
-            "nucl",
-            "-parse_seqids",
-            "-mask_data",
-            lc_asnb.to_str().expect("utf8"),
-            "-out",
-            db.to_str().expect("utf8"),
-        ])
-        .stdin(Stdio::null())
-        .output()
-        .expect("makeblastdb");
-    assert!(mk.status.success(), "makeblastdb: {mk:?}");
+    let mask_data = lc_asnb.to_str().expect("utf8");
+    makeblastdb(
+        &long_fna,
+        "nucl",
+        &db,
+        &["-parse_seqids", "-mask_data", mask_data],
+    );
 
     // Frozen NCBI BLAST+ 2.17.0 bytes (`tblastn -query q.faa -db db/long -db_hard_mask 11 -outfmt 6`).
     let want_out = concat!(
@@ -1097,8 +1010,8 @@ fn tblastn_db_hard_mask_merges_frame_over_5m_residues_as_ncbi() {
         "q1\tlc1\t33.333\t27\t18\t0\t22\t48\t51\t131\t4.6\t25.8\n",
     );
     for threads in ["1", "4"] {
-        let out = Command::new(BIN)
-            .current_dir(engine())
+        let out = losat()
+            .current_dir(crate_dir())
             .args([
                 "tblastn",
                 "-query",

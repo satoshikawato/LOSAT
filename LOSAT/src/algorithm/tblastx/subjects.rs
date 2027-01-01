@@ -154,13 +154,15 @@ impl<'a> Subjects<'a> {
     /// the search keeps for the frames of its letters (`x_letter_frames`); none (no frame made)
     /// for a subject of fewer than `shortest` bases, which the search does not search. A `-db`
     /// stream's length is read with the sequence, in the one look-up of its block. A read of a
-    /// `-db` stream that fails is an `XReadError`.
+    /// `-db` stream that fails is an `XReadError`. `frames_kept` holds the frames of an earlier
+    /// subject, whose memory these take (`x_frames_on_pool`).
     pub(crate) fn x_preliminary_frames(
         &self,
         oid: usize,
         table: &GeneticCode,
         shortest: usize,
         pool: &SearchPool<'_>,
+        frames_kept: &mut Vec<OwnedFrame>,
     ) -> Result<Option<XPreliminary>> {
         match self {
             Self::Fasta(records) if records[oid].seq().len() < shortest => Ok(None),
@@ -168,12 +170,12 @@ impl<'a> Subjects<'a> {
             Self::Fasta(records) => {
                 let letters = records[oid].seq();
                 let (frames, of_letters) =
-                    x_record_frames(letters, table, x_resolve_by_table(), pool);
+                    x_record_frames(letters, table, x_resolve_by_table(), pool, frames_kept);
                 Ok(Some((letters.len(), frames, of_letters, None)))
             }
             Self::Stored(stores) => {
                 let store = &stores[oid];
-                let frames = x_stored_frames(store.view(), table, pool);
+                let frames = x_stored_frames(store.view(), table, pool, frames_kept);
                 Ok(Some((
                     store.len(),
                     frames,
@@ -200,7 +202,7 @@ impl<'a> Subjects<'a> {
                 // fetched for the re-evaluation, which meets the error (`x_letter_frames`).
                 let unread = stream.ambiguity_unread(oid);
                 let (frames, of_letters) = sequence.with_view(|view| {
-                    let frames = x_stored_frames(view, table, pool);
+                    let frames = x_stored_frames(view, table, pool, frames_kept);
                     (frames, !hard && !unread && view.ambiguity_runs().is_empty())
                 });
                 Ok(Some((
@@ -229,13 +231,15 @@ impl<'a> Subjects<'a> {
         table: &GeneticCode,
         kept: XKept,
         pool: &SearchPool<'_>,
+        frames_kept: &mut Vec<OwnedFrame>,
     ) -> Result<Vec<OwnedFrame>> {
-        let of_view = |view: PackedRef<'_>| {
+        let mut of_view = |view: PackedRef<'_>| {
             x_subject_frames(
                 view.len(),
                 &|from, out| view.letters_to(from, out),
                 table,
                 pool,
+                frames_kept,
             )
         };
         Ok(match self {
@@ -246,6 +250,7 @@ impl<'a> Subjects<'a> {
                     &|from, out| x_copy_letters(letters, from, out),
                     table,
                     pool,
+                    frames_kept,
                 )
             }
             Self::Stored(stores) => of_view(stores[oid].view()),
@@ -422,9 +427,17 @@ fn x_record_frames(
     table: &GeneticCode,
     by_table: bool,
     pool: &SearchPool<'_>,
+    frames_kept: &mut Vec<OwnedFrame>,
 ) -> (Vec<OwnedFrame>, bool) {
     if x_frame_par() {
-        return x_record_frames_on_pool(letters, table, by_table, pool, X_FRAME_WINDOW);
+        return x_record_frames_on_pool(
+            letters,
+            table,
+            by_table,
+            pool,
+            X_FRAME_WINDOW,
+            frames_kept,
+        );
     }
     if is_unambiguous(letters) {
         let mut copy = |from: usize, out: &mut [u8]| x_copy_letters(letters, from, out);
@@ -626,6 +639,7 @@ fn x_record_frames_on_pool(
     by_table: bool,
     pool: &SearchPool<'_>,
     window: usize,
+    frames_kept: &mut Vec<OwnedFrame>,
 ) -> (Vec<OwnedFrame>, bool) {
     let windows = letters.len().div_ceil(window);
     // A record of one window (most records of a set of short ones) allocates nothing for it.
@@ -653,12 +667,12 @@ fn x_record_frames_on_pool(
     // `x_each_on_pool` returned after every item, so what the items stored is seen here.
     if of_letters.into_inner() {
         let copy = |from: usize, out: &mut [u8]| x_copy_letters(letters, from, out);
-        let frames = x_frames_on_pool(letters.len(), window, &copy, table, pool);
+        let frames = x_frames_on_pool(letters.len(), window, &copy, table, pool, frames_kept);
         return (frames, true);
     }
     x_count_resolved(by_table);
     let resolved = XResolvedWindows::new(letters, by_table, draws);
-    let frames = x_frames_on_pool(letters.len(), window, &resolved, table, pool);
+    let frames = x_frames_on_pool(letters.len(), window, &resolved, table, pool, frames_kept);
     (frames, false)
 }
 

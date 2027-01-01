@@ -12,6 +12,7 @@ use std::io::Write;
 
 use super::dir_entry;
 use super::time::LocalTime;
+use crate::blastinput::ncbi_environment::PathRules;
 use crate::ncbi_app::files::LineEnds;
 use crate::report::run_files::OpenFiles;
 use crate::seqdb::alias::{path_base_name, WrittenAlias};
@@ -80,17 +81,6 @@ fn alias_extension(seqtype: SeqType) -> &'static str {
 /// The header of an alias file made at `now` (the current `CTime` in its default format).
 pub(crate) fn header(now: &LocalTime) -> String {
     format!("#\n# Alias file created {}\n#\n", now.log_time())
-}
-
-// NCBI reference (598d8ae6): c++/include/corelib/ncbifile.hpp:3917-3922
-// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:358-377
-// `SplitPath` cuts after the last of `ALL_SEPARATORS`: `/` on Unix, `:`, `/` and `\` on Windows.
-/// `CDirEntry::GetName` of `path`: what follows the last path separator of `path`.
-pub(crate) fn dir_entry_name(path: &[u8]) -> &[u8] {
-    let separator = |c: &u8| *c == b'/' || (cfg!(windows) && (*c == b'\\' || *c == b':'));
-    path.iter()
-        .rposition(separator)
-        .map_or(path, |at| &path[at + 1..])
 }
 
 /// Whether a reader error is one that NCBI's reader throws too (a `CSeqDBException`:
@@ -288,7 +278,7 @@ pub(crate) fn create_volumes_alias_file(
     text.extend_from_slice(b"DBLIST ");
     text.extend_from_slice(" ".repeat(num_volumes as usize).as_bytes());
     for name in &volume_names {
-        text.extend_from_slice(dir_entry_name(name));
+        text.extend_from_slice(PathRules::HOST.name(name));
         text.push(b' ');
     }
     text.push(b'\n');
@@ -486,7 +476,7 @@ fn oid_mask_files(
                 files.missing_mask = Some(vol.clone());
                 return files;
             }
-            lines.extend_from_slice(dir_entry_name(&full_path));
+            lines.extend_from_slice(PathRules::HOST.name(&full_path));
         }
         lines.extend_from_slice(format!("\nOID_MASK_TYPE {mask}\n").as_bytes());
         if vols.len() > 1 {

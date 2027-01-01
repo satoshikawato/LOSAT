@@ -72,6 +72,9 @@ fn packed(hit_len: i32, hit_saved: bool) -> i32 {
 }
 
 impl DiagCells {
+    /// The bytes of `buckets`.
+    pub(super) const HEADS_BYTES: usize = DIAGHASH_NUM_BUCKETS * std::mem::size_of::<Bucket>();
+
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:122-134
     /// Every bucket without a cell.
     pub(super) fn new() -> Self {

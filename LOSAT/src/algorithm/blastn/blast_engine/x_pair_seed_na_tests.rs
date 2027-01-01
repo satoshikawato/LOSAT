@@ -606,6 +606,8 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
             // (the folds count no scan; a chunk has one, which `run` counts)
             reference.note_scan();
             if !history {
+                // (the letters that its own extensions walked)
+                assert!(reference.test_walk() > 1 << 30);
                 for (all, of_chunk) in buckets.iter_mut().zip(reference.test_buckets()) {
                     *all += of_chunk;
                 }

@@ -340,7 +340,7 @@ fn observe_extension(
 /// without it with the flanks unpacked for this seed (`seed_rejected`). Not inlined: the loop of
 /// `word_hits` keeps no value for it.
 #[inline(never)]
-fn extend_hit<const DIAGNOSTICS: bool>(
+fn extend_hit<const TABLE: u8, const DIAGNOSTICS: bool>(
     x: &NaScanInputs<'_>,
     state: &mut NaScanState<'_>,
     q_off: usize,
@@ -397,6 +397,10 @@ fn extend_hit<const DIAGNOSTICS: bool>(
         // No NCBI counterpart: a search of the chunk again takes the count back (`diag_spec.rs`).
         state.diag_hash.note_extended(true);
         state.scan_pause_ns = state.scan_pause_ns.saturating_add(elapsed_ns);
+    }
+    if TABLE == HASH_SPEC {
+        // No NCBI counterpart (`diag_spec.rs`).
+        state.diag_hash.note_walked(ungapped.length);
     }
     if DIAGNOSTICS {
         observe_extension(x, state, q_off, s_off, context_idx, off_found, &ungapped);
@@ -596,7 +600,7 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
                 }
             }
             if !rejected {
-                saved = extend_hit::<DIAGNOSTICS>(x, state, q_off, s_off, off_found, reach);
+                saved = extend_hit::<TABLE, DIAGNOSTICS>(x, state, q_off, s_off, off_found, reach);
             }
         }
 

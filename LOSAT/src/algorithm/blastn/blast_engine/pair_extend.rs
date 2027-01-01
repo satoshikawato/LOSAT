@@ -903,6 +903,10 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
                 *scan_pause_ns = scan_pause_ns.saturating_add(elapsed_ns);
             }
         }
+        if !HISTORY {
+            // No NCBI counterpart (`diag_spec.rs`).
+            diag_hash.note_walked(ungapped.length);
+        }
         let ss = ungapped.s_start;
         let ungapped_se = ungapped.s_start + ungapped.length;
         let ungapped_score = ungapped.score;

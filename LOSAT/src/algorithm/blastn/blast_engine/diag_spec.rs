@@ -162,13 +162,23 @@
 //! of a bucket whose reach is 0, and none of a chunk whose scan stepped back into a closed run (the
 //! largest reach): its sequence is searched again.
 //!
-//! What the notes may cost: no more than what they can save, a scan of the chunk (`Spec::left`,
-//! `spend`). A note counts as the letters that its 16 bytes hold in a packed sequence, 64, and a noted
-//! rejected hit as the letters of its extension besides. When that passes the chunk's length, as it
-//! does in tandem repeats of a short unit, the chunk drops all its notes and takes no more, and no
-//! rejected hit is extended for them (`drop_notes`). Its buckets keep their reach, which needs no
-//! notes: the check passes the chunk by the lengths, or the sequence is searched again. So the results
-//! never depend on when a chunk drops its notes.
+//! What the notes may cost is bounded by what is there without them, for each chunk (`spend`):
+//! - their bytes by a quarter of the chunk's letters, as its packed sequence has, and the table's fixed
+//!   arrays, the heads of its chains and the states of its buckets (`FIXED_BYTES`; `Spec::room`);
+//! - the letters that the extensions of noted rejected hits walk by the chunk's letters and those that
+//!   its own extensions walked, as a search again scans the one and walks the other (`Spec::walk`). A
+//!   noted insert walks nothing more.
+//!
+//! An extension counts as the letters of the segment that it found, on both sides of that bound. It
+//! also reads letters past the segment's ends until its score has dropped by the X-drop; the chunk's
+//! own do so too, and neither side counts them. So this is a bound on the letters of segments, not a
+//! strict one on the time: the notes can take longer than a search again where the noted hits read
+//! more past their segments than the chunk's own do, as with a very large `-xdrop_ungap`.
+//!
+//! When a chunk passes one of the two, as it does in tandem repeats of a short unit, it drops all its
+//! notes and takes no more, and no rejected hit is extended for them (`drop_notes`). Its buckets keep
+//! their reach, which needs no notes: the check passes the chunk by the lengths, or the sequence is
+//! searched again. So the results never depend on when a chunk drops its notes.
 //!
 //! A search again is on the one-thread table (`begin_exact`: `L` dead cells per bucket, NCBI's form),
 //! which gives the lengths after it. It repeats every ungapped and gapped extension of the sequence,
@@ -203,9 +213,10 @@
 //! bytes, 4 for the word's length, and 16 for each run that needs its notes, for each cell it wrote
 //! before its question (at most its inserts there) and for each hit noted after: the hits that
 //! insert, and at most the rejected ones (and 16 for the runs after the last of them). The notes of
-//! a chunk are at most a quarter of a byte for each of its letters, as the packed chunk is: each
-//! counts 64 letters ("The replay"). While a chunk is searched they are in buffers of their buckets,
-//! which its end gives back. A record is one heap block with 36 bytes more (`Packed`). A sequence's
+//! a chunk are at most a quarter of a byte for each of its letters, as the packed chunk is, and
+//! `FIXED_BYTES` ("The replay"). While a chunk is searched they are in buffers of their buckets, which
+//! can have as much room again as they grow, and which its end gives back. A record is one heap block
+//! with 36 bytes more (`Packed`). A sequence's
 //! entry in the block's list of results is 56 bytes (32 without the hand-over). The blocks of a
 //! database count all of it within their bound (`x_waiting_bytes`).
 //!
@@ -237,8 +248,9 @@
 //! and its state and notes at the stage's start (`x_begin_part`), and a partition folds the hits of
 //! its buckets in the order of the scan. By item 1 a bucket's chain, its bit in `Spec::several`,
 //! its `SpecBucket` and its notes are then those of the scan. Each partition may spend an equal share
-//! of what the stage's start left for notes; when one has spent it, the chunk drops its notes at the
-//! stage's end, so a split chunk can drop notes that the scan would keep. `Spec::closed_level` and
+//! of what the stage's start left for notes, and the letters that its own extensions walk; when one
+//! has spent it, the chunk drops its notes at the stage's end, so a split chunk can drop notes that
+//! the scan would keep. `Spec::closed_level` and
 //! `Spec::stale_below` only spare a rejected hit the look at its bucket: the largest ones of the
 //! partition's own buckets do that too, as the bucket's own levels decide. The end of the stage
 //! puts the partitions' bits, buckets and notes together, takes the largest of these two levels and
@@ -291,7 +303,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 /// first searches noted (each took an ungapped extension, unless LOSAT_X_BNSEEDBOUND rejects its
 /// seed), the bytes of all notes handed over, the chunks whose notes a hand-over asked for, those of
 /// them that stand though a decision differs, the chunks that do not stand (a saved hit differs, the
-/// scan stepped back, or the notes were dropped for their number), and the sequences and chunks that
+/// scan stepped back, or the notes were dropped for their cost), and the sequences and chunks that
 /// were searched again for it.
 static X_NOTED: AtomicU64 = AtomicU64::new(0);
 static X_NOTE_BYTES: AtomicU64 = AtomicU64::new(0);
@@ -373,9 +385,14 @@ struct SpecBucket {
 type Note = [u32; 4];
 const RUN: u32 = 1;
 const CELL: u32 = 16;
-/// The letters whose scan a note costs (`Spec::left`): as many as its 16 bytes hold in a packed
-/// sequence.
-const NOTE_LETTERS: u32 = std::mem::size_of::<Note>() as u32 * 4;
+/// The bytes of `n` notes.
+const fn bytes_of(n: usize) -> usize {
+    n * std::mem::size_of::<Note>()
+}
+/// The bytes that a table takes for its buckets whatever its hits are: a chunk's notes may take as
+/// many, and a quarter of one for each of its letters (module doc, "The replay").
+const FIXED_BYTES: usize =
+    DiagCells::HEADS_BYTES + DIAGHASH_NUM_BUCKETS * std::mem::size_of::<SpecBucket>();
 /// The first search rejected the hit (else it inserted).
 const REJECTED: u32 = 2;
 /// The hit's extension reaches the cutoff: a hit that is not rejected is saved.
@@ -516,9 +533,12 @@ pub(super) struct Spec {
     /// The notes of each bucket: none where no run needs them, else the word's length, then the
     /// `Note`s of the runs that do. Empty, without room, between two chunks.
     notes: Vec<Vec<u32>>,
-    /// The letters that the chunk may still spend on its notes (module doc, "The replay"); `None` when
-    /// it keeps none any more, and between two chunks.
-    left: Option<u32>,
+    /// The bytes that the chunk's notes may still take (module doc, "The replay"); `None` when it keeps
+    /// none any more, and between two chunks.
+    room: Option<usize>,
+    /// The letters that the extensions of rejected hits may still walk for the notes: the chunk's
+    /// length, and those that its own extensions walk (`note_walked`).
+    walk: u64,
     /// The largest `closed_level` and `stale_below` of the buckets: a rejected hit at the one or
     /// after, whose level is at the other or after, needs no look at its bucket.
     closed_level: i32,
@@ -539,7 +559,8 @@ impl Spec {
             several: [0; LANES],
             buckets: vec![SpecBucket::default(); DIAGHASH_NUM_BUCKETS],
             notes: vec![Vec::new(); DIAGHASH_NUM_BUCKETS],
-            left: None,
+            room: None,
+            walk: 0,
             closed_level: i32::MIN,
             stale_below: i32::MIN,
             extended: false,
@@ -577,28 +598,31 @@ impl Spec {
     #[cold]
     fn step_back(&mut self, bucket: usize) {
         self.buckets[bucket].reach = u32::MAX;
-        if self.left.is_some() {
+        if self.room.is_some() {
             self.drop_notes();
         }
     }
 
-    /// Takes the letters that `notes` notes cost, and `walked` more, from what the chunk may spend;
-    /// `false` when that is spent: then the chunk has no notes any more (module doc, "The replay").
+    /// Takes `bytes` of notes, and the `walked` letters of an extension for them, from what the chunk may
+    /// spend; `false` when one of the two is spent: then the chunk has no notes any more (module doc,
+    /// "The replay").
     #[inline(always)]
-    fn spend(&mut self, notes: usize, walked: usize) -> bool {
-        let letters = notes * NOTE_LETTERS as usize + walked;
-        self.left = (self.left).and_then(|left| left.checked_sub(u32::try_from(letters).ok()?));
-        if self.left.is_none() {
+    fn spend(&mut self, bytes: usize, walked: usize) -> bool {
+        let walk = self.walk.checked_sub(walked as u64);
+        let room = self.room.and_then(|room| room.checked_sub(bytes));
+        let (Some(walk), Some(room)) = (walk, room) else {
             self.drop_notes();
-        }
-        self.left.is_some()
+            return false;
+        };
+        (self.walk, self.room) = (walk, Some(room));
+        true
     }
 
     /// The chunk gives its notes back and takes no more; its buckets keep their reach.
     #[cold]
     #[inline(never)]
     fn drop_notes(&mut self) {
-        self.left = None;
+        self.room = None;
         self.stale_below = i32::MIN;
         for bucket in buckets_in(self.several) {
             self.buckets[bucket].note_nothing();
@@ -620,7 +644,7 @@ impl Spec {
         if crate::utils::xstats::on() {
             X_NOTED.fetch_add(1, Ordering::Relaxed);
         }
-        if !self.spend(1, walked) {
+        if !self.spend(bytes_of(1), walked) {
             return;
         }
         let bucket = bucket_of(diag);
@@ -638,7 +662,7 @@ impl Spec {
     fn begin_bucket(&mut self, bucket: usize, one: i32, level: i32) {
         self.several[bucket / u64::BITS as usize] |= 1 << (bucket % u64::BITS as usize);
         self.buckets[bucket] = SpecBucket::of_two(one, level);
-        if self.left.is_none() {
+        if self.room.is_none() {
             self.buckets[bucket].note_nothing();
         }
     }
@@ -660,10 +684,14 @@ impl Spec {
     /// The open run of `bucket` needs its notes from the insert that comes next: they start with the
     /// cells that the run wrote, `cells`' first ones (module doc, "The replay").
     fn start_notes(&mut self, bucket: usize, word: i32, cells: &DiagCells) {
-        // The `RUN` and the cells; with a bucket's first ones two notes more, for the word's length and
-        // for the `RUN` that may end them (`keep_histories`).
-        let first = if self.notes[bucket].is_empty() { 2 } else { 0 };
-        if !self.spend(self.buckets[bucket].used as usize + 1 + first, 0) {
+        // The `RUN` and the cells; with a bucket's first ones the word's length, and the `RUN` that may
+        // end them (`keep_histories`).
+        let first = if self.notes[bucket].is_empty() {
+            std::mem::size_of::<u32>() + bytes_of(1)
+        } else {
+            0
+        };
+        if !self.spend(first + bytes_of(self.buckets[bucket].used as usize + 1), 0) {
             return;
         }
         let b = &mut self.buckets[bucket];
@@ -690,7 +718,7 @@ impl Spec {
         writes: HitWrites,
         word: i32,
     ) {
-        if !self.spend(1, 0) {
+        if !self.spend(bytes_of(1), 0) {
             return;
         }
         let b = &mut self.buckets[bucket];
@@ -728,7 +756,7 @@ impl Spec {
         } else {
             self.keep_histories(len);
         }
-        self.left = None;
+        self.room = None;
     }
 
     /// `end_chunk` with a bucket with two cells or more.
@@ -744,7 +772,7 @@ impl Spec {
             // (Only runs that do not count in the reach have notes with a reach of 0.)
             if reach == 0 {
                 notes.clear();
-            } else if self.left.is_some() {
+            } else if self.room.is_some() {
                 debug_assert!(!notes.is_empty(), "a run that counts has a question");
                 b.end_notes();
                 // (A length of 1 is one of 0.)
@@ -1485,11 +1513,12 @@ impl DiagHashTable {
     }
 
     /// The start of a chunk of `len` letters, on a table searched without the history: what its notes
-    /// may cost (`Spec::left`). Nothing on any other table.
+    /// may cost (`Spec::room`, `Spec::walk`). Nothing on any other table.
     #[inline]
     pub(super) fn spec_chunk_begin(&mut self, len: usize) {
         if let Some(spec) = self.spec.as_deref_mut() {
-            spec.left = Some(len as u32);
+            spec.room = Some(len / 4 + FIXED_BYTES);
+            spec.walk = len as u64;
         }
     }
 
@@ -1625,7 +1654,8 @@ impl DiagHashTable {
         let spec = self.spec.get_or_insert_with(|| Box::new(Spec::new()));
         spec.several = [0; LANES];
         spec.take_buckets(from, |bucket| bucket % parts == part);
-        spec.left = from.left.map(|left| left / parts as u32);
+        spec.room = from.room.map(|room| room / parts);
+        spec.walk = from.walk / parts as u64;
         spec.closed_level = from.closed_level;
         spec.stale_below = from.stale_below;
         spec.counts = ChunkCounts::default();
@@ -1641,7 +1671,7 @@ impl DiagHashTable {
             return;
         };
         spec.take_buckets(found, |_| true);
-        if spec.left.is_none() || found.left.is_none() {
+        if spec.room.is_none() || found.room.is_none() {
             spec.drop_notes();
         }
         spec.closed_level = spec.closed_level.max(found.closed_level);
@@ -1661,7 +1691,8 @@ impl DiagHashTable {
                 several: from.several,
                 buckets: from.buckets.clone(),
                 notes: from.notes.clone(),
-                left: from.left,
+                room: from.room,
+                walk: from.walk,
                 closed_level: from.closed_level,
                 stale_below: from.stale_below,
                 extended: from.extended,
@@ -1691,6 +1722,20 @@ impl DiagHashTable {
             }
         }
         found
+    }
+
+    /// Tests: the letters that the extensions of rejected hits may still walk (`Spec::walk`), on a table
+    /// searched without the history.
+    #[cfg(all(
+        test,
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(super) fn test_walk(&self) -> u64 {
+        self.spec
+            .as_deref()
+            .expect("a table without the history")
+            .walk
     }
 
     /// Tests: the end of a chunk of `subject_len` letters on a table searched without the history,
@@ -1740,6 +1785,16 @@ impl DiagHashTable {
         if let Some(spec) = self.spec.as_deref_mut() {
             spec.counts.extended += u64::from(extended);
             spec.extended = extended;
+        }
+    }
+
+    /// The `walked` letters of the ungapped extension of a hit that no cell rejects, on a table searched
+    /// without the history (the extensions of rejected hits may walk as many for the notes,
+    /// `Spec::walk`); nothing on any other table.
+    #[inline(always)]
+    pub(super) fn note_walked(&mut self, walked: usize) {
+        if let Some(spec) = self.spec.as_deref_mut() {
+            spec.walk += walked as u64;
         }
     }
 

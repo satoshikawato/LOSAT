@@ -1392,6 +1392,10 @@ fn fold<const PT: bool, const HISTORY: bool>(
             }
             *scan_pause_ns = scan_pause_ns.saturating_add(elapsed_ns);
         }
+        if !HISTORY {
+            // No NCBI counterpart (`diag_spec.rs`).
+            diag_hash.note_walked(ungapped.length);
+        }
         let ungapped_se = ungapped.s_start + ungapped.length;
         let ungapped_score = ungapped.score;
 

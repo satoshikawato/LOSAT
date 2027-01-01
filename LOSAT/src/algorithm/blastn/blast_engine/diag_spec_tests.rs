@@ -67,6 +67,9 @@ fn one_hit(h: &mut DiagHashTable, hit: Hit) -> Decision {
         return Decision::Masked;
     }
     h.note_extended(!hit.bounded);
+    if !hit.bounded {
+        h.note_walked((hit.end - hit.s_off) as usize);
+    }
     h.insert_plain(hit.diag, writes.level, 0, hit.saved, s_off_pos, w);
     Decision::Inserted
 }
@@ -129,23 +132,37 @@ fn search(h: &mut DiagHashTable, chunks: &[Chunk]) -> Vec<Vec<Decision>> {
     search_with(h, chunks, ROOMY, 0)
 }
 
-/// The letters that no chunk of these tests spends on its notes.
-const ROOMY: usize = 1 << 30;
+/// The bytes and the letters that no chunk of these tests spends on its notes.
+const ROOMY: (usize, u64) = (1 << 30, 1 << 30);
 
-/// `search` whose chunks may spend `letters` on their notes each. With `parts`, the second half of a
+/// The chunk of `h` that begins may spend `bytes` and `letters` on its notes, whatever its length is.
+fn allow(h: &mut DiagHashTable, (bytes, letters): (usize, u64)) {
+    if let Some(spec) = h.spec.as_deref_mut() {
+        (spec.room, spec.walk) = (Some(bytes), letters);
+    }
+}
+
+/// What the chunk of `h` may still spend on its notes, in bytes and letters; `None` when it takes none.
+fn spend_left(h: &DiagHashTable) -> Option<(usize, u64)> {
+    let spec = h.spec.as_deref().expect("a table without the history");
+    spec.room.map(|room| (room, spec.walk))
+}
+
+/// `search` whose chunks may `spend` so much on their notes each (`allow`). With `parts`, the second half of a
 /// chunk's hits on a table without the history is a stage split into so many partitions
 /// (`x_pair_seed_part.rs`).
 fn search_with(
     h: &mut DiagHashTable,
     chunks: &[Chunk],
-    letters: usize,
+    spend: (usize, u64),
     parts: usize,
 ) -> Vec<Vec<Decision>> {
     let mut dto = 0i32;
     let mut decisions = Vec::new();
     for (len, hits) in chunks {
         let len = *len as usize;
-        h.spec_chunk_begin(letters);
+        h.spec_chunk_begin(len);
+        allow(h, spend);
         let split = h.is_spec() && parts > 0;
         let cut = if split { hits.len() / 2 } else { hits.len() };
         let mut got: Vec<Decision> = hits[..cut].iter().map(|&hit| one_hit(h, hit)).collect();
@@ -172,7 +189,7 @@ fn search_with(
     decisions
 }
 
-/// Whether a chunk of `buckets` dropped its notes for their number.
+/// Whether a chunk of `buckets` dropped its notes for their cost.
 fn dropped(buckets: &[BucketHistory<'_>]) -> bool {
     let without = |b: &BucketHistory| (1..u32::MAX).contains(&b.reach) && b.notes.is_empty();
     !buckets.iter().any(|b| b.reach == u32::MAX) && buckets.iter().any(without)
@@ -761,7 +778,7 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
     let (mut passed, mut replayed, mut repaired, mut again) = (0, 0, 0, 0);
     let (mut resets, mut later_differences, mut alike) = (0, 0, 0);
     let (mut stepped_again, mut long_replays, mut short_runs) = (0, 0, 0);
-    let (mut dropped_again, mut dropped_passed) = (0, 0);
+    let (mut dropped_again, mut dropped_passed, mut dropped_for_letters) = (0, 0, 0);
     let mut worker = DiagHashTable::new(0);
     for _pass in 0..20 {
         let mut ncbi = DiagHashTable::new(0);
@@ -786,10 +803,14 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
             resets += usize::from(ncbi.offset < before);
             let known = sequence == 0 && worker.begin_first();
             assert_eq!(known, sequence == 0);
-            // Every fourth sequence has room for few notes.
-            let letters = if sequence % 4 == 3 { 1000 } else { ROOMY };
+            // Every fourth sequence has room for few notes, or for few letters of rejected hits.
+            let spend = match sequence % 8 {
+                3 => (250, ROOMY.1),
+                7 => (ROOMY.0, 0),
+                _ => ROOMY,
+            };
             let parts = [0, 0, 2, 8, 3][sequence % 5];
-            let got = search_with(&mut worker, &chunks, letters, parts);
+            let got = search_with(&mut worker, &chunks, spend, parts);
             let found = worker.hand_over(known);
             assert!(worker.spec.is_some(), "the next sequence has no history");
             let (stepped, dropped) = match &found {
@@ -811,7 +832,8 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
                     let mut runs = buckets.iter().flat_map(|b| notes(b).into_iter().skip(1));
                     short_runs += usize::from(runs.any(|n| n[3] == RUN && n[0] > 0));
                     let stepped = buckets.iter().any(|b| b.reach == u32::MAX);
-                    assert!(letters < ROOMY || stepped || !dropped(&buckets));
+                    assert!(spend != ROOMY || stepped || !dropped(&buckets));
+                    dropped_for_letters += usize::from(spend.1 == 0 && dropped(&buckets));
                     (stepped, dropped(&buckets))
                 }
                 HandOver::Nothing | HandOver::Later | HandOver::Quiet { .. } => {
@@ -852,8 +874,8 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
         "passed {passed}, replayed {replayed} ({long_replays} of several chunks), runs without \
          notes after others {short_runs}, repaired {repaired}, searched again {again} \
          ({later_differences} at a later chunk, {stepped_again} stepped back, {dropped_again} \
-         dropped their notes), alike {alike}, passed without notes {dropped_passed}, emptied \
-         {resets}"
+         dropped their notes), alike {alike}, passed without notes {dropped_passed}, dropped for \
+         their letters {dropped_for_letters}, emptied {resets}"
     );
     for reached in [
         passed,
@@ -866,6 +888,7 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
         stepped_again,
         dropped_again,
         dropped_passed,
+        dropped_for_letters,
         resets,
     ] {
         assert!(reached > 0);
@@ -900,45 +923,50 @@ fn bytes_of_notes(h: &DiagHashTable) -> usize {
     spec.notes.iter().map(|notes| 4 * notes.len()).sum()
 }
 
-/// The notes of a chunk hold a quarter of a byte for each of its letters at most, while it is searched
-/// and in what it hands over, whatever its hits are; past that there are none.
+/// The streams of a tandem repeat's hits that the two bounds are tested on, with their chunk's length.
+fn repeat_cases(rng: &mut Rng) -> Vec<Chunk> {
+    (0..108)
+        .map(|case| {
+            let len = [300, 2_000, 9_000][case % 3];
+            let repeat = [(64, 40), (512, 6), (171, 30), (512, 2)][case % 4];
+            let (step, long) = ([4, 60, 300][case / 12 % 3], [40, 700, 3000][case / 36]);
+            (len, repeat_hits(rng, len, step, repeat, long))
+        })
+        .collect()
+}
+
+/// The notes of a chunk hold at most a quarter of a byte for each of its letters and the bytes of the
+/// table's fixed arrays, while it is searched and in what it hands over, whatever its hits are; past
+/// that there are none. (However much the rejected hits walk for them.)
 #[test]
 fn notes_never_hold_more_than_the_packed_sequence() {
     let mut rng = Rng(0xD129_0D3B_3F2A_1C95);
     let (mut kept, mut given_up) = (0, 0);
     let mut worker = DiagHashTable::new(0);
-    for case in 0..108 {
-        let len = [300, 2_000, 9_000][case % 3];
-        let repeat = [(64, 40), (512, 6), (171, 30), (512, 2)][case % 4];
-        let (step, long) = ([4, 60, 300][case / 12 % 3], [40, 700, 3000][case / 36]);
-        let hits = repeat_hits(&mut rng, len, step, repeat, long);
+    for (case, (len, hits)) in repeat_cases(&mut rng).into_iter().enumerate() {
+        let most = len as usize / 4 + FIXED_BYTES;
         worker.begin_spec();
         worker.spec_chunk_begin(len as usize);
+        assert_eq!(spend_left(&worker), Some((most, len as u64)));
+        allow(&mut worker, (most, ROOMY.1));
         let mut had = 0;
         for &hit in &hits {
             one_hit(&mut worker, hit);
             let bytes = bytes_of_notes(&worker);
-            assert!(4 * bytes <= len as usize, "case {case}: {bytes} bytes");
+            assert!(bytes <= most, "case {case}: {bytes} bytes");
             assert!(bytes >= had || bytes == 0, "case {case}: all or none");
             had = bytes;
         }
         let mut dto = 0;
-        advance_diag_table_offset(
-            &mut dto,
-            0,
-            len as usize,
-            false,
-            &mut [],
-            &mut [],
-            &mut worker,
-        );
+        let len = len as usize;
+        advance_diag_table_offset(&mut dto, 0, len, false, &mut [], &mut [], &mut worker);
         let spec = worker.spec.as_deref().expect("a table without the history");
         assert!(spec.notes.iter().all(|notes| notes.capacity() == 0));
-        assert_eq!(spec.left, None);
+        assert_eq!(spend_left(&worker), None);
         if let HandOver::Searched(found) = worker.hand_over(false) {
             let buckets = histories(found.chunks());
             let bytes: usize = buckets.iter().map(|b| 4 * b.notes.len()).sum();
-            assert!(4 * bytes <= len as usize, "case {case}: {bytes} bytes");
+            assert!(bytes <= most, "case {case}: {bytes} bytes");
             kept += usize::from(bytes > 0);
             given_up += usize::from(dropped(&buckets));
         }
@@ -947,7 +975,47 @@ fn notes_never_hold_more_than_the_packed_sequence() {
     assert!(kept > 0 && given_up > 0);
 }
 
-/// A chunk whose notes cost more than its scan drops them all and keeps the reaches: longer chains pass
+/// The extensions of the rejected hits that a chunk notes walk at most its length and the letters that
+/// its own extensions walked; the one that passes that is the last one. (However many notes there are.)
+#[test]
+fn rejected_hits_walk_no_more_for_the_notes_than_a_search_again() {
+    let mut rng = Rng(0xA076_1D64_78BD_642F);
+    let (mut noted, mut given_up) = (0, 0);
+    let mut worker = DiagHashTable::new(0);
+    for (case, (len, hits)) in repeat_cases(&mut rng).into_iter().enumerate() {
+        worker.begin_spec();
+        worker.spec_chunk_begin(len as usize);
+        allow(&mut worker, (ROOMY.0, len as u64));
+        // The letters of the chunk and its own extensions, and those walked for the notes.
+        let (mut most, mut walked) = (len as u64, 0);
+        for &hit in &hits {
+            let before = (spend_left(&worker).is_some(), bytes_of_notes(&worker));
+            let letters = (hit.end - hit.s_off) as u64;
+            let decision = one_hit(&mut worker, hit);
+            let after = (spend_left(&worker).is_some(), bytes_of_notes(&worker));
+            if decision == Decision::Inserted {
+                most += letters;
+                assert_eq!(
+                    after.0, before.0,
+                    "case {case}: an insert walks nothing more"
+                );
+            } else if after != before {
+                walked += letters;
+                noted += 1;
+                assert_eq!(after.0, walked <= most, "case {case}: {walked} of {most}");
+                assert!(before.0, "case {case}: a note after the notes were dropped");
+            }
+            assert!(after.0 || after.1 == 0, "case {case}: all or none");
+        }
+        given_up += usize::from(spend_left(&worker).is_none());
+        worker.spec_chunk_end(len as usize);
+        worker.hand_over(false);
+    }
+    eprintln!("rejected hits noted {noted}, chunks that dropped their notes {given_up}");
+    assert!(noted > 0 && given_up > 0 && given_up < 108);
+}
+
+/// A chunk whose notes cost more than it may spend drops them all and keeps the reaches: longer chains pass
 /// it, shorter ones search it again. A stage split into partitions drops them for the whole chunk, also
 /// when one partition alone spends its share and another one has notes from before.
 #[test]
@@ -966,7 +1034,7 @@ fn a_chunk_that_drops_its_notes_passes_by_length_or_is_searched_again() {
             for cells in [0, 1, 3, 40] {
                 let mut worker = DiagHashTable::new(0);
                 worker.begin_spec();
-                let got = search_with(&mut worker, &chunks, 600, parts);
+                let got = search_with(&mut worker, &chunks, (150, ROOMY.1), parts);
                 let found = worker.hand_over(false);
                 let HandOver::Searched(searched) = &found else {
                     panic!("a chunk that asks");

@@ -2104,7 +2104,7 @@ Rebuilding less:
   dropped=<n> again=<n>`, printed when the check asked for a chunk's notes, counts, of every blastn search: the rejected
   hits noted, the bytes of the notes handed over, the chunks whose notes the check asked for, those that stand with other
   decisions, those that do not (a saved hit differs; the scan stepped back over soft masks; the chunk dropped its notes,
-  which would have cost more than its scan), and the searches again.
+  for their bytes or the letters that they walked), and the searches again.
   Tests: lib tests in `x_ungap_count_tests.rs` (the batch's thresholds reject only what every context's do),
   `x_pair_seed_na_tests.rs` (the fold in both forms against the fold without a bound); `tests/blastn_seed_bound.rs`
   (reports and counts against `=0`, with contexts of unequal cutoffs, subjects shorter than a word and its letters,

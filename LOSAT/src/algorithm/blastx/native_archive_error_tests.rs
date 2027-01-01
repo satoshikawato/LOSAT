@@ -109,8 +109,6 @@ fn the_sorthits_refusal_is_not_a_write_failure() {
     let hit = PairwiseHit::from(crate::common::Hit {
         identity: 100.0,
         length: 50_000,
-        mismatch: 0,
-        gapopen: 0,
         q_start: 1,
         q_end: 150_000,
         s_start: 1,
@@ -120,16 +118,14 @@ fn the_sorthits_refusal_is_not_a_write_failure() {
         num_ident: 50_000,
         query_frame: 1,
         query_length: 150_000,
-        q_idx: 0,
-        s_idx: 0,
         raw_score: 260_000,
         sort_query_offset: 0,
         sort_query_end: 50_000,
         sort_subject_offset: 0,
         sort_subject_end: 50_000,
         has_sort_offsets: true,
-        gap_info: None,
         num_positives: 50_000,
+        ..crate::common::Hit::blank()
     });
     let query = BlastpPairwiseQuery {
         query_name: b"q".to_vec(),

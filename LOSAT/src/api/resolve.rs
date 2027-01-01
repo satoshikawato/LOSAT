@@ -100,6 +100,13 @@ pub struct ResolvedDatabase {
 ///   the indexes of the ids, and their protein forms) is not checked. A search that comes to read
 ///   one that is missing fails there; [`ResolvedDatabase::files`] does not have its name. The ids
 ///   of the hits, which a search looks up in its database, are not looked up here.
+/// - The profile files of an `rpsblast` database (`.aux`, `.loo`, `.rps`, `.freq`) are neither
+///   checked nor in [`ResolvedDatabase::files`], and the warning of missing `.freq` files is the
+///   search's alone. With composition-based statistics (the default) the search looks for the
+///   `.freq` files before it opens the database. Where it cannot resolve a name of `-db`, its error
+///   is then "Cannot retrieve path to RPS database", as NCBI's rpsblast writes it, also for a name
+///   in double quotes that holds a space, which this function finds. The error here says what
+///   failed, as the search with `-comp_based_stats 0` does.
 /// - Errors and warnings of the other options (`-matrix`, `-word_size`, `-outfmt`), which `run`
 ///   may report before those of the database, the warnings of a search strategy's import, and
 ///   LOSAT's refusals after the opening (of a report's format, the word size, the data of the
@@ -165,8 +172,10 @@ fn options_of(program: Program, command: &Commands) -> anyhow::Result<DatabaseOp
             app: args.app().ncbi_name(),
         },
         Commands::Blastp(args) => blastp_options(args),
-        // Its search is blastp's engine's, of these arguments (`run::psiblast_args`).
+        // Their searches are blastp's engine's, of these arguments (`run::psiblast_args`,
+        // `run::run_local_database`).
         Commands::Psiblast(args) => blastp_options(&args.clone().into_blastp_args()?),
+        Commands::Rpsblast(args) => blastp_options(&args.clone().into_blastp_args()?),
         Commands::Blastx(args) => DatabaseOptions {
             name: args.database_name(),
             seqtype: HeldBlastx::SEQTYPE,
@@ -191,8 +200,7 @@ fn options_of(program: Program, command: &Commands) -> anyhow::Result<DatabaseOp
             program: args.app().name(),
             app: args.app().ncbi_name(),
         },
-        Commands::Rpsblast(_)
-        | Commands::Deltablast(_)
+        Commands::Deltablast(_)
         | Commands::Rpstblastn(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => match program {
@@ -203,7 +211,8 @@ fn options_of(program: Program, command: &Commands) -> anyhow::Result<DatabaseOp
             | Program::Blastx
             | Program::Tblastn
             | Program::Tblastx
-            | Program::Psiblast => {
+            | Program::Psiblast
+            | Program::Rpsblast => {
                 unreachable!("Program::parse admits the search programs only")
             }
         },

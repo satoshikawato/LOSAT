@@ -8,7 +8,8 @@
 //! docs/evidence/losat_web_e1a/capture_outputs.py.) The entry's own contract (its observer, its
 //! refusals, its errors) is checked in the crate, `LOSAT/src/api/local_blast_tests/tblastx.rs`.
 
-use crate::support::run_local::{self, cli_out_path, fixture_sequence, Files, TempFasta};
+use crate::support::run_local::{self, fixture_sequence, Files, TempFasta};
+use crate::support::run_local_bodies::{self as bodies, cli_format};
 use crate::support::{losat, LosatCommand};
 use losat::api::{Outcome, Program};
 
@@ -65,22 +66,7 @@ impl Inputs {
 
     /// The CLI output file and standard error of one single-format run.
     fn cli(&self, outfmt: &str, extra: &[&str]) -> (Vec<u8>, Vec<u8>) {
-        let out = cli_out_path(&self.query.0, outfmt);
-        let output = losat()
-            .arg("tblastx")
-            .query(&self.query.0)
-            .subject(&self.subject.0)
-            .args(extra)
-            .arg("-outfmt")
-            .arg(outfmt)
-            .arg("-out")
-            .arg(&out)
-            .output()
-            .expect("run LOSAT CLI");
-        assert!(output.status.success(), "CLI failed: {output:?}");
-        let bytes = std::fs::read(&out).expect("CLI output");
-        let _ = std::fs::remove_file(&out);
-        (bytes, output.stderr)
+        cli_format("tblastx", &self.query.0, &self.subject.0, outfmt, extra)
     }
 }
 
@@ -90,38 +76,16 @@ impl Inputs {
 fn every_format_of_one_search_matches_the_cli_run_of_that_format() {
     let inputs = Inputs::new();
     let serial = inputs.collect(&FORMATS, &[]);
-    let mut row_counts = Vec::new();
-    for extra in [
-        &[][..],
-        &["-num_threads", "2"][..],
-        &["-max_target_seqs", "1"][..],
-    ] {
-        let together = inputs.collect(&FORMATS, extra);
-        let rows = together.reports[1].spans.iter().flatten().count();
-        assert_eq!(
-            together.hsps.len(),
-            rows,
-            "one hit record per outfmt 6 row {extra:?}"
-        );
-        row_counts.push(rows);
-        for (index, outfmt) in FORMATS.iter().enumerate() {
-            let alone = inputs.collect(&[outfmt], extra);
-            assert!(
-                together.reports[index].bytes == alone.reports[0].bytes,
-                "run_collect outfmt {outfmt} {extra:?}"
-            );
-            let (cli_output, cli_stderr) = inputs.cli(outfmt, extra);
-            assert!(
-                together.reports[index].bytes == cli_output,
-                "CLI outfmt {outfmt} {extra:?}"
-            );
-            assert_eq!(
-                together.diagnostics,
-                cli_stderr,
-                "warnings of {} formats equal those of the single-format CLI run {extra:?}",
-                FORMATS.len()
-            );
-        }
+    let extras: [&[&str]; 3] = [&[], &["-num_threads", "2"], &["-max_target_seqs", "1"]];
+    let searches = bodies::every_format(
+        Program::Tblastx,
+        "tblastx",
+        &inputs.query.0,
+        &inputs.subject.0,
+        &FORMATS,
+        &extras,
+    );
+    for (extra, together) in extras.iter().zip(&searches) {
         if extra.first() == Some(&"-num_threads") {
             assert!(
                 together
@@ -133,7 +97,7 @@ fn every_format_of_one_search_matches_the_cli_run_of_that_format() {
             );
         }
     }
-    assert!(row_counts[0] > 0, "the fixture must produce hits");
+    let row_counts: Vec<usize> = searches.iter().map(|search| search.hsps.len()).collect();
     assert!(
         row_counts[2] < row_counts[0],
         "-max_target_seqs 1 must drop a subject of this fixture: {row_counts:?}"
@@ -262,14 +226,7 @@ fn cli_run(
     extra: &[&str],
     env: &[(&str, &str)],
 ) -> (Option<i32>, Vec<u8>, String) {
-    let run = losat()
-        .arg("tblastx")
-        .query(query)
-        .subject(subject)
-        .args(extra)
-        .vars(env)
-        .run();
-    (run.code, run.stdout, run.stderr)
+    bodies::cli_run("tblastx", query, subject, extra, env)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:375-385
@@ -332,73 +289,7 @@ fn residues_are_read_as_ncbis_reader_reads_them() {
 // warning before its report, which has no hits and no valid context, and is counted.
 #[test]
 fn records_without_residues_are_kept_with_ncbis_warnings() {
-    let genome = fixture_sequence("LC738884.fasta");
-    let inputs = Inputs {
-        query: TempFasta::new(
-            "tblastx_empty_records_query.fna",
-            &[
-                ("q1", &genome[0..2_000]),
-                ("q2 empty two", b""),
-                ("q3", &genome[10_000..12_000]),
-            ],
-        ),
-        subject: TempFasta::new(
-            "tblastx_empty_records_subject.fna",
-            &[
-                ("s1", &genome[0..5_000]),
-                ("s2 no letters", b""),
-                ("s3", &genome[9_000..13_000]),
-            ],
-        ),
-    };
-    let run = inputs.collect(&FORMATS, &[]);
-    assert_eq!(
-        String::from_utf8_lossy(&run.diagnostics),
-        "Warning: [tblastx] Subject_2 s2 no letters: Subject sequence contains no data\n\
-         Warning: [tblastx] Query_2 q2 empty two: Sequence contains no data \n"
-    );
-    let pairwise = String::from_utf8_lossy(&run.reports[0].bytes);
-    assert!(
-        pairwise.contains("3 sequences; 9,000 total letters"),
-        "{pairwise}"
-    );
-    assert!(
-        pairwise.contains("Query= q2 empty two\n\nLength=0\n\n\n***** No hits found *****\n"),
-        "{pairwise}"
-    );
-    let tabular = String::from_utf8_lossy(&run.reports[1].bytes);
-    assert!(
-        tabular.lines().any(|row| row.starts_with("q1\ts1\t"))
-            && tabular.lines().any(|row| row.starts_with("q3\ts3\t")),
-        "{tabular}"
-    );
-    assert!(
-        !tabular.contains("q2") && !tabular.contains("s2"),
-        "{tabular}"
-    );
-    let commented = String::from_utf8_lossy(&run.reports[2].bytes);
-    assert!(
-        commented.contains("# Query: q2 empty two\n# Database: ")
-            && commented.contains("# BLAST processed 3 queries\n"),
-        "{commented}"
-    );
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1431-1452
-    // The warnings go with the first format (outfmt 0 here); outfmt 5, 8, 9, 11, 12, 15 and 16 write
-    // no query result warnings, so their CLI runs equal the library's run with that format alone.
-    for (index, outfmt) in FORMATS.into_iter().enumerate() {
-        let (cli_output, cli_stderr) = inputs.cli(outfmt, &[]);
-        assert!(run.reports[index].bytes == cli_output, "outfmt {outfmt}");
-        if matches!(outfmt, "5" | "8" | "9" | "11" | "12" | "15" | "16") {
-            let alone = inputs.collect(&[outfmt], &[]);
-            assert_eq!(
-                String::from_utf8_lossy(&alone.diagnostics),
-                "Warning: [tblastx] Subject_2 s2 no letters: Subject sequence contains no data\n"
-            );
-            assert_eq!(alone.diagnostics, cli_stderr, "outfmt {outfmt}");
-        } else {
-            assert_eq!(run.diagnostics, cli_stderr, "outfmt {outfmt}");
-        }
-    }
+    bodies::records_without_residues(Program::Tblastx, "tblastx", &FORMATS);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:146-152
@@ -411,54 +302,12 @@ fn what_ends_the_query_reading_comes_with_its_batch() {
     let genome = fixture_sequence("LC738884.fasta");
     let subject = TempFasta::new("tblastx_batch_subject.fna", &[("s1", &genome[0..5_000])]);
     let query = TempFasta::new("tblastx_batch_query.fna", &[]);
-    let mut text = b">q1\n".to_vec();
-    text.extend_from_slice(&genome[0..600]);
-    text.extend_from_slice(b"\n>q2\n");
-    text.extend_from_slice(&genome[1_000..1_600]);
-    text.extend_from_slice(b"\n");
-    let mut bad = text.clone();
-    bad.extend_from_slice(b">q3\nACGT%%%%\n");
-    std::fs::write(&query.0, &bad).expect("write query");
-    let (code, stdout, stderr) = cli_run(
+    bodies::what_ends_the_query_reading(
+        Program::Tblastx,
+        "tblastx",
         &query.0,
         &subject.0,
-        &["-outfmt", "7"],
-        &[("BATCH_SIZE", "600")],
+        [&genome[0..600], &genome[1_000..1_600]],
+        b">q3\nACGT%%%%\n",
     );
-    assert_eq!(code, Some(1), "{stderr}");
-    let report = String::from_utf8_lossy(&stdout);
-    assert!(
-        report.contains("# Query: q1\n")
-            && report.contains("# Query: q2\n")
-            && !report.contains("# BLAST processed"),
-        "{report}"
-    );
-    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
-    assert!(
-        stderr.starts_with(&*losat::wording::losat_text(
-            "LOSAT query error: CFastaReader: "
-        )),
-        "{stderr}"
-    );
-    let (code, stdout, stderr) = cli_run(&query.0, &subject.0, &["-outfmt", "7"], &[]);
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stdout.is_empty(), "{stderr}");
-    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
-    assert!(
-        stderr.starts_with(&*losat::wording::losat_text(
-            "LOSAT query error: CFastaReader: "
-        )),
-        "{stderr}"
-    );
-    let mut blank = text.clone();
-    blank.extend_from_slice(b"\n; comment\n\n");
-    std::fs::write(&query.0, &blank).expect("write query");
-    let (code, stdout, stderr) = cli_run(
-        &query.0,
-        &subject.0,
-        &["-outfmt", "7"],
-        &[("BATCH_SIZE", "600")],
-    );
-    assert_eq!(code, Some(0), "{stderr}");
-    assert!(String::from_utf8_lossy(&stdout).ends_with("# BLAST processed 2 queries\n"));
 }

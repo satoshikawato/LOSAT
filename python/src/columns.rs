@@ -167,11 +167,8 @@ impl ReportValues {
     /// The values of `column`, once, and whether they may be null.
     pub fn take(&mut self, column: Column) -> (ArrayRef, bool) {
         let at = self.0.iter().position(|(own, _)| *own == column);
-        match self
-            .0
-            .swap_remove(at.expect("the batches gave the asked columns"))
-            .1
-        {
+        let at = at.expect("the batches gave the asked columns");
+        match self.0.swap_remove(at).1 {
             Values::Int(mut values) => (Arc::new(values.finish()), true),
             Values::Text(mut values) => (Arc::new(values.finish()), false),
         }

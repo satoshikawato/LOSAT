@@ -50,6 +50,9 @@ def same_as_the_report(name: str, value: object, cell: str) -> bool:
         return float(cell) == pytest.approx(value, abs=1.0)
     if name in ("pident", "ppos"):
         return cell == f"{value:.{3 if name == 'pident' else 2}f}"
+    if name in ("qseq", "sseq"):
+        # The records can have masked letters in lower case (blastn), the report has none.
+        return cell == value.upper()
     if name in ("qframe", "sframe") and value is None:
         return True
     return cell == ("N/A" if value is None else str(value))
@@ -145,8 +148,8 @@ def test_the_titles_and_the_taxonomy_of_a_database(taxa, losat, monkeypatch, tmp
     assert len({row["scomname"] for row in rows}) > 2
     # Without a taxonomy database the names are `N/A`, and the search says so.
     monkeypatch.setenv("BLASTDB", str(tmp_path))
-    named = search.run(*inputs, columns=["ssciname"])
-    assert {hsp["ssciname"] for hsp in named.hsps} == {"N/A"}
+    named = search.run(*inputs, columns=["sscinames"])
+    assert {name for hsp in named.hsps for name in hsp["sscinames"].split(";")} == {"N/A"}
     assert "taxdb" in named.diagnostics and "taxdb" not in plain.diagnostics
 
 

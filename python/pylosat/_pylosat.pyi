@@ -205,10 +205,11 @@ class Hsp:
         """The composition-based statistics method, where the program has one."""
     @property
     def query_aligned(self) -> str | None:
-        """`qseq`: the aligned query row, `-` for gaps."""
+        """`qseq`: the aligned query row, `-` for gaps. Masked letters can be in lower case, where
+        the `qseq` of a report has upper case."""
     @property
     def subject_aligned(self) -> str | None:
-        """`sseq`: the aligned subject row, `-` for gaps."""
+        """`sseq`: the aligned subject row, as `query_aligned`."""
     @property
     def query_range(self) -> slice:
         """The query interval as a 0-based slice on the record's plus strand."""

@@ -9,7 +9,7 @@
 //! refusals, its errors) is checked in the crate, `LOSAT/src/api/local_blast_tests/tblastx.rs`.
 
 use crate::support::run_local::{self, fixture_sequence, Files, TempFasta};
-use crate::support::run_local_bodies::{self as bodies, cli_format};
+use crate::support::run_local_bodies as bodies;
 use crate::support::{losat, LosatCommand};
 use losat::api::{Outcome, Program};
 
@@ -63,11 +63,7 @@ impl Inputs {
     fn collect(&self, formats: &[&str], extra: &[&str]) -> Outcome {
         Files::new(Program::Tblastx, &self.query.0, &self.subject.0).collect(formats, extra)
     }
-
-    /// The CLI output file and standard error of one single-format run.
-    fn cli(&self, outfmt: &str, extra: &[&str]) -> (Vec<u8>, Vec<u8>) {
-        cli_format("tblastx", &self.query.0, &self.subject.0, outfmt, extra)
-    }
+}
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:429-467

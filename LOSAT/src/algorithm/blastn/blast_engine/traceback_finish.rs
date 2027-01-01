@@ -20,7 +20,7 @@ use super::{
     context_query, format_gap_edit_ops_for_trace, hsp_survives_evalue_reap,
     purge_hsps_with_common_endpoints, purge_hsps_with_common_endpoints_ex,
     reevaluate_hsp_with_ambiguities_gapped, sort_hsps_by_score, BlastIntervalTree, BlastnHsp,
-    BlastnTiming, ContextKarlin, IndexMethod, QueryContext, TreeHsp,
+    BlastnTiming, ContextKarlin, QueryContext, TreeHsp,
 };
 use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
 use crate::algorithm::blastn::alignment::x_fence;
@@ -414,8 +414,6 @@ pub(super) fn traceback_final_list(
             subject_offset: hit.internal_s_offset_0 as i32,
             subject_end: hit.internal_s_end_0 as i32,
             score: hit.raw_score,
-            query_frame: hit.query_frame,
-            query_length: hit.query_length as i32,
             query_context_offset,
             subject_frame_sign: 1,
         };
@@ -475,7 +473,7 @@ pub(super) fn traceback_final_list(
             } else {
                 None
             };
-            interval_tree.add_hsp(tree_hsp, query_context_offset, IndexMethod::QueryAndSubject);
+            interval_tree.add_hsp(tree_hsp, query_context_offset);
             if let (Some(timing), Some(final_tree_add_start)) = (timing_ref, final_tree_add_start) {
                 BlastnTiming::record_duration(
                     &timing.traceback_final_tree_add_ns,

@@ -62,7 +62,7 @@ use super::super::hsp::{
     trim_by_max_hsps, update_best_evalue, BlastnHitList, BlastnHsp, BlastnHspList,
     BlastnOutputFormat, HitList, HitListEntry,
 };
-use super::super::interval_tree::{BlastIntervalTree, IndexMethod, TreeHsp};
+use super::super::interval_tree::{BlastIntervalTree, TreeHsp};
 use super::super::lookup::{
     build_unmasked_ranges, encode_reverse_complement_blastna_into, DiscTemplates,
 };

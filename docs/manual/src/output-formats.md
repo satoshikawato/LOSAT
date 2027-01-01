@@ -61,7 +61,7 @@ All 50 fields work in all nine search programs:
 | `staxids`, `sscinames`, `scomnames`, `sblastnames`, `sskingdoms` | Unique `;`-separated values across all subject taxids. |
 | `stitle`, `salltitles`, `sstrand`, `qcovs`, `qcovhsp`, `qcovus` | Subject title, `<>`-joined titles, strand, query coverage per subject/HSP/unique subject (`qcovus`: `blastn`). |
 
-Absent GIs print `0`. Taxids come from `-db` (else `N/A`); tax names need `taxdb.bti`/`taxdb.btd` (else `N/A` with warning; [BLAST databases](databases.md#taxonomy)).
+Absent GIs print `0`. Taxids come from `-db` (else `N/A`); tax names need `taxdb.bti`/`taxdb.btd` (else `N/A`, with a warning for the plural fields; [BLAST databases](databases.md#taxonomy)).
 
 ## XML, JSON and XML2 (5, 12 to 16)
 

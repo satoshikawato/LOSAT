@@ -1,10 +1,12 @@
 //! Reads the recorded makeblastdb runs of `LOSAT/tests/unit/makeblastdb_cases/*.tsv`.
 //!
 //! A line is `<key><TAB><value>`, one field; a line that starts with `#` is a comment. `case` opens
-//! a case, and its fields follow in the order of the struct here; a list is one line for each
-//! element. A value has printable ASCII as it is and `\n`, `\t`, `\r`, `\\` and `\xNN` for the other
-//! bytes. `empty<TAB><key>` is an empty value, `none<TAB><key>` no value: `None`, or a list without
-//! an element. A line that is not the next field stops the test with the file and the line number.
+//! a case, and its fields follow in the order of its struct: here, and for `fasta.tsv` in
+//! `fasta_source/tests.rs`. A list is one line for each element. A value has printable ASCII as it
+//! is and `\n`, `\t`, `\r`, `\\` and `\xNN` for the other bytes; a blank at the end is `\x20`, so
+//! that no line ends in one. `empty<TAB><key>` is an empty value, `none<TAB><key>` no value: `None`,
+//! or a list without an element. A line that is not the next field stops the test with the file and
+//! the line number.
 
 use std::str::FromStr;
 

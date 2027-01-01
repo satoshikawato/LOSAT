@@ -501,6 +501,9 @@ pub struct DeltaOptions {
     /// The domain search's arguments: rpsblast's on `-rpsdb`, with the E-value of the domain
     /// search and the query's lower-case masking.
     pub domain: Box<BlastpArgs>,
+    /// What the searches of the run share of the domain search (`blast_engine::DomainRun`): the
+    /// settings of the run's start and the held domain database.
+    pub(crate) domain_run: super::blast_engine::DomainRun,
 }
 
 impl BlastpArgs {
@@ -1906,6 +1909,7 @@ impl BlastpArgs {
             delta: self.delta.clone().map(|options| {
                 std::sync::Arc::new(super::blast_engine::DeltaRun::new(
                     options,
+                    self.first_query_ordinal,
                     self.lcase_masking,
                     old_fsc,
                 ))

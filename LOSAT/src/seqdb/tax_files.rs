@@ -196,21 +196,6 @@ pub fn acc_case_variant_oids<R: ReadAt + ?Sized>(
     Ok(oids)
 }
 
-/// Whether a key of the `acc2oid` database `db` of `ndb` starts with `prefix` in any case of its
-/// ASCII letters: `MDB_SET_RANGE` at `prefix` (`Env::has_key_starting_with`), then at the prefixes
-/// of its case variants that `case_variant_keys` follows only where one is found (every prefix of
-/// a key is found), so a file without such a key is asked once for `prefix` and once for each of
-/// its letters.
-pub fn acc_key_starts_in_any_case<R: ReadAt + ?Sized>(
-    ndb: &Env<R>,
-    db: &crate::seqdb::lmdb_read::Db,
-    prefix: &[u8],
-) -> Result<bool, ReadError> {
-    Ok(ndb.has_key_starting_with(db, prefix)?
-        || !case_variant_keys(prefix, 0, |variant| ndb.has_key_starting_with(db, variant))?
-            .is_empty())
-}
-
 /// The strings other than `acc` that differ from it only in the case of ASCII letters at or after
 /// byte `from` and whose every prefix that leaves `acc`'s letters `has_prefix` finds (a key
 /// starts with it), in byte order: the candidates for keys of a case variant of `acc`. Along
@@ -414,22 +399,19 @@ pub fn tax_id_offsets<R1: ReadAt + ?Sized>(
         .open_db(b"taxid2offset")
         .map_err(TaxError::lookup)?
         .ok_or(TaxError::NoTaxInfo)?;
-    let mut offsets: Vec<u64> = Vec::new();
-    let mut tax_ids_found: Vec<i32> = Vec::new();
-    for &tax_id in tax_ids {
-        let values = ntf
-            .values(&db, &tax_id.to_le_bytes())
-            .map_err(TaxError::lookup)?;
-        if values.is_empty() {
-            continue;
-        }
-        for v in &values {
-            offsets.push(le_u64(v, "taxid2offset").map_err(TaxError::lookup)?);
-        }
-        tax_ids_found.push(tax_id);
-    }
+    let mut keys: Vec<[u8; 4]> = tax_ids.iter().map(|id| id.to_le_bytes()).collect();
+    let mut found: Vec<(i32, u64)> = Vec::new();
+    ntf.values_of_keys(&db, &mut keys, &mut |key, value| {
+        found.push((i32::from_le_bytes(key), le_u64(value, "taxid2offset")?));
+        Ok(())
+    })
+    .map_err(TaxError::lookup)?;
+    // From the order of the keys to that of the request; the values of one taxid stay in theirs.
+    found.sort_by_key(|&(tax_id, _)| tax_id);
+    let mut tax_ids_found: Vec<i32> = found.iter().map(|&(tax_id, _)| tax_id).collect();
+    tax_ids_found.dedup();
     Ok(TaxIdOffsets {
-        offsets,
+        offsets: found.into_iter().map(|(_, offset)| offset).collect(),
         tax_ids_found,
     })
 }

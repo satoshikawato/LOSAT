@@ -62,6 +62,21 @@ fn an_id_index_is_opened_only_where_the_other_file_of_its_pair_is_there() {
     let v5 = id_reads(search, true, &complete);
     assert_eq!(reads(&v5, UnlessUnheld), ["ni", "nd"]);
     assert_eq!(reads(&id_reads(search, true, &["nd"]), IfHeld), ["ni"]);
+    // BLASTN and TBLASTX write a hit from its own record: no index, whole or half, but those of
+    // an id list.
+    for program in ["blastn", "tblastx"] {
+        let own = use_of(program, &[]);
+        assert_eq!(reads(&id_reads(own, false, &complete), No), complete);
+        assert_eq!(
+            reads(&id_reads(own, false, &["sd", "ni", "td"]), No),
+            complete
+        );
+        let mut listed = own;
+        listed.note_list(IdListKind::Gi);
+        let rows = id_reads(listed, false, &complete);
+        assert_eq!(reads(&rows, Yes), ["ni", "nd"], "{program}");
+        assert_eq!(reads(&rows, No), ["si", "sd", "ti", "td"], "{program}");
+    }
     // blastdbcheck and blast_formatter look up what the sequences hold, as a search does.
     for program in ["blastdbcheck", "blast_formatter"] {
         let held = id_reads(use_of(program, &[]), false, &["sd", "ni", "nd"]);
@@ -357,7 +372,9 @@ fn a_search_that_ends_at_the_xinclude_error_reads_only_its_opening() {
                 assert_eq!(db_use.reads_extension("hr", seqtype), !ends, "{what}");
                 assert_eq!(db_use.reads_extension("sq", seqtype), !ends, "{what}");
             }
-            let held = if ends { No } else { UnlessUnheld };
+            // BLASTN and TBLASTX write a hit from its own record and look no id of it up.
+            let own_record = matches!(program, "blastn" | "tblastx");
+            let held = if ends || own_record { No } else { UnlessUnheld };
             let rows = id_reads(db_use, false, &complete);
             assert_eq!(reads(&rows, held), complete, "{what}");
             // The RPS files are opened at the search (rpsblast) or with the search's units

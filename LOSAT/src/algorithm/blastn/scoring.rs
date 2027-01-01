@@ -3,7 +3,7 @@
 
 use super::args::BlastnArgs;
 use super::coordination::determine_scoring_params;
-use super::pairwise::query_ungapped_karlin_blastna;
+use super::query_karlin::query_ungapped_karlin_blastna;
 use crate::blastinput::report_counts::{run_report_counts_with, HandlerLines, ReportCounts};
 use crate::cli::NativeError;
 use crate::config::NuclScoringSpec;

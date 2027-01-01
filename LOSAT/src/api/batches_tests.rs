@@ -329,3 +329,22 @@ fn the_database_of_a_call_closes_with_its_last_batch() {
         assert!(batches.next().is_none());
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-378
+/// deltablast's round 1 begins every result of a batch before it reports the first
+/// (`FormatObserver::round_result`): the events of each go to its own part.
+#[test]
+fn a_batch_files_the_events_of_each_result_under_its_part() {
+    let mut observer = BatchObserver {
+        diagnostics: Arc::default(),
+        queries_begin: None,
+        extensions: None,
+        parts: Parts::new(false),
+    };
+    observer.round_begin(0, 1, 0);
+    observer.round_begin(1, 1, 0);
+    for query in [0, 1] {
+        observer.round_result(query, 1, 0);
+        assert_eq!(observer.parts.current(), query);
+    }
+}

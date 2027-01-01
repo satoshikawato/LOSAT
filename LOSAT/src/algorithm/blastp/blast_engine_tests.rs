@@ -2288,8 +2288,6 @@ fn test_rebuild_preliminary_interval_tree_drops_only_retried_query_hsps() {
         subject_offset: 30,
         subject_end: 50,
         score: 50,
-        query_frame: 1,
-        query_length: 100,
         query_context_offset: contexts[0].frame_base,
         subject_frame_sign: 0,
     };
@@ -2299,8 +2297,6 @@ fn test_rebuild_preliminary_interval_tree_drops_only_retried_query_hsps() {
         subject_offset: 40,
         subject_end: 60,
         score: 50,
-        query_frame: 1,
-        query_length: 100,
         query_context_offset: contexts[1].frame_base,
         subject_frame_sign: 0,
     };

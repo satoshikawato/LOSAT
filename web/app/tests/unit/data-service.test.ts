@@ -9,10 +9,10 @@ import { recordTableOf, tableRecord, type DatasetRevision, type RecordTable } fr
 import { DataService, runInputRanges, STORED_CHECK_READS, type DataServiceDeps } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { REFUSED_REASON } from '../../src/infra/data/session';
-import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { failRead } from './support/blob-reader';
 import { DiskFile } from './support/disk-file';
-import { NodeInflater } from './support/node-inflater';
+import { numbered, testData } from './support/services';
 import { settle, until } from './support/wait';
 
 const encoder = new TextEncoder();
@@ -34,20 +34,8 @@ function readInput(input: Uint8Array | InputSource, length: number): Uint8Array 
   return bytes;
 }
 
-function service(overrides: Partial<DataServiceDeps> & { store?: MemoryBlockStore } = {}) {
-  let token = 0;
-  const { store = new MemoryBlockStore(), ...deps } = overrides;
-  const data = new DataService({
-    session: { store, cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-    scanner: new FakeScanner(),
-    inflater: new NodeInflater(),
-    checker: new FakeInputChecker(),
-    letters: new FakeLetterReader(),
-    digest: sha256Hex,
-    newToken: () => `token-${++token}`,
-    ...deps,
-  });
-  return { data, store };
+function service({ store = new MemoryBlockStore(), ...deps }: Partial<DataServiceDeps> & { store?: MemoryBlockStore } = {}) {
+  return { data: testData({ store, newToken: numbered('token'), ...deps }), store };
 }
 
 const rows = (t: RecordTable) => Array.from({ length: t.count }, (_, i) => tableRecord(t, i));

@@ -7,9 +7,8 @@ import { sha256Hex } from 'losat';
 import type { ReactorAbi } from 'losat';
 import { WINDOW_MASKER_FLAG, WINDOW_MASKER_TAXID_FLAG } from 'losat/domain';
 import { activeSavedCountsTaxid, CountsLoader, savedTabCopyOf } from '../../src/application/counts';
-import { Coordinator, type EnqueueAllResult, type SearchRequest } from '../../src/application/coordinator';
+import type { EnqueueAllResult, SearchRequest } from '../../src/application/coordinator';
 import { isToolRun } from '../../src/application/run-kept';
-import { SearchDraft } from '../../src/application/draft';
 import { buildArgv } from '../../src/domain/argv';
 import { COUNTS_FILE, COUNTS_HOST, countsEntryOf, countsName, countsPath, countsTaxid, countsUrl, parseTaxid, type CountsMadeMeta, type CountsOrigin } from '../../src/domain/counts';
 import { changedFields, formControlOf, formParameters, setFields, type EngineOption } from '../../src/domain/parameters';
@@ -19,19 +18,15 @@ import { browserCountsChanges } from '../../src/infra/browser/counts-changes';
 import { BrowserCountsDownloader } from '../../src/infra/browser/counts-downloader';
 import { webCountsLocks } from '../../src/infra/browser/counts-locks';
 import { OpfsCountsStore, type StartHashing } from '../../src/infra/data/counts-store';
-import { DataService } from '../../src/infra/data/data-service';
-import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { warmUp } from '../../../packages/losat/src/infra/engine-worker/warm-up';
 import { FakeCountsChangeChannel, FakeCountsDownloader, MemoryCountsStore, type FakeCountsFile } from '../../src/infra/fake/fake-counts';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
-import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
-import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { COUNTS_BUSY, COUNTS_CHANGED, COUNTS_EXISTS, COUNTS_IN_USE, type CountsCopy, type CountsStore, type SavedCountsEntry } from '../../src/ports/counts';
 import type { DownloadProgress } from '../../src/ports/example';
 import { servedHashing } from './support/hashing';
 import { MemoryOpfs } from './support/memory-opfs';
-import { NodeInflater } from './support/node-inflater';
 import { runEnd } from './support/run-end';
+import { testCoordinator, testData, testDraft } from './support/services';
 import { hasSettled, settle, until } from './support/wait';
 
 const HUMAN = 9606;
@@ -159,40 +154,19 @@ describe('the taxonomy ID field', () => {
 // --- the draft and the run ----------------------------------------------------------------------
 
 function draftSetup() {
-  let token = 0;
-  const data = new DataService({
-    session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-    scanner: new FakeScanner(),
-    inflater: new NodeInflater(),
-    checker: new FakeInputChecker(),
-    letters: new FakeLetterReader(),
-    digest: sha256Hex,
-    newToken: () => `token-${++token}`,
-  });
+  const data = testData();
   const fake = new FakeEngine();
   const engine = { describe: fake.describe.bind(fake), start: fake.start.bind(fake), validate: fake.validate.bind(fake), strategyInputs: fake.strategyInputs.bind(fake), prepare: () => undefined };
-  let id = 0;
-  const coordinator = new Coordinator({
-    engine: { ...engine, run: fake.run.bind(fake), cancel: fake.cancel.bind(fake) },
-    data,
-    downloader: { save: () => undefined },
-    now: () => 0,
-    newRunId: () => `run-${++id}`,
-    digest: sha256Hex,
-  });
+  const coordinator = testCoordinator({ engine: { ...engine, run: fake.run.bind(fake), cancel: fake.cancel.bind(fake) }, data });
   const requests: SearchRequest[] = [];
-  const draft = new SearchDraft({
+  const draft = testDraft({
     engine,
     data,
+    coordinator,
     enqueueAll: async (batch): Promise<EnqueueAllResult> => {
       requests.push(...batch);
       return coordinator.enqueueAll(batch);
     },
-    runInput: (revisionIds) => coordinator.runInput(revisionIds),
-    digest: sha256Hex,
-    fetcher: new FakeAccessionFetcher(),
-    now: () => 0,
-    debounceMs: 0,
   });
   return { draft, coordinator, requests };
 }

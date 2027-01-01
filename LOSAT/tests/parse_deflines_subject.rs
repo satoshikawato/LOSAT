@@ -1168,7 +1168,7 @@ fn of1_run(args: &[&str]) -> (i32, String, String) {
 // 81-325`) under `-parse_deflines`, NCBI BLAST+ 2.17.0's merge of formats 1 to 4 takes the two for one
 // sequence and aborts (`double free or corruption (out)`, exit 134; probes `bn.t3b.bself.f1` to `f4`).
 // BLASTN writes the subject as a sequence of its own: the report of the same search whose query has
-// another id, that id apart.
+// another id, that id apart. NCBI writes that report whole, with exit status 0 (2027-01-01).
 #[test]
 fn blastn_writes_a_subject_that_repeats_the_query_as_a_sequence_of_its_own() {
     let dir = temp_dir("blastn_repeated_record");

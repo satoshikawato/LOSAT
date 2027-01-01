@@ -213,9 +213,9 @@ impl Diagonals {
         })
     }
     /// `diag_array_length` above: the power of two just at least `qlen + window_size`; a sum over
-    /// 2^30, for which NCBI's loop finds none, is refused after the reports of the batches before,
-    /// as in the other programs. A negative window (a search strategy's) makes it shorter than the
-    /// query, down to one entry: NCBI's loop starts at 1 and never doubles for a sum of 1 or less.
+    /// 2^30, for which NCBI's loop finds none, is refused, after the reports of the batches before.
+    /// A negative window (a search strategy's) makes it shorter than the query, down to one entry:
+    /// NCBI's loop starts at 1 and never doubles for a sum of 1 or less.
     fn array_length(query_length: usize, window: i32) -> Result<usize> {
         let query_length = i32::try_from(query_length).unwrap_or(i32::MAX);
         crate::blastinput::app::check_diag_table_window(query_length, window, "BLASTX")?;

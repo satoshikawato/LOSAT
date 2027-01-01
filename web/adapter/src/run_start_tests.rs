@@ -80,8 +80,7 @@ fn run_on(
 }
 
 /// The result of `run` of a `-db` search `words` on the program's query fixture (`SEARCHES`, PSIBLAST
-/// on BLASTP's,
-/// subject handle 0), and the bytes emitted on each stream.
+/// on BLASTP's, subject handle 0), and the bytes emitted on each stream.
 fn run_db_of(words: &[&str]) -> (Result<(), String>, BTreeMap<u32, Vec<u8>>) {
     let of = match words[0] {
         "psiblast" => "blastp",

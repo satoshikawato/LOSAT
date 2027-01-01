@@ -2081,6 +2081,7 @@ pub(super) fn write_pairwise(
                     subject_seen: report_view.subject_seen,
                     show_gis: args.show_gis,
                     query_masks: query_masks.as_deref(),
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1581-1584
                     // A masked database search's masks, with `-lcase_masking` too (rows
                     // `db.dbmaskp.own.lcase.*`); else the subject records' lower case.
                     subject_masks: db_subject_masks

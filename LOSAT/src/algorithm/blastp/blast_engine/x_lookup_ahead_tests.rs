@@ -29,6 +29,11 @@ use crate::algorithm::tblastx::lookup::{x_assert_same_table_as, x_same_table};
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
+use crate::utils::random_tests::Random;
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
 use crate::utils::thread_wait_tests::Signal;
 #[cfg(all(
     feature = "parallel",
@@ -784,13 +789,8 @@ fn test_args_of(task: &str, matrix: Option<&str>) -> ResolvedBlastpArgs {
 ))]
 fn protein_records(seed: u64, count: usize) -> Vec<FastaRecord> {
     let letters = b"ACDEFGHIKLMNPQRSTVWY";
-    let mut state = seed;
-    let mut below = |n: usize| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        (state % n as u64) as usize
-    };
+    let mut random = Random::xorshift(seed);
+    let mut below = |n: usize| random.below(n);
     (0..count)
         .map(|i| {
             let length = 40 + below(200);
@@ -815,15 +815,8 @@ fn protein_records(seed: u64, count: usize) -> Vec<FastaRecord> {
 fn protein_records_with_split(seed: u64, count: usize) -> Vec<FastaRecord> {
     let letters = b"ACDEFGHIKLMNPQRSTVWY";
     let mut records = protein_records(seed, count);
-    let mut state = seed ^ 0x5851_f42d_4c95_7f2d;
-    let sequence: Vec<u8> = (0..20_000)
-        .map(|_| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            letters[(state % 20) as usize]
-        })
-        .collect();
+    let mut random = Random::xorshift(seed ^ 0x5851_f42d_4c95_7f2d);
+    let sequence = random.picks(letters, 20_000);
     records.insert(
         count / 2,
         FastaRecord::new(format!("Query_{}", count + 1), b"q", &sequence),

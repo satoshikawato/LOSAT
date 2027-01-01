@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 /// A preliminary HSP of the box and the seed given, the other fields 0.
 fn prelim(q: (i32, i32), s: (usize, usize), seed: (i32, usize)) -> PrelimHit {
@@ -54,13 +55,8 @@ fn span_of_the_kept_ranges(hit: &PrelimHit, query_len: i32, length: usize) -> (u
 // whole.
 #[test]
 fn the_read_span_holds_the_range_of_every_start_of_the_traceback() {
-    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
-    let mut next = |bound: usize| {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        (seed % bound as u64) as usize
-    };
+    let mut random = Random::xorshift(0x9E37_79B9_7F4A_7C15);
+    let mut next = |bound: usize| random.below(bound);
     let lengths = [1_000usize, 89_999, 90_000, 5_000_000, 250_000_000];
     let mut narrower = 0;
     for case in 0..20_000 {

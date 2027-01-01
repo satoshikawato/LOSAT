@@ -1,6 +1,7 @@
 use super::*;
 use crate::blastinput::fasta_reader::{read_queries, QueryRecords};
 use crate::blastinput::seq_range::{cut_queries, RangeRole};
+use crate::utils::random_tests::Random;
 
 /// The query input made from the lengths is `cut_queries`'s (with ranges that start inside,
 /// at the end of, and past some records) and `QueryInput::whole`'s.
@@ -95,22 +96,6 @@ fn old(path: &Path) -> QueryRecords {
     read_queries(&mut source)
 }
 
-/// xorshift64*.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
-    }
-
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-}
-
 /// A FASTA text of `seed`: LF, CR LF or mixed line ends; records of 0 to about 20,000 letters
 /// (one of 1.1 MiB in some texts: the reader's residue buffer is then taken, not copied), in
 /// lines of 60 or 80 letters or one line (longer than the line reader's 8,191-byte window);
@@ -119,10 +104,10 @@ impl Rng {
 /// the end with or without a line end, with blank lines, or with a record that the reader
 /// refuses.
 fn text(seed: u64) -> Vec<u8> {
-    let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let mut rng = Random::xorshift_star(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let ends = seed % 3;
     let mut text = Vec::new();
-    let eol = |text: &mut Vec<u8>, rng: &mut Rng| match ends {
+    let eol = |text: &mut Vec<u8>, rng: &mut Random| match ends {
         0 => text.push(b'\n'),
         1 => text.extend_from_slice(b"\r\n"),
         _ => {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 use std::fs::File;
 
 /// Fixture databases (made by NCBI makeblastdb 2.17.0, see `tests/seqdb/README.md`).
@@ -567,13 +568,8 @@ fn check_negative_rule(prefix: &str, n: char, name: &str, next: &mut impl FnMut(
 
 #[test]
 fn negative_rule_on_random_sets() {
-    let mut state = 0x9e37_79b9_7f4a_7c15u64;
-    let mut next = move || {
-        state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        (state >> 33) as usize
-    };
+    let mut random = Random::lcg(0x9e37_79b9_7f4a_7c15);
+    let mut next = move || random.next() as usize;
     for (prefix, n, name) in all_dbs() {
         check_negative_rule(&prefix, n, name, &mut next);
     }
@@ -718,13 +714,8 @@ fn ncbi_distributed_18s_lookup_files_match_dump_py() {
     check_volumes(&prefix, 'n', "18S");
     check_lookup_files(&prefix, 'n', "18S");
     check_accession_keys(&format!("{prefix}.ndb"), "18S_fungal_sequences.ndb");
-    let mut state = 0x9e37_79b9_7f4a_7c15u64;
-    let mut next = move || {
-        state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        (state >> 33) as usize
-    };
+    let mut random = Random::lcg(0x9e37_79b9_7f4a_7c15);
+    let mut next = move || random.next() as usize;
     check_negative_rule(&prefix, 'n', "18S", &mut next);
 }
 

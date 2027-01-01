@@ -4766,9 +4766,9 @@ fn a_report_loads_every_subject_of_its_hits() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:686-700
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
-// One id in two databases with other letters, joined into one hit (NCBI BLAST+ 2.17.0, rows
-// `db.sh1ids.*.loads.*`, `PRE_FETCH_SEQS_LIMIT=0`): each Seq-align's id is looked up by itself,
-// and the lookup gives the first database's record for both. So that record is itself, and the
+// One id in two databases with other letters, joined into one hit (NCBI BLAST+ 2.17.0 with
+// `PRE_FETCH_SEQS_LIMIT=0`; its rows `db.sh1ids.blastp.loads.*` went with #2709): each
+// Seq-align's id is looked up by itself, and the lookup gives the first database's record for both. So that record is itself, and the
 // later database's is shown as it, whichever of the two is the hit's first; in outfmt 1 to 4
 // their rows are one Bioseq's.
 #[test]

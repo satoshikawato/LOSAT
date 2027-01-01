@@ -7491,7 +7491,7 @@ impl<'d> ShownHolders<'d> {
         // prefetch (`PrefetchSubject::own_load`; BLASTX gives the prefetch the record itself), so
         // no text of the sequence that the lookup gives is written there; the subject for whose id
         // it was loaded is checked with this record as its holder. In a batch without the prefetch,
-        // BLASTP, psiblast, BLASTN, TBLASTN and TBLASTX still read by the lookup and can write a
+        // psiblast, deltablast and TBLASTN still read by the lookup and can write a
         // text of that sequence, which NCBI does not (over a damaged taxonomy database, or the
         // warning 803.10 where the title of that sequence is a UTF8String; open).
         let own = holder.ordinal() == ordinal;

@@ -131,7 +131,7 @@ fn an_id_index_is_opened_only_where_the_other_file_of_its_pair_is_there() {
     assert_eq!(reads(&id_reads(DbUse::TOOL, true, &[]), Yes), complete);
 }
 
-// Line OWN-BX (PD-LOSAT-NCBI-DEFECTS fragments 2579 and 2707): blastx, rpstblastn and tblastx
+// PD-LOSAT-NCBI-DEFECTS fragments 2579, 2700 and 2707: blastn, blastx, rpstblastn and tblastx
 // write each hit with the record of its own sequence, read by ordinal id, so no id index is opened
 // for a hit, its pair complete or half. An id list (an option's, an alias file's, one that an
 // imported strategy may hold) keeps its lookups, and rpstblastn looks up the ids of the profiles
@@ -141,7 +141,7 @@ fn a_search_that_writes_own_records_opens_an_id_index_for_a_list_alone() {
     use IndexRead::{IfHeld, No, UnlessUnheld, Yes};
     let complete = ["si", "sd", "ni", "nd", "ti", "td"];
     let halves: [&[&str]; 2] = [&["sd", "ni", "td"], &["si", "nd", "ti"]];
-    for program in ["blastx", "rpstblastn", "tblastx"] {
+    for program in ["blastn", "blastx", "rpstblastn", "tblastx"] {
         let search = use_of(program, &[]);
         for version5 in [false, true] {
             let rows = id_reads(search, version5, &complete);
@@ -193,14 +193,7 @@ fn a_search_that_writes_own_records_opens_an_id_index_for_a_list_alone() {
         }
     }
     // The other searches look their hits' ids up, filtered or not.
-    for program in [
-        "blastn",
-        "blastp",
-        "tblastn",
-        "psiblast",
-        "deltablast",
-        "rpsblast",
-    ] {
+    for program in ["blastp", "tblastn", "psiblast", "deltablast", "rpsblast"] {
         let mut search = use_of(program, &[]);
         let rows = id_reads(search, false, &complete);
         assert_eq!(reads(&rows, UnlessUnheld), complete, "{program}");
@@ -436,7 +429,7 @@ fn a_search_that_ends_at_the_xinclude_error_reads_only_its_opening() {
                 assert_eq!(db_use.reads_extension("sq", seqtype), !ends, "{what}");
             }
             // Nor do the searches that write each hit with its own record look a hit's id up.
-            let own = matches!(program, "blastx" | "rpstblastn" | "tblastx");
+            let own = matches!(program, "blastn" | "blastx" | "rpstblastn" | "tblastx");
             let held = if ends || own { No } else { UnlessUnheld };
             let rows = id_reads(db_use, false, &complete);
             assert_eq!(reads(&rows, held), complete, "{what}");

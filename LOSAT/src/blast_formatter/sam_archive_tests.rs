@@ -102,7 +102,7 @@ fn a_subject_reference_of_2_32_letters_or_more_writes_its_true_length() {
                 searched_length: 120,
                 offset: 0,
             }),
-            key: SamKey::Own(0),
+            key: 0,
             index: 0,
             length: 120,
         };

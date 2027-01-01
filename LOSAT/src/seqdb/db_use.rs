@@ -11,9 +11,9 @@
 //! index, the GI index, the trace-id index: two files each) is opened by a run that looks an id
 //! of its kind up, and only where the other file of the pair is there (line WQA D41): the kinds
 //! that an id list or an option's id asks ([`IdLookups::Asked`]), or those that the volume's
-//! sequences hold ([`IdLookups::Held`]: a search's hits, `blastdbcheck`, blast_formatter; not the
-//! hits of `blastx`, `rpstblastn` and `tblastx`, each written with the record of its own sequence,
-//! [`DbUse::OWN_RECORDS`]). A pair
+//! sequences hold ([`IdLookups::Held`]: the hits of a search but `blastn`, `blastx`, `rpstblastn`
+//! and `tblastx`, which write a hit from its own record and look no id of it up
+//! ([`DbUse::OWN_RECORDS`]), `blastdbcheck`, blast_formatter). A pair
 //! that has both files is one that makeblastdb wrote for a kind that the volume holds (or that an
 //! earlier run's `-logfile` completed); where only one file is there (the other is what `-logfile`
 //! would make), or where `-logfile` names a file of a complete pair that a run of the held kinds
@@ -118,8 +118,8 @@ impl MaskUse {
 enum IdLookups {
     /// No lookup.
     None,
-    /// The lookups of the ids that the database's own sequences hold (a search's hits,
-    /// `blastdbcheck`, blast_formatter's alignments): makeblastdb writes both files of an index
+    /// The lookups of the ids that the database's own sequences hold (the hits of
+    /// [`DbUse::SEARCH`], `blastdbcheck`, blast_formatter's alignments): makeblastdb writes both files of an index
     /// for each kind of id that a volume holds, so the run opens an index whose two files are
     /// there; where only one file is there, it opens the other (which `-logfile` would make) if
     /// the volume's sequences hold that kind ([`IndexRead::IfHeld`]). A trace id that the string
@@ -447,14 +447,14 @@ pub(crate) struct DbUse {
     lengths: bool,
     /// Whether the run opens the database at all.
     opens: bool,
-    /// The string index of a version 4 volume (`.nsi`/`.nsd`): a search's lookups, a string id
-    /// of an id list.
+    /// The string index of a version 4 volume (`.nsi`/`.nsd`): a search's lookups of its hits
+    /// ([`IdLookups::Held`]), a string id of an id list.
     string_index: IdLookups,
-    /// The GI index (`.nni`/`.nnd`): a search's lookups of the hits of a database with GIs, a GI
-    /// list.
+    /// The GI index (`.nni`/`.nnd`): a search's lookups of its hits ([`IdLookups::Held`]) in a
+    /// database with GIs, a GI list.
     gi_index: IdLookups,
-    /// The trace-id index (`.nti`/`.ntd`): a search's lookups of a database with trace ids, a
-    /// trace-id list.
+    /// The trace-id index (`.nti`/`.ntd`): a search's lookups of its hits ([`IdLookups::Held`])
+    /// in a database with trace ids, a trace-id list.
     trace_index: IdLookups,
     /// `rpstblastn`, whose search reports profiles that the database's alias files leave out and
     /// looks the ids of those alone up ([`DbUse::note_alias_filters`]).
@@ -644,26 +644,23 @@ impl DbUse {
         ..Self::SEQUENCES
     };
 
-    /// The use of a search: [`DbUse::SEQUENCES`] and the id indexes of the hits' lookups, with
-    /// a report that reaches the subjects until its options say otherwise.
-    const SEARCH: Self = Self {
+    /// The use of a search whose reports write each hit with the record of its own sequence, read
+    /// by ordinal id (`algorithm::common::database::read_own_header`: `blastn`, `blastx`,
+    /// `rpstblastn` and `tblastx`, PD-LOSAT-NCBI-DEFECTS fragments 2579, 2700 and 2707):
+    /// [`DbUse::SEQUENCES`], with a report that reaches the subjects until its options say otherwise.
+    /// It looks up the ids of its id lists alone, noted with the list ([`DbUse::note_list`]).
+    const OWN_RECORDS: Self = Self {
         reader: Reader::Search(ReportReads::pairwise(SearchReport::PAIRWISE)),
-        string_index: IdLookups::Held,
-        gi_index: IdLookups::Held,
-        trace_index: IdLookups::Held,
         ..Self::SEQUENCES
     };
 
-    /// The use of a search whose reports write each hit with the record of its own sequence, read
-    /// by ordinal id (`algorithm::common::database::read_own_header`: `blastx`, `rpstblastn` and
-    /// `tblastx`, PD-LOSAT-NCBI-DEFECTS fragments 2579 and 2707): [`DbUse::SEARCH`] without the
-    /// lookups of the hits' ids. An id list's lookups are noted with the list
-    /// ([`DbUse::note_list`]).
-    const OWN_RECORDS: Self = Self {
-        string_index: IdLookups::None,
-        gi_index: IdLookups::None,
-        trace_index: IdLookups::None,
-        ..Self::SEARCH
+    /// The use of a search that looks the ids of its hits up: [`DbUse::OWN_RECORDS`] and the id
+    /// indexes.
+    const SEARCH: Self = Self {
+        string_index: IdLookups::Held,
+        gi_index: IdLookups::Held,
+        trace_index: IdLookups::Held,
+        ..Self::OWN_RECORDS
     };
 
     /// The use of `deltablast`'s domain database (`-rpsdb`, default `cdd_delta`): a search with
@@ -679,8 +676,8 @@ impl DbUse {
     };
 
     /// The use of `program` before its options are read: a search opens its sequence, header and
-    /// index files and the id indexes (`blastx`, `rpstblastn` and `tblastx` without the id indexes,
-    /// [`DbUse::OWN_RECORDS`]), and the RPS files for `rpsblast` and `rpstblastn`; a tool
+    /// index files, the id indexes unless it is `blastn`, `blastx`, `rpstblastn` or `tblastx`
+    /// ([`DbUse::OWN_RECORDS`]), and the RPS files for `rpsblast` and `rpstblastn`; a tool
     /// that reads the sequences in OID order [`DbUse::SEQUENCES`]; makeblastdb, which copies a
     /// database's sequences with their masks (`-input_type blastdb`), those and the masks;
     /// `blastdbcheck` the sequences and the lookups of their ids; `blast_formatter` the
@@ -690,8 +687,8 @@ impl DbUse {
     /// [`DbUse::TOOL`].
     pub(crate) fn of_program(program: &str) -> Self {
         match program {
-            "blastn" | "blastp" | "tblastn" | "deltablast" => Self::SEARCH,
-            "blastx" | "tblastx" => Self::OWN_RECORDS,
+            "blastn" | "blastx" | "tblastx" => Self::OWN_RECORDS,
+            "blastp" | "tblastn" | "deltablast" => Self::SEARCH,
             "psiblast" => Self {
                 lookups: TaxNameReads {
                     archive_after_prefetch: true,

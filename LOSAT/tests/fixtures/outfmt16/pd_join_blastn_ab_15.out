@@ -32,7 +32,7 @@
                   {
                     "id": "pdb|1ABC|A",
                     "accession": "1ABC_A",
-                    "title": "the query"
+                    "title": "rec A"
                   }
                 ],
                 "len": 600,
@@ -42,7 +42,7 @@
                     "bit_score": 1074.29,
                     "score": 1190,
                     "evalue": 0,
-                    "identity": 600,
+                    "identity": 598,
                     "query_from": 1,
                     "query_to": 600,
                     "query_strand": "Plus",
@@ -52,11 +52,24 @@
                     "align_len": 600,
                     "gaps": 0,
                     "qseq": "GGTGTTTACTTCAGCATCTGCTTCTGGGACCACATCGTTCGTCACCTGGAACAGTACGAATGCTGGTGCGGTAAAGACAACCAGAACAGCGAATGCCCGCACAACGGTCACTTCTTCGGTAACGTTATCATGATCATCCGTATGATCCAGGGTGGTTACGACGTTCCGGAAGAAATCAGCAGCTGGACCCCGCTGGCTATGGTTTACCGTAGCATGGACACCCTGCACGCTGGTATGTGGGTTATCCACATGATGAAATACACCGGTATGTTCTTCTGCTTCCCGTTCTACTTCAACATCTGCTGCAACTGCGCTATGGGTATCCTGTGCAGCAACGCTACCTACTGGCTGGGTATGATCCTGGACTGCTGCCCGTACTGCTTCGAACGTGACAACATCGTTCAGCCGTTCGCTCAGGAAAAACACCTGATCGCTGCTCCGTGCCAGTGCCAGGGTACCATGAACAAATGCGTTCGTACCGTTCCGCCGTACCTGAAAAAATGCGAAGAAGAAATGATGGGTCGTATGTTCGTTGACCGTCGTGACTACAGCGAACACGAAGACCACCGTCCGCACCACGACAGCTTCTGGTGCGAAGGT",
-                    "hseq": "GGTGTTTACTTCAGCATCTGCTTCTGGGACCACATCGTTCGTCACCTGGAACAGTACGAATGCTGGTGCGGTAAAGACAACCAGAACAGCGAATGCCCGCACAACGGTCACTTCTTCGGTAACGTTATCATGATCATCCGTATGATCCAGGGTGGTTACGACGTTCCGGAAGAAATCAGCAGCTGGACCCCGCTGGCTATGGTTTACCGTAGCATGGACACCCTGCACGCTGGTATGTGGGTTATCCACATGATGAAATACACCGGTATGTTCTTCTGCTTCCCGTTCTACTTCAACATCTGCTGCAACTGCGCTATGGGTATCCTGTGCAGCAACGCTACCTACTGGCTGGGTATGATCCTGGACTGCTGCCCGTACTGCTTCGAACGTGACAACATCGTTCAGCCGTTCGCTCAGGAAAAACACCTGATCGCTGCTCCGTGCCAGTGCCAGGGTACCATGAACAAATGCGTTCGTACCGTTCCGCCGTACCTGAAAAAATGCGAAGAAGAAATGATGGGTCGTATGTTCGTTGACCGTCGTGACTACAGCGAACACGAAGACCACCGTCCGCACCACGACAGCTTCTGGTGCGAAGGT",
-                    "midline": "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
-                  },
+                    "hseq": "GGTGTTTACTTCAGCATCTGCTTCTGGGACCACATCGTTCGTCACCTGGAACAGTACGAATGCTGGTGCGGTAAAGACAACCAGAACAGCGAATGCCCGCACAACGGTCACTTCTTCGGTAACGTTATCATGATCATCCGTATGATCCAGTGTGGTTACGACGTTCCGGAAGAAATCAGCAGCTGGACCCCGCTGGCTATGGTTTACCGTAGCATGGACACCCTGCACGCTGGTATGTGGGTTATCCACATGATGAAATACACCGGTATGTTCTTCTGCTTCCCGTTCTACTTCAACATCAGCTGCAACTGCGCTATGGGTATCCTGTGCAGCAACGCTACCTACTGGCTGGGTATGATCCTGGACTGCTGCCCGTACTGCTTCGAACGTGACAACATCGTTCAGCCGTTCGCTCAGGAAAAACACCTGATCGCTGCTCCGTGCCAGTGCCAGGGTACCATGAACAAATGCGTTCGTACCGTTCCGCCGTACCTGAAAAAATGCGAAGAAGAAATGATGGGTCGTATGTTCGTTGACCGTCGTGACTACAGCGAACACGAAGACCACCGTCCGCACCACGACAGCTTCTGGTGCGAAGGT",
+                    "midline": "|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||| ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||| |||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
+                  }
+                ]
+              },
+              {
+                "num": 2,
+                "description": [
                   {
-                    "num": 2,
+                    "id": "pdb|1ABC| ",
+                    "accession": "1ABC",
+                    "title": "rec blank"
+                  }
+                ],
+                "len": 452,
+                "hsps": [
+                  {
+                    "num": 1,
                     "bit_score": 798.375,
                     "score": 884,
                     "evalue": 0,

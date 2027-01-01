@@ -19,7 +19,7 @@ Length=960
 Sequences producing significant alignments:                          (Bits)  Value
 
 kcb4 kc12c weak_name better                                           532     2e-154
-KCNAMEE q weak_name pos2                                              532     2e-154
+KCW91005.1 kc12c weak_name subject                                    532     2e-154
 
 
 >kcb4 kc12c weak_name better
@@ -50,32 +50,32 @@ Query  253  CAGGGTCGTCCGCAGTGGATGCGTCCGGACCAGCGTGGTCAGGTTAAA  300
 Sbjct  253  CAGGGTCGTCCGCAGTGGATGCGTCCGGACCAGCGTGGTCAGGTTAAA  300
 
 
->KCNAMEE q weak_name pos2
-Length=960
+>KCW91005.1 kc12c weak_name subject
+Length=360
 
  Score = 532 bits (288),  Expect = 2e-154
- Identities = 64/288 (22%), Gaps = 0/288 (0%)
+ Identities = 288/288 (100%), Gaps = 0/288 (0%)
  Strand=Plus/Plus
 
 Query  613  AACTGCACCGACGTTTGGTGCAAACACCTGTGCCGTTGCTCTATGATGCGTGTTCAGCCG  672
-            |||  |        |     |||   ||||          ||   ||||   |  |  | 
-Sbjct  13   AACATCTGGATGCGTGCTAACAACTTCCTGCAGTACAAAGCTCGTATGCACCTGAAAACC  72
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  13   AACTGCACCGACGTTTGGTGCAAACACCTGTGCCGTTGCTCTATGATGCGTGTTCAGCCG  72
 
 Query  673  TGGCCGCCGAACCCGGGTAACCGTATGTCTCTGCCGGTTAAAGACGCTACCATGAAAATG  732
-            |   |   |||             |  |     | |        |   |     |    |
-Sbjct  73   TACACCTGGAAAATCCTGTCTTACAAATACGACCTGAAACGTATCCTGAAAGGTATCCCG  132
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  73   TGGCCGCCGAACCCGGGTAACCGTATGTCTCTGCCGGTTAAAGACGCTACCATGAAAATG  132
 
 Query  733  CGTACCTACAACATCAACATCTCTCAGGACGCTGAAGGTGCTGTTTGCCGTGCTATGCCG  792
-                 |    ||      |       |  |    |     | |       |         
-Sbjct  133  AACTTCCTGCACTCTCTGAAAATCATGATCCTGAACCCGCCGGAAGAATCTCACTACTTC  192
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  133  CGTACCTACAACATCAACATCTCTCAGGACGCTGAAGGTGCTGTTTGCCGTGCTATGCCG  192
 
 Query  793  CCGGTTTGGTTCTTCCACCACACCGTTATCATGATGCGTATCTTCGAAACCAACGAAAAA  852
-                        |     |           || |   ||  || |     | |       
-Sbjct  193  TACTGGAACGAATCTTCTCGTCGTCCGCCGATCACCGGTCACTGCTGCTTCCAGTGGTGG  252
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  193  CCGGTTTGGTTCTTCCACCACACCGTTATCATGATGCGTATCTTCGAAACCAACGAAAAA  252
 
 Query  853  TGCGACCCGTGGCACCAGGCTCTGGACTGGTTCATGATCATCGACGGT  900
-               |  |    |||   |   |                    |     
-Sbjct  253  CAGGGTCGTCCGCAGTGGATGCGTCCGGACCAGCGTGGTCAGGTTAAA  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  253  TGCGACCCGTGGCACCAGGCTCTGGACTGGTTCATGATCATCGACGGT  300
 
 
 

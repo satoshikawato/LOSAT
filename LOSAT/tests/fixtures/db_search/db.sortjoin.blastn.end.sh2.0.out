@@ -18,6 +18,250 @@ Length=360
                                                                       Score   Total  Query    E     Max
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
-PIG:x001 Unknown                                                      665      665    100%   0.0    100%      
+PIG:x001 throwing record                                              665      665    100%   0.0    100%      
 
 
+>PIG:x001 throwing record
+Length=360
+
+ Score = 665 bits (360),  Expect = 0.0
+ Identities = 360/360 (100%), Gaps = 0/360 (0%)
+ Strand=Plus/Plus
+
+Query  1    CGTTGTCGTAAACATTGGGATTGGTATCGTCAGTGGTGTGCTGCTGATAAAAAAGATCTG  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    CGTTGTCGTAAACATTGGGATTGGTATCGTCAGTGGTGTGCTGCTGATAAAAAAGATCTG  60
+
+Query  61   AATACCCGTCCGATGAGCGGTAGCAATAGCGAACAGAGCCCGAAATATCGTCATGATAGC  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   AATACCCGTCCGATGAGCGGTAGCAATAGCGAACAGAGCCCGAAATATCGTCATGATAGC  120
+
+Query  121  ACCATTGGTGATATTCCGTGGTGGGGTCTGAAATGGTATGAATGGGATGAAGTGAGCTGG  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  ACCATTGGTGATATTCCGTGGTGGGGTCTGAAATGGTATGAATGGGATGAAGTGAGCTGG  180
+
+Query  181  TGTCTGGCTTGGTATTTTAGCTATGGTCAGACCGGTTTTGATTTTATTAGCGTGTTTGAA  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  TGTCTGGCTTGGTATTTTAGCTATGGTCAGACCGGTTTTGATTTTATTAGCGTGTTTGAA  240
+
+Query  241  GAAGTGGCTCAGTATACCATTCGTATGATTCATTGGAAAACCCCGACCGCTAATCAGCAG  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  GAAGTGGCTCAGTATACCATTCGTATGATTCATTGGAAAACCCCGACCGCTAATCAGCAG  300
+
+Query  301  GAAAATCATGTGCATATTTTTGGTAAATTTGCTAAAGGTGCTCTGGCTGATTTTTGTGTG  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  GAAAATCATGTGCATATTTTTGGTAAATTTGCTAAAGGTGCTCTGGCTGATTTTTGTGTG  360
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 1106236
+
+
+Query= gnl|PIG|x001 other query
+
+Length=360
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+PIG:x001 throwing record                                              665      665    100%   0.0    100%      
+
+
+>PIG:x001 throwing record
+Length=360
+
+ Score = 665 bits (360),  Expect = 0.0
+ Identities = 360/360 (100%), Gaps = 0/360 (0%)
+ Strand=Plus/Plus
+
+Query  1    CGTTGTCGTAAACATTGGGATTGGTATCGTCAGTGGTGTGCTGCTGATAAAAAAGATCTG  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    CGTTGTCGTAAACATTGGGATTGGTATCGTCAGTGGTGTGCTGCTGATAAAAAAGATCTG  60
+
+Query  61   AATACCCGTCCGATGAGCGGTAGCAATAGCGAACAGAGCCCGAAATATCGTCATGATAGC  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   AATACCCGTCCGATGAGCGGTAGCAATAGCGAACAGAGCCCGAAATATCGTCATGATAGC  120
+
+Query  121  ACCATTGGTGATATTCCGTGGTGGGGTCTGAAATGGTATGAATGGGATGAAGTGAGCTGG  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  ACCATTGGTGATATTCCGTGGTGGGGTCTGAAATGGTATGAATGGGATGAAGTGAGCTGG  180
+
+Query  181  TGTCTGGCTTGGTATTTTAGCTATGGTCAGACCGGTTTTGATTTTATTAGCGTGTTTGAA  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  TGTCTGGCTTGGTATTTTAGCTATGGTCAGACCGGTTTTGATTTTATTAGCGTGTTTGAA  240
+
+Query  241  GAAGTGGCTCAGTATACCATTCGTATGATTCATTGGAAAACCCCGACCGCTAATCAGCAG  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  GAAGTGGCTCAGTATACCATTCGTATGATTCATTGGAAAACCCCGACCGCTAATCAGCAG  300
+
+Query  301  GAAAATCATGTGCATATTTTTGGTAAATTTGCTAAAGGTGCTCTGGCTGATTTTTGTGTG  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  GAAAATCATGTGCATATTTTTGGTAAATTTGCTAAAGGTGCTCTGGCTGATTTTTGTGTG  360
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 1106236
+
+
+Query= nsq1 query one
+
+Length=960
+                                                                      Score   Total  Query    E      Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value   Ident
+
+JHT00002.1 record two                                                 483      727    53%    1e-139  93%       
+JHT00001 record one                                                   483      483    34%    1e-139  93%       
+JHT00001.1 record one again                                           483      483    34%    1e-139  93%       
+
+
+>JHT00002.1 record two
+Length=960
+
+ Score = 483 bits (261),  Expect = 1e-139
+ Identities = 309/332 (93%), Gaps = 4/332 (1%)
+ Strand=Plus/Plus
+
+Query  451  AAAAAGGATCATCAGGGTGACATGATGTTCTGCGAAGGTAACTCTCACGCCCACTGGGAT  510
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    AAAAAGGATCATCAGGGTGACATGATGTTCTGCGAAGGTAACTCTCACGCCCACTGGGAT  60
+
+Query  511  GTAGCCTGGAGTTCCTGGTTAGAAGGCGGCAAACAGCGGCCGTATCGGGCCCCACTTTGG  570
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   GTAGCCTGGAGTTCCTGGTTAGAAGGCGGCAAACAGCGGCCGTATCGGGCCCCACTTTGG  120
+
+Query  571  GATTGCTTGAATAAGAGCAATTCGTTCACCTCGCCAAGATCCATGTGGGATAAGATGCTA  630
+             | |||||||||   |||||||||||||||  |||||||||||||||| |||||||||||
+Sbjct  121  AAGTGCTTGAATCGCAGCAATTCGTTCACCATGCCAAGATCCATGTGGAATAAGATGCTA  180
+
+Query  631  TTCCTAAGGCCTCAAATGGGCGATCAGCAGTCCAGCAAGCCCCAATTGACAACAAAAATA  690
+            ||||||||||||   |||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  TTCCTAAGGCCTTGGATGGGCGATCAGCAGTCCAGCAAGCCCCAATTGACAACAAAAATA  240
+
+Query  691  AGTGTATGTTGGCTATGGTATAAATATATGTTAA-GTGTACAGGATTGCATGCGTAATGC  749
+            |  ||||||||||||||||||||||||||||||  |  | ||||||||||||||||||||
+Sbjct  241  AACGTATGTTGGCTATGGTATAAATATATGTTACCGCTT-CAGGATTGCATGCGTAATGC  299
+
+Query  750  ATAC-TGTATTGTACAAATGGCAAATCACCAT  780
+            |||| |  |  |||||||||||||||||||||
+Sbjct  300  ATACCTCCAC-GTACAAATGGCAAATCACCAT  330
+
+
+ Score = 244 bits (132),  Expect = 6e-68
+ Identities = 161/175 (92%), Gaps = 2/175 (1%)
+ Strand=Plus/Plus
+
+Query  61   CAGGAGATCTATGGCGAAGGCAGTATGAAGGAAGATGCTTGGGCTTGCGCGACAGAGTGG  120
+            ||||||   |||||||||||| |   |||||||||||||||||||||||||||||||  |
+Sbjct  781  CAGGAGCAATATGGCGAAGGCTGGGGGAAGGAAGATGCTTGGGCTTGCGCGACAGAGGAG  840
+
+Query  121  GAAGACGTCACGTCCCAG-ATTCCACACCAGTGGGTATGCGATTGTGGCGCGTGTACTAC  179
+            ||||||||||||||||||   | | |||||||||||||||||||||||||||||||||||
+Sbjct  841  GAAGACGTCACGTCCCAGTGGTTC-CACCAGTGGGTATGCGATTGTGGCGCGTGTACTAC  899
+
+Query  180  ACTGGGTACTTCATATAGAGAAGATTGCACAGCATCCGCTAGGCGACCGTTTGAC  234
+            |||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  900  ACTGGGTACTTCATATAGAGAAGATTGCACAGCATCCGCTAGGCGACCGTTTGAC  954
+
+
+>JHT00001 record one
+Length=960
+
+ Score = 483 bits (261),  Expect = 1e-139
+ Identities = 309/332 (93%), Gaps = 4/332 (1%)
+ Strand=Plus/Plus
+
+Query  451  AAAAAGGATCATCAGGGTGACATGATGTTCTGCGAAGGTAACTCTCACGCCCACTGGGAT  510
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    AAAAAGGATCATCAGGGTGACATGATGTTCTGCGAAGGTAACTCTCACGCCCACTGGGAT  60
+
+Query  511  GTAGCCTGGAGTTCCTGGTTAGAAGGCGGCAAACAGCGGCCGTATCGGGCCCCACTTTGG  570
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   GTAGCCTGGAGTTCCTGGTTAGAAGGCGGCAAACAGCGGCCGTATCGGGCCCCACTTTGG  120
+
+Query  571  GATTGCTTGAATAAGAGCAATTCGTTCACCTCGCCAAGATCCATGTGGGATAAGATGCTA  630
+             | |||||||||   |||||||||||||||  |||||||||||||||| |||||||||||
+Sbjct  121  AAGTGCTTGAATCGCAGCAATTCGTTCACCATGCCAAGATCCATGTGGAATAAGATGCTA  180
+
+Query  631  TTCCTAAGGCCTCAAATGGGCGATCAGCAGTCCAGCAAGCCCCAATTGACAACAAAAATA  690
+            ||||||||||||   |||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  TTCCTAAGGCCTTGGATGGGCGATCAGCAGTCCAGCAAGCCCCAATTGACAACAAAAATA  240
+
+Query  691  AGTGTATGTTGGCTATGGTATAAATATATGTTAA-GTGTACAGGATTGCATGCGTAATGC  749
+            |  ||||||||||||||||||||||||||||||  |  | ||||||||||||||||||||
+Sbjct  241  AACGTATGTTGGCTATGGTATAAATATATGTTACCGCTT-CAGGATTGCATGCGTAATGC  299
+
+Query  750  ATAC-TGTATTGTACAAATGGCAAATCACCAT  780
+            |||| |  |  |||||||||||||||||||||
+Sbjct  300  ATACCTCCAC-GTACAAATGGCAAATCACCAT  330
+
+
+>JHT00001.1 record one again
+Length=960
+
+ Score = 483 bits (261),  Expect = 1e-139
+ Identities = 309/332 (93%), Gaps = 4/332 (1%)
+ Strand=Plus/Plus
+
+Query  451  AAAAAGGATCATCAGGGTGACATGATGTTCTGCGAAGGTAACTCTCACGCCCACTGGGAT  510
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    AAAAAGGATCATCAGGGTGACATGATGTTCTGCGAAGGTAACTCTCACGCCCACTGGGAT  60
+
+Query  511  GTAGCCTGGAGTTCCTGGTTAGAAGGCGGCAAACAGCGGCCGTATCGGGCCCCACTTTGG  570
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   GTAGCCTGGAGTTCCTGGTTAGAAGGCGGCAAACAGCGGCCGTATCGGGCCCCACTTTGG  120
+
+Query  571  GATTGCTTGAATAAGAGCAATTCGTTCACCTCGCCAAGATCCATGTGGGATAAGATGCTA  630
+             | |||||||||   |||||||||||||||  |||||||||||||||| |||||||||||
+Sbjct  121  AAGTGCTTGAATCGCAGCAATTCGTTCACCATGCCAAGATCCATGTGGAATAAGATGCTA  180
+
+Query  631  TTCCTAAGGCCTCAAATGGGCGATCAGCAGTCCAGCAAGCCCCAATTGACAACAAAAATA  690
+            ||||||||||||   |||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  TTCCTAAGGCCTTGGATGGGCGATCAGCAGTCCAGCAAGCCCCAATTGACAACAAAAATA  240
+
+Query  691  AGTGTATGTTGGCTATGGTATAAATATATGTTAA-GTGTACAGGATTGCATGCGTAATGC  749
+            |  ||||||||||||||||||||||||||||||  |  | ||||||||||||||||||||
+Sbjct  241  AACGTATGTTGGCTATGGTATAAATATATGTTACCGCTT-CAGGATTGCATGCGTAATGC  299
+
+Query  750  ATAC-TGTATTGTACAAATGGCAAATCACCAT  780
+            |||| |  |  |||||||||||||||||||||
+Sbjct  300  ATACCTCCAC-GTACAAATGGCAAATCACCAT  330
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 3012064
+
+
+  Database: npig1
+    Posted date:  Nov 17, 2026  10:55 PM
+  Number of letters in database: 360
+  Number of sequences in database:  1
+
+  Database: nsort_m2
+    Posted date:  Dec 24, 2026  2:19 AM
+  Number of letters in database: 2,880
+  Number of sequences in database:  3
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

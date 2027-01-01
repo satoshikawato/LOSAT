@@ -19,7 +19,7 @@ Length=960
 Sequences producing significant alignments:                          (Bits)  Value
 
 kcb0 kc12c own_lcl better                                             1109    0.0  
-kco1 q first                                                          665     0.0  
+kco1 kc12c own_lcl subject                                            665     0.0  
 
 
 >kcb0 kc12c own_lcl better
@@ -70,36 +70,36 @@ Query  541  TGGACCATCGACTCTGTTACCCAGGTTGTTAAAATCCTGCTGACCAAACAGCGTACCGAA  600
 Sbjct  541  TGGACCATCGACTCTGTTACCCAGGTTGTTAAAATCCTGCTGACCAAACAGCGTACCGAA  600
 
 
->kco1 q first
-Length=960
+>kco1 kc12c own_lcl subject
+Length=360
 
  Score = 665 bits (360),  Expect = 0.0
- Identities = 103/360 (29%), Gaps = 0/360 (0%)
+ Identities = 360/360 (100%), Gaps = 0/360 (0%)
  Strand=Plus/Plus
 
 Query  601  ATCATCGACGCTCCGTTCCACCACACCCACTCTAACGGTATCGCTACCGAAGACCACACC  660
-                ||    |   |     | | |||  |      |     | | | |  ||    | |
-Sbjct  1    CAGTTCTCTCCGATGGCTTTCAAAACCACCCTGTGGGACCCGGTTTCTGGTGAATCTATC  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    ATCATCGACGCTCCGTTCCACCACACCCACTCTAACGGTATCGCTACCGAAGACCACACC  60
 
 Query  661  CGTTTCTCTATGTACGGTCCGACCCTGTGCGGTTGGTACGGTACCGGTATGGCTGACACC  720
-              |||| || | | ||     | |     ||      | | |     ||     |||  |
-Sbjct  61   GCTTTCGCTGTTTGCGACAACAACGGTGACGACAACAAAGTTGAATCTACCTACGACTTC  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   CGTTTCTCTATGTACGGTCCGACCCTGTGCGGTTGGTACGGTACCGGTATGGCTGACACC  120
 
 Query  721  AACGCTGTTAACGGTTTCTACGAAATGCGTTGGGAATACTTCACCGCTATCTGCTCTTGG  780
-             |   || || |    |  || | ||  | |   |  ||  | |       | |     |
-Sbjct  121  GAACGTGCTACCCAGCTGCACCAGATCTGGTCTAACAACACCCCGCACGCTTTCCAGATG  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  AACGCTGTTAACGGTTTCTACGAAATGCGTTGGGAATACTTCACCGCTATCTGCTCTTGG  180
 
 Query  781  ATCTTCGGTTGCGTTATCTGGCAGAAACACTGGTACTCTATGAACGTTTTCCGTAACAAC  840
-              |     |               |        |    |  |     |  ||   ||   
-Sbjct  181  TGCCAGTCTCTGAACCGTAAAATCACCGGTACCTCTGTTCCGGGTCGTCACCTGGACCCG  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  ATCTTCGGTTGCGTTATCTGGCAGAAACACTGGTACTCTATGAACGTTTTCCGTAACAAC  240
 
 Query  841  CCGTGGGGTCTGTGCCAGGTTAAACAGAAACGTGACCGTCTGGCTCCGCGTTCTTCTATC  900
-                         |     |    |            ||    ||| |     |   | |
-Sbjct  241  GGTGCTATCGGTCGTATCATCGGTCGTCGTGACTCTGGTGACTCTCAGGAAGGTGACAAC  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  CCGTGGGGTCTGTGCCAGGTTAAACAGAAACGTGACCGTCTGGCTCCGCGTTCTTCTATC  300
 
 Query  901  TACGAAGGTATGCACATCGCTGACATGCACCCGCTGGCTATCATGATCAAAATGGCTTGG  960
-               ||   |    ||  |  ||       | | |               ||    | || 
-Sbjct  301  CCGGACTCTGAAGACCACCGTGTTGCTACCTCTCACAACCGTCGTGAAGAATCTACCTGC  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  TACGAAGGTATGCACATCGCTGACATGCACCCGCTGGCTATCATGATCAAAATGGCTTGG  360
 
 
 
@@ -119,39 +119,39 @@ Length=360
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-kco1 q first                                                          665     0.0  
+kco1 kc12c own_lcl subject                                            665     0.0  
 
 
->kco1 q first
-Length=960
+>kco1 kc12c own_lcl subject
+Length=360
 
  Score = 665 bits (360),  Expect = 0.0
- Identities = 103/360 (29%), Gaps = 0/360 (0%)
+ Identities = 360/360 (100%), Gaps = 0/360 (0%)
  Strand=Plus/Plus
 
 Query  1    ATCATCGACGCTCCGTTCCACCACACCCACTCTAACGGTATCGCTACCGAAGACCACACC  60
-                ||    |   |     | | |||  |      |     | | | |  ||    | |
-Sbjct  1    CAGTTCTCTCCGATGGCTTTCAAAACCACCCTGTGGGACCCGGTTTCTGGTGAATCTATC  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    ATCATCGACGCTCCGTTCCACCACACCCACTCTAACGGTATCGCTACCGAAGACCACACC  60
 
 Query  61   CGTTTCTCTATGTACGGTCCGACCCTGTGCGGTTGGTACGGTACCGGTATGGCTGACACC  120
-              |||| || | | ||     | |     ||      | | |     ||     |||  |
-Sbjct  61   GCTTTCGCTGTTTGCGACAACAACGGTGACGACAACAAAGTTGAATCTACCTACGACTTC  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   CGTTTCTCTATGTACGGTCCGACCCTGTGCGGTTGGTACGGTACCGGTATGGCTGACACC  120
 
 Query  121  AACGCTGTTAACGGTTTCTACGAAATGCGTTGGGAATACTTCACCGCTATCTGCTCTTGG  180
-             |   || || |    |  || | ||  | |   |  ||  | |       | |     |
-Sbjct  121  GAACGTGCTACCCAGCTGCACCAGATCTGGTCTAACAACACCCCGCACGCTTTCCAGATG  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  AACGCTGTTAACGGTTTCTACGAAATGCGTTGGGAATACTTCACCGCTATCTGCTCTTGG  180
 
 Query  181  ATCTTCGGTTGCGTTATCTGGCAGAAACACTGGTACTCTATGAACGTTTTCCGTAACAAC  240
-              |     |               |        |    |  |     |  ||   ||   
-Sbjct  181  TGCCAGTCTCTGAACCGTAAAATCACCGGTACCTCTGTTCCGGGTCGTCACCTGGACCCG  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  ATCTTCGGTTGCGTTATCTGGCAGAAACACTGGTACTCTATGAACGTTTTCCGTAACAAC  240
 
 Query  241  CCGTGGGGTCTGTGCCAGGTTAAACAGAAACGTGACCGTCTGGCTCCGCGTTCTTCTATC  300
-                         |     |    |            ||    ||| |     |   | |
-Sbjct  241  GGTGCTATCGGTCGTATCATCGGTCGTCGTGACTCTGGTGACTCTCAGGAAGGTGACAAC  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  CCGTGGGGTCTGTGCCAGGTTAAACAGAAACGTGACCGTCTGGCTCCGCGTTCTTCTATC  300
 
 Query  301  TACGAAGGTATGCACATCGCTGACATGCACCCGCTGGCTATCATGATCAAAATGGCTTGG  360
-               ||   |    ||  |  ||       | | |               ||    | || 
-Sbjct  301  CCGGACTCTGAAGACCACCGTGTTGCTACCTCTCACAACCGTCGTGAAGAATCTACCTGC  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  TACGAAGGTATGCACATCGCTGACATGCACCCGCTGGCTATCATGATCAAAATGGCTTGG  360
 
 
 

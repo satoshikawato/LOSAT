@@ -18,10 +18,35 @@ Length=240
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-1ABC Unknown                                                          444     7e-129
+1ABC blank line                                                       444     7e-129
 
 
-Sequence with id 1ABC no longer exists in database...alignment skipped
+>1ABC blank line
+ AAA00001.1 second line
+ AAA00002.1 third line
+Length=510
+
+ Score = 444 bits (240),  Expect = 7e-129
+ Identities = 240/240 (100%), Gaps = 0/240 (0%)
+ Strand=Plus/Plus
+
+Query  1    CATATGGATGGTGGTCTGTGTGATTGTGAAGAAGATTGTCATGATACCTATCGTTTTGAT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    CATATGGATGGTGGTCTGTGTGATTGTGAAGAAGATTGTCATGATACCTATCGTTTTGAT  60
+
+Query  61   CAATGTGATATGTTTCTGGAATATCATCATCGTATTTATGATTATACCACCCATCATAAT  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   CAATGTGATATGTTTCTGGAATATCATCATCGTATTTATGATTATACCACCCATCATAAT  120
+
+Query  121  AAAAATTGGAATCGTGGTATTGTTGCTAAAAATCGTTGGCAAGATCGTGATCGTTGTGCT  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  AAAAATTGGAATCGTGGTATTGTTGCTAAAAATCGTTGGCAAGATCGTGATCGTTGTGCT  180
+
+Query  181  AATCCGGGTTTTCTGATGTCTCCGAAATGTTGGGAAACCCCGGGTATTTGTGATCATAAA  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  AATCCGGGTTTTCTGATGTCTCCGAAATGTTGGGAAACCCCGGGTATTTGTGATCATAAA  240
+
+
 
 Lambda      K        H
     1.33    0.621     1.12 
@@ -39,45 +64,43 @@ Length=420
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-AAA00002.1 third line                                                 776     0.0  
+AAA00002 own title of I                                               776     0.0  
 
 
->1ABC blank line
- AAA00001.1 second line
- AAA00002.1 third line
-Length=510
+>AAA00002 own title of I
+Length=420
 
  Score = 776 bits (420),  Expect = 0.0
- Identities = 139/420 (33%), Gaps = 0/420 (0%)
+ Identities = 420/420 (100%), Gaps = 0/420 (0%)
  Strand=Plus/Plus
 
 Query  1    AAAAATATTTCTTATAAATGGTTTCTGCATACCATGCAAATGCAAATTGATTCTCATGAT  60
-             | |    |  |  |   ||   |    |              | |   ||  |  ||||
-Sbjct  1    CATATGGATGGTGGTCTGTGTGATTGTGAAGAAGATTGTCATGATACCTATCGTTTTGAT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    AAAAATATTTCTTATAAATGGTTTCTGCATACCATGCAAATGCAAATTGATTCTCATGAT  60
 
 Query  61   CGTCTGTGTCAATGTAATCAACCGCAAATTTCTCAAGGTGAAGAACGTTGTTGGTGGGGT  120
-            |       |   | |    ||   ||   |  |     |||  |               |
-Sbjct  61   CAATGTGATATGTTTCTGGAATATCATCATCGTATTTATGATTATACCACCCATCATAAT  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   CGTCTGTGTCAATGTAATCAACCGCAAATTTCTCAAGGTGAAGAACGTTGTTGGTGGGGT  120
 
 Query  121  AATGTTAATTGTTGTGATAAATTTGCTTGTGAAGATCGTCAAAAAGAAACCCTGTATGTT  180
-            ||   |     | ||| ||   |||||    |   | | ||| |       |  | || |
-Sbjct  121  AAAAATTGGAATCGTGGTATTGTTGCTAAAAATCGTTGGCAAGATCGTGATCGTTGTGCT  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  AATGTTAATTGTTGTGATAAATTTGCTTGTGAAGATCGTCAAAAAGAAACCCTGTATGTT  180
 
 Query  181  GATGATCTGAAAGCTCCGTATTGTAATCGTAAACAAGTTACCTTTACCCAATGGACCGCT  240
-             ||              || |   ||  ||    ||    |   ||              
-Sbjct  181  AATCCGGGTTTTCTGATGTCTCCGAAATGTTGGGAAACCCCGGGTATTTGTGATCATAAA  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  GATGATCTGAAAGCTCCGTATTGTAATCGTAAACAAGTTACCTTTACCCAATGGACCGCT  240
 
 Query  241  ATTTATTGTCGTGCTAAAAAAGAATATCATTCTAATTGTATTCGTATTATTGGTACCATG  300
-            |||     |  | | |  |  ||| ||     |  | ||  |     |  | | ||||| 
-Sbjct  241  ATTCCGATTGCTCCGACCATTGAAAATTGGGGTGGTGGTCATAAACATGCTTGGACCATT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  ATTTATTGTCGTGCTAAAAAAGAATATCATTCTAATTGTATTCGTATTATTGGTACCATG  300
 
 Query  301  AATGATCAAGAAACCGCTCCGGTTCCGATTTTTCTGCATTGTCATCCGGATTGGCCGTAT  360
-              |            | |     |  |  |  ||  |||| | ||  || ||        
-Sbjct  301  GCTATGGGTTTTGATGTTAATCATATGTATCATCAACATTCTTATTGGGTTTTTGTTATG  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  AATGATCAAGAAACCGCTCCGGTTCCGATTTTTCTGCATTGTCATCCGGATTGGCCGTAT  360
 
 Query  361  GATTCTTTTACCTGGGATAATCATCATTATTATTCTTCTCGTCCGTGTGTTGTTCAATGT  420
-              || |  |          ||| |  | | | ||||     |  | ||  | |       
-Sbjct  361  TGTTATGGTCGTGAAATGCATCGTGTTAAATCTTCTGAAAATTGGCGTCATATGATGACC  420
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  361  GATTCTTTTACCTGGGATAATCATCATTATTATTCTTCTCGTCCGTGTGTTGTTCAATGT  420
 
 
 

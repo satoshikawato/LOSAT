@@ -824,9 +824,10 @@ fn random_cases_with_and_without_aliasing() {
 
 // No NCBI counterpart: band batches (`x_band`; module doc item 3): a context and the subject longer
 // than the slack, the subject made of stretches copied from the long context so that extensions run
-// past `slack + 3 + (wordsize - 1)` letters, into the subject positions where a later raw diagonal
-// that shares the masked cell may have its first hit. The units' lists are the masked reference's in
-// every case, also with the batched extensions of LOSAT_X_TBXEXTBATCH.
+// past `slack + 3 + (wordsize - 1)` letters, more than the least distance along the subject between
+// hits of two raw diagonals that share a masked cell (item 3 bounds the walk by its own start, not by
+// this). The units' lists are the masked reference's in every case, also with the batched extensions
+// of LOSAT_X_TBXEXTBATCH.
 //
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:519-524,596-599
 #[test]

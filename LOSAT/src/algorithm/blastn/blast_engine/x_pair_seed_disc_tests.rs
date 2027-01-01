@@ -615,7 +615,7 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                                 // stages of a configuration alternating (the real kernels
                                 // stop inside words' runs and restart at many offsets)
                                 let pieces = [1usize, 3 + case_no % 11, 0, 250 + 37 * k]
-                                    [(k + chunk + 2 * usize::from(levels)) % 4];
+                                    [(k + chunk + usize::from(levels)) % 4];
                                 scratch.x_pieces = Some(pieces);
                                 let at = format!(
                                     "case {case_no} threads {threads} parts {parts} levels {levels} lean {lean} lists {lists} pieces {pieces} chunk {chunk}"

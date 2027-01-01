@@ -3612,14 +3612,14 @@ fn a_subject_sets_finds_of_one_record_name_it_as_subject_zero() {
     };
     assert_eq!(set.archived(), &[(1, 0), (3, 2)]);
     let one = set.of_one(3);
-    assert_eq!(one.finds[..], [0]);
+    assert_eq!(one.finds(), &[0]);
     assert!(one.archived().is_empty());
     assert_eq!(one.named(0), Some(&local("s3")));
     assert_eq!(one.named(3), None);
     assert_eq!(set.of_one(1).named(0), Some(&local("s1")));
     for subject in [0, 2, 4, usize::MAX] {
         let none = set.of_one(subject);
-        assert!(none.finds.is_empty(), "{subject}");
+        assert!(none.finds().is_empty(), "{subject}");
         assert_eq!(none.named(0), None, "{subject}");
     }
 }
@@ -3807,7 +3807,7 @@ fn a_run_stops_at_the_batch_of_the_first_query_that_a_subject_record_is_found_as
         let (batches, finds) = run_with_subject(SUBJECT, queries, (batch, stops), program);
         let named = batches.stop.map(|(_, error)| error.to_string());
         assert_eq!(batches.searched_done, batches.input_done);
-        let finds = finds.map(|finds| finds.finds.to_vec());
+        let finds = finds.map(|finds| finds.finds().to_vec());
         (batches.starts, batches.searched_done, finds, named)
     };
     let run = |queries: &[&str], batch: usize| run_stopped(queries, batch, false);
@@ -3896,7 +3896,7 @@ fn a_tblastn_run_searches_the_batches_before_a_later_query_with_a_subject_record
         let stop = batches.stop.map(|(_, error)| error.to_string());
         assert_eq!(stop, (!stops).then(|| refusal.clone()), "{queries:?}");
         let finds = finds.expect("a deferred record");
-        assert!(finds.finds.is_empty() && !finds.is_empty(), "{queries:?}");
+        assert!(finds.finds().is_empty() && !finds.is_empty(), "{queries:?}");
         let refused = |end: usize, archive: bool, reported: &[u32]| {
             finds
                 .deferred_refusal(end, archive, reported.iter().copied(), "TBLASTN")

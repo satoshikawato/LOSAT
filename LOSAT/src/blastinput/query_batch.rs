@@ -1758,6 +1758,12 @@ impl SubjectFinds {
         }
     }
 
+    /// The subject indices of the records found, ascending.
+    #[cfg(test)]
+    pub(crate) fn finds(&self) -> &[u32] {
+        &self.finds
+    }
+
     /// The finds whose found query's Bioseq the `-subject` archive writes in the record's place:
     /// (the record's subject index, ascending; the query's number in the scope, the number of its
     /// input record, which `resolve`'s `record` reads).

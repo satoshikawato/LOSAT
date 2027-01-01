@@ -8640,32 +8640,47 @@ fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1096-1104
 /// The rows of three `-subject` records under `-parse_deflines` whose ids match in a chain, the
-/// first and the third not: `-sorthsps 3` and `4` put an HSP of the third next to one of the
-/// first, where NCBI's table starts a new row. The cells are those of NCBI BLAST+ 2.17.0
-/// (`-outfmt 0`, 2026-12-28); the sequences are those of the `hs3` searches of
-/// `the_rows_of_hits_joined_by_id_are_those_of_ncbis_table`.
+/// first and the third not. In BLASTX `-sorthsps 3` and `4` put an HSP of the third next to one of
+/// the first, where NCBI's table starts a new row: the cells are those of NCBI BLAST+ 2.17.0
+/// (`-outfmt 0`, 2027-01-02). In BLASTP each record has its own row whatever the sort
+/// (PD-LOSAT-NCBI-DEFECTS #2709): NCBI's table with the ids `pdb|1ABC|AA`, `pdb|2XYZ|` and
+/// `pdb|3UVW|BB`, which do not match (2027-01-02). The sequences are those of the `hs3` searches
+/// of `the_rows_of_hits_joined_by_id_are_those_of_ncbis_table`.
 #[test]
 fn subject_records_that_the_hsp_sort_parts_have_the_rows_of_ncbis_table() {
     let read = |path: &str| std::fs::read_to_string(engine_tests(path)).unwrap();
-    let query = read("db_search/ids/psort_qs.faa");
     let subjects = read("db_search/ids/psort_hs.faa")
         .replace(">gb|JHT00001.1| record one\n", ">pdb|1ABC|AA\n")
         .replace(">gb|JHT00001| record one again\n", ">pdb|1ABC|\n")
         .replace(">gb|JHT00001.2| record one, new\n", ">pdb|1ABC|BB\n");
     assert_eq!(subjects.matches(">pdb|1ABC|").count(), 3);
-    let whole = ["130", "289", "100%", "9e-45", "97%"];
-    let (first, last) = (
+    let protein = (Program::Blastp, "db_search/ids/psort_qs.faa", &[][..]);
+    let translated = (
+        Program::Blastx,
+        "db_search/ids/nsort_q.fna",
+        &["-query_loc", "1-315"][..],
+    );
+    let own = [
+        ["130", "130", "60%", "9e-45", "97%"],
+        ["100", "100", "48%", "1e-32", "92%"],
         ["58.2", "58.2", "24%", "2e-16", "100%"],
-        ["130", "231", "100%", "9e-45", "97%"],
+    ];
+    let whole = ["130", "289", "33%", "1e-44", "97%"];
+    let (first, last) = (
+        ["58.2", "58.2", "8%", "2e-16", "100%"],
+        ["130", "231", "33%", "1e-44", "97%"],
     );
     let (one, two) = (
-        ["130", "130", "60%", "9e-45", "97%"],
-        ["100", "158", "48%", "1e-32", "92%"],
+        ["130", "130", "20%", "1e-44", "97%"],
+        ["100", "158", "16%", "1e-32", "92%"],
     );
-    for (sort, expected) in [
-        ("0", [whole; 3]),
-        ("3", [last, last, first]),
-        ("4", [one, two, two]),
+    for ((program, query, location), sort, expected) in [
+        (protein, "0", own),
+        (protein, "3", own),
+        (protein, "4", own),
+        (translated, "0", [whole; 3]),
+        (translated, "3", [last, last, first]),
+        (translated, "4", [one, two, two]),
     ] {
         let options = [
             "-parse_deflines",
@@ -8676,8 +8691,10 @@ fn subject_records_that_the_hsp_sort_parts_have_the_rows_of_ncbis_table() {
             "-sorthsps",
             sort,
         ];
-        let search = validate(Program::Blastp, &options).unwrap();
-        let records = read_input_records(&search, query.as_bytes(), subjects.as_bytes()).unwrap();
+        let options = [&options[..], location].concat();
+        let search = validate(program, &options).unwrap();
+        let records =
+            read_input_records(&search, read(query).as_bytes(), subjects.as_bytes()).unwrap();
         let outcome =
             run_collect(&search, records.inputs().subject_rows(true), &["6 sseqid"]).unwrap();
         let rows: Vec<(usize, [String; 5])> = (outcome.queries())
@@ -8692,7 +8709,7 @@ fn subject_records_that_the_hsp_sort_parts_have_the_rows_of_ncbis_table() {
             .map(|cells| cells.map(str::to_string))
             .enumerate()
             .collect();
-        assert_eq!(rows, expected, "-sorthsps {sort}");
+        assert_eq!(rows, expected, "{program} -sorthsps {sort}");
     }
 }
 

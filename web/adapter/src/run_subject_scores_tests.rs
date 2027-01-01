@@ -169,7 +169,8 @@ fn own_table(words: &[&str], run: impl Fn(&[&str]) -> BTreeMap<u32, Vec<u8>>) ->
 /// argv: the frozen outputs of the five programs (LOSAT/tests/outfmt0_manifest.tsv, the rows
 /// `t1.*` of outfmt 0 with `-sorthits` 0 to 4 and `-sorthsps`), whose subjects have several HSPs,
 /// both strands and exact copies, and `d63.bp.join.adjn.s3`, whose two subjects of one name
-/// `-sorthits 3` puts next to each other: one row. BLAST+ writes the identity as a whole number.
+/// `-sorthits 3` puts next to each other: two rows, one for each record (blastp writes each hit as
+/// its own record, #2709). BLAST+ writes the identity as a whole number.
 #[test]
 fn the_values_are_those_of_ncbis_table() {
     // `psiblast` takes -sorthits and writes its table without the columns.

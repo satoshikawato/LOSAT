@@ -2637,8 +2637,11 @@ fn blocks_of_one_batch_write_the_multi_batch_rows_as_the_search_of_all_queries()
 
 /// Rows of `blastp.sortjoin.tsv` (`tests/db_search/README.md`) in which following hits have ids that
 /// NCBI BLAST+ takes for one sequence, and another query's batch loads the sequence that decides
-/// whether LOSAT writes the report: the call of a block of one batch cannot tell, and the run is
-/// handed to the search of all queries (decision X-166-1).
+/// what NCBI writes for them. blastp writes each hit as its own record (#2709), whatever another
+/// batch loaded: a block of one batch and the search of all queries write the same, and the rows'
+/// frozen bytes are NCBI's run with ids that do not match, the ids put back. (Before #2709 a block
+/// could not tell what the other batch loaded, and the run was handed to the search of all
+/// queries, decision X-166-1.)
 const HANDED_OVER_ROWS: [&str; 9] = [
     "db.sortjoin.blastp.found.b1.sp2.0",
     "db.sortjoin.blastp.found.first.b1.0",
@@ -2655,14 +2658,15 @@ const HANDED_OVER_ROWS: [&str; 9] = [
 // one batch and in the default blocks, at one and four threads: each run writes the frozen stdout
 // and stderr of NCBI BLAST+ 2.17.0 and exits with its status.
 #[test]
-fn a_hit_that_another_batch_of_the_run_decides_is_written_by_the_blocks() {
+fn the_blocks_write_a_hit_as_its_own_record_whatever_another_batch_loaded() {
     assert_sortjoin_rows_in_blocks(&HANDED_OVER_ROWS);
 }
 
 /// Rows of `blastp.sortjoin.tsv` (`tests/db_search/README.md`) in which a batch's loads change what
-/// the lookup of a subject's id gives in the next batch (review 14b of PR #2201, H1): a query four
-/// times, whose first block loads no blob by the first subject's id though it reports the subject,
-/// alone and with a query without hits between.
+/// NCBI's lookup of a subject's id gives in the next batch (review 14b of PR #2201, H1): a query
+/// four times, whose first block loads no blob by the first subject's id though it reports the
+/// subject, alone and with a query without hits between. blastp writes the record that was hit in
+/// each (#2709).
 const LOADS_BEFORE_ROWS: [&str; 4] = [
     "db.sortjoin.blastp.w.b1.5",
     "db.sortjoin.blastp.w.b1.6",
@@ -2670,18 +2674,19 @@ const LOADS_BEFORE_ROWS: [&str; 4] = [
     "db.sortjoin.blastp.w.gap.b1.6",
 ];
 
-// The rows of `LOADS_BEFORE_ROWS` as those of `HANDED_OVER_ROWS`: a block of one batch starts from
-// the state that the walk of the block before ended with, not from the subjects that it reported.
+// The rows of `LOADS_BEFORE_ROWS` as those of `HANDED_OVER_ROWS`: a block of one batch writes the
+// record that was hit, whatever the block before loaded.
 #[test]
-fn a_block_starts_from_the_loads_that_the_block_before_made() {
+fn a_block_writes_the_records_that_were_hit_whatever_the_block_before_loaded() {
     assert_sortjoin_rows_in_blocks(&LOADS_BEFORE_ROWS);
 }
 
-/// Rows of `blastp.sortjoin.tsv` (`tests/db_search/README.md`) in which the lookup of a subject's id
-/// gives another record of the databases: one that has a line of the id is shown by its first line
-/// that matches it (`v`, `y`), one whose first line that matches it is another id gives an empty
-/// handle, which NCBI writes as `Unknown` and whose hit has no row in the query-anchored formats
-/// (`z`, `e`, `c`).
+/// Rows of `blastp.sortjoin.tsv` (`tests/db_search/README.md`) in which NCBI's lookup of a subject's
+/// id gives another record of the databases: one that has a line of the id is shown by its first
+/// line that matches it (`v`, `y`), one whose first line that matches it is another id gives an
+/// empty handle, which NCBI writes as `Unknown` and whose hit has no row in the query-anchored
+/// formats (`z`, `e`, `c`). blastp shows the record that was hit in each (#2709): the frozen bytes
+/// are NCBI's run with ids that do not match, the ids put back.
 const OTHER_RECORD_ROWS: [&str; 11] = [
     "db.sortjoin.blastp.v.b1.6",
     "db.sortjoin.blastp.y.b300.6",
@@ -2698,7 +2703,7 @@ const OTHER_RECORD_ROWS: [&str; 11] = [
 
 // The rows of `OTHER_RECORD_ROWS` as those of `HANDED_OVER_ROWS`.
 #[test]
-fn a_hit_whose_id_finds_another_record_has_its_line_or_no_row() {
+fn a_hit_whose_id_finds_another_record_is_written_as_itself() {
     assert_sortjoin_rows_in_blocks(&OTHER_RECORD_ROWS);
 }
 
@@ -2769,10 +2774,12 @@ fn assert_sortjoin_rows_in_blocks(row_ids: &[&str]) {
 // default `BATCH_SIZE` and query block size, which search `qbig.faa` (63,160 letters) in two blocks
 // of 50,000 letters: qX's batch in the second block reports X, whose Seq-align id NCBI's places
 // give to H through the data loader's `m_Ids`, where qH's batch in the first block registered it.
-// At one and four threads each run searches two query sets (`[TIMING] blastp_total` lines) and
-// writes NCBI's frozen stdout and stderr (without the `[TIMING]` lines).
+// blastp writes X as its own record (#2709), so the frozen bytes are NCBI's run with ids that do
+// not match, the ids put back, and the second block needs nothing that the first loaded. At one and
+// four threads each run searches two query sets (`[TIMING] blastp_total` lines) and writes the
+// frozen stdout and stderr (without the `[TIMING]` lines).
 #[test]
-fn the_second_default_block_holds_the_loaders_ids_of_the_first() {
+fn the_second_default_block_writes_the_records_that_were_hit() {
     for format in ["0", "5", "6"] {
         let row = manifest_row("blastp.hr2.tsv", &format!("db.hr2.bp.f1.big.{format}"));
         let row_id = &row.row_id;

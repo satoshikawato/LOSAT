@@ -17,6 +17,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "LOSAT/tests"))
+import regression_harness as harness  # noqa: E402
 import tblastx_regression_fixtures as fixtures  # noqa: E402
 
 NO_EFFECT = {
@@ -49,7 +50,7 @@ def main() -> int:
         frozen_err = err_path.read_bytes() if err_path.exists() else b""
         verdicts = []
         for case_env in (row["env"], ""):
-            result = fixtures.run_case(losat, ["tblastx"], row["case_id"], row["argv"], case_env, row["losat_extra"])
+            result = harness.run_case(losat, ["tblastx"], row["case_id"], row["argv"], case_env, row["losat_extra"])
             same = (result.stdout == frozen and result.stderr == frozen_err
                     and str(result.returncode) == row["exit"])
             verdicts.append("same" if same else "differs")

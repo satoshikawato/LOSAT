@@ -23,6 +23,7 @@ import ci_fast_regressions as fast  # noqa: E402
 import db_search_fixtures as db_fixtures  # noqa: E402
 import fasta_input_fixtures as fasta_input  # noqa: E402
 import range_regression_fixtures as range_fixtures  # noqa: E402
+import regression_harness as harness  # noqa: E402
 import tblastx_regression_fixtures as tblastx_fixtures  # noqa: E402
 import xinclude_fixtures as xinclude  # noqa: E402
 from frozen_allowlist import Allowlist  # noqa: E402
@@ -157,9 +158,9 @@ class BlastnFixtureTests(unittest.TestCase):
                               for r in rows], module.CASES, module.__name__)
             for r in rows:
                 data = (module.FIXTURES / f"{r['case_id']}.out").read_bytes()
-                self.assertEqual(module.sha256(data), r["stdout_sha256"], r["case_id"])
+                self.assertEqual(harness.sha256(data), r["stdout_sha256"], r["case_id"])
                 err = module.FIXTURES / f"{r['case_id']}.err"
-                self.assertEqual(module.sha256(err.read_bytes()) if err.exists() else "", r["stderr_sha256"], r["case_id"])
+                self.assertEqual(harness.sha256(err.read_bytes()) if err.exists() else "", r["stderr_sha256"], r["case_id"])
 
 
 class DbSearchFixtureTests(unittest.TestCase):
@@ -1983,7 +1984,7 @@ class NcbiUsageReportOffTests(unittest.TestCase):
 
     def caller_env(self, home: str) -> dict[str, str]:
         # the freeze commands refuse to run with these set or with a ~/.ncbirc
-        env = {k: v for k, v in os.environ.items() if k not in fasta_input.REPORT_ENV + range_fixtures.REPORT_ENV}
+        env = {k: v for k, v in os.environ.items() if k not in fasta_input.REPORT_ENV + harness.REPORT_ENV}
         return env | {"HOME": home, "BLAST_USAGE_REPORT": "true"}
 
     def test_fasta_input_freeze(self):
@@ -2016,9 +2017,9 @@ class NcbiUsageReportOffTests(unittest.TestCase):
                     unittest.mock.patch.object(range_fixtures, "MANIFEST", fixtures_dir / "manifest.tsv"), \
                     unittest.mock.patch.dict(os.environ, self.caller_env(tmp), clear=True), \
                     contextlib.redirect_stdout(io.StringIO()):
-                range_fixtures.command_freeze(argparse.Namespace(bin_dir=str(bin_dir)))
+                harness.freeze(range_fixtures.description(), bin_dir)
                 # LOSAT's runs (`check_one`) go through run_case without `env_of`
-                self.assertEqual(fixtures.run_case(str(bin_dir / program), [], "x", "", "").stdout, b"true")
+                self.assertEqual(harness.run_case(str(bin_dir / program), [], "x", "", "").stdout, b"true")
             self.assertEqual((fixtures_dir / f"{case[0]}.out").read_bytes(), b"false")
             self.assertIn("of false (", (fixtures_dir / "manifest.tsv").read_text())
 

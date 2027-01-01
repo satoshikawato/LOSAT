@@ -1560,7 +1560,7 @@ pub(crate) fn x_partial_ranges(
 /// fences, so that the tests reach the second traceback, on the ranges of what the first can read.
 /// Not below 16: the start of a gapped alignment is found by reading up to 12 bases on each side
 /// of the seed (`blast_get_start_for_gapped_alignment_nucl`), outside the kernels' fence tests.
-fn x_tb_range_pad() -> usize {
+pub(crate) fn x_tb_range_pad() -> usize {
     static PAD: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *PAD.get_or_init(|| {
         std::env::var("LOSAT_X_BNTBRANGEPAD")

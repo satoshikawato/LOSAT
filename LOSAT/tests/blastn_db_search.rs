@@ -645,7 +645,8 @@ fn random_letters(length: usize, state: &mut u64) -> String {
 // - with 700 short sequences beside it NCBI does not fetch in parts (mean length below 2048). A pad
 //   of 41,000 puts the first ranges' start between the HSP's start and its range's: the alignment
 //   meets no fence, the extension does, and the second ranges, with the same pad, hold the start.
-// A `-subject` record (`traceback_subject::trace_record`), which NCBI has whole, takes the same steps.
+// A `-subject` record (`traceback_subject::trace_record`), which NCBI has whole, is traced on the
+// second ranges at once: in the first case a fence stops the extension and the record is decoded whole.
 // NCBI BLAST+ 2.17.0 prints the row below for both databases and both subject files.
 #[test]
 fn an_extension_past_the_ranges_gives_the_row_of_the_whole_decode() {
@@ -706,7 +707,10 @@ fn an_extension_past_the_ranges_gives_the_row_of_the_whole_decode() {
             (String::from_utf8(output.stdout).unwrap(), stderr)
         };
         let row = "q\ts\t1\t40000\t600001\t646000\t25000\n";
-        for subject in [["-db", &db], ["-subject", set.to_str().unwrap()]] {
+        for (subject, again) in [
+            (["-db", &db], 1),
+            (["-subject", set.to_str().unwrap()], whole_again),
+        ] {
             let name = format!("{name} {}", subject[0]);
             let whole = search(subject, &[("LOSAT_X_BNTBRANGE", "0")]).0;
             assert_eq!(whole, row, "{name}");
@@ -719,7 +723,7 @@ fn an_extension_past_the_ranges_gives_the_row_of_the_whole_decode() {
                 .find(|line| line.starts_with("[X_BNTBRANGE] "))
                 .unwrap_or_else(|| panic!("{name}: no line of counts: {stderr}"));
             assert!(
-                counts.contains(" sequences in ranges 1, traced again 1, "),
+                counts.contains(&format!(" sequences in ranges 1, traced again {again}, ")),
                 "{name}: {counts}"
             );
             assert!(
@@ -870,15 +874,15 @@ fn a_query_before_the_first_fenced_one_keeps_the_row_of_ncbis_partial_fetch() {
         ] {
             let query = dir.join("q.fna");
             std::fs::write(&query, queries).unwrap();
-            // One sequence of one batch: a database's lists are traced in turn, a record's at once
-            // on the second ranges, which hold what the extension reads.
+            // One sequence of one batch: a database's lists are traced in turn, and again whole; a
+            // record once, on letters that hold what the extension reads.
             let of_db = (["-db", db.as_str()], rows.clone(), 1);
             let of_record = (
                 ["-subject", set.to_str().unwrap()],
                 rows.replace(cut, full),
                 0,
             );
-            for ((subject, rows, whole_again), threads) in [&of_db, &of_record]
+            for ((subject, rows, again), threads) in [&of_db, &of_record]
                 .into_iter()
                 .flat_map(|case| [(case, "1"), (case, "4")])
             {
@@ -903,8 +907,8 @@ fn a_query_before_the_first_fenced_one_keeps_the_row_of_ncbis_partial_fetch() {
                     .find(|line| line.starts_with("[X_BNTBRANGE] "))
                     .unwrap_or_else(|| panic!("{case}: no line of counts: {stderr}"));
                 assert!(
-                    counts.contains(" sequences in ranges 1, traced again 1, ")
-                        && counts.ends_with(&format!(", traced again whole {whole_again}")),
+                    counts.contains(&format!(" sequences in ranges 1, traced again {again}, "))
+                        && counts.ends_with(&format!(", traced again whole {again}")),
                     "{case}: {counts}"
                 );
             }

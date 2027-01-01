@@ -324,16 +324,14 @@ fn the_word_counts_read_the_packed_records() {
     assert!(counts(Some(&packed)) == want);
 }
 
-/// `x_record_blastna_ranges` gives the letters of each range as the whole decode has them, a fence
-/// before and after it within the record, and zero in the other bases of the pieces, from the packed
-/// subject and from the letters, on one thread and on a pool (ranges of several parts,
-/// `RANGE_PIECE`), with pieces that hold the ranges and their fences alone, join ranges, or are the
-/// whole record.
+/// `x_record_blastna_pieces` gives the letters of each piece as the whole decode has them, with a
+/// fence as its first and its last byte within the record, from the packed subject and from the
+/// letters, on one thread and on a pool (pieces of several parts, `WORK_BASES`).
 #[test]
-fn a_record_in_ranges_has_the_whole_records_letters_there() {
+fn a_record_in_pieces_has_the_whole_records_letters_there() {
     let mut rng = Rng(0x5eed_4a11);
-    let long = 3 * RANGE_PIECE + 1_234;
-    // One buffer for every decode, as the two traces of a record use it.
+    let long = 3 * WORK_BASES + 1_234;
+    // One buffer for every decode: each takes the place of what it held.
     let mut got = Vec::with_capacity(long);
     for ambiguous in [false, true] {
         let seq = letters(&mut rng, long, ambiguous);
@@ -342,7 +340,7 @@ fn a_record_in_ranges_has_the_whole_records_letters_there() {
         let mut sets = vec![
             vec![(0, long)],
             vec![(0, 5), (7, 8), (4_001, 4_002), (long - 3, long)],
-            vec![(3, 2 * RANGE_PIECE + 9), (2 * RANGE_PIECE + 30, long - 1)],
+            vec![(3, 2 * WORK_BASES + 9), (2 * WORK_BASES + 30, long - 1)],
         ];
         // short ranges at every remainder of a packed byte
         let mut at = 1;
@@ -353,36 +351,32 @@ fn a_record_in_ranges_has_the_whole_records_letters_there() {
             at = to + 2 + rng.below(3_000) as usize;
         }
         sets.push(short);
-        for ranges in sets {
-            // The record's letters with fences, zero outside the ranges.
-            let mut want = vec![0u8; long];
-            for &(from, to) in &ranges {
-                want[from..to].copy_from_slice(&whole[from..to]);
-                if from > 0 {
-                    want[from - 1] = FENCE_SENTRY;
-                }
-                if to < long {
-                    want[to] = FENCE_SENTRY;
-                }
-            }
-            for wider in [1, 700, long] {
-                let held = ranges
-                    .iter()
-                    .map(|&(from, to)| (from.saturating_sub(wider), to + wider));
-                let pieces = BasePieces::new(held.collect(), long);
+        for spans in sets {
+            for pad in [16, 700, long] {
+                let pieces = BasePieces::around(spans.iter().copied(), pad, long);
                 for threads in [1, 4] {
                     with_search_pool(threads, "blastn", |pool| {
                         for (store, seq) in [(Some(&store), None), (None, Some(&seq[..]))] {
-                            let out = &mut got;
-                            x_record_blastna_ranges(store, seq, long, &ranges, &pieces, pool, out);
+                            x_record_blastna_pieces(store, seq, long, &pieces, pool, &mut got);
                             assert!(got.len() == pieces.bases() && got.capacity() == long);
-                            for &(from, to) in &ranges {
-                                let piece = pieces.piece_with(from, to).expect("a held range");
+                            for &(from, to) in &spans {
+                                let piece = pieces.piece_with(from, to).expect("a held span");
                                 let (got, first) = pieces.letters(&got, piece);
+                                let end = first + got.len();
+                                let mut want = whole[first..end].to_vec();
+                                if first > 0 {
+                                    want[0] = FENCE_SENTRY;
+                                }
+                                if end < long {
+                                    want[end - first - 1] = FENCE_SENTRY;
+                                }
                                 assert!(
-                                    got == &want[first..first + got.len()],
-                                    "{from}..{to}, {wider}, {threads} threads, {ambiguous}"
+                                    got == want,
+                                    "{from}..{to}, {pad}, {threads} threads, {ambiguous}"
                                 );
+                                // The fences lie in the pad, never in a span.
+                                assert!(first == 0 || first < from);
+                                assert!(end == long || to < end);
                             }
                         }
                         Ok(())

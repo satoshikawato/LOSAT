@@ -3,9 +3,10 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
 //! NCBI fetches a database's long sequence in the ranges of its HSPs, and again whole when an
-//! alignment meets the end of a range; a `-subject` record it has whole. LOSAT decodes both in
-//! ranges, which must change no report: each search is compared with `LOSAT_X_BNTBRANGE=0` (the
-//! whole record), and the `[X_BNTBRANGE]` line (`LOSAT_X_BNTBRANGELOG=1`) tells which path ran.
+//! alignment meets the end of a range; a `-subject` record it has whole. LOSAT decodes of a record
+//! what the alignments of its HSPs can read, which must change no report: each search is compared
+//! with `LOSAT_X_BNTBRANGE=0` (the whole record), and the `[X_BNTBRANGE]` line
+//! (`LOSAT_X_BNTBRANGELOG=1`) tells which path ran.
 //! `tests/blastn_db_search.rs` has the searches whose HSPs the re-evaluation carries over the end
 //! of a range, with `-db` and `-subject`.
 
@@ -64,8 +65,8 @@ fn search(
 }
 
 /// Every task, the ungapped search and a record cut by `-subject_loc` (which keeps its letters), at
-/// one and four threads: in ranges, and with ranges so close to the HSPs that alignments meet their
-/// ends and the record is traced again, the report is that of the whole record.
+/// one and four threads: in ranges, also with the smallest pad around them, the report is that of the
+/// whole record, and no alignment leaves the letters decoded first.
 #[test]
 fn a_record_in_ranges_gives_the_report_of_the_whole_record() {
     let genome = letters(&fasta("AvCLPV.fasta"));
@@ -79,7 +80,6 @@ fn a_record_in_ranges_gives_the_report_of_the_whole_record() {
         &["-task", "blastn", "-ungapped"],
         &["-task", "blastn", "-subject_loc", "20000-300000"],
     ];
-    let mut again = 0;
     for args in searches {
         for threads in ["1", "4"] {
             let args = [args, &["-num_threads", threads]].concat();
@@ -102,12 +102,10 @@ fn a_record_in_ranges_gives_the_report_of_the_whole_record() {
                 ("LOSAT_X_BNTBRANGEPAD", "16"),
             ];
             let (near, counts) = run(&near);
-            assert!(counts[0] >= 1, "{args:?}: {counts:?}");
+            assert!(counts[0] >= 1 && counts[1] == 0, "{args:?}: {counts:?}");
             assert!(near == whole, "{args:?}: the fences change the report");
-            again += counts[1];
         }
     }
-    assert!(again >= 6, "too few searches met a fence: {again}");
 }
 
 /// By default a record of 1 Mi bases or more is traced in ranges, and a shorter one whole.

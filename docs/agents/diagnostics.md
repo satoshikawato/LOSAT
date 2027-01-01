@@ -2248,19 +2248,22 @@ Rebuilding less:
   16 threads x0.815 (8, 0.788-0.844; max RSS 263 against 313 MiB), at 8 x0.845 (6, 0.806-0.886; 263 against 308),
   dc-megablast at 16 x0.928 (6, 0.865-0.946). User-space instructions x0.958-0.968 (megablast x0.73): the whole
   sequences' decoding is gone.
-  `-subject` (perf/spd-rm-5): a record of 1 Mi bases or more takes the same ranges, fences, pieces, second ranges and,
-  where the re-evaluation's extension leaves those, whole letters (`blastn/blast_engine/traceback_subject.rs`
-  `trace_record`). NCBI has such a record whole, so a fence that stops that extension counts on the first ranges too.
+  `-subject` (perf/spd-rm-5): of a record of 1 Mi bases or more, `blastn/blast_engine/traceback_subject.rs`
+  `trace_record` decodes at once what the alignments of the kept HSPs can read (a database's second ranges) with the pad
+  around it, and traces it once; where the re-evaluation's extension leaves those letters, once more on the whole record.
+  The first ranges of a database's sequence stand for NCBI's partial fetch, and NCBI has a `-subject` record whole.
   Before, every query batch decoded the whole record again for its traceback, and an `-ungapped` search once more for the
-  re-evaluation of its HSPs (`prelim_subject.rs` `finish_ungapped_prelim`, now the ranges too; both read inside the HSPs
-  only, so their pieces are the ranges and the fences). The letters come from the packed subject (`LOSAT_X_BNSTORE`) or
-  from the record's letters (`-subject_loc`, `-outfmt 11`), in parts of 128 Ki bases on the search pool
-  (`x_subject_store.rs` `x_record_blastna_ranges`). The buffer is an ordinary allocation with room for the whole
-  record, made once for both traces and written only as far as the pieces need. Measured before with other buffers
-  (all cDNAs against 3R, one thread, max RSS): a mapped one +3 MB, one of the pieces' own size for every batch +4 MB.
+  re-evaluation of its HSPs (`prelim_subject.rs` `finish_ungapped_prelim`; both now decode the HSPs with the pad). The
+  letters come from the packed subject (`LOSAT_X_BNSTORE`) or from the record's letters (`-subject_loc`, `-outfmt 11`),
+  in parts of 128 Ki bases, each written once by one thread of the search pool (`x_subject_store.rs`
+  `x_record_blastna_pieces`). The buffer is an ordinary allocation with room for the whole record, written only as far as
+  the pieces need, and the list of the pieces is joined as it is made (`BasePieces::around`). Measured before with other
+  forms (all cDNAs against 3R): a mapped buffer +3 MB and one of the pieces' own size for every batch +4 MB max RSS
+  against the whole letters on one thread; the database's two traces, in a buffer zeroed on one thread, x1.027 of the
+  time at 16 threads (4 of 19 batches were traced twice).
   Tests: `tests/blastn_subject_ranges.rs` (every task, `-ungapped` and `-subject_loc`, one and four threads, also with
   `LOSAT_X_BNTBRANGEPAD=16`), the two tests of `tests/blastn_db_search.rs` whose extension passes an end of the ranges,
-  the unit test of `x_record_blastna_ranges`. @@NUM@@
+  the unit tests of `x_record_blastna_pieces` and `BasePieces::around`. @@NUM@@
 - `LOSAT_X_DBIDXREAD=1` (every program's `-db`, memory; in the strict set since 2026-10-19 (perf/db-index-pread, evidence
   at the end of this entry): on unless it is `0`; it acts on every volume a program opens, with no rule of its own, so it
   is not recorded (`LOSAT_X_REACH`; class `always` since #2389)) the index file of each volume

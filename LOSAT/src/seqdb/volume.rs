@@ -3301,6 +3301,46 @@ impl BasePieces {
         Self { pieces }
     }
 
+    /// The pieces that hold each of `spans` (`[from, to)`, in any order) and `pad` bases on both
+    /// sides of it, within a sequence of `length` bases. Pieces at most `JOIN` bases apart are one,
+    /// so the tables of the pieces never take more than the bases that they leave out. The spans are
+    /// joined as they come: the memory is in proportion to the pieces, not to the spans.
+    pub fn around(
+        spans: impl IntoIterator<Item = (usize, usize)>,
+        pad: usize,
+        length: usize,
+    ) -> Self {
+        /// Above the bytes of one piece in `parts`, `pieces` and a decode's list of work, with the
+        /// room that a growing list has to spare.
+        const JOIN: usize = 128;
+        fn join(parts: &mut Vec<(usize, usize)>) {
+            parts.sort_unstable();
+            parts.dedup_by(|next, last| {
+                let joined = next.0 <= last.1 + JOIN;
+                if joined {
+                    last.1 = last.1.max(next.1);
+                }
+                joined
+            });
+        }
+        let mut parts: Vec<(usize, usize)> = Vec::with_capacity(1024);
+        for (from, to) in spans {
+            if parts.len() == parts.capacity() {
+                join(&mut parts);
+                // Room for as many new ones as there are pieces, so that each join pays for itself.
+                parts.reserve(parts.len());
+            }
+            parts.push((from.saturating_sub(pad), (to + pad).min(length)));
+        }
+        join(&mut parts);
+        Self::new(parts, length)
+    }
+
+    /// The bases `[from, to)` of each piece, in order.
+    pub fn iter(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.pieces.iter().map(|&(from, to, _)| (from, to))
+    }
+
     /// The whole of a sequence of `length` bases.
     #[cfg(test)]
     pub fn whole(length: usize) -> Self {

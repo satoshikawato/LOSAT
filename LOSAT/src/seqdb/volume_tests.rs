@@ -2343,6 +2343,52 @@ fn a_damaged_nucleotide_in_the_file_fails_as_one_read_whole() {
     }
 }
 
+/// `BasePieces::around` against a map of the bases: each span with the pad on both sides is in one
+/// piece, a base outside all of them is held only where the gap it lies in is at most 128 bases, and
+/// two pieces are further apart. The order of the spans and their number, also above the room that
+/// the list starts with, change nothing.
+#[test]
+fn pieces_around_spans_hold_them_and_join_over_short_gaps() {
+    let mut rng = Random::xorshift(0x0BA5_E91E_CE50_0002);
+    for (count, length) in [
+        (0, 500),
+        (1, 500),
+        (40, 20_000),
+        (3_000, 300_000),
+        (9_000, 9_000_000),
+    ] {
+        let pad = [0, 16, 300][rng.below(3) as usize];
+        let mut spans: Vec<(usize, usize)> = (0..count)
+            .map(|_| {
+                let from = rng.below(length as u64) as usize;
+                (from, (from + 1 + rng.below(90) as usize).min(length))
+            })
+            .collect();
+        let pieces = super::BasePieces::around(spans.iter().copied(), pad, length);
+        let mut held = vec![false; length];
+        for &(from, to) in &spans {
+            let (from, to) = (from.saturating_sub(pad), (to + pad).min(length));
+            held[from..to].fill(true);
+            assert!(
+                pieces.piece_with(from, to).is_some(),
+                "{count}: {from}..{to}"
+            );
+        }
+        let listed: Vec<(usize, usize)> = pieces.iter().collect();
+        for (from, to) in &listed {
+            assert!(held[*from] && held[to - 1], "{count}: {from}..{to}");
+            let gaps = held[*from..*to].split(|&held| held);
+            assert!(
+                gaps.map(<[bool]>::len).max() <= Some(128),
+                "{count}: {from}..{to}"
+            );
+        }
+        assert!(listed.windows(2).all(|two| two[1].0 - two[0].1 > 128));
+        spans.sort_unstable_by_key(|span| std::cmp::Reverse(span.1));
+        assert_eq!(super::BasePieces::around(spans, pad, length), pieces);
+    }
+}
+
 /// `BasePieces` against a map of the bases its parts hold: random parts in any order, some empty,
 /// touching, inside another or past the end. The pieces are the runs of held bases, in order; a
 /// base's place is the number of held bases before it; `around` gives the whole piece that holds

@@ -2295,12 +2295,8 @@ pub(super) fn finish_ungapped_prelim(
     // (`x_ungapped_database_stage`, lazily as NCBI does).
     // EXPERIMENT (LOSAT_X_BNTBRANGE): a long record in the ranges of its HSPs only; the
     // re-evaluation and the identity count read inside each HSP.
-    let ranged = x_record_in_ranges(&subject, combined_prelim_hits).then(|| {
-        let mut record = RecordLetters::with_room(subject.length);
-        let spans = x_hsp_spans(combined_prelim_hits);
-        record.decode(&subject, spans.clone(), spans, parallel_pool);
-        record
-    });
+    let ranged = x_record_in_ranges(&subject, combined_prelim_hits)
+        .then(|| RecordLetters::around(&subject, x_hsp_spans(combined_prelim_hits), parallel_pool));
     let mut x_subject_vec: Vec<u8>;
     let s_letters: Option<TracedLetters<'_>> = match (&ranged, subject.store, subject.letters) {
         (Some(ranged), _, _) => Some(ranged.traced()),

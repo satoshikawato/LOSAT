@@ -1163,7 +1163,7 @@ impl SubjectPasses<'_> {
                     // the second trace of one whose first trace met a fence.
                     &|kept: &Vec<PrelimHit>, length: usize| {
                         let contexts = self.trace_batch.query_contexts;
-                        traceback_subject::x_read_spans(kept, contexts, length)
+                        traceback_subject::x_read_spans(kept, contexts, length).collect()
                     },
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
                     // NCBI's batch of a sequence: one list per query, traced from the last

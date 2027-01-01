@@ -539,7 +539,7 @@ fn a_damaged_taxonomy_record_of_a_later_batch_leaves_the_reports_before() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             assert_eq!(output.status.code(), Some(1), "{case}: {stderr}");
             assert!(
-                stderr.contains("the taxonomy record of taxid 9606"),
+                stderr.contains("the names of taxid 9606 in the taxonomy database"),
                 "{case}: {stderr}"
             );
             assert_eq!(String::from_utf8_lossy(&output.stdout), written, "{case}");

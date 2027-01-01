@@ -634,6 +634,8 @@ fn the_library_refuses_only_the_titles_that_ncbi_would_write_before_the_first_by
                 .arg("-subject")
                 .arg(subject)
                 .args(["-num_threads", "1"])
+                // It cuts the random hits of one query on the other's subject.
+                .args(["-evalue", "1e-10"])
                 .env("BATCH_SIZE", each);
             run(command, outfmt, &dir.0)
         };

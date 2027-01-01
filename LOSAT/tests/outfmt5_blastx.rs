@@ -94,15 +94,18 @@ fn fasta(path: &Path, records: &[(&[u8], &[u8])]) {
     fs::write(path, text).expect("write FASTA");
 }
 
-/// `document` before its Iteration `n + 1`: what a run writes that stops after `n` Iterations
-/// (none: nothing, the header comes with the first).
+/// `document` to the end of its Iteration `n`, whose line feed comes with the next: what a run
+/// writes that stops after `n` Iterations (none: nothing, the header comes with the first).
 fn first_iterations(document: &[u8], n: usize) -> String {
     let text = std::str::from_utf8(document).expect("UTF-8");
     if n == 0 {
         return String::new();
     }
-    let (end, _) = text.match_indices("<Iteration>").nth(n).expect("Iteration");
-    text[..end].to_string()
+    let (at, end) = text
+        .match_indices("</Iteration>")
+        .nth(n - 1)
+        .expect("Iteration");
+    text[..at + end.len()].to_string()
 }
 
 fn refused_as(output: &Output, what: &str, label: &str) {

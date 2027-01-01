@@ -929,11 +929,12 @@ fn write_fasta(path: &Path, records: &[(&str, String)]) {
 }
 
 /// The title that NCBI BLAST+ 2.17.0 cannot make (punctuation alone) for 13 and 14 (as `a_title_of_punctuation_is_refused_in_15_and_16`):
-/// in a query title (also in a later batch, which the pre-scan finds) or a `-subject` title it is refused before
-/// anything is written: the master is empty and there is no side file. (The titles NCBI does write are the rows
+/// in a query title (also in a later batch) or a `-subject` title it is refused where NCBI makes the report: the
+/// side files of the reports before are written, the refused report's is empty (NCBI opens it before it makes the
+/// report), and the master is empty. (The titles NCBI does write are the rows
 /// `db.xb.*`, and the `-db` name `tests/xml_dbname.rs`.)
 #[test]
-fn a_title_of_punctuation_is_refused_in_13_and_14_with_nothing_written() {
+fn a_title_of_punctuation_is_refused_in_13_and_14_after_the_files_of_the_reports_before() {
     let protein = "MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPCNLWICWIPKEMATPGWWNTDTLHMSEMGLWMHKYPKCMCVMVRPTDQSLRHWKIMHDANFEKLKIFHYMVGHGRTASEG";
     let codons: std::collections::HashMap<char, &str> = [
         ('A', "GCT"),
@@ -993,19 +994,30 @@ fn a_title_of_punctuation_is_refused_in_13_and_14_with_nothing_written() {
                     &[],
                 )
             };
-            let check = |output: &Output, what: &str, label: &str| {
+            let extension = if format == "13" { "json" } else { "xml" };
+            let side = |n: usize| format!("o.out_{n}.{extension}");
+            // `before`: the reports before the refused one.
+            let check = |output: &Output, what: &str, before: usize, label: &str| {
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 assert_eq!(output.status.code(), Some(1), "{label}: {stderr}");
                 assert!(refused_title(&stderr, what), "{label}: {stderr}");
                 assert!(output.stdout.is_empty(), "{label}");
-                assert_eq!(names(&work), ["o.out", "q.fa", "s.fa"], "{label}");
+                let mut expected = vec!["o.out".to_string()];
+                expected.extend((1..=before + 1).map(side));
+                expected.extend(["q.fa".to_string(), "s.fa".to_string()]);
+                assert_eq!(names(&work), expected, "{label}");
+                for n in 1..=before + 1 {
+                    let written = fs::read(work.join(side(n))).unwrap();
+                    assert_eq!(written.is_empty(), n > before, "{label}: side file {n}");
+                    fs::remove_file(work.join(side(n))).unwrap();
+                }
                 assert_eq!(fs::read(&out).unwrap(), b"", "{label}: the master is empty");
             };
             write_fasta(&subject, &[("s1 subject", protein.to_string())]);
             // a query title: the first query's, or the second's in the next batch
-            for (first, second, label) in [
-                (", ,", "q2 ok", "first"),
-                ("q1 ok", ", ,", "second, same batch"),
+            for (first, second, before, label) in [
+                (", ,", "q2 ok", 0, "first"),
+                ("q1 ok", ", ,", 1, "second, same batch"),
             ] {
                 write_fasta(
                     &query,
@@ -1014,6 +1026,7 @@ fn a_title_of_punctuation_is_refused_in_13_and_14_with_nothing_written() {
                 check(
                     &run(),
                     "a query title",
+                    before,
                     &format!("{format} {threads} {label}"),
                 );
             }
@@ -1024,6 +1037,7 @@ fn a_title_of_punctuation_is_refused_in_13_and_14_with_nothing_written() {
             check(
                 &run(),
                 "a query title",
+                1,
                 &format!("{format} {threads} later batch"),
             );
             // a subject title with a hit, in a batch after one without hits
@@ -1044,6 +1058,7 @@ fn a_title_of_punctuation_is_refused_in_13_and_14_with_nothing_written() {
             check(
                 &run(),
                 "a subject title",
+                1,
                 &format!("{format} {threads} subject"),
             );
             fs::remove_dir_all(work).ok();

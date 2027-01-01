@@ -140,9 +140,9 @@ fn paths(program: Program, database: bool) -> Vec<&'static str> {
             Program::Blastn | Program::Blastx => &["reported subjects"],
             _ => &["shown subjects"],
         });
-        // The run's record of a batch's loads, for a later batch or round. BLASTN and TBLASTX make
-        // it where they write each batch's reports before the next (`run` of one format), BLASTP
-        // and TBLASTN never: they hold their batches.
+        // The run's record of a batch's loads, for a later batch or round. BLASTN makes it where it
+        // writes each batch's reports before the next (`run` of one format), BLASTP and TBLASTN
+        // never: they hold their batches. TBLASTX has no loads to record (`walks_loads`).
         if matches!(program, Program::Blastx | Program::Psiblast) {
             paths.push("recorded subjects");
         }

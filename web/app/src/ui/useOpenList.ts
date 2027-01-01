@@ -3,7 +3,7 @@
 // button, which leaves the focus to the press.
 import { onMounted, onUnmounted, ref, type Ref } from 'vue';
 
-export function useOpenList(button: Ref<HTMLElement | undefined>, list: Ref<HTMLElement | undefined>): Ref<boolean> {
+export function useOpenList(button: Ref<HTMLElement | null>, list: Ref<HTMLElement | null>): Ref<boolean> {
   const open = ref(false);
   function onKey(event: KeyboardEvent): void {
     if (event.key !== 'Escape' || !open.value || event.defaultPrevented) return;

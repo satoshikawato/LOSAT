@@ -27,7 +27,7 @@
 <Hit>
   <Hit_num>1</Hit_num>
   <Hit_id>gnl|PIG|x001</Hit_id>
-  <Hit_def>other query</Hit_def>
+  <Hit_def>throwing record</Hit_def>
   <Hit_accession>x001</Hit_accession>
   <Hit_len>360</Hit_len>
   <Hit_hsps>
@@ -188,7 +188,7 @@
 <Hit>
   <Hit_num>1</Hit_num>
   <Hit_id>gnl|PIG|x001</Hit_id>
-  <Hit_def>other query</Hit_def>
+  <Hit_def>throwing record</Hit_def>
   <Hit_accession>x001</Hit_accession>
   <Hit_len>360</Hit_len>
   <Hit_hsps>

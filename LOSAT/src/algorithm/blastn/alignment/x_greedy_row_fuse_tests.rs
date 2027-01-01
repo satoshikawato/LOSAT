@@ -1,41 +1,17 @@
 use super::super::{
     blast_greedy_align, format_gap_prelim_edit_block_for_trace, x_greedy_row_any,
-    x_greedy_row_avx2, GapPrelimEditBlock, GreedyNonAffineMem, GreedySeed, XGreedyRowKernel,
-    X_GREEDY_ROW_TEST_KERNEL,
+    GapPrelimEditBlock, GreedyNonAffineMem, GreedySeed, XGreedyRowKernel, X_GREEDY_ROW_TEST_KERNEL,
 };
+#[cfg(target_arch = "x86_64")]
+use super::super::{x_greedy_row_avx2, x_greedy_row_cpu};
 use super::*;
-
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-    fn pick<T: Copy>(&mut self, values: &[T]) -> T {
-        values[self.below(values.len() as u64) as usize]
-    }
-    fn range(&mut self, low: i32, high: i32) -> i32 {
-        low + self.below((high - low + 1) as u64) as i32
-    }
-}
-
-fn avx2() -> bool {
-    std::is_x86_feature_detected!("avx2")
-        && std::is_x86_feature_detected!("bmi1")
-        && std::is_x86_feature_detected!("bmi2")
-        && std::is_x86_feature_detected!("lzcnt")
-}
+use crate::utils::random_tests::Random;
 
 /// A pair of related sequences of `len` template bases (identity, substitutions, indels,
 /// ambiguity bytes in either, sometimes fence bytes in `seq2`), reversed for `reverse` (the
 /// left extension reads `seq[len - 1 - i]`), with matching bases and fence bytes after the
 /// lengths that a read past the end would turn into a different result.
-fn related(rng: &mut Rng, len: usize, reverse: bool) -> (Vec<u8>, i32, Vec<u8>, i32) {
+fn related(rng: &mut Random, len: usize, reverse: bool) -> (Vec<u8>, i32, Vec<u8>, i32) {
     let identity = rng.pick(&[1000u64, 1000, 995, 980, 950, 900, 800, 700, 600]);
     let indel_share = rng.pick(&[0u64, 0, 100, 300, 600]); // of the differences, per mille
     let ambiguity1 = rng.pick(&[0u64, 0, 0, 5, 30]); // per mille
@@ -108,7 +84,7 @@ struct Row {
 /// and up to about 300, offsets of distance `d - 1` from rows that rise along the band and
 /// from noise (`INVALID_OFFSET`, -1, past the ends), the X-drop bound from always passing to
 /// dropping most diagonals, the fence hit on entry, a seed run from 0 to above eight.
-fn row(rng: &mut Rng) -> Row {
+fn row(rng: &mut Random) -> Row {
     let reverse = rng.below(2) == 1;
     let len = match rng.below(6) {
         0 => rng.below(12),
@@ -122,20 +98,20 @@ fn row(rng: &mut Rng) -> Row {
         _ => 250 + rng.below(350),
     } as usize;
     // seq1_index = seq2_index + first + cell
-    let first = rng.range(-(band_len as i32) - 10, 20);
-    let tmp_diag_lower = rng.range(-30, 30);
+    let first = rng.between(-(band_len as i32) - 10, 20);
+    let tmp_diag_lower = rng.between(-30, 30);
     let diag_origin = tmp_diag_lower - first;
     let noise = rng.pick(&[0u64, 0, 20, 100, 400]); // per mille of the cells
-    let base = rng.range(-3, len2.max(1));
+    let base = rng.between(-3, len2.max(1));
     let mut previous: Vec<i32> = (0..band_len + 2)
         .map(|j| {
             if rng.below(1000) < noise {
-                let any = rng.range(-2, len2 + 3);
+                let any = rng.between(-2, len2 + 3);
                 return rng.pick(&[INVALID_OFFSET, -1, len2, len2 + 1, any]);
             }
             // near the main diagonal of the band the rows reach furthest
             let o = first + j as i32 - 1;
-            (base - o.abs() / rng.pick(&[1, 2, 4]) + rng.range(-2, 2)).max(INVALID_OFFSET)
+            (base - o.abs() / rng.pick(&[1, 2, 4]) + rng.between(-2, 2)).max(INVALID_OFFSET)
         })
         .collect();
     // The reference loop never takes a diagonal with seq1_index < 0 (its slide would index
@@ -160,28 +136,28 @@ fn row(rng: &mut Rng) -> Row {
     }
     let xdrop_score = match rng.below(4) {
         0 => i32::MIN / 4,
-        1 => rng.range(-20, 20),
-        _ => rng.range(0, 2 * (len1 + len2) + 10),
+        1 => rng.between(-20, 20),
+        _ => rng.between(0, 2 * (len1 + len2) + 10),
     };
     let diag_lower = match rng.below(4) {
         0 | 1 => tmp_diag_lower,
-        2 => tmp_diag_lower + rng.range(0, 3),
-        _ => rng.range(tmp_diag_lower - 5, tmp_diag_lower + band_len as i32 + 5),
+        2 => tmp_diag_lower + rng.between(0, 3),
+        _ => rng.between(tmp_diag_lower - 5, tmp_diag_lower + band_len as i32 + 5),
     };
     let st = XGreedyRowState {
         diag_lower,
         diag_upper: tmp_diag_lower + band_len as i32 - 1,
         end1_reached: rng.below(4) == 0,
         end2_reached: rng.below(4) == 0,
-        curr_extent: rng.range(-5, len1 + len2 + 5),
-        curr_seq2_index: rng.range(-3, len2),
-        curr_diag: rng.range(-3, 3),
+        curr_extent: rng.between(-5, len1 + len2 + 5),
+        curr_seq2_index: rng.between(-3, len2),
+        curr_diag: rng.between(-3, 3),
         longest_match_run: rng.pick(&[0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 20, 1000]),
-        seed_start_q: rng.range(-1, len1),
-        seed_start_s: rng.range(-1, len2),
+        seed_start_q: rng.between(-1, len1),
+        seed_start_s: rng.between(-1, len2),
         fence_hit: rng.below(20) == 0,
     };
-    let current = (0..band_len).map(|_| rng.range(-9, 999)).collect();
+    let current = (0..band_len).map(|_| rng.between(-9, 999)).collect();
     Row {
         reverse,
         seq1,
@@ -215,7 +191,7 @@ type RowFn = unsafe fn(
 fn run(f: RowFn, r: &Row) -> (bool, Vec<i32>, XGreedyRowState) {
     let mut current = r.current.clone();
     let mut st = r.st;
-    // SAFETY: the lengths lie within the vectors (bytes follow them) and the CPU has AVX2.
+    // SAFETY: the lengths lie within the vectors (bytes follow them), and the CPU runs `f`.
     let stopped = unsafe {
         f(
             r.reverse,
@@ -235,23 +211,19 @@ fn run(f: RowFn, r: &Row) -> (bool, Vec<i32>, XGreedyRowState) {
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:537-553,571-614
-/// Single distances on random rows: the fused build leaves the return value, every cell of
-/// the row (stale cells included) and every field of the state that `x_greedy_row_avx2`
-/// (`LOSAT_X_GREEDYROWFUSE=0`) and the plain build leave. The generator must reach the
-/// eight-byte test's outcomes (a slide length, a long slide, a stop at the fence byte, offsets
-/// outside a sequence), rows of several blocks, rows with fewer than eight bytes or the fence
-/// hit on entry, and fence stops.
+/// Single distances on random rows: the two passes leave the return value, every cell of
+/// the row (stale cells included) and every field of the state that the three passes
+/// (`LOSAT_X_GREEDYROWFUSE=0`) leave, in the plain builds and in those of an AVX2 CPU. The
+/// generator must reach the eight-byte test's outcomes (a slide length, a long slide, a stop at
+/// the fence byte, offsets outside a sequence), rows of several blocks, rows with fewer than
+/// eight bytes or the fence hit on entry, and fence stops.
 #[test]
 fn x_greedy_row_fused_matches_three_passes_on_random_rows() {
-    if !avx2() {
-        eprintln!("x_greedy_row_fused_matches_three_passes_on_random_rows: no AVX2, skipped");
-        return;
-    }
     let rows: usize = std::env::var("LOSAT_FUZZ_CASES")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(20_000);
-    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    let mut rng = Random::xorshift(0x2545_F491_4F6C_DD1D);
     // slide length read off, longer than the run, fence byte, outside a sequence
     let mut cells = [0usize; 4];
     let (mut blocks, mut short, mut gated, mut stopped) = (0, 0, 0, 0);
@@ -267,9 +239,17 @@ fn x_greedy_row_fused_matches_three_passes_on_random_rows() {
             r.xdrop_score,
             r.st
         );
-        let expected = run(x_greedy_row_avx2, &r);
-        assert_eq!(run(x_greedy_row_fused_avx2, &r), expected, "{what}: fused");
-        assert_eq!(run(x_greedy_row_any, &r), expected, "{what}: plain");
+        let expected = run(x_greedy_row_any, &r);
+        assert_eq!(run(x_greedy_row_fused_any, &r), expected, "{what}: fused");
+        #[cfg(target_arch = "x86_64")]
+        if x_greedy_row_cpu() {
+            assert_eq!(
+                run(x_greedy_row_fused_avx2, &r),
+                expected,
+                "{what}: fused avx2"
+            );
+            assert_eq!(run(x_greedy_row_avx2, &r), expected, "{what}: avx2");
+        }
 
         blocks += usize::from(r.current.len() > X_GREEDY_BLOCK);
         short += usize::from(r.len1 < 8 || r.len2 < 8);
@@ -399,25 +379,31 @@ fn assert_same_memory(a: &GreedyNonAffineMem, b: &GreedyNonAffineMem, what: &str
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:509-537,682-751
 /// Sequences of whole alignments on one scratch per build, so that the cells earlier calls
 /// left matter: traceback calls and score-only calls with the fence hit on entry, on related
-/// sequences of up to about 3,000 bases with megablast's and other costs. The fused build
-/// returns the values, the edit script and the seed of `x_greedy_row_avx2`
-/// (`LOSAT_X_GREEDYROWFUSE=0`) and of the plain build, and leaves the same scratch.
+/// sequences of up to about 3,000 bases with megablast's and other costs. The two passes
+/// return the values, the edit script and the seed of the three (`LOSAT_X_GREEDYROWFUSE=0`), and
+/// leave the same scratch, in every build the CPU runs.
 #[test]
 fn x_greedy_row_fused_matches_three_passes_on_alignments() {
-    if !avx2() {
-        eprintln!("x_greedy_row_fused_matches_three_passes_on_alignments: no AVX2, skipped");
-        return;
-    }
+    let builds: &[_] = &[XGreedyRowKernel::Fused];
+    #[cfg(target_arch = "x86_64")]
+    let builds: &[_] = if x_greedy_row_cpu() {
+        &[
+            XGreedyRowKernel::Fused,
+            XGreedyRowKernel::FusedAvx2,
+            XGreedyRowKernel::Avx2,
+        ]
+    } else {
+        builds
+    };
     let histories: usize = std::env::var("LOSAT_FUZZ_CASES")
         .ok()
         .and_then(|v| v.parse().ok())
         .map_or(300, |n: usize| (n / 10).max(1));
-    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let (mut calls, mut converged, mut stopped, mut fences, mut long) = (0, 0, 0, 0, 0);
     for history in 0..histories {
         let mut three = GreedyNonAffineMem::new();
-        let mut fused = GreedyNonAffineMem::new();
-        let mut plain = GreedyNonAffineMem::new();
+        let mut others: Vec<_> = builds.iter().map(|_| GreedyNonAffineMem::new()).collect();
         for step in 0..1 + rng.below(8) {
             let len = match rng.below(4) {
                 0 => rng.below(40),
@@ -431,7 +417,7 @@ fn x_greedy_row_fused_matches_three_passes_on_alignments() {
                 rng.pick(&[(2, 4), (2, 4), (2, 4), (2, 6), (2, 2), (4, 6), (6, 8)]);
             let xdrop = rng.pick(&[0, 1, 5, 13, 20, 26, 27, 40, 54, 100, 300]);
             let max_dist = match rng.below(3) {
-                0 => 1 + rng.below(12) as i32,
+                0 => 1 + rng.below(12),
                 _ => 1000.min(len2 / 2 + 1),
             };
             let traceback = rng.below(6) != 0;
@@ -442,13 +428,12 @@ fn x_greedy_row_fused_matches_three_passes_on_alignments() {
                      xdrop={xdrop} costs={match_cost}/{mismatch_cost} max_dist={max_dist} \
                      traceback={traceback}"
             );
-            let expected = align(XGreedyRowKernel::Avx2, &mut three, input, costs, traceback);
-            let got = align(XGreedyRowKernel::Fused, &mut fused, input, costs, traceback);
-            assert_eq!(got, expected, "{what}: fused");
-            assert_same_memory(&fused, &three, &format!("{what}: fused"));
-            let got = align(XGreedyRowKernel::Plain, &mut plain, input, costs, traceback);
-            assert_eq!(got, expected, "{what}: plain");
-            assert_same_memory(&plain, &three, &format!("{what}: plain"));
+            let expected = align(XGreedyRowKernel::Plain, &mut three, input, costs, traceback);
+            for (&build, mem) in builds.iter().zip(&mut others) {
+                let got = align(build, mem, input, costs, traceback);
+                assert_eq!(got, expected, "{what}: {build:?}");
+                assert_same_memory(mem, &three, &format!("{what}: {build:?}"));
+            }
 
             calls += 1;
             long += usize::from(len >= 340);
@@ -480,16 +465,16 @@ fn x_greedy_row_fused_matches_three_passes_on_alignments() {
 /// from the same inputs; with the sentry `x_greedy_cell_slow` stops at the fence.
 #[test]
 fn past_seq1_end_branch_equals_x_greedy_cell_slow() {
-    let mut rng = Rng(0x005E_ED0F_E1D5_u64);
+    let mut rng = Random::xorshift(0x005E_ED0F_E1D5_u64);
     let (mut inline, mut fenced) = (0usize, 0usize);
     for _ in 0..4000 {
-        let len1 = rng.range(8, 48);
-        let len2 = rng.range(8, 48);
+        let len1 = rng.between(8, 48);
+        let len2 = rng.between(8, 48);
         let seq1: Vec<u8> = (0..len1).map(|_| rng.below(4) as u8).collect();
         let mut seq2: Vec<u8> = (0..len2).map(|_| rng.below(4) as u8).collect();
         let reverse = rng.below(2) == 0;
-        let seq2_index = rng.range(0, len2 - 1);
-        let seq1_index = rng.range(len1 + 1, len1 + 5);
+        let seq2_index = rng.between(0, len2 - 1);
+        let seq1_index = rng.between(len1 + 1, len1 + 5);
         let sentry = rng.below(2) == 0;
         let at = if reverse {
             len2 - 1 - seq2_index
@@ -499,12 +484,12 @@ fn past_seq1_end_branch_equals_x_greedy_cell_slow() {
         if sentry {
             seq2[at] = FENCE_SENTRY;
         }
-        let curr_extent = rng.range(-5, len1 + len2 + 10);
-        let longest_match_run = rng.range(0, 5);
-        let cell = rng.range(0, 7) as usize;
-        let k = rng.range(-20, 20);
-        let (seed_q, seed_s) = (rng.range(-1, len1), rng.range(-1, len2));
-        let (diag_lower, best_cell, end1_cell) = (rng.range(-9, 9), rng.below(8) as usize, 3);
+        let curr_extent = rng.between(-5, len1 + len2 + 10);
+        let longest_match_run = rng.between(0, 5);
+        let cell = rng.between(0, 7) as usize;
+        let k = rng.between(-20, 20);
+        let (seed_q, seed_s) = (rng.between(-1, len1), rng.between(-1, len2));
+        let (diag_lower, best_cell, end1_cell) = (rng.between(-9, 9), rng.below(8) as usize, 3);
         let (end1, end2) = (rng.below(2) == 0, rng.below(2) == 0);
         let make = || XGreedyRowCold {
             diag_lower,
@@ -588,4 +573,19 @@ fn past_seq1_end_branch_equals_x_greedy_cell_slow() {
         inline > 500 && fenced > 500,
         "inline {inline}, fenced {fenced}"
     );
+}
+
+/// No NCBI counterpart: the build the switch gives on this CPU. The reports cannot show it, and
+/// with `LOSAT_X_STATS` the counting arm picks its build by itself.
+#[test]
+fn x_greedy_row_build_is_the_cpus() {
+    let expected = (XGreedyRowKernel::Fused, XGreedyRowKernel::Plain);
+    #[cfg(target_arch = "x86_64")]
+    let expected = if x_greedy_row_cpu() {
+        (XGreedyRowKernel::FusedAvx2, XGreedyRowKernel::Avx2)
+    } else {
+        expected
+    };
+    let build = super::super::x_greedy_row_build;
+    assert_eq!((build(true), build(false)), expected);
 }

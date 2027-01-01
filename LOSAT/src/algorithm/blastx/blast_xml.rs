@@ -32,11 +32,8 @@
 //!   on the search path and the lookup of the taxid of some sequence of the database would be
 //!   refused (a damaged record, which outfmt 5 reads
 //!   in each batch's prefetch, `ReportedSubjects::batch_prefetch`: checked once before the
-//!   first byte, `taxdb_may_refuse`, with the names for XML2 and JSON only), or the run's
-//!   fetches may be refused for NCBI's taxonomy cache (`BlastxDatabase::cache_may_refuse`: outfmt
-//!   5's prefetch and that of the XML2 and JSON formats, or their reports' reads where it is
-//!   off; after the prolog), so that a later batch could
-//!   refuse it,
+//!   first byte, `taxdb_may_refuse`, with the names for XML2 and JSON only), so that a later
+//!   batch could refuse it,
 //!   the run holds the document in memory (`HeldOutput`; with outfmt 13 and 14 the side files'
 //!   bytes too, `HeldSideFiles`) and writes it at the epilog; a refusal found while the batches
 //!   are reported drops it, with nothing written (an empty master file, no side file).
@@ -104,21 +101,6 @@ impl XmlRefusal {
             XmlRefusal(format!("{error:#}")).into()
         } else {
             error
-        }
-    }
-
-    /// The error of a query's writes: LOSAT's refusal of a load that the stream leaves out
-    /// (`report::query_warnings::CutRefusal`) becomes a refusal that carries its message (it drops
-    /// what the run holds, as the run's other refusals of the taxonomy cache's slot do); any other
-    /// error is returned as it is.
-    pub(super) fn of_cut(error: anyhow::Error) -> anyhow::Error {
-        let refusal = error
-            .downcast_ref::<io::Error>()
-            .and_then(crate::report::query_warnings::CutRefusal::of)
-            .map(str::to_string);
-        match refusal {
-            Some(text) => XmlRefusal(text).into(),
-            None => error,
         }
     }
 }
@@ -1612,7 +1594,7 @@ pub(super) fn xml_matrix_failure(
         .collect();
     crate::report::blast_xml::matrix::xml_formatting_failure(
         outfmts.iter().map(String::as_str),
-        &formats.first()?.matrix,
+        formats.first()?.epilog_scoring().0,
         subject_set,
         false,
     )
@@ -1655,7 +1637,8 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
     // `xml_matrix_failure` at its query of the read-ahead scopes, `QueryScopes::xml_failing_query`),
     // in the batch of that query (`BLAST engine error:`, exit 3), before any byte of the reports; a
     // batch before it writes nothing (its reader messages and request posts are the batch loop's).
-    let Some(positives) = FormattingMatrix::new(&options.matrix) else {
+    let (matrix, (gap_open, gap_extend)) = options.epilog_scoring();
+    let Some(positives) = FormattingMatrix::new(matrix) else {
         let failure =
             xml_matrix.context("LOSAT internal error: no run decision for an XML matrix")?;
         if failure.fails_in(queries_before..queries_before + queries.len()) {
@@ -1690,10 +1673,10 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
         ),
         reference: REFERENCE_GAPPED_BLAST,
         db_name: &db_name,
-        matrix: Some(&options.matrix),
+        matrix: Some(matrix),
         expect: options.evalue,
-        gap_open: options.gap_open,
-        gap_extend: options.gap_extend,
+        gap_open,
+        gap_extend,
         reward_penalty: None,
         filter: &filter,
         pattern: None,
@@ -2034,8 +2017,7 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                 &mut *writer,
                 &mut *diagnostics,
                 reads.as_mut(),
-            )
-            .map_err(XmlRefusal::of_cut)?;
+            )?;
             if let Some(post) = caught {
                 writer.flush()?;
                 diagnostics.write_all(&post)?;

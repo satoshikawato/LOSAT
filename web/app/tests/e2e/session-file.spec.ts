@@ -38,7 +38,12 @@ async function shown(page: Page, run: number) {
   await pickRun(page, run);
   await expect(page.getByTestId('results-hits')).toHaveAttribute('data-run', String(run));
   const summary = await page.getByTestId('results-summary').innerText();
-  const hits = await page.getByTestId('results-hits').innerText();
+  // The subject's name in the table, its first lines and its alignment are read after the rows.
+  const results = page.getByTestId('results-hits');
+  await expect(results).toContainText('Length=');
+  await expect(results).not.toContainText('Reading the alignment…');
+  await expect.poll(() => results.innerText()).not.toMatch(/^\s*…\s*$/m);
+  const hits = await results.innerText();
   const stored = await storedOutputs(page, run);
   await editSearch(page, run);
   return { summary, hits, stored, query: await source(page, 'query'), subject: await source(page, 'subject'), wordSize: await page.getByTestId('param-word_size').inputValue() };
@@ -76,8 +81,9 @@ test('a saved session opens after a reload with the same results, downloads and 
   // Beside the runs of the page, under free numbers, and the next search after them.
   await open(page, file.name, file.bytes);
   await said(page, `Opened Runs 3 and 4 from ${file.name}. Runs 1 and 2 of the file are Runs 3 and 4 here.`);
-  // The message is closed by the user, or goes with the next search.
-  await page.getByTestId('session-message-close').click();
+  // The message is closed by the user, or goes with the next search. By the keyboard here and at Cancel below: a click in
+  // Safari on macOS focuses no button, and then the page has no focus to give back (useKeepFocus.ts).
+  await page.getByTestId('session-message-close').press('Enter');
   await expect(message(page)).toBeHidden();
   await expect(page.getByTestId('session-open')).toBeFocused();
   await save(page);
@@ -109,7 +115,7 @@ test('a cut session file and Cancel leave the page as it is', async ({ page }) =
   });
   await open(page, file.name, file.bytes);
   await expect(page.getByTestId('session-progress')).toContainText(`Opening ${file.name}…`);
-  await page.getByTestId('session-cancel').click();
+  await page.getByTestId('session-cancel').press('Enter');
   await expect(page.getByTestId('session-progress')).toBeHidden();
   await expect(page.getByTestId('session-open')).toBeFocused();
   await expect(page.getByTestId('results-run').locator('option:not([disabled])')).toHaveCount(2);

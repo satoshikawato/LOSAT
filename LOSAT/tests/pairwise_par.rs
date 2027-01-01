@@ -16,45 +16,22 @@
 //! alignments are cut into several pieces, and (BLASTN at two threads) more than one window of
 //! queries.
 
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::Path;
 
-mod reach_support;
-mod temp_support;
-use temp_support::TempFile;
+use crate::support::nucl::genome;
+use crate::support::{
+    fasta, losat, makeblastdb, test_file, write_fasta, LosatCommand, Reach, Run, TempFile,
+};
 
 const OFF: (&str, &str) = ("LOSAT_X_PAIRWISEPAR", "0");
 /// The thread counts of `check`.
 const THREADS: [u32; 4] = [1, 2, 4, 16];
 
-fn manifest(path: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join(path)
-}
-
-fn letters(name: &str) -> Vec<u8> {
-    std::fs::read(manifest("tests/fasta").join(name))
-        .expect("test FASTA")
-        .split(|&b| b == b'\n')
-        .filter(|line| !line.starts_with(b">"))
-        .flatten()
-        .copied()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect()
-}
-
 /// A FASTA file of `records` (title, letters) in a temporary directory of its own, removed with
 /// the file when the value is dropped (kept when the test panics, to be looked at).
-fn write_fasta(file: &str, records: &[(String, &[u8])]) -> TempFile {
+fn fasta_file(file: &str, records: &[(String, &[u8])]) -> TempFile {
     let path = TempFile::keep_on_failure("losat-pairwisepar", file);
-    let mut text = Vec::new();
-    for (title, seq) in records {
-        text.extend_from_slice(format!(">{title}\n").as_bytes());
-        for line in seq.chunks(70) {
-            text.extend_from_slice(line);
-            text.push(b'\n');
-        }
-    }
-    std::fs::write(&path, text).expect("write FASTA");
+    write_fasta(path.to_path_buf(), records, 70);
     path
 }
 
@@ -62,8 +39,8 @@ fn write_fasta(file: &str, records: &[(String, &[u8])]) -> TempFile {
 /// letters after the fifth, and a part of AP027131 that has no hits in the subjects; written per
 /// call (the tests run in parallel).
 fn nucleotide_queries() -> TempFile {
-    let mela = letters("MelaMJNV.fasta");
-    let other = letters("AP027131.fasta");
+    let mela = genome("MelaMJNV.fasta");
+    let other = genome("AP027131.fasta");
     let mut records: Vec<(String, &[u8])> = Vec::new();
     for part in 0..30 {
         records.push((
@@ -75,14 +52,14 @@ fn nucleotide_queries() -> TempFile {
         }
     }
     records.push(("no hits".to_string(), &other[..3_000]));
-    write_fasta("nucleotide_queries.fa", &records)
+    fasta_file("nucleotide_queries.fa", &records)
 }
 
 /// Two BLASTN subjects (MejoMJNV and MeenMJNV), written per call.
 fn nucleotide_subjects() -> TempFile {
-    let mejo = letters("MejoMJNV.fasta");
-    let meen = letters("MeenMJNV.fasta");
-    write_fasta(
+    let mejo = genome("MejoMJNV.fasta");
+    let meen = genome("MeenMJNV.fasta");
+    fasta_file(
         "nucleotide_subjects.fa",
         &[
             ("mejo genome".to_string(), &mejo[..]),
@@ -94,8 +71,8 @@ fn nucleotide_subjects() -> TempFile {
 /// TBLASTX queries: a part of AP027131 with more than 2,048 HSPs (several pieces), a record
 /// without letters and a second part; written per call.
 fn tblastx_queries() -> TempFile {
-    let a = letters("AP027131.fasta");
-    write_fasta(
+    let a = genome("AP027131.fasta");
+    fasta_file(
         "tblastx_queries.fa",
         &[
             ("a".to_string(), &a[..120_000]),
@@ -107,35 +84,21 @@ fn tblastx_queries() -> TempFile {
 
 /// A TBLASTX subject from AP027133, written per call.
 fn tblastx_subjects() -> TempFile {
-    let b = letters("AP027133.fasta");
-    write_fasta(
+    let b = genome("AP027133.fasta");
+    fasta_file(
         "tblastx_subjects.fa",
         &[("b first part".to_string(), &b[..120_000])],
     )
 }
 
-/// A search with the given variables as its only `LOSAT_*` variables that choose a code path
-/// (`BATCH_SIZE` of the test's environment is dropped too; `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature needs it
-/// as soon as a search has more than one thread, and it selects nothing).
-fn losat(args: &[&str], threads: u32, switches: &[(&str, &str)]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG") || text == "BATCH_SIZE"
-        {
-            command.env_remove(name);
-        }
-    }
-    command
-        .envs(switches.iter().copied())
+/// A search with the given variables.
+fn search(args: &[&str], threads: u32, switches: &[(&str, &str)]) -> Run {
+    losat()
+        .vars(switches)
         .args(args)
-        .args(["-outfmt", "0", "-num_threads", &threads.to_string()])
-        .output()
-        .expect("run LOSAT")
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
+        .args(["-outfmt", "0"])
+        .threads(threads)
+        .run()
 }
 
 /// Checks the property for one search at the thread counts `THREADS`.
@@ -151,21 +114,17 @@ fn check_with(name: &str, args: &[&str], extra: &[(&str, &str)], thread_counts: 
     );
     let mut off_vars = extra.to_vec();
     off_vars.push(OFF);
-    let off = losat(args, 1, &off_vars);
-    assert!(off.status.success(), "{name}: {}", stderr(&off));
+    let off = search(args, 1, &off_vars);
+    assert_eq!(off.code, Some(0), "{name}: {}", off.stderr);
     assert!(!off.stdout.is_empty(), "{name}");
     for &threads in thread_counts {
-        let reach = reach_support::Reach::new("pairwisepar");
+        let reach = Reach::new("pairwisepar");
         let mut on_vars = extra.to_vec();
         on_vars.push(reach.var());
-        let on = losat(args, threads, &on_vars);
-        assert!(
-            on.status.success(),
-            "{name}, threads {threads}: {}",
-            stderr(&on)
-        );
+        let on = search(args, threads, &on_vars);
+        assert_eq!(on.code, Some(0), "{name}, threads {threads}: {}", on.stderr);
         assert_eq!(on.stdout, off.stdout, "{name}, threads {threads}");
-        assert_eq!(stderr(&on), stderr(&off), "{name}, threads {threads}");
+        assert_eq!(on.stderr, off.stderr, "{name}, threads {threads}");
         // The pool's writer needs two threads: at one thread the serial writer runs, which marks
         // the reference side whenever the switch is on.
         let sides = reach.sides("LOSAT_X_PAIRWISEPAR");
@@ -184,12 +143,8 @@ fn check_with(name: &str, args: &[&str], extra: &[(&str, &str)], thread_counts: 
     }
     let mut off_at_four_vars = extra.to_vec();
     off_at_four_vars.push(OFF);
-    let off_at_four = losat(args, 4, &off_at_four_vars);
-    assert!(
-        off_at_four.status.success(),
-        "{name}: {}",
-        stderr(&off_at_four)
-    );
+    let off_at_four = search(args, 4, &off_at_four_vars);
+    assert_eq!(off_at_four.code, Some(0), "{name}: {}", off_at_four.stderr);
     assert_eq!(
         off_at_four.stdout, off.stdout,
         "{name}, LOSAT_X_PAIRWISEPAR=0 at 4 threads"
@@ -237,8 +192,8 @@ fn fewer_alignments_than_subjects_do_not_depend_on_the_switch() {
 
 #[test]
 fn the_blastn_database_report_does_not_depend_on_the_switch() {
-    let db = manifest("tests/db_search/nslice");
-    let query = manifest("tests/db_search/nslice_q.fna");
+    let db = test_file("db_search/nslice");
+    let query = test_file("db_search/nslice_q.fna");
     for task in ["blastn", "megablast"] {
         let args = [
             "blastn",
@@ -274,8 +229,8 @@ fn the_tblastx_pairwise_report_does_not_depend_on_the_switch() {
 
 #[test]
 fn the_tblastx_database_report_does_not_depend_on_the_switch() {
-    let db = manifest("tests/db_search/nslice");
-    let query = manifest("tests/db_search/nslice_q.fna");
+    let db = test_file("db_search/nslice");
+    let query = test_file("db_search/nslice_q.fna");
     let args = [
         "tblastx",
         "-query",
@@ -294,11 +249,11 @@ fn a_failed_write_ends_the_search_as_without_the_switch() {
     let (mut args, _files) = nucleotide("megablast");
     args.extend(["-out".to_string(), "/dev/full".to_string()]);
     let args = strings(&args);
-    let off = losat(&args, 4, &[OFF]);
-    assert!(!off.status.success(), "{}", stderr(&off));
-    let on = losat(&args, 4, &[]);
-    assert_eq!(on.status.code(), off.status.code(), "{}", stderr(&on));
-    assert_eq!(stderr(&on), stderr(&off));
+    let off = search(&args, 4, &[OFF]);
+    assert_ne!(off.code, Some(0), "{}", off.stderr);
+    let on = search(&args, 4, &[]);
+    assert_eq!(on.code, off.code, "{}", on.stderr);
+    assert_eq!(on.stderr, off.stderr);
     assert_eq!(on.stdout, off.stdout);
 }
 
@@ -306,23 +261,14 @@ fn a_failed_write_ends_the_search_as_without_the_switch() {
 /// which is removed with its files when the value is dropped (kept when the test panics).
 fn protein_database() -> TempFile {
     let name = TempFile::keep_on_failure("losat-pairwisepar-db", "MejoMJNV");
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(manifest("tests/fasta/MejoMJNV.faa"))
-        .args(["-dbtype", "prot"])
-        .arg("-out")
-        .arg(&name)
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(output.status.success(), "makeblastdb: {}", stderr(&output));
+    makeblastdb(&fasta("MejoMJNV.faa"), "prot", &name, &[]);
     name
 }
 
 #[test]
 fn the_blastp_pairwise_report_does_not_depend_on_the_switch() {
-    let query = manifest("tests/fasta/MeenMJNV.faa");
-    let fasta = manifest("tests/fasta/MejoMJNV.faa");
+    let query = fasta("MeenMJNV.faa");
+    let fasta = fasta("MejoMJNV.faa");
     let db = protein_database();
     // (subject option, its value, variables, thread counts). Each search of the fixture
     // pair costs CI seconds, and in the writer the thread count above one sets only how the pool
@@ -358,8 +304,8 @@ fn the_blastp_pairwise_report_does_not_depend_on_the_switch() {
 #[test]
 fn the_blastp_block_reports_do_not_depend_on_the_switch() {
     // Small NCBI query batches and a block per batch (LOSAT_X_BPQBLOCK=1): one report per block.
-    let query = manifest("tests/fasta/MeenMJNV.faa");
-    let fasta = manifest("tests/fasta/MejoMJNV.faa");
+    let query = fasta("MeenMJNV.faa");
+    let fasta = fasta("MejoMJNV.faa");
     let args = [
         "blastp",
         "-query",
@@ -372,16 +318,16 @@ fn the_blastp_block_reports_do_not_depend_on_the_switch() {
     let blocks = [("BATCH_SIZE", "3000"), ("LOSAT_X_BPQBLOCK", "1")];
     let mut off_vars = blocks.to_vec();
     off_vars.push(OFF);
-    let off = losat(&args, 1, &off_vars);
-    assert!(off.status.success(), "{}", stderr(&off));
+    let off = search(&args, 1, &off_vars);
+    assert_eq!(off.code, Some(0), "{}", off.stderr);
     for threads in [2, 4] {
-        let reach = reach_support::Reach::new("pairwisepar-blocks");
+        let reach = Reach::new("pairwisepar-blocks");
         let mut on_vars: Vec<(&str, &str)> = blocks.to_vec();
         on_vars.push(reach.var());
-        let on = losat(&args, threads, &on_vars);
-        assert!(on.status.success(), "threads {threads}: {}", stderr(&on));
+        let on = search(&args, threads, &on_vars);
+        assert_eq!(on.code, Some(0), "threads {threads}: {}", on.stderr);
         assert_eq!(on.stdout, off.stdout, "threads {threads}");
-        assert_eq!(stderr(&on), stderr(&off), "threads {threads}");
+        assert_eq!(on.stderr, off.stderr, "threads {threads}");
         let (new, _) = reach.sides("LOSAT_X_PAIRWISEPAR");
         assert!(new, "threads {threads}: the pool's writer");
     }

@@ -22,6 +22,194 @@ const LETTERS: [u8; 20] = [
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
 ];
 
+// No NCBI counterpart: a test's view of a record's entries: the address and length of each block.
+pub(super) fn x_spans<const BLOCK: usize>(record: &XRecord<BLOCK>) -> Vec<(usize, usize)> {
+    record
+        .blocks()
+        .map(|block| (block.as_ptr() as usize, block.len()))
+        .collect()
+}
+
+type XCarrySpans = (Vec<Vec<(usize, usize)>>, Vec<Vec<(usize, usize)>>);
+
+thread_local! {
+    // No NCBI counterpart: a test's view, on the thread that builds the blocks, of where the
+    // records of an overflowing capped batch were written when it carries them
+    // (`x_record_capped_batch`, `.0`) and where the next block's batch 0 reads them
+    // (`x_pass1_close_block`, `.1`), as `x_spans` of each, so that a test can pin that a carry
+    // moves no entry.
+    pub(super) static X_CARRY_SPANS: std::cell::RefCell<XCarrySpans> =
+        const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+
+    // No NCBI counterpart: a test's sum of the words `x_offset_words` counted on its thread (one
+    // part runs Pass 1 on the calling thread), so that a test can pin which batches Pass 1 counts.
+    pub(super) static X_OFFSET_WORDS_COUNTED: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+
+    // No NCBI counterpart: a test's number of collectors that claim a capped batch's parts in turn
+    // on the calling thread (0: the pool claims them), so that a test can give the records of a
+    // carry interleaved runs, which one thread claiming every part in order never does.
+    static X_CUT_TURNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+// No NCBI counterpart: claims a capped batch's `parts` in turn with `X_CUT_TURNS` collectors, on
+// this thread, and returns the parts left for the pool (`x_record_capped_batch`): none then, all
+// of them where no test asked for turns.
+pub(super) fn x_claim_in_turns<C>(
+    parts: usize,
+    init: &impl Fn() -> C,
+    claim: &impl Fn(&mut C, usize),
+) -> usize {
+    let turns = X_CUT_TURNS.with(std::cell::Cell::get);
+    if turns <= 1 {
+        return parts;
+    }
+    let mut collectors: Vec<C> = (0..turns).map(|_| init()).collect();
+    for part in 0..parts {
+        claim(&mut collectors[part % turns], part);
+    }
+    0
+}
+
+impl<const BLOCK: usize> XBlockCarry<BLOCK> {
+    fn recorded_appends(&self) -> usize {
+        self.records.iter().map(|record| record.targets.len()).sum()
+    }
+
+    // No NCBI counterpart: a test's view of where the carried entries lie (the address and
+    // length of every block of every carried record), to pin that the next block reads them where
+    // they were written.
+    fn record_blocks(&self) -> Vec<Vec<(usize, usize)>> {
+        self.records
+            .iter()
+            .map(|record| x_spans(&record.targets))
+            .collect()
+    }
+
+    // No NCBI counterpart: a test's view of the order of the carried runs: for each carried record,
+    // the places of its runs among the carry's items (the order of the next block's slots).
+    fn record_run_places(&self) -> Vec<Vec<usize>> {
+        let mut places = vec![Vec::new(); self.records.len()];
+        for (at, item) in self.items.iter().enumerate() {
+            if let XCarryItem::Recorded { record, .. } = item {
+                places[*record].push(at);
+            }
+        }
+        places
+    }
+}
+
+// No NCBI counterpart: counts the cells `XWords` gives, without writing them (the walk that the
+// unit tests compare `x_offset_words` with).
+struct XCountSink(usize);
+
+impl XSink for XCountSink {
+    #[inline(always)]
+    fn one(&mut self, _index: u32) {
+        self.0 += 1;
+    }
+
+    #[inline(always)]
+    fn many_coded(&mut self, _partial: u32, _scale: u32, codes: &[u8]) {
+        self.0 += codes.len();
+    }
+}
+
+// No NCBI counterpart: one block of `batch_locs` by the two steps the search runs, Pass 1
+// (`x_pass1_close_block`) and its finish (`x_finish_block_one_wave`, `x_finish_block_waves`), with
+// the vectors taken and made between them. `x_bp_compressed_block_finish` does the same for a block
+// whose hits are not lent; this helper has no lent hits, so the debt is all of them. The search's
+// entries fix what a test sets here: small record blocks (`BLOCK`) and counting chunks (`CHUNK`),
+// `k_most` and `max_appends` (`None`: the search's). Returns the outcome, the batches in the block,
+// the largest batch so far and the carry; `None` for a word size without a compressed alphabet or a
+// matrix without compressed scores.
+#[allow(clippy::too_many_arguments)]
+fn x_buckets_block_with<S: CompressedScores, const BLOCK: usize, const CHUNK: usize>(
+    scores: S,
+    word_size: usize,
+    scaled_threshold: i32,
+    query: &[u8],
+    batch_locs: &[Vec<(i32, i32)>],
+    prev_max_batch_words: usize,
+    carry_in: Option<XBlockCarry<BLOCK>>,
+    fill: XRecordFill<'_>,
+    k_most: Option<usize>,
+    max_appends: Option<usize>,
+) -> Option<(XFlatBuild, usize, usize, Option<XBlockCarry<BLOCK>>)> {
+    let header = XHeader::new(word_size)?;
+    let matrix = scores.score_matrix(header.alphabet)?;
+    let info = CompressedNeighborInfo::new(&matrix, header.alphabet);
+    let words = XWords::new(&header, scaled_threshold, &matrix, &info);
+    let max_appends = max_appends.unwrap_or_else(|| x_max_appends(header.backbone_size));
+    let parts = fill.parts.max(1);
+    let wave_letters = x_wave_letters(&header, X_WAVE_CELLS);
+    let waves = header.alphabet.div_ceil(wave_letters);
+    let wave0 = x_bucket_wave(0, wave_letters, &header);
+    let pass1 = if waves == 1 {
+        x_pass1_close_block::<BLOCK, CHUNK, false>
+    } else {
+        x_pass1_close_block::<BLOCK, CHUNK, true>
+    };
+    let res = pass1(
+        &words,
+        word_size,
+        query,
+        batch_locs,
+        &wave0.letters,
+        wave0.buckets,
+        k_most.unwrap_or_else(|| x_waved_cut(&header)),
+        prev_max_batch_words,
+        carry_in,
+        max_appends,
+        parts,
+        fill.extra,
+        fill.segments,
+    );
+
+    let (starts, hits, pv) = fill.spare.map_or_else(Default::default, |spare| {
+        spare.take(fill.segments.map(|pool| &pool.dead))
+    });
+    let starts = x_sized_on::<S, _>(starts, header.backbone_size + 1, false);
+    let one_wave_table = waves == 1 && res.stop.is_none();
+    let (hits, pv) = if one_wave_table {
+        (
+            x_room_on(hits, res.total_appends, fill.pooled || fill.spare.is_some()),
+            x_zeroed_on(pv, (header.backbone_size >> PV_ARRAY_BTS) + 1),
+        )
+    } else {
+        (Ok(hits), Ok(pv))
+    };
+    let (Ok(starts), Ok(hits), Ok(pv)) = (starts, hits, pv) else {
+        return Some((XFlatBuild::OutOfMemory, 0, prev_max_batch_words, None));
+    };
+    let hits_debt = XHitsDebt::new(res.total_appends * std::mem::size_of::<i32>());
+    let fill = XRecordFill {
+        extra: None,
+        hits_debt: (waves == 1).then_some(&hits_debt),
+        ..fill
+    };
+    let (built, accepted, max_batch, carry) = if waves == 1 {
+        x_finish_block_one_wave::<S, BLOCK>(&header, res, fill, parts, starts, hits, pv)
+    } else {
+        x_finish_block_waves::<BLOCK, CHUNK>(
+            &header,
+            &words,
+            word_size,
+            query,
+            res,
+            fill,
+            parts,
+            max_appends,
+            wave_letters,
+            waves,
+            starts,
+            hits,
+            pv,
+        )
+    };
+    Some((built?, accepted, max_batch, carry))
+}
+
 fn make_query_and_batches(seed: u64, batch_lens: &[usize]) -> (Vec<u8>, Vec<(i32, i32)>, Vec<i32>) {
     let mut rng = XorShift(seed);
     let mut query = vec![0u8];

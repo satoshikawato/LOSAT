@@ -5,23 +5,20 @@
 // every later press without asking. "Reload the page" stays while LOSAT is asked again, until it answers: a reload loses the
 // results of the session, and the reason still holds (review of 2026-12-21).
 import { describe, expect, it } from 'vitest';
-import { sha256Hex, UnavailableError } from 'losat';
+import { UnavailableError } from 'losat';
 import type { ToolId } from '../../src/domain/tools';
 import type { EnqueueAllResult } from '../../src/application/coordinator';
 import { Availability, unavailableOf, withRemedy } from '../../src/application/availability';
-import { SearchDraft, type DraftState } from '../../src/application/draft';
+import type { DraftState } from '../../src/application/draft';
 import { MakeblastdbDraft } from '../../src/application/makeblastdb-draft';
 import { MaskingDraft } from '../../src/application/masking-draft';
 import { afterChange, type PressRules, type PressState } from '../../src/application/press-message';
 import { Store } from '../../src/application/store';
 import { ToolDraft } from '../../src/application/tool-draft';
-import { DataService } from '../../src/infra/data/data-service';
-import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
-import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
-import { NodeInflater } from './support/node-inflater';
 import { newRuns } from './support/runs';
+import { testData, testDraft } from './support/services';
 import { settle, until } from './support/wait';
 
 const READING = 'Wait until the opened files finish reading.';
@@ -31,19 +28,6 @@ const RELOAD = withRemedy(ENGINE_FILE);
 const OTHER = 'LOSAT could not download its engine file /engine/losat-web-serial-0123.wasm.gzip (HTTP 503)';
 const never = new Promise<Error>(() => undefined);
 const file = (name: string) => new File(['>a\nACGT\n'], name);
-
-function dataService(): DataService {
-  let token = 0;
-  return new DataService({
-    session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-    scanner: new FakeScanner(),
-    inflater: new NodeInflater(),
-    checker: new FakeInputChecker(),
-    letters: new FakeLetterReader(),
-    digest: sha256Hex,
-    newToken: () => `t-${++token}`,
-  });
-}
 
 /**
  * What the tool forms ask: `reads` holds each reading of a file until the test ends it; with `down`, the check of the
@@ -490,12 +474,12 @@ describe('the message of a press, on the Search tab', () => {
     const world = { down: false, checkDown: false, queueDown: false, indexDown: false, onQueued: (): void => undefined };
     const refused: EnqueueAllResult = { ok: false, reason: 'unavailable', message: RELOAD, problem: ENGINE_FILE };
     const fake = new FakeEngine();
-    const data = dataService();
+    const data = testData();
     const indexSource = data.indexSource.bind(data);
     data.indexSource = (...args) => (world.indexDown ? Promise.reject(new UnavailableError(OTHER)) : indexSource(...args));
     const guarded = <T>(answer: () => Promise<T>) =>
       world.down || world.checkDown ? Promise.reject(new UnavailableError(ENGINE_FILE)) : answer();
-    const draft = new SearchDraft({
+    const draft = testDraft({
       engine: {
         describe: (program) => fake.describe(program),
         start: (argv) => guarded(() => fake.start(argv)),
@@ -508,11 +492,7 @@ describe('the message of a press, on the Search tab', () => {
         world.onQueued();
         return { ok: true, runIds: ['run'] };
       },
-      runInput: (revisionIds) => data.buildRunInput(revisionIds),
-      digest: sha256Hex,
       fetcher,
-      now: () => 0,
-      debounceMs: 0,
     });
     /** Both inputs pasted, and all that the form asks for them answered or failed. */
     const paste = async () => {

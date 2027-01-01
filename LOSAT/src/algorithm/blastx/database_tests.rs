@@ -93,6 +93,7 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Bl
         name: name.as_bytes().to_vec(),
         taxdb: shared::TaxdbRun::default(),
         program: "BLASTX",
+        rps_state: Default::default(),
     }
 }
 
@@ -277,9 +278,9 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
     // A sequence whose HSPs have no Seq-align is not fetched: the taxonomy database is not
     // opened.
     assert_eq!(text(&database, &[(0, 0)]), "");
-    let offset = "Error: [blastx] Error: Offset error at end of taxdb file.\n";
-    assert_eq!(text(&database, &[(0, 0), (1, 50)]), offset);
-    // The same volume and taxid in a later batch.
+    let warned = crate::seqdb::taxdb::tests::short_btd_fixture("blastx");
+    assert_eq!(text(&database, &[(0, 0), (1, 50)]), warned);
+    // Once a run: nothing in a later batch.
     assert_eq!(text(&database, &[(0, 50), (1, 50)]), "");
     let database = open_with_taxdb("x16_taxid", Some("bad_magic"), &cwd);
     assert_eq!(
@@ -294,7 +295,7 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
 
 // DBID P2: where `PRE_FETCH_SEQS_LIMIT` turns a batch's prefetch off, each query's report
 // fetches the sequences it shows: the messages are kept by query ordinal (the writers write
-// them after the query's warnings), once per volume and taxid over the run; a report whose
+// them after the query's warnings), once over the run; a report whose
 // fields read no subject fetches nothing. `x16_taxid_99990` with `offset_last_past_end`, as
 // above; query 0 shows nothing (its HSP has no Seq-align), query 1 shows both sequences.
 #[test]
@@ -379,9 +380,9 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
             reported.take_query_fetches(),
         ]
     };
-    let offset = b"Error: [blastx] Error: Offset error at end of taxdb file.\n".to_vec();
+    let warned = crate::seqdb::taxdb::tests::short_btd_fixture("blastx").into_bytes();
     let none = [Vec::new(), Vec::new(), Vec::new()];
-    let second = [Vec::new(), offset.clone(), offset];
+    let second = [Vec::new(), warned.clone(), warned];
     assert_eq!(fetched(SubjectFetch::Every, 1), second);
     assert_eq!(fetched(SubjectFetch::Every, 0), second);
     assert_eq!(fetched(SubjectFetch::Never, 1), none);
@@ -464,6 +465,7 @@ fn read_titles_does_not_let_shown_source_refusal_overtake_earlier_refusal_or_hea
         name: spec.into_bytes(),
         taxdb: shared::TaxdbRun::default(),
         program: "BLASTX",
+        rps_state: Default::default(),
     };
     let read = |lists: &[(usize, i32)]| {
         let batches = one_query(lists);

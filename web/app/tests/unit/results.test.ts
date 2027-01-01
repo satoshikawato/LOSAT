@@ -2,18 +2,19 @@
 // sorting and filtering with engine values, the limits and the orientation, the
 // approved difference from NCBI BLAST+ of a local subject's genetic code, and the ResultsBrowser's selection by HSP identity.
 import { describe, expect, it, vi } from 'vitest';
-import { computed, nextTick, ref, shallowRef, type ShallowRef } from 'vue';
+import { computed, createSSRApp, nextTick, ref, shallowRef, type Component, type ComponentPublicInstance, type ShallowRef } from 'vue';
+import { renderToString } from 'vue/server-renderer';
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, recordIds, recordKeys, type MessagePlace, type StoredOutput } from 'losat/domain';
 import { RunCancelledError, type HspRecord, type ProgramDescription } from 'losat/ports';
 import { NotMadeError, type AppState, type Coordinator, type MadeOutput, type RunView, type ToolRunView } from '../../src/application/coordinator';
 import { developmentBuildNote, noHspReason, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
 import { SessionFile } from '../../src/application/session-file';
 import { archiveOf, formatProblem, formatSourceOf, keptOutputOf, keptOutputs } from '../../src/application/run-kept';
-import type { ExtractOptions, SequenceFilesState, SequencesSummary } from '../../src/application/sequence-files';
+import type { DescriptionsSource, ExtractOptions, SequenceFilesState, SequencesSummary } from '../../src/application/sequence-files';
 import { Store } from '../../src/application/store';
 import type { ExtractionRegion } from '../../src/domain/extraction';
 import { hspTable, out0Range, out6Range, frame, subjectSpan } from '../../src/domain/hsp-table';
-import { commandWords, ncbiCommandWords, type CommandInputs } from '../../src/domain/argv';
+import { commandWords, ncbiCommandWords, shellWords, type CommandInputs } from '../../src/domain/argv';
 import { recordName, subjectLength } from '../../src/domain/dataset';
 import { MadeOutfmt0Indexer } from '../../src/domain/made-outfmt0';
 import { headingTitle } from '../../src/domain/outfmt0';
@@ -666,15 +667,15 @@ describe('commandInputsNote', () => {
     expect(ncbiInputsNote(argv('x.fa', 'x.fa'), { query: { sha256: 'a1' }, subject: { sha256: 'a1' } })).toBeUndefined();
     // REV-NCBICMD3 N4: names that are one where case is ignored (Unicode's caseless match: ß is ss) are said as they are.
     expect(ncbiInputsNote(argv('X.fa', 'x.fa'), two)).toBe('The query X.fa and the subject x.fa are two files of one name where case is ignored: copy the subject x.fa to x_1.fa first.');
-    expect(ncbiInputsNote(argv('ß.fa', 'ss.fa'), two)).toBe('The query ß.fa and the subject ss.fa are two files of one name where case is ignored: copy the subject ss.fa to ss_1.fa first.');
+    expect(ncbiInputsNote(argv('ß.fa', 'ss.fa'), two)).toBe("The query 'ß.fa' and the subject ss.fa are two files of one name where case is ignored: copy the subject ss.fa to ss_1.fa first.");
     // REV-NCBICMD6 F1: names that are one because the dots and spaces at a name's end are dropped are said with that reason,
     // and with both reasons where they also differ in case; not "where case is ignored", which is false for them.
     expect(ncbiInputsNote(argv('x.fa', 'x.fa.'), two)).toBe(`The query x.fa and the subject x.fa. are two files of one name ${atEnd}: copy the subject x.fa. to x.fa_1. first.`);
-    expect(ncbiInputsNote(argv('x.fa', 'x.fa '), two)).toBe(`The query x.fa and the subject x.fa  are two files of one name ${atEnd}: copy the subject x.fa  to x_1.fa  first.`);
-    expect(ncbiInputsNote(argv('x.fa. .', 'x.fa'), two)).toBe(`The query x.fa. . and the subject x.fa are two files of one name ${atEnd}: copy the subject x.fa to x_1.fa first.`);
+    expect(ncbiInputsNote(argv('x.fa', 'x.fa '), two)).toBe(`The query x.fa and the subject 'x.fa ' are two files of one name ${atEnd}: copy the subject 'x.fa ' to 'x_1.fa ' first.`);
+    expect(ncbiInputsNote(argv('x.fa. .', 'x.fa'), two)).toBe(`The query 'x.fa. .' and the subject x.fa are two files of one name ${atEnd}: copy the subject x.fa to x_1.fa first.`);
     expect(ncbiInputsNote(argv('X.fa', 'x.fa.'), two)).toBe(`The query X.fa and the subject x.fa. are two files of one name ${inBoth}: copy the subject x.fa. to x.fa_1. first.`);
     // One name in two Unicode forms (é composed, and e with its accent) looks the same: the sentence of one name.
-    expect(ncbiInputsNote(argv('caf\u00e9.fa', 'cafe\u0301.fa'), two)).toBe('The query and the subject are two files of one name: copy the subject cafe\u0301.fa to cafe\u0301_1.fa first.');
+    expect(ncbiInputsNote(argv('caf\u00e9.fa', 'cafe\u0301.fa'), two)).toBe("The query and the subject are two files of one name: copy the subject 'cafe\u0301.fa' to 'cafe\u0301_1.fa' first.");
     // Two compressed files of one name: the role says which goes to which name.
     // Two compressed files of one name: LOSAT reads them as they are and needs the copy alone.
     expect(ncbiInputsNote(argv('x.fa.gz', 'x.fa.gz'), { query: { plainName: 'x.fa', sha256: 'a1' }, subject: { plainName: 'x.fa', sha256: 'b2' } })).toBe(
@@ -687,9 +688,9 @@ describe('commandInputsNote', () => {
   // one character to one (`ß` is not `SS` there) and keeps Unicode's two forms of a letter apart (`é`, and `e` with its
   // accent U+0301): each pair below is two files on Windows, though the page copies them as one name.
   it.each([
-    ['ß.fa ', 'SS.fa', `The query ß.fa  and the subject SS.fa are two files of one name ${inBoth}: copy the subject SS.fa to SS_1.fa first.`],
-    ['ß.fa', 'ss.fa.', `The query ß.fa and the subject ss.fa. are two files of one name ${inBoth}: copy the subject ss.fa. to ss.fa_1. first.`],
-    ['caf\u00e9.fa', 'cafe\u0301.fa.', `The query caf\u00e9.fa and the subject cafe\u0301.fa. are two files of one name ${atEnd}: copy the subject cafe\u0301.fa. to cafe\u0301.fa_1. first.`],
+    ['ß.fa ', 'SS.fa', `The query 'ß.fa ' and the subject SS.fa are two files of one name ${inBoth}: copy the subject SS.fa to SS_1.fa first.`],
+    ['ß.fa', 'ss.fa.', `The query 'ß.fa' and the subject ss.fa. are two files of one name ${inBoth}: copy the subject ss.fa. to ss.fa_1. first.`],
+    ['caf\u00e9.fa', 'cafe\u0301.fa.', `The query 'caf\u00e9.fa' and the subject 'cafe\u0301.fa.' are two files of one name ${atEnd}: copy the subject 'cafe\u0301.fa.' to 'cafe\u0301.fa_1.' first.`],
   ])('does not say that Windows takes %j and %j for one name', (query, subject, said) => {
     expect(ncbiInputsNote(argv(query, subject), { query: { sha256: 'a1' }, subject: { sha256: 'b2' } })).toBe(said);
   });
@@ -715,6 +716,22 @@ describe('commandInputsNote', () => {
     // Without BLAST+'s command (it refuses the search), and in the Outputs: LOSAT's command alone.
     const pssm = ['tblastn', '-in_pssm', 'results', '-subject', 's.fa', '-outfmt', '14'];
     expect(commandInputsNote(pssm, {}, commandWords(pssm, CUSTOM_OUTPUT))).toBe('The command writes a file named results: copy the -in_pssm file results to results_1 first.');
+  });
+
+  // A name with a space, a quote or a letter that a shell needs quoted is in quotes in every sentence, as the commands write
+  // it: a space at a name's end was not seen in "copy the subject x.fa  to x_1.fa  first.".
+  it('writes each file name as the commands write it', () => {
+    const files = (query: string, subject: string) => ['blastn', '-query', query, '-subject', subject, '-outfmt', '13'];
+    const two = { query: { sha256: 'a1' }, subject: { sha256: 'b2' } };
+    const spaced = argv('x.fa', 'x.fa ');
+    expect(shellWords(commandWords(spaced, 0, undefined, two))).toContain("-subject 'x_1.fa '");
+    expect(ncbiInputsNote(spaced, two)).toContain("copy the subject 'x.fa ' to 'x_1.fa ' first.");
+    expect(ncbiInputsNote(argv('my q.fa.gz', "5'.fa.zst"), { query: { plainName: 'my q.fa' }, subject: { plainName: "5'.fa" } })).toBe(
+      "NCBI BLAST+ does not read compressed files: decompress 'my q.fa.gz' to 'my q.fa' and '5'\\''.fa.zst' to '5'\\''.fa' first.",
+    );
+    expect(ncbiInputsNote(files('results ', 's.fa'), {}, CUSTOM_OUTPUT)).toBe(
+      "Both commands write a file named 'results ': copy the query file 'results ' to 'results _1' first.",
+    );
   });
 
   // REV-NCBICMD3 SF2: the steps of one line, made in one folder in their order, leave each command its own files.
@@ -809,10 +826,12 @@ function setup(
       },
       readSubjectTable: async () => subjectTable(run.scores.slice()),
       readOutput: async (_id, format) => (format === 6 ? run.out6.slice() : run.out0.slice()),
-      readOutputRange: (_id, _format, start, end) =>
+      readOutputRange: (id, _format, start, end) =>
         new Promise((resolve, reject) => {
           rangeReads++;
-          const answer = () => (failRanges ? reject(new Error('the stored output is gone')) : resolve(run.out0.slice(start, end)));
+          // Run r3 has the same records with other titles.
+          const out0 = id === 'r3' ? new TextEncoder().encode(new TextDecoder().decode(run.out0).replaceAll('subject number', 'SUBJECT NUMBER')) : run.out0;
+          const answer = () => (failRanges ? reject(new Error('the stored output is gone')) : resolve(out0.slice(start, end)));
           if (hold) pending.push(answer);
           else answer();
         }),
@@ -2881,6 +2900,142 @@ describe('ResultsBrowser', () => {
   });
 });
 
+// --- the rows of NCBI's "Descriptions Table (CSV)" (application/sequence-files.ts `describe`) ----
+
+describe('ResultsBrowser: the rows of the CSV file of the Descriptions', () => {
+  /** The rows with their descriptions, each as its title or its reason. */
+  const read = async ({ rows }: DescriptionsSource) => Promise.all(rows.map(async ({ title, ...row }) => ({ ...row, ...(await title()) })));
+
+  it('are the subjects asked for in their order, with the texts of their cells, and descriptions read though no row in view asked them', async () => {
+    const { results, view } = setup({ made: madeText(), specs: SPECS.map((spec) => (spec.s === 0 ? { ...spec, noValues: true } : spec)) });
+    await results.open('r1');
+    const source = results.descriptions([2, 0, 1]);
+    expect(source.run).toEqual({ runId: 'r1', number: view.snapshot.number, program: 'blastn' });
+    const text = (s: number) => subjectOf(results, s).values!.text;
+    expect(results.state.get().headings.size).toBe(0);
+    expect(await read(source)).toEqual([
+      { id: 's2', length: subjectOf(results, 2).length, values: text(2), title: 's2 subject two, made' },
+      { id: 's0', length: subjectOf(results, 0).length, values: null, title: 's0 subject number 0' },
+      { id: 's1', length: subjectOf(results, 1).length, values: { ...text(1)!, max_score: '90 bits', total_score: '130 bits' }, title: 's1 subject number 1' },
+    ]);
+    expect(() => results.descriptions([7])).toThrow('do not list subject 7');
+  });
+
+  it("are those of a PHI-BLAST occurrence's table, with the values of that table", async () => {
+    const { results } = setup({ specs: PHI, argv: PHI_ARGV });
+    await results.open('r1');
+    results.selectRound(1);
+    const scores = (occurrence: number) => results.descriptions([2], occurrence).rows.map(({ values }) => values?.max_score);
+    expect([scores(1), scores(2)]).toEqual([['3.6 bits'], ['5.8 bits']]);
+    expect((await read(results.descriptions([2, 0], 2))).map((row) => 'title' in row && row.title)).toEqual(['s2 subject number 2', 's0 subject number 0']);
+    expect(() => results.descriptions([1], 2)).toThrow('do not list subject 1');
+  });
+
+  it("say why a description is not shown, as its cell does, where the run's answer is that there is none", async () => {
+    const { results, madeAsked } = setup({ made: new NotMadeError('blast_formatter refused') });
+    await results.open('r1');
+    // The first request has the answer from the tool, the second from the page.
+    for (const source of [results.descriptions([2]), results.descriptions([2])]) {
+      const [row] = await read(source);
+      expect(row).toMatchObject({ missing: 'The description and alignments of this subject are not shown: blast_formatter refused.' });
+      expect(subjectOf(results, 2).noHeading).toBe('missing' in row! ? row.missing : undefined);
+    }
+    expect(madeAsked).toHaveLength(1);
+
+    const unmatched = setup({ made: madeText({ section: madeSection([7, 8], [9, 10]) }) });
+    await unmatched.results.open('r1');
+    const [none] = await read(unmatched.results.descriptions([2]));
+    expect(none).toEqual(expect.objectContaining({ missing: subjectOf(unmatched.results, 2).noHeading }));
+  });
+
+  it.each([
+    ['a failure of the page', new Error('The Data worker stopped'), 'The Data worker stopped'],
+    ['a cancel of its job', new RunCancelledError('format-1'), "making blast_formatter's text from the run's archive was cancelled"],
+  ])('reject where the made text ended in %s, and ask it again at the next request', async (_name, error, reason) => {
+    const { results, madeAsked, setMade } = setup({ made: error });
+    await results.open('r1');
+    await expect(results.descriptions([2]).rows[0]!.title()).rejects.toThrow(reason);
+    setMade(madeText());
+    expect(await read(results.descriptions([2, 1]))).toMatchObject([{ title: 's2 subject two, made' }, { title: 's1 subject number 1' }]);
+    expect(madeAsked).toHaveLength(2);
+  });
+
+  it("leave a cell's description empty also where another query's list shows that subject's", async () => {
+    // Query 1's outfmt 0 holds subject 2; the made text, which query 0 needs for it, does not match the records.
+    const both = SPECS.concat({ q: 1, s: 2, bits: 50, e: 1e-10, coords: [1, 10, 1, 10] });
+    const { results } = setup({ specs: both, made: madeText({ section: madeSection([7, 8], [9, 10]) }) });
+    await results.open('r1');
+    results.selectQuery(1);
+    results.requestHeadings([2]);
+    await settle();
+    expect(await results.descriptions([2]).rows[0]!.title()).toEqual({ title: 's2 subject number 2' });
+    expect(results.state.get().headings.get(2)).toContain('s2 subject number 2');
+    results.selectQuery(0);
+    const [cell] = await read(results.descriptions([2]));
+    expect(subjectOf(results, 2).noHeading).toContain('not shown');
+    expect(cell).toMatchObject({ missing: subjectOf(results, 2).noHeading });
+  });
+
+  it("are empty where outfmt 0 holds an empty heading, which is not taken for another query's of the subject", async () => {
+    const empty = SPECS.map((spec) => (spec.q === 0 && spec.s === 0 ? { ...spec, out0: { ...spec.out0, heading: '' } } : spec));
+    const { results } = setup({ specs: empty.concat({ q: 1, s: 0, bits: 50, e: 1e-10, coords: [1, 10, 1, 10] }) });
+    await results.open('r1');
+    expect(await results.descriptions([0]).rows[0]!.title()).toEqual({ title: '' });
+    results.selectQuery(1);
+    expect(await results.descriptions([0]).rows[0]!.title()).toEqual({ title: 's0 subject number 0' });
+  });
+
+  it('are read from the occurrence that outfmt 0 shows, where it was cut from the one before', async () => {
+    const cut = PHI.map((spec) => (spec.s === 0 || (spec.s === 2 && spec.occurrence![0] === 1) ? { ...spec, shown: false } : spec));
+    const { results, madeAsked } = setup({ specs: cut, argv: PHI_ARGV, result: PHI_RESULT });
+    await results.open('r1');
+    results.selectRound(1);
+    expect(await read(results.descriptions([2], 1))).toMatchObject([{ title: 's2 subject number 2' }]);
+    // One that it shows in none has the archive's reason, which is known before anything is asked.
+    expect(await read(results.descriptions([0], 2))).toMatchObject([{ missing: expect.stringContaining(PHI_WHY) as string }]);
+    expect(madeAsked).toEqual([]);
+  });
+
+  it('reject where a stored description cannot be read, and read it at the next request', async () => {
+    const { results, failRanges } = setup();
+    await results.open('r1');
+    failRanges(true);
+    await expect(results.descriptions([0]).rows[0]!.title()).rejects.toThrow('the stored output is gone');
+    failRanges(false);
+    expect(await results.descriptions([0]).rows[0]!.title()).toEqual({ title: 's0 subject number 0' });
+  });
+
+  it('are read on while another list or another run is shown, and give that run none of their descriptions', async () => {
+    const { results, runs, view, holdMade, releaseMade } = setup({ made: madeText() });
+    runs.set({ runs: [view, { ...view, snapshot: snapshot('r2') }, { ...view, snapshot: snapshot('r3') }] });
+    await results.open('r1');
+    const source = results.descriptions([1, 2]);
+    results.selectQuery(1);
+    results.setSubjectSort({ key: 'e_value', descending: true });
+    expect(await read(source)).toMatchObject([{ title: 's1 subject number 1' }, { title: 's2 subject two, made' }]);
+
+    // Left before the made text is asked, and while it is made: the file goes on.
+    await results.open('r1');
+    const [asked, unasked] = [results.descriptions([2]), results.descriptions([1, 2, 0])];
+    holdMade(true);
+    const making = asked.rows[0]!.title();
+    await results.open('r2');
+    holdMade(false);
+    releaseMade();
+    expect(await making).toEqual({ title: 's2 subject two, made' });
+    expect(results.state.get().made).toBeUndefined();
+    expect(await read(unasked)).toMatchObject([{ title: 's1 subject number 1' }, { title: 's2 subject two, made' }, { title: 's0 subject number 0' }]);
+
+    // What the file of the run that was left reads is not taken for the shown run's.
+    await results.open('r1');
+    const left = results.descriptions([0]).rows[0]!;
+    await results.open('r3');
+    expect(await left.title()).toEqual({ title: 's0 subject number 0' });
+    expect(await results.descriptions([0]).rows[0]!.title()).toEqual({ title: 's0 SUBJECT NUMBER 0' });
+  });
+
+});
+
 // --- NCBI's "Download" of hit sequences as FASTA (SubjectTable, AlignmentsView) ---------------
 
 /** A file of NCBI's "Download" written for one subject (ui/fasta-files.ts). */
@@ -2895,6 +3050,7 @@ function pageFiles(asked?: AskedFile): FastaFiles {
     flanks: shallowRef({ left: '100', right: '100' }),
     phase: computed(() => undefined),
     extract: () => {},
+    describe: () => {},
     cancel: () => {},
     problem: () => undefined,
   };
@@ -2963,6 +3119,30 @@ describe("NCBI's Download of hit sequences as FASTA (the Descriptions and the Al
     ];
     expect(await shownControls({})).toEqual(controls);
     expect(await shownControls({ database: LOCAL_DATABASE, argv: ['blastn', '-query', 'q.fa', '-db', 'nt_small'] })).toEqual(controls);
+  });
+
+  it("has the table's own file above the Descriptions alone, for the marked subjects in the order that the table is sorted in", async () => {
+    const { results } = setup();
+    await results.open('r1');
+    /** What each Download of a component is given. */
+    const given = async (component: Component, props: Record<string, unknown>) => {
+      const found: { descriptions: unknown; sIdxs: unknown }[] = [];
+      const app = createSSRApp(component, { results, state: results.state.get(), files: pageFiles(), ...props });
+      app.mixin({
+        created(this: ComponentPublicInstance) {
+          if (this.$.type !== (FastaDownload as Component)) return;
+          const { descriptions, sIdxs } = this.$props as { descriptions: unknown; sIdxs: unknown };
+          found.push({ descriptions, sIdxs });
+        },
+      });
+      await renderToString(app);
+      return found;
+    };
+    const table = () => given(SubjectTable, { marks: { list: subjectList(results.state.get()), sIdxs: new Map([[0, new Set([1, 2])]]) } });
+    expect(await table()).toEqual([{ descriptions: true, sIdxs: [1, 2] }]);
+    results.setSubjectSort({ key: 'order', descending: true });
+    expect(await table()).toEqual([{ descriptions: true, sIdxs: [2, 1] }]);
+    expect(await given(AlignmentsView, {})).toEqual([{ descriptions: false, sIdxs: [results.state.get().sIdx] }]);
   });
 
   it('asks the file of the shown subject in the Alignments and of the marked subjects in the Descriptions in one way: every HSP of each, as NCBI names its files', async () => {

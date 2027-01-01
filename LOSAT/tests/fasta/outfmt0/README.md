@@ -71,4 +71,5 @@ letters is kept in the repository; the commit is the one that added the files.
   amino acids) named `pdb|1ABC|A`; two subjects, those letters with 2 of them changed and the first 452 with 4 changed (no
   multiple of 3, so that the two lengths give different frames of the minus strand), named `pdb|1ABC|A` then `pdb|1ABC|` (`ab`),
   or `pdb|1ABC|` then `pdb|1ABC|A` (`ba`): two ids that match, so that the XML reports show both subjects in one `Hit`. Read by
-  `parse_deflines_subject.rs`; NCBI's outputs are `fixtures/outfmt16/pd_join_*`.
+  `parse_deflines_subject.rs`; NCBI's outputs are `fixtures/outfmt16/pd_join_*`, those of tblastx (2026-12-31) from the same
+  records with ids that do not match, the ids then put back.

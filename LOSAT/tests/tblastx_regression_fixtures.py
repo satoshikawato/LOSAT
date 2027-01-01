@@ -7,7 +7,7 @@ set by BATCH_SIZE, batches without a valid query, the order of the warnings and 
 report (`.merged` cases), hit lists that overflow with ties, ambiguous subjects at other
 thread counts, CTOOLKIT_COMPATIBLE, empty inputs and failed writes.
 
-The format is that of blastn_regression_fixtures.py (whose helpers it uses): a case may
+The format and the commands are those of regression_harness.py (shared with blastn_regression_fixtures.py): a case may
 set environment variables (`env`) for both programs, every other variable that changes
 NCBI's batches or report is unset, `oracle_env` is NCBI's configuration for an approved
 exception (`ORACLE_ARGV` NCBI's arguments for one that is an argument), and a case id ending in `.merged` runs with standard error merged into
@@ -16,34 +16,23 @@ standard output (`2>&1`).
 - generate: writes the inputs to LOSAT/tests/fixtures/tblastx_regression/inputs/ (empty
   files and the code4 windows as RNA; the files are committed); the other inputs are those
   of the outfmt 0/7 fixtures.
-- freeze --oracle TBLASTX: runs NCBI BLAST+ (comparison oracle only) from LOSAT/ and
-  writes <case>.out, <case>.err and the hash columns of manifest.tsv.
+- freeze --oracle TBLASTX: runs NCBI BLAST+ (comparison oracle only, BLAST_USAGE_REPORT=false) from LOSAT/
+  and writes <case>.out, <case>.err and the hash columns of manifest.tsv.
 - check --losat LOSAT: runs `losat tblastx <argv> <losat_extra>` from LOSAT/ and compares
   stdout, stderr and the exit status with the frozen files.
 
 Usage:
   tblastx_regression_fixtures.py generate
-  tblastx_regression_fixtures.py freeze --oracle /path/to/tblastx
-  tblastx_regression_fixtures.py check --losat BIN [--jobs N] [--out TSV]
+  tblastx_regression_fixtures.py freeze --oracle /path/to/tblastx [--only PREFIX]
+  tblastx_regression_fixtures.py check --losat BIN [--jobs N] [--out TSV] [--threads N] [--only PREFIX]
 """
 from __future__ import annotations
 
-import argparse
-import concurrent.futures
-import csv
-import os
-import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from blastn_regression_fixtures import (  # noqa: E402
-    FIELDS,
-    REPORT_ENV,
-    expected_losat_bytes,
-    run_case,
-    sha256,
-)
+import regression_harness as harness  # noqa: E402  (freeze and check)
 
 ENGINE = Path(__file__).resolve().parents[1]
 FIXTURES = ENGINE / "tests/fixtures/tblastx_regression"
@@ -387,87 +376,16 @@ def command_generate(_args) -> int:
 
 
 def read_manifest() -> list[dict[str, str]]:
-    lines = [line for line in MANIFEST.read_text().splitlines() if not line.startswith("#")]
-    return list(csv.DictReader(lines, delimiter="\t"))
+    return harness.read_manifest(MANIFEST)
 
 
-def command_freeze(args) -> int:
-    if any(key in os.environ for key in REPORT_ENV) or (Path.home() / ".ncbirc").exists():
-        raise SystemExit(f"unset {REPORT_ENV} and remove ~/.ncbirc before freezing")
-    oracle = str(Path(args.oracle).resolve())
-    version = subprocess.run([oracle, "-version"], capture_output=True, text=True).stdout.strip().replace("\n", "; ")
-    rows = []
-    for case_id, argv, extra, case_env, oracle_env in CASES:
-        result = run_case(oracle, [], case_id, ORACLE_ARGV.get(case_id, argv), oracle_env or case_env)
-        (FIXTURES / f"{case_id}.out").write_bytes(result.stdout)
-        err = FIXTURES / f"{case_id}.err"
-        if result.stderr:
-            err.write_bytes(result.stderr)
-        elif err.exists():
-            err.unlink()
-        rows.append({"case_id": case_id, "argv": argv, "losat_extra": extra, "exit": str(result.returncode),
-                     "stdout_sha256": sha256(result.stdout), "stdout_bytes": str(len(result.stdout)),
-                     "stderr_sha256": sha256(result.stderr) if result.stderr else "", "env": case_env,
-                     "oracle_env": oracle_env})
-        line_count = result.stdout.count(b"\n")
-        print(f"{case_id}\texit {result.returncode}\t{line_count} lines\t{len(result.stderr)} stderr bytes", flush=True)
-    with open(MANIFEST, "w", newline="") as handle:
-        handle.write(f"# Frozen TBLASTX outputs of {version} (comparison oracle only; see tblastx_regression_fixtures.py).\n")
-        handle.write("# Run from LOSAT/: env <env> tblastx <argv> (LOSAT: losat tblastx <argv> <losat_extra>). Written by `freeze`; do not edit.\n")
-        writer = csv.DictWriter(handle, fieldnames=FIELDS, delimiter="\t", lineterminator="\n")
-        writer.writeheader()
-        writer.writerows(rows)
-    return 0
-
-
-def check_one(losat: str, row: dict[str, str]) -> tuple[str, str]:
-    result = run_case(losat, ["tblastx"], row["case_id"], row["argv"], row.get("env") or "", row["losat_extra"])
-    expected_out = (FIXTURES / f"{row['case_id']}.out").read_bytes()
-    err_path = FIXTURES / f"{row['case_id']}.err"
-    expected_err = err_path.read_bytes() if err_path.exists() else b""
-    problems = []
-    if sha256(expected_out) != row["stdout_sha256"]:
-        problems.append("frozen stdout file does not match the manifest")
-    expected_out = expected_losat_bytes(expected_out)
-    expected_err = expected_losat_bytes(expected_err)
-    if str(result.returncode) != row["exit"]:
-        problems.append(f"exit {result.returncode}, expected {row['exit']}")
-    if result.stdout != expected_out:
-        expected_lines, actual_lines = expected_out.split(b"\n"), result.stdout.split(b"\n")
-        line = next((n for n, (a, b) in enumerate(zip(expected_lines, actual_lines), 1) if a != b),
-                    min(len(expected_lines), len(actual_lines)))
-        problems.append(f"stdout differs (expected {len(expected_lines) - 1} lines, got {len(actual_lines) - 1}; first difference at line {line})")
-    if result.stderr != expected_err:
-        problems.append(f"stderr differs: {result.stderr[:200]!r}")
-    return row["case_id"], "; ".join(problems) or "same"
-
-
-def command_check(args) -> int:
-    losat = str(Path(args.losat).resolve())
-    rows = read_manifest()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        results = list(pool.map(lambda row: check_one(losat, row), rows))
-    lines = [f"{case_id}\t{verdict}" for case_id, verdict in results]
-    if args.out:
-        Path(args.out).write_text("case_id\tresult\n" + "\n".join(lines) + "\n")
-    print("\n".join(lines))
-    differing = [case_id for case_id, verdict in results if verdict != "same"]
-    print(f"{len(results)} cases, {len(differing)} differ")
-    return 1 if differing else 0
+def description() -> harness.FixtureSet:
+    return harness.FixtureSet(title="TBLASTX outputs", script="tblastx_regression_fixtures.py", fixtures=FIXTURES,
+                              cases=CASES, oracle_argv=ORACLE_ARGV, program="tblastx")
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = parser.add_subparsers(dest="action", required=True)
-    sub.add_parser("generate")
-    freeze = sub.add_parser("freeze")
-    freeze.add_argument("--oracle", required=True)
-    check = sub.add_parser("check")
-    check.add_argument("--losat", required=True)
-    check.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
-    check.add_argument("--out")
-    args = parser.parse_args()
-    return {"generate": command_generate, "freeze": command_freeze, "check": command_check}[args.action](args)
+    return harness.main(description(), __doc__, command_generate)
 
 
 if __name__ == "__main__":

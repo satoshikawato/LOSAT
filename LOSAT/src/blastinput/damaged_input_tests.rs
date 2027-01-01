@@ -16,9 +16,10 @@
 //! The FASTA reader also has a seeded test of generated inputs
 //! (`fasta_reader::tests::bytes_read_as_a_file_with_the_same_bytes`), which compares reading
 //! from bytes, from a file and a byte at a time. The form here is after
-//! `corrupt_files_give_errors_not_panics` (`seqdb/lmdb_read.rs`); the generator is the xorshift
-//! of `seqdb/isam_tests.rs`.
+//! `corrupt_files_give_errors_not_panics` (`seqdb/lmdb_read.rs`); the generator is
+//! `Random::xorshift` (`utils/random_tests.rs`).
 
+use crate::utils::random_tests::Random;
 use std::io::Read;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -40,27 +41,12 @@ fn tests_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests")
 }
 
-/// Marsaglia's xorshift64, as in `seqdb/isam_tests.rs`, seeded from the bytes of `name`.
-struct Rng(u64);
-
-impl Rng {
-    fn seeded(name: &str) -> Self {
-        let seed = name.bytes().fold(0x5eed_0000_0000_0002u64, |seed, byte| {
-            seed.rotate_left(7) ^ u64::from(byte)
-        });
-        Self(seed | 1)
-    }
-
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n.max(1) as u64) as usize
-    }
+/// The generator of one input's damage, seeded from the bytes of `name`.
+fn seeded(name: &str) -> Random {
+    let seed = name.bytes().fold(0x5eed_0000_0000_0002u64, |seed, byte| {
+        seed.rotate_left(7) ^ u64::from(byte)
+    });
+    Random::xorshift(seed | 1)
 }
 
 /// How a seeded round damages an input.
@@ -78,7 +64,7 @@ enum Damage {
     Head,
 }
 
-fn damage(orig: &[u8], rng: &mut Rng, round: usize) -> (Damage, Vec<u8>) {
+fn damage(orig: &[u8], rng: &mut Random, round: usize) -> (Damage, Vec<u8>) {
     let mut bytes = orig.to_vec();
     let kind = [Damage::Cut, Damage::Bits, Damage::Word, Damage::Head][round % 4];
     if bytes.is_empty() {
@@ -267,7 +253,7 @@ fn sweep(input: &Input) -> Vec<String> {
             "{name}: inflates whole"
         );
     }
-    let mut rng = Rng::seeded(name);
+    let mut rng = seeded(name);
     let step = bytes.len().div_ceil(256).max(1);
     let mut cases: Vec<(Option<(usize, Damage)>, Vec<u8>)> = (0..bytes.len())
         .step_by(step)
@@ -400,48 +386,11 @@ fn inflate(compression: Compression, bytes: &[u8]) -> std::io::Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Whether the zstd file `bytes`, of one frame, ends inside the frame's first block, a
-/// compressed block whose content is no larger than the frame's largest block: its window, that
-/// of a Single_Segment frame its content size, and at most 128 KiB (RFC 8878 3.1.1.1,
-/// 3.1.1.2.4). makeblastdb's libzstd gives out nothing of such a file (`ZstdFrames::cut`).
-fn cut_in_a_compressed_first_block(bytes: &[u8]) -> bool {
-    let Some(&descriptor) = bytes.get(4) else {
-        return false;
-    };
-    let single = descriptor & 0x20 != 0;
-    let size_bytes = [usize::from(single), 2, 4, 8][usize::from(descriptor >> 6)];
-    let start = 5 + usize::from(!single) + [0, 1, 2, 4][usize::from(descriptor & 3)] + size_bytes;
-    let Some(header) = bytes.get(start..start + 3) else {
-        return false;
-    };
-    let header = header
-        .iter()
-        .rev()
-        .fold(0usize, |value, &byte| (value << 8) | usize::from(byte));
-    let block_size = header >> 3;
-    let window = if single {
-        let size = bytes[start - size_bytes..start]
-            .iter()
-            .rev()
-            .fold(0usize, |value, &byte| (value << 8) | usize::from(byte));
-        size + if size_bytes == 2 { 256 } else { 0 }
-    } else {
-        let base = 1usize << (10 + (bytes[5] >> 3));
-        base + base / 8 * usize::from(bytes[5] & 7)
-    };
-    (header >> 1) & 3 == 2
-        && start + 3 + block_size > bytes.len()
-        && block_size <= window.min(128 << 10)
-}
-
 /// Every single-bit flip of the zstd CLI's files is an error or inflates to the intact bytes:
 /// the frame's checksum (and its content size, where the header has one) refuse every other
-/// content. A flip that makes the frame's first block, a compressed one, reach past the end of
-/// the file inflates to nothing, as makeblastdb's libzstd gives out nothing of a compressed
-/// block cut short (`ZstdFrames::cut`), where the block is no larger than the frame's largest
-/// (`cut_in_a_compressed_first_block`); a larger one is refused. Before the checks of
-/// `ZstdFrames::check_frame`, flips of the compressed block inflated to other letters without an
-/// error. Frames with and without a checksum or a size still inflate one after the other.
+/// content. Before the checks of `ZstdFrames::check_frame`, flips of the compressed block inflated
+/// to other letters without an error. Frames with and without a checksum or a size still inflate one
+/// after the other.
 #[test]
 fn zstd_frames_whose_checksum_or_size_does_not_match_are_errors() {
     let cli = [
@@ -459,7 +408,7 @@ fn zstd_frames_whose_checksum_or_size_does_not_match_are_errors() {
                 damaged[at] ^= 1 << bit;
                 match inflate(Compression::Zstd, &damaged) {
                     Ok(out) => assert!(
-                        out == plain || out.is_empty() && cut_in_a_compressed_first_block(&damaged),
+                        out == plain,
                         "{path} byte {at} bit {bit}: inflated {} bytes other than the intact ones",
                         out.len()
                     ),
@@ -475,22 +424,6 @@ fn zstd_frames_whose_checksum_or_size_does_not_match_are_errors() {
             "{path}: refused {refused}, checksum {checksum}"
         );
     }
-    // mask_nucl.fna.zst: a Single_Segment frame with a 2-byte content size of 3,081 bytes (its
-    // largest block) and one compressed block of 910 bytes, whose header is bytes 7 to 9. Bit 5
-    // of byte 8 makes it 1,934 bytes, which reach past the end of the file: nothing, as
-    // makeblastdb reads no sequence (exit status 1). Bit 1 of byte 9 makes it 17,294 bytes, over
-    // the largest block: refused, as makeblastdb stops on it (exit status 6).
-    let nucl = fixture(cli[0].0);
-    let flipped = |at: usize, bit: u8| {
-        let mut damaged = nucl.clone();
-        damaged[at] ^= 1 << bit;
-        inflate(Compression::Zstd, &damaged)
-    };
-    assert_eq!(flipped(8, 5).unwrap(), b"");
-    assert_eq!(
-        flipped(9, 1).unwrap_err().to_string(),
-        "a zstd block's header gives 17294 bytes, more than the 3081 a block holds"
-    );
     // A frame of raw blocks without a size or a checksum (descriptor 0, a Window_Descriptor of
     // 1 KiB), then the CLI's frames with a checksum, with and without a size, one after the
     // other: each frame is checked alone.

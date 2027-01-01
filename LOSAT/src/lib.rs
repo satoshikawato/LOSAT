@@ -105,7 +105,7 @@ pub(crate) mod blastdbcheck;
 pub(crate) mod cleanup_blastdb_volumes;
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp and c++/src/corelib/ncbiargs.cpp: the application and argument reader of
 // blastdbcmd, dustmasker, segmasker, windowmasker, convert2blastmask, makembindex, makeprofiledb,
-// blastdb_aliastool, blastdbcheck and blast_formatter.
+// blastdb_aliastool, blastdbcheck, blast_formatter and rpsbproc (its arguments: `cli::reader`).
 pub(crate) mod ncbi_app;
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiexpt.cpp: the reports of NCBI's exceptions (`CException::what()`).
 pub(crate) mod ncbi_exception;
@@ -175,6 +175,10 @@ mod wasm_guard_cells {
         WasmSharedMemoryGuardCells([const { AtomicU32::new(0) }; 144]);
 }
 
+// The blank values of the hit and HSP structs that the unit tests build (`..Hit::blank()`). No NCBI
+// counterpart: test plumbing.
+#[cfg(test)]
+mod blank_tests;
 // What the damaged-input tests and the fuzz targets compare of a run of a reader. No NCBI
 // counterpart: test plumbing.
 #[cfg(any(test, losat_fuzz))]

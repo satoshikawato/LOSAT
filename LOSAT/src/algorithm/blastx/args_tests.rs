@@ -314,6 +314,9 @@ fn resolved_options_request_kind_matches_rpstblastn_presence() {
         fn handle_sets(&self) -> Vec<crate::report::archive::options::Param> {
             Vec::new()
         }
+        fn shown(&self) -> (&str, (i32, i32)) {
+            unreachable!()
+        }
         fn merges_volumes(&self) -> bool {
             false
         }
@@ -324,6 +327,9 @@ fn resolved_options_request_kind_matches_rpstblastn_presence() {
     let rpst = args.resolve().unwrap();
     assert_eq!(rpst.request_kind(), RequestKind::Rpstblastn);
     assert_eq!(rpst.prefetch_format(), PrefetchFormat::of(8, false));
+    // The reader batches of the two programs (NCBI's `GetQueryBatchSize`).
+    assert_eq!(args.query_batch_size().unwrap(), 10000);
+    assert_eq!(parse(&[]).query_batch_size().unwrap(), 10002);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:162-175

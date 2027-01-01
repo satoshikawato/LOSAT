@@ -141,6 +141,88 @@ fn the_batch_where_the_run_ends_carries_its_diagnostics() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// With columns, the batch in which the run ends without a post is that of a run without them: no
+/// records, so columns without values, also where a query before the end has a row in the reports.
+#[cfg(unix)]
+#[test]
+fn the_batch_where_the_run_ends_has_columns_without_values() {
+    use crate::api::{ColumnData, Columns};
+    let dir = crate::utils::test_dir::TempDir::unique("columns-end");
+    let db = utf8_then_cut_database(&dir);
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let fasta = std::fs::read(path.join("tests/db_search/t5/hd_q.faa")).unwrap();
+    let queries = crate::api::read_fasta(Program::Blastp, crate::api::Role::Query, &fasta).unwrap();
+    let search = validate(Program::Blastp, &["-evalue", "1e-10"]).unwrap();
+    // One batch whose third query ends the run; two, where a first query of 10,000 letters fills
+    // the first.
+    let mut long = queries[..3].to_vec();
+    let letters: Vec<u8> = queries[0]
+        .seq()
+        .iter()
+        .copied()
+        .cycle()
+        .take(10_000)
+        .collect();
+    long[0] = FastaRecord::new("q0", b"", &letters);
+    for (queries, sizes) in [(&queries[..3], &[0][..]), (&long, &[1, 0])] {
+        let inputs = Inputs::database(queries, &db);
+        let plain: Vec<_> = run_batches(&search, inputs).unwrap().collect();
+        let mut batches = run_batches(&search, inputs)
+            .unwrap()
+            .with_columns(Columns::parse(["qcovs", "stitle", "evalue"]).unwrap());
+        for (plain, &size) in plain.iter().zip(sizes) {
+            assert_eq!(batches.next().as_ref(), Some(plain));
+            assert_eq!(plain.as_ref().unwrap().hsps.is_empty(), size == 0);
+            let values = batches.take_columns().unwrap();
+            assert_eq!(values.len(), plain.as_ref().unwrap().hsps.len());
+            for column in ["qcovs", "stitle"] {
+                let held = match values.get(crate::api::Column::from_name(column).unwrap()) {
+                    Some(ColumnData::Int(numbers)) => numbers.len(),
+                    Some(ColumnData::Text(text)) => text.len(),
+                    None => panic!("{column}"),
+                };
+                assert_eq!(held, values.len(), "{column}");
+            }
+        }
+        assert_eq!(plain.len(), sizes.len());
+        assert!(batches.next().is_none());
+        assert!(batches.take_columns().is_none());
+    }
+}
+
+/// The calls of a session give what the one-shot entries give where a call's run ends without a
+/// post, and after it: the warning of the UTF8String comes with every call that reads it.
+#[cfg(unix)]
+#[test]
+fn a_session_goes_on_after_a_run_that_ends_without_a_post() {
+    let dir = crate::utils::test_dir::TempDir::unique("session-end");
+    let db = utf8_then_cut_database(&dir);
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let fasta = std::fs::read(path.join("tests/db_search/t5/hd_q.faa")).unwrap();
+    let queries = crate::api::read_fasta(Program::Blastp, crate::api::Role::Query, &fasta).unwrap();
+    let search = validate(Program::Blastp, &["-evalue", "1e-10"]).unwrap();
+    let mut session = crate::api::open_session(&search, &db, &mut Vec::<u8>::new()).unwrap();
+    // OID 1 (the warning), OID 2 (the end), both, then OID 1 and OID 0 again.
+    for call in [1..2, 2..3, 1..3, 1..2, 0..1] {
+        let query = &queries[call.clone()];
+        let inputs = Inputs::database(query, &db);
+        let asked = crate::api::Queries::new(query);
+        let over_session: Vec<_> = session.batches(asked).unwrap().collect();
+        let alone: Vec<_> = run_batches(&search, inputs).unwrap().collect();
+        assert_eq!(over_session, alone, "{call:?}");
+        let batch = alone[0].as_ref().unwrap();
+        assert_eq!(batch.hsps.is_empty(), call.contains(&2), "{call:?}");
+        assert_eq!(!batch.diagnostics.is_empty(), call.contains(&1), "{call:?}");
+        for outfmt in ["0", "6"] {
+            assert_eq!(
+                session.run_collect(asked, &[outfmt]),
+                run_collect(&search, inputs, &[outfmt]),
+                "{call:?}, -outfmt {outfmt}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_failure_ends_the_batches() {
     let query = vec![FastaRecord::new("Query_1", b"q", PROTEIN)];
@@ -245,5 +327,24 @@ fn the_database_of_a_call_closes_with_its_last_batch() {
         }
         assert_eq!(held, [true, false], "{threads} threads");
         assert!(batches.next().is_none());
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-378
+/// deltablast's round 1 begins every result of a batch before it reports the first
+/// (`FormatObserver::round_result`): the events of each go to its own part.
+#[test]
+fn a_batch_files_the_events_of_each_result_under_its_part() {
+    let mut observer = BatchObserver {
+        diagnostics: Arc::default(),
+        queries_begin: None,
+        extensions: None,
+        parts: Parts::new(false),
+    };
+    observer.round_begin(0, 1, 0);
+    observer.round_begin(1, 1, 0);
+    for query in [0, 1] {
+        observer.round_result(query, 1, 0);
+        assert_eq!(observer.parts.current(), query);
     }
 }

@@ -22,23 +22,10 @@
 //! every query's heap are freed, then the first query's heap is popped:
 //! `BlastCompo_HeapPop`, compo_heap.c:444-457, reads `heapArray[1]` when its count is above 0)
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-mod manifest_support;
-mod temp_support;
-use manifest_support::{frozen_stdout, losat_command, manifest_rows, row_run, ManifestRow};
-
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-struct Run {
-    stdout: String,
-    stderr: String,
-    code: Option<i32>,
-}
+use crate::support::manifest::{frozen_stdout, manifest_rows, row_run, ManifestRow};
+use crate::support::{fasta, losat, makeblastdb, scratch, test_file, LosatCommand, Run};
 
 /// `losat blastp -query QUERY -subject tests/fasta/x4/sw_subjects.faa -use_sw_tback -searchsp 1000
 /// -evalue 1e4 -outfmt OUTFMT -num_threads THREADS` with `env` as the only variables that choose a
@@ -69,23 +56,16 @@ fn sw_search_with(
     threads: usize,
     env: &[(&str, &str)],
 ) -> Run {
-    let output = losat_command()
-        .envs(env.iter().copied())
+    losat()
+        .vars(env)
         .arg("blastp")
-        .arg("-query")
-        .arg(fasta(query))
-        .arg("-subject")
-        .arg(fasta(subjects))
+        .query(fasta(query))
+        .subject(fasta(subjects))
         .arg("-use_sw_tback")
         .args(options)
-        .args(["-outfmt", outfmt, "-num_threads", &threads.to_string()])
-        .output()
-        .expect("run LOSAT");
-    Run {
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        code: output.status.code(),
-    }
+        .args(["-outfmt", outfmt])
+        .threads(threads)
+        .run()
 }
 
 /// The query ids of the rows of a tabular report.
@@ -107,7 +87,7 @@ fn a_failed_only_match_fails_the_batch() {
     for threads in [1, 4] {
         let run = sw_search("rps/tks_w.faa", "6", threads, &[]);
         assert_eq!(run.code, Some(3), "n{threads}: {}", run.stderr);
-        assert_eq!(run.stdout, "", "n{threads}");
+        assert_eq!(run.text(), "", "n{threads}");
         assert_eq!(run.stderr, TRACEBACK_FAILED, "n{threads}");
     }
 }
@@ -119,11 +99,11 @@ fn b_a_failed_match_before_a_redone_one_is_dropped() {
     let alone = sw_search("x4/sw_ok.faa", "6", 1, &[]);
     assert_eq!(alone.code, Some(0), "{}", alone.stderr);
     assert!(!alone.stdout.is_empty());
-    assert!(row_queries(&alone.stdout).iter().all(|&q| q == "qok1"));
+    assert!(row_queries(&alone.text()).iter().all(|&q| q == "qok1"));
     for threads in [1, 4] {
         let run = sw_search("x4/sw_fail_first.faa", "6", threads, &[]);
         assert_eq!(run.code, Some(0), "n{threads}: {}", run.stderr);
-        assert_eq!(run.stdout, alone.stdout, "n{threads}");
+        assert_eq!(run.text(), alone.text(), "n{threads}");
         assert_eq!(run.stderr, "", "n{threads}");
     }
 }
@@ -148,10 +128,10 @@ fn c_a_failed_last_match_after_a_kept_first_query_is_refused() {
                 run.stderr
             );
             if outfmt == "0" {
-                assert!(run.stdout.starts_with("BLASTP "), "n{threads}");
-                assert!(!run.stdout.contains("Query="), "n{threads}");
+                assert!(run.text().starts_with("BLASTP "), "n{threads}");
+                assert!(!run.text().contains("Query="), "n{threads}");
             } else {
-                assert_eq!(run.stdout, "", "n{threads} outfmt {outfmt}");
+                assert_eq!(run.text(), "", "n{threads} outfmt {outfmt}");
             }
         }
     }
@@ -170,27 +150,28 @@ fn d_a_failure_in_batch_2_of_3_comes_after_batch_1() {
     for threads in [1, 4] {
         let run = sw_search("x4/sw_fail_mid.faa", "6", threads, &one_per_batch);
         assert_eq!(run.code, Some(3), "n{threads}: {}", run.stderr);
-        assert_eq!(run.stdout, alone.stdout, "n{threads}");
+        assert_eq!(run.text(), alone.text(), "n{threads}");
         assert_eq!(run.stderr, TRACEBACK_FAILED, "n{threads}");
         // Outfmt 7: batch 1's lines without the last one (`# BLAST processed 1 queries`, the
         // epilog).
         let commented = sw_search("x4/sw_fail_mid.faa", "7", threads, &one_per_batch);
         assert_eq!(commented.code, Some(3), "n{threads}");
-        let epilog = alone7
-            .stdout
+        let report7 = alone7.text();
+        let epilog = report7
             .rfind("# BLAST processed")
             .expect("outfmt 7's last line");
-        assert_eq!(commented.stdout, alone7.stdout[..epilog], "n{threads}");
+        assert_eq!(commented.text(), report7[..epilog], "n{threads}");
         // Outfmt 0: the prolog and batch 1's report, a part of the query's report alone.
         let pairwise = sw_search("x4/sw_fail_mid.faa", "0", threads, &one_per_batch);
         assert_eq!(pairwise.code, Some(3), "n{threads}");
-        assert!(pairwise.stdout.contains("Query= qok1"), "n{threads}");
-        assert!(!pairwise.stdout.contains("Query= tks_W"), "n{threads}");
-        assert!(alone0.stdout.starts_with(&pairwise.stdout), "n{threads}");
+        assert!(pairwise.text().contains("Query= qok1"), "n{threads}");
+        assert!(!pairwise.text().contains("Query= tks_W"), "n{threads}");
+        assert!(alone0.text().starts_with(&pairwise.text()), "n{threads}");
         assert_eq!(pairwise.stderr, TRACEBACK_FAILED, "n{threads}");
         let one_batch = sw_search("x4/sw_fail_mid.faa", "6", threads, &[]);
         assert_eq!(one_batch.code, Some(0), "n{threads}: {}", one_batch.stderr);
-        let queries = row_queries(&one_batch.stdout);
+        let rows = one_batch.text();
+        let queries = row_queries(&rows);
         assert!(
             queries.contains(&"qok1") && queries.contains(&"qok2"),
             "n{threads}"
@@ -208,8 +189,8 @@ fn e_the_endless_redo_is_refused_after_the_batches_before() {
     let subjects = "x4/sw_endless_subjects.faa";
     let alone = sw_search_in(subjects, "x4/sw_ok.faa", "6", 1, &[]);
     let alone7 = sw_search_in(subjects, "x4/sw_ok.faa", "7", 1, &[]);
-    let epilog = alone7
-        .stdout
+    let report7 = alone7.text();
+    let epilog = report7
         .rfind("# BLAST processed")
         .expect("outfmt 7's last line");
     for threads in [1, 4] {
@@ -221,7 +202,7 @@ fn e_the_endless_redo_is_refused_after_the_batches_before() {
             &[("BATCH_SIZE", "1")],
         );
         assert_eq!(run.code, Some(1), "n{threads}: {}", run.stderr);
-        assert_eq!(run.stdout, alone.stdout, "n{threads}");
+        assert_eq!(run.text(), alone.text(), "n{threads}");
         assert!(
             run.stderr.contains("does not end in NCBI BLAST+ 2.17.0"),
             "n{threads}: {}",
@@ -235,28 +216,28 @@ fn e_the_endless_redo_is_refused_after_the_batches_before() {
             &[("BATCH_SIZE", "1")],
         );
         assert_eq!(commented.code, Some(1), "n{threads}");
-        assert_eq!(commented.stdout, alone7.stdout[..epilog], "n{threads}");
+        assert_eq!(commented.text(), report7[..epilog], "n{threads}");
         let one_batch = sw_search_in(subjects, "x4/sw_endless_last.faa", "6", threads, &[]);
         assert_eq!(one_batch.code, Some(1), "n{threads}");
-        assert_eq!(one_batch.stdout, "", "n{threads}");
+        assert_eq!(one_batch.text(), "", "n{threads}");
     }
 }
 
-// Cases d, e and x5 in the block search (`LOSAT_X_BPQBLOCK`), with `-subject` and with a database
+// Cases d, e and o in the block search (`LOSAT_X_BPQBLOCK`), with `-subject` and with a database
 // of the same subjects (`makeblastdb -parse_seqids`), each query file after `x4/sw_ok.faa` (qok1)
 // so that two blocks are written before the failing one: d, the failed redo of batch 3 of 4
-// (`Traceback failed`, exit 3); e, the endless redo of batch 3 of 3 (LOSAT's refusal, exit 1); x5,
-// batches [qok1], [qok1], [tks_W] and [qshort, allx], where in blocks of 100 letters the third
-// block holds the last two batches: its search meets the unified P-values' refusal of batch 4
-// first, and its search again of batch 3 fails in the redo, which NCBI reached first. Every run
+// (`Traceback failed`, exit 3); e, the endless redo of batch 3 of 3 (LOSAT's refusal, exit 1); o,
+// batches [qok1], [qok1], [tks_W] and [TK-TMK], where in blocks of 100 letters the third block holds
+// the last two batches: its search meets batch 4's refusal first (398 letters, whose search space
+// for this `-dbsize` overflows NCBI's `Int8`; NCBI's run of that batch alone did not end in 60 s),
+// and its search again of batch 3 fails in the redo, which NCBI reached first. Every run
 // writes the status, the report and the standard error of the search of all queries
 // (`LOSAT_X_BPQBLOCK=0`), and searches more query sets than it (`[TIMING] blastp_total` lines: the
 // two blocks before, against the search again of the batches before). No NCBI counterpart: the
 // block search is LOSAT's.
 #[test]
-fn d_e_x5_a_later_blocks_failure_is_written_as_in_one_search() {
-    let dir = std::env::temp_dir().join(format!("losat-swtback-blocks-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+fn d_e_o_a_later_blocks_failure_is_written_as_in_one_search() {
+    let dir = scratch("losat-swtback-blocks");
     let ok = std::fs::read_to_string(fasta("x4/sw_ok.faa")).unwrap();
     let after_ok = |name: &str| {
         let path = dir.join(Path::new(name).file_name().unwrap());
@@ -266,20 +247,17 @@ fn d_e_x5_a_later_blocks_failure_is_written_as_in_one_search() {
     };
     let database = |subjects: &str| {
         let name = dir.join(Path::new(subjects).file_stem().unwrap());
-        let made = losat_command()
-            .arg("makeblastdb")
-            .arg("-in")
-            .arg(fasta(subjects))
-            .args(["-dbtype", "prot", "-parse_seqids", "-out"])
-            .arg(&name)
-            .output()
-            .expect("run LOSAT makeblastdb");
-        let stderr = String::from_utf8_lossy(&made.stderr);
-        assert!(made.status.success(), "makeblastdb {subjects}: {stderr}");
+        makeblastdb(&fasta(subjects), "prot", &name, &["-parse_seqids"]);
         name
     };
     let sw = ["-use_sw_tback", "-searchsp", "1000", "-evalue", "1e4"];
-    let unified = ["-use_sw_tback", "-evalue", "1e4", "-comp_based_stats", "2u"];
+    let sized = [
+        "-use_sw_tback",
+        "-dbsize",
+        "50000000000000000",
+        "-evalue",
+        "1e30",
+    ];
     // (case, subjects, query, options, BATCH_SIZE, exit status)
     let cases = [
         ("d", "x4/sw_subjects.faa", "x4/sw_fail_mid.faa", &sw, "1", 3),
@@ -292,10 +270,10 @@ fn d_e_x5_a_later_blocks_failure_is_written_as_in_one_search() {
             1,
         ),
         (
-            "x5",
+            "o",
             "x4/sw_subjects.faa",
-            "x5/sw_order.faa",
-            &unified,
+            "x4/sw_order.faa",
+            &sized,
             "80",
             3,
         ),
@@ -307,9 +285,9 @@ fn d_e_x5_a_later_blocks_failure_is_written_as_in_one_search() {
         ("d", true, "7", 1, "1"),
         ("e", false, "7", 4, "1"),
         ("e", true, "6", 1, "1"),
-        ("x5", false, "0", 1, "100"),
-        ("x5", true, "7", 4, "100"),
-        ("x5", false, "6", 1, "1"),
+        ("o", false, "0", 1, "100"),
+        ("o", true, "7", 4, "100"),
+        ("o", false, "6", 1, "1"),
     ];
     for (case, subjects, query, options, batch, code) in cases {
         let query = after_ok(query);
@@ -323,30 +301,22 @@ fn d_e_x5_a_later_blocks_failure_is_written_as_in_one_search() {
             let what = format!("{case} {source:?} outfmt {outfmt} n{threads} blocks of {block}");
             // (exit status, stdout, stderr without the `[TIMING]` lines, searches)
             let run = |block: &str| {
-                let output = losat_command()
-                    .envs([
+                let run = losat()
+                    .vars(&[
                         ("BATCH_SIZE", batch),
                         ("LOSAT_X_BPQBLOCK", block),
                         ("LOSAT_TIMING", "1"),
                     ])
                     .arg("blastp")
-                    .arg("-query")
-                    .arg(&query)
+                    .query(&query)
                     .args(&source)
                     .args(options.iter())
-                    .args(["-outfmt", outfmt, "-num_threads", &threads.to_string()])
-                    .output()
-                    .expect("run LOSAT");
-                let all = String::from_utf8_lossy(&output.stderr).into_owned();
-                let searches = all
-                    .lines()
-                    .filter(|line| line.starts_with("[TIMING] blastp_total:"))
-                    .count();
-                let stderr: String = all
-                    .split_inclusive('\n')
-                    .filter(|line| !line.starts_with("[TIMING]"))
-                    .collect();
-                (output.status.code(), output.stdout, stderr, searches)
+                    .args(["-outfmt", outfmt])
+                    .threads(threads)
+                    .run();
+                let searches = run.searches();
+                let stderr = run.messages();
+                (run.code, run.stdout, stderr, searches)
             };
             let reference = run("0");
             assert_eq!(reference.0, Some(code), "{what}: {}", reference.2);
@@ -366,7 +336,6 @@ fn d_e_x5_a_later_blocks_failure_is_written_as_in_one_search() {
             );
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // The batch's first query holds no redone match, so NCBI's clean-up pops an empty heap and the
@@ -382,7 +351,7 @@ fn f_g_a_first_query_without_a_redone_match_ends_in_traceback_failed() {
         for threads in [1, 4] {
             let run = sw_search(query, "6", threads, &[]);
             assert_eq!(run.code, Some(3), "{query} n{threads}: {}", run.stderr);
-            assert_eq!(run.stdout, "", "{query} n{threads}");
+            assert_eq!(run.text(), "", "{query} n{threads}");
             assert_eq!(run.stderr, TRACEBACK_FAILED, "{query} n{threads}");
         }
     }
@@ -406,56 +375,16 @@ fn h_the_refusal_comes_after_the_batches_before() {
         // qok2 is qok1's sequence: the same rows under its id.
         assert!(!alone.stdout.is_empty());
         assert_eq!(
-            run.stdout,
-            alone.stdout.replace("qok1\t", "qok2\t"),
+            run.text(),
+            alone.text().replace("qok1\t", "qok2\t"),
             "n{threads}"
         );
         let pairwise = sw_search("x4/sw_crash_batch2.faa", "0", threads, &batches);
         assert_eq!(pairwise.code, Some(1), "n{threads}: {}", pairwise.stderr);
-        assert!(pairwise.stdout.contains("Query= qok2"), "n{threads}");
-        assert!(pairwise.stdout.contains("Query= qnohit"), "n{threads}");
-        assert!(!pairwise.stdout.contains("Query= qok1"), "n{threads}");
+        assert!(pairwise.text().contains("Query= qok2"), "n{threads}");
+        assert!(pairwise.text().contains("Query= qnohit"), "n{threads}");
+        assert!(!pairwise.text().contains("Query= qok1"), "n{threads}");
         assert!(pairwise.stderr.contains(NCBI_CRASHES), "n{threads}");
-    }
-}
-
-// Case x5 (line RG item X5, review R3 M1): unified P-values without `-searchsp`, the batches
-// [qok1], [tks_W] and [qshort, allx] (`BATCH_SIZE=80`: 124, 80, then 40 + 50 letters). Batch 3 is
-// refused before any redo (a query with letters to score followed by one without a search space),
-// but NCBI stops before it: batch 2's traceback fails (case d). LOSAT's search of all batches
-// meets the refusal of batch 3 first and searches batches 1 and 2 again, where the redo fails;
-// it then writes batch 1's report alone, then batch 2's error, as NCBI does (the build before the
-// fix wrote nothing on stdout here).
-#[test]
-fn x5_a_failure_in_the_redo_comes_before_a_later_batchs_refusal() {
-    let unified = ["-evalue", "1e4", "-comp_based_stats", "2u"];
-    let batches = [("BATCH_SIZE", "80")];
-    let run = |query: &str, outfmt: &str, threads: usize, env: &[(&str, &str)]| {
-        sw_search_with("x4/sw_subjects.faa", query, &unified, outfmt, threads, env)
-    };
-    let alone = run("x4/sw_ok.faa", "6", 1, &[]);
-    let alone7 = run("x4/sw_ok.faa", "7", 1, &[]);
-    let alone0 = run("x4/sw_ok.faa", "0", 1, &[]);
-    assert_eq!(alone.code, Some(0), "{}", alone.stderr);
-    assert!(!alone.stdout.is_empty());
-    for threads in [1, 4] {
-        let tabular = run("x5/sw_order.faa", "6", threads, &batches);
-        assert_eq!(tabular.code, Some(3), "n{threads}: {}", tabular.stderr);
-        assert_eq!(tabular.stdout, alone.stdout, "n{threads}");
-        assert_eq!(tabular.stderr, TRACEBACK_FAILED, "n{threads}");
-        let commented = run("x5/sw_order.faa", "7", threads, &batches);
-        assert_eq!(commented.code, Some(3), "n{threads}");
-        let epilog = alone7
-            .stdout
-            .rfind("# BLAST processed")
-            .expect("outfmt 7's last line");
-        assert_eq!(commented.stdout, alone7.stdout[..epilog], "n{threads}");
-        let pairwise = run("x5/sw_order.faa", "0", threads, &batches);
-        assert_eq!(pairwise.code, Some(3), "n{threads}");
-        assert!(pairwise.stdout.contains("Query= qok1"), "n{threads}");
-        assert!(!pairwise.stdout.contains("Query= tks_W"), "n{threads}");
-        assert!(alone0.stdout.starts_with(&pairwise.stdout), "n{threads}");
-        assert_eq!(pairwise.stderr, TRACEBACK_FAILED, "n{threads}");
     }
 }
 
@@ -524,8 +453,7 @@ fn t5d_sw_rows_warn_before_the_error_above_one_thread() {
 // one thread and outfmt 7 at four. No NCBI counterpart: the block search is LOSAT's.
 #[test]
 fn t5d_a_later_blocks_failure_warns_once_as_in_one_search() {
-    let dir = std::env::temp_dir().join(format!("losat-swtback-utf8-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat-swtback-utf8");
     let tks_m = std::fs::read_to_string(fasta("rps/tks_m.faa")).unwrap();
     let letters: String = tks_m.lines().skip(1).collect();
     assert_eq!(letters.len(), 80, "tks_M's letters");
@@ -536,37 +464,28 @@ fn t5d_a_later_blocks_failure_warns_once_as_in_one_search() {
         format!(">qm1\n{letters}\n>qm2 second\n{letters}\n>qm3\n{letters}\n{tks_w}"),
     )
     .unwrap();
-    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let data = test_file("db_search");
     for (outfmt, threads) in [("0", 1), ("7", 4)] {
         // (exit status, stdout, stderr without the `[TIMING]` lines, searches)
         let run = |block: &str| {
-            let output = losat_command()
-                .envs([
+            let run = losat()
+                .vars(&[
                     ("BATCH_SIZE", "1"),
                     ("LOSAT_X_BPQBLOCK", block),
                     ("LOSAT_TIMING", "1"),
                 ])
                 .arg("blastp")
-                .arg("-query")
-                .arg(&query)
-                .arg("-db")
-                .arg(data.join("t5/psw_utf8"))
+                .query(&query)
+                .db(data.join("t5/psw_utf8"))
                 .arg("-negative_seqidlist")
                 .arg(data.join("x4excl/neg.txt"))
                 .args(["-use_sw_tback", "-searchsp", "1000", "-evalue", "1e4"])
-                .args(["-outfmt", outfmt, "-num_threads", &threads.to_string()])
-                .output()
-                .expect("run LOSAT");
-            let all = String::from_utf8_lossy(&output.stderr).into_owned();
-            let searches = all
-                .lines()
-                .filter(|line| line.starts_with("[TIMING] blastp_total:"))
-                .count();
-            let stderr: String = all
-                .split_inclusive('\n')
-                .filter(|line| !line.starts_with("[TIMING]"))
-                .collect();
-            (output.status.code(), output.stdout, stderr, searches)
+                .args(["-outfmt", outfmt])
+                .threads(threads)
+                .run();
+            let searches = run.searches();
+            let stderr = run.messages();
+            (run.code, run.stdout, stderr, searches)
         };
         let what = format!("outfmt {outfmt} n{threads}");
         let reference = run("0");
@@ -594,7 +513,6 @@ fn t5d_a_later_blocks_failure_warns_once_as_in_one_search() {
             assert_eq!(blocks.3, searches, "{what}: the searched query sets");
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // The rows `db.x4excl.*` (`tests/db_search_manifest/blastp.x4excl.tsv`, line RG item X4-excl): a
@@ -756,7 +674,7 @@ fn c0_oid_order_status_and_same_oid_tie_break() {
             "oid reset n{threads} {env:?}: {}",
             run.stderr
         );
-        assert_eq!(run.stdout, alone.stdout, "oid reset n{threads} {env:?}");
+        assert_eq!(run.text(), alone.text(), "oid reset n{threads} {env:?}");
         assert_eq!(run.stderr, "", "oid reset n{threads} {env:?}");
     }
 
@@ -776,7 +694,7 @@ fn c0_oid_order_status_and_same_oid_tie_break() {
             "rev first n{threads} {env:?}: {}",
             run.stderr
         );
-        assert_eq!(run.stdout, "", "rev first n{threads} {env:?}");
+        assert_eq!(run.text(), "", "rev first n{threads} {env:?}");
         assert_eq!(run.stderr, TRACEBACK_FAILED, "rev first n{threads} {env:?}");
     }
 
@@ -796,7 +714,7 @@ fn c0_oid_order_status_and_same_oid_tie_break() {
             "rev last n{threads} {env:?}: {}",
             run.stderr
         );
-        assert_eq!(run.stdout, "", "rev last n{threads} {env:?}");
+        assert_eq!(run.text(), "", "rev last n{threads} {env:?}");
         assert!(
             run.stderr.contains(NCBI_CRASHES),
             "rev last n{threads} {env:?}: {}",
@@ -824,7 +742,7 @@ fn c0_oid_order_status_and_same_oid_tie_break() {
             "sameoid first n{threads} {env:?}: {}",
             first.stderr
         );
-        assert_eq!(first.stdout, "", "sameoid first n{threads} {env:?}");
+        assert_eq!(first.text(), "", "sameoid first n{threads} {env:?}");
         assert_eq!(
             first.stderr, TRACEBACK_FAILED,
             "sameoid first n{threads} {env:?}"
@@ -845,7 +763,8 @@ fn c0_oid_order_status_and_same_oid_tie_break() {
             last.stderr
         );
         assert_eq!(
-            last.stdout, same_ok.stdout,
+            last.text(),
+            same_ok.text(),
             "sameoid last n{threads} {env:?}"
         );
         assert_eq!(last.stderr, "", "sameoid last n{threads} {env:?}");
@@ -880,8 +799,8 @@ fn c0_endless_redo_is_refused_after_batches_before() {
         1,
         &[],
     );
-    let epilog = alone7
-        .stdout
+    let report7 = alone7.text();
+    let epilog = report7
         .rfind("# BLAST processed")
         .expect("outfmt 7's last line");
     for threads in [1, 4, 8] {
@@ -894,7 +813,7 @@ fn c0_endless_redo_is_refused_after_batches_before() {
             &[("BATCH_SIZE", "1")],
         );
         assert_eq!(run.code, Some(1), "n{threads}: {}", run.stderr);
-        assert_eq!(run.stdout, alone.stdout, "n{threads}");
+        assert_eq!(run.text(), alone.text(), "n{threads}");
         assert!(
             run.stderr.contains("does not end in NCBI BLAST+ 2.17.0"),
             "n{threads}: {}",
@@ -909,7 +828,7 @@ fn c0_endless_redo_is_refused_after_batches_before() {
             &[("BATCH_SIZE", "1")],
         );
         assert_eq!(commented.code, Some(1), "n{threads}: {}", commented.stderr);
-        assert_eq!(commented.stdout, alone7.stdout[..epilog], "n{threads}");
+        assert_eq!(commented.text(), report7[..epilog], "n{threads}");
     }
 }
 
@@ -930,7 +849,7 @@ fn c0_identity_matrix_fails_every_searched_batch() {
             &[],
         );
         assert_eq!(ok.code, Some(3), "ident n{threads}: {}", ok.stderr);
-        assert_eq!(ok.stdout, "", "ident n{threads}");
+        assert_eq!(ok.text(), "", "ident n{threads}");
         assert_eq!(ok.stderr, TRACEBACK_FAILED, "ident n{threads}");
 
         let inv = sw_search_with(
@@ -942,7 +861,7 @@ fn c0_identity_matrix_fails_every_searched_batch() {
             &[],
         );
         assert_eq!(inv.code, Some(0), "ident inv n{threads}: {}", inv.stderr);
-        assert_eq!(inv.stdout, "", "ident inv n{threads}");
+        assert_eq!(inv.text(), "", "ident inv n{threads}");
         assert!(
             inv.stderr.contains("Karlin-Altschul"),
             "ident inv n{threads}: {}",

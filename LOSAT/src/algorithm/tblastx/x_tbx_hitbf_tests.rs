@@ -1,5 +1,6 @@
 use super::*;
 use crate::algorithm::tblastx::translation::{Frame, OwnedFrame};
+use crate::utils::random_tests::Random;
 
 /// A frame of amino acids (NCBISTDAA codes) with its sentinels.
 fn frame<L: From<Vec<u8>>>(frame: i8, residues: &[u8]) -> Frame<L> {
@@ -17,23 +18,9 @@ fn frame<L: From<Vec<u8>>>(frame: i8, residues: &[u8]) -> Frame<L> {
     }
 }
 
-/// xorshift64*, for reproducible random values.
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-}
-
 /// Residues from `alphabet`, with stretches copied from `source` (shared diagonals: long
 /// extensions, right extensions and later hits on their cells).
-fn residues(rng: &mut Rng, len: usize, alphabet: &[u8], source: &[u8]) -> Vec<u8> {
+fn residues(rng: &mut Random, len: usize, alphabet: &[u8], source: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(len);
     while out.len() < len {
         if !source.is_empty() && rng.below(3) == 0 {
@@ -146,7 +133,7 @@ unsafe fn run_form<C: XCells>(
 // `fits`, with the last_hit values on both sides of each boundary of the two tests.
 #[test]
 fn x_hits_bf_takes_the_reference_outcomes() {
-    let mut rng = Rng(0x0b1f_5eed_7777_0001);
+    let mut rng = Random::xorshift_star(0x0b1f_5eed_7777_0001);
     // too far, overlap, flag 1, candidate; s - L at 0, -1, wordsize - window, one below it.
     let mut taken = [0u64; 4];
     let mut edges = [0u64; 4];
@@ -369,7 +356,7 @@ fn bf_scans_equal_the_reference_scans() {
         .map(crate::utils::matrix::aa_char_to_ncbistdaa)
         .collect();
     let params = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
-    let mut rng = Rng(0x41b0_f00d_2026_1019);
+    let mut rng = Random::xorshift_star(0x41b0_f00d_2026_1019);
     let mut outcomes = [0u64; 7];
     let mut batched_units = 0usize;
     for case in 0..16 {

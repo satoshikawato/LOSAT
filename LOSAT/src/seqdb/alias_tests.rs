@@ -603,7 +603,7 @@ fn database_lookup_files_hold_the_volume_and_gi_mask_files() {
 }
 
 // Line WQA D41: the missing file of a half id-index pair (`v.nni` beside `v.nnd`) is one that a
-// search opens only where the volume's sequences hold GIs, which only its headers tell. The check
+// run that looks up the ids its volumes hold (here `blastdbcheck`) opens only where the volume's sequences hold GIs, which only its headers tell. The check
 // leaves it unread (`PendingRead::Headers`) and reads the headers only for a `-logfile` that names
 // it: LOSAT Web's start of a run without `-logfile`, or with one that names another file, reads
 // no header and does not count the file; one that names it reads the headers (these do not read:
@@ -617,8 +617,8 @@ fn the_headers_of_a_half_id_index_pair_are_read_only_for_a_logfile_that_names_it
     }
     let base = dir.as_os_str().as_encoded_bytes();
     let name = [base, b"/v"].concat();
-    let search = DbUse::of_program("blastn");
-    let split = super::database_files(&name, SeqType::Nucleotide, Some(base), search);
+    let check = DbUse::of_program("blastdbcheck");
+    let split = super::database_files(&name, SeqType::Nucleotide, Some(base), check);
     let nni = os_path(&[base, b"/v.nni"].concat());
     assert!(
         matches!(
@@ -629,7 +629,7 @@ fn the_headers_of_a_half_id_index_pair_are_read_only_for_a_logfile_that_names_it
         split.pending
     );
     let files = |log: Option<&[u8]>| {
-        database_lookup_files(&name, SeqType::Nucleotide, Some(base), search, log)
+        database_lookup_files(&name, SeqType::Nucleotide, Some(base), check, log)
     };
     let other_dir = [base, b"/o/v.nnd"].concat();
     let has = crate::utils::test_dir::lists_file;
@@ -648,7 +648,7 @@ fn the_headers_of_a_half_id_index_pair_are_read_only_for_a_logfile_that_names_it
     // A pair with both files is counted without the headers, and stays so for every `-logfile`
     // where the headers do not read (every kind held).
     std::fs::write(dir.join("v.nni"), b"x").unwrap();
-    let complete = super::database_files(&name, SeqType::Nucleotide, Some(base), search);
+    let complete = super::database_files(&name, SeqType::Nucleotide, Some(base), check);
     assert!(
         has(&complete.found, &dir.join("v.nni")),
         "{:?}",
@@ -664,10 +664,10 @@ fn the_headers_of_a_half_id_index_pair_are_read_only_for_a_logfile_that_names_it
 }
 
 // DECISIONS 163: a file of a complete id-index pair that a `-logfile` names is no input of a
-// search where the volume's headers hold no id of its kind (the log of an earlier run completed
+// `blastdbcheck` run where the volume's headers hold no id of its kind (the log of an earlier run completed
 // the pair); every other file of the pair, and the pair for a `-logfile` that names another file
 // or none (LOSAT Web staging), stays counted. `n4` holds GIs, `nogi4` does not (its ids are
-// `gnl|x|..`), both with a string pair; the GI pair of `nogi4` is the one that `n4` has.
+// `ref|NC_..`), both with a string pair; the GI pair of `nogi4` is the one that `n4` has.
 #[test]
 fn a_complete_id_index_pair_is_no_input_for_a_logfile_that_names_a_kind_the_headers_lack() {
     use super::database_lookup_files;
@@ -689,11 +689,11 @@ fn a_complete_id_index_pair_is_no_input_for_a_logfile_that_names_a_kind_the_head
         .unwrap();
     }
     let base = dir.as_os_str().as_encoded_bytes();
-    let search = DbUse::of_program("blastn");
+    let check = DbUse::of_program("blastdbcheck");
     let files = |form: &str, log: Option<&[u8]>| -> Vec<String> {
         let name = [base, b"/", form.as_bytes(), b"/db"].concat();
         let mut got: Vec<String> =
-            database_lookup_files(&name, SeqType::Nucleotide, Some(base), search, log)
+            database_lookup_files(&name, SeqType::Nucleotide, Some(base), check, log)
                 .into_iter()
                 .map(|file| String::from_utf8(file).unwrap())
                 .map(|file| file_name(&file).to_owned())
@@ -739,8 +739,8 @@ fn a_complete_id_index_pair_is_no_input_for_a_logfile_that_names_a_kind_the_head
 
 // Line WQA D26 rounds 1 and 2: the files of a database that a run can open follow its program and
 // its options (`DbUse`): a search of the sequences opens the volume's index, header and sequence
-// files, the LMDB file and the id indexes whose two files the volume has (string, GI and trace ids;
-// line WQA D41); the LMDB lookup files of an id list or
+// files and the LMDB file, and where it looks the ids of its hits up (not `blastn` and `tblastx`)
+// the id indexes whose two files the volume has (string, GI and trace ids; line WQA D41); the LMDB lookup files of an id list or
 // a taxonomy filter only with that option, the IPG index only with an IPG list, the column files
 // and GI-mask files only with a mask option, the RPS files only for the RPS searches; a name that
 // none of these can open is not a file the run reads. The volumes here are no real volumes: their
@@ -789,7 +789,7 @@ fn database_files_follow_what_the_run_asks_for() {
     ] {
         assert!(!has(&plain, name), "{name} in {plain:?}");
     }
-    // The lookups of a search's hits open complete id-index pairs that a volume has, without
+    // The lookups of the ids that a volume holds open complete id-index pairs that it has, without
     // counting absent pairs (e.g. a volume with `.nsi`/`.nsd` and no `.nti`/`.ntd` does not count
     // `.nti`/`.ntd`).
     for (base, exts) in [("x", ["nsi", "nsd"]), ("y", ["nni", "nnd"])] {
@@ -797,17 +797,32 @@ fn database_files_follow_what_the_run_asks_for() {
             std::fs::write(dir.join(format!("{base}.{ext}")), b"x").unwrap();
         }
     }
-    let strings = files(b"x", SeqType::Nucleotide, DbUse::of_program("blastn"));
+    let strings = files(b"x", SeqType::Nucleotide, DbUse::of_program("blastdbcheck"));
     for name in ["x.nsi", "x.nsd"] {
         assert!(has(&strings, name), "{name} in {strings:?}");
     }
     for name in ["x.nti", "x.ntd", "x.nni", "x.nnd"] {
         assert!(!has(&strings, name), "{name} in {strings:?}");
     }
-    let gis = files(b"y", SeqType::Nucleotide, DbUse::of_program("blastn"));
+    let gis = files(b"y", SeqType::Nucleotide, DbUse::of_program("blastdbcheck"));
     assert!(has(&gis, "y.nni") && has(&gis, "y.nnd"), "{gis:?}");
     for name in ["y.nsi", "y.nsd", "y.nti", "y.ntd"] {
         assert!(!has(&gis, name), "{name} in {gis:?}");
+    }
+    // BLASTN and TBLASTX write a hit from its own record: no id index.
+    for program in ["blastn", "tblastx"] {
+        for (base, exts) in [("x", ["nsi", "nsd"]), ("y", ["nni", "nnd"])] {
+            let own = files(
+                base.as_bytes(),
+                SeqType::Nucleotide,
+                DbUse::of_program(program),
+            );
+            assert!(has(&own, &format!("{base}.nsq")), "{program} {own:?}");
+            for ext in exts {
+                let name = format!("{base}.{ext}");
+                assert!(!has(&own, &name), "{program} {name} in {own:?}");
+            }
+        }
     }
     // A mask option (R-D26r3 M1, traced): the masks of a database whose alias files name GI
     // masks are those GI-mask files and the GI of each OID (`.nog`), never its volumes' columns;
@@ -2701,4 +2716,181 @@ fn combines_to_tells_the_path_that_combine_path_makes() {
             }
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:809-813
+/// Alias files that name each other as `./a` or `../x/a` end each walk over them with the error of
+/// mutually recursive alias files, however many they are: the open of a database, the `-logfile`
+/// check's list of the files read (each file once, as first spelled) and the removal's listing.
+/// Two alias files that name a third are no such ring.
+#[test]
+fn alias_files_that_name_each_other_by_other_spellings_end_every_walk() {
+    use super::super::SearchPath;
+    use super::{database_lookup_files, list_volume_paths, LocalCopy};
+    const RECURSIVE: &str = "Illegal configuration: DB alias files are mutually recursive.";
+    let dir = crate::utils::test_dir::TempDir::unique("alias-ring");
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::create_dir_all(dir.join("away")).unwrap();
+    let write = |name: &str, dblist: &str| {
+        std::fs::write(dir.join(name), format!("DBLIST {dblist}\n")).unwrap();
+    };
+    write("one.pal", "./one");
+    for at in 0..40 {
+        write(
+            &format!("many{at}.pal"),
+            &format!("./many{}", (at + 1) % 40),
+        );
+    }
+    write("down.pal", "sub/up");
+    write("sub/up.pal", "../down");
+    let base = |name: &str| dir.join(name).into_os_string().into_encoded_bytes();
+    let search = || SearchPath::new(&dir.join("away"), None, None);
+    let message = |error: SeqDbError| String::from_utf8(error.ncbi_message().unwrap()).unwrap();
+    let listed = |name: &str| {
+        let away = base("away");
+        let listed = list_volume_paths(
+            &base(name),
+            SeqType::Protein,
+            LocalCopy::NotedIn(&away),
+            &search,
+            |_| (),
+        );
+        listed.unwrap().1
+    };
+    for (name, files) in [("one", 1), ("many0", 40), ("down", 2), ("sub/up", 2)] {
+        let opened = SeqDb::open_in(&base(name), SeqType::Protein, &search());
+        assert_eq!(message(opened.unwrap_err()), RECURSIVE, "{name}");
+        assert_eq!(message(listed(name).unwrap_err()), RECURSIVE, "{name}");
+        let mut read = database_lookup_files(
+            &base(name),
+            SeqType::Protein,
+            None,
+            DbUse::of_program("blastp"),
+            None,
+        );
+        read.retain(|path| path.ends_with(b".pal") && path_of(path).exists());
+        assert_eq!(read.len(), files, "{name}: {read:?}");
+    }
+    write("left.pal", "./third");
+    write("right.pal", "sub/../third");
+    write("both.pal", "left ./right");
+    write("third.pal", "volume");
+    std::fs::write(dir.join("volume.pin"), b"").unwrap();
+    let names = |files: Vec<Vec<u8>>| -> std::collections::BTreeSet<String> {
+        let texts = files.iter().map(|path| std::str::from_utf8(path).unwrap());
+        texts.map(|path| file_name(path).to_string()).collect()
+    };
+    let (volumes, alias_files) = listed("both").unwrap().files;
+    assert_eq!(names(volumes), ["volume".to_string()].into());
+    assert_eq!(
+        names(alias_files),
+        ["both.pal", "left.pal", "right.pal", "third.pal"]
+            .map(String::from)
+            .into()
+    );
+}
+
+/// The path of the bytes that the database lookups give.
+fn path_of(path: &[u8]) -> PathBuf {
+    PathBuf::from(std::str::from_utf8(path).unwrap())
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:809-813
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:829-840
+// PD-LOSAT-NCBI-DEFECTS exception #2598
+/// An alias file that names the volume of its own name as `./more` or `../x/more` opens where NCBI
+/// opens it, in its folder (also through a link of the folder), as the database of the bare name
+/// `more`: each other name of its `DBLIST` counts once, where NCBI counts it at each pass. From
+/// another folder, by an absolute name, without the volume, and in a ring of several alias files it
+/// is the error, whatever volume of that name the working directory holds.
+#[cfg(unix)]
+#[test]
+fn an_alias_file_that_names_its_own_volume_opens_in_its_folder_only() {
+    use super::super::SearchPath;
+    use super::{list_volume_paths, LocalCopy};
+    let dir = crate::utils::test_dir::TempDir::unique("alias-own");
+    let root = std::fs::canonicalize(&*dir).unwrap();
+    std::fs::create_dir_all(root.join("x")).unwrap();
+    std::fs::create_dir_all(root.join("away")).unwrap();
+    std::os::unix::fs::symlink("x", root.join("link")).unwrap();
+    let db = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db");
+    let volume = |from: &str, to: &str| {
+        for ext in ["pin", "phr", "psq"] {
+            let to = root.join(format!("{to}.{ext}"));
+            std::fs::copy(db.join(format!("{from}.{ext}")), to).unwrap();
+        }
+    };
+    volume("ord.pdb", "x/more");
+    volume("prot_v4", "x/other");
+    volume("prot_v4", "away/more");
+    let write = |name: &str, dblist: &str| {
+        std::fs::write(root.join("x").join(name), format!("DBLIST {dblist}\n")).unwrap();
+    };
+    let base = |name: &str| root.join(name).into_os_string().into_encoded_bytes();
+    let read = |cwd: &str| -> Result<_, SeqDbError> {
+        let search = SearchPath::new(&root.join(cwd), None, None);
+        let opened = SeqDb::open_in(&base("x/more"), SeqType::Protein, &search)?;
+        let volumes = super::info_volumes(&base("x/more"), SeqType::Protein, &search)?;
+        Ok((opened.printed_num_seqs(), opened.title().to_vec(), volumes))
+    };
+    let removed = |cwd: &str| {
+        let cwd = base(cwd);
+        let search = || SearchPath::new(path_of(&cwd).as_path(), None, None);
+        let listed = list_volume_paths(
+            &base("x/more"),
+            SeqType::Protein,
+            LocalCopy::NotedIn(&cwd),
+            &search,
+            |_| (),
+        );
+        listed.unwrap().1.map(|listed| listed.files)
+    };
+    let recursive = |error: SeqDbError| {
+        assert_eq!(
+            String::from_utf8(error.ncbi_message().unwrap()).unwrap(),
+            "Illegal configuration: DB alias files are mutually recursive."
+        );
+    };
+    write("more.pal", "more other");
+    let (plain, files) = (read("x").unwrap(), removed("x").unwrap());
+    assert_eq!(plain.0.to_string(), "14");
+    for own in ["./more", ".//more", "././more", "../x/more", "../link/more"] {
+        write("more.pal", &format!("{own} other"));
+        for cwd in ["x", "link"] {
+            assert_eq!(read(cwd).unwrap(), plain, "{own} in {cwd}");
+            assert_eq!(removed(cwd).unwrap(), files, "{own} in {cwd}");
+        }
+        recursive(read("away").unwrap_err());
+        recursive(removed("away").unwrap_err());
+    }
+    for own in ["x/more", "x/./more", "link/more"] {
+        write("more.pal", &format!("{} other", root.join(own).display()));
+        recursive(read("x").unwrap_err());
+        recursive(removed("x").unwrap_err());
+    }
+    // A session's record holds the entry's own spelling: a link in it turned elsewhere is a change.
+    write("more.pal", "../link/more other");
+    let record = std::sync::Arc::new(crate::utils::files_read::FilesRead::default());
+    let run = crate::utils::files_read::enter(Some(record.clone()));
+    assert_eq!(read("x").unwrap(), plain);
+    drop(run);
+    assert!(!record.changed());
+    std::fs::remove_file(root.join("link")).unwrap();
+    std::os::unix::fs::symlink("away", root.join("link")).unwrap();
+    assert!(record.changed());
+
+    write("more.pal", "b");
+    write("b.pal", "./more other");
+    recursive(read("x").unwrap_err());
+    // Eight alias files that each name all of them.
+    let all: Vec<String> = (0..8).map(|at| format!("./all{at}")).collect();
+    for at in 0..8 {
+        volume("ord.pdb", &format!("x/all{at}"));
+        write(&format!("all{at}.pal"), &all.join(" "));
+    }
+    write("more.pal", "all0");
+    recursive(read("x").unwrap_err());
+    write("more.pal", "./more other");
+    std::fs::remove_file(root.join("x/more.pin")).unwrap();
+    recursive(read("x").unwrap_err());
 }

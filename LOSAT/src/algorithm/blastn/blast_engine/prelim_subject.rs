@@ -86,12 +86,12 @@ use crate::utils::threading::SearchPool;
 /// The parallel shape and the diagnostics have no NCBI counterpart.
 pub(super) struct PrelimBatch<'a> {
     /// The query block: the context of a query offset, the length of the concatenated query (every
-    /// query, both strands) and of the block that chooses the diagonal table (array or hash), the
-    /// concatenated query with and without its sentinels, each context's letters, and each query's
-    /// length (the subject best-hit filter).
+    /// query, both strands), whether the diagonals are kept in an array or a hash
+    /// (`BatchShape::diag_array`), the concatenated query with and without its sentinels, each
+    /// context's letters, and each query's length (the subject best-hit filter).
     pub(super) query_context_index: &'a QueryContextIndex,
     pub(super) query_concat_length: usize,
-    pub(super) diag_container_query_length: usize,
+    pub(super) diag_array: bool,
     pub(super) encoded_query_concat_blastna: &'a [u8],
     pub(super) encoded_query_concat_blastna_with_sentinels: &'a [u8],
     pub(super) encoded_queries_blastna: &'a [&'a [u8]],
@@ -150,9 +150,10 @@ pub(super) struct PrelimBatch<'a> {
     /// (`diag_spec::take_back`).
     pub(super) good_init_extends: &'a AtomicU64,
     /// The parallel shape: whether the pool has two threads or more, whether it searches the
-    /// subjects in parallel, its threads and the pool, the query group tasks (LOSAT_X_QGROUPPAR),
-    /// the look-ahead's window (`None` when the helpers do not run) and the rule of
-    /// LOSAT_X_GREEDYSPEC (kept as its `x_reach!` key), and the strips of LOSAT_X_BNFEWSUBJ and
+    /// subjects in parallel (the preliminary stage of a search on one table takes them in order all
+    /// the same, `ScanBatch::one_table`), its threads and the pool, the query group tasks
+    /// (LOSAT_X_QGROUPPAR), the look-ahead's window (`None` when the helpers do not run) and the
+    /// rule of LOSAT_X_GREEDYSPEC (kept as its `x_reach!` key), and the strips of LOSAT_X_BNFEWSUBJ and
     /// their kind (read by the pool's chunk batches only, so a build without the parallel feature
     /// has neither).
     pub(super) requested_parallel: bool,
@@ -313,6 +314,15 @@ pub(super) struct ScanBatch<'a> {
     pub(super) diag_window: i32,
     /// Whether a chunk's scan ranges can step back (`PrelimBatch::ranges_can_step_back`).
     pub(super) ranges_can_step_back: bool,
+    /// Whether the search follows one diagonal table through its sequences and their chunks, in
+    /// order, whatever the number of threads: two hits on the diagonal hash, with ranges that can
+    /// step back. What the scan finds after a step back depends on the cells that every earlier
+    /// chunk of the search left, and a worker's table has only those of its own. The diagonal
+    /// array and the one-hit hash need no order (`diag_spec.rs`). With several sequences
+    /// the seed stage of each stays on one thread (`PrelimBatch::use_parallel`); with one sequence
+    /// each chunk's seed stage has the pool. The traceback, which scans nothing, is as parallel
+    /// as in any other search.
+    pub(super) one_table: bool,
     /// The diagnostics: BLEMIR_DEBUG, LOSAT_DEBUG_BLASTN and either of them (the debug counters),
     /// the trace lines, the debug window, any of these (`diagnostics`), the minimum ungapped score
     /// that the debug window's lines print, and the LOSAT_TIMING counters (`None` when timing is
@@ -369,7 +379,7 @@ impl PrelimBatch<'_> {
     ///
     /// After a step back, what NCBI's scan finds depends on the dead cells that every earlier chunk
     /// of the search left on the diagonal hash's chains, so the answer is the search's, not a
-    /// chunk's.
+    /// chunk's. With two hits no hand-over checks it: `ScanBatch::one_table`.
     pub(super) fn ranges_can_step_back(&self) -> bool {
         self.db_mask
             .is_some_and(|(_, mask)| mask.soft_ranges_go_back())
@@ -446,7 +456,7 @@ impl<'a> ScanBatch<'a> {
         // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_nalookup.h:131-156
         let two_stage_lookup_ref = tables.two_stage_lookup.as_ref();
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:166-233
-        let use_array_indexing = batch.diag_container_query_length <= 8000;
+        let use_array_indexing = batch.diag_array;
         let (diag_table_length, diag_table_mask) =
             (batch.diag_array_length, batch.diag_mask as isize);
         let safe_k = batch.effective_word_size.min(31);
@@ -457,6 +467,7 @@ impl<'a> ScanBatch<'a> {
             });
         let window_size = batch.window_size;
         let two_hits = window_size > 0;
+        let ranges_can_step_back = batch.ranges_can_step_back();
         let debug_enabled = batch.debug_mode || batch.blastn_debug;
         let exact_ungapped = Self::exact_ungapped_of(batch, word_length);
         ScanBatch {
@@ -532,7 +543,8 @@ impl<'a> ScanBatch<'a> {
                 .max(window_size as i32 + 1),
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:668
             diag_window: window_size as i32,
-            ranges_can_step_back: batch.ranges_can_step_back(),
+            ranges_can_step_back,
+            one_table: ranges_can_step_back && two_hits && !use_array_indexing,
             debug_mode: batch.debug_mode,
             blastn_debug: batch.blastn_debug,
             debug_enabled,
@@ -1180,8 +1192,11 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
     // No NCBI counterpart: the look-ahead's schedule (scheduling only).
     // No NCBI counterpart: the greedy aligner's view of this chunk's bytes and its copy of the
     // chunk, made on its first fenced call (`XPrelimChunkCopy`), dropped with the chunk's gapped
-    // stage.
-    let x_chunk_copy = XPrelimChunkCopy::new(s_seq_packed);
+    // stage: with LOSAT_X_BNMAPPED a buffer of `X_BYTES`, given back to it then.
+    let x_chunk_copy = XPrelimChunkCopy::new(
+        s_seq_packed,
+        super::x_bn_mapped().then_some(&crate::utils::x_mapped::X_BYTES),
+    );
     let gapped = prelim_hsp_list::GappedPrelim {
         batch,
         s_idx,
@@ -1402,11 +1417,11 @@ fn record_batch_chunk_merge_error(batch: &PrelimBatch<'_>, s_idx: usize, chunk_o
 /// The preliminary search of one subject's chunks and the merge of their lists: the chunks that
 /// `split_state` cuts (`SubjectSplitState::next_chunk`, skipping a chunk without a range), each
 /// searched by `prelim_chunk_hits` with the subject's scratches on this thread, or, with a pool of
-/// two threads or more (`requested_parallel`), taken in batches of up to twice the pool's threads
-/// jobs (`job_takes`: runs of consecutive chunks of at most `MAX_DBSEQ_LEN` letters in all;
-/// `next_chunk_batch` for a hard-masked subject's): a batch of one job, or the serial chunks of
-/// LOSAT_X_BNFEWSUBJ, on this thread; else the batch's
-/// jobs on the pool, a scratch per worker, each job's chunks in order, their lists collected in
+/// two threads or more (`requested_parallel`; not where the search follows one table,
+/// `ScanBatch::one_table`), taken in batches of up to twice the pool's threads jobs (`job_takes`:
+/// runs of consecutive chunks of at most `MAX_DBSEQ_LEN` letters in all; `next_chunk_batch` for a
+/// hard-masked subject's): a batch of one job, or the serial chunks of LOSAT_X_BNFEWSUBJ, on this
+/// thread; else the batch's jobs on the pool, a scratch per worker, each job's chunks in order, their lists collected in
 /// chunk order. Each chunk's list is merged into the subject's (`merge_prelim_hit_lists`, with the
 /// chunk's offset and overlap), then the subject best-hit filter (`-subject_besthit`). Returns the
 /// subject's list. On a one-hit diagonal hash the merge of a batch also makes each chunk's decisions
@@ -1463,7 +1478,7 @@ pub(super) fn collect_subject_prelim<
     // is separate from the outer subject traversal's number of jobs.
     // No NCBI counterpart: the second scan of a sequence follows one table through its chunks, on
     // this thread (`diag_spec.rs`).
-    if requested_parallel && !subject_scratch.diag_hash.is_verify() {
+    if requested_parallel && !scan.one_table && !subject_scratch.diag_hash.is_verify() {
         #[cfg(all(
             feature = "parallel",
             any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1612,8 +1627,8 @@ pub(super) fn collect_subject_prelim<
                     // A worker searches its chunks on a one-hit diagonal hash without the history
                     // of the one-thread table, and the merge in chunk order makes each chunk's
                     // decisions that table's (`diag_spec.rs`). The diagonal array and two-hit
-                    // tables give the same hits whatever came before, two-hit tables except where
-                    // stored soft masks are out of order (`diag_spec.rs`).
+                    // tables give the same hits whatever came before; the two-hit searches where
+                    // they would not have no parallel chunks (`ScanBatch::one_table`).
                     let unordered_hash = scan.window_size == 0 && !scan.use_array_indexing;
                     let new_scratches = || {
                         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:991-1041
@@ -2289,18 +2304,17 @@ pub(super) fn finish_ungapped_prelim(
     // the sequences that keep an HSP, and finishes the list itself
     // (`x_ungapped_database_stage`, lazily as NCBI does).
     let mut x_subject_vec: Vec<u8>;
-    let s_blastna: Option<&[u8]> = match (subject.blastna, subject.store, subject.letters) {
-        (Some(blastna), _, _) => Some(blastna),
-        (None, Some(store), _) => {
+    let s_blastna: Option<&[u8]> = match (subject.store, subject.letters) {
+        (Some(store), _) => {
             x_subject_vec = Vec::new();
             x_blastna_into(store, &mut x_subject_vec);
             Some(x_subject_vec.as_slice())
         }
-        (None, None, Some(letters)) => {
+        (None, Some(letters)) => {
             x_subject_vec = encode_iupac_to_blastna(letters);
             Some(x_subject_vec.as_slice())
         }
-        (None, None, None) => None,
+        (None, None) => None,
     };
     if let Some(s_blastna) = s_blastna {
         // (`percent_identity` and the cutoffs are the values the traceback

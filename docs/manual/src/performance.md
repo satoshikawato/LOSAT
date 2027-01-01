@@ -1,3 +1,5 @@
+<!-- description: Compare LOSAT and NCBI BLAST+ speed, -num_threads scaling, and peak memory on core_nt and published tools, plus DIAMOND, MMseqs2, and out-of-memory advice. -->
+
 # Threads, speed and memory
 
 LOSAT writes the output of NCBI BLAST+ 2.17.0, apart from [listed differences](differences.md), usually in less time and with less memory:
@@ -186,7 +188,7 @@ Choose DIAMOND or MMseqs2 for very many protein queries, or vsearch where your a
 
 ## WebAssembly
 
-The serial build (`wasm32-wasip1`) writes the same bytes as the native Linux x64 program, so it matches BLAST+ 2.17.0 on the release test set apart from the version line. The threaded build (`wasm32-wasip1-threads`) takes `-num_threads`; it is tested in CI, but the release does not claim BLAST+'s output for it ([Platforms and WebAssembly](platforms.md)). Both are slower than native LOSAT, partly because WebAssembly's vector instructions are narrower; WebAssembly `tblastx` gains little from threads. In Node.js, the threaded build also starts from a memory floor that grows with threads, so small searches can use more memory than native BLAST+ ([WebAssembly memory in Node.js](differences.md#webassembly-memory-in-nodejs)).
+The serial build (`wasm32-wasip1`) writes the same bytes as the native Linux x64 program, so it matches BLAST+ 2.17.0 on the release test set apart from the version line. The threaded build (`wasm32-wasip1-threads`) takes `-num_threads`; it is tested in CI, but the release does not claim BLAST+'s output for it ([Platforms and WebAssembly](platforms.md)). Both are slower than native LOSAT ([LOSAT in a browser](how-browser.md#how-long-a-search-takes)); WebAssembly `tblastx` gains little from threads. In Node.js, the threaded build also starts from a memory floor that grows with threads, so small searches can use more memory than native BLAST+ ([WebAssembly memory in Node.js](differences.md#webassembly-memory-in-nodejs)).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/fig5_webassembly_dark.png">

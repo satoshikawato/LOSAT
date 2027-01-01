@@ -92,6 +92,12 @@ pub fn unique_dir(label: &str) -> TempPath {
     new_dir(label, false)
 }
 
+/// [`unique_dir`], but the directory is kept when the test panics: a failed test leaves its inputs and
+/// reports to be looked at.
+pub fn scratch(label: &str) -> TempPath {
+    new_dir(label, true)
+}
+
 fn new_dir(label: &str, keep_on_failure: bool) -> TempPath {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let base = std::env::temp_dir();
@@ -164,12 +170,6 @@ impl AsRef<OsStr> for TempFile {
         self.path.as_os_str()
     }
 }
-
-/// The null device of the platform, `NUL` on Windows and `/dev/null` elsewhere (the file LOSAT
-/// itself opens to discard a diagnostic): the worker log (`LOSAT_BLASTX_WORKER_LOG`) of a test
-/// that keeps none. `/dev/null` does not exist on Windows, so a binary built with the
-/// `blastx-worker-probe` feature cannot open it there.
-pub const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
 // NCBI reference (598d8ae6): c++/src/corelib/metareg.cpp:284-303
 /// The name of the system-wide registry file that NCBI's application (and LOSAT, `ncbi_environment`'s

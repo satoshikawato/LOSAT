@@ -28,52 +28,20 @@
 //! the first 150 proteins of the related AP027133. The block search reads the first 100 proteins
 //! (30,926 residues), with `LOSAT_X_BPQBLOCK=1`: one block per query batch.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::PathBuf;
+
+use crate::support::{
+    expect_counts, fasta, first_records, losat, makeblastdb, scratch, LosatCommand, Reach, TempPath,
+};
 
 const SEG_WIN: &str = "LOSAT_X_BPSEGWIN";
 const LK_DROP: &str = "LOSAT_X_BPLKDROP";
 const LK_REUSE: &str = "LOSAT_X_BPLKREUSE";
 const BLOCKS: (&str, &str) = ("LOSAT_X_BPQBLOCK", "1");
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// A path in the temporary directory that no other test of this process uses.
-fn temp_path(tag: &str) -> PathBuf {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    std::env::temp_dir().join(format!(
-        "losat_blastp_redo_memory_{}_{}_{tag}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ))
-}
-
-/// Records `from..to` (0-based) of a FASTA file, as text.
-fn records(name: &str, from: usize, to: usize) -> String {
-    let text = std::fs::read_to_string(fixture(name)).expect("read fixture");
-    let mut out = String::new();
-    let mut record = 0;
-    for line in text.lines() {
-        if line.starts_with('>') {
-            record += 1;
-        }
-        if record > from && record <= to {
-            out.push_str(line);
-            out.push('\n');
-        }
-    }
-    assert!(record >= to, "{name} has fewer than {to} records");
-    out
-}
-
-/// The inputs of the searches, removed when dropped.
+/// The inputs of the searches, in a directory of their own.
 struct Inputs {
-    dir: PathBuf,
+    _dir: TempPath,
     query: PathBuf,
     /// The first 100 proteins, for the block search.
     blocks_query: PathBuf,
@@ -83,65 +51,23 @@ struct Inputs {
 
 impl Inputs {
     fn new() -> Self {
-        let dir = temp_path("inputs");
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch("blastp_redo_memory");
         let query = dir.join("query.faa");
         let blocks_query = dir.join("blocks_query.faa");
         let subject = dir.join("subject.faa");
-        std::fs::write(&query, records("AP027131.faa", 0, 30)).unwrap();
-        std::fs::write(&blocks_query, records("AP027131.faa", 0, 100)).unwrap();
-        std::fs::write(&subject, records("AP027133.faa", 0, 150)).unwrap();
+        std::fs::write(&query, first_records(&fasta("AP027131.faa"), 30)).unwrap();
+        std::fs::write(&blocks_query, first_records(&fasta("AP027131.faa"), 100)).unwrap();
+        std::fs::write(&subject, first_records(&fasta("AP027133.faa"), 150)).unwrap();
         let db = dir.join("db");
-        let made = losat(&[], &dir.join("worker.log"))
-            .arg("makeblastdb")
-            .arg("-in")
-            .arg(&subject)
-            .args(["-dbtype", "prot", "-out"])
-            .arg(&db)
-            .output()
-            .expect("run LOSAT makeblastdb");
-        assert!(
-            made.status.success(),
-            "makeblastdb: {}",
-            String::from_utf8_lossy(&made.stderr)
-        );
+        makeblastdb(&subject, "prot", &db, &[]);
         Inputs {
-            dir,
+            _dir: dir,
             query,
             blocks_query,
             subject,
             db,
         }
     }
-}
-
-impl Drop for Inputs {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-/// The binary with `env` as its only variables that choose a code path. `LOSAT_BLASTX_WORKER_LOG`
-/// names `worker_log`, in a directory the caller removes: a binary built with the
-/// `blastx-worker-probe` feature (`cargo test --all-features`, as in CI) needs that file name as
-/// soon as a search has more than one thread, and it selects nothing.
-fn losat(env: &[(&str, &str)], worker_log: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE" | "RAYON_NUM_THREADS"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    command
-        .env("LOSAT_BLASTX_WORKER_LOG", worker_log)
-        .envs(env.iter().copied());
-    command
 }
 
 struct Run {
@@ -154,40 +80,25 @@ struct Run {
     lk_reuse: (bool, bool),
 }
 
-/// `blastp` with `env` and `LOSAT_X_REACH` set to a directory of its own (removed after the run,
-/// with the worker log).
+/// `blastp` with `env` and `LOSAT_X_REACH` set to a directory of its own.
 fn blastp(args: &[&str], env: &[(&str, &str)]) -> Run {
-    let dir = temp_path("reach");
-    std::fs::create_dir_all(&dir).unwrap();
-    let worker_log = temp_path("worker");
-    std::fs::create_dir_all(&worker_log).unwrap();
-    let output = losat(env, &worker_log.join("worker.log"))
-        .env("LOSAT_X_REACH", &dir)
+    let reach = Reach::new("blastp_redo_memory");
+    let run = losat()
         .arg("blastp")
         .args(args)
-        .output()
-        .expect("run LOSAT");
-    let (mut seg_win, mut lk_drop, mut lk_reuse) = ((false, false), (false, false), (false, false));
-    for file in std::fs::read_dir(&dir).expect("the reach directory") {
-        let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
-        for row in text.lines().skip(1) {
-            let f: Vec<&str> = row.split('\t').collect();
-            let sides = match f[0] {
-                SEG_WIN => &mut seg_win,
-                LK_DROP => &mut lk_drop,
-                LK_REUSE => &mut lk_reuse,
-                _ => continue,
-            };
-            sides.0 |= f[1] == "1";
-            sides.1 |= f[2] == "1";
-        }
-    }
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&worker_log);
+        .vars(env)
+        .vars(&[reach.var()])
+        .run();
+    // A run that failed may have written no reach file: the tests assert its status first.
+    let sides = |switch| match run.code {
+        Some(0) => reach.sides(switch),
+        _ => (false, false),
+    };
+    let (seg_win, lk_drop, lk_reuse) = (sides(SEG_WIN), sides(LK_DROP), sides(LK_REUSE));
     Run {
-        stdout: output.stdout,
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        code: output.status.code(),
+        stdout: run.stdout,
+        stderr: run.stderr,
+        code: run.code,
         seg_win,
         lk_drop,
         lk_reuse,
@@ -333,19 +244,7 @@ fn blastp_reports_do_not_depend_on_reusing_the_vectors_of_the_block_before() {
 /// and overflows of dropped tables of 4-letter words kept for the next build, and those a build
 /// took (`src/algorithm/tblastx/lookup/x_pair_lut_wide.rs` `XWideBlocks`).
 fn wide_blocks(stderr: &str) -> [u64; 2] {
-    let lines: Vec<&str> = stderr
-        .lines()
-        .filter(|line| line.starts_with("[X_STATS] WIDEPOOL "))
-        .collect();
-    assert_eq!(lines.len(), 1, "one WIDEPOOL line:\n{stderr}");
-    ["kept", "reused"].map(|field| {
-        lines[0]
-            .split_whitespace()
-            .find_map(|word| word.strip_prefix(field)?.strip_prefix('='))
-            .unwrap_or_else(|| panic!("no {field} in {}", lines[0]))
-            .parse()
-            .expect("a number")
-    })
+    expect_counts(stderr, "[X_STATS] WIDEPOOL ", ["kept", "reused"])
 }
 
 /// Exact blastp `-word_size 4` in blocks at one thread: each block's table of 4-letter words,

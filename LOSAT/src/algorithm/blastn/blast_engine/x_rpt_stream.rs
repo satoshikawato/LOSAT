@@ -65,12 +65,12 @@
 //!   batch's title and reader warnings). Search space overflows
 //!   (`context_statistics::setup_failure` -> `ErrorAfterBatchReports`) follow the same path, so
 //!   both stream on and stream off write the reports of the batches before and then the refusal,
-//!   matching NCBI. Tabular row stops (`FailedLookupRefusal`, including a subject set's failed
-//!   tabular id from `tabular_subject_ids`, and NCBI's alignment exception,
-//!   `report::tabular::RowStopKind::UnresolvedRow`) are met while writing the rows in query order
+//!   matching NCBI. Tabular row stops (`FailedLookupRefusal`: a subject set's failed
+//!   tabular id from `tabular_subject_ids`, or the `sallacc` of a database sequence with a
+//!   definition line without a Seq-id) are met while writing the rows in query order
 //!   (`report::tabular::row_stop_end`), so both stream on and stream off write the reports of the
 //!   batches before, the stopping batch's posts and report bytes up to the stopping field, and
-//!   then the refusal or the exception, matching NCBI. Any other error that LOSAT
+//!   then the refusal. Any other error that LOSAT
 //!   raises where NCBI would not stop (LOSAT's other refusals: stored title, ambiguity data,
 //!   prefetch, parsed Seq-id, taxonomy record, and the like) is written without the reports of the
 //!   batches before by the off path, and after them with the switch (drop-in DECISIONS 44: as NCBI
@@ -78,10 +78,10 @@
 //!   that batch, nothing is read before the search). These are the refusals of a reported subject:
 //!   with `-db` a definition line that does not read as the reports read it, holds a byte outside
 //!   ' ' ..= '~' or gives no tabular subject id (`database::reported_subjects`), with parsed
-//!   Seq-ids a header that the reports refuse and two sequences that outfmt 0 would join
-//!   (`check_reported_parsed`, `check_joined_hits`), one that the batches' prefetch reads where
-//!   no report reads it (the Seq-annots with `PRE_FETCH_SEQS_LIMIT=2147483647`, a table of fields
-//!   that read nothing of the subject) and cannot read as NCBI does (`check_prefetched_parsed`),
+//!   Seq-ids a header that the reports refuse (`check_reported_parsed`), one that the batches'
+//!   prefetch reads where no report reads it (the Seq-annots with
+//!   `PRE_FETCH_SEQS_LIMIT=2147483647`, a table of fields that read nothing of the subject) and
+//!   cannot read as NCBI does (`check_prefetched_parsed`),
 //!   ambiguity data that the traceback cannot decode (`traceback_listed`), a taxid or a lookup of
 //!   the taxonomy database that the prefetch refuses (`batch_prefetch`), and what a custom tabular
 //!   report reads (the taxonomy fields, the names of the taxonomy database, `sall*`); with a
@@ -153,10 +153,8 @@
 //! the taxonomy database writes its messages there; the batch loop adds them to the warnings of
 //! the batch's first query (`run_in_pool`), so both paths write them before that query's report.
 //! Their lookups can be refused (a taxonomy database or a taxid that LOSAT cannot read as NCBI
-//! does), in the batch that first reports the sequence, and so can the run for NCBI's taxonomy
-//! cache (`TaxdbRun::cache_collision`), in a batch that fetches a subject (a report's reads at
-//! the first, a prefetch where NCBI's order of its loads decides the texts); either writes the
-//! refusal after the reports of the batches before (above).
+//! does), in the batch that first reports the sequence, which writes the refusal after the reports
+//! of the batches before (above).
 //!
 //! `finish_sam` at NCBI's five error sites writes the document of the batches before as in the off
 //! path. Memory: the records of the batches before are rendered text, and each batch's lists are
@@ -266,12 +264,6 @@ pub(super) struct Written<'a> {
     /// A later call of the stream writes more of the run's reports (a batch's call): a call
     /// without the epilog does not end the run (`BlastnReportInputs::stops`).
     pub(super) continues: bool,
-    /// The hits of the `-subject` records in the batches so far, this call's added by the call
-    /// (`db_subject::RecordHits`; `None`: the off path's one call, which holds its own).
-    pub(super) record_hits: Option<&'a mut crate::report::db_subject::RecordHits>,
-    /// The call's own SAM documents (outfmt 17) take its records and are not written: the off
-    /// path's call before a batch at which the run stops with no SAM bytes (`SamAtStop::Unwritten`).
-    pub(super) sam_unwritten: bool,
 }
 
 /// What `check` found where the switch acts: the subject values made once (a subject set of a
@@ -294,8 +286,6 @@ pub(super) struct Stream {
     /// written, the start, the held report of a `-subject` run and its refusal; the sizes of the
     /// writer's buffers; a subject set's names).
     xml: Option<Mutex<XmlCarry>>,
-    /// The hits of the `-subject` records in the batches written so far (`Written::record_hits`).
-    record_hits: crate::report::db_subject::RecordHits,
     batches: u64,
     queries: usize,
     one_batch: bool,
@@ -368,7 +358,6 @@ impl Stream {
             cache,
             sam,
             xml,
-            record_hits: crate::report::db_subject::RecordHits::default(),
             batches: 0,
             queries: 0,
             one_batch,
@@ -422,8 +411,6 @@ impl Stream {
             sam: self.sam.as_mut(),
             xml: self.xml.as_ref(),
             continues: !epilog,
-            record_hits: Some(&mut self.record_hits),
-            sam_unwritten: false,
         };
         let result = write(outputs, written);
         if !epilog {
@@ -450,15 +437,6 @@ impl Stream {
             writer.flush()?;
             Ok(())
         })
-    }
-
-    /// Drops the run's SAM document with the records of the batches taken so far, so that
-    /// `finish_sam` writes no bytes: the run stops at a batch's refusal of a `-subject` find
-    /// (`SamAtStop::Unwritten`; line RG-XT item X7-6).
-    #[cold]
-    #[inline(never)]
-    pub(super) fn drop_sam(&mut self) {
-        self.sam = None;
     }
 }
 

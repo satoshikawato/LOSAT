@@ -1,3 +1,5 @@
+<!-- description: Switch NCBI BLAST+ commands and scripts to standalone LOSAT using the losat command or program-name shims on PATH. See what stays the same and what differs. -->
+
 # Coming from NCBI BLAST+
 
 Run NCBI BLAST+ 2.17.0 commands through `losat <program> ...`, or install program-name shims so scripts calling `blastn` or `makeblastdb` on `PATH` need no changes.
@@ -63,8 +65,9 @@ blastn: 2.17.0+ compatible (LOSAT 0.2.0)
 See [Differences from NCBI BLAST+](differences.md) for all intentional differences:
 
 - `tblastx` and `tblastn` local `-subject` searches apply `-db_gencode` (NCBI uses code 1); `tblastn` also accepts code 32.
+- `blastn` and `tblastx` show the sequence that was hit where IDs are shared or cannot be looked up ([details](differences.md#each-hit-shows-the-sequence-that-was-hit)).
 - Where NCBI's result depends on undefined behaviour in its code (such as a signed overflow), LOSAT computes the value without it or refuses the input.
 - SAM (`-outfmt 17`) `@PG` `CL:` holds LOSAT's command line.
 - Version lines (`BLASTN (LOSAT 0.2.0)` vs. `BLASTN 2.17.0+`) and error prefixes (`LOSAT engine error:` vs. `BLAST engine error:`) name LOSAT ([details](differences.md#the-version-line-and-the-error-prefixes-name-losat)).
 
-Unimplemented options and values (`-remote`, `-entrez_query`, `-import_search_strategy`, etc.) stop with an error ([What LOSAT refuses](refusals.md)); omitted NCBI tools are in the [Introduction](introduction.md). If a command that works with NCBI BLAST+ fails or gives different output with LOSAT and is not on those pages, report it ([Troubleshooting](troubleshooting.md)).
+Unimplemented options and values (such as `-remote`, `-entrez_query`, or `-import_search_strategy` in `psiblast`, `deltablast`, `rpsblast`, and `rpstblastn`) stop with an error ([What LOSAT refuses](refusals.md)); omitted NCBI tools are in the [Introduction](introduction.md). If a command that works with NCBI BLAST+ fails or gives different output with LOSAT and is not on those pages, report it ([Troubleshooting](troubleshooting.md)).

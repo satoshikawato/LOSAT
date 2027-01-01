@@ -5,6 +5,7 @@ use crate::algorithm::tblastx::translation::{generate_frames, QueryFrame};
 use crate::config::ScoringMatrix;
 use crate::stats::lookup_protein_params_ungapped;
 use crate::utils::genetic_code::GeneticCode;
+use crate::utils::random_tests::Random;
 
 /// The frames of a query, as the search holds them.
 fn query_frames(dna: &[u8], code: &GeneticCode) -> Vec<QueryFrame> {
@@ -14,22 +15,27 @@ fn query_frames(dna: &[u8], code: &GeneticCode) -> Vec<QueryFrame> {
         .collect()
 }
 
-struct XorShift(u64);
-
-impl XorShift {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
-}
-
 /// One scan call: (pairs, array_size, s_range) -> hits.
 type ScanCall<'a> = dyn FnMut(&mut [BlastOffsetPair], i32, &mut [i32; 3]) -> i32 + 'a;
+
+/// The scans of a compacted table: LOSAT_X_TBXCELLCOPY on and off, in the form for this CPU and with
+/// the portable bit count.
+type CompactScan = fn(
+    &BlastAaLookupTable,
+    &[u32],
+    &[u8],
+    &[(i32, i32)],
+    &mut [BlastOffsetPair],
+    i32,
+    &mut [i32; 3],
+    u32,
+) -> i32;
+const COMPACT_SCANS: [(&str, CompactScan); 4] = [
+    ("copy", x_scan_subject_compact_by::<true>),
+    ("no copy", x_scan_subject_compact_by::<false>),
+    ("copy, portable", x_scan_subject_compact_in::<true>),
+    ("no copy, portable", x_scan_subject_compact_in::<false>),
+];
 
 // The calls of the reference loop (aa_ungapped.c:500-516) for one subject: (offset pairs,
 // s_range) after each call of `scan` (pairs, array_size, s_range -> hits).
@@ -63,7 +69,7 @@ fn calls(
 // (as aascan_unit_test.cpp's ScanOffsetTest scans).
 #[test]
 fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
-    let mut rng = XorShift(0x2545_f491_4f6c_dd1d);
+    let mut rng = Random::xorshift(0x2545_f491_4f6c_dd1d);
     let code = GeneticCode::from_id(1);
     let karlin = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
     let mut compared = 0usize;
@@ -105,11 +111,11 @@ fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
         let mut three = vec![(0, len / 3), (len / 2, len / 2 + 2), (2 * len / 3, len)];
         three.retain(|&(l, r)| l < r);
         let mut many = Vec::new();
-        let mut left = rng.below(20) as i32;
+        let mut left = rng.below(20_i32);
         while left < len {
-            let right = (left + 1 + rng.below(600) as i32).min(len);
+            let right = (left + 1 + rng.below(600_i32)).min(len);
             many.push((left, right));
-            left = right + rng.below(40) as i32;
+            left = right + rng.below(40_i32);
         }
         for ranges in [&mut cuts, &mut three, &mut many] {
             if ranges.is_empty() {
@@ -142,22 +148,16 @@ fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
                         "byte: case {case} ranges {ranges:?} array_size {array_size}"
                     );
                 }
-                // The compacted table (`x_compact`), with the scan's dispatch and with the
-                // portable rank.
-                let compact_got = calls(wl, ranges, array_size, &mut |p, a, r| {
-                    x_scan_subject_compact(&compact, &rank, &subject, ranges, p, a, r, 0)
-                });
-                assert_eq!(
-                    compact_got, want,
-                    "compact: case {case} ranges {ranges:?} array_size {array_size}"
-                );
-                let portable_got = calls(wl, ranges, array_size, &mut |p, a, r| {
-                    x_scan_subject_compact_in(&compact, &rank, &subject, ranges, p, a, r, 0)
-                });
-                assert_eq!(
-                    portable_got, want,
-                    "portable rank: case {case} ranges {ranges:?} array_size {array_size}"
-                );
+                // The compacted table (`x_compact`).
+                for (form, scan) in COMPACT_SCANS {
+                    let got = calls(wl, ranges, array_size, &mut |p, a, r| {
+                        scan(&compact, &rank, &subject, ranges, p, a, r, 0)
+                    });
+                    assert_eq!(
+                        got, want,
+                        "{form}: case {case} ranges {ranges:?} array_size {array_size}"
+                    );
+                }
                 // Every form with a base: the pairs of the scan without one, each subject offset plus
                 // the base, and the same `s_range` after every call.
                 for base in [1u32, (1 << 29) - 1 - len as u32, rng.below(1 << 28) as u32] {
@@ -186,12 +186,11 @@ fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
                             x_scan_subject_byte(&lookup, presence, &subject, ranges, p, a, r, base)
                         });
                     }
-                    check("compact", &mut |p, a, r| {
-                        x_scan_subject_compact(&compact, &rank, &subject, ranges, p, a, r, base)
-                    });
-                    check("portable rank", &mut |p, a, r| {
-                        x_scan_subject_compact_in(&compact, &rank, &subject, ranges, p, a, r, base)
-                    });
+                    for (form, scan) in COMPACT_SCANS {
+                        check(form, &mut |p, a, r| {
+                            scan(&compact, &rank, &subject, ranges, p, a, r, base)
+                        });
+                    }
                 }
                 compared += want.iter().map(|(pairs, _)| pairs.len()).sum::<usize>();
                 stops += want.len().saturating_sub(1);
@@ -212,7 +211,7 @@ fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
 // its presence bit in fewer than half of the cells; with half of the cells set, NCBI's loop.
 #[test]
 fn x_table_sparse_counts_the_presence_bits() {
-    let mut rng = XorShift(0x0123_4567_89ab_cdef);
+    let mut rng = Random::xorshift(0x0123_4567_89ab_cdef);
     let dna: Vec<u8> = (0..2_000).map(|_| b"ACGT"[rng.below(4)]).collect();
     let code = GeneticCode::from_id(1);
     let karlin = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
@@ -246,7 +245,7 @@ fn x_scan_compact_stops_on_a_range_past_the_subject() {
     let seq_ranges = [(0, 12)];
     let mut pairs = vec![BlastOffsetPair::default(); 8 + X_SCAN_BF_SLACK];
     let mut range = [0, 0, 12 - 3];
-    x_scan_subject_compact_in(
+    x_scan_subject_compact_in::<true>(
         &compact,
         &rank,
         &subject,
@@ -256,6 +255,175 @@ fn x_scan_compact_stops_on_a_range_past_the_subject() {
         &mut range,
         0,
     );
+}
+
+/// A table of `word`-letter words (the full backbone, a cell for every index the mask lets
+/// through) with `size` hits in the cell of every `(index, size)`, ascending; the hits are numbered
+/// from 1 on, and the overflow array ends with the last run.
+fn table_of(word: usize, cells_of: &[(usize, usize)]) -> BlastAaLookupTable {
+    let code = GeneticCode::from_id(1);
+    let karlin = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
+    let queries = vec![query_frames(b"ATGAAAACCGCGTATATTGCGAAACAGCGCCAGATT", &code)];
+    let (mut lookup, _) = build_ncbi_lookup(&queries, 13, &karlin, true);
+    let cells = 1usize << (5 * word);
+    let mut backbone = vec![BackboneCell::default(); cells];
+    let mut pv = vec![0u32; cells >> PV_ARRAY_BTS];
+    let mut overflow: Vec<i32> = Vec::new();
+    let mut next = 1i32;
+    let mut longest = 0usize;
+    for &(index, size) in cells_of {
+        let hits = next..next + size as i32;
+        next = hits.end;
+        longest = longest.max(size);
+        pv[index >> PV_ARRAY_BTS] |= 1 << (index & PV_ARRAY_MASK);
+        let cell = &mut backbone[index];
+        cell.num_used = size as i32;
+        if size <= AA_HITS_PER_CELL {
+            for (entry, hit) in cell.entries.iter_mut().zip(hits) {
+                *entry = hit;
+            }
+        } else {
+            cell.set_cursor(overflow.len());
+            overflow.extend(hits);
+        }
+    }
+    lookup.backbone = backbone.into();
+    lookup.pv = pv;
+    lookup.overflow = overflow.into();
+    lookup.word_length = word as i32;
+    lookup.mask = (cells - 1) as i32;
+    lookup.longest_chain = longest as i32;
+    lookup
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:48-131 (the function compared
+// against, as `s_blast_aa_scan_subject`). Every call of the scans of a compacted table returns
+// the reference's pairs and `s_range`, on made tables of words of 1 to 4 letters (words of one
+// letter take the general word loop, `x_candidates`): cells of 1 to 3, 4 to 8 and more hits, the
+// last cell of the table (the word of letters 31) with its hits in the cell or in the last run of
+// the overflow array; ranges of one word, a block and a word more or less, and several; arrays that
+// the longest chain fills, so that calls stop for room and resume. No entry past
+// `array_size + X_SCAN_BF_SLACK` is written.
+#[test]
+fn x_scan_compact_equals_ncbi_scan_on_made_tables() {
+    let mut rng = Random::xorshift(0x6a09_e667_f3bc_c908);
+    const GUARD: BlastOffsetPair = BlastOffsetPair {
+        q_off: u32::MAX,
+        s_off: u32::MAX,
+    };
+    let (mut pairs_seen, mut stops) = (0usize, 0usize);
+    let mut sizes_seen = [false; 31];
+    // (word size, kept cells, hits of the last cell).
+    for (word, kept, last) in [
+        (1usize, 12usize, 5usize),
+        (2, 300, 1),
+        (2, 300, 4),
+        (3, 4_000, 2),
+        (3, 4_000, 3),
+        (3, 4_000, 4),
+        (3, 4_000, 5),
+        (3, 4_000, 7),
+        (3, 4_000, 8),
+        (3, 4_000, 9),
+        (3, 4_000, 11),
+        (3, 4_000, 12),
+        (3, 4_000, 30),
+        (4, 20_000, 3),
+        (4, 20_000, 9),
+    ] {
+        let cells = 1usize << (5 * word);
+        let mut indexes: Vec<usize> = (0..2 * kept).map(|_| rng.below(cells - 1)).collect();
+        indexes.sort_unstable();
+        indexes.dedup();
+        // Every second one or so; the last cell is the table's.
+        let drop = indexes.len().saturating_sub(kept - 1);
+        for _ in 0..drop {
+            let at = rng.below(indexes.len());
+            indexes.swap_remove(at);
+        }
+        indexes.sort_unstable();
+        indexes.push(cells - 1);
+        let kept = indexes.len();
+        let cells_of: Vec<(usize, usize)> = indexes
+            .iter()
+            .enumerate()
+            .map(|(k, &index)| {
+                let size = match (k + 1 == kept, rng.below(4)) {
+                    (true, _) => last,
+                    (_, 0 | 1) => 1 + rng.below(3),
+                    (_, 2) => 4 + rng.below(5),
+                    _ => 9 + rng.below(22),
+                };
+                (index, size)
+            })
+            .collect();
+        let lookup = table_of(word, &cells_of);
+        let mut compact = table_of(word, &cells_of);
+        let rank = x_compact(&mut compact);
+        assert_eq!(compact.backbone.len(), kept);
+        let longest = lookup.longest_chain as usize;
+        for len in [word, 255 + word - 1, 256 + word - 1, 257 + word - 1, 1_500] {
+            // Words with a cell, the last cell's among them, and letters at random: codes up to 31,
+            // and any byte, whose high bits reach the letters before it in NCBI's index.
+            let mut subject: Vec<u8> = Vec::new();
+            while subject.len() < len {
+                match rng.below(5) {
+                    0 => subject.push(rng.below(32) as u8),
+                    1 => subject.extend(vec![31u8; word]),
+                    2 => subject.push(rng.below(256) as u8),
+                    _ => {
+                        let index = indexes[rng.below(kept)];
+                        subject.extend((0..word).rev().map(|j| ((index >> (5 * j)) & 31) as u8));
+                    }
+                }
+            }
+            subject.truncate(len);
+            // The subject's last word is the last cell's.
+            subject[len - word..].fill(31);
+            subject.push(0);
+            let len = len as i32;
+            let wl = word as i32;
+            let several = [(0, wl), (wl + 1, len / 2), (len / 2, len)];
+            let whole = [(0, len)];
+            let ranges_of: &[&[(i32, i32)]] = if len >= 200 {
+                &[&whole, &several]
+            } else {
+                &[&whole]
+            };
+            for &ranges in ranges_of {
+                for array_size in [longest, longest + 1, longest + 3, 7 * longest, 40_000] {
+                    let want = calls(wl, ranges, array_size, &mut |p, a, r| {
+                        s_blast_aa_scan_subject(&lookup, &subject, ranges, p, a, r)
+                    });
+                    pairs_seen += want.iter().map(|(pairs, _)| pairs.len()).sum::<usize>();
+                    stops += want.len() - 1;
+                    for (form, scan) in COMPACT_SCANS {
+                        let got = calls(wl, ranges, array_size, &mut |p, a, r| {
+                            let room = a as usize + X_SCAN_BF_SLACK;
+                            p[room..].fill(GUARD);
+                            let pairs = &mut p[..room];
+                            let hits = scan(&compact, &rank, &subject, ranges, pairs, a, r, 0);
+                            assert!(p[room..]
+                                .iter()
+                                .all(|pair| (pair.q_off, pair.s_off) == (u32::MAX, u32::MAX)));
+                            hits
+                        });
+                        assert!(
+                            got == want,
+                            "word {word} kept {kept} last {last} len {len} array_size {array_size} \
+                             ranges {ranges:?} {form}"
+                        );
+                    }
+                }
+            }
+        }
+        for cell in lookup.backbone.iter().filter(|cell| cell.num_used > 0) {
+            sizes_seen[cell.num_used as usize] = true;
+        }
+    }
+    assert!(pairs_seen > 100_000, "{pairs_seen} pairs compared");
+    assert!(stops > 1_000, "{stops} capacity stops");
+    assert!(sizes_seen[1..].iter().all(|&seen| seen), "{sizes_seen:?}");
 }
 
 // No NCBI counterpart: a compacted table (`x_compact`) holds the cell of a presence bit at its

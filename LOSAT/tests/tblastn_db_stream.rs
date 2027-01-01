@@ -13,71 +13,26 @@
 //! end; and a database that cannot be read fails with the same error.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join(name)
-}
-
-/// The binary with no `LOSAT_*` variable that chooses a code path, then `env`.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
-/// (`cargo test --all-features`, as in CI) needs that file name as soon as a search has more than
-/// one thread, and it selects nothing.
-fn losat(env: &[(&str, &str)]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command.env_remove("BATCH_SIZE");
-    command.envs(env.iter().copied());
-    command
-}
-
-/// A temporary directory of this test.
-fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "losat-tblastn-db-stream-{tag}-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-/// The database of `fasta_file` made by `losat makeblastdb` in `dir` under `name`, in volumes of at
-/// most `max_file_sz` bytes.
-fn makedb(dir: &Path, fasta_file: &Path, name: &str, max_file_sz: &str) -> String {
-    let db = dir.join(name).to_str().unwrap().to_string();
-    let output = losat(&[])
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(fasta_file)
-        .args(["-dbtype", "nucl", "-out", &db, "-max_file_sz", max_file_sz])
-        .output()
-        .expect("run LOSAT makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    db
-}
+use crate::support::{losat, makeblastdb, scratch, test_file, LosatCommand, Run};
 
 /// The subjects: the slices of `tslice` (ambiguity codes, an N block) and the MelaMJNV genome
 /// (287 kb, a subject of its own volume, split into units at four threads); the queries: the
 /// seven of `tslice_q.faa` and the first 20 proteins of PemoMJNVA, so that several queries align
 /// with the same subjects.
 fn inputs(dir: &Path) -> (String, PathBuf) {
-    let mut subjects = std::fs::read(fasta("db_search/tslice.fna")).unwrap();
-    subjects.extend_from_slice(&std::fs::read(fasta("fasta/MelaMJNV.fasta")).unwrap());
+    let mut subjects = std::fs::read(test_file("db_search/tslice.fna")).unwrap();
+    subjects.extend_from_slice(&std::fs::read(test_file("fasta/MelaMJNV.fasta")).unwrap());
     let subjects_file = dir.join("subjects.fna");
     std::fs::write(&subjects_file, subjects).unwrap();
-    let db = makedb(dir, &subjects_file, "subjects", "20000");
-    let mut queries = std::fs::read_to_string(fasta("db_search/tslice_q.faa")).unwrap();
-    let proteins = std::fs::read_to_string(fasta("fasta/PemoMJNVA.faa")).unwrap();
+    let db = makeblastdb(
+        &subjects_file,
+        "nucl",
+        &dir.join("subjects"),
+        &["-max_file_sz", "20000"],
+    );
+    let mut queries = std::fs::read_to_string(test_file("db_search/tslice_q.faa")).unwrap();
+    let proteins = std::fs::read_to_string(test_file("fasta/PemoMJNVA.faa")).unwrap();
     for record in proteins.split_inclusive('>').skip(1).take(20) {
         queries.push('>');
         queries.push_str(record.trim_end_matches('>'));
@@ -87,34 +42,21 @@ fn inputs(dir: &Path) -> (String, PathBuf) {
     (db, query)
 }
 
-/// One search of `query` on `db` with `args` at `threads` threads; returns the exit status, the
-/// report and the standard error.
-fn tblastn(
-    query: &Path,
-    db: &str,
-    args: &[&str],
-    threads: u32,
-    env: &[(&str, &str)],
-) -> (Option<i32>, Vec<u8>, String) {
-    let output = losat(env)
+/// One search of `query` on `db` with `args` at `threads` threads.
+fn tblastn(query: &Path, db: &str, args: &[&str], threads: u32, env: &[(&str, &str)]) -> Run {
+    losat()
         .arg("tblastn")
-        .arg("-query")
-        .arg(query)
-        .args(["-db", db])
+        .query(query)
+        .db(db)
         .args(args)
-        .args(["-num_threads", &threads.to_string()])
-        .output()
-        .expect("run LOSAT");
-    (
-        output.status.code(),
-        output.stdout,
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-    )
+        .threads(threads)
+        .vars(env)
+        .run()
 }
 
 #[test]
 fn the_reports_do_not_depend_on_the_threads_or_the_query_batches() {
-    let dir = temp_dir("reports");
+    let dir = scratch("losat-tblastn-db-stream-reports");
     let (db, query) = inputs(&dir);
     for args in [
         &["-outfmt", "6"][..],
@@ -122,9 +64,9 @@ fn the_reports_do_not_depend_on_the_threads_or_the_query_batches() {
         &["-outfmt", "6", "-comp_based_stats", "0"][..],
     ] {
         let reference = tblastn(&query, &db, args, 1, &[]);
-        assert_eq!(reference.0, Some(0), "{args:?}: {}", reference.2);
+        assert_eq!(reference.code, Some(0), "{args:?}: {}", reference.stderr);
         assert!(
-            reference.1.split(|&byte| byte == b'\n').count() > 20,
+            reference.stdout.split(|&byte| byte == b'\n').count() > 20,
             "{args:?}: too few lines"
         );
         for batch in [None, Some("2000")] {
@@ -139,7 +81,6 @@ fn the_reports_do_not_depend_on_the_threads_or_the_query_batches() {
             }
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// `LOSAT_X_TBNSTAGEDROP`: the redo and the traceback of `-comp_based_stats 0` let a subject go
@@ -148,7 +89,7 @@ fn the_reports_do_not_depend_on_the_threads_or_the_query_batches() {
 /// most subjects have several matches.
 #[test]
 fn a_stage_lets_a_subject_go_after_its_last_match_with_the_same_reports() {
-    let dir = temp_dir("stagedrop");
+    let dir = scratch("losat-tblastn-db-stream-stagedrop");
     let (db, query) = inputs(&dir);
     for args in [
         &["-outfmt", "6"][..],
@@ -156,12 +97,11 @@ fn a_stage_lets_a_subject_go_after_its_last_match_with_the_same_reports() {
     ] {
         for threads in [1, 4, 8, 16] {
             let held = tblastn(&query, &db, args, threads, &[("LOSAT_X_TBNSTAGEDROP", "0")]);
-            assert_eq!(held.0, Some(0), "{}", held.2);
+            assert_eq!(held.code, Some(0), "{}", held.stderr);
             let dropped = tblastn(&query, &db, args, threads, &[]);
             assert!(dropped == held, "{args:?} {threads} threads");
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// `LOSAT_X_TBNLOOPFREE`: a thread of the subject flow frees the buffers it kept between subjects
@@ -172,7 +112,7 @@ fn a_stage_lets_a_subject_go_after_its_last_match_with_the_same_reports() {
 /// on one pool at 2 to 8 threads, and at 4 and 8 threads with and without pools of their own.
 #[test]
 fn buffers_freed_at_the_end_of_a_threads_loop_give_the_same_reports() {
-    let dir = temp_dir("loop-free");
+    let dir = scratch("losat-tblastn-db-stream-loop-free");
     let (db, query) = inputs(&dir);
     let batches = [("BATCH_SIZE", "2000")];
     let own_pools_off = [("BATCH_SIZE", "2000"), ("LOSAT_X_TBNOWNPOOLS", "0")];
@@ -197,12 +137,14 @@ fn buffers_freed_at_the_end_of_a_threads_loop_give_the_same_reports() {
                 tblastn(&query, &db, args, threads, &env)
             };
             let (freed, kept) = (run(&[]), run(&[("LOSAT_X_TBNLOOPFREE", "0")]));
-            assert_eq!(freed.0, Some(0), "{}", freed.2);
-            assert!(!freed.1.is_empty());
-            assert_eq!(freed.1, kept.1, "threads {threads} {args:?} {batch:?}");
+            assert_eq!(freed.code, Some(0), "{}", freed.stderr);
+            assert!(!freed.stdout.is_empty());
+            assert_eq!(
+                freed.stdout, kept.stdout,
+                "threads {threads} {args:?} {batch:?}"
+            );
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // local_blast.cpp:177-224 (`CheckInternalData`): NCBI does not search a query batch without a
@@ -215,7 +157,7 @@ fn buffers_freed_at_the_end_of_a_threads_loop_give_the_same_reports() {
 // before), in outfmt 0, 6 and 7 at 1, 2 and 4 threads (5 and 11: rows db.tbnunr.*).
 #[test]
 fn an_unreadable_database_fails_the_same_batch_with_the_same_error() {
-    let dir = temp_dir("unreadable");
+    let dir = scratch("losat-tblastn-db-stream-unreadable");
     let (db, query) = inputs(&dir);
     // The last volume's sequence file cut short: the index names bytes the file does not hold
     // (LOSAT's refusal, at the first batch with a valid context).
@@ -236,20 +178,20 @@ fn an_unreadable_database_fails_the_same_batch_with_the_same_error() {
     for outfmt in ["0", "6", "7"] {
         let args = ["-outfmt", outfmt];
         let one = tblastn(&query, &db, &args, 1, &env);
-        assert_eq!(one.0, Some(1), "outfmt {outfmt}: {}", one.2);
+        assert_eq!(one.code, Some(1), "outfmt {outfmt}: {}", one.stderr);
         // The first batch's warning (no valid context), then the refusal.
-        let lines: Vec<&str> = one.2.lines().collect();
+        let lines: Vec<&str> = one.stderr.lines().collect();
         assert!(
             lines.len() == 2
                 && lines[0].starts_with("Warning: [tblastn] Query_1 xx all X: ")
                 && lines[1].contains("passes the end of the file"),
             "outfmt {outfmt}: {}",
-            one.2
+            one.stderr
         );
         // The report of the first batch only (NCBI BLAST+ 2.17.0 writes no hit count for a query
         // without a valid context), without the epilog; the two empty lines before the next
         // `Query=` are the next batch's (blast_format.cpp:1491).
-        let report = String::from_utf8_lossy(&one.1);
+        let report = one.text();
         match outfmt {
             "0" => assert!(
                 report.matches("Query= ").count() == 1
@@ -275,7 +217,6 @@ fn an_unreadable_database_fails_the_same_batch_with_the_same_error() {
             );
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // A sequence longer than a block of the check is a block of its own. The check takes the index and
@@ -283,11 +224,11 @@ fn an_unreadable_database_fails_the_same_batch_with_the_same_error() {
 // `SeqDb::check_nucleotide_search_block`), without a read of the sequences.
 #[test]
 fn a_damaged_sequence_of_its_own_block_fails_or_reports_the_same_at_every_thread_count() {
-    let dir = temp_dir("damaged");
+    let dir = scratch("losat-tblastn-db-stream-damaged");
     let (_, query) = inputs(&dir);
     // The MelaMJNV genome with an ambiguity code every 1000 bases (runs of one, the old format),
     // the last sequence and alone in its volume.
-    let mut letters: Vec<u8> = std::fs::read_to_string(fasta("fasta/MelaMJNV.fasta"))
+    let mut letters: Vec<u8> = std::fs::read_to_string(test_file("fasta/MelaMJNV.fasta"))
         .unwrap()
         .lines()
         .filter(|line| !line.starts_with('>'))
@@ -297,7 +238,7 @@ fn a_damaged_sequence_of_its_own_block_fails_or_reports_the_same_at_every_thread
     for at in (500..letters.len()).step_by(1000) {
         letters[at] = b"NRYKMSWBDHV"[at / 1000 % 11];
     }
-    let mut subjects = std::fs::read(fasta("db_search/tslice.fna")).unwrap();
+    let mut subjects = std::fs::read(test_file("db_search/tslice.fna")).unwrap();
     subjects.extend_from_slice(b">mela_amb MelaMJNV with ambiguity codes\n");
     for line in letters.chunks(80) {
         subjects.extend_from_slice(line);
@@ -305,7 +246,12 @@ fn a_damaged_sequence_of_its_own_block_fails_or_reports_the_same_at_every_thread
     }
     let subjects_file = dir.join("subjects_amb.fna");
     std::fs::write(&subjects_file, subjects).unwrap();
-    let db = makedb(&dir, &subjects_file, "subjects_amb", "20000");
+    let db = makeblastdb(
+        &subjects_file,
+        "nucl",
+        &dir.join("subjects_amb"),
+        &["-max_file_sz", "20000"],
+    );
     let last = std::fs::read_dir(&dir)
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -357,12 +303,12 @@ fn a_damaged_sequence_of_its_own_block_fails_or_reports_the_same_at_every_thread
         let copy = tblastn(&query, &db, &[], 1, &env);
         match error {
             Some(error) => {
-                assert_ne!(copy.0, Some(0), "{what}: {}", copy.2);
-                assert!(copy.2.contains(error), "{what}: {}", copy.2);
+                assert_ne!(copy.code, Some(0), "{what}: {}", copy.stderr);
+                assert!(copy.stderr.contains(error), "{what}: {}", copy.stderr);
             }
             None => {
-                assert_eq!(copy.0, Some(0), "{what}: {}", copy.2);
-                assert!(!copy.1.is_empty(), "{what}");
+                assert_eq!(copy.code, Some(0), "{what}: {}", copy.stderr);
+                assert!(!copy.stdout.is_empty(), "{what}");
             }
         }
         for threads in [2, 4] {
@@ -384,15 +330,14 @@ fn a_damaged_sequence_of_its_own_block_fails_or_reports_the_same_at_every_thread
     .unwrap();
     let restricted = dir.join("subjects_amb_r").to_str().unwrap().to_string();
     let refused = tblastn(&query, &restricted, &[], 1, &env);
-    assert_ne!(refused.0, Some(0), "{}", refused.2);
+    assert_ne!(refused.code, Some(0), "{}", refused.stderr);
     assert!(
         refused
-            .2
+            .stderr
             .contains("the ambiguity data of database sequence 5 cannot be read (")
-            && refused.2.contains(": sequence 5: ")
-            && !refused.2.contains("sequence 4"),
+            && refused.stderr.contains(": sequence 5: ")
+            && !refused.stderr.contains("sequence 4"),
         "{}",
-        refused.2
+        refused.stderr
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }

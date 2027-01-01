@@ -13,6 +13,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
+use super::columns::{BatchColumns, ColumnObserver, ColumnValues, Columns, RowRanges};
 use super::error::Error;
 use super::input::{Inputs, QueryEnd, Role};
 use super::local_blast::{
@@ -25,7 +26,7 @@ use super::run::{
     Failed, HspRecord, QueryMessage, QueryRounds, QueryStats, RunEnd,
 };
 use super::search::Search;
-use super::start::{CallStart, RunLog};
+use super::start::{CallStart, Opening, RunLog};
 use super::view::{self, QueryHits, SubjectHits, SubjectRow};
 use crate::algorithm::blastn::blast_engine::QueryBatchSizes;
 use crate::blastinput::app::query_batch_size;
@@ -125,7 +126,9 @@ type BatchSizes = LoopBatchSizes;
 /// `Program::fixed_query_batch_size`), also where it runs another program's strategy; BLASTN's
 /// application's over a database reads the call's settings and its database (`start`,
 /// `api::held`: the opening that the first batch's search takes).
-fn batch_sizes(inputs: Inputs<'_>, start: &mut CallStart) -> anyhow::Result<BatchSizes> {
+fn batch_sizes(inputs: Inputs<'_>, start: &mut CallStart<'_>) -> anyhow::Result<BatchSizes> {
+    // The size's reading opens the database as the call's searches do.
+    let _run = start.enter();
     let settings = start.settings();
     let (command, databases) = start.command_and_databases();
     Ok(match command {
@@ -135,7 +138,7 @@ fn batch_sizes(inputs: Inputs<'_>, start: &mut CallStart) -> anyhow::Result<Batc
             }
             None => QueryBatchSizes::of_subjects(args, inputs.lengths(Role::Subject))?,
         },
-        Commands::Blastp(_) => BatchSizes::Fixed(query_batch_size(10000)?),
+        Commands::Blastp(_) | Commands::Rpsblast(_) => BatchSizes::Fixed(query_batch_size(10000)?),
         Commands::Tblastn(_) => BatchSizes::Fixed(query_batch_size(20000)?),
         Commands::Tblastx(args) => crate::algorithm::tblastx::blast_engine::library_batch_sizes(
             args,
@@ -146,13 +149,12 @@ fn batch_sizes(inputs: Inputs<'_>, start: &mut CallStart) -> anyhow::Result<Batc
         Commands::Blastx(_) => BatchSizes::Fixed(query_batch_size(
             crate::algorithm::blastx::QUERY_BATCH_SIZE as u32,
         )?),
+        Commands::Rpstblastn(_) => BatchSizes::Fixed(query_batch_size(
+            crate::algorithm::blastx::query_setup::RPSTBLASTN_BATCH_SIZE as u32,
+        )?),
         // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:468-468
         Commands::Psiblast(_) => BatchSizes::Fixed(1),
-        Commands::Rpsblast(_)
-        | Commands::Deltablast(_)
-        | Commands::Rpstblastn(_)
-        | Commands::Makedb(_)
-        | Commands::Rpsbproc(_) => {
+        Commands::Deltablast(_) | Commands::Makedb(_) | Commands::Rpsbproc(_) => {
             unreachable!("Program::parse admits the search programs only")
         }
     })
@@ -197,8 +199,12 @@ impl FormatObserver for BatchObserver {
         self.parts.found_subjects(subjects);
     }
 
-    fn round_begin(&mut self, query: usize, round: u32) {
-        self.parts.round_begin(query, round);
+    fn round_begin(&mut self, query: usize, round: u32, subject: usize) {
+        self.parts.round_begin(query, round, subject);
+    }
+
+    fn round_result(&mut self, query: usize, round: u32, subject: usize) {
+        self.parts.round_result(query, round, subject);
     }
 
     fn round_again(&mut self, nth: usize) {
@@ -277,8 +283,8 @@ pub struct Batches<'a> {
     /// failed post ends the batches with LOSAT's error of a failed write (line RG-T item W2i).
     log_end_due: bool,
     /// The call's application start, which the batches share.
-    start: CallStart,
-    /// The `-logfile` target of the batches' run messages (tblastx's).
+    start: CallStart<'a>,
+    /// The `-logfile` target of the batches' run messages (tblastx's, rpsblast's, rpstblastn's).
     log: RunLog,
     /// What the start wrote, which comes with the first batch.
     start_messages: Vec<u8>,
@@ -287,6 +293,8 @@ pub struct Batches<'a> {
     /// The run's numbers of psiblast's `-save_each_pssm` files, which go on over the batches as
     /// over the command line's (`PsiblastArgs::pssm_versions`).
     pssm_versions: crate::algorithm::psiblast::pssm::PssmVersions,
+    /// The columns that the caller asked for (`with_columns`).
+    columns: Option<Box<BatchColumns>>,
     /// What the step that failed wrote before its error (`Batches::failed_diagnostics`).
     failed_diagnostics: Vec<u8>,
     /// The messages that the batch that failed had given (`Batches::failed_query_messages`).
@@ -295,12 +303,12 @@ pub struct Batches<'a> {
 
 /// Searches the queries one of NCBI's query batches at a time and returns the batches as an
 /// iterator; the search happens in the iterator's `next`. The batches are those of the command
-/// line (by default 10,000 letters for BLASTP, 20,000 for TBLASTN, 10,002 for BLASTX and TBLASTX,
-/// and for BLASTN a size that follows the extensions of the batch before), so the records of the
-/// batches, one after the other, are those of `run_collect` with a tabular format: the same HSPs,
-/// statistics, search messages and diagnostics, except that a later call does not see the queries
-/// of the calls before, so it refuses a `-subject` record found as one of them (`-parse_deflines`,
-/// line RG-XT item X7-6).
+/// line (by default 10,000 letters for BLASTP, RPSBLAST and RPSTBLASTN, 20,000 for TBLASTN, 10,002
+/// for BLASTX and TBLASTX, and for BLASTN a size that follows the extensions of the batch before),
+/// so the records of the batches, one after the other, are those of `run_collect` with a tabular
+/// format: the same HSPs, statistics, search messages and diagnostics, except that a later call
+/// does not see the queries of the calls before, so it refuses a `-subject` record found as one of
+/// them except in blastn and tblastx (`-parse_deflines`, line RG-XT item X7-6).
 ///
 /// A caller reports progress between batches (`Batch::query_indices`), and stops the search by not
 /// asking for the next batch. A batch that fails gives its error (`Error::Search`) and ends the
@@ -319,10 +327,8 @@ pub struct Batches<'a> {
 /// first batch, or for the size of that batch where BLASTN's application reads the database for
 /// it), as the command line's batches read its run's one opening. They read one taxonomy database too: what NCBI writes once
 /// per run about its files (a wrong magic number, a count that does not fit the size) comes with
-/// the first batch that looks a taxid up. The error of its last entry (`Offset error at end of
-/// taxdb file.`), which NCBI writes where a volume of the database looks that entry up and does
-/// not hold it from a lookup before, comes with every batch that looks it up: a batch does not
-/// know the lookups of the batches before.
+/// the first batch that looks a taxid up, and LOSAT's warning of a `taxdb.btd` shorter than
+/// `taxdb.bti` says with the first batch that looks the last entry's taxid up.
 ///
 /// What a batch that fails wrote before its error is [`Batches::failed_diagnostics`];
 /// [`run_batches_written`] gives what the call wrote before an error of its start.
@@ -339,6 +345,15 @@ pub fn run_batches_written<'a>(
     search: &'a Search,
     inputs: Inputs<'a>,
 ) -> Result<Batches<'a>, Failed> {
+    run_batches_written_in(search, inputs, None)
+}
+
+/// [`run_batches_written`] over `opening`, which the batches hold.
+pub(super) fn run_batches_written_in<'a>(
+    search: &'a Search,
+    inputs: Inputs<'a>,
+    opening: Opening<'a>,
+) -> Result<Batches<'a>, Failed> {
     let mut start_messages = Vec::new();
     let failed = |error: Error, start_messages: Vec<u8>| Failed {
         error,
@@ -349,7 +364,7 @@ pub fn run_batches_written<'a>(
     if let Err(error) = super::packed::check_call(search, inputs) {
         return Err(failed(error, start_messages));
     }
-    let mut start = match CallStart::new(search, inputs, &[], &mut start_messages) {
+    let mut start = match CallStart::new(search, inputs, &[], opening, &mut start_messages) {
         Ok(start) => start,
         Err(error) => return Err(failed(error, start_messages)),
     };
@@ -378,6 +393,7 @@ pub fn run_batches_written<'a>(
             start_messages,
             dry_run: true,
             pssm_versions: Default::default(),
+            columns: None,
             failed_diagnostics: Vec::new(),
             failed_query_messages: Vec::new(),
         });
@@ -442,6 +458,7 @@ pub fn run_batches_written<'a>(
         pssm_versions: crate::algorithm::psiblast::pssm::PssmVersions::of_batches(),
         failed_diagnostics: Vec::new(),
         failed_query_messages: Vec::new(),
+        columns: None,
     })
 }
 
@@ -587,6 +604,8 @@ fn program_name(search: &Search) -> &'static str {
         Program::Tblastn => "TBLASTN",
         Program::Tblastx => "TBLASTX",
         Program::Psiblast => "PSIBLAST",
+        Program::Rpsblast => "RPSBLAST",
+        Program::Rpstblastn => "RPSTBLASTN",
     }
 }
 
@@ -599,13 +618,84 @@ impl Batches<'_> {
         self.lengths.len()
     }
 
+    /// Makes the values of `columns` too, for each batch searched from here on:
+    /// [`take_columns`](Self::take_columns) gives those that the batch's records do not hold
+    /// ([`Column::in_record`](super::Column::in_record)). A value is the text or the number of its
+    /// column in the command line's `-outfmt "6 std <columns>"`, and the batches are those of a
+    /// search without columns, with these exceptions:
+    ///
+    /// - A batch fails where that report fails: `sallacc`, for example, where a definition line of
+    ///   a subject has no Seq-id.
+    /// - `Batch::diagnostics` has that report's messages too: the warning of a taxonomy name
+    ///   without a taxonomy database (`taxdb`), for example, or NCBI's messages about a title with
+    ///   a character that is not printable, for each row that reads the definition line.
+    /// - The command line searches all queries in one run, a batch only its own. In a batch after
+    ///   the first, a value can differ where a database sequence has the generated id of a query
+    ///   (`Query_2`) or the id of another sequence. Outside `blastn` and `tblastx`, `qcovs` and
+    ///   `qcovus` can be refused for a query that finds two sequences with matching ids, where only
+    ///   a later batch shows that they are copies of one record.
+    /// - Two inputs that only a caller can make fail a batch: a taxonomy database whose super
+    ///   kingdom holds a tab, where two columns may show it, and a query record with a tab in its id
+    ///   beside a database title with a character that is not printable, where a column shows the id
+    ///   or `sallseqid` or `sallacc` is asked for.
+    ///
+    /// `sscinames` and `scomnames` have an entry for each taxid, `N/A` where it has no name, as
+    /// the report has with `staxids` beside them. A subject that the report cannot look up has the
+    /// row that NCBI BLAST+ writes for it, with `frames` `0/0`, an empty `btop` and the title of
+    /// the subject before it; `sallseqid`, `sallgi` and `sallacc` can fail this way where the
+    /// other columns do not.
+    ///
+    /// ```no_run
+    /// use losat::api::{read_inputs, run_batches, validate, Column, ColumnData, Columns, Inputs};
+    /// use losat::api::Program;
+    ///
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let search = validate(Program::Blastp, &[])?;
+    /// let query = std::fs::read("query.faa")?;
+    /// let (queries, _) = read_inputs(&search, &query, b"")?;
+    /// let title = Column::from_name("stitle").expect("a column");
+    /// let mut batches = run_batches(&search, Inputs::database(&queries, "swissprot"))?
+    ///     .with_columns(Columns::parse(["stitle"])?);
+    /// while let Some(batch) = batches.next() {
+    ///     let batch = batch?;
+    ///     let columns = batches.take_columns().expect("asked for");
+    ///     if let Some(ColumnData::Text(titles)) = columns.get(title) {
+    ///         for (hsp, title) in batch.hsps.iter().zip(titles.iter()) {
+    ///             println!("{:e} {}", hsp.e_value, String::from_utf8_lossy(title));
+    ///         }
+    ///     }
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn with_columns(mut self, columns: Columns) -> Self {
+        let program = self.search.program();
+        let columns = BatchColumns::new(columns, program, &self.inputs);
+        self.columns = Some(Box::new(columns));
+        self
+    }
+
+    /// The columns of the batch that `next` returned last, once: `None` when they were taken,
+    /// before the first batch, after an error or the last batch, and where no columns were asked
+    /// for ([`with_columns`](Self::with_columns)). A batch without HSPs has columns without
+    /// values. The next `next` drops columns that were not taken.
+    pub fn take_columns(&mut self) -> Option<ColumnValues> {
+        self.columns.as_mut()?.values.take()
+    }
+
+    /// The columns of a batch without a report (`RunEnd::WithoutPost`, a dry run): no values.
+    fn no_columns(&mut self) {
+        if let Some(asked) = &mut self.columns {
+            asked.values = Some(asked.columns.no_values());
+        }
+    }
+
     /// What the command line writes to its standard error for the batch whose step failed, before
     /// its error: the batch's messages, with the first batch the run's own before them, as
     /// `Batch::diagnostics` holds them for a batch that ends; empty while no step failed, and for
     /// the error after the last batch (a PSSM save's, a post's to the file of `-logfile`), which
     /// writes nothing before it. With the `diagnostics` of the batches before, it is what
-    /// [`run`](super::run()) writes to its diagnostics before the same error, but for the error of
-    /// a taxonomy database's last entry, which can come with more batches ([`run_batches`]).
+    /// [`run`](super::run()) writes to its diagnostics before the same error.
     pub fn failed_diagnostics(&self) -> &[u8] {
         &self.failed_diagnostics
     }
@@ -777,12 +867,15 @@ impl Batches<'_> {
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
             }
-            // rpsblast and rpstblastn are refused by `Program::parse`.
-            Commands::Rpsblast(_)
-            | Commands::Deltablast(_)
-            | Commands::Rpstblastn(_)
-            | Commands::Makedb(_)
-            | Commands::Rpsbproc(_) => {}
+            // Their database search asks no scope of the run's queries (`batch_count`).
+            Commands::Rpsblast(args) => {
+                args.first_query_ordinal = range.start;
+            }
+            Commands::Rpstblastn(args) => {
+                args.first_query_ordinal = range.start;
+            }
+            // deltablast is refused by `Program::parse`.
+            Commands::Deltablast(_) | Commands::Makedb(_) | Commands::Rpsbproc(_) => {}
         }
         let ordinals = searched_queries(query_range, inputs);
         let mut diagnostics = CountingWriter::new();
@@ -794,24 +887,46 @@ impl Batches<'_> {
         };
         let mut collected: Vec<Arc<Vec<PairwiseHit>>> = Vec::new();
         let mut report = io::sink();
+        // The reports of the columns that the records do not hold (`with_columns`).
+        let mut column_reports = self.columns.as_ref().map(|asked| {
+            let writers = asked.report.writers();
+            let rows = RowRanges::new(&writers);
+            (writers, rows)
+        });
         // The batch's messages are gathered, so that a later batch's repeat of the run's own
-        // messages is cut before they go where the run's messages go (`RunLog::route`: tblastx's
-        // `-logfile` file), on the way of a failure too.
+        // messages is cut before they go where the run's messages go (`RunLog::route`: the
+        // `-logfile` file of tblastx, rpsblast and rpstblastn), on the way of a failure too.
         let result = {
             let mut on_hits = |hits| collected.push(hits);
             let mut sink = self.log.sink(&mut diagnostics, false);
+            let mut with_rows;
+            let columns = self.columns.as_ref().zip(column_reports.as_mut());
+            let (formats, events): (_, &mut (dyn FormatObserver + Send)) = match columns {
+                Some((asked, (writers, rows))) if !writers.is_empty() => {
+                    with_rows = ColumnObserver {
+                        batch: &mut observer,
+                        part: |batch| batch.parts.current(),
+                        rows,
+                    };
+                    (asked.report.outputs(writers), &mut with_rows)
+                }
+                _ => (
+                    vec![FormatOutput {
+                        outfmt: b"6",
+                        refusal: crate::api::local_blast::FormatRefusal::FailsCall,
+                        sink: OutputSink::Writer(&mut report),
+                    }],
+                    &mut observer,
+                ),
+            };
             let mut outputs = ReportOutputs {
                 other_outfmts: &[],
                 html_posts: None,
-                formats: vec![FormatOutput {
-                    outfmt: b"6",
-                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                    sink: OutputSink::Writer(&mut report),
-                }],
+                formats,
                 diagnostics: &mut sink,
                 later_warnings: None,
                 hits: Some(&mut on_hits),
-                observer: Some(&mut observer),
+                observer: Some(events),
             };
             run_local(command, inputs, &mut outputs, &mut self.start)
         };
@@ -836,6 +951,7 @@ impl Batches<'_> {
             }
         };
         if ended == RunEnd::WithoutPost {
+            self.no_columns();
             let messages = observer.parts.take_messages(ordinals.as_deref());
             let messages = in_the_inputs(messages, range.start);
             return Ok((Batch::ended(range, messages, bytes), true));
@@ -856,6 +972,21 @@ impl Batches<'_> {
             }
         };
         let mut hsps = finished.hsps;
+        if let Some((asked, (writers, rows))) = self.columns.as_mut().zip(column_reports) {
+            let cut =
+                asked
+                    .report
+                    .cut(&asked.columns, writers, rows, hsps.len(), &finished.lengths);
+            match cut {
+                Ok(values) => asked.values = Some(values),
+                Err(error) => {
+                    self.failed_diagnostics = bytes;
+                    self.failed_query_messages =
+                        in_the_inputs(finished.query_messages, range.start);
+                    return Err(error);
+                }
+            }
+        }
         for hsp in &mut hsps {
             hsp.q_idx += range.start;
         }
@@ -913,12 +1044,16 @@ impl Iterator for Batches<'_> {
     type Item = Result<Batch, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        if let Some(asked) = &mut self.columns {
+            asked.values = None;
+        }
         // A dry run searches nothing (`Search::dry_run`).
         if self.dry_run {
             if self.finished {
                 return self.log_end();
             }
             self.finished = true;
+            self.no_columns();
             return Some(Ok(Batch {
                 query_indices: 0..0,
                 hsps: Vec::new(),
@@ -954,8 +1089,8 @@ impl Iterator for Batches<'_> {
         // A run that ends with an error keeps it (`RunLog::end`).
         self.log_end_due &= batch.is_ok();
         self.finished = !matches!(batch, Ok((_, false)));
-        // The caller can hold the iterator after its last batch: the database closes now. The end
-        // of the run (`end_run`, `log_end`) does not read it.
+        // The caller can hold the iterator after its last batch: the call's database closes now
+        // (`CallStart::end_searches`). The end of the run (`end_run`, `log_end`) does not read it.
         if self.finished || self.read_all() {
             self.start.end_searches();
         }

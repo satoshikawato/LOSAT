@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::slice;
 use std::sync::{Mutex, OnceLock};
@@ -11,13 +10,11 @@ mod v1_input;
 mod v1_tblastx;
 
 use crate::algorithm::blastp::args::{BlastpCompBasedStats, BlastpSegSpec};
-// NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:277-279
-use crate::algorithm::{blastn, blastp, blastx, tblastn, tblastx};
-use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+use crate::algorithm::{blastn, blastp, tblastn, tblastx};
+use crate::report::archive::read::import::StrategyArgs;
 
 static LAST_RESULT: OnceLock<Mutex<Vec<u8>>> = OnceLock::new();
 static LAST_ERROR: OnceLock<Mutex<Vec<u8>>> = OnceLock::new();
-static FASTA_STORE: OnceLock<Mutex<FastaStore>> = OnceLock::new();
 
 fn last_result() -> &'static Mutex<Vec<u8>> {
     LAST_RESULT.get_or_init(|| Mutex::new(Vec::new()))
@@ -25,57 +22,6 @@ fn last_result() -> &'static Mutex<Vec<u8>> {
 
 fn last_error() -> &'static Mutex<Vec<u8>> {
     LAST_ERROR.get_or_init(|| Mutex::new(Vec::new()))
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:606-617
-//
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1427
-fn fasta_store() -> &'static Mutex<FastaStore> {
-    FASTA_STORE.get_or_init(|| Mutex::new(FastaStore::default()))
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:277-279
-struct StoredFasta {
-    bytes: Vec<u8>,
-    label: String,
-}
-
-#[derive(Default)]
-struct FastaStore {
-    next_handle: i32,
-    entries: HashMap<i32, StoredFasta>,
-}
-
-impl FastaStore {
-    fn insert(&mut self, records: usize, label: String, bytes: Vec<u8>) -> Result<i32, String> {
-        if records == 0 {
-            return Err("FASTA store input did not contain any records".to_string());
-        }
-        if self.next_handle <= 0 {
-            self.next_handle = 1;
-        }
-        let handle = self.next_handle;
-        self.next_handle = self
-            .next_handle
-            .checked_add(1)
-            .ok_or_else(|| "FASTA store handle space exhausted".to_string())?;
-        self.entries.insert(handle, StoredFasta { label, bytes });
-        Ok(handle)
-    }
-
-    fn release(&mut self, handle: i32) -> Result<(), String> {
-        if self.entries.remove(&handle).is_some() {
-            Ok(())
-        } else {
-            Err(format!("unknown FASTA handle: {handle}"))
-        }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1427
-    fn clear(&mut self) {
-        self.entries.clear();
-        self.next_handle = 1;
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:260-266
@@ -109,31 +55,6 @@ unsafe fn read_str<'a>(ptr: *const u8, len: usize, name: &str) -> Result<&'a str
     // with their byte lengths; null is handled above and UTF-8 is validated below.
     let bytes = slice::from_raw_parts(ptr, len);
     std::str::from_utf8(bytes).map_err(|err| format!("{name} is not valid UTF-8: {err}"))
-}
-
-unsafe fn read_bytes<'a>(ptr: *const u8, len: usize, name: &str) -> Result<&'a [u8], String> {
-    if ptr.is_null() {
-        if len == 0 {
-            return Ok(&[]);
-        }
-        return Err(format!("{name} pointer is null"));
-    }
-    // Safety: JS passes pointers allocated in this module's linear memory along
-    // with their byte lengths; null is handled above.
-    Ok(slice::from_raw_parts(ptr, len))
-}
-
-/// The records of a stored input, which the store only counts: each run reads the stored bytes
-/// with the reader of its program and role (`run_pair_handles`). The store does not know the
-/// molecule, so it reads with protein flags, which take every nucleotide letter.
-fn count_stored_records(bytes: &[u8]) -> Result<usize, String> {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:485-651
-    read_all(
-        &mut FastaInputSource::from_bytes(bytes, ReaderConfig::subject("BLASTP", true, false)),
-        &mut |_| Ok(()),
-    )
-    .map(|records| records.len())
-    .map_err(|err| format!("failed to parse stored FASTA: {err}"))
 }
 
 fn parse_extra_args(raw: &str) -> Vec<&str> {
@@ -201,115 +122,22 @@ fn take_search_space_arg(
     Ok(true)
 }
 
-fn parse_blastn_args(
-    extra_args: &[&str],
-    query: PathBuf,
-    subject: PathBuf,
-    out: PathBuf,
-) -> Result<blastn::BlastnArgs, String> {
+// ABI v1's options start from the program's defaults on the command line (`StrategyArgs::defaults`),
+// so that an option new there needs nothing here; each reader sets what v1 states otherwise.
+
+/// v1's `-query`, `-subject` and `-out`: a request holds the sequences and takes the report, so the
+/// three names are empty.
+fn v1_paths() -> (PathBuf, Option<PathBuf>, Option<PathBuf>) {
+    (PathBuf::new(), Some(PathBuf::new()), Some(PathBuf::new()))
+}
+
+fn parse_blastn_args(extra_args: &[&str]) -> Result<blastn::BlastnArgs, String> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/cmdline_flags.cpp:46-94
-    let mut args = blastn::BlastnArgs {
-        query,
-        subject: Some(subject),
-        // The frozen web ABI v1 (plan TD-1) has no database search.
-        db: None,
-        // The Web ABI searches a subject, not a database: no taxid list (line DI-8).
-        db_filter: Default::default(),
-        // ... and no database masks (series NP, M4a-2).
-        db_mask: Default::default(),
-        db_mask_resolved: None,
-        // ... and no MegaBLAST database index (line RG item D5b).
-        megablast_index_loaded: None,
-        formatting: Default::default(),
-        dbsize: None,
-        show_gis: false,
-        html: false,
-        html_links: None,
-        parse_deflines: false,
-        id_scope: None,
-        searchsp: None,
-        task: "megablast".to_string(),
-        template_type: None,
-        template_length: None,
-        word_size: None,
-        num_threads: 1,
-        mt_mode: None,
-        use_index: None,
-        index_name: None,
-        evalue: Some(10.0),
-        percent_identity: None,
-        max_target_seqs: None,
-        num_descriptions: None,
-        num_alignments: None,
-        report_counts: Default::default(),
-        limit_lookup: false,
-        max_db_word_count: 30,
-        max_hsps_per_subject: None,
-        qcov_hsp_perc: None,
-        min_diag_separation: 0,
-        out: Some(out),
-        reward: None,
-        penalty: None,
-        gap_open: None,
-        gap_extend: None,
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:46-48
-        // Default DUST settings: `kDustLevel` 20, `kDustWindow` 64, `kDustLinker` 1.
-        dust_filtering: None,
-        dust: crate::blastinput::value_parsers::DustSpec::Yes,
-        lcase_masking: false,
-        // The frozen web ABI v1 has no `-soft_masking` (refused below as an unknown flag).
-        soft_masking: None,
-        // The frozen web ABI v1 (plan TD-1) has no WindowMasker.
-        window_masker_taxid: None,
-        window_masker_db: None,
-        window_masker: None,
-        window_masker_counts: None,
-        window_masker_registry: None,
-        filtering_db: None,
-        repeat_filter: None,
-        // ABI v1 writes no tabular field list.
-        tabular_taxdb: None,
-        subject_taxdb: None,
-        taxdb_setting: None,
-        strand: "both".to_string(),
-        // The frozen web ABI v1 (plan TD-1) has no ranges.
-        query_loc: None,
-        subject_loc: None,
-        subject_besthit: false,
-        culling_limit: None,
-        best_hit_overhang: None,
-        best_hit_score_edge: None,
-        // The frozen web ABI v1 has no `-ungapped`, X-drops, `-no_greedy`, `-window_size`,
-        // `-off_diagonal_range` or `-min_raw_gapped_score` (they are refused below as unknown
-        // flags).
-        ungapped: false,
-        xdrop_ungap: None,
-        xdrop_gap: None,
-        xdrop_gap_final: None,
-        no_greedy: false,
-        min_raw_gapped_score: None,
-        window_size: None,
-        off_diagonal_range: None,
-        verbose: false,
-        scan_step: 0,
-        outfmt: "6".into(),
-        archive: None,
-        export_search_strategy: None,
-        import_search_strategy: None,
-        import: None,
-        strategy_algorithms: None,
-        strategy_template_type: None,
-        given: Default::default(),
-        strategy: None,
-        command_line: None,
-        // The command line's progress bar; a web search writes nothing to standard error.
-        progress_bar: false,
-        one_query_batch: false,
-        hits_only: false,
-        db_reader_one_thread: false,
-        first_query_ordinal: 0,
-        batch_scope: None,
-    };
+    let mut args = blastn::BlastnArgs::defaults().map_err(engine_error)?;
+    (args.query, args.subject, args.out) = v1_paths();
+    args.outfmt = "6".into();
+    // The default of v1's two tasks, which v1 states.
+    args.evalue = Some(10.0);
 
     let mut index = 0;
     while index < extra_args.len() {
@@ -377,81 +205,13 @@ fn v1_blastn_word_size(word_size: usize) -> Option<usize> {
     (word_size != 28).then_some(word_size)
 }
 
-fn parse_tblastx_args(
-    extra_args: &[&str],
-    query: PathBuf,
-    subject: PathBuf,
-    out: PathBuf,
-) -> Result<tblastx::TblastxArgs, String> {
+fn parse_tblastx_args(extra_args: &[&str]) -> Result<tblastx::TblastxArgs, String> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/tblastx_args.cpp:66-118
-    let mut args = tblastx::TblastxArgs {
-        query,
-        subject: Some(subject),
-        // The frozen web ABI v1 (plan TD-1) has no database search.
-        db: None,
-        // The Web ABI searches a subject, not a database: no taxid list (line DI-8).
-        db_filter: Default::default(),
-        // ... and no database masks (series NP, M4b).
-        db_mask: Default::default(),
-        formatting: Default::default(),
-        dbsize: None,
-        show_gis: false,
-        html: false,
-        parse_deflines: false,
-        id_scope: None,
-        searchsp: None,
-        evalue: 10.0,
-        // The frozen web ABI v1 (plan TD-1) has no -threshold, -matrix or -window_size: BLOSUM62's
-        // suggestions, 13 and 40.
-        threshold: None,
-        matrix: None,
-        word_size: None,
-        num_threads: 1,
-        out: Some(out),
-        query_gencode: 1,
-        db_gencode: 1,
-        max_intron_length: None,
-        max_target_seqs: None,
-        num_descriptions: None,
-        num_alignments: None,
-        report_counts: Default::default(),
-        html_links: None,
-        max_hsps: None,
-        qcov_hsp_perc: None,
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:83-85
-        // Default SEG parameters from `kSegWindow`, `kSegLocut`, and `kSegHicut`.
-        seg: "yes".into(),
-        soft_masking: None,
-        sum_stats: None,
-        lcase_masking: false,
-        // The frozen web ABI v1 (plan TD-1) searches both strands of the query.
-        strand: "both".to_string(),
-        xdrop_ungap: None,
-        window_size: None,
-        outfmt: "6".into(),
-        culling_limit: None,
-        best_hit_overhang: None,
-        best_hit_score_edge: None,
-        subject_besthit: false,
-        // The frozen web ABI v1 (plan TD-1) has no ranges.
-        query_loc: None,
-        subject_loc: None,
-        archive: None,
-        export_search_strategy: None,
-        import_search_strategy: None,
-        import: None,
-        given: Default::default(),
-        strategy: None,
-        tabular_taxdb: None,
-        subject_taxdb: None,
-        taxdb_setting: None,
-        first_query_ordinal: 0,
-        one_query_batch: false,
-        batch_scope: None,
-        matrix_file: None,
-        matrix_search: None,
-        command_line: None,
-    };
+    let mut args = tblastx::TblastxArgs::defaults().map_err(engine_error)?;
+    (args.query, args.subject, args.out) = v1_paths();
+    args.outfmt = "6".into();
+    // `-seg`'s default (12 2.2 2.5) in v1's word.
+    args.seg = "yes".into();
 
     let mut index = 0;
     while index < extra_args.len() {
@@ -507,6 +267,16 @@ fn parse_tblastx_args(
         index += 1;
     }
 
+    // Plan TD-1 (a fail-fast fix): the code that the search takes, the last one given, has a table, as
+    // v1's TBLASTN asks (`web_v1_argv`); the search would panic without it and end the engine.
+    for (flag, id) in [
+        ("-query_gencode", args.query_gencode),
+        ("-db_gencode", args.db_gencode),
+    ] {
+        crate::utils::genetic_code::GeneticCode::try_from_id(id)
+            .map_err(|err| format!("{flag} parse error: {err}"))?;
+    }
+
     Ok(args)
 }
 
@@ -523,82 +293,10 @@ fn parse_blastp_seg(value: &str) -> Result<BlastpSegSpec, String> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastp_args.cpp:71-115
 //
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_prot_options.cpp:85-148
-fn parse_blastp_args(
-    extra_args: &[&str],
-    query: PathBuf,
-    subject: PathBuf,
-    out: PathBuf,
-) -> Result<blastp::BlastpArgs, String> {
-    let mut args = blastp::BlastpArgs {
-        query,
-        subject: Some(subject),
-        // The frozen web ABI v1 (plan TD-1) searches subject records, not a database.
-        db: None,
-        // The Web ABI searches a subject, not a database: no taxid list (line DI-8).
-        db_filter: Default::default(),
-        // ... and no database masks (series NP, M4b).
-        db_mask: Default::default(),
-        dbsize: None,
-        show_gis: false,
-        html: false,
-        parse_deflines: false,
-        id_scope: None,
-        searchsp: None,
-        task: "blastp".to_string(),
-        evalue: None,
-        threshold: None,
-        word_size: None,
-        num_threads: 1,
-        mt_mode: None,
-        out: Some(out),
-        max_target_seqs: None,
-        num_descriptions: None,
-        num_alignments: None,
-        max_hsps_per_subject: None,
-        qcov_hsp_perc: None,
-        culling_limit: None,
-        best_hit_overhang: None,
-        best_hit_score_edge: None,
-        subject_besthit: false,
-        ungapped: false,
-        xdrop_ungap: None,
-        xdrop_gap: None,
-        xdrop_gap_final: None,
-        window_size: None,
-        matrix: None,
-        gap_open: None,
-        gap_extend: None,
-        comp_based_stats: "2".into(),
-        seg: None,
-        soft_masking: None,
-        lcase_masking: false,
-        use_sw_tback: false,
-        // The frozen web ABI v1 (plan TD-1) has no ranges.
-        query_loc: None,
-        subject_loc: None,
-        outfmt: "6".into(),
-        archive: None,
-        export_search_strategy: None,
-        import_search_strategy: None,
-        import: None,
-        given: Default::default(),
-        strategy: None,
-        request_inputs: None,
-        app: blastp::args::BlastpApp::Blastp,
-        taxdb_setting: None,
-        matrix_search: None,
-        db_handler_writes: Default::default(),
-        inclusion_ethresh: None,
-        gap_trigger: None,
-        sum_stats: false,
-        first_query_ordinal: 0,
-        one_query_batch: false,
-        batch_scope: None,
-        psiblast_pssm: None,
-        formatting: Default::default(),
-        rps: None,
-        delta: None,
-    };
+fn parse_blastp_args(extra_args: &[&str]) -> Result<blastp::BlastpArgs, String> {
+    let mut args = blastp::BlastpArgs::defaults().map_err(engine_error)?;
+    (args.query, args.subject, args.out) = v1_paths();
+    args.outfmt = "6".into();
 
     let mut index = 0;
     while index < extra_args.len() {
@@ -773,50 +471,17 @@ fn run_pair(
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:485-651
     match program {
-        // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:277-279
-        "blastx" => blastx::web::run_pair(
-            blastx::web::parse_args(&extra).map_err(engine_error)?,
-            query_fasta.as_bytes(),
-            subject_fasta.as_bytes(),
-            "subject",
-        )
-        .map_err(engine_error),
         "blastp" => {
             // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastp_args.cpp:71-115
-            v1_blastp::run_web_pair(
-                parse_blastp_args(
-                    &extra,
-                    std::path::PathBuf::new(),
-                    std::path::PathBuf::new(),
-                    std::path::PathBuf::new(),
-                )?,
-                query_fasta,
-                subject_fasta,
-            )
-            .map_err(engine_error)
+            v1_blastp::run_web_pair(parse_blastp_args(&extra)?, query_fasta, subject_fasta)
+                .map_err(engine_error)
         }
-        "blastn" => v1_blastn::run_web_pair(
-            parse_blastn_args(
-                &extra,
-                std::path::PathBuf::new(),
-                std::path::PathBuf::new(),
-                std::path::PathBuf::new(),
-            )?,
-            query_fasta,
-            subject_fasta,
-        )
-        .map_err(engine_error),
-        "tblastx" => v1_tblastx::run_web_pair(
-            parse_tblastx_args(
-                &extra,
-                std::path::PathBuf::new(),
-                std::path::PathBuf::new(),
-                std::path::PathBuf::new(),
-            )?,
-            query_fasta,
-            subject_fasta,
-        )
-        .map_err(engine_error),
+        "blastn" => v1_blastn::run_web_pair(parse_blastn_args(&extra)?, query_fasta, subject_fasta)
+            .map_err(engine_error),
+        "tblastx" => {
+            v1_tblastx::run_web_pair(parse_tblastx_args(&extra)?, query_fasta, subject_fasta)
+                .map_err(engine_error)
+        }
         // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:213-219
         // Added to ABI v1 on the Owner's request (2026-11-04): the CLI's parser and run over
         // the call's bytes (`tblastn::web`).
@@ -824,103 +489,8 @@ fn run_pair(
             tblastn::web::parse_args(&extra).map_err(engine_error)?,
             query_fasta.as_bytes(),
             subject_fasta.as_bytes(),
-            "query",
-            "subject",
         )
         .map_err(engine_error),
-        other => Err(format!("unsupported LOSAT program: {other}")),
-    }
-}
-
-fn run_pair_handles(
-    program: &str,
-    query_handle: i32,
-    subject_handle: i32,
-    outfmt: &str,
-    extra_args: &str,
-) -> Result<Vec<u8>, String> {
-    let mut extra = parse_extra_args(extra_args);
-    let outfmt = web_outfmt_or_default(outfmt);
-    extra.push("-outfmt");
-    extra.push(outfmt);
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:606-617
-    //
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1427
-    match program {
-        // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:277-279
-        "blastx" => {
-            let store = fasta_store()
-                .lock()
-                .map_err(|_| "FASTA store mutex poisoned".to_string())?;
-            let query = store
-                .entries
-                .get(&query_handle)
-                .ok_or_else(|| format!("unknown query FASTA handle: {query_handle}"))?;
-            let subject = store
-                .entries
-                .get(&subject_handle)
-                .ok_or_else(|| format!("unknown subject FASTA handle: {subject_handle}"))?;
-            blastx::web::run_pair(
-                blastx::web::parse_args(&extra).map_err(engine_error)?,
-                &query.bytes,
-                &subject.bytes,
-                &subject.label,
-            )
-            .map_err(engine_error)
-        }
-        "blastp" => {
-            let store = fasta_store()
-                .lock()
-                .map_err(|_| "FASTA store mutex poisoned".to_string())?;
-            let query = store
-                .entries
-                .get(&query_handle)
-                .ok_or_else(|| format!("unknown query FASTA handle: {query_handle}"))?;
-            let subject = store
-                .entries
-                .get(&subject_handle)
-                .ok_or_else(|| format!("unknown subject FASTA handle: {subject_handle}"))?;
-            v1_blastp::run_web_pair_bytes(
-                parse_blastp_args(
-                    &extra,
-                    std::path::PathBuf::new(),
-                    std::path::PathBuf::new(),
-                    std::path::PathBuf::new(),
-                )?,
-                &query.bytes,
-                &subject.bytes,
-                &query.label,
-                &subject.label,
-            )
-            .map_err(engine_error)
-        }
-        // The stored bytes, read by the CLI's reader of each role (`tblastn::web`); the labels
-        // are the names the report shows for the inputs.
-        "tblastn" => {
-            let store = fasta_store()
-                .lock()
-                .map_err(|_| "FASTA store mutex poisoned".to_string())?;
-            let query = store
-                .entries
-                .get(&query_handle)
-                .ok_or_else(|| format!("unknown query FASTA handle: {query_handle}"))?;
-            let subject = store
-                .entries
-                .get(&subject_handle)
-                .ok_or_else(|| format!("unknown subject FASTA handle: {subject_handle}"))?;
-            tblastn::web::run_pair(
-                tblastn::web::parse_args(&extra).map_err(engine_error)?,
-                &query.bytes,
-                &subject.bytes,
-                &query.label,
-                &subject.label,
-            )
-            .map_err(engine_error)
-        }
-        "blastn" | "tblastx" => Err(format!(
-            "FASTA handle API is not yet ported for {program}; use losat_web_run_pair"
-        )),
         other => Err(format!("unsupported LOSAT program: {other}")),
     }
 }
@@ -941,68 +511,6 @@ pub unsafe extern "C" fn losat_web_dealloc(ptr: *mut u8, len: usize) {
     // Safety: `ptr` must come from `losat_web_alloc(len)`, which creates a Vec
     // with capacity `len` and transfers ownership to the caller.
     drop(Vec::from_raw_parts(ptr, 0, len));
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn losat_web_store_fasta(
-    fasta_ptr: *const u8,
-    fasta_len: usize,
-    label_ptr: *const u8,
-    label_len: usize,
-) -> i32 {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:485-651
-    let fasta_bytes = match read_bytes(fasta_ptr, fasta_len, "FASTA") {
-        Ok(value) => value,
-        Err(err) => return set_error(err),
-    };
-    let label = match read_str(label_ptr, label_len, "FASTA label") {
-        Ok(value) => value.to_string(),
-        Err(err) => return set_error(err),
-    };
-    let records = match count_stored_records(fasta_bytes) {
-        Ok(value) => value,
-        Err(err) => return set_error(err),
-    };
-    match fasta_store()
-        .lock()
-        .map_err(|_| "FASTA store mutex poisoned".to_string())
-        .and_then(|mut store| store.insert(records, label, fasta_bytes.to_vec()))
-    {
-        Ok(handle) => {
-            last_error().lock().expect("error mutex poisoned").clear();
-            handle
-        }
-        Err(err) => set_error(err),
-    }
-}
-
-#[no_mangle]
-pub extern "C" fn losat_web_release_fasta(handle: i32) -> i32 {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1427
-    match fasta_store()
-        .lock()
-        .map_err(|_| "FASTA store mutex poisoned".to_string())
-        .and_then(|mut store| store.release(handle))
-    {
-        Ok(()) => {
-            last_error().lock().expect("error mutex poisoned").clear();
-            0
-        }
-        Err(err) => set_error(err),
-    }
-}
-
-#[no_mangle]
-pub extern "C" fn losat_web_clear_fasta_store() -> i32 {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1427
-    match fasta_store().lock() {
-        Ok(mut store) => {
-            store.clear();
-            last_error().lock().expect("error mutex poisoned").clear();
-            0
-        }
-        Err(_) => set_error("FASTA store mutex poisoned"),
-    }
 }
 
 #[no_mangle]
@@ -1049,39 +557,6 @@ pub unsafe extern "C" fn losat_web_run_pair(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn losat_web_run_pair_handles(
-    program_ptr: *const u8,
-    program_len: usize,
-    query_handle: i32,
-    subject_handle: i32,
-    outfmt_ptr: *const u8,
-    outfmt_len: usize,
-    extra_args_ptr: *const u8,
-    extra_args_len: usize,
-) -> i32 {
-    let program = match read_str(program_ptr, program_len, "program") {
-        Ok(value) => value,
-        Err(err) => return set_error(err),
-    };
-    let outfmt = match read_str(outfmt_ptr, outfmt_len, "outfmt") {
-        Ok(value) => value,
-        Err(err) => return set_error(err),
-    };
-    let extra_args = match read_str(extra_args_ptr, extra_args_len, "extra args") {
-        Ok(value) => value,
-        Err(err) => return set_error(err),
-    };
-
-    match run_pair_handles(program, query_handle, subject_handle, outfmt, extra_args) {
-        Ok(output) => {
-            set_result(output);
-            0
-        }
-        Err(err) => set_error(err),
-    }
-}
-
-#[no_mangle]
 pub extern "C" fn losat_web_result_ptr() -> *const u8 {
     last_result()
         .lock()
@@ -1108,11 +583,6 @@ pub extern "C" fn losat_web_error_len() -> usize {
 pub extern "C" fn losat_web_clear() {
     last_result().lock().expect("result mutex poisoned").clear();
     last_error().lock().expect("error mutex poisoned").clear();
-}
-
-#[no_mangle]
-pub extern "C" fn losat_web_has_direct_api() -> i32 {
-    1
 }
 
 #[cfg(test)]

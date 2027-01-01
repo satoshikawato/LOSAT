@@ -32,7 +32,9 @@
 # blastn.sub_tab_pd.ss, NCBI's exports without and with -parse_deflines of in/q_tab_n.fna and in/s_tab_n.fna,
 # whose subject's first word a tab ends and whose title repeats it, so that both subject Bioseqs hold the same
 # DefLine and title and only the second the Seq-hist alignment, which the archive of each import writes as the
-# strategy holds it, official build, frozen 2026-12-24). A row with {out}, a new file that -out names (O.*.out*,
+# strategy holds it, official build, frozen 2026-12-24; the row D.blastn.subown.found.pd, whose query has the id of
+# the strategy's second subject: BLASTN lists that subject as itself (PD-LOSAT-NCBI-DEFECTS exception #2700), the bytes
+# are NCBI's for the query with the id Subject_9, put back as Subject_2, 2027-01-01). A row with {out}, a new file that -out names (O.*.out*,
 # E.*.out): the out column is that file, "absent" where the run makes none, and the standard output is empty. A
 # row with {log}, a new file that -logfile names (E.*.log): the err column is that file, and the standard error
 # is empty. The rows O.*.only.* give no input besides the strategy file, so tests/library_strategy.rs runs them
@@ -129,8 +131,8 @@ I.blastn.ssp.alone	blastn	-import_search_strategy {ss}/blastn.ssp.ss	0	fc378c60a
 I.blastn.ssp.f5	blastn	-import_search_strategy {ss}/blastn.ssp.ss -outfmt 5	0	bbdadf62158386fb	c7d9e175b47ef7bc
 I.blastn.dbsize.alone	blastn	-import_search_strategy {ss}/blastn.dbsize.ss	0	f732bea21942ba59	c7d9e175b47ef7bc
 I.blastn.dbsize.f5	blastn	-import_search_strategy {ss}/blastn.dbsize.ss -outfmt 5	0	c57e0fb8e1533d03	c7d9e175b47ef7bc
-I.blastn.qloc.alone	blastn	-import_search_strategy {ss}/blastn.qloc.ss	0	1cb0ee7671acb331	c7d9e175b47ef7bc
-I.blastn.qloc.f5	blastn	-import_search_strategy {ss}/blastn.qloc.ss -outfmt 5	0	c33b8ff675e857bb	c7d9e175b47ef7bc
+I.blastn.qloc.alone	blastn	-import_search_strategy {ss}/blastn.qloc.ss	0	b971e724700aca3a	c7d9e175b47ef7bc
+I.blastn.qloc.f5	blastn	-import_search_strategy {ss}/blastn.qloc.ss -outfmt 5	0	4a1a1337f63b5774	c7d9e175b47ef7bc
 I.blastn.nogreedy.alone	blastn	-import_search_strategy {ss}/blastn.nogreedy.ss	1	-	4b99724f194e543c
 I.blastn.nogreedy.f5	blastn	-import_search_strategy {ss}/blastn.nogreedy.ss -outfmt 5	1	-	4b99724f194e543c
 I.blastn.minraw.alone	blastn	-import_search_strategy {ss}/blastn.minraw.ss	0	18d4dad5d024ef63	c7d9e175b47ef7bc
@@ -242,8 +244,8 @@ I.blastp.qcov.alone	blastp	-import_search_strategy {ss}/blastp.qcov.ss	0	39ed7ad
 I.blastp.qcov.f5	blastp	-import_search_strategy {ss}/blastp.qcov.ss -outfmt 5	0	c7eae31b18a4261f	1fc42b53917c7075
 I.blastp.ssp.alone	blastp	-import_search_strategy {ss}/blastp.ssp.ss	0	aedc3844d0e79703	1fc42b53917c7075
 I.blastp.ssp.f5	blastp	-import_search_strategy {ss}/blastp.ssp.ss -outfmt 5	0	fdc5641e6657704c	1fc42b53917c7075
-I.blastp.qloc.alone	blastp	-import_search_strategy {ss}/blastp.qloc.ss	0	ff12e43059039f0e	1fc42b53917c7075
-I.blastp.qloc.f5	blastp	-import_search_strategy {ss}/blastp.qloc.ss -outfmt 5	0	91384e2e2b65ce3e	1fc42b53917c7075
+I.blastp.qloc.alone	blastp	-import_search_strategy {ss}/blastp.qloc.ss	0	13addcb64509e181	1fc42b53917c7075
+I.blastp.qloc.f5	blastp	-import_search_strategy {ss}/blastp.qloc.ss -outfmt 5	0	638ac22e07d9921f	1fc42b53917c7075
 I.blastp.taxids.alone	blastp	-import_search_strategy {ss}/blastp.taxids.ss	0	050738ea580772b4	1fc42b53917c7075
 I.blastp.taxids.f5	blastp	-import_search_strategy {ss}/blastp.taxids.ss -outfmt 5	0	4d4abf1cd41578d1	1fc42b53917c7075
 I.blastx.db.alone	blastx	-import_search_strategy {ss}/blastx.db.ss	0	9df0120fd047fcb6	570c01346c395517
@@ -317,8 +319,8 @@ I.blastx.word.alone	blastx	-import_search_strategy {ss}/blastx.word.ss	0	9df0120
 I.blastx.word.f5	blastx	-import_search_strategy {ss}/blastx.word.ss -outfmt 5	0	4498e9dd418cead3	570c01346c395517
 I.blastx.hits.alone	blastx	-import_search_strategy {ss}/blastx.hits.ss	0	d5290a067dd62b55	2ea8616d31cc689e
 I.blastx.hits.f5	blastx	-import_search_strategy {ss}/blastx.hits.ss -outfmt 5	0	82481d0b1beb6668	2ea8616d31cc689e
-I.blastx.qloc.alone	blastx	-import_search_strategy {ss}/blastx.qloc.ss	0	78565a220276b0e8	570c01346c395517
-I.blastx.qloc.f5	blastx	-import_search_strategy {ss}/blastx.qloc.ss -outfmt 5	0	01ffa62fb4b8da8f	570c01346c395517
+I.blastx.qloc.alone	blastx	-import_search_strategy {ss}/blastx.qloc.ss	0	3c3f5836db17c574	570c01346c395517
+I.blastx.qloc.f5	blastx	-import_search_strategy {ss}/blastx.qloc.ss -outfmt 5	0	23ad7d8c70ea9306	570c01346c395517
 I.blastx.lcase.alone	blastx	-import_search_strategy {ss}/blastx.lcase.ss	0	c2653353fa7d0cad	570c01346c395517
 I.blastx.lcase.f5	blastx	-import_search_strategy {ss}/blastx.lcase.ss -outfmt 5	0	66740936afe3d550	570c01346c395517
 I.blastx.ssp.alone	blastx	-import_search_strategy {ss}/blastx.ssp.ss	0	19fc357713f30edd	570c01346c395517
@@ -388,8 +390,8 @@ I.tblastn.evalue.alone	tblastn	-import_search_strategy {ss}/tblastn.evalue.ss	0	
 I.tblastn.evalue.f5	tblastn	-import_search_strategy {ss}/tblastn.evalue.ss -outfmt 5	0	b22bdf31e3d05ef4	ce435f6509352102
 I.tblastn.hits.alone	tblastn	-import_search_strategy {ss}/tblastn.hits.ss	0	d691cd63b427a3fe	f424be5741af79c1
 I.tblastn.hits.f5	tblastn	-import_search_strategy {ss}/tblastn.hits.ss -outfmt 5	0	0511f8916f6cb11e	f424be5741af79c1
-I.tblastn.qloc.alone	tblastn	-import_search_strategy {ss}/tblastn.qloc.ss	0	a6d4c7cb5260a13c	ce435f6509352102
-I.tblastn.qloc.f5	tblastn	-import_search_strategy {ss}/tblastn.qloc.ss -outfmt 5	0	f760be4b1c889470	ce435f6509352102
+I.tblastn.qloc.alone	tblastn	-import_search_strategy {ss}/tblastn.qloc.ss	0	7b93b2e93b75241d	ce435f6509352102
+I.tblastn.qloc.f5	tblastn	-import_search_strategy {ss}/tblastn.qloc.ss -outfmt 5	0	fe6aaad689d064c4	ce435f6509352102
 I.tblastn.lcase.alone	tblastn	-import_search_strategy {ss}/tblastn.lcase.ss	0	5c0b692842e80554	ce435f6509352102
 I.tblastn.lcase.f5	tblastn	-import_search_strategy {ss}/tblastn.lcase.ss -outfmt 5	0	01dbb586e19059bd	ce435f6509352102
 I.tblastn.ssp.alone	tblastn	-import_search_strategy {ss}/tblastn.ssp.ss	0	edeb7646dc9a0300	ce435f6509352102
@@ -457,8 +459,8 @@ I.tblastx.word.alone	tblastx	-import_search_strategy {ss}/tblastx.word.ss	0	0300
 I.tblastx.word.f5	tblastx	-import_search_strategy {ss}/tblastx.word.ss -outfmt 5	0	00063a2937394412	d6dbca01209bf9a6
 I.tblastx.hits.alone	tblastx	-import_search_strategy {ss}/tblastx.hits.ss	0	cf3bb5fd2d46ab2f	60bc17f015176ddc
 I.tblastx.hits.f5	tblastx	-import_search_strategy {ss}/tblastx.hits.ss -outfmt 5	0	6ae5abe5f87899a6	60bc17f015176ddc
-I.tblastx.qloc.alone	tblastx	-import_search_strategy {ss}/tblastx.qloc.ss	0	6e75ba526528f751	d6dbca01209bf9a6
-I.tblastx.qloc.f5	tblastx	-import_search_strategy {ss}/tblastx.qloc.ss -outfmt 5	0	fb67638219e90753	d6dbca01209bf9a6
+I.tblastx.qloc.alone	tblastx	-import_search_strategy {ss}/tblastx.qloc.ss	0	8a8ecd41b180b791	d6dbca01209bf9a6
+I.tblastx.qloc.f5	tblastx	-import_search_strategy {ss}/tblastx.qloc.ss -outfmt 5	0	99bb963250cf3dfb	d6dbca01209bf9a6
 I.tblastx.lcase.alone	tblastx	-import_search_strategy {ss}/tblastx.lcase.ss	0	4ce0206a9cceb0b2	d6dbca01209bf9a6
 I.tblastx.lcase.f5	tblastx	-import_search_strategy {ss}/tblastx.lcase.ss -outfmt 5	0	2eef353461a98e54	d6dbca01209bf9a6
 I.tblastx.ssp.alone	tblastx	-import_search_strategy {ss}/tblastx.ssp.ss	0	3fe38d9a7f3ef723	d6dbca01209bf9a6
@@ -470,7 +472,7 @@ I.blastp.sub_matrix.alone	blastp	-import_search_strategy {ss}/blastp.sub_matrix.
 I.blastx.sub_gencode.alone	blastx	-import_search_strategy {ss}/blastx.sub_gencode.ss	0	d9bbe0ae10e20823	570c01346c395517
 I.tblastx.sub_strand.alone	tblastx	-import_search_strategy {ss}/tblastx.sub_strand.ss	0	3bcd5eb1b7e906e0	d6dbca01209bf9a6
 I.blastn.sub_lcase.alone	blastn	-import_search_strategy {ss}/blastn.sub_lcase.ss	0	2333d3284980beed	c7d9e175b47ef7bc
-I.blastn.sub_qloc.alone	blastn	-import_search_strategy {ss}/blastn.sub_qloc.ss	0	27b13821c97a93f1	c7d9e175b47ef7bc
+I.blastn.sub_qloc.alone	blastn	-import_search_strategy {ss}/blastn.sub_qloc.ss	0	4dd917dfb274fcf2	c7d9e175b47ef7bc
 I.blastn.sub_strand.alone	blastn	-import_search_strategy {ss}/blastn.sub_strand.ss	0	2333d3284980beed	c7d9e175b47ef7bc
 C.tblastx.from.blastn.db	tblastx	-import_search_strategy {ss}/blastn.db.ss	0	7d416daf860e5ef5	d6dbca01209bf9a6
 C.blastn.from.tblastx.db	blastn	-import_search_strategy {ss}/tblastx.db.ss	0	f153bc90307b54d1	c7d9e175b47ef7bc
@@ -576,7 +578,7 @@ I.blastn.score.f11	blastn	-import_search_strategy {ss}/blastn.score.ss -outfmt 1
 I.blastn.task_short.f11	blastn	-import_search_strategy {ss}/blastn.task_short.ss -outfmt 11	0	7374c50c643eae84	c7d9e175b47ef7bc
 I.blastn.hits.f11	blastn	-import_search_strategy {ss}/blastn.hits.ss -outfmt 11	0	3814e13279a4ef6d	afa2f2aa8e30d50e
 I.blastn.lcase.f11	blastn	-import_search_strategy {ss}/blastn.lcase.ss -outfmt 11	0	8b4eae644302513a	c7d9e175b47ef7bc
-I.blastn.qloc.f11	blastn	-import_search_strategy {ss}/blastn.qloc.ss -outfmt 11	0	891100849d30041e	c7d9e175b47ef7bc
+I.blastn.qloc.f11	blastn	-import_search_strategy {ss}/blastn.qloc.ss -outfmt 11	0	48438507870be498	c7d9e175b47ef7bc
 I.blastp.matrix.f11	blastp	-import_search_strategy {ss}/blastp.matrix.ss -outfmt 11	0	bd4df5e4ac825cd3	1fc42b53917c7075
 I.blastp.cbs0.f11	blastp	-import_search_strategy {ss}/blastp.cbs0.ss -outfmt 11	0	9f370035de88f73e	1fc42b53917c7075
 I.blastp.ssp.f11	blastp	-import_search_strategy {ss}/blastp.ssp.ss -outfmt 11	0	723e38c98ca53084	1fc42b53917c7075
@@ -859,6 +861,10 @@ S4.blastx.window_neg40.dbhard_ov.nt4	blastx	-import_search_strategy {ss}/s3.blas
 S3.a.blastn_WindowMaskerTaxId_0.f11	blastn	-import_search_strategy {ss}/s3a.blastn_WindowMaskerTaxId_0.ss -outfmt 11	0	8b4eae644302513a	c7d9e175b47ef7bc
 S1.blastn.useidx_force_noname	blastn	-import_search_strategy {ss}/blastn.useidx_force_noname.ss	0	18d4dad5d024ef63	e2db628c75015f11
 S1.blastn.useidx_force_noname.f11	blastn	-import_search_strategy {ss}/blastn.useidx_force_noname.ss -outfmt 11	0	9081646df545c6ae	e2db628c75015f11
+# The rows I.<program>.qloc.alone and .f5, I.blastn.qloc.f11 and I.blastn.sub_qloc.alone, whose strategy holds a
+# query range (PD-LOSAT-NCBI-DEFECTS exception #2626): the bytes are NCBI's run of the row's arguments with that range
+# as -query_loc (10-100; blastx 10-300, tblastx 10-129) beside them, because NCBI leaves the range's last letter out
+# when it reads it from the strategy (probe of 2026-12-31, NCBI BLAST+ 2.17.0).
 # D58 rows (probe of 2026-12-08, NCBI BLAST+ 2.17.0): query sets nested in the query set, with
 # descriptors on the sets and on the queries (the generator reads a query's parents' descriptors).
 D58.n__own_est	blastn	-import_search_strategy {ss}/d58.n__own_est.ss	0	55aa4c27f554b59e	c7d9e175b47ef7bc
@@ -1056,7 +1062,7 @@ D.tblastn.subown.pd	tblastn	-import_search_strategy {ss}/tblastn.subown.ss -outf
 D.tblastx.sub.pd	tblastx	-import_search_strategy {ss}/tblastx.sub.ss -outfmt 11 -parse_deflines	0	23e2c239d4327e03	d6dbca01209bf9a6
 D.tblastx.subown	tblastx	-import_search_strategy {ss}/tblastx.subown.ss -outfmt 11	0	43bdffb2c0d23b3f	d6dbca01209bf9a6
 D.tblastx.subown.pd	tblastx	-import_search_strategy {ss}/tblastx.subown.ss -outfmt 11 -parse_deflines	0	cf4026fc5e13b845	d6dbca01209bf9a6
-D.blastn.subown.found.pd	blastn	-import_search_strategy {ss}/blastn.subown.ss -query tests/fixtures/strategy/import/in/q_subject2.fna -outfmt 11 -parse_deflines	0	6a643ccee00a5b44	5fb617f6dbc5f542
+D.blastn.subown.found.pd	blastn	-import_search_strategy {ss}/blastn.subown.ss -query tests/fixtures/strategy/import/in/q_subject2.fna -outfmt 11 -parse_deflines	0	2cfb24fdedee9de0	5fb617f6dbc5f542
 D.blastp.subown.found.pd	blastp	-import_search_strategy {ss}/blastp.subown.ss -query tests/fixtures/strategy/import/in/q_subject2.faa -outfmt 11 -parse_deflines	0	59ac2375132bd724	e5bce639ec191b67
 E.blastn.trunc_half.f11	blastn	-import_search_strategy {ss}/craft/blastn.trunc_half -outfmt 11	1	c994855b1cccf991	4b99724f194e543c
 E.blastn.badservice.f11	blastn	-import_search_strategy {ss}/craft/blastn.badservice -outfmt 11	3	149957b1269fe99d	a11af125f2e4f727

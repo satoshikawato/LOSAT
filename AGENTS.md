@@ -411,9 +411,12 @@ authoritative, current guidance for agent behavior in LOSAT.
   live path printed with `LOSAT_X_STATS` or `LOSAT_TIMING`).
 - No run-time comparison modes: no `LOSAT_X_<NAME>SHADOW` or `...VERIFY` variable. A check of the
   new path against the old one is a unit test.
-- Lifetime: a switch graduates at the first graduation check after it reaches `main`: on `dev` for 7
+- Lifetime: a switch graduates at the first graduation round after it reaches `main`: on `dev` for 7
   days and in two full-set platform-checks runs (push to `main`, weekly or dispatch) in which every
   `outputs (<id>)` job and the cross-platform compare passed and no `cargo test (<id>)` job failed.
+  One that became `always` counts from that change: its always-on form has to reach `main`. Each
+  promotion to `main` is followed by one round (Owner, 2026-12-31); `python3
+  scripts/graduation_round.py` lists the switches that are due.
   Graduation removes the variable and the tests' `=0` arms; an always-on switch also loses its
   previous code; a conditional or platform switch keeps its rule and fallback and moves to
   `GRADUATED` (its `x_reach!` marks and TSV row stay).
@@ -540,7 +543,12 @@ cd LOSAT && cargo build --release
 cd LOSAT && cargo test
 cd LOSAT && cargo clippy
 cd LOSAT && cargo fmt
+python3 LOSAT/tests/run_checks.py          # the read-only checks of CI (`rust lint`), side by side
+python3 LOSAT/tests/run_checks.py --tests  # the tests of the Python tools
 ```
+
+A new check is a row of `CHECKS` in `LOSAT/tests/run_checks.py`; a new `test_*.py` file of
+`LOSAT/tests/` or `tests/` needs no row (neither needs a workflow edit).
 
 ## Testing Expectations
 
@@ -579,7 +587,9 @@ cd LOSAT && cargo fmt
   `build_global`, the global allocator `#[global_allocator]`) gets its own `[[test]]` in `LOSAT/Cargo.toml` instead, since the tests of a suite
   share one process; `tests/suite_layout.rs` checks both. An integration test reaches the engine
   through `losat::api` and the `losat` binary only (every other module is `pub(crate)`); a test of
-  an engine item that `api` does not expose lives in the crate, as above.
+  an engine item that `api` does not expose lives in the crate, as above. A new test file starts `losat`
+  through `crate::support::losat()` (`LOSAT/tests/support`), not with its own `env!("CARGO_BIN_EXE_losat")` or an older
+  `*_support` module; only the files that did so on dev may keep it (`check_support_module.py` compares with the base commit).
 - Integration tests must compare output with NCBI BLAST+ and verify hit counts,
   bit scores, E-values, and coordinates, on real short and long sequences.
 - NCBI BLAST+ execution is allowed only as a comparison oracle during testing

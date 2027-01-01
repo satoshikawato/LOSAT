@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 fn filter_of(num_oids: u32, included: &[u32]) -> OidFilter {
     let mut words = vec![0u64; (num_oids as usize).div_ceil(64)];
@@ -8,17 +9,9 @@ fn filter_of(num_oids: u32, included: &[u32]) -> OidFilter {
     OidFilter::new(words, num_oids)
 }
 
-/// A deterministic pseudo-random sequence (xorshift).
-fn next(state: &mut u64) -> u64 {
-    *state ^= *state << 13;
-    *state ^= *state >> 7;
-    *state ^= *state << 17;
-    *state
-}
-
 #[test]
 fn rank_select_and_runs_agree_with_a_list() {
-    let mut state = 0x2026_1030_u64;
+    let mut random = Random::xorshift(0x2026_1030);
     for &(num_oids, per_mille) in &[
         (1u32, 1000u64),
         (63, 500),
@@ -32,7 +25,7 @@ fn rank_select_and_runs_agree_with_a_list() {
         (20_000, 300),
     ] {
         let included: Vec<u32> = (0..num_oids)
-            .filter(|_| next(&mut state) % 1000 < per_mille)
+            .filter(|_| random.below(1000) < per_mille)
             .collect();
         let filter = filter_of(num_oids, &included);
         assert_eq!(filter.count() as usize, included.len(), "{num_oids}");
@@ -93,15 +86,15 @@ fn ncbi_check_or_find(
 
 #[test]
 fn the_range_and_ncbis_checks_agree_with_ncbis_loop() {
-    let mut state = 0x2026_1113_u64;
+    let mut random = Random::xorshift(0x2026_1113);
     for round in 0..400u32 {
         let num_oids = [0u32, 1, 5, 64, 65, 130, 700][(round % 7) as usize];
         let per_mille = [0u64, 300, 700, 1000][(round / 7 % 4) as usize];
         let listed: Vec<u32> = (0..num_oids)
-            .filter(|_| next(&mut state) % 1000 < per_mille)
+            .filter(|_| random.below(1000) < per_mille)
             .collect();
-        let end = (next(&mut state) % (u64::from(num_oids) + 1)) as u32;
-        let begin = (next(&mut state) % (u64::from(end) + 1)) as u32;
+        let end = random.below(u64::from(num_oids) + 1) as u32;
+        let begin = random.below(u64::from(end) + 1) as u32;
         let filter = filter_of(num_oids, &listed).with_range((begin, end));
         let included: Vec<u32> = listed
             .iter()
@@ -1505,9 +1498,9 @@ fn a_lookups_build_of_the_oid_list_owes_a_failed_search_no_line() {
 /// LOSAT's own reads of the titles and the taxids, which look through a database before its
 /// search (`taxdb_may_refuse`, the block search's title checks), stand for no read of NCBI: over
 /// `tests/db_search/dlz/dpigsl` each fails (`deflines`, `defline_taxids` and their two visits at a
-/// record with parsed Seq-ids, `visit_defline_set_taxids` at the list) and leaves no mark, so an
-/// error of the search's set-up after them owes no line (line DBID dlz-alias-sl, case B1 of review
-/// 2). The next read of the header as NCBI makes it marks.
+/// record with parsed Seq-ids) and leaves no mark, so an error of the search's set-up after them
+/// owes no line (line DBID dlz-alias-sl, case B1 of review 2). The next read of the header as NCBI
+/// makes it marks.
 #[test]
 fn the_reads_of_titles_and_taxids_before_a_search_mark_nothing() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dlz");
@@ -1517,7 +1510,7 @@ fn the_reads_of_titles_and_taxids_before_a_search_mark_nothing() {
     )
     .unwrap();
     assert!(!db.oid_list_cerr().is_empty());
-    let mut failed = [0_u32; 3];
+    let mut failed = [0_u32; 2];
     for range in db.header_ranges(crate::seqdb::HEADER_RANGE_SEQS) {
         db.visit_deflines(range, |_, read| {
             failed[0] += u32::from(read.is_err());
@@ -1525,10 +1518,6 @@ fn the_reads_of_titles_and_taxids_before_a_search_mark_nothing() {
         });
         db.visit_defline_taxids(range, |_, read| {
             failed[1] += u32::from(read.is_err());
-            true
-        });
-        db.visit_defline_set_taxids(range, |_, read| {
-            failed[2] += u32::from(read.is_err());
             true
         });
     }

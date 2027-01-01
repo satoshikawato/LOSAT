@@ -6,37 +6,14 @@
 //! docs/evidence/losat_web_e1a/capture_outputs.py.) The entry's own contract (its observer, its
 //! refusals, its errors) is checked in the crate, `LOSAT/src/api/local_blast_tests/blastn.rs`.
 
-mod run_local_support;
-
-use std::process::Command;
-
+use crate::support::reports::without_sam_cl;
+use crate::support::run_local::{cli_out_path, fixture_sequence, Files, TempFasta};
+use crate::support::run_local_bodies::{self as bodies, cli_format, cli_raw};
 use losat::api::{Outcome, Program};
-use run_local_support::{cli_out_path, fixture_sequence, Files, TempFasta, Written};
 
 const FORMATS: [&str; 12] = [
     "0", "6", "7", "8", "9", "12", "5", "15", "16", "11", "17", "17 SQ SR",
 ];
-
-/// The SAM document without the CL tag of its @PG line: the bytes from the `\tCL:` that follows
-/// `\n@PG\tID:0\tVN:2.17.0+` up to, not including, the first following `\tPN:blastn\n`; a
-/// document without the tag stays as it is (the rule of `db_search_fixtures.py strip_sam_cl`).
-fn without_sam_cl(document: &[u8]) -> Vec<u8> {
-    let find = |haystack: &[u8], needle: &[u8], from: usize| {
-        haystack[from..]
-            .windows(needle.len())
-            .position(|window| window == needle)
-            .map(|at| at + from)
-    };
-    let head: &[u8] = concat!("\n@PG\tID:0\tVN:LOSAT ", env!("CARGO_PKG_VERSION")).as_bytes();
-    let Some(at) = find(document, &[head, b"\tCL:"].concat(), 0) else {
-        return document.to_vec();
-    };
-    let start = at + head.len();
-    let Some(end) = find(document, b"\tPN:blastn\n", start + 4) else {
-        return document.to_vec();
-    };
-    [&document[..start], &document[end..]].concat()
-}
 
 #[test]
 fn the_sam_cl_rule_hides_the_command_line_and_nothing_else() {
@@ -115,47 +92,10 @@ impl Inputs {
         Files::new(Program::Blastn, &self.query.0, &self.subject.0).collect(formats, extra)
     }
 
-    /// `Files::write` (`api::run`, which gives the entry no hit records and no observer, as the
-    /// command line's call) of `formats`.
-    fn write(&self, formats: &[&str], extra: &[&str]) -> Written {
-        Files::new(Program::Blastn, &self.query.0, &self.subject.0).write(formats, extra)
-    }
-
     /// The CLI output file and standard error of one single-format run, with a SAM document's
     /// CL tag removed (`without_sam_cl`).
     fn cli(&self, outfmt: &str, extra: &[&str]) -> (Vec<u8>, Vec<u8>) {
-        let (bytes, stderr) = self.cli_raw(outfmt, extra);
-        // A SAM document of the CLI shows its command line in the @PG line, which `run_local`
-        // has not: the one rule of the SAM rows removes the tag (`without_sam_cl`).
-        let bytes = if outfmt.split_whitespace().next() == Some("17") {
-            without_sam_cl(&bytes)
-        } else {
-            bytes
-        };
-        (bytes, stderr)
-    }
-
-    /// The CLI output file and standard error of one single-format run, as written.
-    fn cli_raw(&self, outfmt: &str, extra: &[&str]) -> (Vec<u8>, Vec<u8>) {
-        let out = cli_out_path(&self.query.0, outfmt);
-        let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-            .arg("blastn")
-            .arg("-query")
-            .arg(&self.query.0)
-            .arg("-subject")
-            .arg(&self.subject.0)
-            .args(extra)
-            .arg("-outfmt")
-            .arg(outfmt)
-            .arg("-out")
-            .arg(&out)
-            .env_remove("LOSAT_TIMING")
-            .output()
-            .expect("run LOSAT CLI");
-        assert!(output.status.success(), "CLI failed: {output:?}");
-        let bytes = std::fs::read(&out).expect("CLI output");
-        let _ = std::fs::remove_file(&out);
-        (bytes, output.stderr)
+        cli_format("blastn", &self.query.0, &self.subject.0, outfmt, extra)
     }
 }
 
@@ -176,7 +116,7 @@ fn the_cli_writes_a_cl_tag_and_the_library_none() {
             .then(|| String::from_utf8_lossy(line).into_owned())
     };
     for outfmt in ["17", "17 SQ SR"] {
-        let (cli, _) = inputs.cli_raw(outfmt, &[]);
+        let (cli, _) = cli_raw("blastn", &inputs.query.0, &inputs.subject.0, outfmt, &[]);
         let line =
             tag(&cli).unwrap_or_else(|| panic!("the CLI document of {outfmt} has no CL tag"));
         let query = inputs.query.0.display().to_string();
@@ -206,43 +146,22 @@ fn the_cli_writes_a_cl_tag_and_the_library_none() {
 #[test]
 fn every_format_of_one_search_matches_the_cli_run_of_that_format() {
     let inputs = Inputs::new();
-    let mut row_counts = Vec::new();
-    for extra in [
-        &[][..],
-        &["-max_target_seqs", "1"][..],
-        &["-task", "blastn"][..],
-        &["-num_threads", "2"][..],
-        // The culling writer and pipe (`-culling_limit`) act on every path of the shared entry.
-        &["-culling_limit", "1"][..],
-    ] {
-        let together = inputs.collect(&FORMATS, extra);
-        let rows = together.reports[1].spans.iter().flatten().count();
-        assert_eq!(
-            together.hsps.len(),
-            rows,
-            "one hit record per outfmt 6 row {extra:?}"
-        );
-        row_counts.push(rows);
-        for (index, outfmt) in FORMATS.iter().enumerate() {
-            let alone = inputs.collect(&[outfmt], extra);
-            assert!(
-                together.reports[index].bytes == alone.reports[0].bytes,
-                "run_collect outfmt {outfmt} {extra:?}"
-            );
-            let (cli_output, cli_stderr) = inputs.cli(outfmt, extra);
-            assert!(
-                together.reports[index].bytes == cli_output,
-                "CLI outfmt {outfmt} {extra:?}"
-            );
-            assert_eq!(
-                together.diagnostics,
-                cli_stderr,
-                "warnings of {} formats equal those of the single-format CLI run {extra:?}",
-                FORMATS.len()
-            );
-        }
-    }
-    assert!(row_counts[0] > 0, "the fixture must produce hits");
+    let searches = bodies::every_format(
+        Program::Blastn,
+        "blastn",
+        &inputs.query.0,
+        &inputs.subject.0,
+        &FORMATS,
+        &[
+            &[],
+            &["-max_target_seqs", "1"],
+            &["-task", "blastn"],
+            &["-num_threads", "2"],
+            // The culling writer and pipe (`-culling_limit`) act on every path of the shared entry.
+            &["-culling_limit", "1"],
+        ],
+    );
+    let row_counts: Vec<usize> = searches.iter().map(|search| search.hsps.len()).collect();
     assert!(
         row_counts[1] < row_counts[0],
         "-max_target_seqs 1 must drop a subject of this fixture: {row_counts:?}"
@@ -262,38 +181,14 @@ fn custom_tabular_formats_of_one_search_match_the_cli_run_of_that_format() {
         "6 delim=, std",
     ];
     let inputs = Inputs::new();
-    for extra in [
-        &[][..],
-        &["-task", "blastn"][..],
-        &["-num_threads", "2"][..],
-    ] {
-        let together = inputs.collect(&CUSTOM, extra);
-        // The CLI's call has neither hit records nor an observer: `run` makes that call.
-        let written = inputs.write(&CUSTOM, extra);
-        written.result.as_ref().expect("run");
-        for (index, outfmt) in CUSTOM.iter().enumerate() {
-            assert!(
-                !together.reports[index].bytes.is_empty(),
-                "outfmt {outfmt:?}"
-            );
-            let alone = inputs.collect(&[outfmt], extra);
-            assert!(
-                together.reports[index].bytes == alone.reports[0].bytes,
-                "run_collect outfmt {outfmt:?} {extra:?}"
-            );
-            let (cli_output, cli_stderr) = inputs.cli(outfmt, extra);
-            assert!(
-                written.outputs[index] == cli_output,
-                "run outfmt {outfmt:?} {extra:?}"
-            );
-            assert_eq!(written.diagnostics, cli_stderr, "run {outfmt:?} {extra:?}");
-            assert!(
-                together.reports[index].bytes == cli_output,
-                "CLI outfmt {outfmt:?} {extra:?}"
-            );
-            assert_eq!(together.diagnostics, cli_stderr, "{outfmt:?} {extra:?}");
-        }
-    }
+    bodies::custom_tabular(
+        Program::Blastn,
+        "blastn",
+        &inputs.query.0,
+        &inputs.subject.0,
+        &CUSTOM,
+        &[&[], &["-task", "blastn"], &["-num_threads", "2"]],
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-274,299-300
@@ -341,78 +236,5 @@ fn an_invalid_query_after_the_first_batch_is_reported_with_its_batch() {
 // query gets its warning before its report, which has no hits, and is counted.
 #[test]
 fn records_without_residues_are_kept_with_ncbis_warnings() {
-    let genome = fixture_sequence("LC738884.fasta");
-    let inputs = Inputs {
-        query: TempFasta::new(
-            "blastn_empty_records_query.fna",
-            &[
-                ("q1", &genome[0..2_000]),
-                ("q2 empty two", b""),
-                ("q3", &genome[10_000..12_000]),
-            ],
-        ),
-        subject: TempFasta::new(
-            "blastn_empty_records_subject.fna",
-            &[
-                ("s1", &genome[0..5_000]),
-                ("s2 no letters", b""),
-                ("s3", &genome[9_000..13_000]),
-            ],
-        ),
-    };
-    let run = inputs.collect(&FORMATS, &[]);
-    assert_eq!(
-        String::from_utf8_lossy(&run.diagnostics),
-        "Warning: [blastn] Subject_2 s2 no letters: Subject sequence contains no data\n\
-         Warning: [blastn] Query_2 q2 empty two: Sequence contains no data \n"
-    );
-    let pairwise = String::from_utf8_lossy(&run.reports[0].bytes);
-    assert!(
-        pairwise.contains("3 sequences; 9,000 total letters"),
-        "{pairwise}"
-    );
-    assert!(
-        pairwise.contains("Query= q2 empty two\n\nLength=0\n\n\n***** No hits found *****\n"),
-        "{pairwise}"
-    );
-    let tabular = String::from_utf8_lossy(&run.reports[1].bytes);
-    assert!(
-        tabular.lines().any(|row| row.starts_with("q1\ts1\t")),
-        "{tabular}"
-    );
-    assert!(
-        tabular.lines().any(|row| row.starts_with("q3\ts3\t")),
-        "{tabular}"
-    );
-    assert!(
-        !tabular.contains("q2") && !tabular.contains("s2"),
-        "{tabular}"
-    );
-    let commented = String::from_utf8_lossy(&run.reports[2].bytes);
-    assert!(
-        commented.contains("# Query: q2 empty two\n# Database: ")
-            && commented.contains("# BLAST processed 3 queries\n"),
-        "{commented}"
-    );
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1431-1452
-    // The warnings go with the first format (outfmt 0 here); outfmt 5, 8, 9 and 12 write no query
-    // result warnings, so their CLI runs equal `run_local` with that format alone (outfmt 15 and 16
-    // return the same way, `x_PrintStructuredReport`).
-    for (index, outfmt) in FORMATS.into_iter().enumerate() {
-        let (cli_output, cli_stderr) = inputs.cli(outfmt, &[]);
-        assert_eq!(run.reports[index].bytes, cli_output, "outfmt {outfmt}");
-        if matches!(
-            outfmt,
-            "5" | "8" | "9" | "11" | "12" | "15" | "16" | "17" | "17 SQ SR"
-        ) {
-            let alone = inputs.collect(&[outfmt], &[]);
-            assert_eq!(
-                String::from_utf8_lossy(&alone.diagnostics),
-                "Warning: [blastn] Subject_2 s2 no letters: Subject sequence contains no data\n"
-            );
-            assert_eq!(alone.diagnostics, cli_stderr, "outfmt {outfmt}");
-        } else {
-            assert_eq!(run.diagnostics, cli_stderr, "outfmt {outfmt}");
-        }
-    }
+    bodies::records_without_residues(Program::Blastn, "blastn", &FORMATS);
 }

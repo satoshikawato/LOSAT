@@ -28,12 +28,14 @@
 //! D2, `unsearched.*`).
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
+#[cfg(target_os = "linux")]
+use std::process::Stdio;
 
-mod temp_support;
-use temp_support::empty_home;
-
-const BIN: &str = env!("CARGO_BIN_EXE_losat");
+use crate::support::reports::short_btd::expected_short_btd;
+use crate::support::reports::{in_losat_words, merged_on_pipe};
+use crate::support::temp::empty_home;
+use crate::support::{fixture, scratch, test_file, TempPath};
 
 /// The taxonomy database's text of B's lookup (`offset_last_past_end`).
 #[cfg(unix)]
@@ -89,27 +91,16 @@ const CASES: &[Case] = &[
     },
 ];
 
-fn manifest() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
-
 /// A fresh directory of the target's temporary space.
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "losat-tax-report-streams-{}-{name}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn run_dir(name: &str) -> TempPath {
+    scratch(&format!("losat-tax-report-streams-{name}"))
 }
 
 /// A query file in `dir` of two queries, q1 and q2, each the sequence of the record `record`
 /// (under `tests/db_search/ids`), the first (`second_titled`: the second) with a title of
 /// `title` bytes of "abcdefg" words.
 fn titled_query(record: &str, title: usize, second_titled: bool, dir: &Path) -> PathBuf {
-    let record =
-        std::fs::read_to_string(manifest().join("tests/db_search/ids").join(record)).unwrap();
+    let record = std::fs::read_to_string(test_file("db_search/ids").join(record)).unwrap();
     let sequence = record.split_once('\n').unwrap().1.trim_end();
     let words = "abcdefg ".repeat(title / 8 + 1);
     let title = words[..title].trim_end();
@@ -127,29 +118,14 @@ fn titled_query(record: &str, title: usize, second_titled: bool, dir: &Path) -> 
 }
 
 /// The command of `program` at `threads` threads, in `tests/db_search` (which holds the
-/// databases), with the home `dir` and none of the caller's variables that change a run.
+/// databases), with the home `dir`.
 fn losat(program: &str, dir: &Path, threads: &str) -> Command {
-    let mut command = Command::new(BIN);
+    let mut command = crate::support::losat();
+    // `prlimit --fsize` and a full device limit what the run writes: no worker log.
+    command.env_remove("LOSAT_BLASTX_WORKER_LOG");
     command
-        .current_dir(manifest().join("tests/db_search"))
+        .current_dir(test_file("db_search"))
         .args([program, "-num_threads", threads]);
-    for (variable, _) in std::env::vars() {
-        // `LOSAT_BLASTX_WORKER_LOG` stays (set below to a file of the case).
-        if variable.starts_with("LOSAT_X_")
-            || variable.starts_with("NCBI")
-            || matches!(
-                variable.as_str(),
-                "BATCH_SIZE" | "BLASTDB" | "CHUNK_SIZE" | "PRE_FETCH_SEQS_LIMIT"
-            )
-        {
-            command.env_remove(variable);
-        }
-    }
-    // The probe of an `--all-features` binary goes to a file of the case (set whether or not the
-    // caller's environment names one: the probe needs a name at 2 threads and more):
-    // `prlimit --fsize` limits every file the run writes, and the caller's log may already be
-    // past the room.
-    command.env("LOSAT_BLASTX_WORKER_LOG", dir.join("worker.log"));
     empty_home(&mut command, dir);
     command
 }
@@ -215,38 +191,23 @@ fn under_fsize(command: &Command, room: u64, stdout: Stdio) -> std::process::Out
     output
 }
 
-/// The bytes of standard output and standard error of `command`, in one pipe (as `2>&1 | cat`),
-/// and its exit status.
-fn merged(mut command: Command) -> (Vec<u8>, Option<i32>) {
-    use std::io::Read;
-    let (mut reader, writer) = std::io::pipe().unwrap();
-    command
-        .stdout(Stdio::from(writer.try_clone().unwrap()))
-        .stderr(Stdio::from(writer));
-    let mut child = command.spawn().expect("run LOSAT CLI");
-    // The parent's ends of the pipe go with the command.
-    drop(command);
-    let mut bytes = Vec::new();
-    reader.read_to_end(&mut bytes).unwrap();
-    (bytes, child.wait().unwrap().code())
-}
-
 /// NCBI's frozen bytes of the fixture `name` in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
 fn ncbi_fixture(name: &str) -> Vec<u8> {
-    losat::wording::losat_output_bytes(&fixture(name)).into_owned()
+    in_losat_words(&fixture("tax_report_streams").join(name))
 }
 
 /// NCBI's bytes of the `-out /dev/stdout` fixture `name` (`ncbi_fixture`, NCBI's run on Linux) on
-/// this host, whose texts on standard error are `error`. NCBI's macOS build: the `-out` file's
+/// this host, whose texts on standard error are `error`, with the one warning of `losat`, the run's
+/// output, for them (`expected_short_btd`). NCBI's macOS build: the `-out` file's
 /// buffer (libc++'s over a C `FILE` of the pipe's `st_blksize`, 16,384 bytes) writes nothing before
 /// the report's 16,385th byte (`mac_file_buffer`), which these reports (8,712 to 8,718 bytes) do
 /// not reach, so every text on standard error comes first, in its order, and the report at the
 /// exit.
 #[cfg(unix)]
-fn ncbi_out_fixture(name: &str, error: &str) -> Vec<u8> {
+fn ncbi_out_fixture(name: &str, error: &str, losat: &[u8]) -> Vec<u8> {
     let linux = ncbi_fixture(name);
     if !cfg!(target_os = "macos") {
-        return linux;
+        return expected_short_btd(&linux, losat);
     }
     let linux = String::from_utf8(linux).unwrap();
     let report = linux.replace(error, "");
@@ -256,18 +217,8 @@ fn ncbi_out_fixture(name: &str, error: &str) -> Vec<u8> {
         0,
         "{name}: the report reaches a write of the -out buffer on a pipe of {blksize}-byte blocks"
     );
-    [error.repeat(linux.matches(error).count()), report]
-        .concat()
-        .into_bytes()
-}
-
-fn fixture(name: &str) -> Vec<u8> {
-    std::fs::read(
-        manifest()
-            .join("tests/fixtures/tax_report_streams")
-            .join(name),
-    )
-    .unwrap()
+    let mac = [error.repeat(linux.matches(error).count()), report].concat();
+    expected_short_btd(mac.as_bytes(), losat)
 }
 
 /// `-out /dev/stdout` with standard error in the same pipe: the `-out` file's buffer is not
@@ -278,12 +229,12 @@ fn fixture(name: &str) -> Vec<u8> {
 fn the_out_files_buffer_writes_at_the_end_of_ncbis_insertions() {
     for case in CASES {
         for threads in ["1", "4"] {
-            let dir = scratch(&format!("{}-out-{threads}", case.name));
-            let (bytes, exit) = merged(command(case, &dir, threads, &["-out", "/dev/stdout"]));
-            std::fs::remove_dir_all(&dir).unwrap();
+            let dir = run_dir(&format!("{}-out-{threads}", case.name));
+            let (exit, bytes) =
+                merged_on_pipe(command(case, &dir, threads, &["-out", "/dev/stdout"]));
             assert_eq!(exit, Some(0), "{}", case.name);
             assert!(
-                bytes == ncbi_out_fixture(&format!("{}.out.txt", case.name), OFFSET_ERROR),
+                bytes == ncbi_out_fixture(&format!("{}.out.txt", case.name), OFFSET_ERROR, &bytes),
                 "{} at {threads} threads:\n{}",
                 case.name,
                 String::from_utf8_lossy(&bytes)
@@ -298,12 +249,15 @@ fn the_out_files_buffer_writes_at_the_end_of_ncbis_insertions() {
 fn the_standard_outputs_texts_come_after_the_report_before_them() {
     for case in CASES {
         for threads in ["1", "4"] {
-            let dir = scratch(&format!("{}-stdout-{threads}", case.name));
-            let (bytes, exit) = merged(command(case, &dir, threads, &[]));
-            std::fs::remove_dir_all(&dir).unwrap();
+            let dir = run_dir(&format!("{}-stdout-{threads}", case.name));
+            let (exit, bytes) = merged_on_pipe(command(case, &dir, threads, &[]));
             assert_eq!(exit, Some(0), "{}", case.name);
             assert!(
-                bytes == ncbi_fixture(&format!("{}.stdout.txt", case.name)),
+                bytes
+                    == expected_short_btd(
+                        &ncbi_fixture(&format!("{}.stdout.txt", case.name)),
+                        &bytes
+                    ),
                 "{} at {threads} threads:\n{}",
                 case.name,
                 String::from_utf8_lossy(&bytes)
@@ -320,18 +274,23 @@ fn the_standard_outputs_texts_come_after_the_report_before_them() {
 #[test]
 fn a_full_out_file_fails_where_ncbis_buffer_writes() {
     for case in CASES {
-        let dir = scratch(&format!("{}-fsize", case.name));
+        let dir = run_dir(&format!("{}-fsize", case.name));
         let out = dir.join("report.out");
         let report = command(case, &dir, "1", &["-out", out.to_str().unwrap()]);
         let output = under_fsize(&report, case.fsize.room, Stdio::null());
         let written = std::fs::read(&out).unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(
             (
                 output.status.code(),
                 String::from_utf8_lossy(&output.stderr)
             ),
-            (Some(case.fsize.exit), case.fsize.stderr.concat().into()),
+            (
+                Some(case.fsize.exit),
+                String::from_utf8_lossy(&expected_short_btd(
+                    case.fsize.stderr.concat().as_bytes(),
+                    &output.stderr
+                ))
+            ),
             "{}",
             case.name
         );
@@ -358,7 +317,7 @@ fn a_full_out_file_fails_where_ncbis_buffer_writes() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_query_without_warnings_leaves_standard_output_held() {
-    let dir = scratch("blastx-tie");
+    let dir = run_dir("blastx-tie");
     let query = titled_query("txr_q.fna", 3800, false, &dir);
     let out = dir.join("stdout");
     let run = search("blastx", "txr_p", &query, "good", &dir, "1", &[]);
@@ -368,7 +327,6 @@ fn a_query_without_warnings_leaves_standard_output_held() {
         Stdio::from(std::fs::File::create(&out).unwrap()),
     );
     let written = std::fs::read(&out).unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(
         (
             output.status.code(),
@@ -397,7 +355,7 @@ fn a_blastx_strategy_report_is_written_where_ncbis_buffer_writes_it() {
         ("blastx_strategy.stdout.txt", &[][..]),
     ] {
         for threads in ["1", "4"] {
-            let dir = scratch(&format!("blastx-strategy-{}-{threads}", options.len()));
+            let dir = run_dir(&format!("blastx-strategy-{}-{threads}", options.len()));
             let query = titled_query("txr_q.fna", 7441, true, &dir);
             let strategy = dir.join("search.strategy");
             let mut run = search(
@@ -410,12 +368,11 @@ fn a_blastx_strategy_report_is_written_where_ncbis_buffer_writes_it() {
                 options,
             );
             run.arg("-export_search_strategy").arg(&strategy);
-            let (bytes, exit) = merged(run);
-            std::fs::remove_dir_all(&dir).unwrap();
+            let (exit, bytes) = merged_on_pipe(run);
             assert_eq!(exit, Some(0), "{name}");
             let want = match options.is_empty() {
-                true => ncbi_fixture(name),
-                false => ncbi_out_fixture(name, &OFFSET_ERROR.replace("blastp", "blastx")),
+                true => expected_short_btd(&ncbi_fixture(name), &bytes),
+                false => ncbi_out_fixture(name, &OFFSET_ERROR.replace("blastp", "blastx"), &bytes),
             };
             assert!(
                 bytes == want,
@@ -433,7 +390,8 @@ fn a_blastx_strategy_report_is_written_where_ncbis_buffer_writes_it() {
 /// held the run's output for that title from the start), or `q3 cafe`; written into `dir`.
 #[cfg(unix)]
 fn hold_error_query(dir: &Path, replaced: bool) -> PathBuf {
-    let query = String::from_utf8(fixture("blastx_hold_error.fna")).unwrap();
+    let query =
+        std::fs::read_to_string(fixture("tax_report_streams/blastx_hold_error.fna")).unwrap();
     let path = dir.join("query.fna");
     std::fs::write(
         &path,
@@ -478,7 +436,7 @@ fn hold_error_run(dir: &Path, threads: &str, replaced: bool) -> Command {
 #[cfg(unix)]
 #[test]
 fn a_blastx_strategy_run_that_ends_in_ncbis_error_writes_ncbis_order() {
-    let db = std::fs::canonicalize(manifest().join("tests/db_search")).unwrap();
+    let db = std::fs::canonicalize(test_file("db_search")).unwrap();
     let expected = String::from_utf8(ncbi_fixture("blastx_hold_error.txt"))
         .unwrap()
         .replace("{DB}", db.to_str().unwrap());
@@ -486,9 +444,8 @@ fn a_blastx_strategy_run_that_ends_in_ncbis_error_writes_ncbis_order() {
     let expected = losat::wording::losat_text(&expected).into_owned();
     for replaced in [true, false] {
         for threads in ["1", "4"] {
-            let dir = scratch(&format!("blastx-hold-error-{replaced}-{threads}"));
-            let (bytes, exit) = merged(hold_error_run(&dir, threads, replaced));
-            std::fs::remove_dir_all(&dir).unwrap();
+            let dir = run_dir(&format!("blastx-hold-error-{replaced}-{threads}"));
+            let (exit, bytes) = merged_on_pipe(hold_error_run(&dir, threads, replaced));
             assert_eq!(exit, Some(2), "replaced {replaced} at {threads} threads");
             assert!(
                 bytes == expected.as_bytes(),
@@ -513,7 +470,7 @@ fn a_blastx_strategy_run_on_a_full_standard_output_reports_the_failed_write() {
     const WARNING: &str = "Warning: [blastx] Examining 5 or more matches is recommended\n";
     const FAILURE: &str = "terminate called after throwing an instance of 'std::__ios_failure'\n  what():  basic_ios::clear: iostream error\n";
     for replaced in [true, false] {
-        let dir = scratch(&format!("blastx-hold-full-{replaced}"));
+        let dir = run_dir(&format!("blastx-hold-full-{replaced}"));
         let output = hold_error_run(&dir, "1", replaced)
             .stdout(
                 std::fs::OpenOptions::new()
@@ -523,7 +480,6 @@ fn a_blastx_strategy_run_on_a_full_standard_output_reports_the_failed_write() {
             )
             .output()
             .expect("run LOSAT CLI");
-        std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(
             (
                 std::os::unix::process::ExitStatusExt::signal(&output.status),
@@ -560,7 +516,7 @@ fn unsearched_refusal(program: &str) -> String {
 #[cfg(unix)]
 #[test]
 fn a_query_batch_that_ncbi_does_not_search_is_refused_after_its_length_line() {
-    let ids = manifest().join("tests/db_search/ids");
+    let ids = test_file("db_search/ids");
     let invalid = |dir: &Path, letter: char| {
         let path = dir.join(format!("{letter}.fa"));
         let name = match letter {
@@ -599,7 +555,7 @@ fn a_query_batch_that_ncbi_does_not_search_is_refused_after_its_length_line() {
         ("bxmix", "blastx", false),
     ] {
         for threads in ["1", "4"] {
-            let dir = scratch(&format!("unsearched-{name}-{threads}"));
+            let dir = run_dir(&format!("unsearched-{name}-{threads}"));
             let (query, subject) = match name {
                 "bn" | "tbx" => (invalid(&dir, 'N'), Some("txr_q.fna")),
                 "bp" => (invalid(&dir, 'X'), Some("txr_q.faa")),
@@ -618,8 +574,7 @@ fn a_query_batch_that_ncbi_does_not_search_is_refused_after_its_length_line() {
             if name == "bx" {
                 run.env("BATCH_SIZE", "1");
             }
-            let (bytes, exit) = merged(run);
-            std::fs::remove_dir_all(&dir).unwrap();
+            let (exit, bytes) = merged_on_pipe(run);
             let mut expected = ncbi_fixture(&format!("unsearched.{name}.txt"));
             if refused {
                 expected.extend_from_slice(unsearched_refusal(&program.to_uppercase()).as_bytes());

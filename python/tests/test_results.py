@@ -10,7 +10,7 @@ from concurrent.futures import ProcessPoolExecutor
 import pylosat
 import pytest
 from conftest import CASES, FASTA, fasta
-from pylosat import Database, Hsp, HspTable, Outcome, Search, SearchError, Sequences, TableRow
+from pylosat import Database, Hsp, HspTable, Outcome, Search, Sequences, TableRow
 
 DEFAULT_REPORT = (
     "qaccver saccver pident length mismatch gapopen qstart qend sstart send evalue bitscore"
@@ -41,6 +41,7 @@ def test_a_table_is_a_sequence_of_hsps(blastp):
     assert isinstance(hsps[0], Hsp)
     assert hsps[-1] == hsps[len(hsps) - 1]
     assert [hsp.index for hsp in hsps] == list(range(len(hsps)))
+    assert next(reversed(hsps)) == hsps[-1]
     assert hsps[1:3][0] == hsps[1]
     assert len(hsps[1:3]) == 2
     assert len(hsps[5:5]) == 0
@@ -147,6 +148,28 @@ def test_a_table_of_no_hits():
 def test_bytes_that_are_no_table_are_refused():
     with pytest.raises(ValueError):
         HspTable(b"not a stream")
+
+
+def test_a_damaged_stream_is_refused_or_read(blastp):
+    """One flipped bit in each byte of a table's stream: `ValueError`, or a table that works.
+
+    Its values are the same or others.
+    """
+    stream = blastp.hsps[:2].__reduce__()[1][0]
+    refused = 0
+    for at in range(len(stream)):
+        damaged = bytearray(stream)
+        damaged[at] ^= 1 << at % 8
+        try:
+            table = HspTable(bytes(damaged))
+        except ValueError:
+            refused += 1
+        else:
+            assert pickle.loads(pickle.dumps(table)) == table
+            for hsp in table:
+                assert repr(hsp) and isinstance(hsp.query_range, slice)
+                assert len([hsp[name] for name in table.columns]) == len(blastp.hsps.columns)
+    assert 0 < refused < len(stream)
 
 
 def search_in_another_process(fasta_text: str) -> Outcome:
@@ -463,12 +486,11 @@ def test_a_subject_without_a_row_in_the_table_has_none():
     assert subject.row is None
 
 
-def test_database_sequences_joined_but_not_copies_have_the_values_of_their_row():
-    # gb|AF000040.1| and gb|AF000040| of njoined follow each other in the query's hits and have
-    # Seq-align ids that NCBI BLAST+ takes for one sequence, which its table shows in one row: both
-    # have that row's values, those of NCBI BLAST+ 2.17.0 (joined.blastn of
-    # tests/fixtures/db_search/joined_rows.ncbi.txt). Outfmt 0 itself, which writes the names and
-    # the letters of the two, is refused (tests/db_search_manifest: db.id.blastn.joined.*).
+def test_database_sequences_whose_ids_match_have_a_row_each():
+    # gb|AF000040.1| and gb|AF000040| of njoined follow each other in the query's hits. NCBI BLAST+
+    # 2.17.0 takes their Seq-align ids for one sequence and shows them in one row; with another id for
+    # one of them it shows two rows of these values, as BLASTN writes them (joined.blastn of
+    # tests/fixtures/db_search/joined_rows.ncbi.txt).
     search = Search("blastn")
     records = (
         Sequences.from_fasta(engine_file("seqid/fasta/qnucl.fa")),
@@ -479,17 +501,16 @@ def test_database_sequences_joined_but_not_copies_have_the_values_of_their_row()
     assert [(q_idx, s_idx) for q_idx, s_idx, *_ in rows] == [(0, 1), (0, 0)]
     for *_, row in rows:
         text = row.text()
-        assert (text.max_score, text.total_score) == ("608", "1217")
+        assert (text.max_score, text.total_score) == ("608", "608")
         assert (text.query_cover, text.e_value) == ("88%", "3e-178")
         assert round(row.percent_identity) == 93
     assert reported.reports[0].bytes == search.run(*records, outfmt="6").reports[0].bytes
     assert subject_rows(search.run(*records, subject_rows=True).queries()) == rows
     batches = search.batches(*records, subject_rows=True)
     assert [row for batch in batches for row in subject_rows(batch.queries())] == rows
-    for asked in (False, True):
-        with pytest.raises(SearchError) as refusal:
-            search.run(*records, outfmt="0", subject_rows=asked)
-        assert "have Seq-align ids that NCBI BLAST+ takes for one sequence" in str(refusal.value)
+    written = search.run(*records, outfmt="0", subject_rows=True)
+    assert subject_rows(written.queries()) == rows
+    assert written.reports[0].bytes == search.run(*records, outfmt="0").reports[0].bytes
 
 
 def test_each_round_of_psiblast_has_the_rows_of_its_hit_list():

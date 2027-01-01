@@ -147,7 +147,7 @@ Query  121  CCAGACTTGAGTACTCACTTATGTCGGACaaaaaaaataaaaaaataaaaaaataaaaaa  180
             ||||||||||||||||||||||||||||||||||||| ||||||| ||||||| ||||||
 Sbjct  605  CCAGACTTGAGTACTCACTTATGTCGGACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA  664
 
-Query  181  ataaaaaaataaaaaaataaaaaaataaaaaaatTTATTGGTGGGGCTATTGGATCGCGA  240
+Query  181  ataaaaaaataaaaaaataaaaaaataaaaaaaTTTATTGGTGGGGCTATTGGATCGCGA  240
             | ||||||| ||||||| ||||||| ||||||| ||||||||||||||||||||||||||
 Sbjct  665  AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATTATTGGTGGGGCTATTGGATCGCGA  724
 
@@ -309,7 +309,7 @@ Query  121  CAACTAGCGACGGCCTCGGAGTCCTGCCTTaaaaaaataaaaaaataaaaaaataaaaaa  180
             ||||||||||||||||||||||||||||||||||||| ||||||| ||||||| ||||||
 Sbjct  605  CAACTAGCGACGGCCTCGGAGTCCTGCCTTAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA  664
 
-Query  181  ataaaaaaataaaaaaataaaaaaataaaaaaatTGCTATAAAAGCATCTGTGGTGGCTC  240
+Query  181  ataaaaaaataaaaaaataaaaaaataaaaaaaTTGCTATAAAAGCATCTGTGGTGGCTC  240
             | ||||||| ||||||| ||||||| ||||||| ||||||||||||||||||||||||||
 Sbjct  665  AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATGCTATAAAAGCATCTGTGGTGGCTC  724
 
@@ -471,7 +471,7 @@ Query  121  CTTACCCACCTCGTGTTCGTAGGTCCCGGTaaaaaaataaaaaaataaaaaaataaaaaa  180
             ||||||||||||||||||||||||||||||||||||| ||||||| ||||||| ||||||
 Sbjct  605  CTTACCCACCTCGTGTTCGTAGGTCCCGGTAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA  664
 
-Query  181  ataaaaaaataaaaaaataaaaaaataaaaaaataTTGTTATGTTTTTGTTTTTGGATAT  240
+Query  181  ataaaaaaataaaaaaataaaaaaataaaaaaaTATTGTTATGTTTTTGTTTTTGGATAT  240
             | ||||||| ||||||| ||||||| ||||||| ||||||||||||||||||||||||||
 Sbjct  665  AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATTGTTATGTTTTTGTTTTTGGATAT  724
 
@@ -633,7 +633,7 @@ Query  121  GGACCGCCGTATGACTAGCTGACTAGGCAGaaaaaaataaaaaaataaaaaaataaaaaa  180
             ||||||||||||||||||||||||||||||||||||| ||||||| ||||||| ||||||
 Sbjct  605  GGACCGCCGTATGACTAGCTGACTAGGCAGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA  664
 
-Query  181  ataaaaaaataaaaaaataaaaaaataaaaaaatGGCCCCGGAACCGTCTGTCGGTGACA  240
+Query  181  ataaaaaaataaaaaaataaaaaaataaaaaaaTGGCCCCGGAACCGTCTGTCGGTGACA  240
             | ||||||| ||||||| ||||||| ||||||| ||||||||||||||||||||||||||
 Sbjct  665  AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGGCCCCGGAACCGTCTGTCGGTGACA  724
 

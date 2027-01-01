@@ -501,9 +501,22 @@ pub struct DeltaOptions {
     /// The domain search's arguments: rpsblast's on `-rpsdb`, with the E-value of the domain
     /// search and the query's lower-case masking.
     pub domain: Box<BlastpArgs>,
+    /// What the searches of the run share of the domain search (`blast_engine::DomainRun`): the
+    /// settings of the run's start and the held domain database.
+    pub(crate) domain_run: super::blast_engine::DomainRun,
 }
 
 impl BlastpArgs {
+    /// The `-db` value as NCBI keeps it (white space at its ends removed), `None` for a
+    /// search of `-subject`.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2472-2476
+    pub fn database_name(&self) -> Option<Vec<u8>> {
+        self.db.as_deref().map(|db| {
+            crate::seqdb::db_argument_name_bytes(&crate::utils::os_bytes::os_str_bytes(db)).to_vec()
+        })
+    }
+
     // No NCBI counterpart: NCBI's command line runs one search of one format.
     /// These arguments for a later search of their call, which reads its queries apart from the
     /// call's first (`api::local_blast::ReportOutputs::search_spans_apart`): its search strategy
@@ -728,8 +741,9 @@ pub struct ResolvedBlastpArgs {
     /// -max_target_seqs value, -num_descriptions and -num_alignments, or 500 and 250.
     pub num_descriptions: usize,
     pub num_alignments: usize,
-    /// The width of the pairwise alignment rows (`m_LineLength`): `-line_length`, or 60.
-    pub line_length: usize,
+    /// The formatting handler's options as given, of which each format's report takes its own
+    /// (`FormattingArgs::of_format`): the width of the rows of a pairwise report.
+    pub formatting: crate::blastinput::report_counts::FormattingArgs,
     /// `-sorthits` and `-sorthsps` of the pairwise report (`FormattingArgs::report_sort`):
     /// blastp's; none for psiblast and rpsblast, which read them and sort nothing.
     pub sort: crate::report::hit_sort::ReportSort,
@@ -1040,6 +1054,14 @@ impl ResolvedBlastpArgs {
         }
     }
 
+    /// Whether the call is a domain section of `-show_domain_hits` that is a pairwise report in the
+    /// run's BLAST archive (`blast_engine::section_in_archive`).
+    pub(crate) fn section_in_archive(&self) -> bool {
+        self.domain_formatter
+            .as_deref()
+            .is_some_and(|formatter| formatter.in_archive)
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
     /// The matrix that the reports count the positives with and show the middle line of: the
     /// formatter's, which is deltablast's `-matrix` for a domain section of `-show_domain_hits`
@@ -1059,22 +1081,32 @@ impl ResolvedBlastpArgs {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:213-218
     /// The matrix name as typed for the reports (outfmt 5 `<Parameters_matrix>` and its score
     /// matrix lookup): deltablast's `-matrix` for a domain section of `-show_domain_hits`
-    /// (`domain_formatter`), the search's otherwise.
+    /// (`domain_formatter`), the last volume's for rpsblast (`RpsSearch::shown`), the search's
+    /// otherwise.
     pub(crate) fn shown_matrix_name(&self) -> &str {
-        self.domain_formatter
-            .as_deref()
-            .map_or(self.matrix_name.as_str(), |formatter| {
-                formatter.matrix_name.as_str()
-            })
+        match (self.domain_formatter.as_deref(), self.rps_search.as_deref()) {
+            (Some(formatter), _) => &formatter.matrix_name,
+            (None, Some(rps)) => &rps.shown.name,
+            (None, None) => &self.matrix_name,
+        }
+    }
+
+    /// The gap costs (existence, extension) that the reports show with `shown_matrix_name`.
+    pub(crate) fn shown_gap_costs(&self) -> (i32, i32) {
+        match (self.domain_formatter.as_deref(), self.rps_search.as_deref()) {
+            (Some(formatter), _) => (formatter.gap_open, formatter.gap_extend),
+            (None, Some(rps)) => (rps.shown.spec.gap_open, rps.shown.spec.gap_extend),
+            (None, None) => (self.scoring.gap_open, self.scoring.gap_extend),
+        }
     }
 
     /// `shown_matrix_name` in bytes: a name that is not UTF-8 is printed as typed in the pairwise
     /// report's epilog. (A domain section's is one of the tables, a gapped search's.)
     pub(crate) fn shown_matrix_bytes(&self) -> &[u8] {
-        match self.domain_formatter.as_deref() {
-            Some(formatter) => formatter.matrix_name.as_bytes(),
-            None => &self.matrix_bytes,
+        if self.domain_formatter.is_some() || self.rps_search.is_some() {
+            return self.shown_matrix_name().as_bytes();
         }
+        &self.matrix_bytes
     }
 
     /// The matrix of an ungapped search as `common::unknown_matrix::batch_error` takes it.
@@ -1279,8 +1311,7 @@ impl BlastpArgs {
     fn archive_join_rule(&self) -> bool {
         self.psiblast_pssm.as_ref().is_some_and(|pssm| {
             pssm.request().is_none()
-                && pssm.phi_pattern.is_none()
-                && pssm.phi_pattern_bytes.is_none()
+                && !pssm.is_phi()
                 && !(self.subject.is_some() && (pssm.in_pssm.is_some() || pssm.in_msa.is_some()))
         })
     }
@@ -1474,22 +1505,25 @@ impl BlastpArgs {
             &choice,
             crate::blastinput::app::Program::Blastp,
         )?;
-        let db_name_bytes = self.db.as_deref().map(|db| {
-            crate::seqdb::db_argument_name_bytes(&crate::utils::os_bytes::os_str_bytes(db)).to_vec()
-        });
+        let db_name_bytes = self.database_name();
         let request_kind = self.app.request_kind();
-        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:409-418
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1470-1589
-        // With `-show_domain_hits` and `-num_iterations` other than 1, `-outfmt 11` falls through
-        // to pairwise formatting for the domain section, so `-html` builds HTML links.
-        let domain_pairwise_html = self.delta.as_ref().is_some_and(|d| d.show_domain_hits)
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2131-2140
+        // The domain section and PHI-BLAST's round 1 are pairwise reports in an archive too, so
+        // `-html` builds HTML links there.
+        let domain_pairwise = self.delta.as_ref().is_some_and(|d| d.show_domain_hits)
             && self
                 .psiblast_pssm
                 .as_ref()
                 .and_then(|p| p.rounds)
-                .is_some_and(|rounds| rounds != 1)
-            && choice.number == crate::blastinput::app::output_format::ARCHIVE_FORMAT;
-        let html_formats: &[i32] = if domain_pairwise_html {
+                .is_some_and(|rounds| {
+                    super::blast_engine::section_in_archive(
+                        crate::utils::os_bytes::os_str_bytes(&self.outfmt),
+                        rounds == 1,
+                    )
+                });
+        let phi_pairwise = choice.number == crate::blastinput::app::output_format::ARCHIVE_FORMAT
+            && self.psiblast_pssm.as_ref().is_some_and(|p| p.is_phi());
+        let html_formats: &[i32] = if domain_pairwise || phi_pairwise {
             &[
                 choice.number,
                 crate::blastinput::app::output_format::PAIRWISE,
@@ -1793,9 +1827,7 @@ impl BlastpArgs {
             max_target_seqs: counts.hitlist_size,
             num_descriptions: counts.num_descriptions,
             num_alignments: counts.num_alignments,
-            // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2939-2941
-            // (Read for the output formats up to 4, the others warn, `warnings_with`.)
-            line_length: self.formatting.line_length(),
+            formatting: self.formatting,
             // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:246-248
             // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:502
             // (rpsblast_app.cpp:187 sets the line length only, as psiblast_app.cpp does.)
@@ -1877,6 +1909,7 @@ impl BlastpArgs {
             delta: self.delta.clone().map(|options| {
                 std::sync::Arc::new(super::blast_engine::DeltaRun::new(
                     options,
+                    self.first_query_ordinal,
                     self.lcase_masking,
                     old_fsc,
                 ))

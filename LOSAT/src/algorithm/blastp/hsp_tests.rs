@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 #[test]
 fn an_hsp_of_length_zero_sorts_after_a_longer_one_that_starts_alike() {
@@ -6,39 +7,22 @@ fn an_hsp_of_length_zero_sorts_after_a_longer_one_that_starts_alike() {
     assert_eq!(subject_offset_end(163, 162), (162, 162));
     assert_eq!(subject_offset_end(163, 169), (162, 169));
     assert_eq!(subject_offset_end(1, 0), (0, 0));
-    let empty = make_hit(16, 26, 25, 163, 162);
-    let longer = make_hit(16, 26, 32, 163, 169);
-    assert_eq!(score_compare_hits(&longer, &empty), Ordering::Less);
-    assert_eq!(score_compare_hits(&empty, &longer), Ordering::Greater);
+    let empty = make_blastp_hsp(16, 26, 25, 163, 162);
+    let longer = make_blastp_hsp(16, 26, 32, 163, 169);
+    assert_eq!(score_compare_hsps(&longer, &empty), Ordering::Less);
+    assert_eq!(score_compare_hsps(&empty, &longer), Ordering::Greater);
 }
 
 fn make_hit(score: i32, q_start: usize, q_end: usize, s_start: usize, s_end: usize) -> Hit {
     Hit {
-        identity: 0.0,
         length: q_end.saturating_sub(q_start).saturating_add(1),
-        mismatch: 0,
-        gapopen: 0,
         q_start,
         q_end,
         s_start,
         s_end,
         e_value: 0.0,
-        bit_score: 0.0,
-        num_ident: 0,
-        query_frame: 0,
-        query_length: 0,
-        q_idx: 0,
-        s_idx: 0,
         raw_score: score,
-        // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-143
-        // BlastHSP stores query/subject BlastSeg offsets used by HSP comparators.
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
-        gap_info: None,
-        num_positives: 0,
+        ..Hit::blank()
     }
 }
 
@@ -50,13 +34,6 @@ fn make_blastp_hsp(
     s_end: usize,
 ) -> BlastpHsp {
     BlastpHsp::from_hit(make_hit(score, q_start, q_end, s_start, s_end))
-}
-
-#[test]
-fn test_score_compare_hits_prefers_higher_score_then_offsets() {
-    let left = make_hit(100, 10, 30, 20, 40);
-    let right = make_hit(90, 5, 25, 10, 30);
-    assert_eq!(score_compare_hits(&left, &right), Ordering::Less);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1355-1377,1379-1381
@@ -267,97 +244,6 @@ fn test_hit_list_to_seqalign_order_keeps_evalue_order_and_drops_score_zero() {
 }
 
 #[test]
-fn test_purge_hits_with_common_endpoints_keeps_longer_match() {
-    let short = make_hit(100, 1, 50, 1, 50);
-    let long = make_hit(100, 1, 80, 1, 80);
-    let purged = purge_hits_with_common_endpoints(vec![short, long]);
-    assert_eq!(purged.len(), 1);
-    assert_eq!(purged[0].q_end, 80);
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2475-2534
-#[test]
-fn test_purge_hits_with_common_endpoints_ex_keeps_single_hsp_list_order_without_regrouping() {
-    let left = make_hit(110, 5, 40, 50, 85);
-    let right = make_hit(100, 1, 30, 10, 39);
-
-    let (purged, extra_start) = purge_hits_with_common_endpoints_ex(vec![left, right], false);
-
-    assert_eq!(purged.len(), 2);
-    assert_eq!(extra_start, 2);
-    assert_eq!(purged[0].raw_score, 100);
-    assert_eq!(purged[1].raw_score, 110);
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2478-2527
-#[test]
-fn test_purge_hits_with_common_endpoints_no_duplicate_allocates_no_removal_marks() {
-    let hits = vec![
-        make_hit(100, 1, 10, 1, 10),
-        make_hit(90, 20, 30, 20, 30),
-        make_hit(80, 40, 50, 40, 50),
-    ];
-
-    let (purged, extra_start, stats) = purge_hits_for_subject_ex_with_stats(hits, true);
-
-    assert_eq!(extra_start, 3);
-    assert_eq!(purged.len(), 3);
-    assert_eq!(
-        purged
-            .iter()
-            .map(|hit| (hit.q_start, hit.q_end, hit.s_start, hit.s_end))
-            .collect::<Vec<_>>(),
-        vec![(1, 10, 1, 10), (20, 30, 20, 30), (40, 50, 40, 50)]
-    );
-    assert_eq!(stats.start.removed_count, 0);
-    assert_eq!(stats.end.removed_count, 0);
-    assert!(!stats.start.allocated_removal_marks);
-    assert!(!stats.end.allocated_removal_marks);
-    assert!(!stats.start.compacted);
-    assert!(!stats.end.compacted);
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2480-2500
-#[test]
-fn test_purge_hits_with_common_endpoints_sparse_duplicate_uses_index_marks() {
-    let best = make_hit(100, 1, 80, 1, 80);
-    let duplicate = make_hit(100, 1, 50, 1, 50);
-    let distinct = make_hit(90, 100, 120, 100, 120);
-
-    let (purged, extra_start, stats) =
-        purge_hits_for_subject_ex_with_stats(vec![duplicate, distinct, best], true);
-
-    assert_eq!(extra_start, 2);
-    assert_eq!(purged.len(), 2);
-    assert_eq!(purged[0].q_end, 80);
-    assert_eq!(purged[1].q_start, 100);
-    assert_eq!(stats.start.removed_count, 1);
-    assert!(stats.start.allocated_removal_marks);
-    assert!(!stats.start.used_bitmap);
-    assert!(stats.start.compacted);
-    assert_eq!(stats.end.removed_count, 0);
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2488-2500
-#[test]
-fn test_purge_hits_with_common_endpoints_dense_duplicate_switches_to_bitmap() {
-    let mut hits = Vec::new();
-    for extra_len in 0..512 {
-        hits.push(make_hit(100, 1, 20 + extra_len, 1, 20 + extra_len));
-    }
-
-    let (purged, extra_start, stats) = purge_hits_for_subject_ex_with_stats(hits, true);
-
-    assert_eq!(extra_start, 1);
-    assert_eq!(purged.len(), 1);
-    assert_eq!(purged[0].q_end, 531);
-    assert_eq!(stats.start.removed_count, 511);
-    assert!(stats.start.allocated_removal_marks);
-    assert!(stats.start.used_bitmap);
-    assert!(stats.start.compacted);
-}
-
-#[test]
 fn test_hit_list_update_and_prune_keep_best_subjects() {
     let mut hit_list = BlastpHitList::new(2);
 
@@ -465,14 +351,6 @@ fn test_compo_heap_would_insert_uses_ncbi_score_and_subject_tie_breakers() {
     assert!(!heap.would_insert(1e-20, 50, 0));
 }
 
-/// A fixed xorshift sequence below `bound`.
-fn xorshift_below(state: &mut u64, bound: usize) -> usize {
-    *state ^= *state << 13;
-    *state ^= *state >> 7;
-    *state ^= *state << 17;
-    (*state % bound as u64) as usize
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:251-276
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:329-400
 /// `would_insert_view` answers as `would_insert` on random heaps of both forms (an array that
@@ -490,7 +368,7 @@ fn test_compo_heap_would_insert_view_equals_would_insert_and_a_false_stays_false
     const ECUTOFF: f64 = 0.002;
     // Around the cutoff, its stretch and the heap's comparison of E-values.
     let evalues = [0.0, 1e-200, 1e-30, 1e-5, ECUTOFF, 0.004, 0.01, 1.0, 10.0];
-    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
     let list = |oid: u32, evalue: f64| {
         let mut list = BlastpHspList {
             oid,
@@ -508,9 +386,9 @@ fn test_compo_heap_would_insert_view_equals_would_insert_and_a_false_stays_false
             let mut refused: Vec<(f64, i32, u32)> = Vec::new();
             for _ in 0..30 {
                 for _ in 0..4 {
-                    let evalue = evalues[xorshift_below(&mut state, evalues.len())];
-                    let score = xorshift_below(&mut state, 5) as i32;
-                    let oid = xorshift_below(&mut state, 12) as u32;
+                    let evalue = random.pick(&evalues);
+                    let score = random.below(5);
+                    let oid = random.below(12);
                     let view = heap.would_insert_view(evalue, score, oid);
                     assert_eq!(
                         view,
@@ -525,10 +403,10 @@ fn test_compo_heap_would_insert_view_equals_would_insert_and_a_false_stays_false
                     }
                 }
                 // Inserts within the cutoff more often, so that heaps fill to it.
-                let evalue = evalues[xorshift_below(&mut state, 6)];
-                let score = xorshift_below(&mut state, 5) as i32;
-                let oid = xorshift_below(&mut state, 12) as u32;
-                if xorshift_below(&mut state, 2) == 0 || heap.would_insert(evalue, score, oid) {
+                let evalue = evalues[random.below(6)];
+                let score = random.below(5);
+                let oid = random.below(12);
+                if random.below(2) == 0 || heap.would_insert(evalue, score, oid) {
                     heap.insert(list(oid, evalue), evalue, score, oid);
                 }
                 for &(evalue, score, oid) in &refused {
@@ -798,7 +676,7 @@ fn an_untouched_compo_heap_holds_no_records_until_its_first_insert() {
 fn a_compo_heap_allocated_at_its_first_insert_pops_the_lists_of_one_allocated_at_its_start() {
     const ECUTOFF: f64 = 0.002;
     let evalues = [1e-30, 1e-5, ECUTOFF, 0.004, 0.01, 1.0, 10.0];
-    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     let list = |oid: u32, evalue: f64| BlastpHspList {
         oid,
         query_index: 0,
@@ -822,9 +700,9 @@ fn a_compo_heap_allocated_at_its_first_insert_pops_the_lists_of_one_allocated_at
         let mut lazy = BlastCompoHeap::new(heap_threshold, ECUTOFF);
         let mut eager = compo_heap_allocated_at_start(heap_threshold, ECUTOFF);
         for oid in 0..400u32 {
-            let evalue = evalues[xorshift_below(&mut state, evalues.len())];
-            let score = xorshift_below(&mut state, 4) as i32;
-            let subject = xorshift_below(&mut state, 50) as u32;
+            let evalue = random.pick(&evalues);
+            let score = random.below(4);
+            let subject = random.below(50);
             let answer = lazy.would_insert(evalue, score, subject);
             assert_eq!(answer, eager.would_insert(evalue, score, subject));
             if answer {
@@ -869,30 +747,18 @@ fn phi_occurrence_round_trips_past_u16_max_and_clears_subject_frame() {
     let mut hsp = BlastpHsp {
         identity: 100.0,
         length: 10,
-        mismatch: 0,
-        gapopen: 0,
         q_start: 1,
         q_end: 10,
         s_start: 1,
         s_end: 10,
-        gapped_q_start: 0,
-        gapped_s_start: 0,
         e_value: 1e-5,
         bit_score: 40.0,
         num_ident: 10,
-        query_context: 0,
-        query_frame: 0,
         subject_frame: 0,
         query_length: 100,
-        q_idx: 0,
-        s_idx: 0,
         raw_score: 50,
-        gap_info: None,
         num_positives: 10,
-        comp_adjustment_method: 0,
-        seqalign_ends_from_ops: false,
-        engine_uncounted: false,
-        num: 1,
+        ..BlastpHsp::blank()
     };
     assert_eq!(hsp.take_phi_occurrence(), None);
     for index in [0usize, 64, 65_600] {

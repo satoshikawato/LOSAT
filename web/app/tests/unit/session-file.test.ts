@@ -2,8 +2,7 @@
 // worker's service and the real gzip: what one session saves, another shows, and what is refused or cancelled changes nothing.
 import { describe, expect, it, vi } from 'vitest';
 import { effectScope, shallowRef } from 'vue';
-import { sha256Hex } from 'losat';
-import { Coordinator, engineCounts, engineInput, type RunView, type SearchRequest, type ToolRequest } from '../../src/application/coordinator';
+import { engineCounts, engineInput, type RunView, type SearchRequest, type ToolRequest } from '../../src/application/coordinator';
 import { SessionFile, type SessionFileWork } from '../../src/application/session-file';
 import { lackLines, openedMessage, runsText, savedMessage, type Lack } from '../../src/application/session-file-words';
 import { sessionFileWork, type SessionFileDeps } from '../../src/application/session-file-work';
@@ -11,16 +10,14 @@ import { isTerminal, noSequences, type CountsSnapshot, type RunStatus } from '..
 import { savedSession } from '../../src/domain/saved-session-runs';
 import { writeSession } from '../../src/domain/saved-session';
 import { browserCompression } from '../../src/infra/browser/compression';
-import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
-import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import RunDetails from '../../src/ui/RunDetails.vue';
 import SessionFileActions from '../../src/ui/SessionFileActions.vue';
 import { announceSessionFile } from '../../src/ui/session-file-announcements';
 import { told } from '../../src/ui/announcer';
 import { memoryDownloader, type SavedFile } from './support/memory-downloader';
-import { NodeInflater } from './support/node-inflater';
+import { testCoordinator, testData } from './support/services';
 import { renderHtml } from './support/ssr';
 
 const request: SearchRequest = {
@@ -40,18 +37,9 @@ const toolRequest: ToolRequest = {
 let ids = 0;
 function session(over: Partial<SessionFileDeps> = {}) {
   const store = new MemoryBlockStore();
-  let token = 0;
-  const data = new DataService({
-    session: { store, cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-    scanner: new FakeScanner(),
-    inflater: new NodeInflater(),
-    checker: new FakeInputChecker(),
-    letters: new FakeLetterReader(),
-    digest: sha256Hex,
-    newToken: () => `token-${++token}`,
-  });
+  const data = testData({ store });
   const newId = () => `id-${++ids}`;
-  const coordinator = new Coordinator({ engine: new FakeEngine(), data, downloader: { save: () => undefined }, now: () => 1000, newRunId: newId, digest: sha256Hex });
+  const coordinator = testCoordinator({ engine: new FakeEngine(), data, now: () => 1000, newRunId: newId });
   const saved: SavedFile[] = [];
   const shown: string[] = [];
   const deps: SessionFileDeps = {
@@ -514,7 +502,7 @@ describe('an input that an opened run only names', () => {
     const loaded = { run: opened, description: await new FakeEngine().describe('blastn'), messages: run!.record.messages ?? { stream: 'stderr' }, diagnostics: 'x' };
     const html = await renderHtml(RunDetails, { run: opened, loaded });
     expect(html).toContain('123.5\u00a0kB');
-    expect(html).toContain('a.gz, saved ');
+    expect(html).toContain('a.gz</span>, saved ');
     const database = { name: 'mydb', kind: 'nucl' as const, fileCount: 3, totalBytes: 1, files: [], taxdb: false, sqlite: false };
     const ofDatabase = async (notHeld?: true) => renderHtml(RunDetails, { run: { ...opened, snapshot: { ...opened.snapshot, database: { ...database, ...(notHeld && { notHeld }) } } }, loaded });
     expect(await ofDatabase(true)).toContain('not in the session file');

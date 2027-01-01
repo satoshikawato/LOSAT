@@ -2,6 +2,11 @@ use super::*;
 use crate::config::ScoringMatrix;
 use crate::stats::lookup_protein_params_ungapped;
 use crate::utils::matrix::{blosum62_score, ncbistdaa, BLASTAA_SIZE};
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+use crate::utils::random_tests::Random;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_filter.c:1032-1114: the complement of the masks of one context, without the
 // empty intervals at the ends.
@@ -142,13 +147,8 @@ fn make_query_frame(seq: Vec<u8>, seg_masks: Vec<(usize, usize)>) -> QueryFrame 
 ))]
 #[test]
 fn contexts_in_pool_equal_the_one_thread_contexts() {
-    let mut seed = 0x5eed_u64;
-    let mut residue = || {
-        seed = seed
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        1 + ((seed >> 33) % 22) as u8
-    };
+    let mut random = Random::lcg(0x5eed);
+    let mut residue = || 1 + (random.next() % 22) as u8;
     let mut queries: Vec<Vec<QueryFrame>> = (0..37)
         .map(|i| {
             let seq: Vec<u8> = (0..(5 + i * 13)).map(|_| residue()).collect();
@@ -482,7 +482,8 @@ fn test_build_ncbi_lookup_respects_interval_boundaries() {
 // `Int4`, cited at `BackboneCell`). A cursor below 2^31 is NCBI's `Int4` in
 // `entries[0]` (and 0 in `entries[1]`); a cursor of 2^31 or more, which NCBI's `Int4` cannot
 // hold (`-threshold 3e9`: 21,952 entries per word position, so 97,827 positions fill 2^31),
-// reads back whole, as every scanner reads it (`cursor`, `x_cursor_at`), where
+// reads back whole, as every scanner reads it (`cursor`, `x_cursor_at`,
+// `x_cursor_from`), where
 // `entries[0] as usize` gave 0xffff_ffff_8000_0000.
 #[test]
 fn cursor_holds_positions_past_int4() {
@@ -502,6 +503,8 @@ fn cursor_holds_positions_past_int4() {
             cursor,
             "{cursor:#x}"
         );
+        let [first, second, _] = cell.entries.map(|entry| entry as u32);
+        assert_eq!(BackboneCell::x_cursor_from(first, second), cursor);
         if cursor < 1 << 31 {
             assert_eq!(cell.entries, [cursor as i32, 0, 0]);
         }

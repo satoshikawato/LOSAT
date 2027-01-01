@@ -18,7 +18,8 @@ Length=1020
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-LOCUSN other                                                          1884    0.0  
+LOCUSN other                                                          1884    0.0   
+LOCUSN subject                                                        560     4e-163
 
 
 >LOCUSN other
@@ -96,6 +97,9 @@ Query  961   CTGTGGTCTTCTCCGGGTAACGTTCGTGAAATGGACACCAAAGACTGGATCTACCCGTGC  1020
              ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 Sbjct  961   CTGTGGTCTTCTCCGGGTAACGTTCGTGAAATGGACACCAAAGACTGGATCTACCCGTGC  1020
 
+
+>LOCUSN subject
+Length=1350
 
  Score = 560 bits (303),  Expect = 4e-163
  Identities = 303/303 (100%), Gaps = 0/303 (0%)

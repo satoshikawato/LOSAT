@@ -18,6 +18,7 @@
 
 use super::batch_setup::BatchCutoffs;
 use super::prelim_subject::{self, drop_errors_from, PrelimBatch, ScanBatch};
+use super::traceback_hsp::x_trace_read_span;
 use super::traceback_subject::{self, TraceBatch};
 #[cfg(all(
     feature = "parallel",
@@ -796,17 +797,16 @@ impl SubjectPasses<'_> {
                 if !self.any_valid_context {
                     return Ok(());
                 }
-                let (parallel_pool, use_parallel) = (
-                    self.prelim_batch.parallel_pool,
-                    self.prelim_batch.use_parallel,
-                );
+                let parallel_pool = self.prelim_batch.parallel_pool;
+                // (the sequences one after another on this thread's table: `ScanBatch::one_table`)
+                let use_parallel = self.prelim_batch.use_parallel && !scan.one_table;
                 // A worker of the parallel stage searches its sequences on a one-hit diagonal
                 // hash without the history of the one-thread table, and the hand-over in ordinal
                 // order makes each sequence's decisions that table's (`OrdinalOwner::hand_over`,
                 // `diag_spec.rs`); the one-thread loop keeps its table from one sequence to the
                 // next, as NCBI's does. The diagonal array (queries of at most 8,000 letters) and
-                // two-hit tables give the same hits whatever came before, two-hit tables except
-                // where stored soft masks are out of order (`diag_spec.rs`).
+                // two-hit tables give the same hits whatever came before (`diag_spec.rs`); the
+                // two-hit searches where they would not have no workers (`ScanBatch::one_table`).
                 let unordered_hash = scan.window_size == 0 && !scan.use_array_indexing;
                 let mut owner = OrdinalOwner::new(self.prelim_batch.window_size as i32);
                 let handed_over = Arc::clone(&owner.handed_over);
@@ -1144,6 +1144,18 @@ impl SubjectPasses<'_> {
                     &|kept: &Vec<PrelimHit>| {
                         kept.iter()
                             .map(|hit| (hit.prelim_ss, hit.prelim_se))
+                            .collect()
+                    },
+                    // EXPERIMENT (LOSAT_X_BNTBRANGE): what the alignment of each kept HSP can
+                    // read: what the buffer of a sequence decoded in ranges holds, and the ranges of
+                    // the second trace of one whose first trace met a fence.
+                    &|kept: &Vec<PrelimHit>, length: usize| {
+                        let contexts = self.trace_batch.query_contexts;
+                        kept.iter()
+                            .map(|hit| {
+                                let query_len = contexts[hit.context_idx as usize].len as i32;
+                                x_trace_read_span(hit, query_len, length)
+                            })
                             .collect()
                     },
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688

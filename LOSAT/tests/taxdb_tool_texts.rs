@@ -21,12 +21,15 @@
 //! does not fit) and no tie makes it write before a text: each text lands after NCBI's last write
 //! of the report, which can be inside a record or a line (`PIPE_CASES`).
 
-use std::process::{Command, Stdio};
+use std::path::Path;
+use std::process::Stdio;
 
-mod temp_support;
-use temp_support::empty_home;
-
-const BIN: &str = env!("CARGO_BIN_EXE_losat");
+use crate::support::reports::merged_in_file;
+#[cfg(target_os = "linux")]
+use crate::support::reports::merged_on_pipe;
+use crate::support::reports::short_btd::{expected_short_btd, SHORT_BTD};
+use crate::support::temp::empty_home;
+use crate::support::{fixture, losat, scratch, test_file};
 
 /// The cases: name (`<case>.<variant>`), taxonomy database (under `tests/seqdb/taxdb`), program,
 /// words, and whether the run writes its diagnostics to a `-logfile` file.
@@ -205,76 +208,63 @@ const REFUSED: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// A fresh directory of the target's temporary space for one run, removed when dropped.
-struct RunDir(std::path::PathBuf);
-
-impl RunDir {
-    fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "losat-taxdb-tool-texts-{}-{name}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        RunDir(dir)
-    }
-}
-
-impl Drop for RunDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 /// `losat <program> words...` in `tests/db_search/t5b` with `BLASTDB` naming the taxonomy
 /// database `taxdb`, standard output and standard error into one file of `dir`: that file's
 /// bytes and the exit status. No LOSAT, NCBI or BLAST variable, no registry file.
-fn merged(dir: &RunDir, taxdb: &str, program: &str, words: &[&str]) -> (Vec<u8>, i32) {
-    let path = dir.0.join("merged");
-    let file = std::fs::File::create(&path).unwrap();
-    let mut command = Command::new(BIN);
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI") || text.starts_with("BLAST") {
-            command.env_remove(&name);
-        }
-    }
-    empty_home(&mut command, &dir.0);
-    let status = command
-        .current_dir(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests")
-                .join("db_search")
-                .join("t5b"),
-        )
+fn merged(dir: &Path, taxdb: &str, program: &str, words: &[&str]) -> (Vec<u8>, i32) {
+    let mut command = losat();
+    empty_home(&mut command, dir);
+    command
+        .current_dir(test_file("db_search/t5b"))
         .arg(program)
         .args(words)
         .stdin(Stdio::null())
-        .stdout(Stdio::from(file.try_clone().unwrap()))
-        .stderr(Stdio::from(file))
         .env("BLASTDB", format!("../../seqdb/taxdb/{taxdb}"))
-        .env("NCBI_CONFIG_PATH", &dir.0)
-        .status()
-        .expect("run LOSAT CLI");
-    (std::fs::read(&path).unwrap(), status.code().unwrap())
+        .env("NCBI_CONFIG_PATH", dir);
+    let (status, bytes) = merged_in_file(&mut command, &dir.join("merged"));
+    (bytes, status.unwrap())
 }
 
-fn fixture(name: &str) -> Vec<u8> {
-    std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests")
-            .join("fixtures")
-            .join("taxdb_tool_texts")
-            .join(name),
-    )
-    .unwrap()
+fn frozen(name: &str) -> Vec<u8> {
+    std::fs::read(fixture("taxdb_tool_texts").join(name)).unwrap()
+}
+
+/// The rule of `expected_short_btd` itself: one warning, of the posts' prefix, where the first
+/// post is; anything else leaves NCBI's bytes, which then differ.
+#[test]
+fn one_warning_stands_where_the_first_post_of_a_short_btd_does() {
+    let post = |prefix: &str| format!("Error: {prefix}Error: Offset error at end of taxdb file.\n");
+    let warning = |prefix: &str| format!("Warning: {prefix}{SHORT_BTD}: x\n");
+    let p = "[blastp] ";
+    let ncbi = format!("a{}b\n{}c", post(p), post(p));
+    let same = |losat: &str, ncbi: &str| {
+        expected_short_btd(ncbi.as_bytes(), losat.as_bytes()) == losat.as_bytes()
+    };
+    assert!(same(&format!("a{}b\nc", warning(p)), &ncbi));
+    assert!(same(
+        &format!("a{}b", warning("")),
+        &format!("a{}b", post(""))
+    ));
+    assert!(same("a\n", "a\n"));
+    for losat in [
+        "ab\nc".to_string(),
+        format!("ab\n{}c", warning(p)),
+        format!("a{}b\n{}c", warning(p), warning(p)),
+        format!("a{}b\nc", warning("")),
+        format!("a{}b\n{}c", warning(p), post(p)),
+        format!("a{}B\nc", warning(p)),
+    ] {
+        assert!(!same(&losat, &ncbi), "{losat}");
+    }
+    assert!(!same(&warning(p), ""));
+    assert!(!same(&warning(p), &format!("{}{}", post(p), post(""))));
 }
 
 #[test]
 fn the_texts_of_a_damaged_taxonomy_database_come_where_ncbi_reads_the_taxids() {
     for &(name, taxdb, program, words, logfile) in CASES {
-        let dir = RunDir::new(name);
-        let log = dir.0.join("log");
+        let dir = scratch(&format!("losat-taxdb-tool-texts-{name}"));
+        let log = dir.join("log");
         let mut words = words.to_vec();
         let log_text = log.to_str().unwrap().to_string();
         if logfile {
@@ -283,14 +273,18 @@ fn the_texts_of_a_damaged_taxonomy_database_come_where_ncbi_reads_the_taxids() {
         let (bytes, status) = merged(&dir, taxdb, program, &words);
         assert_eq!(status, 0, "{name}: {}", String::from_utf8_lossy(&bytes));
         assert!(
-            bytes == fixture(&format!("{name}.txt")),
+            bytes == expected_short_btd(&frozen(&format!("{name}.txt")), &bytes),
             "{name}:\n{}",
             String::from_utf8_lossy(&bytes)
         );
         if logfile {
+            let logged = std::fs::read(&log).unwrap();
             assert_eq!(
-                String::from_utf8_lossy(&std::fs::read(&log).unwrap()),
-                String::from_utf8_lossy(&fixture(&format!("{name}.log"))),
+                String::from_utf8_lossy(&logged),
+                String::from_utf8_lossy(&expected_short_btd(
+                    &frozen(&format!("{name}.log")),
+                    &logged
+                )),
                 "{name}: the log file"
             );
         }
@@ -351,27 +345,16 @@ const PAST_MAPPING: &[(&str, &str, &[&str])] = &[
 /// One run of `losat program words...` in `tests/db_search/t5b` with `BLASTDB=blastdb`: one line of
 /// standard error that names LOSAT's program and holds `reason`, exit status 1.
 fn assert_refused(program: &str, words: &[&str], blastdb: &str, reason: &str) {
-    let dir = RunDir::new(&format!("refused-{program}"));
-    let mut command = Command::new(BIN);
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI") || text.starts_with("BLAST") {
-            command.env_remove(&name);
-        }
-    }
-    empty_home(&mut command, &dir.0);
+    let dir = scratch(&format!("losat-taxdb-tool-texts-refused-{program}"));
+    let mut command = losat();
+    empty_home(&mut command, &dir);
     let output = command
-        .current_dir(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests")
-                .join("db_search")
-                .join("t5b"),
-        )
+        .current_dir(test_file("db_search/t5b"))
         .arg(program)
         .args(words)
         .stdin(Stdio::null())
         .env("BLASTDB", blastdb)
-        .env("NCBI_CONFIG_PATH", &dir.0)
+        .env("NCBI_CONFIG_PATH", &dir)
         .output()
         .expect("run LOSAT CLI");
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -669,48 +652,30 @@ const MK_COUNTS: &[&str] = &["-mk_counts", "-in", "nmv", "-infmt", "blastdb"];
 /// (`pipe`: standard output and standard error), of standard error, and the exit status.
 #[cfg(target_os = "linux")]
 fn piped(
-    dir: &RunDir,
+    dir: &Path,
     name: &str,
     sub: &str,
     taxdb: &str,
     program: &str,
     words: &[&str],
 ) -> (Vec<u8>, Vec<u8>, i32) {
-    use std::io::Read;
     let mode = name.split('.').next().unwrap();
-    let mut command = Command::new(BIN);
-    for (variable, _) in std::env::vars_os() {
-        let text = variable.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI") || text.starts_with("BLAST") {
-            command.env_remove(&variable);
-        }
-    }
-    empty_home(&mut command, &dir.0);
+    let mut command = losat();
+    // Runs with closed standard streams: no log of a diagnostic build either.
+    command.env_remove("LOSAT_BLASTX_WORKER_LOG");
+    empty_home(&mut command, dir);
     command
-        .current_dir(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests")
-                .join("db_search")
-                .join(sub),
-        )
+        .current_dir(test_file("db_search").join(sub))
         .arg(program)
         .args(words)
         .stdin(Stdio::null())
         .env("BLASTDB", format!("../../seqdb/taxdb/{taxdb}"))
-        .env("NCBI_CONFIG_PATH", &dir.0);
+        .env("NCBI_CONFIG_PATH", dir);
     match mode {
         "pipe" => {
-            let (mut reader, writer) = std::io::pipe().unwrap();
-            command
-                .args(["-out", "/dev/stdout"])
-                .stdout(writer.try_clone().unwrap())
-                .stderr(writer);
-            let mut child = command.spawn().expect("run LOSAT CLI");
-            // The command holds the pipe's writing ends: without them the read ends with the run.
-            drop(command);
-            let mut bytes = Vec::new();
-            reader.read_to_end(&mut bytes).unwrap();
-            (bytes, Vec::new(), child.wait().unwrap().code().unwrap())
+            command.args(["-out", "/dev/stdout"]);
+            let (status, bytes) = merged_on_pipe(command);
+            (bytes, Vec::new(), status.unwrap())
         }
         "closed" => {
             let output = command
@@ -732,33 +697,36 @@ fn piped(
 #[test]
 fn texts_land_after_ncbi_s_last_write_of_the_out_file() {
     for &(name, sub, taxdb, program, words, status) in PIPE_CASES {
-        let dir = RunDir::new(name);
+        let dir = scratch(&format!("losat-taxdb-tool-texts-{name}"));
         let (out, err, code) = piped(&dir, name, sub, taxdb, program, words);
         assert_eq!(code, status, "{name}: {}", String::from_utf8_lossy(&err));
         let (want_out, want_err) = match name.split('.').next().unwrap() {
-            "pipe" => (fixture(&format!("{name}.txt")), Vec::new()),
+            "pipe" => (frozen(&format!("{name}.txt")), Vec::new()),
             // NCBI's texts, then LOSAT's text of a failed write where the closed pipe ended the
             // run (exit status 6; the Owner's answer 「Q-RGT-PIPE=A」 of 2026-12-04).
             "closed" => {
-                let mut err = fixture(&format!("{name}.err"));
+                let mut err = frozen(&format!("{name}.err"));
                 if status == 6 {
                     err.extend_from_slice(b"BLAST failed to write output\n");
                 }
                 (Vec::new(), err)
             }
             _ => (
-                fixture(&format!("{name}.out")),
-                fixture(&format!("{name}.err")),
+                frozen(&format!("{name}.out")),
+                frozen(&format!("{name}.err")),
             ),
         };
         assert!(
-            out == losat::wording::losat_output_bytes(&want_out).as_ref(),
+            out == expected_short_btd(&losat::wording::losat_output_bytes(&want_out), &out),
             "{name}: standard output\n{}",
             String::from_utf8_lossy(&out)
         );
         assert_eq!(
             String::from_utf8_lossy(&err),
-            String::from_utf8_lossy(&losat::wording::losat_bytes(&want_err)),
+            String::from_utf8_lossy(&expected_short_btd(
+                &losat::wording::losat_bytes(&want_err),
+                &err
+            )),
             "{name}: standard error"
         );
     }

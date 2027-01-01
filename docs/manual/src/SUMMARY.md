@@ -9,6 +9,7 @@
 - [Common workflows](workflows.md)
 - [Coming from NCBI BLAST+](from-ncbi-blast.md)
 - [Coming from LOSAT v0.1.0](from-losat-v0-1.md)
+- [For AI agents](ai-agents.md)
 
 # Programs
 
@@ -51,6 +52,7 @@
 - [Threads, speed and memory](performance.md)
 - [Why LOSAT is faster and uses less memory](why-faster.md)
 - [Why LOSAT is one small file](why-compact.md)
+- [How LOSAT runs in a browser](how-browser.md)
 - [Platforms and WebAssembly](platforms.md)
 - [Differences from NCBI BLAST+](differences.md)
 - [What LOSAT refuses](refusals.md)

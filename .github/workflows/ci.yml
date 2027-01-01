@@ -100,48 +100,6 @@ jobs:
         with:
           workspaces: LOSAT -> target
           save-if: ${{ github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' }}
-      # No NCBI counterpart: no line of a tracked text file is a Git conflict marker. `git merge-tree
-      # --write-tree` exits 1 on a conflict and still writes a tree that holds the markers; #2168
-      # committed such a tree without reading that status, and its six unresolved hunks reached main
-      # and failed losat.app's deploy (2026-12-22, fixed by #2170). It needs no build, so it runs
-      # first. A marker also breaks other checks, but node, Python and TOML readers stop at it with
-      # an error that names no marker (rustfmt does name it).
-      - name: Conflict-marker check
-        run: python3 -I LOSAT/tests/check_conflict_markers.py --root .
-      - name: Conflict-marker check tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_conflict_markers.py'
-      # NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1379-1381
-      # calls qsort for HSP ordering. This fail-fast ratchet prevents LOSAT from
-      # adding another project-owned native implementation boundary.
-      - name: Pure-Rust runtime boundary
-        run: python3 LOSAT/tests/check_pure_rust_runtime_boundary.py --root .
-      - name: Pure-Rust boundary checker tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_pure_rust_runtime_boundary.py'
-      # No new blanket `#![allow(warnings ...)]`: it silences the clippy `-D warnings` gate below in
-      # its crate or module (SWEBOK 2026-11-04 audit, KA4). LOSAT/tests/lint_allow_warnings.tsv only shrinks.
-      - name: Lint-allow ratchet
-        run: python3 LOSAT/tests/check_lint_allow_ratchet.py --root .
-      - name: Lint-allow ratchet tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_lint_allow_ratchet.py'
-      # No NCBI counterpart: comments cite source code by path and lines and hold no source text,
-      # NCBI's included; NCBI's is cited in the pinned tree (598d8ae6), whose files and line counts
-      # are LOSAT/tests/ncbi_source_lines.tsv (maintainer, 2026-11-20, AGENTS.md rule 4). The
-      # check's tables are the one list of what in NCBI's tree is not NCBI's.
-      - name: Source-quote and citation check
-        run: python3 LOSAT/tests/check_foreign_quotes.py --root .
-      - name: Source-quote and citation check tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_foreign_quotes.py'
-      - name: NCBI citation reader tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_ncbi_ref.py'
-      # No reference between the programs under LOSAT/src/algorithm/ that
-      # LOSAT/tests/program_edges.tsv does not list, and none up the layering
-      # common < blastn < tblastx < blastp < tblastn < blastx (SWEBOK 2026-11-04 audit, KA3).
-      # Rows are added only by review, for an edge down the layering; remove a row when its
-      # edge goes (fewer edges are welcome).
-      - name: Program-edge ratchet
-        run: python3 LOSAT/tests/check_program_edges.py --root .
-      - name: Program-edge ratchet tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_program_edges.py'
       # The dev that GitHub merged this pull request with, for the checks below that compare with it:
       # the first parent of the merge commit checked out. The event's base sha can be older (run
       # 47262321417), and an older base leaves the room that fixes merged since have freed. The
@@ -159,78 +117,41 @@ jobs:
           fi
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
           echo "sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
-      # No NCBI counterpart: most top-level modules of LOSAT/src/ are in one dependency cycle (SWEBOK
-      # 2026-12-22 audit), so no two of them start to name each other.
-      - name: Module-edge ratchet
+      # PyYAML for check_github_yaml.py and its tests, by version and wheel hash, into a virtual
+      # environment: run_checks.py takes it by `--yaml-python`, so the other checks keep the runner's
+      # python3 as it is.
+      - name: PyYAML for the workflow YAML check
+        run: |
+          python3 -m venv "$RUNNER_TEMP/github-yaml"
+          "$RUNNER_TEMP/github-yaml/bin/python" -m pip install --disable-pip-version-check --require-hashes \
+            --only-binary=:all: -r LOSAT/tests/requirements-github-yaml.txt
+      # The one table of the checks and the tests of the tools (LOSAT/tests/run_checks.py): what each
+      # protects, what it needs, and the NCBI references that the comments of this job held. It runs
+      # them side by side and prints every failure at the end. A new check is a row of its table, a new
+      # test file needs no row; neither needs an edit of this file. `--ci` makes a tool that is missing
+      # an error. BASE_SHA is empty outside a pull request into dev (then the checks that compare with
+      # the base run without that comparison, and those that are nothing else, such as the
+      # function-size margin, print `n/a`). A check that needs `cargo-files` is left out for a pull
+      # request whose files cargo does not read (`scope`). Some rows need the toolchain (`--list`).
+      - name: Checks (LOSAT/tests/run_checks.py)
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
-        run: python3 LOSAT/tests/check_module_edges.py --root . ${BASE_SHA:+--base "$BASE_SHA"}
-      - name: Module-edge ratchet tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_module_edges.py'
-      # No new site that goes around a concept's one owner. NCBI environment variables, OS names as
-      # text, direct output, 32-bit database lengths and fixed waits in the Web tests have no NCBI
-      # counterpart. The batch driver: NCBI reads, searches and reports the query batches in one
-      # loop per application (NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253-304:
-      # prolog, each batch, then the epilog; an exception ends the loop), so the constructions of
-      # ErrorAfterBatchReports and the callers of the helpers that make it, the callers of the
-      # query-batch reader and planner, the programs' prolog writers, and the loops over the query
-      # batches are counted outside LOSAT/src/blastinput/batch_run.rs, the one driver (and, for the
-      # reader and the loops, the reader's own module); a loop under a `batches` name that iterates
-      # something else is an `#exempt` line with its reason. The scope: NCBI answers which holder a
-      # Seq-id resolves to, and whether a query of the batch takes a subject, with one scope
-      # (CScope), so the sites that decide it are counted outside LOSAT/src/scope/ (one `Scope`,
-      # line DBID), with the methods of the owners that LOSAT/tests/scope_owners.tsv lists
-      # (LOSAT/tests/check_scope_sites.py finds them). LOSAT/tests/owner_sites.tsv freezes the
-      # sites per family, file and key: a count above its row fails, a row rises above its frozen
-      # count only with the pull request named at the start of its case (and not at all once its
-      # family is shrink-only; until the v0.2.0 cut (C5), every family is
-      # reasons, and after it the code moves onto its owner instead), and a count below its row,
-      # or an exemption that takes fewer loops than its count, is printed with a warning (lower the
-      # row when you can). `--strict` fails on that too. The list and scope_owners.tsv of a pull
-      # request into dev are compared with those at its base commit (a policy cannot return from
-      # shrink-only to reasons, a frozen count rises only with a site moving files or in the pull
-      # request that flips that family to shrink-only, and a cased excess, an exemption or an
-      # owners' row that narrows the count needs a case of its own and is refused under
-      # shrink-only), and a shrink-only family's sites per key, summed over the files, and the
-      # matches each of its exemptions takes may not rise above those in the tree at that commit
-      # (read with git archive; a row or an exemption left above what is found gives no room); a
-      # promotion into main is checked against its own list only (each change was compared when
-      # it merged into dev).
-      - name: Owner-site ratchet
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          CARGO_FILES: ${{ needs.scope.outputs.cargo }}
+        run: |
+          python3 LOSAT/tests/run_checks.py --ci --yaml-python "$RUNNER_TEMP/github-yaml/bin/python" \
+            ${CARGO_FILES:+--cargo-files "$CARGO_FILES"} ${BASE_SHA:+--base "$BASE_SHA" --pr "$PR_NUMBER"}
+      - name: Tests of the tools (LOSAT/tests/run_checks.py --tests)
         env:
-          BASE_SHA: ${{ steps.base.outputs.sha }}
-        run: python3 LOSAT/tests/check_owner_sites.py --root . ${BASE_SHA:+--base "$BASE_SHA"}
-      - name: Owner-site ratchet tests
+          CARGO_FILES: ${{ needs.scope.outputs.cargo }}
         run: |
-          python3 -m unittest discover -s LOSAT/tests -p 'test_check_owner_sites.py'
-          python3 -m unittest discover -s LOSAT/tests -p 'test_check_scope_sites.py'
-      # No NCBI counterpart: LOSAT/tests/db_search_manifest/ keeps one fixture list per program; a file over
-      # 512 KiB is split by row family before it reaches the 1 MB limit on committed files.
-      - name: Manifest size check
-        run: python3 LOSAT/tests/check_manifest_sizes.py --root .
-      - name: Manifest size check tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_manifest_sizes.py'
-      # No NCBI counterpart: the source files that only unit tests read (`#[cfg(test)] mod x_tests;`,
-      # a table a test `include!`s) stay out of the published crate (`exclude` in LOSAT/Cargo.toml),
-      # and every file the build reads stays in. Without cargo: the package list is Git's file list
-      # less what `exclude` matches, as Cargo computes it (`cargo package --list` needs the registry).
-      # A unit test is a sibling `<stem>_tests.rs` file, never an inline `#[cfg(test)] mod x { ... }`
-      # of a packaged source file (`check_inline_test_modules.py --fix` moves it).
-      - name: Crate test files
-        run: |
-          python3 LOSAT/tests/check_crate_test_files.py --root .
-          python3 LOSAT/tests/check_inline_test_modules.py --root .
-      - name: Crate test-file check tests
-        run: |
-          python3 -m unittest discover -s LOSAT/tests -p 'test_check_crate_test_files.py'
-          python3 -m unittest discover -s LOSAT/tests -p 'test_check_inline_test_modules.py'
+          python3 LOSAT/tests/run_checks.py --tests --ci --yaml-python "$RUNNER_TEMP/github-yaml/bin/python" \
+            ${CARGO_FILES:+--cargo-files "$CARGO_FILES"}
       # No NCBI counterpart: crates.io refuses a .crate file over 10 MiB. What it is sent is the crate
       # of a release's source, which has no development comments (scripts/release_source.py), so that
       # is what is measured. `cargo package --no-verify` packs what `cargo publish` would, without the
       # build; outside a Git repository it leaves out the dot files (about 2 KB). (LOSAT/tests is no
       # part of the crate.)
-      - name: Release source tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_release_source.py'
       - name: Crate size (crates.io takes 10 MiB)
         run: |
           set -euo pipefail
@@ -247,189 +168,7 @@ jobs:
             echo "::error::the crate is over the 10 MiB that crates.io takes; see .github/workflows/publish-crate.yml"
             exit 1
           fi
-      # No NCBI counterpart: CI wiring. Every test_*.py and test_*.js file is named in a `run:`
-      # command of a workflow that runs on push, pull request or schedule, or one it calls (SWEBOK
-      # 2026-11-04 audit, KA5: five files and 35 tests ran in none); python/tests/ runs as a
-      # directory in python.yml.
-      - name: Tests in CI
-        run: python3 LOSAT/tests/check_tests_in_ci.py --root .
-      - name: Tests-in-CI checker tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_tests_in_ci.py'
-      # No NCBI counterpart: CI wiring. Every YAML file under .github/ parses with PyYAML's safe
-      # loader, no mapping gives a key twice, and no plain scalar loses text to a YAML comment: a
-      # step whose `run:` line held ": " did not load (2026-11-20), and one whose `run:` line held
-      # " #" lost the rest of its command (2026-12-11, #2050, fixed by #2094). PyYAML, the one
-      # module of these checks outside Python's own, is installed by version and wheel hash into a
-      # virtual environment, so the other steps keep the runner's python3 as it is.
-      - name: PyYAML for the workflow YAML check
-        run: |
-          python3 -m venv "$RUNNER_TEMP/github-yaml"
-          "$RUNNER_TEMP/github-yaml/bin/python" -m pip install --disable-pip-version-check --require-hashes \
-            --only-binary=:all: -r LOSAT/tests/requirements-github-yaml.txt
-      - name: Workflow YAML
-        run: |
-          "$RUNNER_TEMP/github-yaml/bin/python" -I LOSAT/tests/check_github_yaml.py --root .
-      - name: Workflow YAML checker tests
-        run: |
-          "$RUNNER_TEMP/github-yaml/bin/python" -m unittest discover -s LOSAT/tests -p 'test_check_github_yaml.py'
-      # No NCBI counterpart: the license texts of the code in LOSAT's binaries. THIRD_PARTY_LICENSES is
-      # generated from the three Cargo.lock files, the Rust standard library inputs and wasi-libc
-      # (scripts/third_party_licenses.py); a dependency change that leaves it stale fails here, and so
-      # does a copy of LICENSE or THIRD_PARTY_NOTICES (LOSAT/, python/) that differs from the root file.
-      # It runs `cargo fetch --locked` (network) for the crates' license files.
-      - name: Third-party licenses are up to date
-        run: python3 scripts/third_party_licenses.py --check
-      - name: Third-party licenses script tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_third_party_licenses.py'
-      - name: Wheel smoke script tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_wheel_smoke.py'
-      - name: Public API checker tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_public_api.py'
-      - name: Release-candidate tooling tests
-        run: python3 -m unittest LOSAT/tests/test_prepare_release_candidate_v010.py
-      - name: Release-candidate v0.2.0 tooling tests
-        run: python3 -m unittest LOSAT/tests/test_prepare_release_candidate_v020.py LOSAT/tests/test_verify_release_archive_v020.py
-      - name: Regression tooling tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_ci_fast_regressions.py'
-      # No NCBI counterpart: the jobs a pull request needs (job `scope`), and its lists of paths against
-      # the paths that the crate's Rust files name.
-      - name: CI scope tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_ci_scope.py'
-      # No NCBI counterpart: when a pull request's description holds the record of its review (job
-      # `review-record`).
-      - name: Review record check tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_review_record.py'
-      # No NCBI counterpart: the runs of db_search_fixtures.py end at their abort without a core dump
-      # (soft RLIMIT_CORE 1 byte; line PS item PS-RPSFULL).
-      - name: Fixture harness limit tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_db_search_fixtures.py'
-      # No NCBI counterpart: the trace reader, candidate list, allow-table check and row comparison
-      # of the read-set guard (below, in the fast output regressions job).
-      - name: Read-set guard tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_readset_guard.py'
-      # No NCBI counterpart: the one replacement of a checkout-path prefix (Owner 2026-11-05): the
-      # Stage G runs pass a run root of the frozen prefix's length, which outputs get back as the prefix.
-      - name: Frozen path prefix tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_frozen_paths.py'
-      # No NCBI counterpart: the classes of the multi-format differential driver (multi_format_diff.py).
-      - name: Multi-format differential tooling tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_multi_format_diff.py'
-      - name: Drop-in corpus tooling tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_dropin_corpus.py'
-      # No NCBI counterpart: the merge of the coverage shards of nightly.yml (a report).
-      - name: Coverage summary tooling tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_coverage_summary.py'
-      # NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
-      # The Gate A tools compare NCBI's and LOSAT's raw outfmt 6/7 bytes (set A of
-      # docs/release/v0.2.0_certification_plan.md, Gate A of the losat-gates skill):
-      # certify_integrated_runtime_v010.py drives the other four, which
-      # certify_platform_native_v010.py also imports. Their tests use small files and stand-in
-      # programs, so no search runs (under a second in all, 2026-11-07). The integrated driver
-      # keeps its evidence under /tmp, so its test needs the temporary directory there.
-      - name: Gate A certification tooling tests
-        run: |
-          python3 -m unittest discover -s LOSAT/tests -p 'test_compare_blastn_parity.py'
-          python3 -m unittest discover -s LOSAT/tests -p 'test_certify_blastn_v010.py'
-          python3 -m unittest discover -s LOSAT/tests -p 'test_audit_blastp_v010.py'
-          python3 -m unittest discover -s LOSAT/tests -p 'test_audit_tblastx_v010.py'
-          python3 -m unittest discover -s LOSAT/tests -p 'test_certify_integrated_runtime_v010.py'
-      # No NCBI counterpart: the A/B timing tool of the WASI builds (LOSAT/tests/README.md). Its
-      # tests run stand-in runners; the tool also calls node and git (both on the runner image).
-      - name: WASI benchmark tooling tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_benchmark_wasm_threading.py'
-      # Boost (NCBI 598d8ae6 copy): c++/src/algo/blast/core/boost_erf.c:143 (a long-double product)
-      # LOSAT's one mul_add emulates that long-double line; nothing else may fuse or
-      # reassociate floating-point operations (docs/agents/diagnostics.md, "Floating-point contract").
-      - name: Floating-point contract (sources and cargo configuration)
-        run: python3 LOSAT/tests/check_fp_contract.py source
-      - name: Floating-point contract checker tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_fp_contract.py'
-      # No NCBI counterpart: the reader of what a built losat needs from its system (glibc version,
-      # shared libraries, DLLs); platform-checks.yml runs it on losat.exe.
-      - name: System-requirements checker tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_binary_requirements.py'
-      # NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1098-1108
-      # The certification driver compares these raw bytes on Windows and macOS only
-      # when dispatched; its tests also bind frozen_mismatch_allowlist.json to the
-      # Gate A plan, so an entry that does not bind to the plan fails here first.
-      - name: Platform certification driver tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_certify_platform_native_v010.py'
-      # NCBI reference (598d8ae6): c++/src/algo/blast/unit_tests/api/blasthits_unit_test.cpp:1094-1099
-      # `BOOST_AUTO_TEST_CASE` case `testHSPListSort`. Ported NCBI unit-test cases are
-      # cited above their Rust tests and counted in docs/evidence/ncbi_unit_cases.
-      - name: NCBI unit-case ledger
-        run: python3 LOSAT/tests/ncbi_unit_case_ledger.py check --root .
-      - name: Ledger checker tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_ncbi_unit_case_ledger.py'
-      # NCBI's Linux build: makeblastdb's dates come from glibc's localtime. The unit tests of
-      # LOSAT/src/writedb/local_offset.rs compare LOSAT's local time with the fixture
-      # LOSAT/tests/unit/local_time_glibc_vectors.tsv; this compares the fixture with this runner's
-      # glibc (every form of TZ and TZDIR of the fixture, under a second, 2026-11-20).
-      - name: Local time is glibc's
-        run: python3 -I scripts/local_time_glibc_vectors.py --check
-      # No NCBI counterpart: release bookkeeping. Pending CHANGELOG entries are one file per pull
-      # request (changelog.d/README.md), so two pull requests never conflict in CHANGELOG.md.
-      - name: Changelog fragments
-        run: python3 scripts/changelog_fragments.py check
-      - name: Changelog fragment tests
-        run: python3 -m unittest tests/test_changelog_fragments.py
-      # No NCBI counterpart: maintainer bookkeeping. Pull requests took the next Product Decision
-      # version and exception number by hand; when two took the same one, Git stopped the second with
-      # a conflict, and a conflict resolved by keeping both entries left one number twice (#1451
-      # and #1460 both wrote PD-LOSAT-NCBI-DEFECTS 1.68 = approved exception 20, 2026-11-21). New
-      # entries are fragments named by their pull request's number (next step); this checks the
-      # version lists that the records' files keep.
-      - name: Product Decision numbers
-        run: python3 -I LOSAT/tests/check_pd_numbers.py --root .
-      - name: Product Decision number check tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_pd_numbers.py'
-      # No NCBI counterpart: maintainer bookkeeping. A pull request writes what it adds to a decision
-      # record (a Product Decision, OWNER_DECISIONS.md, LINE_IDS.md, SWITCH_APPROVALS.md) into one file
-      # of its own next to the record, named by its number (docs/product_decisions/README.md,
-      # docs/decisions/README.md), so that two pull requests never write in one place or take one
-      # number. Every run checks the fragments' names and the first lines of the Product Decision
-      # fragments. A pull request into dev is compared, as in the owner-site ratchet, with the dev
-      # that GitHub merged it with (the first parent of the merge commit): the fragments it adds are
-      # named by its number, and the records' files take no new version entry, exception, section,
-      # list item or table row.
-      - name: Decision fragments
-        env:
-          BASE_SHA: ${{ steps.base.outputs.sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          if [[ -n "$BASE_SHA" ]]; then
-            # A pull request that merges main into dev brings the fragments of main's.
-            git fetch --no-tags --depth=1 origin main
-            python3 -I LOSAT/tests/check_decision_fragments.py --root . --base "$BASE_SHA" --pr "$PR_NUMBER" \
-              --main "$(git rev-parse FETCH_HEAD)"
-          else
-            python3 -I LOSAT/tests/check_decision_fragments.py --root .
-          fi
-      - name: Decision fragment check tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_decision_fragments.py'
-      # No NCBI counterpart: maintainer bookkeeping. Line and stage IDs cited in CHANGELOG.md,
-      # changelog.d/ and docs/ that have no row in docs/decisions/LINE_IDS.md or LINE_IDS.d/, as
-      # warnings only.
-      - name: Line IDs
-        run: python3 scripts/line_ids.py check
-      - name: Line ID reader tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_line_ids.py'
-      # The steps from here on are not for a pull request whose files they do not read (`scope`). The
-      # steps above always run; two of them need the toolchain (crate size, third-party licenses).
-      # No NCBI counterpart: the length of LOSAT's own functions. `cargo test` holds every function at
-      # 1,000 lines or its cap (LOSAT/tests/function_size_limit.rs). Pull requests are not tested
-      # together before they merge, and three times in three days two that each kept the bounds made a
-      # function one line too long on dev (2026-12-24 to 12-26). So a pull request into dev may not
-      # lengthen a function to less than 20 lines below its bound (Owner, 2026-12-26). The base is that
-      # of step `base`. The script compiles that one test file, not the crate.
-      - name: Function-size margin
-        if: needs.scope.outputs.cargo == 'true' && github.event_name == 'pull_request' && github.base_ref == 'dev'
-        env:
-          BASE_SHA: ${{ steps.base.outputs.sha }}
-        run: python3 -I LOSAT/tests/check_function_size.py --root . --base "$BASE_SHA"
-      - name: Function-size margin tests
-        if: needs.scope.outputs.cargo == 'true'
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_function_size.py'
+      # The steps from here on are not for a pull request whose files they do not read (`scope`).
       - run: cd LOSAT && cargo fmt --check
         if: needs.scope.outputs.cargo == 'true'
       - run: cd LOSAT && cargo clippy --locked --all-targets --all-features -- -D warnings

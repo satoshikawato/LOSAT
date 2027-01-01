@@ -347,6 +347,12 @@ impl<'a> ShownSubjects<'a> {
         }
     }
 
+    /// Whether the letters of subject `index` are a holder's, another database sequence's
+    /// (`ReportedSubjects::reads_holder`).
+    pub(crate) fn reads_holder(&self, index: usize) -> bool {
+        matches!(self, ShownSubjects::Database { reported, .. } if reported.reads_holder(index))
+    }
+
     /// The archive's listing of the run's `-subject` records (`RecordsParsed::with_listing`);
     /// each its own for a database.
     pub(crate) fn archive_listing(&self) -> &'a crate::report::db_subject::ArchiveListing {
@@ -792,13 +798,15 @@ pub(super) fn subject_found_writers(
     found_writers_of(formats, true)
 }
 
-/// The number of HSPs that the reports of `batches` show (`has_seqalign`).
-pub(super) fn reported_hsps(batches: &[BatchResults], gapped: bool) -> usize {
+/// The number of the hits of `batches` (`pairwise_hits`).
+pub(super) fn reported_hsps(batches: &[BatchResults], options: &ResolvedOptions) -> usize {
     batches
         .iter()
-        .flat_map(|batch| batch.queries.iter().flatten())
-        .map(|list| list.hsps.iter().filter(|h| has_seqalign(h, gapped)).count())
-        .sum()
+        .flat_map(|batch| (0..batch.queries.len()).map(move |query| (batch, query)))
+        .flat_map(|(batch, query)| batch.hit_lists(query, options))
+        .flat_map(|list| &list.hsps)
+        .filter(|hsp| has_seqalign(hsp, options.gapped))
+        .count()
 }
 
 /// How the end of the run at a tabular row where NCBI has no result (`report::tabular::RowStop`)
@@ -1403,7 +1411,9 @@ fn found_records(
 }
 
 /// The hits of the HSPs that the reports of `batches` show (`has_seqalign`), in the order of the
-/// reports (the lists sorted by e-value, `sort_lists`); `q_idx` is the query's index in `queries`.
+/// reports (the lists sorted by e-value, `sort_lists`), of the lists that the report of `options`
+/// shows (`BatchResults::hit_lists`: the formatter's cut of RPSTBLASTN's merged lists); `q_idx` is
+/// the query's index in `queries`.
 /// Outfmt 0 writes them (`write_pairwise`), and LOSAT Web's `run_local` hands them to its caller.
 /// Under `-html` (`html_masks`) each hit's rows' masks are added to `html_masks` in the same order
 /// (`report::pairwise::HtmlRowMasks`).
@@ -1423,7 +1433,8 @@ pub(super) fn pairwise_hits(
     // The rows' masks, kept from row to row (`query_row_masks`).
     let mut row_masks = crate::report::query_anchored::HspMasks::default();
     for batch in batches {
-        for (qidx, lists) in batch.queries.iter().enumerate() {
+        for qidx in 0..batch.queries.len() {
+            let lists = batch.hit_lists(qidx, options);
             let absolute = batch.query_ordinal + qidx;
             let query = &queries[absolute];
             // The query's place in its Bioseq, once per query (`FastaRecord::bioseq_placement`).
@@ -1796,9 +1807,9 @@ fn pairwise_metadata(
         database_name,
         database_num_sequences: num_sequences,
         database_total_letters: total,
-        matrix_name: Some(options.matrix_bytes.clone()),
-        gap_open: options.gap_open,
-        gap_extend: options.gap_extend,
+        matrix_name: Some(options.epilog_matrix_bytes().to_vec()),
+        gap_open: options.epilog_scoring().1 .0,
+        gap_extend: options.epilog_scoring().1 .1,
         word_threshold: 0.0,
         window_size: options.window_size,
         // An ungapped search's gap costs need not be in the matrix's table (`args.rs`): it has no

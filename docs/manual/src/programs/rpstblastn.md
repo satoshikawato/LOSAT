@@ -1,3 +1,5 @@
+<!-- description: Detect conserved domains in six-frame translated contigs or genomes against CDD profiles with LOSAT rpstblastn, -query_gencode, and -outfmt 11 archives. -->
+
 # rpstblastn
 
 `losat rpstblastn` translates nucleotide queries in six frames to find conserved domains in genomes, contigs, or transcripts against a protein profile database such as CDD.
@@ -13,7 +15,7 @@ With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.
 ## Input
 
 - **Query.** `-query FILE` reads one or more nucleotide FASTA queries (default `-` for stdin), translated as in [blastx](blastx.md) using `-query_gencode N` (default `1`) and `-strand` (`both` default, `plus`, or `minus`). `-query_loc START-STOP` searches a subrange.
-- **Database.** `-db NAME` (without extension) names a single-volume or `.pal` multi-volume profile database from [makeprofiledb](makeprofiledb.md), such as CDD (see [rpsblast](rpsblast.md#input)).
+- **Database.** `-db NAME` (without extension) names a single-volume or `.pal` multi-volume profile database from [makeprofiledb](makeprofiledb.md), such as CDD (see [rpsblast](rpsblast.md#input)). Databases with different matrices or gap costs can be searched together as in [rpsblast](rpsblast.md#input).
 
 ## Common options
 
@@ -37,7 +39,7 @@ Writes `-outfmt` `0`–`16`, `18`, and `20` as in [rpsblast](rpsblast.md#output)
 
 ## What LOSAT refuses
 
-Not yet supported: `rpstblastn` in the library API, `pylosat` and LOSAT Web (command line only). Refuses `-query_gencode 32`, `-remote`, `-entrez_query`, `-import_search_strategy`, `-ungapped` without composition-based statistics (at the first searchable batch; with composition-based statistics: NCBI's error), `-sum_stats true` (per query keeping a preliminary alignment; all-invalid runs write NCBI's report), profile databases refused by [rpsblast](rpsblast.md#what-losat-refuses), and `-subject` (NCBI argument error, exit 1). Missing or unreadable `.aux`/`.loo`/`.rps` (or `.freq` with composition-based statistics), bad magic numbers (including 1–3-byte files), and an `.aux` without a matrix name return NCBI's errors (exit 3); full list in [What LOSAT refuses](../refusals.md#rpstblastn).
+Not yet supported: `rpstblastn` in LOSAT Web and the `losat` npm package (runs on the command line, in the Rust library and in `pylosat`). Refuses `-query_gencode 32`, `-remote`, `-entrez_query`, `-import_search_strategy`, `-ungapped` without composition-based statistics (at the first searchable batch; with composition-based statistics: NCBI's error), `-sum_stats true` (per query keeping a preliminary alignment; all-invalid runs write NCBI's report), profile databases refused by [rpsblast](rpsblast.md#what-losat-refuses), and `-subject` (NCBI argument error, exit 1). Missing or unreadable `.aux`/`.loo`/`.rps` (or `.freq` with composition-based statistics), bad magic numbers (including 1–3-byte files), and an `.aux` without a matrix name return NCBI's errors (exit 3); full list in [What LOSAT refuses](../refusals.md#rpstblastn).
 
 ## Examples
 

@@ -508,7 +508,7 @@ describe('the FASTA files of hits', () => {
     const first = files.extract(aligned(all));
     // The file is under way from the call, and a second one is refused; `busy` comes with its writing, once its code has loaded.
     expect(files.state.get()).not.toHaveProperty('busy');
-    expect(await files.extract(aligned(all))).toEqual({ ok: false, message: 'Another FASTA file is being written. Wait until it ends.' });
+    expect(await files.extract(aligned(all))).toEqual({ ok: false, message: 'Another file is being written. Wait until it ends.' });
     expect(await first).toEqual({ ok: false, message: 'The sequences could not be written: the file is gone' });
     expect(saved).toEqual([]);
     delete fail.letters;

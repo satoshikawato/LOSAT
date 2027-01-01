@@ -1,3 +1,5 @@
+<!-- description: Upgrade from the first LOSAT release: call losat instead of LOSAT; single-dash options still work. See added programs, BLAST databases, speed, and memory. -->
+
 # Coming from LOSAT v0.1.0
 
 v0.1.0 compared FASTA pairs with `blastn`, `blastp`, and `tblastx`. v0.2.0 adds the remaining search programs, BLAST databases and tools, and NCBI output formats.
@@ -59,7 +61,7 @@ With `U` or ambiguity codes in the subject, `-task blastn` could also stop with 
 | Genetic codes | 26 `-db_gencode` codes (`tblastx`) | Same 26 codes, plus code 32 in `tblastn` |
 | WASI threads | Preview | Supported: tested in CI, outside the release's NCBI parity claim ([Platforms](platforms.md)) |
 | Libraries & WebAssembly | Internal only | Rust `losat::api`, Python `pylosat` (PyPI), repository-built npm `losat` ([Library](library.md)) |
-| Web GUI | not in release | Preview ([Platforms](platforms.md)) |
+| LOSAT Web | none | [losat.app](https://losat.app) ([LOSAT Web](web.md)) |
 
 ### Speed and memory since v0.1.0
 

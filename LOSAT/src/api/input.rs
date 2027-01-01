@@ -40,11 +40,11 @@ pub enum Role {
 pub(super) fn is_protein(program: Program, role: Role) -> bool {
     match (program, role) {
         (Program::Blastn, _) | (Program::Tblastx, _) => false,
-        (Program::Blastp | Program::Psiblast, _) => true,
+        (Program::Blastp | Program::Psiblast | Program::Rpsblast, _) => true,
         (Program::Tblastn, Role::Query) => true,
         (Program::Tblastn, Role::Subject) => false,
-        (Program::Blastx, Role::Query) => false,
-        (Program::Blastx, Role::Subject) => true,
+        (Program::Blastx | Program::Rpstblastn, Role::Query) => false,
+        (Program::Blastx | Program::Rpstblastn, Role::Subject) => true,
     }
 }
 
@@ -515,8 +515,9 @@ impl QueryError {
 
     /// The reader's messages about the failing record, which it wrote before the error: the bytes
     /// that [`run`](super::run()) and [`run_to_file`](super::run_to_file) of the records write to
-    /// their diagnostics (tblastx with `-logfile`: to that file) before the error
-    /// ([`search_error`](Self::search_error)), after the messages of the records of that batch.
+    /// their diagnostics (tblastx, rpsblast and rpstblastn with `-logfile`: to that file) before
+    /// the error ([`search_error`](Self::search_error)), after the messages of the records of that
+    /// batch.
     /// The error of [`run_collect_written`](super::run_collect_written) holds them the same way
     /// (`Failed::diagnostics`), and the batch that fails leaves them in
     /// [`Batches::failed_diagnostics`](super::Batches::failed_diagnostics), of
@@ -603,11 +604,9 @@ pub fn parse_deflines_of(command: &Commands) -> bool {
         Commands::Tblastx(args) => args.parse_deflines,
         Commands::Blastx(args) => args.parse_deflines,
         Commands::Psiblast(args) => args.parse_deflines,
-        Commands::Rpsblast(_)
-        | Commands::Deltablast(_)
-        | Commands::Rpstblastn(_)
-        | Commands::Makedb(_)
-        | Commands::Rpsbproc(_) => false,
+        Commands::Rpsblast(args) => args.parse_deflines,
+        Commands::Rpstblastn(args) => args.parse_deflines,
+        Commands::Deltablast(_) | Commands::Makedb(_) | Commands::Rpsbproc(_) => false,
     }
 }
 
@@ -618,6 +617,7 @@ fn strand_of(command: &Commands) -> Option<&str> {
         Commands::Blastn(args) => Some(args.strand.as_str()),
         Commands::Blastx(args) => Some(args.strand.as_str()),
         Commands::Tblastx(args) => Some(args.strand.as_str()),
+        Commands::Rpstblastn(args) => Some(args.strand.as_str()),
         _ => None,
     }
 }
@@ -946,6 +946,9 @@ pub struct Inputs<'a> {
     /// The file whose sequence is the one query (`-in_pssm`, `-in_msa`), in place of query
     /// records.
     pub(crate) query_file: Option<QueryFile<'a>>,
+    /// Whether these are the inputs of an opening without a search (`Search::opening`), a
+    /// session's, whose queries later calls name, or a resolution's: no query, of any kind.
+    pub(crate) opening: bool,
     /// The search strategy whose queries and subject (or database) these are
     /// (`Inputs::strategy`).
     pub(crate) strategy: Option<&'a super::strategy::Strategy>,
@@ -980,7 +983,11 @@ impl<'a> Inputs<'a> {
     /// not the inputs': its start gives them (`CallStart::new`).
     pub(crate) fn supplied(&self) -> crate::report::log_inputs::Supplied<'a> {
         crate::report::log_inputs::Supplied {
-            in_memory: super::search::IN_MEMORY,
+            in_memory: if self.opening {
+                super::search::OPENING_QUERIES
+            } else {
+                super::search::IN_MEMORY
+            },
             strategy: self.strategy.and_then(super::strategy::Strategy::reads),
             formats: &[],
         }
@@ -1005,6 +1012,7 @@ impl<'a> Inputs<'a> {
             subject_name: "subject",
             database: false,
             query_file: None,
+            opening: false,
             strategy: None,
             query_end: None,
             phi_pattern: None,
@@ -1030,6 +1038,7 @@ impl<'a> Inputs<'a> {
             subject_name: name,
             database: true,
             query_file: None,
+            opening: false,
             strategy: None,
             query_end: None,
             phi_pattern: None,
@@ -1129,6 +1138,7 @@ impl<'a> Inputs<'a> {
             subject_name: strategy.database().unwrap_or("subject"),
             database: strategy.database().is_some(),
             query_file: None,
+            opening: false,
             strategy: Some(strategy),
             query_end: Some(strategy.query_end()),
             phi_pattern: None,

@@ -155,9 +155,8 @@ impl<R> Default for FoundQueries<'_, R> {
 pub(crate) enum FoundRecords<'a, R = crate::blastinput::fasta_reader::FastaRecord> {
     /// The input records from the number `.1` on (a run's, a call's or a batch's).
     From(&'a [R], usize),
-    /// Input records kept apart, by number ascending (BLASTN's records of the batches taken out of
-    /// a store that a later batch's finds read, `TakenFindRecords::related`; BLASTX's of the run's
-    /// first batch, `SubjectRecords::archived_queries`).
+    /// Input records kept apart, by number ascending (BLASTX's of the run's first batch,
+    /// `SubjectRecords::archived_queries`).
     Kept(&'a [(usize, R)]),
 }
 

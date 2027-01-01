@@ -1,3 +1,5 @@
+<!-- description: Choose LOSAT BLAST -outfmt 0 to 18 and 20 formats: pairwise, HTML, XML, JSON, ASN.1 archives, SAM, organism reports, and all 50 custom tabular fields. -->
+
 # Output formats
 
 `-outfmt` (default `0`) selects the report format. Output matches NCBI BLAST+ 2.17.0 except version strings: `BLASTN (LOSAT 0.2.0)` where NCBI writes `BLASTN 2.17.0+` (line 1 of `0`–`4`, `# BLASTN` in `7`, version fields in `5`, `13`–`16`), and `LOSAT 0.2.0` where NCBI writes `2.17.0+` (`ident` in `11`, `VN:` in `17`; [Differences](differences.md#the-version-line-and-the-error-prefixes-name-losat)). Invalid values get NCBI's error (`19` and `21` belong to `igblastn`/`magicblast` and error everywhere); unsupported NCBI formats fail before reading inputs (`output format N is not supported by LOSAT's PROGRAM`).
@@ -35,7 +37,7 @@ All nine search programs (`blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `p
 
 ## Pairwise and query-anchored text (0 to 4)
 
-`0` writes header, descriptions and pairwise alignments; `1`–`4` stack subjects under the query (`1`, `3` mark identities with dots; `2`, `4` print letters; `3`, `4` are flat). `-num_descriptions`, `-num_alignments`, `-line_length` and `-sorthits` shape `0`–`4` (`-sorthsps` applies only to `0` and warns elsewhere). Above `4`, `-num_descriptions`, `-line_length` and `-sorthits` warn and are ignored, and `-num_alignments` caps kept subjects (mutually exclusive with `-max_target_seqs`; search programs reject `-num_alignments 0` with `No hits are being saved`, while `blast_formatter` at hitlist size `0` (`-num_alignments 0`, or the archive's own) writes `13`–`16` for queries with hits without `hits` and with `No hits found` twice in `message`). `-html` formats `0`–`4` (with NCBI accession links) and `18` as HTML in all nine search programs. Other formats are the same with and without `-html`.
+`0` writes header, descriptions and pairwise alignments; `1`–`4` stack subjects under the query (`1`, `3` mark identities with dots; `2`, `4` print letters; `3`, `4` are flat). `-num_descriptions`, `-num_alignments`, `-line_length` and `-sorthits` shape `0`–`4` (`-sorthsps` applies only to `0` and warns elsewhere). Above `4`, `-num_descriptions`, `-line_length` and `-sorthits` warn and are ignored, and `-num_alignments` caps kept subjects (mutually exclusive with `-max_target_seqs`; search programs reject `-num_alignments 0` with `No hits are being saved`, while `blast_formatter` at hitlist size `0` (`-num_alignments 0`, or the archive's own) writes `13`–`16` for queries with hits without `hits` and with `No hits found` twice in `message`). `-html` formats `0`–`4` (with NCBI accession links) and `18` as HTML in all nine search programs. Other formats (including `-outfmt 11` archives) are the same with and without `-html`, except that `-html` also formats the pairwise reports written in `-outfmt 11` output: round 1 of `psiblast -phi_pattern`, and the domain hits of `deltablast -show_domain_hits` with `-num_iterations` other than 1.
 
 ## Tabular and custom fields (6, 7, 10, 20)
 
@@ -59,7 +61,7 @@ All 50 fields work in all nine search programs:
 | `staxids`, `sscinames`, `scomnames`, `sblastnames`, `sskingdoms` | Unique `;`-separated values across all subject taxids. |
 | `stitle`, `salltitles`, `sstrand`, `qcovs`, `qcovhsp`, `qcovus` | Subject title, `<>`-joined titles, strand, query coverage per subject/HSP/unique subject (`qcovus`: `blastn`). |
 
-Absent GIs print `0`. Taxids come from `-db` (else `N/A`); tax names need `taxdb.bti`/`taxdb.btd` (else `N/A` with warning; [BLAST databases](databases.md#taxonomy)).
+Absent GIs print `0`. Taxids come from `-db` (else `N/A`); tax names need `taxdb.bti`/`taxdb.btd` (else `N/A`, with a warning for the plural fields; [BLAST databases](databases.md#taxonomy)).
 
 ## XML, JSON and XML2 (5, 12 to 16)
 
@@ -80,6 +82,7 @@ Written at search end by `blastn` (`tblastx`/`blastx` fail with `SAM format is o
 ## Differences from NCBI BLAST+
 
 - `-outfmt 17` `@PG` `CL:` holds LOSAT's command line, and version fields in `0`–`5`, `7`, `11`, `13`–`17` name LOSAT.
+- In every format, `blastn` and `tblastx` show the sequence that was hit where IDs are shared or cannot be looked up ([Differences](differences.md#each-hit-shows-the-sequence-that-was-hit)).
 - A few reports that NCBI cannot finish (it crashes or never ends) are refused after the part NCBI writes ([What LOSAT refuses](refusals.md), Output).
 
 ## Examples

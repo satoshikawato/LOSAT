@@ -22,7 +22,10 @@ Symbol;Acc:HGNC:4823]
 Length=577
 
                                            Organism Report                                           
-Accession                                 Description                                Score E-value 
+Accession                                       Description                           Score E-value 
 
                                    Homo sapiens (human) [primates]                                   
- 16        ENSTTEST0001.1 copy of record 1                                             1066  0.0     
+ 16                   ENSTTEST0001.1 copy of record 1                                  1066  0.0     
+ ENST00000320868.9    cdna chromosome:GRCh38:16:176680:177522:1 gene:ENSG0000020617... 1066  0.0     
+ ENST00000251595.11   cdna chromosome:GRCh38:16:172876:173710:1 gene:ENSG0000018853... 953   0.0     
+ ENST00000652335.1    cdna chromosome:GRCh38:16:142728:153964:1 gene:ENSG0000013065... 56.5  6e-11   

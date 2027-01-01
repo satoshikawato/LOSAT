@@ -336,8 +336,6 @@ fn the_check_and_the_writer_read_one_producers_subject_finds() {
         let mut hsp = BlastpHsp::from_hit(crate::common::Hit {
             identity: 100.0,
             length: 3,
-            mismatch: 0,
-            gapopen: 0,
             q_start: 1,
             q_end: 3,
             s_start: 1,
@@ -345,18 +343,10 @@ fn the_check_and_the_writer_read_one_producers_subject_finds() {
             e_value,
             bit_score: 10.0,
             num_ident: 3,
-            query_frame: 0,
-            query_length: 0,
-            q_idx: 0,
             s_idx,
             raw_score: 20,
-            sort_query_offset: 0,
-            sort_query_end: 0,
-            sort_subject_offset: 0,
-            sort_subject_end: 0,
-            has_sort_offsets: false,
-            gap_info: None,
             num_positives: 3,
+            ..crate::common::Hit::blank()
         });
         hsp.e_value = e_value;
         BlastpHspList {
@@ -506,8 +496,6 @@ fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
         hsps: vec![BlastpHsp::from_hit(crate::common::Hit {
             identity: 100.0,
             length: 10,
-            mismatch: 0,
-            gapopen: 0,
             q_start: 1,
             q_end: 10,
             s_start: 1,
@@ -515,18 +503,10 @@ fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
             e_value,
             bit_score: 30.0,
             num_ident: 10,
-            query_frame: 0,
-            query_length: 0,
-            q_idx: 0,
             s_idx: oid,
             raw_score: 60,
-            sort_query_offset: 0,
-            sort_query_end: 0,
-            sort_subject_offset: 0,
-            sort_subject_end: 0,
-            has_sort_offsets: false,
-            gap_info: None,
             num_positives: 10,
+            ..crate::common::Hit::blank()
         })],
         best_evalue: e_value,
     };
@@ -684,5 +664,42 @@ fn the_answers_records_and_reads_are_made_only_where_a_check_made_reads_or_answe
     assert_eq!(
         (apart.first_with_records(), apart.reads_of(0)),
         (Some(0), None)
+    );
+}
+
+// A call whose walks are all empty holds none of them (`Walks::Resting`), and reads them as the
+// empty walk, each answer's.
+#[test]
+fn resting_walks_hold_no_heap_piece() {
+    let walks = Walks::of(vec![Default::default(), Default::default()]);
+    assert!(matches!(walks, Walks::Resting(2)));
+    assert_eq!(walks.iter().count(), 2);
+    assert!(walks.of_answer(1).is_resting());
+}
+
+// Lists whose entries are all the resting value are held as their length (`Blanks`) and read back
+// as they were; any other entry holds the list.
+#[test]
+fn blank_lists_hold_their_length_only() {
+    let blank = Blanks::of(vec![Vec::<u8>::new(); 3]);
+    assert!(matches!(blank, Blanks::Blank(3)));
+    assert_eq!(blank.into_vec(), vec![Vec::<u8>::new(); 3]);
+    let held = Blanks::of(vec![0usize, 2, 0]);
+    assert!(matches!(held, Blanks::Held(_)));
+    assert_eq!(held.into_vec(), vec![0, 2, 0]);
+    assert!(matches!(Blanks::<usize>::of(Vec::new()), Blanks::Blank(0)));
+}
+
+// A call of one throw answer holds it in place (`FormatAnswers`), whichever it is.
+#[test]
+fn one_throw_answer_is_held_in_place() {
+    use crate::report::db_subject::{FormatAnswer, FormatAnswers, FormatThrow};
+    let one = FormatAnswers::one(FormatThrow::Unread);
+    assert_eq!(one.answers().len(), 1);
+    assert_eq!(one.answer_of(5), FormatAnswers::FIRST);
+    assert_eq!(one.run_throw(), FormatThrow::Unread);
+    assert_eq!(
+        one,
+        FormatAnswers::of_formats([FormatAnswer::from(FormatThrow::Unread)])
     );
 }

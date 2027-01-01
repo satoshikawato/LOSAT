@@ -145,17 +145,19 @@ fn round_io(total: u32, done: u32, save_last: bool) -> PsiRoundIo {
         state.advance(set(&[round]));
     }
     PsiRoundIo {
-        state,
-        save_last: plan.save_last,
-        request: plan.request,
-        query_id: None,
-        fasta_query: true,
-        silent: false,
+        shared: std::sync::Arc::new(PsiRoundShared {
+            state,
+            save_last: plan.save_last,
+            request: plan.request,
+            query_id: None,
+            fasta_query: true,
+            silent: false,
+            pssm_letters: None,
+            first_round_ancillary: None,
+        }),
         extra_result: false,
         later_subject: false,
-        pssm_letters: None,
         scope_letters: None,
-        first_round_ancillary: None,
         outcome: std::sync::Mutex::new(None),
         follows_query: false,
         follows_section: false,
@@ -307,9 +309,11 @@ fn a_key_whose_id_has_no_lasting_handle_is_refused() {
 #[test]
 fn a_deltablast_round_has_no_o_message_of_its_record() {
     let record = b"MKOLAo";
-    let io = |pssm_letters: Option<&[u8]>| PsiRoundIo {
-        pssm_letters: pssm_letters.map(<[u8]>::to_vec),
-        ..round_io(1, 0, false)
+    let io = |pssm_letters: Option<&[u8]>| {
+        let mut io = round_io(1, 0, false);
+        let shared = std::sync::Arc::get_mut(&mut io.shared).expect("a new round io");
+        shared.pssm_letters = pssm_letters.map(std::sync::Arc::from);
+        io
     };
     let messages =
         |letters: &[u8]| crate::report::query_warnings::query_messages(letters, true, false, false);

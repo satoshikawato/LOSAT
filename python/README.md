@@ -69,14 +69,14 @@ An alignment takes the place of the query of psiblast: `Alignment.from_file(path
 A BLAST database takes the place of the subject: `Database("core_nt")` is `-db core_nt`, found as the command line finds it (`BLASTDB`, `.ncbirc`). The options of a database search (`taxids`, `seqidlist`, ...) go to `Search` with the others. Then `hsp.s_idx` is the sequence's ordinal id, the same in every search of that database.
 
 ```python
-search = pylosat.Search("blastn", taxids="9606", evalue=1e-5)
-outcome = search.run(query, pylosat.Database("core_nt"), outfmt="6")
+human = pylosat.Search("blastn", taxids="9606", evalue=1e-5)
+human_outcome = human.run(query, pylosat.Database("core_nt"), outfmt="6")
 ```
 
 `search.resolve(db)` tells which database the search will use, without a search: it opens the database as the search does and raises the search's own error if the database is not there or cannot serve an id list.
 
 ```python
-database = search.resolve(pylosat.Database("core_nt"))
+database = human.resolve(pylosat.Database("core_nt"))
 database.volumes        # the paths of its volumes, without extension
 database.files          # the names of its files that are there, as `blastdbcmd -metadata` lists them
 ```
@@ -98,6 +98,8 @@ psiblast's rounds of each query follow one another in the table, round 1 first: 
 `search.run_into(query, subject, outfmt="0", output=file)` writes the same bytes to an object of yours that takes bytes, as the search makes them, so that pylosat never holds a large report whole. It returns a `FileOutcome` too:
 
 ```python
+import gzip
+
 with gzip.open("report.txt.gz", "wb") as file:
     search.run_into(query, subject, outfmt="0", output=file)
 ```

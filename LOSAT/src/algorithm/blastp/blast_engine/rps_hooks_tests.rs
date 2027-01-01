@@ -105,14 +105,13 @@ fn the_input_is_cut_nowhere_and_volumes_merge_in_order() {
 #[test]
 fn volumes_are_ordered_by_file_name_then_path() {
     use crate::seqdb::SeqDb;
-    use std::path::Path;
-    let mut paths = ["zd/x", "ad/y", "prof_rps2v.01", "b/x", "a/x"]
-        .map(Path::new)
-        .to_vec();
-    paths.sort_by(|a, b| SeqDb::compare_volume_paths(a, b));
-    let sorted: Vec<&str> = paths.iter().map(|p| p.to_str().unwrap()).collect();
+    // A database's volume paths have the host's separator alone (`alias::fix_delimiters`).
+    let host = |path: &str| path.replace('/', std::path::MAIN_SEPARATOR_STR);
+    let mut paths = ["zd/x", "ad/y", "prof_rps2v.01", "b/x", "a/x"].map(host);
+    paths.sort_by(|a, b| SeqDb::compare_volume_paths(a.as_ref(), b.as_ref()));
     // prof_rps2v.01, then x (a/x, b/x, zd/x by path), then y.
-    assert_eq!(sorted, ["prof_rps2v.01", "a/x", "b/x", "zd/x", "ad/y"]);
+    let sorted = ["prof_rps2v.01", "a/x", "b/x", "zd/x", "ad/y"].map(host);
+    assert_eq!(paths, sorted);
 }
 
 #[test]

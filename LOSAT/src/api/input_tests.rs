@@ -553,8 +553,9 @@ fn two_readings_mark_what_one_reading_marks() {
 // record's mark takes as their runs (`RecordMark::new`, line RG-XT item X7-6e:
 // `a_gap_and_its_run_are_one_record`), are marked as one record by the call's copies of two
 // readings, one of each (`run::CallQueries`), as one reading of both marks them
-// (`BelievedIds::shared`); a subject of other letters is refused in both, in one text (two
-// readings: the end of the call's query records at that query, `call_marks`).
+// (`BelievedIds::shared`); a subject of other letters marks none and refuses none in either
+// (BLASTN's hits are their own records, `hits_are_own_records`; the refusal of the others:
+// `a_gap_and_its_run_are_one_record`).
 #[test]
 fn a_gap_line_is_one_record_with_its_letters_in_one_and_in_two_readings() {
     use crate::blastinput::app::output_format::QUERY_ANCHORED_IDENTITIES;
@@ -569,12 +570,12 @@ fn a_gap_line_is_one_record_with_its_letters_in_one_and_in_two_readings() {
             .map(|record| record.believed().is_some_and(|ids| ids.shared.is_some()))
             .collect()
     };
-    for (query, subject, refused) in [
-        (gap, letters, false),
-        (letters, gap, false),
-        (gap, moved, false),
-        (gap, gap, false),
-        (gap, other, true),
+    for (query, subject, shared) in [
+        (gap, letters, true),
+        (letters, gap, true),
+        (gap, moved, true),
+        (gap, gap, true),
+        (gap, other, false),
     ] {
         let context = String::from_utf8_lossy(&[query, subject].concat()).into_owned();
         let one = read_inputs(&search, query, subject).map(|(queries, _)| marks(&queries));
@@ -582,18 +583,9 @@ fn a_gap_line_is_one_record_with_its_letters_in_one_and_in_two_readings() {
         let (_, subjects) = read_inputs(&search, b"", subject).unwrap();
         let inputs = Inputs::new(&queries, &subjects);
         let two = call_marks(&search, inputs, QUERY_ANCHORED_IDENTITIES);
-        assert_eq!(one.is_err(), refused, "{context}: one reading {one:?}");
-        match one {
-            Ok(one) => {
-                assert_eq!(one, [true], "{context}: one reading");
-                assert_eq!(two, (one, Ok(())), "{context}");
-            }
-            // The refused query is the first: no query records before it.
-            Err(error) => {
-                let end: Result<(), _> = Err((error.to_string(), Some(0)));
-                assert_eq!(two, (Vec::new(), end), "{context}");
-            }
-        }
+        let one = one.unwrap_or_else(|error| panic!("{context}: one reading: {error}"));
+        assert_eq!(one, [shared], "{context}: one reading");
+        assert_eq!(two, (one, Ok(())), "{context}");
     }
 }
 

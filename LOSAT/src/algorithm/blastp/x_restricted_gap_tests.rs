@@ -305,7 +305,7 @@ fn narrow_kernels() -> Vec<XRows> {
 }
 
 /// LOSAT_X_BPGAP16: the sixteen-bit rows of `rows` (`XRows::Avx2`: `restricted_rows16_avx2`,
-/// `XRows::W128`: `restricted_rows16_w128`) alone, set up as `restricted_fast` sets them up.
+/// `XRows::W128`: `restricted_rows16_w128`) alone, on arrays of `len2` cells.
 /// None: `fits16` does not hold (or the problem is not taken at all); Some(None): the rows
 /// stopped at the 16-bit bound. Only for the rows of `narrow_kernels`.
 #[cfg(any(

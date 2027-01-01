@@ -6991,7 +6991,7 @@ Scheduling (each value computed by one thread with the original function; order 
   one-protein cases (cycles 96.9 G -> 93.4 G), the same CPU time on the many-protein ones. With
   the table's mask (`0x7FFF`) as a constant too it is a counted loop (#273: cycles -6.0 % on the
   human and zebrafish genomes x one protein), which serves the tables of 2 and 4 letters as well
-  since 2027-01-02 (`x_candidates_c5`); other tables take the general loop (`x_candidates`). An
+  since 2027-01-02 (`x_candidates_c5`); words of one letter take the general loop (`x_candidates`). An
   AVX2 form of the loop (`vpgatherdd` of the presence words) cut instructions by a third but was 2-7
   % slower (IPC 3.6 -> 2.3) and is not used.
 - `LOSAT_X_TBNFLOWHELP=1` tblastn (speed; in the strict set from the pull request that added it, 2026-10-23;
@@ -7892,8 +7892,8 @@ Scheduling (each value computed by one thread with the original function; order 
   then the runs of the listed cells are written in those places, four pairs at a time, with the cursor and the count
   read back from the pairs of the first step. The candidates and the rank that finds a word's cell are as before, no
   table is added, and nothing is written past the three entries the offset arrays have after their end. Every call
-  returns NCBI's pairs and scan range (tests `x_scan_compact_equals_ncbi_scan_on_made_tables`, 2-, 3- and 4-letter
-  words, and `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects`, against `s_blast_aa_scan_subject`;
+  returns NCBI's pairs and scan range (tests `x_scan_compact_equals_ncbi_scan_on_made_tables`, words of 1 to 4
+  letters, and `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects`, against `s_blast_aa_scan_subject`;
   `tests/tblastx_cell_copy.rs` for whole searches). `LOSAT_X_STATS` prints `[X_STATS] TBXCELLCOPY calls=`. The same
   pull request made the counted word loop of 3 letters that lists the candidates (`x_aascan_bf.rs` `x_candidates_c5`,
   shifts and mask as constants) serve words of 2 and 4 letters too; `=0` has it, and so have blastp (`blastp-short` by

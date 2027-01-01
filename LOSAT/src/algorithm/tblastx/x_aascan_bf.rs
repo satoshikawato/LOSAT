@@ -317,7 +317,7 @@ pub(crate) unsafe fn x_block_candidates<C: XCell, B: XScanBase>(
     base: B,
 ) -> usize {
     // The tables of two to four 5-bit letters (every table of these word sizes that the builders
-    // make) with the shifts and the mask as constants.
+    // make) with the shifts and the mask as constants; words of one letter take the general loop.
     let c5 = |word| {
         cells.word_length() == word && cells.charsize() == 5 && cells.mask() == x_mask_c5(word)
     };

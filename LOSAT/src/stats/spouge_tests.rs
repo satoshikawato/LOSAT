@@ -5,13 +5,8 @@
 // the fused multiply-add error term.
 #[test]
 fn x_dekker_product_error_matches_fused_multiply_add() {
-    let mut state = 0x1234_5678_9ABC_DEF1u64;
-    let mut next = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut random = Random::xorshift(0x1234_5678_9ABC_DEF1);
+    let mut next = move || random.next();
     let mut checked = 0u32;
     for _ in 0..2_000_000 {
         let mantissa_a = (next() >> 12) | (1u64 << 52);
@@ -47,6 +42,7 @@ fn x_dekker_product_error_matches_fused_multiply_add() {
 
 use super::*;
 use crate::config::ScoringMatrix;
+use crate::utils::random_tests::Random;
 
 #[test]
 fn x_erfc_memo_keeps_the_reference_bits_as_it_grows() {
@@ -86,13 +82,8 @@ fn x_erfc_below_minus_six_is_two_and_the_switched_function_has_the_reference_bit
         below_six = f64::from_bits(below_six.to_bits() + 1);
         check(below_six);
     }
-    let mut state = 0x0DDB_A11C_AFE5_EED5u64;
-    let mut next = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        (state >> 11) as f64 / (1u64 << 53) as f64
-    };
+    let mut random = Random::xorshift(0x0DDB_A11C_AFE5_EED5);
+    let mut next = move || random.unit();
     for _ in 0..15_000 {
         let u = next();
         check(-6.0 - u * u * 24.0);

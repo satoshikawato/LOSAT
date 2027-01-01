@@ -384,3 +384,7 @@ mod tests;
 #[cfg(test)]
 #[path = "session_change_tests.rs"]
 mod change_tests;
+
+#[cfg(test)]
+#[path = "profile_files_tests.rs"]
+pub(super) mod profile_files_tests;

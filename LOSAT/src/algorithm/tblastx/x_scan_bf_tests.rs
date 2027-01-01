@@ -5,6 +5,7 @@ use crate::algorithm::tblastx::translation::{generate_frames, QueryFrame};
 use crate::config::ScoringMatrix;
 use crate::stats::lookup_protein_params_ungapped;
 use crate::utils::genetic_code::GeneticCode;
+use crate::utils::random_tests::Random;
 
 /// The frames of a query, as the search holds them.
 fn query_frames(dna: &[u8], code: &GeneticCode) -> Vec<QueryFrame> {
@@ -12,20 +13,6 @@ fn query_frames(dna: &[u8], code: &GeneticCode) -> Vec<QueryFrame> {
         .into_iter()
         .map(QueryFrame::from)
         .collect()
-}
-
-struct XorShift(u64);
-
-impl XorShift {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
 }
 
 /// One scan call: (pairs, array_size, s_range) -> hits.
@@ -63,7 +50,7 @@ fn calls(
 // (as aascan_unit_test.cpp's ScanOffsetTest scans).
 #[test]
 fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
-    let mut rng = XorShift(0x2545_f491_4f6c_dd1d);
+    let mut rng = Random::xorshift(0x2545_f491_4f6c_dd1d);
     let code = GeneticCode::from_id(1);
     let karlin = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
     let mut compared = 0usize;
@@ -105,11 +92,11 @@ fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
         let mut three = vec![(0, len / 3), (len / 2, len / 2 + 2), (2 * len / 3, len)];
         three.retain(|&(l, r)| l < r);
         let mut many = Vec::new();
-        let mut left = rng.below(20) as i32;
+        let mut left = rng.below(20_i32);
         while left < len {
-            let right = (left + 1 + rng.below(600) as i32).min(len);
+            let right = (left + 1 + rng.below(600_i32)).min(len);
             many.push((left, right));
-            left = right + rng.below(40) as i32;
+            left = right + rng.below(40_i32);
         }
         for ranges in [&mut cuts, &mut three, &mut many] {
             if ranges.is_empty() {
@@ -212,7 +199,7 @@ fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
 // its presence bit in fewer than half of the cells; with half of the cells set, NCBI's loop.
 #[test]
 fn x_table_sparse_counts_the_presence_bits() {
-    let mut rng = XorShift(0x0123_4567_89ab_cdef);
+    let mut rng = Random::xorshift(0x0123_4567_89ab_cdef);
     let dna: Vec<u8> = (0..2_000).map(|_| b"ACGT"[rng.below(4)]).collect();
     let code = GeneticCode::from_id(1);
     let karlin = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);

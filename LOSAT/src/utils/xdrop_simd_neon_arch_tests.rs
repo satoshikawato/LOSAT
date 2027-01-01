@@ -1,24 +1,20 @@
 use super::arch::*;
+use crate::utils::random_tests::Random;
 
-struct Rng(u64);
-impl Rng {
-    fn bytes(&mut self) -> [u8; 16] {
-        let mut b = [0u8; 16];
-        for x in b.iter_mut() {
-            self.0 ^= self.0 << 13;
-            self.0 ^= self.0 >> 7;
-            self.0 ^= self.0 << 17;
-            // mostly small values and values near the i8 / i16 limits
-            *x = match self.0 >> 61 {
-                0 => 0,
-                1 => 0xFF,
-                2 => 0x7F,
-                3 => 0x80,
-                _ => (self.0 >> 8) as u8,
-            };
-        }
-        b
+fn bytes(random: &mut Random) -> [u8; 16] {
+    let mut b = [0u8; 16];
+    for x in b.iter_mut() {
+        let state = random.next();
+        // mostly small values and values near the i8 / i16 limits
+        *x = match state >> 61 {
+            0 => 0,
+            1 => 0xFF,
+            2 => 0x7F,
+            3 => 0x80,
+            _ => (state >> 8) as u8,
+        };
     }
+    b
 }
 
 unsafe fn v(b: [u8; 16]) -> V {
@@ -49,9 +45,9 @@ fn mask(t: bool) -> i16 {
 
 #[test]
 fn neon_arch_layer_matches_the_scalar_definitions() {
-    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    let mut random = Random::xorshift(0x2545_F491_4F6C_DD1D);
     for _ in 0..20_000 {
-        let (x, y, z) = (rng.bytes(), rng.bytes(), rng.bytes());
+        let (x, y, z) = (bytes(&mut random), bytes(&mut random), bytes(&mut random));
         let (xw, yw) = (w(x), w(y));
         // SAFETY: NEON is part of every aarch64 build (`arch` layer comment); the block passes
         // pointers only through `v` and `b`, which load and store one `[u8; 16]`.

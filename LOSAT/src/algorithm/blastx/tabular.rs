@@ -40,7 +40,7 @@ use crate::report::serial::seqalign::{
 use crate::report::tabular::{
     coverage_percent, subject_covered_length, DeflineIds, QueryCoveragePerHsp, SubjectLookup,
     TabularField, TabularHsp, TabularKind, TabularQuery, TabularRows, TabularSpec, TabularSubject,
-    TabularTaxonomy, TabularWriter,
+    TabularTaxonomy, TabularWriter, RPS_FORMATTER_MATRIX,
 };
 
 /// outfmt 7's `# BLASTX 2.17.0+` line.
@@ -372,18 +372,16 @@ pub(super) fn write_blastx_tabular(
     }
     let needs = spec.needs();
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:183
-    // The search's matrix (`-matrix`, item SC6 of line NP). RPSTBLASTN's options carry no matrix
-    // name (the `.aux` matrix goes to the search's options only), so NCBI's formatter has no
-    // matrix and counts the identities as the positives, as rpsblast's
-    // (`blastp::tabular::write_rpsblast_tabular`).
-    //
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:238
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3552-3556
+    // The search's matrix (`-matrix`, item SC6 of line NP); RPSTBLASTN's formatter has none
+    // (`RPS_FORMATTER_MATRIX`).
     let table = TabularWriter::new(
         spec,
         crate::blastinput::app::Program::Blastx,
         program_version(options.program()),
-        options.rpstblastn.is_none().then_some(options.scoring),
+        match options.rpstblastn {
+            Some(_) => RPS_FORMATTER_MATRIX,
+            None => Some(options.scoring),
+        },
     );
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:982-986
     let code = crate::utils::genetic_code::GeneticCode::from_id(options.query_gencode);

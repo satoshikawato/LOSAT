@@ -145,24 +145,24 @@
 //!   `ARCHIVE_FORMAT`, ...) as the command line does, of a database or of records.
 //! - The start's messages about the registry files go where the command line writes them (the
 //!   call's diagnostics stand for its standard error), `-logfile`'s file gets what the command line
-//!   writes there (with tblastx, the messages and the errors of its run too), and a start that ends
-//!   the command line's program is an [`Error::Search`] with its text. The registry and environment
-//!   settings that the command line refuses after its start (an entry or a variable that LOSAT does
-//!   not take) are the call's [`Error::Search`]
-//!   then, with the command line's text after `Error: `, whatever the call's inputs. With `-dryrun`
-//!   ([`Search::dry_run`]) a call ends after the start, the settings and the parse of the argv with
-//!   the call's kind of subject (`-subject_loc` with a database fails as without `-dryrun`): no
-//!   record or `-outfmt` value is read, no report is written ([`resolve_database`], which searches
-//!   nothing, finds the database all the same). The versions and `-xmlhelp`, whose
-//!   texts only the command line writes, are refused ([`validate`]); the tools print the versions.
-//!   [`validate`] parses the argv without the start, which runs with each search: an argv that the
-//!   parser refuses makes no `-logfile` file (the command line's start has made it before its
-//!   parser's error), and one whose start ends the command line's program before its arguments are
-//!   read (a missing `-conffile` file) and that the parser refuses too (two `-conffile`) gets the
-//!   parser's error there. As any error, one of the start carries its message alone: any start
-//!   messages before it are in the call's diagnostics, which [`run()`] has written to its writer
-//!   and [`run_collect_written`] and [`run_batches_written`] return with the error ([`Failed`]);
-//!   [`run_collect`] and [`run_batches`] return the error alone.
+//!   writes there (with tblastx and rpsblast, the messages and the errors of its run too, which are
+//!   then not in the call's diagnostics), and a start that ends the command line's program is an
+//!   [`Error::Search`] with its text. The registry and environment settings that the command line
+//!   refuses after its start (an entry or a variable that LOSAT does not take) are the call's
+//!   [`Error::Search`] then, with the command line's text after `Error: `, whatever the call's
+//!   inputs. With `-dryrun` ([`Search::dry_run`]) a call ends after the start, the settings and the
+//!   parse of the argv with the call's kind of subject (`-subject_loc` with a database fails as
+//!   without `-dryrun`): no record or `-outfmt` value is read, no report is written
+//!   ([`resolve_database`], which searches nothing, finds the database all the same). The versions
+//!   and `-xmlhelp`, whose texts only the command line writes, are refused ([`validate`]); the
+//!   tools print the versions. [`validate`] parses the argv without the start, which runs with each
+//!   search: an argv that the parser refuses makes no `-logfile` file (the command line's start has
+//!   made it before its parser's error), and one whose start ends the command line's program before
+//!   its arguments are read (a missing `-conffile` file) and that the parser refuses too (two
+//!   `-conffile`) gets the parser's error there. As any error, one of the start carries its message
+//!   alone: any start messages before it are in the call's diagnostics, which [`run()`] has written
+//!   to its writer and [`run_collect_written`] and [`run_batches_written`] return with the error
+//!   ([`Failed`]); [`run_collect`] and [`run_batches`] return the error alone.
 //! - [`run_batches`] searches one of NCBI's query batches at a time: the host reports progress
 //!   between batches and stops the search by not asking for the next one. Inside a batch only
 //!   the host can stop it, by ending the thread or the process. A run that ends with exit status
@@ -198,6 +198,9 @@
 //!   after a tabular or pairwise format shares that format's search, except with outfmt 18 in the
 //!   call, a PHI-BLAST pattern, one round of FASTA queries with `-save_pssm_after_last_round`, or a
 //!   PSSM or alignment query against subject records).
+//! - [`Program::Rpsblast`] searches a database of profiles, so its subject is a database only
+//!   ([`Inputs::database`]): subject records fail with the parser's message, as `-subject` does on
+//!   the command line.
 //! - A PSSM query of psiblast and tblastn (the command line's `-in_pssm`) is an input:
 //!   [`Inputs::pssm`] and [`Inputs::pssm_database`] name the file, which the search reads; its one
 //!   query is the PSSM's sequence, query 0 of the results, in one batch of [`run_batches`].

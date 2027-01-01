@@ -5,6 +5,7 @@
 //! does; [`read_inputs`] fails before any report. The command line half runs in this process,
 //! through each program's own `run`, and writes its report to `-out`.
 
+use crate::utils::random_tests::Random;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -36,15 +37,7 @@ fn temp_path(name: &str) -> PathBuf {
 
 /// Letters of `alphabet`, the same for the same `seed`.
 fn letters(alphabet: &[u8], length: usize, seed: u64) -> Vec<u8> {
-    let mut state = seed;
-    (0..length)
-        .map(|_| {
-            state = state
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            alphabet[((state >> 33) % alphabet.len() as u64) as usize]
-        })
-        .collect()
+    Random::lcg(seed).picks(alphabet, length)
 }
 
 /// A nucleotide sequence whose first frame reads `protein` (one codon per residue).

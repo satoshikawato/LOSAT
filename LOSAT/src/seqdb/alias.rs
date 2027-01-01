@@ -469,6 +469,13 @@ fn folder_of(path: &Path) -> &Path {
     }
 }
 
+/// Whether the files or volumes `one` and `two` lie in one folder that exists (`folder_identity`,
+/// through symbolic links); a name without a folder lies in the working directory.
+fn same_folder(one: &[u8], two: &[u8]) -> bool {
+    let folder = |name: &[u8]| folder_identity(folder_of(&path_of_bytes(name)));
+    folder(one).is_some_and(|one| folder(two) == Some(one))
+}
+
 /// The identities of folders (`folder_identity`, through symbolic links), each spelling read
 /// once ([`OutputFolder`]).
 #[derive(Default)]
@@ -1806,8 +1813,7 @@ impl Resolver<'_, '_> {
         if self.search.is_some() || !dir_name(&local).is_empty() {
             return local;
         }
-        let here = folder_identity(folder_of(&path_of_bytes(&local)));
-        if here.is_some() && here == folder_identity(folder_of(&path_of_bytes(beside))) {
+        if same_folder(&local, beside) {
             return beside.to_vec();
         }
         joined_name(b"", &local)
@@ -1837,6 +1843,37 @@ impl Resolver<'_, '_> {
         };
         let last = self.last_dir.insert(last);
         (&last.normal, last.settled)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:809-813
+    // NCBI compares the names as they are spelled. A relative name such as `./a` or `../x/a` makes a
+    // longer spelling of the same file at each pass, so NCBI opens the file again and again
+    // (PD-LOSAT-NCBI-DEFECTS exception #2598).
+    /// Whether the alias file `path` is one of those being expanded, however both are spelled: the
+    /// same file name in the same folder ([`same_folder`]). A link of another folder to such a
+    /// file is another alias file: its names are looked for beside the link.
+    fn is_being_read(&self, path: &Path) -> bool {
+        let path = path_bytes(path);
+        self.recurse.iter().any(|name| {
+            base_name(name) == base_name(&path) && (**name == *path || same_folder(name, &path))
+        })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:829-840
+    // NCBI, once the spelling of `./a` is too long to open, finds neither the alias file nor the
+    // volume beside it, and takes the local copy: where the working directory is the alias file's
+    // folder, that is the volume beside it (exception #2598). An absolute name repeats its
+    // spelling, and is the error.
+    /// Whether the entry `entry` (`base` with its folder) of the alias file `this_name`, an alias
+    /// file being expanded, is the volume beside `this_name` for NCBI too: a relative name of
+    /// `this_name` itself, in the working directory. The volume is asked for by the entry's own
+    /// spelling, so that a session's record (`utils::files_read`) holds the name.
+    fn is_own_volume(&mut self, entry: &[u8], base: &[u8], this_name: &[u8]) -> bool {
+        !is_rooted(entry)
+            && base_name(entry) == base_name(this_name)
+            && same_folder(base, this_name)
+            && same_folder(&combine_path(&self.local_dir, base_name(entry)), this_name)
+            && self.exists_recorded(&self.index_path(base))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:203-222
@@ -1964,11 +2001,12 @@ impl Resolver<'_, '_> {
 
             let base = combine_path(db_path, entry);
             let new_db_path = self.alias_path(&base);
-            if self
-                .recurse
-                .iter()
-                .any(|name| **name == *path_bytes(&new_db_path))
-            {
+            if self.is_being_read(&new_db_path) {
+                if self.is_own_volume(entry, &base, this_name) {
+                    let volume = self.normal_name(this_name);
+                    push_unique(&mut node.vol_names, volume);
+                    continue;
+                }
                 return Err(SeqDbError::Format {
                     path: self.display_path(new_db_path),
                     message: "Illegal configuration: DB alias files are mutually recursive."

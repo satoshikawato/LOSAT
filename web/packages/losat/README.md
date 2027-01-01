@@ -35,14 +35,15 @@ The v0.2.0 release (tag `v0.2.0`) speaks ABI version 19. A build of a later comm
 package and engine version and speak the ABI version of the row above; it refuses modules of any other.
 
 `losat/reactors/artifacts.json` is the record of the build of the two modules: how they were built
-and the SHA-256 of each as it was built. The threaded module in the package is that build with a guard
-added around its shared-memory operations, so its own SHA-256 is the one in `ENGINE_ASSETS` (below).
+and the SHA-256 of each as it was built. The package leaves the names of the functions out of both modules
+and adds a guard around the shared-memory operations of the threaded one, so the SHA-256 of a module in the
+package is the one in `ENGINE_ASSETS` (below).
 
 ## Serving the reactors
 
 `import { ENGINE_ASSETS } from 'losat/reactors'` gives the URL of each module's file and the size and
-SHA-256 of the module (`artifactSha256` is the record's, and `transform` names the guard of the threaded
-one). The package carries each module compressed with gzip, and the URLs are
+SHA-256 of the module (`artifactSha256` is the record's, and `transform` says what the package changed in the
+module). The package carries each module compressed with gzip, and the URLs are
 `new URL('./losat-web-<serial|threads>.wasm.gzip', import.meta.url)`, a form that bundlers follow: Vite's
 production build, for one, copies both files and the five worker modules of the host into its output.
 `loadReactor` decompresses a file while it arrives (with the browser's `DecompressionStream`: Chrome and

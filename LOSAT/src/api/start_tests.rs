@@ -168,7 +168,8 @@ fn every_search_call_starts_at_its_beginning() {
     std::fs::write(&conffile, "[BLAST]\n").unwrap();
     let search = validate(Program::Blastp, &["-conffile", path_text(&conffile)]).unwrap();
     let call = CallStart::new(&search, Inputs::new(&[], &[]), &[], None, &mut diagnostics).unwrap();
-    // Only tblastx's run messages follow `-logfile` (`run_messages_follow_log`).
+    // Of the programs of a library call, only the run messages of tblastx, rpsblast and rpstblastn
+    // follow `-logfile` (`run_messages_follow_log`), so blastp's stay in the call's diagnostics.
     assert!(call.log.is_none());
     assert!(diagnostics.is_empty());
     let log = dir.join("log.txt");
@@ -1231,14 +1232,18 @@ fn frozen_logfile_case(program: &str, extension: &str) -> String {
 fn an_argument_error_posts_to_the_calls_logfile() {
     let dir = scratch("argv-logfile");
     let log = dir.join("log");
-    for program in Program::ALL {
+    for &program in Program::ALL {
         let name = program.name();
         let words = ["-logfile", path_text(&log), "-bogus", "1"];
         let _ = std::fs::remove_file(&log);
         let mut diagnostics = Vec::new();
         let error = match CallStart::new(
             &Search::unchecked(program, &words),
-            Inputs::new(&[], &[]),
+            match program {
+                // They search a database only.
+                Program::Rpsblast | Program::Rpstblastn => Inputs::database(&[], "db"),
+                _ => Inputs::new(&[], &[]),
+            },
             &[],
             None,
             &mut diagnostics,

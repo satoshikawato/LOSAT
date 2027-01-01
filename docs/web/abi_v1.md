@@ -200,6 +200,9 @@ older source (LOSAT v0.2.0 among them) still has them.
   `Word-size must be 4 or greater for nucleotide comparison` for 1 to 3,
   `check_scoring_options`; before 2026-11-08 it ran, with other hits). The `E`-value default
   is 10. The strands are both.
+- `tblastx`: a `-query_gencode` or `-db_gencode` without a genetic code of that number fails with
+  `<flag> parse error: unsupported genetic code <number>`, as `tblastn` refuses its `-db_gencode`
+  (before 2027-01-01 the search trapped, §9). The last one given counts.
 - `blastp`: the default task is `blastp` and `-comp_based_stats` is `2`.
 - The other options of `blastn`, `blastp` and `tblastx` take the program's defaults on
   the command line (`StrategyArgs::defaults`). These three programs take only

@@ -19,66 +19,42 @@
 //! A database that does not exist (rc 2) carries the search path in its message, which depends
 //! on where the test runs: only the structure is compared.
 
-use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::path::Path;
+use std::process::Output;
 
-const BIN: &str = env!("CARGO_BIN_EXE_losat");
-const INPUTS: &str = "tests/fasta/outfmt11";
+use crate::support::formats::archive::{self, input, Case, Program};
+use crate::support::formats::THREADS;
+use crate::support::{crate_dir, losat, scratch, LosatCommand};
 
-fn engine() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+const BLASTN: Program = Program {
+    name: "blastn",
+    frozen: "",
+    query: "arch_q.fna",
+    subject: "arch_s.fna",
+    missing_query: "no_such_query.fna",
+    database_kind: "nucleotide",
+    plain_query: "arch_s.fna",
+};
 
 fn frozen(name: &str, ext: &str) -> Vec<u8> {
-    crate::outfmt11_blastx::expected_losat_bytes(
-        std::fs::read(
-            engine()
-                .join("tests/fixtures/outfmt11")
-                .join(format!("{name}.{ext}")),
-        )
-        .unwrap_or_default(),
-    )
-}
-
-fn input(name: &str) -> String {
-    format!("{INPUTS}/{name}")
+    archive::frozen(&BLASTN, name, ext)
 }
 
 /// One run of `losat blastn` from `LOSAT/` in a clean environment plus `env`.
 fn run(env: &[(&str, &str)], args: &[&str], threads: &str) -> Output {
-    run_in(&engine(), env, args, threads)
+    archive::run(&BLASTN, env, args, threads)
 }
 
 /// `run` from the directory `cwd`.
-fn run_in(cwd: &std::path::Path, env: &[(&str, &str)], args: &[&str], threads: &str) -> Output {
-    let mut command = Command::new(BIN);
-    command.current_dir(cwd).arg("blastn").args(args);
-    command.args(["-num_threads", threads]);
-    for (name, _) in std::env::vars() {
-        if name.starts_with("LOSAT_X_")
-            || matches!(
-                name.as_str(),
-                "ARCHIVE_FORMAT" | "BATCH_SIZE" | "CHUNK_SIZE"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    for (name, value) in env {
-        command.env(name, value);
-    }
-    command.output().expect("run losat")
-}
-
-/// A case: the frozen NCBI bytes of `name`, the run's environment and arguments, the exit status.
-struct Case {
-    name: &'static str,
-    env: &'static [(&'static str, &'static str)],
-    /// Arguments after `blastn`, `-query` and `-subject` first; files by name in `tests/fasta/outfmt11`.
-    query: &'static str,
-    subject: &'static str,
-    outfmt: &'static str,
-    rc: i32,
+fn run_in(cwd: &Path, env: &[(&str, &str)], args: &[&str], threads: &str) -> Output {
+    losat()
+        .current_dir(cwd)
+        .arg("blastn")
+        .args(args)
+        .threads(threads)
+        .vars(env)
+        .output()
+        .expect("run losat")
 }
 
 const BATCH: (&str, &str) = ("BATCH_SIZE", "500");
@@ -93,6 +69,7 @@ const CASES: &[Case] = &[
         subject: "arch_s.fna",
         outfmt: "11",
         rc: 0,
+        ..Case::PLAIN
     },
     // Titles with bytes from 0x7F up (UTF-8 in a query and a subject title, 0x7F in a query
     // title): NCBI's XML archive writes them raw in the titles and as octal escapes in the
@@ -104,6 +81,7 @@ const CASES: &[Case] = &[
         subject: "arch_u8_s.fna",
         outfmt: "11",
         rc: 0,
+        ..Case::PLAIN
     },
     Case {
         name: "bad_sub_xml",
@@ -112,6 +90,7 @@ const CASES: &[Case] = &[
         subject: "arch_s.fna",
         outfmt: "11",
         rc: 1,
+        ..Case::PLAIN
     },
     Case {
         name: "batches_sub",
@@ -120,6 +99,7 @@ const CASES: &[Case] = &[
         subject: "arch_s.fna",
         outfmt: "11",
         rc: 0,
+        ..Case::PLAIN
     },
     Case {
         name: "batches_sub_bin",
@@ -128,6 +108,7 @@ const CASES: &[Case] = &[
         subject: "arch_s.fna",
         outfmt: "11",
         rc: 0,
+        ..Case::PLAIN
     },
     Case {
         name: "bad_sub",
@@ -136,6 +117,7 @@ const CASES: &[Case] = &[
         subject: "arch_s.fna",
         outfmt: "11",
         rc: 1,
+        ..Case::PLAIN
     },
     Case {
         name: "bad_sub_bin",
@@ -144,6 +126,7 @@ const CASES: &[Case] = &[
         subject: "arch_s.fna",
         outfmt: "11",
         rc: 1,
+        ..Case::PLAIN
     },
     Case {
         name: "env_bin_upper",
@@ -152,6 +135,7 @@ const CASES: &[Case] = &[
         subject: "arch_s.fna",
         outfmt: "11",
         rc: 0,
+        ..Case::PLAIN
     },
     Case {
         name: "env_binary",
@@ -160,6 +144,7 @@ const CASES: &[Case] = &[
         subject: "arch_s.fna",
         outfmt: "11",
         rc: 0,
+        ..Case::PLAIN
     },
     Case {
         name: "env_empty",
@@ -168,6 +153,7 @@ const CASES: &[Case] = &[
         subject: "arch_s.fna",
         outfmt: "11",
         rc: 0,
+        ..Case::PLAIN
     },
     Case {
         name: "spec",
@@ -176,6 +162,7 @@ const CASES: &[Case] = &[
         subject: "arch_s.fna",
         outfmt: "11 qseqid",
         rc: 0,
+        ..Case::PLAIN
     },
     Case {
         name: "nosubject",
@@ -184,6 +171,7 @@ const CASES: &[Case] = &[
         subject: "does_not_exist.fa",
         outfmt: "11",
         rc: 1,
+        ..Case::PLAIN
     },
     Case {
         name: "noquery_sub",
@@ -192,6 +180,7 @@ const CASES: &[Case] = &[
         subject: "arch_s.fna",
         outfmt: "11",
         rc: 1,
+        ..Case::PLAIN
     },
     Case {
         name: "empty_query",
@@ -200,6 +189,7 @@ const CASES: &[Case] = &[
         subject: "arch_s.fna",
         outfmt: "11",
         rc: 0,
+        ..Case::PLAIN
     },
     Case {
         name: "env_foo",
@@ -208,6 +198,7 @@ const CASES: &[Case] = &[
         subject: "arch_s.fna",
         outfmt: "11",
         rc: 0,
+        ..Case::PLAIN
     },
     Case {
         name: "env_spbin",
@@ -216,6 +207,7 @@ const CASES: &[Case] = &[
         subject: "arch_s.fna",
         outfmt: "11",
         rc: 0,
+        ..Case::PLAIN
     },
     Case {
         name: "env_asn",
@@ -224,6 +216,7 @@ const CASES: &[Case] = &[
         subject: "arch_s.fna",
         outfmt: "11",
         rc: 0,
+        ..Case::PLAIN
     },
     Case {
         name: "env_text",
@@ -232,46 +225,13 @@ const CASES: &[Case] = &[
         subject: "arch_s.fna",
         outfmt: "11",
         rc: 0,
+        ..Case::PLAIN
     },
 ];
 
-fn check(case: &Case, extra_env: &[(&str, &str)], threads: &str) {
-    let mut env: Vec<(&str, &str)> = case.env.to_vec();
-    env.extend_from_slice(extra_env);
-    let query = input(case.query);
-    let subject = input(case.subject);
-    let output = run(
-        &env,
-        &[
-            "-query",
-            &query,
-            "-subject",
-            &subject,
-            "-outfmt",
-            case.outfmt,
-        ],
-        threads,
-    );
-    let label = format!("{} threads {threads} {extra_env:?}", case.name);
-    assert_eq!(output.status.code(), Some(case.rc), "{label}: exit status");
-    let want = frozen(case.name, "out");
-    assert!(
-        output.stdout == want,
-        "{label}: stdout differs ({} bytes, NCBI wrote {}): {}",
-        output.stdout.len(),
-        want.len(),
-        crate::outfmt11_blastx::first_difference(&output.stdout, &want)
-    );
-    assert_eq!(output.stderr, frozen(case.name, "err"), "{label}: stderr");
-}
-
 #[test]
 fn archives_equal_ncbis_at_1_4_8_and_16_threads() {
-    for case in CASES {
-        for threads in ["1", "4", "8", "16"] {
-            check(case, &[], threads);
-        }
-    }
+    archive::archives_equal_ncbis(&BLASTN, CASES, &THREADS);
 }
 
 /// `ARCHIVE_FORMAT` is compared without case (`xml`, `XML`, `Xml`): the same bytes, which are
@@ -282,7 +242,7 @@ fn xml_is_read_in_any_case() {
     let subject = input("arch_s.fna");
     let want = frozen("default_sub_xml", "out");
     for spelling in ["XML", "Xml", "xMl"] {
-        for threads in ["1", "4", "8", "16"] {
+        for threads in THREADS {
             let output = run(
                 &[("ARCHIVE_FORMAT", spelling)],
                 &["-query", &query, "-subject", &subject, "-outfmt", "11"],
@@ -312,8 +272,8 @@ fn batch_cases_do_not_depend_on_report_streaming() {
             &[("LOSAT_X_RPTSTREAM", "0")][..],
             &[("LOSAT_X_RPTSTREAM", "1")][..],
         ] {
-            for threads in ["1", "4", "8", "16"] {
-                check(case, extra, threads);
+            for threads in THREADS {
+                archive::check(&BLASTN, case, extra, threads);
             }
         }
     }
@@ -323,44 +283,7 @@ fn batch_cases_do_not_depend_on_report_streaming() {
 /// write still creates the (empty) file.
 #[test]
 fn the_out_file_receives_the_archive() {
-    let dir = std::env::temp_dir().join(format!("losat_outfmt11_out_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let query = input("arch_q.fna");
-    let subject = input("arch_s.fna");
-    for (format, want) in [
-        ("", frozen("env_empty", "out")),
-        ("foo", Vec::new()),
-        ("bin", frozen("env_bin_upper", "out")),
-        ("xml", frozen("default_sub_xml", "out")),
-    ] {
-        let file = dir.join(format!("out_{format}.asn"));
-        let _ = std::fs::remove_file(&file);
-        let output = run(
-            &[("ARCHIVE_FORMAT", format)],
-            &[
-                "-query",
-                &query,
-                "-subject",
-                &subject,
-                "-outfmt",
-                "11",
-                "-out",
-                file.to_str().unwrap(),
-            ],
-            "1",
-        );
-        assert_eq!(output.status.code(), Some(0), "{format}");
-        assert!(
-            output.stdout.is_empty(),
-            "{format}: nothing on standard output"
-        );
-        assert_eq!(
-            std::fs::read(&file).unwrap(),
-            want,
-            "-out file with ARCHIVE_FORMAT={format:?}"
-        );
-    }
-    let _ = std::fs::remove_dir_all(&dir);
+    archive::out_file_receives_the_archive(&BLASTN, &[("xml", "default_sub_xml")]);
 }
 
 /// In the text and binary archives a title with a byte outside `0x20..=0x7E` (0x80 and above,
@@ -369,50 +292,10 @@ fn the_out_file_receives_the_archive() {
 /// NCBI's bytes are frozen in `tests/archive_replaced/`.
 #[test]
 fn non_ascii_titles_and_database_names_are_written_as_ncbi_writes_them() {
-    let dir = std::env::temp_dir().join(format!("losat_outfmt11_title_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let plain = engine().join(input("arch_s.fna"));
-    let plain = plain.to_str().unwrap();
-    for (bytes, name) in [
-        (
-            &b">t caf\xc3\xa9\nACGTACGTACGTACGTACGTACGTACGTACGTACGT\n"[..],
-            "utf8",
-        ),
-        (
-            &b">t ti\x7ftle\nACGTACGTACGTACGTACGTACGTACGTACGTACGT\n"[..],
-            "del",
-        ),
-    ] {
-        let titled = dir.join(format!("titled_{name}.fna"));
-        std::fs::write(&titled, bytes).unwrap();
-        let titled = titled.to_str().unwrap();
-        for (args, role) in [
-            (vec!["-query", titled, "-subject", plain], "query"),
-            (vec!["-query", plain, "-subject", titled], "subject"),
-        ] {
-            let mut full = args.clone();
-            full.extend_from_slice(&["-outfmt", "11"]);
-            let output = run(&[], &full, "1");
-            assert_eq!(output.status.code(), Some(0), "{name} {role}");
-            crate::outfmt11_titles::assert_replaced(name, &output, &format!("{name} {role}"));
-        }
-        // The same title is plain text in outfmt 8.
-        let output = run(
-            &[],
-            &["-query", titled, "-subject", plain, "-outfmt", "8"],
-            "1",
-        );
-        assert_eq!(output.status.code(), Some(0), "{name}");
-    }
-    for database in ["caf\u{e9}", "d\u{7f}b"] {
-        let output = run(
-            &[],
-            &["-query", plain, "-db", database, "-outfmt", "11"],
-            "1",
-        );
-        crate::outfmt11_titles::assert_missing_database(&output, database);
-    }
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = scratch("outfmt11_title");
+    let letters = "ACGTACGTACGTACGTACGTACGTACGTACGTACGT";
+    archive::titled_queries_and_subjects(&BLASTN, &dir, letters, letters, &["query"]);
+    archive::missing_database_names(&BLASTN);
 }
 
 /// `-window_masker_db` with a directory name of UTF-8 bytes: the archive records the path as
@@ -422,16 +305,16 @@ fn non_ascii_titles_and_database_names_are_written_as_ncbi_writes_them() {
 /// (`wm\u{e9}/mg1655_u9.obinary`, `wm_utf8_xml.out`).
 #[test]
 fn a_utf8_window_masker_path_is_written_as_it_is_in_xml() {
-    let dir = std::env::temp_dir().join(format!("losat_outfmt11_wm_{}", std::process::id()));
+    let dir = scratch("outfmt11_wm");
     let masker_dir = dir.join("wm\u{e9}");
     std::fs::create_dir_all(&masker_dir).unwrap();
     std::fs::copy(
-        engine().join("tests/winmask/counts/mg1655_u9.obinary"),
+        crate_dir().join("tests/winmask/counts/mg1655_u9.obinary"),
         masker_dir.join("mg1655_u9.obinary"),
     )
     .unwrap();
-    let query = engine().join(input("arch_wm_q.fna"));
-    let subject = engine().join(input("arch_wm_s.fna"));
+    let query = crate_dir().join(input("arch_wm_q.fna"));
+    let subject = crate_dir().join(input("arch_wm_s.fna"));
     let args = [
         "-query",
         query.to_str().unwrap(),
@@ -444,7 +327,7 @@ fn a_utf8_window_masker_path_is_written_as_it_is_in_xml() {
         "-outfmt",
         "11",
     ];
-    for threads in ["1", "4", "8", "16"] {
+    for threads in THREADS {
         let output = run_in(&dir, &[XML_FORMAT], &args, threads);
         assert_eq!(output.status.code(), Some(0), "threads {threads}");
         let want = frozen("wm_utf8_xml", "out");
@@ -453,7 +336,7 @@ fn a_utf8_window_masker_path_is_written_as_it_is_in_xml() {
             "threads {threads}: stdout differs ({} bytes, NCBI wrote {}): {}",
             output.stdout.len(),
             want.len(),
-            crate::outfmt11_blastx::first_difference(&output.stdout, &want)
+            archive::first_difference(&output.stdout, &want)
         );
         assert_eq!(
             output.stderr,
@@ -488,7 +371,6 @@ fn a_utf8_window_masker_path_is_written_as_it_is_in_xml() {
             "{format:?}: {stderr}"
         );
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A control byte in a `-window_masker_db` path that does not name a masker file: NCBI fails to
@@ -497,8 +379,6 @@ fn a_utf8_window_masker_path_is_written_as_it_is_in_xml() {
 /// with such paths are frozen in `tests/archive_replaced/`.)
 #[test]
 fn a_window_masker_path_with_a_control_byte_fails_as_a_missing_masker_file_does() {
-    let dir = std::env::temp_dir().join(format!("losat_outfmt11_wmctl_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
     let query = input("arch_wm_q.fna");
     let subject = input("arch_wm_s.fna");
     for format in ["", "bin", "xml"] {
@@ -533,49 +413,13 @@ fn a_window_masker_path_with_a_control_byte_fails_as_a_missing_masker_file_does(
             );
         }
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A database that does not exist: rc 2 and an error archive whose message is the line on
 /// standard error (the message wraps at 78 columns, so the comparison joins the lines).
 #[test]
 fn a_missing_database_gives_an_error_archive() {
-    let query = input("arch_q.fna");
-    let output = run(
-        &[],
-        &[
-            "-query",
-            &query,
-            "-db",
-            "tests/fasta/outfmt11/no_such_db",
-            "-outfmt",
-            "11",
-        ],
-        "1",
-    );
-    assert_eq!(output.status.code(), Some(2));
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    let line = stderr.trim_end();
-    assert!(
-        line.starts_with(
-            "LOSAT database error: No alias or index file found for nucleotide database ["
-        ),
-        "{line}"
-    );
-    let text = String::from_utf8(output.stdout).unwrap();
-    let head = "Blast4-archive ::= {\n  request {\n    body get-request-info {\n      request-id \"Error\"\n    }\n  },\n  results {\n  },\n  messages {\n    {\n      code 2,\n      message \"";
-    assert!(text.starts_with(head), "{text}");
-    let rest = &text[head.len()..];
-    let end = rest
-        .find("\"\n    }\n  }\n}\n")
-        .expect("end of the message");
-    assert_eq!(rest[..end].replace('\n', ""), line);
-    assert_eq!(&rest[end..], "\"\n    }\n  }\n}\n");
-    // Every line of the message but the first starts with a space (the wrap goes before the blank).
-    assert!(rest[..end]
-        .lines()
-        .skip(1)
-        .all(|line| line.starts_with(' ')));
+    archive::missing_database_gives_an_error_archive(&BLASTN);
 }
 
 /// The archive written to a pipe equals the file (`Write` of a pipe in pieces).
@@ -583,10 +427,10 @@ fn a_missing_database_gives_an_error_archive() {
 fn an_archive_read_from_standard_input_equals_the_file_run() {
     use std::io::Write;
     use std::process::Stdio;
-    let query = std::fs::read(engine().join(input("arch_q.fna"))).unwrap();
+    let query = std::fs::read(crate_dir().join(input("arch_q.fna"))).unwrap();
     let subject = input("arch_s.fna");
-    let mut child = Command::new(BIN)
-        .current_dir(engine())
+    let mut child = losat()
+        .current_dir(crate_dir())
         .args([
             "blastn",
             "-query",
@@ -612,7 +456,7 @@ fn an_archive_read_from_standard_input_equals_the_file_run() {
 /// A `-query` file that does not exist, with a database: the error archive of NCBI, rc 1.
 #[test]
 fn a_missing_query_file_gives_an_error_archive_with_a_database() {
-    for threads in ["1", "4", "8", "16"] {
+    for threads in THREADS {
         let output = run(
             &[],
             &[
@@ -638,10 +482,10 @@ fn a_missing_query_file_gives_an_error_archive_with_a_database() {
 fn messages_left_at_the_end_make_an_error_archive() {
     use std::io::Write;
     use std::process::Stdio;
-    for threads in ["1", "4", "8", "16"] {
-        let mut command = Command::new(BIN);
+    for threads in THREADS {
+        let mut command = losat();
         command
-            .current_dir(engine())
+            .current_dir(crate_dir())
             .args(["blastn", "-query", "-", "-subject"])
             .arg(input("arch_s.fna"))
             .args([
@@ -655,16 +499,6 @@ fn messages_left_at_the_end_make_an_error_archive() {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        for (name, _) in std::env::vars() {
-            if name.starts_with("LOSAT_X_")
-                || matches!(
-                    name.as_str(),
-                    "ARCHIVE_FORMAT" | "BATCH_SIZE" | "CHUNK_SIZE"
-                )
-            {
-                command.env_remove(name);
-            }
-        }
         let mut child = command.spawn().expect("run losat");
         child.stdin.take().expect("stdin").flush().unwrap();
         let output = child.wait_with_output().expect("wait for losat");
@@ -688,31 +522,5 @@ fn messages_left_at_the_end_make_an_error_archive() {
 /// archive of `noquery_sub` for ` 11 `.
 #[test]
 fn an_outfmt_spec_gets_no_error_archive() {
-    for threads in ["1", "4", "8", "16"] {
-        for (outfmt, written) in [("11 qseqid", false), (" 11 qseqid", false), (" 11 ", true)] {
-            let output = run(
-                &[],
-                &[
-                    "-query",
-                    &input("no_such_query.fna"),
-                    "-subject",
-                    &input("arch_s.fna"),
-                    "-outfmt",
-                    outfmt,
-                ],
-                threads,
-            );
-            assert_eq!(output.status.code(), Some(1), "{outfmt:?}");
-            if written {
-                assert_eq!(output.stdout, frozen("noquery_sub", "out"), "{outfmt:?}");
-            } else {
-                assert!(
-                    output.stdout.is_empty(),
-                    "{outfmt:?}: {} bytes",
-                    output.stdout.len()
-                );
-            }
-            assert_eq!(output.stderr, frozen("noquery_sub", "err"), "{outfmt:?}");
-        }
-    }
+    archive::outfmt_spec_gets_no_error_archive(&BLASTN);
 }

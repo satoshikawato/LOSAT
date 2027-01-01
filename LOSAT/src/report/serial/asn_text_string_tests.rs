@@ -9,6 +9,7 @@
 
 use super::asn_text::AsnTextEncoder;
 use super::encoder::{Encoder, Replaced, SerialError, StreamPosition};
+use crate::utils::random_tests::Random;
 
 /// The mode of the string: `visible_str` (an error at a byte NCBI replaces), `visible_str_replacing`
 /// (`#` and its record) or `utf8_str` (the byte as it is).
@@ -168,20 +169,12 @@ fn strings() -> Vec<Vec<u8>> {
     }
     // Deterministic pseudo-random strings over an alphabet weighted to the bytes with rules.
     let alphabet = b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa      \"\"''\t\n\0\x01\x7f\xe9\xff";
-    let mut state = 0x2545_f491_4f6c_dd1du64;
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
     for length in [
         1usize, 2, 5, 17, 40, 77, 78, 79, 80, 81, 120, 157, 158, 159, 300,
     ] {
         for _ in 0..12 {
-            let bytes = (0..length)
-                .map(|_| {
-                    state ^= state << 13;
-                    state ^= state >> 7;
-                    state ^= state << 17;
-                    alphabet[(state % alphabet.len() as u64) as usize]
-                })
-                .collect();
-            strings.push(bytes);
+            strings.push(random.picks(alphabet, length));
         }
     }
     strings

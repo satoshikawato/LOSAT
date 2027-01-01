@@ -38,9 +38,9 @@ fn random_letters(rng: &mut Rng, length: usize, other_one_in: usize) -> Vec<u8> 
         .collect()
 }
 
-// The CPU runs the listing (the tests of the listing need it; CI's x86-64 runners have it).
-fn avx2() -> bool {
-    let has = x_block_scan_cpu();
+// The CPU runs the listing (the tests of the listing need it; CI's runners have it).
+fn vector_forms() -> bool {
+    let has = vector_detected();
     if !has {
         eprintln!("x_clut_scan: this CPU has no AVX2 and POPCNT: the listing is not run");
     }
@@ -153,9 +153,9 @@ fn listed<const W: usize>(
 ) -> Vec<(u32, u32)> {
     let mut index = vec![u32::MAX; X_SCAN_ROOM];
     let mut s_off = vec![u32::MAX; X_SCAN_ROOM];
-    // SAFETY: the callers run it where the CPU has AVX2 and POPCNT (`avx2`); `digits` is the
-    // table's.
-    let n = unsafe { x_list_avx2::<W>(table, digits, letters, b0, &mut index, &mut s_off) };
+    // SAFETY: the callers run it where the CPU has the vector forms (`vector_forms`); `digits` is
+    // the table's.
+    let n = unsafe { x_list::<W>(table, digits, letters, b0, &mut index, &mut s_off) };
     index[..n]
         .iter()
         .copied()
@@ -192,7 +192,7 @@ fn check_listing<H: XQueryOffset, const W: usize>(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1182-1222
 // The presence shifts the builders can choose for a table of word size `word` and alphabet size
-// `alphabet` (NCBI's `finalize`; x_clut_block.rs:1671-1674, x_clut_par.rs:2560-2563): 5, and where
+// `alphabet` (NCBI's `finalize`; `x_finish_block_one_wave`, x_clut_par.rs:2560-2563): 5, and where
 // at most 1 % of the `alphabet^word + 1` cells hold hits, 5 plus `ilog2` of the cells over 8 times
 // `X_TARGET_PV_BYTES`: 5 only at word size 5 (15 letters, 759,376 cells), 5 and 7 at word sizes 6
 // (15 letters) and 7 (10 letters).
@@ -207,11 +207,11 @@ fn presence_shifts(word: usize, alphabet: usize) -> [u32; 2] {
 // outside the alphabet at every density, block lengths around the step's and the block's edges and
 // tails.
 #[test]
-fn the_listing_equals_the_starts_ncbi_tests() {
+pub(in crate::algorithm::tblastx) fn the_listing_equals_the_starts_ncbi_tests() {
     for (word, alphabet, shifts) in [(5, 15, [5, 5]), (6, 15, [5, 7]), (7, 10, [5, 7])] {
         assert_eq!(presence_shifts(word, alphabet), shifts, "word size {word}");
     }
-    if !avx2() {
+    if !vector_forms() {
         return;
     }
     let mut rng = Rng(0x2545_f491_4f6c_dd1d);
@@ -242,7 +242,7 @@ fn the_listing_equals_the_starts_ncbi_tests() {
 // The digits kept per thread follow the table: tables of word sizes 5, 6, 7 and 5 again, each the
 // uncached check's.
 #[test]
-fn the_kept_digits_follow_the_table() {
+pub(in crate::algorithm::tblastx) fn the_kept_digits_follow_the_table() {
     let mut rng = Rng(0x0123_4567_89ab_cdef);
     let (_, wide, _) = tables(&mut rng);
     let mut list = XScanList::new();
@@ -255,6 +255,22 @@ fn the_kept_digits_follow_the_table() {
         };
         assert!(want.is_some());
         assert_eq!(kept, want, "word size {}", table.word_length);
+    }
+    // The same word size and alphabet with one letter of another digit, and with one letter outside
+    // the alphabet: the kept digits follow.
+    let t = XScanTable::new(&wide[0]);
+    let letter = (0..32).find(|&c| t.scaled[c] > 0).unwrap();
+    for changed in [0, -1] {
+        let mut scaled = *t.scaled;
+        scaled[letter] = changed;
+        let other = XScanTable {
+            scaled: &scaled,
+            ..t
+        };
+        assert!(list.digits::<5>(&t).is_some());
+        let kept = list.digits::<5>(&other).unwrap();
+        assert_eq!(kept[letter], if changed == 0 { 0 } else { 0xFF });
+        assert_eq!(Some(kept), other.vector_digits::<5>());
     }
     // A letter from code 32 in the alphabet, or a scaled letter that is not a digit's: the call
     // runs `scan_subject`.
@@ -335,7 +351,7 @@ fn check_scan<H: XQueryOffset>(rng: &mut Rng, query: &[u8], table: &XFlatCompres
                     table.scan_subject::<X_TBLASTN>(subject, r, p, size, s)
                 });
                 let got = calls(&ranges, start, array_size, |r, p, size, s| {
-                    // SAFETY: the caller checked the CPU (`avx2`).
+                    // SAFETY: the caller checked the CPU (`vector_forms`).
                     unsafe { table.x_scan_blocks(subject, r, p, size, s) }
                         .expect("the block scan runs on the table")
                 });
@@ -366,8 +382,8 @@ fn check_scan<H: XQueryOffset>(rng: &mut Rng, query: &[u8], table: &XFlatCompres
 // longest cell up (a call stopping in a block, the next listing it again from there), `i32` and
 // `u16` tables of word sizes 5 to 7.
 #[test]
-fn the_block_scan_equals_scan_subject_on_every_call() {
-    if !avx2() {
+pub(in crate::algorithm::tblastx) fn the_block_scan_equals_scan_subject_on_every_call() {
+    if !vector_forms() {
         return;
     }
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);

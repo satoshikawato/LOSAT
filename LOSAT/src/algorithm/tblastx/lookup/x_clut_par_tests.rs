@@ -1,5 +1,6 @@
-use super::super::tests::{queries, XorShift, FEW_LETTERS, LETTERS};
+use super::super::tests::{queries, FEW_LETTERS, LETTERS};
 use super::*;
+use crate::utils::random_tests::Random;
 use crate::utils::thread_wait_tests::{Signal, GUARD};
 
 // Item SC9i of line NP: a one-latch pass makes every item once, in order, at any thread count,
@@ -556,7 +557,7 @@ impl XExtraTasks for Counted {
 
 /// A spare of garbage: `starts` with room for a word-size-5 table (759,376 cells and one), `hits`
 /// of random length.
-fn garbage_spare(rng: &mut XorShift) -> XFlatSpare {
+fn garbage_spare(rng: &mut Random) -> XFlatSpare {
     let spare = XFlatSpare::default();
     *spare.0.lock().unwrap() = (
         vec![u32::MAX - 1; 759_377 + rng.below(9)],
@@ -596,7 +597,7 @@ const SHIFTS: [Option<usize>; 4] = [None, Some(5), Some(11), Some(16)];
 // cell by cell in scan order).
 #[test]
 fn parallel_table_equals_serial_on_random_queries() {
-    let mut rng = XorShift(0x510e_527f_ade6_82d1);
+    let mut rng = Random::xorshift(0x510e_527f_ade6_82d1);
     let mut overflow_seen = false;
     for round in 0..10 {
         let (letters, threshold): (&[u8], i32) = match round % 5 {
@@ -650,7 +651,7 @@ fn parallel_table_equals_serial_on_random_queries() {
 // BLOSUM62's. BLOSUM45 and PAM30 also at word size 6.
 #[test]
 fn parallel_tables_of_each_matrix_equal_its_serial_tables() {
-    let mut rng = XorShift(0x1f83_d9ab_fb41_bd6b);
+    let mut rng = Random::xorshift(0x1f83_d9ab_fb41_bd6b);
     let mut built_seen = 0usize;
     let (mut overflow_seen, mut differs_seen) = (false, false);
     let cuts = |threads, chunk_sizes| XParallelCuts {
@@ -752,7 +753,7 @@ fn parallel_tables_of_each_matrix_equal_its_serial_tables() {
 // table of the matrix's words.
 #[test]
 fn the_entry_of_another_matrix_builds_its_serial_table_at_any_thread_count() {
-    let mut rng = XorShift(0x6a09_e667_f3bc_c908);
+    let mut rng = Random::xorshift(0x6a09_e667_f3bc_c908);
     for matrix in [ScoringMatrix::Blosum45, ScoringMatrix::Pam250] {
         let lengths: Vec<usize> = (0..3).map(|_| 20 + rng.below(200)).collect();
         let (query, locations, _) = queries(&mut rng, &lengths, &LETTERS[..], 1);
@@ -842,7 +843,7 @@ fn flat(build: Option<XFlatBuild>) -> XFlatCompressedLookup {
 // are cut where the span ends, and the table is the serial one.
 #[test]
 fn parallel_table_equals_serial_past_the_offset_span() {
-    let mut rng = XorShift(0x9b05_688c_2b3e_6c1f);
+    let mut rng = Random::xorshift(0x9b05_688c_2b3e_6c1f);
     for masked in [0, 3] {
         let (query, locations, _) = queries(&mut rng, &[70_000, 900], &LETTERS, masked);
         let serial = flat(x_try_build_flat_compressed_lookup(
@@ -877,7 +878,7 @@ fn parallel_table_equals_serial_past_the_offset_span() {
 // exact.
 #[test]
 fn parallel_tables_and_bound_are_the_serial_ones() {
-    let mut rng = XorShift(0x1f83_d9ab_fb41_bd6b);
+    let mut rng = Random::xorshift(0x1f83_d9ab_fb41_bd6b);
     let mut built_seen = 0usize;
     for round in 0..8 {
         let threshold = [1100, 1600, 2000][round % 3];
@@ -980,7 +981,7 @@ fn parallel_tables_and_bound_are_the_serial_ones() {
 // 3 and 7 threads; where the spare's `hits` has the room, the table holds that buffer.
 #[test]
 fn builds_on_recycled_vectors_equal_fresh_builds() {
-    let mut rng = XorShift(0x6a09_e667_f3bc_c908);
+    let mut rng = Random::xorshift(0x6a09_e667_f3bc_c908);
     let spare = XFlatSpare::default();
     let mut reused_seen = 0usize;
     for round in 0..6 {
@@ -1065,7 +1066,7 @@ fn builds_on_recycled_vectors_equal_fresh_builds() {
 // builder that a one-thread pool runs (`x_build_flat_in_pool`); the table does not change.
 #[test]
 fn extra_tasks_run_once_in_the_parallel_build_only() {
-    let mut rng = XorShift(0xbb67_ae85_84ca_a73b);
+    let mut rng = Random::xorshift(0xbb67_ae85_84ca_a73b);
     let lengths = [120, 7, 300];
     let (query, locations, _) = queries(&mut rng, &lengths, &FEW_LETTERS, 1);
     let serial = flat(x_try_build_flat_compressed_lookup(
@@ -1195,7 +1196,7 @@ fn apart(
 // on fresh vectors and on a spare of garbage; a `TooLarge` build drops the appends pass's spare.
 #[test]
 fn the_two_passes_apart_build_what_the_build_at_once_builds() {
-    let mut rng = XorShift(0x9b05_688c_2b3e_6c1f);
+    let mut rng = Random::xorshift(0x9b05_688c_2b3e_6c1f);
     let (mut built_seen, mut too_large_seen) = (0usize, 0usize);
     for round in 0..6 {
         let threshold = [1100, 1600, 2000][round % 3];
@@ -1282,7 +1283,7 @@ fn the_two_passes_apart_build_what_the_build_at_once_builds() {
 // at 2, 3 and 7 threads, for BLOSUM62's words and another matrix's.
 #[test]
 fn the_appends_in_segments_and_pieces_of_any_size_build_the_serial_table() {
-    let mut rng = XorShift(0x510e_527f_ade6_82d1);
+    let mut rng = Random::xorshift(0x510e_527f_ade6_82d1);
     let (mut many_seen, mut whole_seen, mut cut_seen) = (0usize, 0usize, 0usize);
     for round in 0..4 {
         let matrix = [ScoringMatrix::Blosum62, ScoringMatrix::Blosum45][round % 2];
@@ -1394,7 +1395,7 @@ fn the_appends_in_segments_and_pieces_of_any_size_build_the_serial_table() {
 // offset span ends first, so the first chunks are the largest.
 #[test]
 fn guided_chunks_cover_the_offsets_in_order_and_shrink_to_the_floor() {
-    let mut rng = XorShift(0x9b05_688c_2b3e_6c1e);
+    let mut rng = Random::xorshift(0x9b05_688c_2b3e_6c1e);
     for round in 0..6 {
         let lengths: Vec<usize> = (0..1 + rng.below(40))
             .map(|_| 1 + rng.below(3000))
@@ -1457,7 +1458,7 @@ fn guided_chunks_cover_the_offsets_in_order_and_shrink_to_the_floor() {
 // for slot.
 #[test]
 fn kept_segments_of_any_values_leave_the_table_the_serial_one() {
-    let mut rng = XorShift(0x1f83_d9ab_fb41_bd6b);
+    let mut rng = Random::xorshift(0x1f83_d9ab_fb41_bd6b);
     let pool = XSegmentPool::default();
     for round in 0..4 {
         let lengths: Vec<usize> = (0..2 + rng.below(4)).map(|_| 20 + rng.below(300)).collect();
@@ -1654,7 +1655,7 @@ fn build_refusing(
 // limit a byte above the counts, the same build is the serial table.
 #[test]
 fn a_refused_allocation_ends_the_parallel_build_out_of_memory() {
-    let mut rng = XorShift(0x3c6e_f372_fe94_f82b);
+    let mut rng = Random::xorshift(0x3c6e_f372_fe94_f82b);
     let threshold = 2000;
     let (query, locations, _) = queries(&mut rng, &[100, 20, 75], &LETTERS, 1);
     let serial = flat(x_try_build_flat_compressed_lookup(

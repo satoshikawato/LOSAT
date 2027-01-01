@@ -755,3 +755,145 @@ class PsiblastOptions(TypedDict, total=False):
     """Pseudo-count value used when constructing PSSM"""
     inclusion_ethresh: float
     """E-value inclusion threshold for pairwise alignments"""
+
+class RpsblastOptions(TypedDict, total=False):
+    dbsize: int
+    """Effective length of the database"""
+    evalue: float
+    """Expectation value (E) threshold for saving hits. Default = 10"""
+    qcov_hsp_perc: float
+    """Percent query coverage per hsp"""
+    max_hsps: int
+    """Set maximum number of HSPs per subject sequence to save for each query"""
+    xdrop_ungap: float
+    """X-dropoff value (in bits) for ungapped extensions"""
+    xdrop_gap: float
+    """X-dropoff value (in bits) for preliminary gapped extensions"""
+    xdrop_gap_final: float
+    """X-dropoff value (in bits) for final gapped alignment"""
+    searchsp: int
+    """Effective length of the search space"""
+    sum_stats: bool
+    """Use sum statistics"""
+    seg: str
+    """Filter query sequence with SEG (Format: 'yes', 'window locut hicut', or 'no' to
+    disable)"""
+    soft_masking: bool
+    """Apply filtering locations as soft masks"""
+    window_size: int
+    """Multiple hits window size, use 0 to specify 1-hit algorithm"""
+    lcase_masking: bool
+    """Use lower case filtering in query and subject sequence(s)?"""
+    query_loc: str
+    """Location on the query sequence in 1-based offsets (Format: start-stop)"""
+    parse_deflines: bool
+    """Should the query and subject defline(s) be parsed?"""
+    show_gis: bool
+    """Show NCBI GIs in deflines?"""
+    num_descriptions: int
+    """Number of database sequences to show one-line descriptions for Not applicable for outfmt
+    > 4 Default = `500'"""
+    num_alignments: int
+    """Number of database sequences to show alignments for Default = `250'"""
+    line_length: int
+    """Line length for formatting alignments Not applicable for outfmt > 4 Default = `60'"""
+    html: bool
+    """Produce HTML output?"""
+    sorthits: int
+    """Sorting option for hits: alignment view options: 0 = Sort by evalue, 1 = Sort by bit
+    score, 2 = Sort by total score, 3 = Sort by percent identity, 4 = Sort by query coverage Not
+    applicable for outfmt > 4"""
+    sorthsps: int
+    """Sorting option for hps: 0 = Sort by hsp evalue, 1 = Sort by hsp score, 2 = Sort by hsp
+    query start, 3 = Sort by hsp percent identity, 4 = Sort by hsp subject start Not applicable
+    for outfmt != 0"""
+    max_target_seqs: int
+    """Maximum number of aligned sequences to keep (value of 5 or more is recommended) Default =
+    `500'"""
+    num_threads: int
+    """Number of threads to use in RPS BLAST search: 0 (auto = num of databases) 1 (disable) max
+    number of threads = num of databases"""
+    mt_mode: int
+    """Multi-thread mode to use in RPS BLAST search: 0 (auto) split by database vols 1 split by
+    queries"""
+    comp_based_stats: str
+    """Use composition-based statistics: D or d: default (equivalent to 1 ) 0 or F or f:
+    Simplified Composition-based statistics as in Bioinformatics 15:1000-1011, 1999 1 or T or t:
+    Composition-based statistics as in NAR 29:2994-3005, 2001"""
+    use_sw_tback: bool
+    """Compute locally optimal Smith-Waterman alignments?"""
+
+class RpstblastnOptions(TypedDict, total=False):
+    dbsize: int
+    """Effective length of the database"""
+    evalue: float
+    """Expectation value (E) threshold for saving hits. Default = 10"""
+    qcov_hsp_perc: float
+    """Percent query coverage per hsp"""
+    max_hsps: int
+    """Set maximum number of HSPs per subject sequence to save for each query"""
+    xdrop_ungap: float
+    """X-dropoff value (in bits) for ungapped extensions"""
+    xdrop_gap: float
+    """X-dropoff value (in bits) for preliminary gapped extensions"""
+    xdrop_gap_final: float
+    """X-dropoff value (in bits) for final gapped alignment"""
+    searchsp: int
+    """Effective length of the search space"""
+    sum_stats: bool
+    """Use sum statistics"""
+    query_gencode: int
+    """Genetic code to use to translate query (see
+    https://www.ncbi.nlm.nih.gov/Taxonomy/taxonomyhome.html/index.cgi?chapter=cgencodes for
+    details)"""
+    seg: str
+    """Filter query sequence with SEG (Format: 'yes', 'window locut hicut', or 'no' to
+    disable)"""
+    soft_masking: bool
+    """Apply filtering locations as soft masks"""
+    window_size: int
+    """Multiple hits window size, use 0 to specify 1-hit algorithm"""
+    ungapped: bool
+    """Perform ungapped alignment only?"""
+    lcase_masking: bool
+    """Use lower case filtering in query and subject sequence(s)?"""
+    query_loc: str
+    """Location on the query sequence in 1-based offsets (Format: start-stop)"""
+    strand: Literal['both', 'minus', 'plus']
+    """Query strand(s) to search against database/subject"""
+    parse_deflines: bool
+    """Should the query and subject defline(s) be parsed?"""
+    show_gis: bool
+    """Show NCBI GIs in deflines?"""
+    num_descriptions: int
+    """Number of database sequences to show one-line descriptions for Not applicable for outfmt
+    > 4 Default = `500'"""
+    num_alignments: int
+    """Number of database sequences to show alignments for Default = `250'"""
+    line_length: int
+    """Line length for formatting alignments Not applicable for outfmt > 4 Default = `60'"""
+    html: bool
+    """Produce HTML output?"""
+    sorthits: int
+    """Sorting option for hits: alignment view options: 0 = Sort by evalue, 1 = Sort by bit
+    score, 2 = Sort by total score, 3 = Sort by percent identity, 4 = Sort by query coverage Not
+    applicable for outfmt > 4"""
+    sorthsps: int
+    """Sorting option for hps: 0 = Sort by hsp evalue, 1 = Sort by hsp score, 2 = Sort by hsp
+    query start, 3 = Sort by hsp percent identity, 4 = Sort by hsp subject start Not applicable
+    for outfmt != 0"""
+    max_target_seqs: int
+    """Maximum number of aligned sequences to keep (value of 5 or more is recommended) Default =
+    `500'"""
+    num_threads: int
+    """Number of threads to use in RPS BLAST search: 0 (auto = num of databases) 1 (disable) max
+    number of threads = num of databases"""
+    mt_mode: int
+    """Multi-thread mode to use in RPS BLAST search: 0 (auto) split by database vols 1 split by
+    queries"""
+    comp_based_stats: str
+    """Use composition-based statistics: D or d: default (equivalent to 1 ) 0 or F or f: No
+    composition-based statistics 1 or T or t: Composition-based statistics as in NAR
+    29:2994-3005, 2001"""
+    use_sw_tback: bool
+    """Compute locally optimal Smith-Waterman alignments?"""

@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 fn iupacna(letters: &[u8]) -> BinarySequence {
     seq_data_to_binary(
@@ -573,20 +574,14 @@ fn ncbi4na_blocks_are_the_byte_by_byte_loop() {
     // Every base count from 1 to 1,500 twice, with data of the bytes read, more and fewer; the
     // bases unambiguous or, at a density from 1 in 1,024 to every base, any of the sixteen
     // codes (gaps among them).
-    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
-    let mut next = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     for round in 0..3000u32 {
         let base_length = round % 1500 + 1;
         let bytes = base_length.div_ceil(2) as usize;
-        let density = [0u32, 1, 4, 16, 64, 256, 1024][(next() % 7) as usize];
+        let density = random.pick(&[0u32, 1, 4, 16, 64, 256, 1024]);
         let data: Vec<u8> = (0..bytes + 3)
             .map(|_| {
-                let r = next();
+                let r = random.next();
                 let nibble = |shift: u32| {
                     let roll = ((r >> shift) & 0x3FF) as u32;
                     if roll < density {

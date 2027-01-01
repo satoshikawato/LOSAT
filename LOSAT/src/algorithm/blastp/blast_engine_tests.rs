@@ -2396,7 +2396,7 @@ fn test_chain_blastp_init_hsps_restores_ncbi_score_order() {
         make_init_hsp(100, 10, 100, 100, 100, 60),
     ];
     let mut keep = Vec::new();
-    let mut nodes = Vec::new();
+    let mut scores = chain_scores::ChainScores::default();
 
     let chained = chain_blastp_init_hsps(
         init_hsps,
@@ -2406,7 +2406,7 @@ fn test_chain_blastp_init_hsps_restores_ncbi_score_order() {
         11,
         1,
         &mut keep,
-        &mut nodes,
+        &mut scores,
     );
 
     assert_eq!(chained.len(), 2);
@@ -2422,7 +2422,7 @@ fn test_chain_blastp_init_hsps_drops_a_lone_hsp_below_the_gapped_cutoff() {
         ..make_query_context(0, 0)
     }];
     let mut keep = Vec::new();
-    let mut nodes = Vec::new();
+    let mut scores = chain_scores::ChainScores::default();
 
     // 20 - 12 + 15 - 1 = 22 < 23: dropped.
     let dropped = chain_blastp_init_hsps(
@@ -2433,7 +2433,7 @@ fn test_chain_blastp_init_hsps_drops_a_lone_hsp_below_the_gapped_cutoff() {
         11,
         1,
         &mut keep,
-        &mut nodes,
+        &mut scores,
     );
     assert!(dropped.is_empty());
 
@@ -2446,7 +2446,7 @@ fn test_chain_blastp_init_hsps_drops_a_lone_hsp_below_the_gapped_cutoff() {
         11,
         1,
         &mut keep,
-        &mut nodes,
+        &mut scores,
     );
     assert_eq!(kept.len(), 1);
 }
@@ -3856,7 +3856,7 @@ fn the_recount_of_a_phi_call_reads_gaps_past_the_end_of_the_query() {
         };
         let shown_subjects = ShownSubjects::Records(&subjects);
         let engine_counts = report_prep::recounted_call_counts(
-            phi,
+            (phi, false),
             &mut hit_lists,
             (shown_queries, shown_subjects, ScoringMatrix::Blosum62),
             false,

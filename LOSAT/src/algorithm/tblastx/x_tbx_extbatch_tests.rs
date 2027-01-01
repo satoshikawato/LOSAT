@@ -1,5 +1,6 @@
 use super::*;
 use crate::algorithm::tblastx::translation::{Frame, OwnedFrame};
+use crate::utils::random_tests::Random;
 
 /// A frame of amino acids (NCBISTDAA codes) with its sentinels.
 fn frame<L: From<Vec<u8>>>(frame: i8, residues: &[u8]) -> Frame<L> {
@@ -17,23 +18,9 @@ fn frame<L: From<Vec<u8>>>(frame: i8, residues: &[u8]) -> Frame<L> {
     }
 }
 
-/// xorshift64*, for reproducible random residues.
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-}
-
 /// Residues from `alphabet`, with stretches copied from `source` (shared diagonals: long
 /// extensions, right extensions and later hits on their cells).
-fn residues(rng: &mut Rng, len: usize, alphabet: &[u8], source: &[u8]) -> Vec<u8> {
+fn residues(rng: &mut Random, len: usize, alphabet: &[u8], source: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(len);
     while out.len() < len {
         if !source.is_empty() && rng.below(3) == 0 {
@@ -60,7 +47,7 @@ fn batched_extensions_equal_scan_unit() {
         .map(crate::utils::matrix::aa_char_to_ncbistdaa)
         .collect();
     let params = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
-    let mut rng = Rng(0x5eed_a5a5_0123_4567);
+    let mut rng = Random::xorshift_star(0x5eed_a5a5_0123_4567);
     let mut total_cands = 0u64;
     let mut total_early = 0u64;
     for case in 0..16 {
@@ -222,12 +209,12 @@ fn the_rule_takes_the_largest_span() {
 #[test]
 fn batch_resolution_equals_extend_hit_two_hit() {
     let params = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
-    let mut rng = Rng(0x0dd_ba11_cafe_f00d);
+    let mut rng = Random::xorshift_star(0x0dd_ba11_cafe_f00d);
     let mut cands = 0u64;
     for round in 0..400 {
         let q_len = 3 + rng.below(if round % 5 == 0 { 40 } else { 300 }) as usize;
         // Codes 1..=24, a code 0 (BLAST_SCORE_MIN) now and then.
-        let pick = |rng: &mut Rng| {
+        let pick = |rng: &mut Random| {
             if rng.below(97) == 0 {
                 0u8
             } else {

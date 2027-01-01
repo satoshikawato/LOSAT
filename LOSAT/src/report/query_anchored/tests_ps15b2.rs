@@ -22,6 +22,7 @@
 use super::tests::{push_btop, Stored};
 use super::*;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
+use crate::utils::random_tests::Random;
 
 const START_ITERATOR_SITE: ThrowSite = ThrowSite {
     file: "src/objtools/alnmgr/alnmerger.cpp",
@@ -854,34 +855,26 @@ fn a_row_walked_past_its_end_is_refused() {
     );
 }
 
-/// xorshift64*: the cases of `random_sections_end_as_ncbis_merge_can`, the same in every run.
-struct Cases(u64);
+/// A number below `n` for the cases of `random_sections_end_as_ncbis_merge_can`: the upper 31 bits
+/// of the next number, modulo `n`.
+fn below(random: &mut Random, n: u32) -> u32 {
+    ((random.next() >> 33) % u64::from(n)) as u32
+}
 
-impl Cases {
-    fn below(&mut self, n: u32) -> u32 {
-        let mut x = self.0;
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        self.0 = x;
-        ((x.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 33) % u64::from(n)) as u32
-    }
-
-    /// A BTOP of 1 to 4 aligned blocks of 1 to 40 columns, with 1 to 4 letters of the query or of
-    /// the subject alone between two blocks.
-    fn btop(&mut self) -> String {
-        let mut btop = String::new();
-        for block in 0..1 + self.below(4) {
-            if block > 0 {
-                let gap = if self.below(2) == 0 { "A-" } else { "-A" };
-                for _ in 0..1 + self.below(4) {
-                    btop.push_str(gap);
-                }
+/// A BTOP of 1 to 4 aligned blocks of 1 to 40 columns, with 1 to 4 letters of the query or of
+/// the subject alone between two blocks.
+fn random_btop(random: &mut Random) -> String {
+    let mut btop = String::new();
+    for block in 0..1 + below(random, 4) {
+        if block > 0 {
+            let gap = if below(random, 2) == 0 { "A-" } else { "-A" };
+            for _ in 0..1 + below(random, 4) {
+                btop.push_str(gap);
             }
-            btop.push_str(&(1 + self.below(40)).to_string());
         }
-        btop
+        btop.push_str(&(1 + below(random, 40)).to_string());
     }
+    btop
 }
 
 /// The rows of `a_fill_that_frees_a_listed_segment_is_refused`.
@@ -1331,15 +1324,16 @@ fn random_sections_end_as_ncbis_merge_can() {
     // Each merge of the HSPs that a search can give such a query returns (a line feed) or ends as
     // NCBI's does: never at a LOSAT internal error or a panic. 1 to 4 subjects of 1 to 3 HSPs
     // each, anywhere on the first 150 letters of the query and the subject.
-    let mut cases = Cases(0x5eed_0015_b2f1_0001);
+    let mut random = Random::xorshift_star(0x5eed_0015_b2f1_0001);
     let mut ends = [0usize; 8];
     let mut unexpected = Vec::new();
     for case in 0..40_000 {
         let mut hsps = Vec::new();
-        for subject in 0..1 + cases.below(4) {
-            for _ in 0..1 + cases.below(3) {
-                let (qstart, sstart) = (1 + cases.below(150), 1 + cases.below(150));
-                hsps.push((subject, qstart, sstart, cases.btop()));
+        for subject in 0..1 + below(&mut random, 4) {
+            for _ in 0..1 + below(&mut random, 3) {
+                let qstart = 1 + below(&mut random, 150);
+                let sstart = 1 + below(&mut random, 150);
+                hsps.push((subject, qstart, sstart, random_btop(&mut random)));
             }
         }
         let rows: Vec<(u32, u32, u32, &str)> = hsps

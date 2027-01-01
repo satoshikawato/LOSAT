@@ -5,6 +5,7 @@
 //! (`-mask_id mydust,mywm`: 100, 101), `nm5` (no masks); `tests/seqdb/db/mask_nucl_colon_id`
 //! (`-mask_id c:id`, stored with 0x01 for the colon).
 
+use crate::utils::random_tests::Random;
 use std::path::{Path, PathBuf};
 
 use super::*;
@@ -1195,13 +1196,8 @@ fn tail_masks_with_masks_stored_after_them() {
 /// start are searched where their chunks allow it, and many are.
 #[test]
 fn protein_shapes_of_random_masks() {
-    let mut state = 0x5851_f42d_4c95_7f2d_u64;
-    let mut next = |below: u64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state % below
-    };
+    let mut random = Random::xorshift(0x5851_f42d_4c95_7f2d);
+    let mut next = |below: u64| random.below(below);
     let shape = |masks: &[(u32, u32)], length: usize, scan: HardScan| {
         HardMaskShape::of_scan(masks, Some((length, length)), &|| None, scan, None).unwrap()
     };

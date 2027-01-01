@@ -6496,7 +6496,7 @@ Scheduling (each value computed by one thread with the original function; order 
   RSS grows with the thread count: every partition has a table (P =
   threads, at most 512; since 2026-12-31 each with its own buckets' cells only, so all of them together
   hold one copy of the chunk's cells, at 12 bytes per cell of room: a bucket with a cell has room for 8 at least, doubled when
-  full, and a table that grows leaves half as much again free; plus 6 KB of bucket bounds and the level bounds per
+  full, and a table that grows leaves half as much again free; plus 8 KB of bucket bounds and the level bounds per
   partition; P copies of 20 bytes a cell before, also in the figures below), and up to `2 x threads` strips of
   seeds are in flight. On the inputs below the tables are small (thousands of cells per chunk), so the
   growth stayed below the spread of single runs, and max RSS with the switch did not rise from 16 to 64

@@ -1017,26 +1017,25 @@ impl DiagHashTable {
         }
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:361-381
-    fn retrieve(&self, diag: i32) -> Option<(i32, i32, bool)> {
-        let bucket = diag_spec::bucket_of(diag);
-        let at = if self.spec.is_some() {
-            self.cells.find::<false>(bucket, diag)
-        } else {
-            self.cells.find::<true>(bucket, diag)
-        }?;
-        let cell = self.cells.cell(bucket, at);
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:361-381
+    /// The level, length and saved bit of the first cell of `diag`.
+    #[inline(always)]
+    fn retrieve_inl(&self, diag: i32) -> Option<(i32, i32, bool)> {
+        let cell = self.cells.find(diag_spec::bucket_of(diag), diag)?;
         Some((cell.level, cell.hit_len, cell.hit_saved))
     }
 
+    /// `retrieve_inl` out of line.
+    #[inline(never)]
+    fn retrieve(&self, diag: i32) -> Option<(i32, i32, bool)> {
+        self.retrieve_inl(diag)
+    }
+
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:369-379
-    /// The cells of `bucket` in the order of its chain.
+    /// Tests: the cells of `bucket` in the order of its chain.
+    #[cfg(test)]
     fn chain(&self, bucket: usize) -> impl Iterator<Item = DiagHashCell> + '_ {
-        let (n, oldest_first) = (self.cells.len(bucket), self.spec.is_some());
-        (0..n).map(move |k| {
-            let at = if oldest_first { k } else { n - 1 - k };
-            self.cells.cell(bucket, at)
-        })
+        (0..self.cells.len(bucket)).map(move |rank| self.cells.cell(bucket, rank))
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:342-449
@@ -1114,8 +1113,9 @@ impl DiagHashTable {
     /// (`s_BlastDiagHashInsert`, cited above `insert_memo`).
     /// The body of `insert_memo` (`MEMO`), `insert_plain` and `insert_history`, inlined into its
     /// caller; the strips fold of dc-megablast inlines it with LOSAT_X_FOLDLEAN
-    /// (`x_pair_seed_disc.rs` `fold_two_hit`), and the reference fold of the tables that are not
-    /// two-stage always (`na_scan::word_hits`).
+    /// (`x_pair_seed_disc.rs` `fold_two_hit`), the reference fold of the tables that are not
+    /// two-stage always (`na_scan::word_hits`), and that of a two-stage table for a hit whose
+    /// extension stays below the cutoff (`pair_extend::extend_offset_pairs`).
     /// The same statements. Without `MEMO` the memo (LOSAT_X_DIAGLV2) is not kept. `HISTORY`: the
     /// table has the one-thread history (`is_spec` is false), so nothing asks for it.
     #[inline(always)]
@@ -1173,9 +1173,9 @@ impl DiagHashTable {
             hit_len,
             hit_saved,
         };
-        match (self.cells).writable::<true>(bucket, diag, s_off - window_size) {
-            Some(at) => self.cells.set(bucket, at, cell),
-            None => self.cells.push(bucket, cell),
+        let written = self.cells.overwrite(bucket, cell, s_off - window_size);
+        if written.is_none() {
+            (self.cells).push_head(bucket, diag, level, hit_len, hit_saved);
         }
         true
     }

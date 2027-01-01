@@ -1623,7 +1623,7 @@ fn rebuild(
             continue;
         }
         let t = &mut st.hash;
-        t.cells.copy_part(&hash.cells, p, parts);
+        t.cells.copy_part(&hash.cells, p, parts, !hash.is_spec());
         t.offset = hash.offset;
         t.window = hash.window;
         t.max_level.clone_from(&hash.max_level);
@@ -2116,7 +2116,7 @@ fn merge(
 
     for (p, st) in states.iter().enumerate() {
         let t = &st.hash;
-        hash.cells.copy_part(&t.cells, p, parts);
+        hash.cells.copy_part(&t.cells, p, parts, true);
         let bounds = hash.max_level.iter_mut().zip(&t.max_level);
         for (bound, &of_part) in bounds.skip(p).step_by(parts) {
             *bound = of_part;

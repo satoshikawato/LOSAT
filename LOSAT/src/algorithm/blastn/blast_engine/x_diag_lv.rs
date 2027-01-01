@@ -393,7 +393,7 @@ impl DiagHashTable {
                 }
             }
         }
-        self.retrieve(diag)
+        self.retrieve_inl(diag)
     }
 
     /// Tests only: bounds for a table made without them, from its cells.

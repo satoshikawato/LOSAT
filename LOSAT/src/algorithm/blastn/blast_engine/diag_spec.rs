@@ -1482,7 +1482,7 @@ impl DiagHashTable {
             hit_saved,
         };
         match self.cells.len(bucket) {
-            0 => self.cells.push(bucket, cell),
+            0 => self.cells.push_tail(bucket, cell),
             1 => {
                 let one = self.cells.cell(bucket, 0);
                 if one.diag != diag && s_off - one.level <= window_size {
@@ -1534,15 +1534,14 @@ impl DiagHashTable {
             return true;
         }
         let stale_below = s_off - window_size;
-        if let Some(first) = self.cells.writable::<false>(bucket, diag, stale_below) {
+        if let Some(first) = self.cells.overwrite(bucket, cell, stale_below) {
             if several {
-                // (The first one is found again where no other cell is writable.)
-                let last = self.cells.writable::<true>(bucket, diag, stale_below);
+                // (The cell written has the diagonal: it is found again where no other is writable.)
+                let last = self.cells.last_writable(bucket, diag, stale_below);
                 if let Some(last) = last.filter(|&last| last != first) {
                     spec.buckets[bucket].note_rank(last as u32 + 1);
                 }
             }
-            self.cells.set(bucket, first, cell);
             return true;
         }
         if made > 0 {
@@ -1554,7 +1553,7 @@ impl DiagHashTable {
             }
             b.made += 1;
         }
-        self.cells.push(bucket, cell);
+        self.cells.push_tail(bucket, cell);
         true
     }
 }

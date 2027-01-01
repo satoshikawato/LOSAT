@@ -3,12 +3,12 @@
 //!
 //! NCBI links the cells of a bucket through one array: a cell is written in place or made, never
 //! taken out, and a new one goes to the head of its bucket's chain (na_ungapped.c:396-449). So a
-//! chain is an array that only grows at one end, and the walks here go over it from the end NCBI's
-//! chain has its head at:
-//! - on a table with NCBI's one-thread history a new cell goes to the head: the array's last cell is
-//!   the chain's first, and a walk goes from the last cell to the first (`NEWEST` true);
-//! - on a table searched without it a new cell goes to the tail (`diag_spec.rs`): the array's first
-//!   cell is the chain's first (`NEWEST` false).
+//! chain is an array that only grows at one end: here its cells lie side by side in the chain's
+//! order, and every walk goes up from the first.
+//! - On a table with NCBI's one-thread history a new cell goes to the head: it is put before the
+//!   first one (`push_head`), and the free part of the bucket's room lies there.
+//! - On a table searched without it a new cell goes to the tail (`diag_spec.rs`): it is put after the
+//!   last one (`push_tail`).
 //!
 //! The number of a cell in NCBI's array decides nothing, and there is none here.
 //!
@@ -35,13 +35,15 @@ pub(super) struct DiagHashCell {
     pub(super) hit_saved: bool,
 }
 
-/// Where the cells of a bucket are: `len` cells in lanes of `room` words each from word `start` on.
-/// `room` is a multiple of `LANES`.
+/// Where the cells of a bucket are: its room is three lanes of `room` words from word `start` on, and
+/// its `len` cells have their diagonals from word `first` on, in the first lane. `room` is a multiple
+/// of `LANES`.
 #[derive(Clone, Copy, Default)]
 struct Bucket {
-    start: u32,
+    first: u32,
     len: u32,
     room: u32,
+    start: u32,
 }
 
 impl Bucket {
@@ -50,6 +52,33 @@ impl Bucket {
         let start = self.start as usize;
         start..start + self.room as usize * WORDS_PER_CELL
     }
+
+    /// The words from the first cell's diagonal to the last one's length: the `len` cells of the three
+    /// lanes and what lies between.
+    fn cells(self) -> std::ops::Range<usize> {
+        let (first, len, room) = (self.first as usize, self.len as usize, self.room as usize);
+        first..first + 2 * room + len
+    }
+
+    /// The bucket of `len` cells (its room has them), at the end of the lanes that leaves the free
+    /// room where the next cell goes: before the first with `head`, else after the last.
+    #[inline(always)]
+    fn of_len(self, len: u32, head: bool) -> Self {
+        let free = if head { self.room - len } else { 0 };
+        Self {
+            first: self.start + free,
+            len,
+            ..self
+        }
+    }
+}
+
+/// A cell that `DiagCells::first` found.
+#[derive(Clone, Copy)]
+struct Found {
+    /// The word of its diagonal; its level and its length lie `room` and `2 * room` words on.
+    at: usize,
+    room: usize,
 }
 
 /// The cells of all buckets of a table, in one block of memory.
@@ -57,6 +86,8 @@ impl Bucket {
 pub(super) struct DiagCells {
     /// Empty in a table that was not used yet.
     buckets: Vec<Bucket>,
+    /// The rooms, and `LANES` words more: a walk reads `LANES` words from a cell on, so past the last
+    /// cells of a lane, of the last room too (`first`).
     words: Vec<i32>,
     /// The words given to buckets so far, those that a bucket left when it grew included.
     used: usize,
@@ -71,12 +102,24 @@ fn packed(hit_len: i32, hit_saved: bool) -> i32 {
     (hit_len << 1) | i32::from(hit_saved)
 }
 
+/// The cell of `diag` and `level` whose `hit_len` and `hit_saved` are `hit` (`packed`).
+#[inline(always)]
+fn unpacked(diag: i32, level: i32, hit: i32) -> DiagHashCell {
+    DiagHashCell {
+        diag,
+        level,
+        hit_len: hit >> 1,
+        hit_saved: hit & 1 != 0,
+    }
+}
+
 impl DiagCells {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:122-134
     /// Every bucket without a cell.
     pub(super) fn new() -> Self {
         Self {
             buckets: vec![Bucket::default(); DIAGHASH_NUM_BUCKETS],
+            words: vec![0; LANES],
             ..Self::default()
         }
     }
@@ -104,142 +147,225 @@ impl DiagCells {
         self.buckets[bucket].len as usize
     }
 
-    /// Cell `at` of `bucket`, in the order the cells were made.
+    /// Cell `rank` of `bucket`'s chain, from 0.
     #[inline(always)]
-    pub(super) fn cell(&self, bucket: usize, at: usize) -> DiagHashCell {
+    pub(super) fn cell(&self, bucket: usize, rank: usize) -> DiagHashCell {
         let bucket = self.buckets[bucket];
-        debug_assert!(at < bucket.len as usize);
-        let (words, room) = (&self.words[bucket.words()], bucket.room as usize);
-        let hit = words[2 * room + at];
-        DiagHashCell {
-            diag: words[at],
-            level: words[room + at],
-            hit_len: hit >> 1,
-            hit_saved: hit & 1 != 0,
+        debug_assert!(rank < bucket.len as usize);
+        let (at, room) = (bucket.first as usize + rank, bucket.room as usize);
+        let words = &self.words[at..at + 2 * room + 1];
+        unpacked(words[0], words[room], words[2 * room])
+    }
+
+    /// Cell `rank` of `bucket`'s chain, from 0, becomes `cell`.
+    #[inline(always)]
+    pub(super) fn set(&mut self, bucket: usize, rank: usize, cell: DiagHashCell) {
+        let bucket = self.buckets[bucket];
+        debug_assert!(rank < bucket.len as usize);
+        let (at, room) = (bucket.first as usize + rank, bucket.room as usize);
+        let words = &mut self.words[at..at + 2 * room + 1];
+        words[0] = cell.diag;
+        words[room] = cell.level;
+        words[2 * room] = packed(cell.hit_len, cell.hit_saved);
+    }
+
+    /// The first cell of `bucket`'s chain that has the diagonal `diag` or, with `STALE`, a level
+    /// below `stale_below`.
+    #[inline(always)]
+    fn first<const STALE: bool>(
+        &self,
+        bucket: usize,
+        diag: i32,
+        stale_below: i32,
+    ) -> Option<Found> {
+        let bucket = self.buckets[bucket];
+        let room = bucket.room as usize;
+        let (mut at, mut left) = (bucket.first as usize, bucket.len as usize);
+        // (The words after the last cell hold none.)
+        let cell = |lane: u32, at: usize, left: usize| {
+            let lane = lane as usize;
+            (lane < left).then_some(Found {
+                at: at + lane,
+                room,
+            })
+        };
+        loop {
+            // SAFETY: `at` is the place of a cell of `bucket`, or its `first` where it has none: a word
+            // of its first lane or the one after it (`of_len`).
+            let (diags, levels) = unsafe { self.lanes(at, room) };
+            let found = lanes_bits::<true, STALE>(diags, diag, levels, stale_below);
+            if found != 0 {
+                return cell(found.trailing_zeros(), at, left);
+            }
+            if left <= LANES {
+                return None;
+            }
+            at += LANES;
+            left -= LANES;
         }
     }
 
-    /// Cell `at` of `bucket` becomes `cell`.
+    /// The diagonals and the levels of `LANES` cells from the one at word `at` on.
+    ///
+    /// # Safety
+    /// `at` is a word of the first lane of a bucket of `room` cells, or the word after that lane. Then
+    /// the `LANES` words from `at` and from `at + room` on end at most `LANES` words after the bucket's
+    /// second lane, and `words` has every room and `LANES` words more (`new`, `repack`).
     #[inline(always)]
-    pub(super) fn set(&mut self, bucket: usize, at: usize, cell: DiagHashCell) {
-        let bucket = self.buckets[bucket];
-        debug_assert!(at < bucket.len as usize);
-        let room = bucket.room as usize;
-        let words = &mut self.words[bucket.words()];
-        words[at] = cell.diag;
-        words[room + at] = cell.level;
-        words[2 * room + at] = packed(cell.hit_len, cell.hit_saved);
-    }
-
-    /// The first cell of `bucket`'s chain that `mask` takes: `mask(diags, levels)` has bit k set when
-    /// it takes the cell of lane k.
-    #[inline(always)]
-    fn first<const NEWEST: bool>(
-        &self,
-        bucket: usize,
-        mask: impl Fn(&[i32; LANES], &[i32; LANES]) -> u32,
-    ) -> Option<usize> {
-        let bucket = self.buckets[bucket];
-        let last = (bucket.len as usize).checked_sub(1)?;
-        let room = bucket.room as usize;
-        let (diags, rest) = self.words[bucket.words()].split_at(room);
-        let (diags, levels) = (diags.as_chunks().0, rest[..room].as_chunks().0);
-        let (diags, levels) = (&diags[..=last / LANES], &levels[..=last / LANES]);
-        // The words after the last cell hold no cell.
-        let of_last = (2u32 << (last % LANES)) - 1;
-        if NEWEST {
-            let mut held = of_last;
-            for (block, (diags, levels)) in diags.iter().zip(levels).enumerate().rev() {
-                let found = mask(diags, levels) & held;
-                if found != 0 {
-                    return Some(block * LANES + found.ilog2() as usize);
-                }
-                held = u32::MAX;
-            }
-            None
-        } else {
-            for (block, (diags, levels)) in diags.iter().zip(levels).enumerate() {
-                let found = mask(diags, levels);
-                if found != 0 {
-                    let at = block * LANES + found.trailing_zeros() as usize;
-                    return (at <= last).then_some(at);
-                }
-            }
-            None
+    unsafe fn lanes(&self, at: usize, room: usize) -> (&[i32; LANES], &[i32; LANES]) {
+        debug_assert!(at + room + LANES <= self.words.len());
+        // SAFETY: the caller's.
+        unsafe {
+            let diags = self.words.as_ptr().add(at);
+            (&*diags.cast(), &*diags.add(room).cast())
         }
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:361-381
     /// The first cell of `diag` in the chain of `bucket`.
     #[inline(always)]
-    pub(super) fn find<const NEWEST: bool>(&self, bucket: usize, diag: i32) -> Option<usize> {
-        self.first::<NEWEST>(bucket, |diags, _| eq_mask(diags, diag))
+    pub(super) fn find(&self, bucket: usize, diag: i32) -> Option<DiagHashCell> {
+        let Found { at, room } = self.first::<false>(bucket, diag, 0)?;
+        // SAFETY: `first` gives a cell of a bucket: its words are in its room, inside `words`.
+        let (level, hit) = unsafe {
+            (
+                *self.words.get_unchecked(at + room),
+                *self.words.get_unchecked(at + 2 * room),
+            )
+        };
+        Some(unpacked(diag, level, hit))
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:407-425
-    /// The first cell in the chain of `bucket` that an insert of `diag` may write: one of `diag`, or
-    /// one whose level is more than the window before the insert's `s_off`, so below `stale_below`,
-    /// `s_off` less the window.
+    /// An insert into the chain of `bucket` that makes no cell: `cell` is written over the first one
+    /// of its diagonal or whose level is more than the window before the insert's `s_off`, so below
+    /// `stale_below`, `s_off` less the window. Returns the rank of that cell, from 0; `None`, with
+    /// nothing done, where the chain has none.
     #[inline(always)]
-    pub(super) fn writable<const NEWEST: bool>(
+    pub(super) fn overwrite(
+        &mut self,
+        bucket: usize,
+        cell: DiagHashCell,
+        stale_below: i32,
+    ) -> Option<usize> {
+        let Found { at, room } = self.first::<true>(bucket, cell.diag, stale_below)?;
+        // SAFETY: as in `find`.
+        unsafe {
+            *self.words.get_unchecked_mut(at) = cell.diag;
+            *self.words.get_unchecked_mut(at + room) = cell.level;
+            *self.words.get_unchecked_mut(at + 2 * room) = packed(cell.hit_len, cell.hit_saved);
+        }
+        Some(at - self.buckets[bucket].first as usize)
+    }
+
+    /// The rank, from 0, of the last cell that `overwrite` could take of an insert of `diag`.
+    pub(super) fn last_writable(
         &self,
         bucket: usize,
         diag: i32,
         stale_below: i32,
     ) -> Option<usize> {
-        self.first::<NEWEST>(bucket, |diags, levels| {
-            eq_mask(diags, diag) | lt_mask(levels, stale_below)
-        })
+        let Bucket {
+            first, len, room, ..
+        } = self.buckets[bucket];
+        let last = (len as usize).checked_sub(1)?;
+        // The words after the last cell hold no cell.
+        let mut held = (2u32 << (last % LANES)) - 1;
+        for block in (0..=last / LANES).rev() {
+            let at = first as usize + block * LANES;
+            // SAFETY: `at` is the place of a cell of `bucket`.
+            let (diags, levels) = unsafe { self.lanes(at, room as usize) };
+            let found = lanes_bits::<true, true>(diags, diag, levels, stale_below) & held;
+            if found != 0 {
+                return Some(block * LANES + found.ilog2() as usize);
+            }
+            held = 0xff;
+        }
+        None
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:428-447
-    /// A new cell of `bucket`.
+    /// A new cell at the head of `bucket`'s chain. Out of line: most inserts of a table with the
+    /// one-thread history write a cell it has.
+    #[inline(never)]
+    pub(super) fn push_head(
+        &mut self,
+        bucket: usize,
+        diag: i32,
+        level: i32,
+        hit_len: i32,
+        hit_saved: bool,
+    ) {
+        let cell = DiagHashCell {
+            diag,
+            level,
+            hit_len,
+            hit_saved,
+        };
+        self.push(bucket, cell, true);
+    }
+
+    /// A new cell at the tail of `bucket`'s chain (`diag_spec.rs`).
     #[inline(always)]
-    pub(super) fn push(&mut self, bucket: usize, cell: DiagHashCell) {
-        let Bucket { len, room, .. } = self.buckets[bucket];
-        if len == room {
-            self.give_room(bucket, len as usize + 1);
+    pub(super) fn push_tail(&mut self, bucket: usize, cell: DiagHashCell) {
+        self.push(bucket, cell, false);
+    }
+
+    #[inline(always)]
+    fn push(&mut self, bucket: usize, cell: DiagHashCell, head: bool) {
+        let mut b = self.buckets[bucket];
+        if b.len == 0 {
+            b = b.of_len(0, head);
+        }
+        let full = if head {
+            b.first == b.start
+        } else {
+            b.first + b.len == b.start + b.room
+        };
+        if full {
+            self.give_room(bucket, b.len as usize + 1, head);
+            b = self.buckets[bucket];
         }
         self.any = true;
-        self.buckets[bucket].len = len + 1;
-        self.set(bucket, len as usize, cell);
+        b.first -= u32::from(head);
+        b.len += 1;
+        self.buckets[bucket] = b;
+        let rank = if head { 0 } else { b.len as usize - 1 };
+        self.set(bucket, rank, cell);
     }
 
-    /// `bucket` has `n` cells, all of them `cell`.
+    /// `bucket` has `n` cells, all of them `cell`, on a table whose new cells go to the head.
     pub(super) fn fill(&mut self, bucket: usize, n: usize, cell: DiagHashCell) {
+        self.make_len(bucket, n, true);
+        for rank in 0..n {
+            self.set(bucket, rank, cell);
+        }
+    }
+
+    /// `bucket` has `n` cells, to be written; those it had are gone.
+    fn make_len(&mut self, bucket: usize, n: usize, head: bool) {
         self.buckets[bucket].len = 0;
         if n > self.buckets[bucket].room as usize {
-            self.give_room(bucket, n);
+            self.give_room(bucket, n, head);
         }
         self.any |= n > 0;
-        self.buckets[bucket].len = n as u32;
-        for at in 0..n {
-            self.set(bucket, at, cell);
-        }
+        self.buckets[bucket] = self.buckets[bucket].of_len(n as u32, head);
     }
 
-    /// The cells of buckets `part`, `part + parts`, ... become those of `from`; the others stay.
-    pub(super) fn copy_part(&mut self, from: &Self, part: usize, parts: usize) {
+    /// The cells of buckets `part`, `part + parts`, ... become those of `from`; the others stay. New
+    /// cells go to the heads of both tables' chains with `head`, else to the tails.
+    pub(super) fn copy_part(&mut self, from: &Self, part: usize, parts: usize, head: bool) {
         if self.buckets.is_empty() {
-            self.buckets.resize(DIAGHASH_NUM_BUCKETS, Bucket::default());
+            *self = Self::new();
         }
         for bucket in (part..DIAGHASH_NUM_BUCKETS).step_by(parts) {
             let theirs = from.buckets.get(bucket).copied().unwrap_or_default();
-            let len = theirs.len as usize;
-            self.buckets[bucket].len = 0;
-            if len == 0 {
-                continue;
-            }
-            if len > self.buckets[bucket].room as usize {
-                self.give_room(bucket, len);
-            }
-            self.any = true;
-            self.buckets[bucket].len = theirs.len;
+            self.make_len(bucket, theirs.len as usize, head);
             let ours = self.buckets[bucket];
             copy_cells(
-                &mut self.words[ours.words()],
-                &from.words[theirs.words()],
-                len,
+                &mut self.words[ours.cells()],
+                &from.words[theirs.cells()],
+                theirs.len as usize,
             );
         }
     }
@@ -247,22 +373,29 @@ impl DiagCells {
     /// Room for `len` cells in `bucket`, twice its room at least, at the end of the words in use.
     #[cold]
     #[inline(never)]
-    fn give_room(&mut self, bucket: usize, len: usize) {
-        let old = self.buckets[bucket];
-        let room = len.max(2 * old.room as usize).next_multiple_of(LANES);
+    fn give_room(&mut self, bucket: usize, len: usize, head: bool) {
+        let room = len
+            .max(2 * self.buckets[bucket].room as usize)
+            .next_multiple_of(LANES);
         let need = room * WORDS_PER_CELL;
-        if self.words.len() - self.used < need {
+        if self.words.len() - LANES - self.used < need {
             self.repack(need);
         }
         let old = self.buckets[bucket];
         let new = Bucket {
             start: self.used as u32,
-            len: old.len,
             room: room as u32,
-        };
+            ..old
+        }
+        .of_len(old.len, head);
         self.used += need;
         let (before, after) = self.words.split_at_mut(new.start as usize);
-        copy_cells(&mut after[..need], &before[old.words()], old.len as usize);
+        let cells = new.cells();
+        copy_cells(
+            &mut after[cells.start - before.len()..cells.end - before.len()],
+            &before[old.cells()],
+            old.len as usize,
+        );
         self.buckets[bucket] = new;
     }
 
@@ -272,7 +405,7 @@ impl DiagCells {
     fn repack(&mut self, need: usize) {
         let held: usize = self.buckets.iter().map(|b| b.words().len()).sum();
         let size = (held + need) / 2 * 3;
-        let size = size.max(LEAST_WORDS);
+        let size = size.max(LEAST_WORDS) + LANES;
         assert!(
             u32::try_from(size).is_ok(),
             "the diagonal hash is too large"
@@ -281,7 +414,9 @@ impl DiagCells {
         let mut used = 0;
         for bucket in &mut self.buckets {
             let old = bucket.words();
+            let free = bucket.first - bucket.start;
             bucket.start = used as u32;
+            bucket.first = bucket.start + free;
             words[bucket.words()].copy_from_slice(&self.words[old]);
             used = bucket.words().end;
         }
@@ -305,98 +440,111 @@ impl DiagCells {
         self.buckets.iter().map(|bucket| bucket.len as usize).sum()
     }
 
-    /// Tests: the cells of every bucket, in the order they were made.
+    /// Tests: the cells of every bucket, in the order of its chain.
     #[cfg(test)]
     pub(super) fn test_cells(&self) -> Vec<Vec<DiagHashCell>> {
         (0..self.buckets.len())
             .map(|bucket| {
                 (0..self.len(bucket))
-                    .map(|at| self.cell(bucket, at))
+                    .map(|rank| self.cell(bucket, rank))
                     .collect()
             })
             .collect()
     }
 }
 
-/// The first `len` cells of the lanes `from` into the lanes `to`, whose room may be another.
+/// The `len` cells of `from` (`Bucket::cells`) into `to`, whose room may be another.
 fn copy_cells(to: &mut [i32], from: &[i32], len: usize) {
-    if len == 0 {
-        return;
-    }
-    let (ours, theirs) = (to.len() / WORDS_PER_CELL, from.len() / WORDS_PER_CELL);
-    for (to, from) in to.chunks_exact_mut(ours).zip(from.chunks_exact(theirs)) {
-        to[..len].copy_from_slice(&from[..len]);
+    let (ours, theirs) = ((to.len() - len) / 2, (from.len() - len) / 2);
+    for lane in 0..WORDS_PER_CELL {
+        to[lane * ours..][..len].copy_from_slice(&from[lane * theirs..][..len]);
     }
 }
 
 /// Bit k set where lane k of `lanes` is `v`.
 #[inline(always)]
-pub(super) fn eq_mask(lanes: &[i32; 8], v: i32) -> u32 {
-    lanes_mask::<false>(lanes, v)
+pub(super) fn eq_mask(lanes: &[i32; LANES], v: i32) -> u32 {
+    lanes_bits::<true, false>(lanes, v, lanes, 0) & 0xff
 }
 
 /// Bit k set where lane k of `lanes` is below `v`.
 #[inline(always)]
-pub(super) fn lt_mask(lanes: &[i32; 8], v: i32) -> u32 {
-    lanes_mask::<true>(lanes, v)
+pub(super) fn lt_mask(lanes: &[i32; LANES], v: i32) -> u32 {
+    lanes_bits::<false, true>(lanes, 0, lanes, v) & 0xff
 }
 
-/// Bit k set where lane k of `lanes` is below `v` (`LT`) or is `v`: two 128-bit compares and one
-/// mask where the target has them (x86_64's SSE2, wasm32's simd128), else `scalar_mask`. The
-/// compiler does not make the loop over the lanes into the compares (it kept about 30
-/// instructions of scalar compares and shuffles per mask, against 10).
+/// Bit k set where lane k of `diags` is `diag` (with `EQ`) or lane k of `levels` is below `below`
+/// (with `LT`); bit k + 8 is alike or not set, so the lowest bit is the first lane's without a mask.
+/// The 128-bit compares where the target has them (x86_64's SSE2, wasm32's simd128), put together
+/// before they become one mask, else `scalar_mask`. The compiler does not make the loop over the
+/// lanes into the compares (it kept about 30 instructions of scalar compares and shuffles per mask).
 #[inline(always)]
-pub(super) fn lanes_mask<const LT: bool>(lanes: &[i32; 8], v: i32) -> u32 {
+fn lanes_bits<const EQ: bool, const LT: bool>(
+    diags: &[i32; LANES],
+    diag: i32,
+    levels: &[i32; LANES],
+    below: i32,
+) -> u32 {
     #[cfg(target_arch = "x86_64")]
     {
         use core::arch::x86_64::{
-            _mm_cmpeq_epi32, _mm_cmplt_epi32, _mm_loadu_si128, _mm_movemask_epi8, _mm_packs_epi16,
-            _mm_packs_epi32, _mm_set1_epi32,
+            __m128i, _mm_cmpeq_epi32, _mm_cmplt_epi32, _mm_loadu_si128, _mm_movemask_epi8,
+            _mm_or_si128, _mm_packs_epi16, _mm_packs_epi32, _mm_set1_epi32, _mm_setzero_si128,
         };
-        // SAFETY: SSE2 is part of every x86_64 target; the two loads read the 32 bytes of
-        // `lanes`.
+        // SAFETY: SSE2 is part of every x86_64 target; the loads read the 32 bytes of `diags` and
+        // of `levels`.
         unsafe {
-            let v = _mm_set1_epi32(v);
-            let lo = _mm_loadu_si128(lanes.as_ptr().cast());
-            let hi = _mm_loadu_si128(lanes.as_ptr().add(4).cast());
-            let (lo, hi) = if LT {
-                (_mm_cmplt_epi32(lo, v), _mm_cmplt_epi32(hi, v))
-            } else {
-                (_mm_cmpeq_epi32(lo, v), _mm_cmpeq_epi32(hi, v))
+            let load = |lanes: &[i32; LANES]| {
+                let lanes: *const __m128i = lanes.as_ptr().cast();
+                [_mm_loadu_si128(lanes), _mm_loadu_si128(lanes.add(1))]
             };
+            let mut taken = [_mm_setzero_si128(); 2];
+            if EQ {
+                let v = _mm_set1_epi32(diag);
+                taken = load(diags).map(|half| _mm_cmpeq_epi32(half, v));
+            }
+            if LT {
+                let ([lo, hi], v) = (load(levels), _mm_set1_epi32(below));
+                taken[0] = _mm_or_si128(taken[0], _mm_cmplt_epi32(lo, v));
+                taken[1] = _mm_or_si128(taken[1], _mm_cmplt_epi32(hi, v));
+            }
             // lanes of all ones or zeros, narrowed to one byte each (saturation keeps them)
-            let words = _mm_packs_epi32(lo, hi);
-            _mm_movemask_epi8(_mm_packs_epi16(words, words)) as u32 & 0xff
+            let words = _mm_packs_epi32(taken[0], taken[1]);
+            _mm_movemask_epi8(_mm_packs_epi16(words, words)) as u32
         }
     }
     #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     {
-        use core::arch::wasm32::{i32x4_bitmask, i32x4_eq, i32x4_lt, i32x4_splat, v128_load};
-        // SAFETY: the two loads read the 32 bytes of `lanes` (no alignment needed).
-        let (lo, hi) = unsafe {
-            (
-                v128_load(lanes.as_ptr().cast()),
-                v128_load(lanes.as_ptr().add(4).cast()),
-            )
+        use core::arch::wasm32::{
+            i32x4_bitmask, i32x4_eq, i32x4_lt, i32x4_splat, v128, v128_load, v128_or,
         };
-        let v = i32x4_splat(v);
-        let (lo, hi) = if LT {
-            (i32x4_lt(lo, v), i32x4_lt(hi, v))
-        } else {
-            (i32x4_eq(lo, v), i32x4_eq(hi, v))
+        let load = |lanes: &[i32; LANES]| {
+            let lanes: *const v128 = lanes.as_ptr().cast();
+            // SAFETY: the two loads read the 32 bytes of `lanes` (no alignment needed).
+            unsafe { [v128_load(lanes), v128_load(lanes.add(1))] }
         };
-        u32::from(i32x4_bitmask(lo)) | (u32::from(i32x4_bitmask(hi)) << 4)
+        let mut taken = [i32x4_splat(0); 2];
+        if EQ {
+            let v = i32x4_splat(diag);
+            taken = load(diags).map(|half| i32x4_eq(half, v));
+        }
+        if LT {
+            let ([lo, hi], v) = (load(levels), i32x4_splat(below));
+            taken[0] = v128_or(taken[0], i32x4_lt(lo, v));
+            taken[1] = v128_or(taken[1], i32x4_lt(hi, v));
+        }
+        u32::from(i32x4_bitmask(taken[0])) | (u32::from(i32x4_bitmask(taken[1])) << 4)
     }
     #[cfg(not(any(
         target_arch = "x86_64",
         all(target_arch = "wasm32", target_feature = "simd128")
     )))]
     {
-        scalar_mask::<LT>(lanes, v)
+        scalar_mask::<EQ, LT>(diags, diag, levels, below)
     }
 }
 
-/// `lanes_mask` lane by lane (the targets without the compares, and the tests' reference).
+/// `lanes_bits` lane by lane (the targets without the compares, and the tests' reference).
 #[cfg(any(
     test,
     not(any(
@@ -405,10 +553,15 @@ pub(super) fn lanes_mask<const LT: bool>(lanes: &[i32; 8], v: i32) -> u32 {
     ))
 ))]
 #[inline(always)]
-pub(super) fn scalar_mask<const LT: bool>(lanes: &[i32; 8], v: i32) -> u32 {
+fn scalar_mask<const EQ: bool, const LT: bool>(
+    diags: &[i32; LANES],
+    diag: i32,
+    levels: &[i32; LANES],
+    below: i32,
+) -> u32 {
     let mut mask = 0u32;
-    for (k, &lane) in lanes.iter().enumerate() {
-        mask |= u32::from(if LT { lane < v } else { lane == v }) << k;
+    for k in 0..LANES {
+        mask |= u32::from((EQ && diags[k] == diag) || (LT && levels[k] < below)) << k;
     }
     mask
 }

@@ -881,7 +881,8 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
                     };
                 }
             } else if !use_array_indexing {
-                diag_hash.insert_of::<HISTORY>(
+                // (The body of `insert_of`, inlined: most extensions end below the cutoff.)
+                diag_hash.insert_inl::<false, HISTORY>(
                     diag as i32,
                     s_end_pos as i32,
                     if hit_ready {

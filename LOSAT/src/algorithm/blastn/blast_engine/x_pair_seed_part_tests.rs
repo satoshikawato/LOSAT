@@ -1778,10 +1778,10 @@ fn a_table_changed_between_stages_is_seen() {
     let unchanged = reference::<true>(&mut copy_hash(&reference_hash), &more, 2000, 40);
     for h in [&mut hash, &mut reference_hash] {
         for bucket in 0..DIAGHASH_NUM_BUCKETS {
-            for at in 0..h.cells.len(bucket) {
+            for rank in 0..h.cells.len(bucket) {
                 let level = i32::MAX / 2;
-                let cell = h.cells.cell(bucket, at);
-                h.cells.set(bucket, at, DiagHashCell { level, ..cell });
+                let cell = h.cells.cell(bucket, rank);
+                h.cells.set(bucket, rank, DiagHashCell { level, ..cell });
             }
         }
         // the bounds (LOSAT_X_DIAGLV) and the memo (LOSAT_X_DIAGLV2) describe the cells the

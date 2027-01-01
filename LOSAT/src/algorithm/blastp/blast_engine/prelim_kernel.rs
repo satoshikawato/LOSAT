@@ -1530,7 +1530,7 @@ impl BlastpPrelimKernel<'_> {
                 args.scoring.gap_open,
                 args.scoring.gap_extend,
                 &mut scratch.chaining_keep,
-                &mut scratch.chaining_nodes,
+                &mut scratch.chaining_scores,
             )
         } else {
             init_hsps
@@ -1600,8 +1600,6 @@ impl BlastpPrelimKernel<'_> {
                 subject_offset: init_hsp.ungapped_data.s_start,
                 subject_end: init_hsp.subject_end(),
                 score: init_hsp.ungapped_data.score,
-                query_frame: 1,
-                query_length: ctx.aa_len as i32,
                 query_context_offset: ctx.frame_base,
                 subject_frame_sign: 0,
             };

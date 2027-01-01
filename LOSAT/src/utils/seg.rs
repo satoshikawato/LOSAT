@@ -1009,7 +1009,7 @@ impl SegMasker {
     /// `calculate_entropy_array` with the window kept as a count histogram.
     fn x_entropy_array(&self, seq: &[u8], index: &[u8; 256]) -> Vec<f64> {
         let len = seq.len();
-        let mut h = vec![-1.0; len];
+        let mut h = crate::utils::x_mapped::x_mapped_from(std::iter::repeat_n(-1.0, len));
         let window = self.window;
         if len < window {
             return h;

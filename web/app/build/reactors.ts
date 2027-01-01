@@ -1,7 +1,7 @@
 // The engine reactors (docs/web/abi_v2.md §2) enter the build from the directory that
 // web/adapter/tools/build_reactors.py writes: `LOSAT_WEB_REACTORS=<output dir>`. The
 // package's reader (web/packages/losat/build/reactors.ts) checks the two modules against the
-// SHA-256 of that build's artifacts.json and guards the threaded one; the plugin writes each module
+// SHA-256 of that build's artifacts.json, leaves their function names out and guards the threaded one; the plugin writes each module
 // into the build as the gzip file that the package's engineFile makes of it, as the package's own
 // build does, at engine/losat-web-<serial|threads>-<16 hex of the module's SHA-256>.wasm.gzip, and
 // provides their URLs and the modules' digests and sizes to the application as the module

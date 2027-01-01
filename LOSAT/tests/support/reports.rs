@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
-use super::temp::expected_losat_bytes;
+use super::{clean, temp::expected_losat_bytes};
 
 #[path = "../short_btd_support/mod.rs"]
 pub mod short_btd;
@@ -116,9 +116,11 @@ pub fn without_sam_cl(document: &[u8]) -> Vec<u8> {
 }
 
 /// The test `name` (`<file>::<function>`) of this test binary alone, as a child process in `dir`:
-/// a library call that reads its environment or the current directory gets its own there.
+/// a library call that reads its environment or the current directory gets its own there, without
+/// the caller's variables ([`clean`]).
 pub fn this_test(name: impl AsRef<OsStr>, dir: &Path) -> Command {
     let mut command = Command::new(std::env::current_exe().unwrap());
+    clean(&mut command);
     command
         .arg(name)
         .args(["--exact", "--nocapture", "--test-threads", "1"])

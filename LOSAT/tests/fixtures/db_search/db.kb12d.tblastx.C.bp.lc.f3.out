@@ -25,7 +25,7 @@ KCW92038.1 kd12d tblastx.C.bp subject                                 270     2e
 
 For reading frame +1 of query sequence:
 
-KCW92038    61   hklvfwdwwgetghpagdsnQCAKVKYEIGGHYYTHSMYIYNVNCYLHCAEFCRIPFNIC  240
+KCW92038    61   HKLVFWDWWGETGHPAGDSNQCAKVKYEIGGHYYTHSMYIYNVNCYLHCAEFCRIPFNIC  240
 KCW92038.1  1    ............................................................  180
 
 KCW92038    241  NNQEMFSEMMWGIFPQWDIASMVNNMKKLSSSNQAMNACQ  360
@@ -33,7 +33,7 @@ KCW92038.1  181  ........................................  300
 
 For reading frame +2 of query sequence:
 
-KCW92038    62   tnwfsgtggvkpvtrlvtltSALKLNtksvvtttptlctsttltatctaLNsavsrstsa  241
+KCW92038    62   TNWFSGTGGVKPVTRLVTLTSALKLNtksvvtttptlctsttltatctaLNsavsrstsa  241
 KCW92038.1  2    ..........................                                    79
 
 KCW92038    242  ttrKCSLK*CGVSSRSGTS  298
@@ -41,7 +41,7 @@ KCW92038.1  191     .....*..........  238
 
 For reading frame +3 of query sequence:
 
-KCW92038    63   qtgflglvg*nrspgw*l*pVR*S*IRNRWSLLHPLYVHlqr*llpalr*ilpYPVQHLQ  242
+KCW92038    63   QTGFLGLVG*NRSPGW*L*PVR*S*IRNRWSLLHPLYVHlqr*llpalr*ilpYPVQHLQ  242
 KCW92038.1  162                                                       .......  182
 KCW92038.1  3    .........*......*.*...*.*..............                       119
 
@@ -53,7 +53,7 @@ For reading frame -1 of query sequence:
 KCW92038    360  LASVHSLVRRRQFFHVVNHRSDVPLREDTPHHFREHFLVVADVERDTAEFSAvqvavnvv  181
 KCW92038.1  300  ....................................................          145
 
-KCW92038    180  dvhrvgvvVTTdfvfnfsalvrvtsrvtgft  88
+KCW92038    180  dvhrvgvvVTTDFVFNFSALVRVTSRVTGFT  88
 KCW92038.1  93            ......................  28
 
 For reading frame -2 of query sequence:
@@ -61,7 +61,7 @@ For reading frame -2 of query sequence:
 KCW92038    359  WQAFIAWLEEDSFFMLLTIEAMSHCGKIPHIISENISWLLQMLNGIRQNSAQCR*QLTL*  180
 KCW92038.1  299  ......................................................*....*  120
 
-KCW92038    179  MYIEWV***PPISYLTLAHwlespag*pvsphqsqktsL  63
+KCW92038    179  MYIEWV***PPISYLTLAHWLESPAG*PVSPHQSQKTSL  63
 KCW92038.1  119  ......***.................*............  3
 
 For reading frame -3 of query sequence:
@@ -69,7 +69,7 @@ For reading frame -3 of query sequence:
 KCW92038    358  GKRS*PG*KKTVFSCC*P*KRCPTAGRYPTSFQRTFPGCCRC*TGYGRIQrsagss*rcr  179
 KCW92038.1  298  ....*..*........*.*.......................*.......            149
 
-KCW92038    178  ct*sgcsSDHRFRI*L*RTg*shqpgdrfhptsprkpvC  62
+KCW92038    178  ct*sgcsSDHRFRI*L*RTG*SHQPGDRFHPTSPRKPVC  62
 KCW92038.1  94           ......*.*...*..................  2
 
 

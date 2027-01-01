@@ -10,37 +10,25 @@ range start), query records that the range skips until a query batch is empty (`
 CBlastQueryVector`, exit 3, after the reports of the batches before), and a split ranged
 BLASTN query (CHUNK_SIZE), whose chunk masks NCBI restricts in the searched coordinates.
 
-The format is that of blastn_regression_fixtures.py (whose helpers it uses), with the program
-as the first word of `argv`.
+The format and the commands are those of regression_harness.py (shared with blastn_regression_fixtures.py),
+with the program as the first word of `argv`.
 
-- freeze --bin-dir DIR: runs NCBI BLAST+ (comparison oracle only) from LOSAT/ and writes
+- freeze --bin-dir DIR: runs NCBI BLAST+ (comparison oracle only, BLAST_USAGE_REPORT=false) from LOSAT/ and writes
   <case>.out, <case>.err and the hash columns of manifest.tsv.
 - check --losat LOSAT: runs `losat <argv> <losat_extra>` from LOSAT/ and compares stdout,
   stderr and the exit status with the frozen files.
 
 Usage:
-  range_regression_fixtures.py freeze --bin-dir /path/to/ncbi/bin
-  range_regression_fixtures.py check --losat BIN [--jobs N] [--out TSV]
+  range_regression_fixtures.py freeze --bin-dir /path/to/ncbi/bin [--only PREFIX]
+  range_regression_fixtures.py check --losat BIN [--jobs N] [--out TSV] [--threads N] [--only PREFIX]
 """
 from __future__ import annotations
 
-import argparse
-import concurrent.futures
-import csv
-import os
-import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from blastn_regression_fixtures import (  # noqa: E402
-    FIELDS,
-    REPORT_ENV,
-    expected_losat_bytes,
-    run_case,
-    sha256,
-)
-from db_search_fixtures import ncbi_env  # noqa: E402  (NCBI's runs: the usage report off)
+import regression_harness as harness  # noqa: E402  (freeze and check)
 
 ENGINE = Path(__file__).resolve().parents[1]
 FIXTURES = ENGINE / "tests/fixtures/range_regression"
@@ -149,90 +137,16 @@ CASES = [(case[0], case[1], case[2], case[3] if len(case) > 3 else "", "") for c
 
 
 def read_manifest() -> list[dict[str, str]]:
-    with open(MANIFEST, newline="") as handle:
-        return list(csv.DictReader((line for line in handle if not line.startswith("#")), delimiter="\t"))
+    return harness.read_manifest(MANIFEST)
 
 
-def command_freeze(args) -> int:
-    if any(key in os.environ for key in REPORT_ENV) or (Path.home() / ".ncbirc").exists():
-        raise SystemExit(f"unset {REPORT_ENV} and remove ~/.ncbirc before freezing")
-    bin_dir = Path(args.bin_dir).resolve()
-    version = subprocess.run([str(bin_dir / "blastn"), "-version"], capture_output=True,
-                             text=True, env=ncbi_env(dict(os.environ))).stdout.strip().replace("\n", "; ")
-    FIXTURES.mkdir(parents=True, exist_ok=True)
-    rows = []
-    for case_id, argv, extra, case_env, oracle_env in CASES:
-        program, rest = argv.split(" ", 1)
-        result = run_case(str(bin_dir / program), [], case_id, rest, oracle_env or case_env, env_of=ncbi_env)
-        (FIXTURES / f"{case_id}.out").write_bytes(result.stdout)
-        err = FIXTURES / f"{case_id}.err"
-        if result.stderr:
-            err.write_bytes(result.stderr)
-        elif err.exists():
-            err.unlink()
-        rows.append({"case_id": case_id, "argv": argv, "losat_extra": extra, "exit": str(result.returncode),
-                     "stdout_sha256": sha256(result.stdout), "stdout_bytes": str(len(result.stdout)),
-                     "stderr_sha256": sha256(result.stderr) if result.stderr else "", "env": case_env,
-                     "oracle_env": oracle_env})
-        line_count = result.stdout.count(b"\n")
-        print(f"{case_id}\texit {result.returncode}\t{line_count} lines\t{len(result.stderr)} stderr bytes", flush=True)
-    with open(MANIFEST, "w", newline="") as handle:
-        handle.write(f"# Frozen -query_loc/-subject_loc outputs of {version} (comparison oracle only; see range_regression_fixtures.py).\n")
-        handle.write("# Run from LOSAT/: env <env> <argv> (LOSAT: losat <argv> <losat_extra>). Written by `freeze`; do not edit.\n")
-        writer = csv.DictWriter(handle, fieldnames=FIELDS, delimiter="\t", lineterminator="\n")
-        writer.writeheader()
-        writer.writerows(rows)
-    return 0
-
-
-def check_one(losat: str, row: dict[str, str]) -> tuple[str, str]:
-    program, rest = row["argv"].split(" ", 1)
-    result = run_case(losat, [program], row["case_id"], rest, row.get("env") or "", row["losat_extra"])
-    expected_out = (FIXTURES / f"{row['case_id']}.out").read_bytes()
-    err_path = FIXTURES / f"{row['case_id']}.err"
-    expected_err = err_path.read_bytes() if err_path.exists() else b""
-    problems = []
-    if sha256(expected_out) != row["stdout_sha256"]:
-        problems.append("frozen stdout file does not match the manifest")
-    expected_out = expected_losat_bytes(expected_out)
-    expected_err = expected_losat_bytes(expected_err)
-    if str(result.returncode) != row["exit"]:
-        problems.append(f"exit {result.returncode}, expected {row['exit']}")
-    if result.stdout != expected_out:
-        expected_lines, actual_lines = expected_out.split(b"\n"), result.stdout.split(b"\n")
-        line = next((n for n, (a, b) in enumerate(zip(expected_lines, actual_lines), 1) if a != b),
-                    min(len(expected_lines), len(actual_lines)))
-        problems.append(f"stdout differs (expected {len(expected_lines) - 1} lines, got {len(actual_lines) - 1}; first difference at line {line})")
-    if result.stderr != expected_err:
-        problems.append(f"stderr differs: {result.stderr[:200]!r}")
-    return row["case_id"], "; ".join(problems) or "same"
-
-
-def command_check(args) -> int:
-    losat = str(Path(args.losat).resolve())
-    rows = read_manifest()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        results = list(pool.map(lambda row: check_one(losat, row), rows))
-    lines = [f"{case_id}\t{verdict}" for case_id, verdict in results]
-    if args.out:
-        Path(args.out).write_text("case_id\tresult\n" + "\n".join(lines) + "\n")
-    print("\n".join(lines))
-    differing = [case_id for case_id, verdict in results if verdict != "same"]
-    print(f"{len(results)} cases, {len(differing)} differ")
-    return 1 if differing else 0
+def description() -> harness.FixtureSet:
+    return harness.FixtureSet(title="-query_loc/-subject_loc outputs", script="range_regression_fixtures.py",
+                              fixtures=FIXTURES, cases=CASES)
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = parser.add_subparsers(dest="action", required=True)
-    freeze = sub.add_parser("freeze")
-    freeze.add_argument("--bin-dir", required=True)
-    check = sub.add_parser("check")
-    check.add_argument("--losat", required=True)
-    check.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
-    check.add_argument("--out")
-    args = parser.parse_args()
-    return {"freeze": command_freeze, "check": command_check}[args.action](args)
+    return harness.main(description(), __doc__)
 
 
 if __name__ == "__main__":

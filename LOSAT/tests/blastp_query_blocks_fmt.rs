@@ -2703,12 +2703,12 @@ fn a_hit_whose_id_finds_another_record_has_its_line_or_no_row() {
 }
 
 // The databases of `db.sortjoin.blastp.e.b1.15` with `psort_qk.faa`: the first query reports
-// gb|JHT00001.2| with its own record, the third, after the second loaded the other database's
-// record, with an empty handle. The search of all queries refuses that (outfmt 15 reads one place
-// of a sequence for all its batches), so no manifest row holds it; blocks of one batch write the
-// bytes of NCBI BLAST+ 2.17.0 (run 2026-12-29 with the row's arguments and `-num_threads 1`).
+// gb|JHT00001.2| with its own record, the third after the second loaded the other database's record
+// (NCBI BLAST+ 2.17.0 then writes the id alone). Blocks of one batch and the search of all queries
+// write its own record there too: the bytes of NCBI's run with ids that do not match in the two
+// databases, the ids put back (2027-01-01, the row's arguments and `-num_threads 1`).
 #[test]
-fn a_block_writes_an_empty_handle_of_a_sequence_that_another_block_wrote_with_its_record() {
+fn a_block_writes_the_record_of_a_sequence_that_another_block_wrote() {
     let mut row = manifest_row("blastp.sortjoin.tsv", "db.sortjoin.blastp.e.b1.15");
     row.query = "tests/db_search/ids/psort_qk.faa".to_owned();
     let ncbi = std::fs::read(test_file(
@@ -2716,14 +2716,17 @@ fn a_block_writes_an_empty_handle_of_a_sequence_that_another_block_wrote_with_it
     ))
     .expect("read NCBI's stdout");
     for threads in THREADS {
-        let (rc, stdout, stderr) = row_run(&row, threads as usize, &[("LOSAT_X_BPQBLOCK", "1")]);
-        assert_eq!(rc, Some(0), "threads {threads}");
-        assert_eq!(String::from_utf8_lossy(&stderr), "", "threads {threads}");
-        assert!(
-            stdout == losat::wording::losat_output_bytes(&ncbi).as_ref(),
-            "threads {threads}: {} bytes of stdout are not NCBI's",
-            stdout.len()
-        );
+        for switch in [("LOSAT_X_BPQBLOCK", "1"), SWITCH_OFF] {
+            let (rc, stdout, stderr) = row_run(&row, threads as usize, &[switch]);
+            let what = format!("threads {threads} {switch:?}");
+            assert_eq!(rc, Some(0), "{what}");
+            assert_eq!(String::from_utf8_lossy(&stderr), "", "{what}");
+            assert!(
+                stdout == losat::wording::losat_output_bytes(&ncbi).as_ref(),
+                "{what}: {} bytes of stdout are not NCBI's",
+                stdout.len()
+            );
+        }
     }
 }
 
@@ -2800,12 +2803,11 @@ fn the_second_default_block_holds_the_loaders_ids_of_the_first() {
     }
 }
 
-// Review 3 of PR #2201, G3 (exit 0 -> 1 at the defaults): a sequence whose Seq-align id gives
-// another sequence of an earlier volume (`Q1` in both), reported under `-parse_deflines` by the
-// query Q1x, whose scope finds no query for the id, so that the other sequence is loaded, and by
-// the query Q1, whose scope finds Q1 itself, so that nothing is loaded. In two blocks, in either
-// order, each block asks its own queries' scopes (`BlastpDatabase::finds_after_calls`) and writes
-// the rows of NCBI BLAST+ 2.17.0 (run 2026-12-27), as the search of all queries does.
+// Review 3 of PR #2201, G3: a sequence whose Seq-align id gives another sequence of an earlier
+// volume (`Q1` in both), reported under `-parse_deflines` by the query Q1x and by the query Q1,
+// whose id it has. In two blocks, in either order, and in the search of all queries both rows show
+// the sequence that was hit: the rows of NCBI BLAST+ 2.17.0 where the sequence has another id,
+// `Q1` put back (2027-01-01).
 #[test]
 fn a_subject_that_a_later_block_finds_as_its_own_query_is_written() {
     let dir = test_dir("g3");
@@ -2838,12 +2840,12 @@ fn a_subject_that_a_later_block_finds_as_its_own_query_is_written() {
     let rows = [
         (
             titles,
-            "Q1x\tQ1\t6.33e-09\tcleanC\n",
-            "Q1\tQ1\t6.33e-09\tN/A\n",
+            "Q1x\tQ1\t6.33e-09\tcleanD\n",
+            "Q1\tQ1\t6.33e-09\tcleanD\n",
         ),
         (
             "6",
-            "Q1x\tQ1\t0.000\t12\t12\t0\t1\t12\t1\t12\t6.33e-09\t29.3\n",
+            "Q1x\tQ1\t100.000\t12\t0\t0\t1\t12\t1\t12\t6.33e-09\t29.3\n",
             "Q1\tQ1\t100.000\t12\t0\t0\t1\t12\t1\t12\t6.33e-09\t29.3\n",
         ),
     ];

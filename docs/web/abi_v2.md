@@ -1024,7 +1024,8 @@ On stream 15 only copies of one database record share a row (§8). A `tblastx` r
 field, stream or call changes its form.
 
 2027-01-01 (no ABI version bump): `blastn` does the same in every task, writing each hit with the record of the sequence
-that was hit in every stream (including SAM, `-outfmt 17`, and the archive): runs of `-subject` and `-db` that wrote
-another sequence's record there, or that failed, whole or in one stream, over a shared id, now write (§7), on stream 15
-only copies of one database record share a row (§8), and a `blastn` run has no *found* response (§9). No field, stream
-or call changes its form.
+that was hit in every stream, including SAM (`-outfmt 17`) and the archive
+(PD-LOSAT-NCBI-DEFECTS, approved exception #2700): runs of `-subject` and `-db` that wrote another sequence's record
+there, or that failed, whole or in one stream, over a shared id, now write (§7), on stream 15 only copies of one
+database record share a row (§8), and a `blastn` run has no *found* response (§9). No field, stream or call changes
+its form.

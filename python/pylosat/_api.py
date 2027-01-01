@@ -682,7 +682,8 @@ class ResolvedDatabase:
     """What its sequences are."""
     volumes: tuple[str, ...]
     """The paths of its volumes without extension, each once, also those that an alias file
-    names."""
+    names. The symbolic links in their directories are followed on Unix; a file that is a link
+    keeps its name."""
     alias_files: tuple[str, ...]
     """The paths of its alias files (`.nal`, `.pal`), also those that another alias file names."""
     files: tuple[str, ...]

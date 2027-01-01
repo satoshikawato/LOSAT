@@ -513,9 +513,10 @@ fn owner_chunk(
 /// asked before it builds `Inputs`: always for a discontiguous table (`disc::run` decides with
 /// its own switches), else `run`'s tests for a contiguous table (`owner_chunk` and a pool of two
 /// threads or more), so a chunk that `run` would send back at once (every chunk of a database
-/// search: one thread has no pool, and a pool searches the subjects in parallel) costs neither
-/// the inputs nor the call. Such a chunk records the reference side of LOSAT_X_PAIRPAR here, as
-/// `run` recorded it, when the run records (`ScanBatch::x_reach_recording`: a test, no call).
+/// search: one thread has no pool, and a pool searches the subjects in parallel, or in order on
+/// one thread, `ScanBatch::one_table`) costs neither the inputs nor the call. Such a chunk records
+/// the reference side of LOSAT_X_PAIRPAR here, as `run` recorded it, when the run records
+/// (`ScanBatch::x_reach_recording`: a test, no call).
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 pub(super) fn wants(

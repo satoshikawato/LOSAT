@@ -254,9 +254,6 @@ pub(super) struct SubjectPasses<'a> {
     /// among them.
     pub(super) prelim_batch: &'a PrelimBatch<'a>,
     pub(super) trace_batch: &'a TraceBatch<'a>,
-    /// Whether the traceback pass takes a database's listed sequences as tasks of the pool
-    /// (`subject_env::subject_schedule`).
-    pub(super) traceback_parallel: bool,
     pub(super) any_valid_context: bool,
     /// The statistics of each subject of a database (`None` on the default path, whose subjects
     /// read the batches' cutoffs and spaces); `special_subject` searches with copies of the
@@ -800,18 +797,16 @@ impl SubjectPasses<'_> {
                 if !self.any_valid_context {
                     return Ok(());
                 }
-                let (parallel_pool, use_parallel) = (
-                    self.prelim_batch.parallel_pool,
-                    self.prelim_batch.use_parallel,
-                );
+                let parallel_pool = self.prelim_batch.parallel_pool;
+                // (the sequences one after another on this thread's table: `ScanBatch::one_table`)
+                let use_parallel = self.prelim_batch.use_parallel && !scan.one_table;
                 // A worker of the parallel stage searches its sequences on a one-hit diagonal
                 // hash without the history of the one-thread table, and the hand-over in ordinal
                 // order makes each sequence's decisions that table's (`OrdinalOwner::hand_over`,
                 // `diag_spec.rs`); the one-thread loop keeps its table from one sequence to the
                 // next, as NCBI's does. The diagonal array (queries of at most 8,000 letters) and
-                // two-hit tables give the same hits whatever came before (`diag_spec.rs`), two-hit
-                // tables except where stored soft masks are out of order: such a search has no
-                // worker here (`use_parallel` is false, `subject_env::subject_schedule`).
+                // two-hit tables give the same hits whatever came before (`diag_spec.rs`); the
+                // two-hit searches where they would not have no workers (`ScanBatch::one_table`).
                 let unordered_hash = scan.window_size == 0 && !scan.use_array_indexing;
                 let mut owner = OrdinalOwner::new(self.prelim_batch.window_size as i32);
                 let handed_over = Arc::clone(&owner.handed_over);
@@ -1076,6 +1071,10 @@ impl SubjectPasses<'_> {
                 Ok(hit_lists)
             }
             SubjectSource::Database(database) => {
+                let (parallel_pool, use_parallel) = (
+                    self.prelim_batch.parallel_pool,
+                    self.prelim_batch.use_parallel,
+                );
                 let new_scratch = || self.new_scratch();
                 let mut listed = listed_prelim_hits(prelim_lists);
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1567-1577
@@ -1103,8 +1102,8 @@ impl SubjectPasses<'_> {
                     database,
                     !UNGAPPED,
                     self.db_hard_mask,
-                    self.trace_batch.parallel_pool,
-                    self.traceback_parallel,
+                    parallel_pool,
+                    use_parallel,
                     &listed,
                     &new_scratch,
                     &|state: &mut SubjectState,

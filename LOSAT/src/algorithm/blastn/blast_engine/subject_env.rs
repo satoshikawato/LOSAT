@@ -60,10 +60,6 @@ pub(super) struct SubjectEnvInputs<'a> {
     pub(super) subjects: SubjectSource<'a>,
     /// The subjects as tasks of the pool, before LOSAT_X_BNFEWSUBJ's rule.
     pub(super) subjects_parallel: bool,
-    /// Whether the search has two threads or more.
-    pub(super) requested_parallel: bool,
-    /// `PrelimBatch::ranges_can_step_back` of the search.
-    pub(super) ranges_can_step_back: bool,
     pub(super) parallel_pool: &'a SearchPool<'a>,
     pub(super) num_threads: usize,
     /// The batch's two-stage lookup table (`None` for the other tables and a split batch).
@@ -110,8 +106,6 @@ pub(super) struct SubjectSearchEnv {
     pub(super) x_strips: bool,
     pub(super) x_kind: x_few_subj::Kind,
     pub(super) use_parallel: bool,
-    pub(super) chunks_parallel: bool,
-    pub(super) traceback_parallel: bool,
     // The e-value threshold, `-subject_besthit` and LOSAT_X_QGROUPPAR.
     pub(super) evalue_threshold: f64,
     pub(super) subject_besthit: bool,
@@ -139,8 +133,6 @@ pub(super) fn subject_search_env<const UNGAPPED: bool>(
         config,
         subjects,
         subjects_parallel,
-        requested_parallel,
-        ranges_can_step_back,
         parallel_pool,
         num_threads,
         two_stage_lookup_ref,
@@ -245,14 +237,10 @@ pub(super) fn subject_search_env<const UNGAPPED: bool>(
         x_strips,
         x_kind,
         use_parallel,
-        chunks_parallel,
-        traceback_parallel,
     } = subject_schedule(&ScheduleInputs {
         args,
         subjects,
         subjects_parallel,
-        requested_parallel,
-        ranges_can_step_back,
         num_threads,
         two_stage_lookup_ref,
         diag_array,
@@ -269,7 +257,7 @@ pub(super) fn subject_search_env<const UNGAPPED: bool>(
     // EXPERIMENT (LOSAT_X_QGROUPPAR): whether the gapped stages of a subject may run per query on
     // the pool (x_qgroup_par.rs). Not on the diagnostic paths, which print in the loop's order.
     // EXPERIMENT (LOSAT_X_BNQGANY): also while the pool searches subjects in parallel
-    // (`traceback_parallel`), where the threads that are idle or wait in a join take the per-query jobs;
+    // (`use_parallel`), where the threads that are idle or wait in a join take the per-query jobs;
     // with `LOSAT_X_BNQGANY=0` only a subject searched on this thread (one subject, or several one
     // at a time under LOSAT_X_BNFEWSUBJ).
     let x_qgroup_base = !UNGAPPED
@@ -283,9 +271,9 @@ pub(super) fn subject_search_env<const UNGAPPED: bool>(
         && debug_window.is_none()
         && std::env::var_os("LOSAT_DEBUG_COORDS").is_none()
         && std::env::var_os("LOSAT_DEBUG_COORDS_START").is_none();
-    let x_qgroup_batch = x_qgroup_base && (!traceback_parallel || x_qgroup_par::any());
+    let x_qgroup_batch = x_qgroup_base && (!use_parallel || x_qgroup_par::any());
     if x_qgroup_base && x_qgroup_par::any() {
-        crate::utils::xreach::x_reach!("LOSAT_X_BNQGANY", traceback_parallel);
+        crate::utils::xreach::x_reach!("LOSAT_X_BNQGANY", use_parallel);
     }
     if x_qgroup_par::on() && !x_qgroup_batch {
         crate::utils::xreach::x_reach!("LOSAT_X_QGROUPPAR", false);
@@ -358,8 +346,6 @@ pub(super) fn subject_search_env<const UNGAPPED: bool>(
         x_strips,
         x_kind,
         use_parallel,
-        chunks_parallel,
-        traceback_parallel,
         evalue_threshold,
         subject_besthit,
         x_qgroup_batch,
@@ -375,8 +361,6 @@ struct ScheduleInputs<'a> {
     args: &'a BlastnArgs,
     subjects: SubjectSource<'a>,
     subjects_parallel: bool,
-    requested_parallel: bool,
-    ranges_can_step_back: bool,
     num_threads: usize,
     two_stage_lookup_ref: Option<&'a TwoStageLookup>,
     diag_array: bool,
@@ -391,26 +375,16 @@ struct ScheduleInputs<'a> {
 }
 
 /// How the batch searches its subjects on the pool: whether the seed stage scans in strips
-/// (`x_strips`) with the strips' kind of table (`x_kind`), whether the preliminary stage's subjects
-/// and the chunks of a long one are tasks of the pool (`use_parallel`, `chunks_parallel`), and
-/// whether the traceback's subjects are (`traceback_parallel`).
+/// (`x_strips`) with the strips' kind of table (`x_kind`), and whether the subjects are tasks of
+/// the pool (`use_parallel`).
 struct SubjectSchedule {
     x_strips: bool,
     x_kind: x_few_subj::Kind,
     use_parallel: bool,
-    chunks_parallel: bool,
-    traceback_parallel: bool,
 }
 
 /// The schedule of the batch's subjects on the search pool: LOSAT_X_BNFEWSUBJ's rule, its
 /// `x_reach!` record, and the stage record of the threads (`report_stage`).
-///
-/// A search with two hits on the diagonal hash whose scan ranges can step back (`-db_soft_mask`
-/// with masks stored out of order) runs the preliminary stage in order on one table: what the
-/// scan finds after a step back depends on the cells that every earlier chunk of the search left
-/// (`PrelimBatch::ranges_can_step_back`), and a worker's table has only those of its own. The pool
-/// still runs the stages inside a chunk, which take that table over, and the traceback, which
-/// scans nothing. The diagonal array and the one-hit hash need no order (`diag_spec.rs`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:141-203
 /// (`CBlastPrelimSearch::x_LaunchMultiThreadedSearch`, the threads of the preliminary search).
@@ -419,8 +393,6 @@ fn subject_schedule(inputs: &ScheduleInputs<'_>) -> SubjectSchedule {
         args,
         subjects,
         subjects_parallel,
-        requested_parallel,
-        ranges_can_step_back,
         num_threads,
         two_stage_lookup_ref,
         diag_array,
@@ -466,10 +438,7 @@ fn subject_schedule(inputs: &ScheduleInputs<'_>) -> SubjectSchedule {
         crate::utils::xreach::x_reach!("LOSAT_X_BNFEWSUBJ", x_serial_subjects);
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188
-    let one_table = ranges_can_step_back && window_size > 0 && !diag_array;
-    let traceback_parallel = subjects_parallel && !x_serial_subjects;
-    let use_parallel = traceback_parallel && !one_table;
-    let chunks_parallel = requested_parallel && !one_table;
+    let use_parallel = subjects_parallel && !x_serial_subjects;
     crate::utils::threading::report_stage(
         "blastn",
         "subjects",
@@ -480,8 +449,6 @@ fn subject_schedule(inputs: &ScheduleInputs<'_>) -> SubjectSchedule {
         x_strips,
         x_kind,
         use_parallel,
-        chunks_parallel,
-        traceback_parallel,
     }
 }
 

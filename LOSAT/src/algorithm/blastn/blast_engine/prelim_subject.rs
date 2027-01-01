@@ -149,13 +149,14 @@ pub(super) struct PrelimBatch<'a> {
     /// (`ScanEnd::counted`), but for what the hand-over in ordinal order takes back or counts again
     /// (`diag_spec::take_back`).
     pub(super) good_init_extends: &'a AtomicU64,
-    /// The parallel shape: whether the pool's threads search the chunks of a long subject in
-    /// parallel and the subjects in parallel (`subject_env::subject_schedule`), its threads and the pool, the query group tasks (LOSAT_X_QGROUPPAR),
-    /// the look-ahead's window (`None` when the helpers do not run) and the rule of
-    /// LOSAT_X_GREEDYSPEC (kept as its `x_reach!` key), and the strips of LOSAT_X_BNFEWSUBJ and
+    /// The parallel shape: whether the pool has two threads or more, whether it searches the
+    /// subjects in parallel (the preliminary stage of a search on one table takes them in order all
+    /// the same, `ScanBatch::one_table`), its threads and the pool, the query group tasks
+    /// (LOSAT_X_QGROUPPAR), the look-ahead's window (`None` when the helpers do not run) and the
+    /// rule of LOSAT_X_GREEDYSPEC (kept as its `x_reach!` key), and the strips of LOSAT_X_BNFEWSUBJ and
     /// their kind (read by the pool's chunk batches only, so a build without the parallel feature
     /// has neither).
-    pub(super) chunks_parallel: bool,
+    pub(super) requested_parallel: bool,
     pub(super) use_parallel: bool,
     pub(super) num_threads: usize,
     pub(super) parallel_pool: &'a SearchPool<'a>,
@@ -313,6 +314,14 @@ pub(super) struct ScanBatch<'a> {
     pub(super) diag_window: i32,
     /// Whether a chunk's scan ranges can step back (`PrelimBatch::ranges_can_step_back`).
     pub(super) ranges_can_step_back: bool,
+    /// Whether the search follows one diagonal table through its sequences and their chunks, in
+    /// order, whatever the number of threads: two hits on the diagonal hash, with ranges that can
+    /// step back. What the scan finds after a step back depends on the cells that every earlier
+    /// chunk of the search left, and a worker's table has only those of its own. The diagonal
+    /// array and the one-hit hash need no order (`diag_spec.rs`). The stages inside a chunk share
+    /// the pool as in any other search of as many sequences (`PrelimBatch::use_parallel`), and so
+    /// does the traceback, which scans nothing.
+    pub(super) one_table: bool,
     /// The diagnostics: BLEMIR_DEBUG, LOSAT_DEBUG_BLASTN and either of them (the debug counters),
     /// the trace lines, the debug window, any of these (`diagnostics`), the minimum ungapped score
     /// that the debug window's lines print, and the LOSAT_TIMING counters (`None` when timing is
@@ -369,12 +378,10 @@ impl PrelimBatch<'_> {
     ///
     /// After a step back, what NCBI's scan finds depends on the dead cells that every earlier chunk
     /// of the search left on the diagonal hash's chains, so the answer is the search's, not a
-    /// chunk's. With two hits no hand-over checks it (`diag_spec.rs`): such a search runs its
-    /// sequences and chunks in order on one table (`subject_env::subject_schedule`).
-    pub(super) fn ranges_can_step_back(
-        db_mask: Option<(&super::database::BlastnDatabase, &ResolvedMask)>,
-    ) -> bool {
-        db_mask.is_some_and(|(_, mask)| mask.soft_ranges_go_back())
+    /// chunk's. With two hits no hand-over checks it: `ScanBatch::one_table`.
+    pub(super) fn ranges_can_step_back(&self) -> bool {
+        self.db_mask
+            .is_some_and(|(_, mask)| mask.soft_ranges_go_back())
     }
 
     /// The e-value of `hit` in the preliminary stage: of its score, with the Karlin block and the
@@ -459,6 +466,7 @@ impl<'a> ScanBatch<'a> {
             });
         let window_size = batch.window_size;
         let two_hits = window_size > 0;
+        let ranges_can_step_back = batch.ranges_can_step_back();
         let debug_enabled = batch.debug_mode || batch.blastn_debug;
         let exact_ungapped = Self::exact_ungapped_of(batch, word_length);
         ScanBatch {
@@ -534,7 +542,8 @@ impl<'a> ScanBatch<'a> {
                 .max(window_size as i32 + 1),
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:668
             diag_window: window_size as i32,
-            ranges_can_step_back: PrelimBatch::ranges_can_step_back(batch.db_mask),
+            ranges_can_step_back,
+            one_table: ranges_can_step_back && two_hits && !use_array_indexing,
             debug_mode: batch.debug_mode,
             blastn_debug: batch.blastn_debug,
             debug_enabled,
@@ -1406,10 +1415,10 @@ fn record_batch_chunk_merge_error(batch: &PrelimBatch<'_>, s_idx: usize, chunk_o
 
 /// The preliminary search of one subject's chunks and the merge of their lists: the chunks that
 /// `split_state` cuts (`SubjectSplitState::next_chunk`, skipping a chunk without a range), each
-/// searched by `prelim_chunk_hits` with the subject's scratches on this thread, or, where the pool
-/// searches chunks in parallel (`chunks_parallel`), taken in batches of up to twice the pool's threads
-/// jobs (`job_takes`: runs of consecutive chunks of at most `MAX_DBSEQ_LEN` letters in all;
-/// `next_chunk_batch` for a hard-masked subject's): a batch of one job, or the serial chunks of
+/// searched by `prelim_chunk_hits` with the subject's scratches on this thread, or, with a pool of
+/// two threads or more (`requested_parallel`; not where the search follows one table,
+/// `ScanBatch::one_table`), taken in batches of up to twice the pool's threads jobs (`job_takes`:
+/// runs of consecutive chunks of at most `MAX_DBSEQ_LEN` letters in all; `next_chunk_batch` for a hard-masked subject's): a batch of one job, or the serial chunks of
 /// LOSAT_X_BNFEWSUBJ, on this thread; else the batch's
 /// jobs on the pool, a scratch per worker, each job's chunks in order, their lists collected in
 /// chunk order. Each chunk's list is merged into the subject's (`merge_prelim_hit_lists`, with the
@@ -1444,7 +1453,7 @@ pub(super) fn collect_subject_prelim<
 ) -> Vec<PrelimHit> {
     let batch = scan.batch;
     let &PrelimBatch {
-        chunks_parallel,
+        requested_parallel,
         subject_besthit,
         query_lengths,
         ..
@@ -1468,7 +1477,7 @@ pub(super) fn collect_subject_prelim<
     // is separate from the outer subject traversal's number of jobs.
     // No NCBI counterpart: the second scan of a sequence follows one table through its chunks, on
     // this thread (`diag_spec.rs`).
-    if chunks_parallel && !subject_scratch.diag_hash.is_verify() {
+    if requested_parallel && !scan.one_table && !subject_scratch.diag_hash.is_verify() {
         #[cfg(all(
             feature = "parallel",
             any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1617,9 +1626,8 @@ pub(super) fn collect_subject_prelim<
                     // A worker searches its chunks on a one-hit diagonal hash without the history
                     // of the one-thread table, and the merge in chunk order makes each chunk's
                     // decisions that table's (`diag_spec.rs`). The diagonal array and two-hit
-                    // tables give the same hits whatever came before; a two-hit search of soft
-                    // masks stored out of order, where they would not, has no parallel chunks
-                    // (`chunks_parallel`).
+                    // tables give the same hits whatever came before; the two-hit searches where
+                    // they would not have no parallel chunks (`ScanBatch::one_table`).
                     let unordered_hash = scan.window_size == 0 && !scan.use_array_indexing;
                     let new_scratches = || {
                         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:991-1041

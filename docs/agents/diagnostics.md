@@ -5601,7 +5601,7 @@ Scheduling (each value computed by one thread with the original function; order 
   whose ranges ascend too (`prelim_subject.rs` `ranges_can_step_back`, decided once for the search by the check of
   the masks before the first subject, `ResolvedMask::check_losat_limits`; `LOSAT_X_REACH` records the reference side), on every
   path that folds on the maps (the owner's map, the partitions', one thread or many). Such a search takes its
-  sequences and their chunks in order at any thread count (`subject_env.rs` `subject_schedule`). `[TIMING] x_dc_latest:
+  sequences and their chunks in order at any thread count (`ScanBatch::one_table`). `[TIMING] x_dc_latest:
   stages= back= grows= buckets= reg_calls=` counts the stages folded on the maps, the chunks sent to the chains
   because the search's ranges can step back, the maps' growths, their largest size and the calls of the fold with the map
   in registers (`LOSAT_X_DCFOLDREG`, above). The unit tests of `x_dc_latest.rs`

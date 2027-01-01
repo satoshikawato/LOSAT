@@ -202,9 +202,9 @@
 //! reject a word, and which cells are left depends on the chains' lengths, as with one hit.
 //! Nothing here checks a two-hit table, so such a search has no workers: its preliminary stage
 //! searches the sequences and their chunks in order on the one-thread table
-//! (`subject_env::subject_schedule`). The pool's threads still run the stages inside a chunk, whose
-//! partitions start from that table's chains and give them back (`x_pair_seed_part.rs`). (With one
-//! hit no step above needs ascending ranges.)
+//! (`ScanBatch::one_table`). Where the pool's threads run the seed stage of a chunk (the only
+//! sequence of a database), its partitions start from that table's chains and give them back
+//! (`x_pair_seed_part.rs`). (With one hit no step above needs ascending ranges.)
 //!
 //! The diagonal array (queries of at most 8,000 letters) needs no order, also when the scan steps
 //! back. It has one cell for a diagonal, which every insert of the diagonal writes, so no insert

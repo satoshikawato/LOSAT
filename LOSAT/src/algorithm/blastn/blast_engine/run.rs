@@ -11009,7 +11009,12 @@ fn run_in_pool(
                     .and_then(crate::api::local_blast::FormatOutput::report_format);
                 let fetches = database::QueryFetches::of(
                     (database, &titles),
-                    first_report,
+                    (
+                        first_report,
+                        output_formats
+                            .first()
+                            .and_then(|format| format.tabular_spec()),
+                    ),
                     (
                         rows,
                         database::pairwise_reading(
@@ -11054,11 +11059,20 @@ fn run_in_pool(
                     {
                         Ok(Posts::new())
                     } else {
-                        database.batch_prefetch(&titles, &batch_hit_lists, &prefetch_queries)
+                        let loaded =
+                            fetches.prefetched_oids(&batch_hit_lists, batch_placements_first);
+                        database.batch_prefetch(
+                            &titles,
+                            &batch_hit_lists,
+                            loaded.as_ref(),
+                            &prefetch_queries,
+                        )
                     };
                 let prefetch = prefetch.and_then(|posts| {
                     if !read.one_by_one {
-                        fetches.rows_open(&batch_hit_lists)?;
+                        let loaded =
+                            fetches.prefetched_oids(&batch_hit_lists, batch_placements_first);
+                        fetches.rows_open(&batch_hit_lists, loaded.as_ref())?;
                     } else if taxdb_found || database.db.scope_utf8_seen() {
                         // Else the reports' fetches look nothing up nor post a warning.
                         let reads_slice: &mut [QueryReads] = if stream.acting() {

@@ -334,7 +334,11 @@ fn a_query_batch_goes_on_with_what_the_batches_before_left() {
         assert_eq!(ascii_ends(&whole), expected, "{case}: one search");
         assert_eq!(ascii_ends(&apart), expected, "{case}: the batches");
         // Without the files, the records and the posts.
-        let batches = batches_of_the_whole(&search(options), inputs, &case);
+        let options = options.iter().copied();
+        let options: Vec<&str> = options
+            .filter(|option| *option != "-save_each_pssm")
+            .collect();
+        let batches = batches_of_the_whole(&search(&options), inputs, &case);
         let warned = |batch: &Batch| {
             let posts = String::from_utf8_lossy(&batch.diagnostics);
             posts
@@ -396,13 +400,29 @@ fn a_later_batch_knows_the_ids_of_the_queries_before_it() {
         return;
     }
     let search = search(&["-parse_deflines"]);
-    let read = |name: &str| std::fs::read(file(name)).expect(name);
-    // `qserp`, `dupA` with a kinase, `dupA` with a serpin, `qtail`.
-    let records = read_input_records(&search, &read("q_dup.faa"), &read("subj_serpin.faa"));
+    let read = |name: &str| std::fs::read_to_string(file(name)).expect(name);
+    // The second `dup` is searched in the first 364 letters of the first, a serpin too, and has the
+    // first one's length.
+    let mut query = String::new();
+    for (title, name) in [
+        (">dup", "q_tail.faa"),
+        (">b", "q_pk.faa"),
+        (">dup", "q_serpin.faa"),
+    ] {
+        let text = read(name);
+        let (_, letters) = text.split_once('\n').expect("a title");
+        query.extend([title, "\n", letters]);
+    }
+    let subject = read("subj_serpin.faa");
+    let records = read_input_records(&search, query.as_bytes(), subject.as_bytes());
     let records = records.expect("the records");
     let whole = run_collect(&search, records.inputs(), &["6"]).map(|outcome| outcome.hsps);
     let batches = run_batches(&search, records.inputs()).expect("the batches");
     let batches: Result<Vec<Batch>, Error> = batches.collect();
     let batches = batches.map(|batches| batches.into_iter().flat_map(|batch| batch.hsps));
-    assert_eq!(batches.map(|hsps| hsps.collect::<Vec<_>>()), whole);
+    let batches = batches.map(|hsps| hsps.collect::<Vec<_>>());
+    let lengths = (batches.iter().flatten()).filter(|hsp| hsp.q_idx == 2);
+    let lengths: Vec<usize> = lengths.map(|hsp| hsp.query_length).collect();
+    assert!(!lengths.is_empty() && lengths.iter().all(|&length| length == 1094));
+    assert_eq!(batches, whole);
 }

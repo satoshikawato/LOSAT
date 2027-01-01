@@ -44,7 +44,7 @@ outcome.diagnostics                     # what the command line writes to its st
 
 ## Options
 
-`Search(program, **options)` takes dashless CLI keywords (`evalue=1e-5` for `-evalue 1e-5`, `ungapped=True` for `-ungapped`), typed per program in the package stubs. Unknown keywords or wrong Python types raise `TypeError`; NCBI's CLI argument reader checks the rest, raising `ArgumentError` with CLI stderr text (NCBI usage and error lines, or, for an NCBI option that LOSAT does not run, its refusal text).
+`Search(program, **options)` takes dashless CLI keywords (`evalue=1e-5` for `-evalue 1e-5`, `ungapped=True` for `-ungapped`), typed per program in the package stubs. `-logfile`, `-conffile`, and `-dryrun` have no keyword: give them to `Search.from_argv`. Unknown keywords or wrong Python types raise `TypeError`; NCBI's CLI argument reader checks the rest, raising `ArgumentError` with CLI stderr text (NCBI usage and error lines, or, for an NCBI option that LOSAT does not run, its refusal text).
 
 ```python
 desc = pylosat.describe("blastp")          # the options, from the engine's own table
@@ -55,7 +55,7 @@ for param in desc.parameters[:5]:
 search = pylosat.Search.from_argv("blastn", ["-task", "dc-megablast", "-evalue", "1e-5"])
 ```
 
-`-query`, `-subject`, `-db`, `-in_pssm`, `-in_msa`, `-phi_pattern`, `-out`, `-outfmt`, `-import_search_strategy`, and `-export_search_strategy` are excluded from `Search` (`pylosat` neither reads nor writes search strategy files); pass inputs, `psiblast` `phi_pattern` (bytes or path), formats, and output paths to `run`, `batches`, or `run_to_file`. `psiblast` runs its rounds (`num_iterations`) as the CLI does, writes `out_pssm` and `out_ascii_pssm` (`save_pssm_after_last_round`, `save_each_pssm`) where the CLI does, and takes `msa_master_idx` and `ignore_msa_master` on `Search` (valid only with an `Alignment` query; other queries fail with the CLI argument error).
+`-query`, `-subject`, `-db`, `-in_pssm`, `-in_msa`, `-phi_pattern`, `-out`, `-outfmt`, `-import_search_strategy`, and `-export_search_strategy` are excluded from `Search` (`pylosat` neither reads nor writes search strategy files); pass inputs (or `Records` from `read`), `psiblast` `phi_pattern` (bytes or path), formats, and output paths or objects to `run`, `batches`, `run_to_file`, or `run_into` (and a `Database` to `open_session` or `resolve`). `psiblast` runs its rounds (`num_iterations`) as the CLI does, writes `out_pssm` and `out_ascii_pssm` (`save_pssm_after_last_round`, `save_each_pssm`) where the CLI does, and takes `msa_master_idx` and `ignore_msa_master` on `Search` (valid only with an `Alignment` query; other queries fail with the CLI argument error).
 
 ## Inputs
 
@@ -63,13 +63,14 @@ search = pylosat.Search.from_argv("blastn", ["-task", "dc-megablast", "-evalue",
 | :--- | :--- | :--- |
 | `Sequences.from_fasta(path)` | `-query` / `-subject` | Reads FASTA (inflating `.gz`, `.bz2`, `.zst`); the reports show `name=...` where the CLI shows the file name (default: the path). |
 | `Sequences.from_text(text)` / `Sequences.from_pairs([(title, sequence), ...])` | `-query` / `-subject` | In-memory FASTA. |
+| `Records` (`.query` or `.subject` of `search.read(...)`) | `-query` / `-subject` | Pre-read FASTA records for reuse across searches or inspection before searching ([Reading FASTA inputs once](#reading-fasta-inputs-once)). |
 | `Database(name)` | `-db name` | Found as the CLI finds it (`BLASTDB`, `.ncbirc`; [BLAST databases](../databases.md)); database-search options (`taxids`, `seqidlist`, ...) go to `Search`. `name` may also be a path (`/data/db/swissprot`), so a program need not set `BLASTDB` or change it between searches, and searches of databases in different folders can run at the same time; because `name` is a space-separated list as in NCBI BLAST+, a path with a space needs double quotes inside the string (`Database('"/data/my db/swissprot"')`), or the search fails with `No alias or index file found for ... database [/data/my]`. `hsp.s_idx` is the sequence's ordinal ID, the same in every search of that database. |
 | `Pssm.from_file(path)` | `-in_pssm path` (`psiblast`, `tblastn`) | A PSSM file as `psiblast -out_pssm` writes it; its sequence is the one query (query `0`). |
 | `Alignment.from_file(path)` | `-in_msa path` (`psiblast`) | A Clustal, FASTA, PHYLIP, NEXUS, Sequin, or MultAlin alignment, which the search reads as the CLI does (a file it cannot read fails with the CLI's message) and builds its PSSM from as NCBI BLAST+ does; the master row (first row or `msa_master_idx`) is the one query (query `0`). |
 
 ```python
-search = pylosat.Search("blastn", taxids="9606", evalue=1e-5, num_threads=4)
-outcome = search.run(query, pylosat.Database("core_nt"), outfmt="6")
+human = pylosat.Search("blastn", taxids="9606", evalue=1e-5, num_threads=4)
+human_outcome = human.run(query, pylosat.Database("core_nt"), outfmt="6")
 ```
 
 `rpsblast` and `rpstblastn` search a profile database such as CDD through `Database` (`rpstblastn` translates nucleotide queries in six frames) and do not take subject sequences, as on the command line:
@@ -77,8 +78,31 @@ outcome = search.run(query, pylosat.Database("core_nt"), outfmt="6")
 ```python
 proteins = pylosat.Sequences.from_fasta("proteins.faa")
 domains = pylosat.Search("rpsblast", evalue=0.01, num_threads=4)
-outcome = domains.run(proteins, pylosat.Database("Cdd"), outfmt="6")
+domain_outcome = domains.run(proteins, pylosat.Database("Cdd"), outfmt="6")
 ```
+
+### Reading FASTA inputs once
+
+Call `search.read(query, subject)`, or give it only `query` or `subject=`, to read FASTA inputs once: for many searches with different options, or to look at the record IDs, lengths, titles, and reader warnings before a search. It returns an `InputRecords`, whose `.query` and `.subject` are `Records` (`None` for an input that was not given). `run`, `run_to_file`, `run_into`, `batches`, and the calls of a `Session` take them in place of the `Sequences`, beside any other input, and give the same results and diagnostics:
+
+```python
+read = search.read(query, subject)
+for record in read.query:
+    print(record.index, record.id, record.length, record.title, record.warnings)
+
+for evalue in (1e-5, 1e-20):
+    other = pylosat.Search("blastn", task="megablast", evalue=evalue)
+    other.run_to_file(read.query, read.subject, outfmt="6", path=f"hits_{evalue}.tsv")
+```
+
+`Records` is a sequence (`len`, indexing, slicing to a list, iteration) with `name` and `role`, holding `Record` items (`index`, `id`, `title`, `length`, `warnings`, plus raw `id_bytes`, `title_bytes`, `warnings_bytes`). `record.id` is the ID written to reports (`qaccver` / `saccver`, such as `Query_2` when a defline is missing), except under `parse_deflines` when a query repeats an earlier query's ID or, outside `tblastx`, a subject shares a query's ID with different contents. `record.title` is the defline without whitespace at its ends, up to the first control character (a tab is one); under `parse_deflines` it has no IDs. Two `Record` objects are equal only if they refer to the same record from one `read`.
+
+Limits to watch for:
+
+- **Option compatibility:** Another `Search` takes the records if its `program` and `parse_deflines` are the same (for a query read with `parse_deflines`, also its `strand`); all other options may differ. A mismatch raises `ArgumentError` naming the option. Passing query records as `subject` (or the reverse) raises `ValueError`.
+- **`parse_deflines` with both sides:** Read query and subject in one `read` call. Searching records from two `read` calls, or `Records` beside `Sequences`, raises `SearchError` if a query shares a subject's ID with different contents.
+- **Errors and empty inputs:** A file that does not open or a refused subject record raises `InputError` in `read`, as in `run`. A refused query record raises nothing in `read`: `read.query` then holds only the records before it, and `read.query_error` the `SearchError` that a search of the records raises when it reaches that record, after the reports of earlier batches (`read.query_error_warnings` holds the reader's messages about it). To check an input with `read`, look at `read.query_error` too; it is `None` if the reader refused no query record. An input without records gives empty `Records` and no error in `read`; searching them ends as searching the input does (an empty query file gives a warning in `diagnostics`, no error).
+- **Dry runs, pickling, threads, and memory:** With `-dryrun`, `read` reads nothing and gives empty `Records`. Threads may share `Records`. `Records` and `Record` cannot be pickled: pass `Sequences` to another process. The records of one `read` stay in memory together while any of its `Records` or `Record` objects is alive.
 
 ## Results
 
@@ -87,31 +111,73 @@ outcome = domains.run(proteins, pylosat.Database("Cdd"), outfmt="6")
 - **`outcome.reports`**: `Report` per requested format in order (`report.bytes`, `report.text`, `report.spans[hsp.index]` byte slice per HSP row or section).
 - **`outcome.hsps`**: `HspTable` in final hit-list order, zero-copy via Arrow PyCapsule (`polars.DataFrame(hsps)`, `pyarrow.table(hsps)`, `pandas.DataFrame.from_arrow(hsps)`); no Arrow dependency required.
 - **`outcome.query_stats[q]`**: query `q` stats—`eff_space` (effective search space), `hsp_len` (length adjustment), and Karlin-Altschul `lambda_`, `kappa` (K), `entropy` (H).
-- **`outcome.query_messages`**: the search messages of the queries, in query and round order, whichever formats the call asks for. Each is a `QueryMessage` with `q_idx`, `round` (`1` without rounds; `psiblast` gives a query's messages again in each round), `severity` (so far always `"Warning"`) and `text` (the warning's text without the query ID). `outcome.messages_of(q)` returns those of one `QueryHits`, or of one of its `rounds()`; a `Batch` has both too, with `q_idx` counted in the inputs. A message says [why a query was not searched](#no-hits-against-not-searched); a searched query can have one too (an `O` in a protein query replaced by `X`, a database that an ID list left empty). Warnings that belong to no query, such as the reader's, are in `diagnostics` only. `run_to_file` gives no messages as values.
+- **`outcome.query_messages`**: the search messages of the queries, in query and round order, whichever formats the call asks for. Each is a `QueryMessage` with `q_idx`, `round` (`1` without rounds; `psiblast` gives a query's messages again in each round), `severity` (so far always `"Warning"`) and `text` (the warning's text without the query ID). `outcome.messages_of(q)` returns those of one `QueryHits`, or of one of its `rounds()`; a `Batch` has both too, with `q_idx` counted in the inputs. A message says [why a query was not searched](#no-hits-against-not-searched); a searched query can have one too (an `O` in a protein query replaced by `X`, a database that an ID list left empty). Warnings that belong to no query, such as the reader's, are in `diagnostics` only. `run_to_file` and `run_into` give no messages as values.
 - **`outcome.diagnostics`** / **`outcome.diagnostics_bytes`**: CLI stderr text and bytes.
 
-Decoded CLI and ID strings (`outcome.diagnostics`, `FileOutcome.diagnostics`, `ToolOutput.text`, `ToolOutput.diagnostics`, `str(error)`, `qaccver`, `saccver`, `hsp.query_id`, `hsp.subject_id`) replace each maximal ill-formed UTF-8 subpart with `U+FFFD` (`bytes.decode("utf-8", "replace")`); raw ID bytes remain in `report.bytes[report.spans[hsp.index]]`.
+Decoded CLI, ID, and table text strings (`outcome.diagnostics`, `FileOutcome.diagnostics`, `ToolOutput.text`, `ToolOutput.diagnostics`, `str(error)`, `qaccver`, `saccver`, `hsp.query_id`, `hsp.subject_id`, `record.id`, `record.title`, `record.warnings`, `ResolvedDatabase.diagnostics`, and text columns chosen with `columns=`) replace each maximal ill-formed UTF-8 subpart with `U+FFFD` (`bytes.decode("utf-8", "replace")`); raw ID bytes remain in `report.bytes[report.spans[hsp.index]]`.
 
-`HspTable` has 32 columns (unrounded engine numbers; read formatted text from `Report`; `qframe` and `sframe` are null when untranslated, where reports print a number):
+`HspTable` has 32 columns by default ([Choosing table columns](#choosing-table-columns); unrounded engine numbers; read formatted text from `Report`; `qframe` and `sframe` are null when untranslated, where reports print a number):
 
 | Columns | Meaning |
 |:---|:---|
 | `qaccver`, `saccver`, `pident`, `length`, `mismatch`, `gapopen`, `qstart`, `qend`, `sstart`, `send`, `evalue`, `bitscore` | `-outfmt 6` columns |
-| `score`, `nident`, `positive`, `gaps`, `qlen`, `slen`, `qframe`, `sframe`, `sstrand`, `qseq`, `sseq` | Additional `-outfmt` columns (in `rpsblast` and `rpstblastn`, `positive` and `Hsp.num_positives` count identities, as in their tables) |
+| `score`, `nident`, `positive`, `gaps`, `qlen`, `slen`, `qframe`, `sframe`, `sstrand`, `qseq`, `sseq` | Additional `-outfmt` columns (in `rpsblast` and `rpstblastn`, `positive` and `Hsp.num_positives` count identities, as in their tables; in `blastn`, `blastx`, `tblastn`, `tblastx`, and `rpstblastn`, `qseq` and `sseq` have masked letters in lower case, as `-outfmt 0` shows them, where the report's columns are all upper case) |
 | `query_strand`, `sum_n`, `comp_adjust_method`, `index`, `q_idx`, `s_idx`, `rank`, `round`, `occurrence` | Query strand, sum-statistics linked HSP count, composition-based statistics method, 0-based hit-list/query/subject/per-query indices, `psiblast` round, 1-based PHI-BLAST pattern occurrence (null in other searches and rounds) |
 
 `outcome.hsps[i]` returns an `Hsp` with Rust field names (`bit_score`, `e_value`, `q_start`, ...), 1-based coordinates, and 0-based plus-strand slices (`hsp.query_range`, `hsp.subject_range`). `outcome.queries()` groups rows by query, and `QueryHits.subjects()` groups consecutive rows by subject and round (with `phi_pattern`, also by pattern occurrence). In `psiblast`, each query's rounds follow one another in the table, round `1` first, and `hsp.round` is the round that found the HSP (`1` in other programs); `outcome.rounds[q]` gives per-round stats and convergence (`Search has CONVERGED!`), and `outcome.queries()[q].rounds()` pairs each round's HSPs and stats.
 
-`search.run(..., subject_rows=True)` and `search.batches(..., subject_rows=True)` also give each subject the values of its row in NCBI's description table of the same search, whatever `outfmt` is: `SubjectHits.row` is a `TableRow` of the table's columns Max Score, Total Score, Query Cover, E value and Per. Ident (`max_score`, `total_score`, `query_cover`, `e_value`, `percent_identity`), which `-outfmt 0 -sorthits` writes as Score (Bits), Total Score, Query cover, E Value and Max Ident (the identity as a whole number). `max_score`, `total_score`, `e_value` and `percent_identity` are unrounded, `query_cover` a whole percent (99 where the rounded value is above 100; `None`, with the text `N/A`, for a query record without letters, which the PHI-BLAST round of a `phi_pattern` search names where such a record comes before the query it searched); `row.text()` returns them as the engine writes them (`percent_identity` with two decimals, as on NCBI's web pages). `query_cover` divides by the query record's length (the report's `Length=` line; for a query id repeated under `parse_deflines`, its first record's), not by the `query_loc` range as `qcovs` and `Hsp.query_length` do, and a cover from 99.5 % to below 100 % is `100` here and `99` in `qcovs`. Where the table shows in one row subjects whose Seq-ids match but which are not one FASTA id (subject records read with `parse_deflines`, such as `emb||X` and `gb||X`), each of them has that row's values, with the cover of the HSPs of all of them, where `qcovs` gives that cover on the rows of the first and `N/A` on those of the later ones. Of two HSPs of one bit score, the row shows the one that `sorthits` and `sorthsps` put first in `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx`, and the first in the hit list in `psiblast`, `rpsblast` and `rpstblastn`, whose reports sort nothing; in `psiblast`, each round's subject has that round's values, and in round 1 of a `phi_pattern` search, which has a table per pattern occurrence, those of its occurrence (`hsp.occurrence`); `percent_identity` is 0 there, because NCBI's PHI-BLAST search counts no identities for the table to read (the HSP records count those of the alignment). Subjects that the table shows in one row each have that row's values, whatever `outfmt` is: those whose HSPs follow each other in the order in which the table reads them (the search's, or that of `sorthits` and `sorthsps`), and whose Seq-align ids NCBI BLAST+ takes for one sequence (copies of one record in two of the searched databases, or `gb|X00001|` and `gb|X00001.1|`). A subject whose HSPs are in more than one row has the first of them. `row` is `None` without `subject_rows=True` and where NCBI's table has no row for the subject (some `blastx`, `tblastn` and gapped `blastn` HSPs whose rows the table cannot read).
+`search.run(..., subject_rows=True)` and `search.batches(..., subject_rows=True)` also give each subject the values of its row in NCBI's description table of the same search, whatever `outfmt` is: `SubjectHits.row` is a `TableRow` of the table's columns Max Score, Total Score, Query Cover, E value and Per. Ident (`max_score`, `total_score`, `query_cover`, `e_value`, `percent_identity`), which `-outfmt 0 -sorthits` writes as Score (Bits), Total Score, Query cover, E Value and Max Ident (the identity as a whole number). `max_score`, `total_score`, `e_value` and `percent_identity` are unrounded, `query_cover` a whole percent (99 where the rounded value is above 100; `None`, with the text `N/A`, for a query record without letters, which the PHI-BLAST round of a `phi_pattern` search names where such a record comes before the query it searched); `row.text()` returns them as the engine writes them (`percent_identity` with two decimals, as on NCBI's web pages). `query_cover` divides by the query record's length (the report's `Length=` line; for a query id repeated under `parse_deflines`, its first record's), not by the `query_loc` range as `qcovs` and `Hsp.query_length` do, and a cover from 99.5 % to below 100 % is `100` here and `99` in `qcovs`. Where the table shows in one row subjects whose Seq-ids match but which are not one FASTA id (subject records read with `parse_deflines`, such as `emb||X` and `gb||X`, outside `tblastx`), each of them has that row's values, with the cover of the HSPs of all of them, where `qcovs` gives that cover on the rows of the first and `N/A` on those of the later ones. Of two HSPs of one bit score, the row shows the one that `sorthits` and `sorthsps` put first in `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx`, and the first in the hit list in `psiblast`, `rpsblast` and `rpstblastn`, whose reports sort nothing; in `psiblast`, each round's subject has that round's values, and in round 1 of a `phi_pattern` search, which has a table per pattern occurrence, those of its occurrence (`hsp.occurrence`); `percent_identity` is 0 there, because NCBI's PHI-BLAST search counts no identities for the table to read (the HSP records count those of the alignment). Subjects that the table shows in one row each have that row's values, whatever `outfmt` is: those whose HSPs follow each other in the order in which the table reads them (the search's, or that of `sorthits` and `sorthsps`), and whose Seq-align ids NCBI BLAST+ takes for one sequence (copies of one record in two of the searched databases, or `gb|X00001|` and `gb|X00001.1|`). In `tblastx`, only copies of one database record that follow each other share a row: `gb|X00001|` and `gb|X00001.1|`, and two subject records, each have a row of their own. A subject whose HSPs are in more than one row has the first of them. `row` is `None` without `subject_rows=True` and where NCBI's table has no row for the subject (some `blastx`, `tblastn` and gapped `blastn` HSPs whose rows the table cannot read).
+
+### Choosing table columns
+
+Pass `columns=[...]` to `run` or `batches` (on `Search` or `Session`) to choose the columns of the table yourself. Use it for the `-outfmt 6` fields that the default 32 columns lack: titles (`stitle`, `salltitles`), taxonomy, query coverages (`qcovhsp`, `qcovs`, `qcovus`), `btop`, `frames`, `ppos`, and the other ID forms; or to keep fewer columns, in your order. The table then has only the columns that you name and six index columns, so name the default ones that you still need, too. To keep all 32 and add one, pass `columns=[*outcome.hsps.columns, "stitle"]`. `run_to_file` and `run_into` return no table and do not take `columns=`.
+
+Accepted names are the 50 field names of `-outfmt 6` ([Output formats](../output-formats.md#field-names)), `std` (its 12 default fields), and `query_strand`, `sum_n`, `comp_adjust_method`. Each column appears once in the order given, followed by the six index columns (`index`, `q_idx`, `s_idx`, `rank`, `round`, `occurrence`) that every table includes (naming them too is allowed and keeps them at the end). Of the 27 fields omitted by default, `ppos` is an unrounded float, and the other 26 are integers (`qgi`, `sgi`, `staxid`, `qcovhsp`, `qcovs`, `qcovus`, null for `N/A`) or text (`"N/A"` stays text, with multi-value fields joined by `;`, or `<>` in `salltitles`). Read any column of a single row with `hsp["stitle"]`, or give the whole table to Polars, PyArrow, or pandas (`pandas.DataFrame.from_arrow(hsps)`):
+
+```python
+titled = search.run(
+    query,
+    pylosat.Database("core_nt"),
+    columns=["saccver", "evalue", "qcovs", "stitle", "ssciname"],
+)
+for hsp in titled.hsps[:5]:
+    print(hsp.subject_id, hsp.e_value, hsp["qcovs"], hsp["stitle"])
+
+titled_hits = polars.DataFrame(titled.hsps)
+```
+
+Limits to watch for:
+
+- **No `outfmt=` with the 26 extra fields:** Calls with `outfmt=` accept only the default columns and `ppos`, so asking for any of the other 26 fields alongside `outfmt=` raises `ArgumentError` before the search (omit `outfmt=`, or request the field in the report string instead, such as `outfmt="6 std stitle"`).
+- **`qcovs` and `qcovus` can be refused:** With these columns, `run` and `batches` search one query batch at a time. In rare cases, a query that matches two database sequences with matching IDs then raises `SearchError`, because only a later batch shows that they are copies of one record. Leave the two columns out, or ask for them in the report (`outfmt="6 std qcovs"`).
+- **Taxonomy names need `taxdb`:** Taxonomy name columns (`ssciname`, `scomname`, `sblastname`, `sskingdom`, and their plural forms) require the taxonomy database (`taxdb` on `BLASTDB`; [Taxonomy](../databases.md#taxonomy)) and return `"N/A"` without it, with a warning in `diagnostics` for the plural forms.
+- **No titles or taxonomy from a FASTA subject:** Against a FASTA subject (`Sequences` or `Records`), `stitle`, `salltitles`, and the taxonomy columns are `"N/A"` (`staxid` is `None`), as in `-outfmt 6`. Search a `Database` for them.
+- **Omitted columns raise `AttributeError` on `Hsp`:** Reading an `Hsp` property (such as `hsp.e_value` or `hsp.query_range`) whose column was not requested raises `AttributeError` naming that column, and indexing an omitted column (`hsp[name]`) raises `KeyError`.
+- **Wrong names are refused before the search:** Any unrecognized column name (including Python property names like `e_value` or `-`-prefixed names like `-evalue`) raises `ArgumentError` before any input is read, and passing a bare `str` or `bytes`, or a non-string entry, raises `TypeError`.
 
 ## Files and batched searches
 
-`run_to_file` is the CLI's `-out`: use it for large reports and for `-outfmt 13` and `14`, whose side files are written next to `path`. It returns a `FileOutcome` holding the CLI's stderr (`diagnostics_bytes`, `diagnostics`):
+`run_to_file` is the CLI's `-out`: use it for large reports on disk and for `-outfmt 13` and `14`, whose side files are written next to `path`. It returns a `FileOutcome` holding the CLI's stderr (`diagnostics_bytes`, `diagnostics`):
 
 ```python
 written = search.run_to_file(query, subject, outfmt="14", path="report.xml")
 print(written.diagnostics)
 ```
+
+Use `run_into` to stream one report to something other than a path: `gzip.open(..., "wb")`, a pipe, a socket file, `io.BytesIO`, or any object with a `write` method that takes bytes. It writes the same bytes as `-out` in chunks of up to 1 MiB, without `pylosat` holding a large report whole, and returns a `FileOutcome`:
+
+```python
+import gzip
+
+with gzip.open("report.txt.gz", "wb") as file:
+    written = search.run_into(query, subject, outfmt="0", output=file)
+```
+
+`output.write(data)` runs on the calling thread, so it may call `pylosat`. It returns how many bytes it took (the rest is written again) or `None` for all of them (from an `io.RawIOBase`, `None` means none and raises `BlockingIOError`). `pylosat` never closes `output`. It flushes it at the end, also after a failed search, but not after an exception of `output`. Where the call raises `InputError` (a FASTA file that does not open, or a refused subject record), `output` is not used at all. Limits to keep in mind:
+
+- **Engine buffering and late first writes:** `pylosat` itself buffers at most about 3 MiB, while the engine keeps what it keeps for `run_to_file` (for example, `blastx` with `-outfmt` `5`, `15`, or `16` against a database built with `-parse_seqids` holds the whole report until the search ends). The first bytes can also arrive late if the engine finishes searching queries before writing its report, so raising from `output` may save little time.
+- **Refused outputs and formats:** Before reading any input, `run_into` refuses a path or an object without `write` (`TypeError`; use `run_to_file` for a path), a text stream (`TypeError`; open it in binary mode), and a file that is not open for writing (`io.UnsupportedOperation`). `-outfmt 13` and `14` are refused as in `run`; use `run_to_file` for them.
+- **Errors:** An exception raised by `output` stops the search at its next write (the query batch in progress finishes first). Nothing more is written or flushed, and the exception reaches you unchanged, with `bytes_written` set to the number of bytes that `output` had accepted. If the search had already failed by itself, that `LosatError` is the exception's `__context__`. A search failure raises `LosatError` as in `run_to_file`, leaving the report written so far in `output` and its byte count in `error.bytes_written`.
 
 `search.batches(query, subject)` runs one NCBI query batch at a time, holding one batch in memory while yielding the full search's rows and stats. With a `Database`, one call opens it once for all its batches, and each further `Search` call (`search.run` included) opens it again, even while a session is open; the calls of a session share one opening ([Searching one database many times](#searching-one-database-many-times)). A `search.batches` call closes the database after its last batch, or when the iterator is deleted before that. Leaving the loop stops the search:
 
@@ -122,11 +188,11 @@ for batch in batches:
     hits = polars.DataFrame(batch.hsps)
 ```
 
-Searches release the GIL. Ctrl-C takes effect between query batches (`batches` and reportless `run`) or when `run` returns (with reports).
+Searches release the GIL (in `run_into`, except during calls to `output`). Ctrl-C takes effect between query batches (`batches` and reportless `run`) or when the call returns (`run` with reports, `run_to_file`, and `run_into`); in `run_into`, Ctrl-C can also raise `KeyboardInterrupt` as an exception of `output` during a call that lets Python handle signals (Python code or a buffered file's `write`, such as `open(path, "wb")`).
 
 ## Searching one database many times
 
-Open a database once with `search.open_session(pylosat.Database("db"))` to search other queries across calls without opening it again. A `Session` has `run`, `run_to_file`, and `batches`. They take the arguments of the `Search` methods of the same names without the subject, and give the same results and errors. A session takes a `Database`, not subject records. Calling `close()` or leaving the `with` block closes the database.
+Open a database once with `search.open_session(pylosat.Database("db"))` to search other queries across calls without opening it again. A `Session` has `run`, `run_to_file`, `run_into`, and `batches`. They take the arguments of the `Search` methods of the same names without the subject, and give the same results and errors. To search one query in many calls or sessions, read it once with [`search.read`](#reading-fasta-inputs-once). A session takes a `Database`, not subject records. Calling `close()` or leaving the `with` block closes the database.
 
 Sessions help when the next query depends on the last result:
 
@@ -153,7 +219,29 @@ When all queries are known at the start, make one call with all of them. For sho
 
 The options, the database, the configuration files, `BLASTDB`, and the working directory in which the name is looked up are fixed at the opening. Messages about configuration files come once, with the opening (`session.diagnostics`), not with the calls. If `BLASTDB` holds a relative directory, it follows the working directory, so after `os.chdir` a call may not find its files.
 
-If the database changes on disk, the next call opens it again; a call that is already running does not notice the change (but a running call of `rpsblast` or `rpstblastn` can read profile files that have changed). A call that fails leaves the session usable. A session runs one call at a time: a call from a second thread waits, and a call raises `RuntimeError` while a `Batches` of the session is unfinished. Take a `Batches` to its end, or delete it (`del batches`) before the next call if you left its loop early. Several sessions can search at the same time.
+If the database changes on disk, the next call opens it again; a call that is already running does not notice the change (but a running call of `rpsblast` or `rpstblastn` can read profile files that have changed). A call that fails leaves the session usable, also when the `output` of `run_into` raised. A session runs one call at a time: a call from a second thread waits, and a call raises `RuntimeError` while a `Batches` of the session is unfinished. Take a `Batches` to its end, or delete it (`del batches`) before the next call if you left its loop early. In `session.run_into`, `output` (including its `flush`) may call `pylosat`, but must not call the same session (`RuntimeError`) or wait for another thread calling that session (that thread waits until the active call ends, so both would wait forever). Several sessions can search at the same time.
+
+## Resolving a database before searching
+
+Call `search.resolve(pylosat.Database("name"))` to learn which BLAST database a search will use, and whether it opens with the search's options, before a long search. It needs no query. It accepts only a `Database` (`TypeError` otherwise) and returns a frozen, hashable, picklable `ResolvedDatabase`:
+
+```python
+database = search.resolve(pylosat.Database("db"))
+print(database.molecule, database.volumes, database.files)
+```
+
+`ResolvedDatabase` holds `search_path`, `name`, `molecule` (`"Nucleotide"` or `"Protein"`), `volumes`, `alias_files`, `files`, and `diagnostics` (`diagnostics_bytes`). `search_path` holds the directories in which the search looks, in the form of `losat blastdbcmd -show_blastdb_search_path` (a `[BLAST] BLASTDB` entry of `<program>.ini` or the `-conffile` file takes the place of the one in `.ncbirc`); `name` keeps its directories (unlike `blastdbcmd -metadata`'s `dbname`). `volumes` (paths without extension), `alias_files` (`.nal`/`.pal` paths), and `files` (sorted existing filenames without directories) are tuples of `str`; `molecule`, `files`, and the count of `volumes` match `blastdbcmd -metadata`. Path strings use `os.fsdecode`, so non-UTF-8 paths reopen where Python's filesystem encoding is UTF-8; paths from a relative `BLASTDB` directory remain relative. Warnings from startup and opening (such as `taxids` without `taxonomy4blast.sqlite3`) go to `diagnostics`.
+
+`resolve` opens the database as `search.run` does and closes it again. Failures match `search.run` (`SearchError` with `message_bytes` and `diagnostics_bytes`), and options invalid for database searches (such as `subject_loc`) raise `ArgumentError`. `psiblast` options `msa_master_idx` and `ignore_msa_master` do not block `resolve`. With `-dryrun` the database is resolved all the same. With `-logfile`, messages go to that file where the command line writes them there (those about the database only in `tblastx`, `rpsblast` and `rpstblastn`); the others are in `diagnostics`. A `Session` has no `resolve`: it opens its database in `open_session`.
+
+What `resolve` does not check or report:
+
+- Only `-db` is resolved, not `-filtering_db`, `-use_index`, window masker files, or taxonomy name files.
+- Files that a search first opens to read a sequence, a header, or an ID (`.nsq`, `.nhr`, ID indexes, and their protein counterparts) are not checked: a missing file is absent from `files`, and a search that reads it fails. An index that a list of the search needs (`seqidlist`, `taxids`, ...) is read here too. Hit IDs are not looked up.
+- In `rpsblast` and `rpstblastn`, the profile files of the database (`.aux`, `.loo`, `.rps`, `.freq`) are neither checked nor in `files`, and the warning about missing `.freq` files comes only with a search. With composition-based statistics (its default), `rpsblast` says `Cannot retrieve path to RPS database` for a database that it does not find, where `resolve` says what is missing, and refuses a path with a space in double quotes, which `resolve` finds.
+- Errors from other options (`-matrix`, `-word_size`), format-specific database refusals (such as a database named `SRA` with `-outfmt 8`), and post-opening refusals (mask data or zero sequences) appear only when searching.
+- For an alias file that gives its counts (`NSEQ`, `LENGTH`) and names an ID or OID list (`OIDLIST`), messages and read errors for that list occur at the first sequence read unless the search supplies its own filter list (`-taxids`, `-seqidlist`, `-gilist`, ...).
+- Nothing stays open or locked, so later changes on disk are seen by the search. For title, date, or sequence count, run `blastdbcmd` with `-info` or `-metadata`.
 
 ## Tools
 
@@ -171,18 +259,19 @@ masked = pylosat.dustmasker("-outfmt", "fasta", input=nucleotide_fasta).text
 
 The errors that LOSAT reports derive from `LosatError`: `error.message_bytes` holds the CLI's message for the same failure as bytes, made by the rules of [`losat::api::Error::message()`](rust.md#what-losatapi-offers) (text written before the failure, such as a warning, is not in it), and `str(error)` its text:
 
-- `ArgumentError`: option or value rejected by NCBI's argument reader or LOSAT's option refusals.
-- `InputError`: a FASTA input that does not open, or a subject record that the reader refuses. Format-specific `-parse_deflines` subject refusals (mixed versioned/unversioned accessions or names with/without accessions) raise `SearchError` during that format's search.
-- `SearchError`: search, database, or tool failure, including a refused query record (failing in its batch after `batches` yields or `run_to_file` writes earlier batches, as `-out` does). Multi-format calls fail entirely if any format is refused; rerun without it. In rare cases, a format that fails or is refused on its own command line is still written and the call succeeds, or a format's report differs from what its command line writes; to be sure of a format, run it alone on the command line.
+- `ArgumentError`: option or value rejected by NCBI's argument reader or LOSAT's option refusals, or pre-read `Records` used with a `Search` whose `program`, `parse_deflines`, or (with `parse_deflines`) query `strand` differs.
+- `InputError`: a FASTA input that does not open, or a subject record that the reader refuses (raised by `search.read` as well). Format-specific `-parse_deflines` subject refusals (mixed versioned/unversioned accessions or names with/without accessions) raise `SearchError` during that format's search.
+- `SearchError`: search, database, or tool failure, including a refused query record (`search.read` raises nothing for it and keeps the error in `InputRecords.query_error`; a search fails in its batch after `batches` yields or `run_to_file` / `run_into` writes earlier batches, as `-out` does). Multi-format calls fail entirely if any format is refused; rerun without it. In rare cases, a format that fails or is refused on its own command line is still written and the call succeeds, or a format's report differs from what its command line writes; to be sure of a format, run it alone on the command line.
 
 Every exception also carries what the call wrote before it failed, as bytes, apart from the error's message (empty bytes when it wrote nothing, as for a search's refused option or an input that does not open), and the queries' search messages given by then:
 
 - `error.diagnostics_bytes`: what the CLI writes to stderr before its error. An `InputError` comes before the search starts; the CLI, which reads its subjects before it opens its query, writes nothing before that error, unless its start or what it reads before that input writes something or fails first (a malformed `.ncbirc` line, a `-conffile` that does not load, a refused `-outfmt` value, a `-db` taxid or seqid list, the reader's warnings of the subject records, a subject record refused for the format under `-parse_deflines`; a `-logfile` file, which the CLI opens first and where tblastx, rpsblast and rpstblastn write the error): there the exception is not the CLI's. The CLI then writes a search's error: the message as it is when it is NCBI's (`diagnostics_bytes + message_bytes` is then its stderr; tblastx, rpsblast and rpstblastn with `-logfile` write the error to that file), `Error: `, the message and a newline for LOSAT's own refusals (one with causes in its `Caused by:` form), the message and its last newlines for the others. A tool writes its error there itself, a refused option too, so this is its whole stderr. `run` without reports gives the whole call's diagnostics, earlier batches included; a failing step of `batches` gives what its own batch wrote, the earlier batches having given theirs (the call's are `b"".join(b.diagnostics_bytes for b in seen) + error.diagnostics_bytes`). For both, an error of the query batch size from the environment (`BATCH_SIZE`; blastn's `CHUNK_SIZE`) comes without the run's warnings that the CLI writes before it.
 - `error.output_bytes`: a tool's stdout, such as the records that `blastdbcmd -entry_batch` found before it ends with status 1 on an ID it does not find; `b""` for searches.
-- `error.reports`: for `run` with reports, one `(outfmt, bytes)` per requested format in the requested order, holding for a format whose search ran the reports of the query batches before the failure, as the CLI's stdout holds them, and `b""` for one whose search did not start; `[]` otherwise (`run_to_file` leaves its report in the file).
-- `error.query_messages`: the `QueryMessage` values given before the failure: for `run`, those of earlier query batches too (with reports, the first search's); for a failing step of `batches`, those of its own batch. `[]` otherwise, as for `run_to_file` and the tools.
+- `error.reports`: for `run` with reports, one `(outfmt, bytes)` per requested format in the requested order, holding for a format whose search ran the reports of the query batches before the failure, as the CLI's stdout holds them, and `b""` for one whose search did not start; `[]` otherwise (`run_to_file` leaves its report in the file, and `run_into` in `output`).
+- `error.query_messages`: the `QueryMessage` values given before the failure: for `run`, those of earlier query batches too (with reports, the first search's); for a failing step of `batches`, those of its own batch. `[]` otherwise, as for `run_to_file`, `run_into`, and the tools.
+- `error.bytes_written`: for `run_into`, how many bytes `output` accepted before the failure; `None` for every other call. An exception raised by `output` itself carries `bytes_written` too.
 
-A Ctrl-C between batches raises a plain `KeyboardInterrupt`, which carries none of these.
+A Ctrl-C between batches (or when a call returns) raises a plain `KeyboardInterrupt`, which carries none of these; inside `run_into`'s `output`, `KeyboardInterrupt` is raised as an exception of `output` and carries `bytes_written`.
 
 ## Recipes
 
@@ -220,7 +309,7 @@ Ties and caps work as under [Top subjects of each query](#top-subjects-of-each-q
 
 ### Query coverage
 
-Query coverage is reported as an integer percentage in tabular output (`-outfmt` `6`, `7`, `10`, `20`; [Output formats](../output-formats.md#field-names)), not in `outcome.hsps`. LOSAT computes query-side coverage only, not subject-side coverage ([Subject coverage](#subject-coverage)):
+Query coverage is reported as an integer percentage in tabular output (`-outfmt` `6`, `7`, `10`, `20`; [Output formats](../output-formats.md#field-names)) and in `outcome.hsps` when requested with `columns=` ([Choosing table columns](#choosing-table-columns)). LOSAT computes query-side coverage only, not subject-side coverage ([Subject coverage](#subject-coverage)):
 
 | Field | Scope | Meaning |
 | :--- | :--- | :--- |

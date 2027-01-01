@@ -23,8 +23,8 @@
 //! index that is sound but does not hold the table's rows and, in a file that SQLite has changed, a
 //! page number that leads to an old copy on a free page.
 
+use rustc_hash::FxHashSet;
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
 use std::rc::Rc;
 
 use super::lmdb_read::{ReadAt, ReadError};
@@ -404,12 +404,13 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/tax4blastsqlite.cpp:40-48
-    /// Appends the taxids whose parent is `parent`, ascending, from the subtree of page `number`,
-    /// `depth` levels below the root, whose entries lie between `low` and `high`. The bounds also
-    /// keep a damaged tree from leading to one page twice.
+    /// Appends the taxids whose parent is one of `parents` (ascending, at least one), in the index's
+    /// order, from the subtree of page `number`, `depth` levels below the root, whose entries lie
+    /// between `low` and `high`. It reads the pages that a seek of each parent would read, each once.
+    /// The bounds also keep a damaged tree from leading to one page twice.
     fn children(
         &self,
-        parent: i32,
+        mut parents: &[i32],
         number: u32,
         depth: usize,
         (low, high): (Option<Entry>, Option<Entry>),
@@ -427,26 +428,37 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         if !sound || depth >= MAX_DEPTH {
             return Err(refused());
         }
-        let mut at = entries.partition_point(|entry| entry.0 < parent);
-        loop {
+        let mut at = 0;
+        while let Some(&parent) = parents.first() {
+            at += entries[at..].partition_point(|entry| entry.0 < parent);
             let next = entries.get(at).copied();
             if let Some(&child) = page.children.get(at) {
                 let low = at
                     .checked_sub(1)
                     .map_or(low, |before| Some(entries[before]));
-                self.children(parent, child, depth + 1, (low, next.or(high)), out)?;
+                let below = next.map_or(parents.len(), |next| {
+                    parents.partition_point(|&parent| parent <= next.0)
+                });
+                let bounds = (low, next.or(high));
+                self.children(&parents[..below], child, depth + 1, bounds, out)?;
             }
-            match next {
-                Some((of, taxid)) if of == parent => out.push(taxid),
-                _ => return Ok(()),
+            let Some((of, taxid)) = next else {
+                break;
+            };
+            let passed = parents.iter().take_while(|&&parent| parent < of).count();
+            parents = &parents[passed..];
+            if parents.first() == Some(&of) {
+                out.push(taxid);
             }
             at += 1;
         }
+        Ok(())
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/tax4blastsqlite.cpp:108-126
-    /// All proper descendants of `taxid`, breadth first, as SQLite's recursive query gives them;
-    /// none for `taxid <= 0` and for a taxid that the file does not hold.
+    /// All proper descendants of `taxid`, one level of the tree after the other, each level
+    /// ascending (SQLite's recursive query gives the same taxids in another order, which no caller
+    /// reads); none for `taxid <= 0` and for a taxid that the file does not hold.
     ///
     /// Taxid 1 is its own parent in NCBI's file, and NCBI's query for it never ends (`UNION ALL`).
     /// LOSAT visits each taxid once (DI-8 DECISIONS 10, an approved difference of the
@@ -457,17 +469,18 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             return Ok(Vec::new());
         }
         self.check_trees()?;
-        // The queue and the output are one list: `found[at..]` is still to expand.
-        let mut found = vec![taxid];
-        let mut seen = HashSet::from([taxid]);
-        let mut children = Vec::new();
-        let mut at = 0;
-        while let Some(&parent) = found.get(at) {
-            self.children(parent, self.index_root, 0, (None, None), &mut children)?;
-            found.extend(children.drain(..).filter(|&child| seen.insert(child)));
-            at += 1;
+        let mut found = Vec::new();
+        let mut seen = FxHashSet::from_iter([taxid]);
+        // One level of the tree after the other: its taxids are looked up together.
+        let mut level = vec![taxid];
+        while !level.is_empty() {
+            let mut below = Vec::new();
+            self.children(&level, self.index_root, 0, (None, None), &mut below)?;
+            below.retain(|&child| seen.insert(child));
+            below.sort_unstable();
+            found.extend_from_slice(&below);
+            level = below;
         }
-        found.remove(0);
         Ok(found)
     }
 }

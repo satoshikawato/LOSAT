@@ -3,7 +3,7 @@
 // refused Run LOSAT for the pasted query, and said nothing for the page. The search form tells such a failure from an
 // unreadable input, and the page says it once with the remedy (application/availability.ts).
 import { describe, expect, it } from 'vitest';
-import { sha256Hex, UnavailableError } from 'losat';
+import { UnavailableError } from 'losat';
 import { isFileReadError, isUnavailable, type ProgramDescription, type StartResult } from 'losat/ports';
 import { Availability, failureSentence, question, unavailableAfter, unavailableOf, withRemedy } from '../../src/application/availability';
 import type { EnqueueAllResult } from '../../src/application/coordinator';
@@ -14,14 +14,10 @@ import { ToolDraft } from '../../src/application/tool-draft';
 import { exampleById } from '../../src/domain/examples';
 import type { ToolId } from '../../src/domain/tools';
 import { SMALL_EXAMPLES } from '../../src/domain/small-examples';
-import { DataService } from '../../src/infra/data/data-service';
-import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeFileDownloader, MemoryExampleStore } from '../../src/infra/fake/fake-examples';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
-import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
-import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
-import { NodeInflater } from './support/node-inflater';
 import { newRuns } from './support/runs';
+import { testData, testDraft } from './support/services';
 import { settle } from './support/wait';
 
 const SERIAL = 'LOSAT could not download its engine file /engine/losat-web-serial-0123.wasm.gzip (network error)';
@@ -51,16 +47,7 @@ function setup(
   hold: { describe?: boolean; start?: boolean } = {},
   onQueued = (): void => undefined,
 ) {
-  let token = 0;
-  const data = new DataService({
-    session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-    scanner: new FakeScanner(),
-    inflater: new NodeInflater(),
-    checker: new FakeInputChecker(),
-    letters: new FakeLetterReader(),
-    digest: sha256Hex,
-    newToken: () => `token-${++token}`,
-  });
+  const data = testData();
   const unavailable = () => Promise.reject(new UnavailableError(SERIAL));
   const calls = { index: 0 };
   /** The answer of a call made now: at the gate's release while it is on (`held` too). */
@@ -90,18 +77,13 @@ function setup(
     validate: async () => ({ ok: true, dataLoaders: true, parseDeflines: false }) as const,
     strategyInputs: () => Promise.reject(new Error('no strategy file')), prepare: () => undefined,
   };
-  const draft = new SearchDraft({
+  const draft = testDraft({
     engine,
     data,
     enqueueAll: async (batch): Promise<EnqueueAllResult> => {
       onQueued();
       return { ok: true, runIds: batch.map((_, i) => `r${i}`) };
     },
-    runInput: (revisionIds) => data.buildRunInput(revisionIds),
-    digest: sha256Hex,
-    fetcher: new FakeAccessionFetcher(),
-    now: () => 0,
-    debounceMs: 0,
   });
   return { draft, calls };
 }

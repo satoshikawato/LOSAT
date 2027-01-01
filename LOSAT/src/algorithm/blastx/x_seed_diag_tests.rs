@@ -1,6 +1,7 @@
 use super::*;
 use crate::algorithm::blastp::x_seed_fused::XDiagMode;
 use crate::algorithm::blastx::{input::parse_fasta, parameters, query_setup::prepare_queries};
+use crate::utils::random_tests::Random;
 
 /// The cell tests this machine can run (blastp's AVX2 batches, with LOSAT_X_BXCROSS its
 /// batches, their calls deferred with LOSAT_X_BXCROSSDEFER and not, and LOSAT_X_BXCROSS128's
@@ -164,15 +165,12 @@ fn compare_on<K: XCell>(
     let length = batch.contexts.last().map(|c| c.offset + c.length).unwrap();
     let mut reference = Diagonals::new(length, options.window_size).unwrap();
     let mut fused = Diagonals::new(length, options.window_size).unwrap();
-    // EXPERIMENT (LOSAT_X_BXUNGAPSENT): the instances with the sentinel walks, without and
-    // with the shadow's comparison, each on a table of its own.
-    let mut sent = [
-        Diagonals::new(length, options.window_size).unwrap(),
-        Diagonals::new(length, options.window_size).unwrap(),
-    ];
+    // EXPERIMENT (LOSAT_X_BXUNGAPSENT): the instance with the sentinel walks, on a table of its
+    // own.
+    let mut sent = Diagonals::new(length, options.window_size).unwrap();
     start(&mut reference);
     start(&mut fused);
-    sent.iter_mut().for_each(&start);
+    start(&mut sent);
     let (mut hits, mut counts) = (0, [0u64; 4]);
     let matrix = options.scoring;
     for (i, subject) in subjects.iter().enumerate() {
@@ -219,30 +217,28 @@ fn compare_on<K: XCell>(
         assert_eq!(fused.offset, reference.offset, "{run}");
         assert!(fused.entries == reference.entries, "{run}");
         let lead: Vec<u8> = std::iter::once(0).chain(subject.iter().copied()).collect();
-        for (table_sent, shadow) in sent.iter_mut().zip([false, true]) {
-            let (got, c2) = if matrix == ScoringMatrix::Blosum62 {
-                let x = XSent::for_test(Blosum62Bx, &batch.sequence_start, &lead, shadow);
-                by_word_size!(
-                    options.word_size,
-                    W => x_word_finder_fused_sent::<_, _, W>(
-                        mode, batch, params, options, subject, table, kept, table_sent, x,
-                    )
+        let (got, c2) = if matrix == ScoringMatrix::Blosum62 {
+            let x = XSent::for_test(Blosum62Bx, &batch.sequence_start, &lead);
+            by_word_size!(
+                options.word_size,
+                W => x_word_finder_fused_sent::<_, _, W>(
+                    mode, batch, params, options, subject, table, kept, &mut sent, x,
                 )
-            } else {
-                let x = XSent::for_test(MatrixBx::of(matrix), &batch.sequence_start, &lead, shadow);
-                by_word_size!(
-                    options.word_size,
-                    W => x_word_finder_fused_sent::<_, _, W>(
-                        mode, batch, params, options, subject, table, kept, table_sent, x,
-                    )
+            )
+        } else {
+            let x = XSent::for_test(MatrixBx::of(matrix), &batch.sequence_start, &lead);
+            by_word_size!(
+                options.word_size,
+                W => x_word_finder_fused_sent::<_, _, W>(
+                    mode, batch, params, options, subject, table, kept, &mut sent, x,
                 )
-            }
-            .unwrap();
-            assert_eq!(got, expected, "{run} sent shadow={shadow}");
-            assert_eq!(c2, c, "{run} sent shadow={shadow}");
-            assert_eq!(table_sent.offset, reference.offset, "{run} sent");
-            assert!(table_sent.entries == reference.entries, "{run} sent");
+            )
         }
+        .unwrap();
+        assert_eq!(got, expected, "{run} sent");
+        assert_eq!(c2, c, "{run} sent");
+        assert_eq!(sent.offset, reference.offset, "{run} sent");
+        assert!(sent.entries == reference.entries, "{run} sent");
         hits += actual.len();
         for (total, n) in counts.iter_mut().zip(c) {
             *total += n;
@@ -377,6 +373,62 @@ fn the_fused_loop_matches_the_reference_on_many_cells_and_subjects() {
                 d.offset = (1 << 30) - 3_000;
                 d.entries.fill(DiagStruct::clear(window));
             });
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-606
+// The same 6 kb against subjects that the protein files of the tests above do not give: 0 to 12
+// residues (fewer than a word, one scan position, a few), and 13 to 300 residues, of any code 1 to
+// 27, of one letter, or copied from a frame of the query with substitutions (long walks, and hits
+// of one diagonal close together, so that the cross-cell batches meet repeated entries). One table
+// for all of them from a fresh start, and single ones from just below 2^30, which the longer ones
+// pass from 150 below.
+#[test]
+fn the_fused_loop_matches_the_reference_on_short_and_random_subjects() {
+    let (query, _, _) = other_matrix_inputs();
+    let mut random = Random::xorshift(0x9E37_79B9_7F4A_7C15);
+    let (batch, ..) = search(&query, 40, 100, false);
+    let mut subjects = Vec::new();
+    for i in 0..278 {
+        let n = if i < 78 {
+            i % 13
+        } else {
+            13 + random.below(288)
+        };
+        let context = &batch.contexts[random.below(batch.contexts.len())];
+        let frame = &batch.sequence_start[1 + context.offset..][..context.length];
+        let from = random.below(frame.len() - n);
+        let letter = 1 + random.below(27) as u8;
+        let kind = random.below(4);
+        let mut subject: Vec<u8> = (0..n)
+            .map(|k| match kind {
+                0 => 1 + random.below(27) as u8,
+                1 => letter,
+                _ if random.below(12) == 0 => 1 + random.below(27) as u8,
+                _ => frame[from + k],
+            })
+            .collect();
+        subject.push(0);
+        subjects.push(subject);
+    }
+    for (window, narrow) in [(40, false), (40, true), (400, false), (400, true)] {
+        let s = search(&query, window, 100, narrow);
+        for mode in modes() {
+            let (hits, counts) = compare(&s, &subjects, mode, |_| {});
+            assert!(hits > 0, "window={window} {mode:?}: no hit");
+            if mode.name().contains("-cross") {
+                assert!(counts[3] > 0, "{mode:?}: no repeated entry");
+            }
+            for (i, subject) in subjects.iter().enumerate().step_by(5) {
+                for below_limit in [3_000, 150] {
+                    eprintln!("subject {i}, {below_limit} below 2^30");
+                    compare(&s, std::slice::from_ref(subject), mode, |d| {
+                        d.offset = (1 << 30) - below_limit;
+                        d.entries.fill(DiagStruct::clear(window));
+                    });
+                }
+            }
         }
     }
 }
@@ -552,8 +604,8 @@ fn another_matrix_s_seed_stage_gives_the_reference_hits() {
                     )
                     .unwrap();
                     let lead: Vec<u8> = std::iter::once(0).chain(subject.iter().copied()).collect();
-                    let sent = with_sent
-                        .then(|| XSent::for_test(scoring, &batch.sequence_start, &lead, false));
+                    let sent =
+                        with_sent.then(|| XSent::for_test(scoring, &batch.sequence_start, &lead));
                     let actual = crate::algorithm::blastx::seed::x_seed_scan::x_word_finder_scan(
                         scoring,
                         &batch,
@@ -577,9 +629,9 @@ fn another_matrix_s_seed_stage_gives_the_reference_hits() {
             }
         }
     }
-    // Where the fused loop acts (`x_bxdiag_mode`: AVX2 and POPCNT, or a value of
+    // Where the fused loop acts (`x_bxdiag_on`: AVX2 and POPCNT, or a value of
     // LOSAT_X_BXDIAG), some of these tables take 16-bit hits and the others the direct loop.
-    if x_bxdiag_mode() == 1 {
+    if x_bxdiag_on() {
         assert!(widths.iter().any(|w| w.1), "{widths:?}");
         assert!(widths.iter().any(|w| !w.1), "{widths:?}");
     }
@@ -594,8 +646,7 @@ fn another_matrix_s_seed_stage_gives_the_reference_hits() {
 // compressed table), with BLOSUM62 and another matrix, two-hit and one-hit, to the reference's
 // hits and diagonal table. Item SC9b-1: the word sizes 2 to 4 of a two-hit search also take the
 // sentinel walks (`query_fits` takes them, `XSent` with the instance of the word size, chosen
-// by the loops once per subject), without and with the shadow's comparison, to the same hits
-// and table.
+// by the loops once per subject), to the same hits and table.
 #[test]
 fn every_word_size_s_seed_stage_gives_the_reference_hits() {
     fn seed_stage<S: BxScoring>(
@@ -609,13 +660,10 @@ fn every_word_size_s_seed_stage_gives_the_reference_hits() {
         let length = batch.contexts.last().map(|c| c.offset + c.length).unwrap();
         let mut reference = Diagonals::new(length, options.window_size).unwrap();
         let mut scanned = Diagonals::new(length, options.window_size).unwrap();
-        // The sentinel walks (`query_fits`: word size 2 to 4, a two-hit window), each on its
-        // own table.
+        // The sentinel walks (`query_fits`: word size 2 to 4, a two-hit window), on their own
+        // table.
         let with_sent = (2..=4).contains(&options.word_size) && options.window_size > 0;
-        let mut sent_tables = [
-            Diagonals::new(length, options.window_size).unwrap(),
-            Diagonals::new(length, options.window_size).unwrap(),
-        ];
+        let mut sent_table = Diagonals::new(length, options.window_size).unwrap();
         let mut sent_runs = 0;
         let mut hits = 0;
         for subject in subjects {
@@ -648,26 +696,25 @@ fn every_word_size_s_seed_stage_gives_the_reference_hits() {
             );
             if with_sent {
                 let lead: Vec<u8> = std::iter::once(0).chain(subject.iter().copied()).collect();
-                for (d, shadow) in sent_tables.iter_mut().zip([false, true]) {
-                    let sent = XSent::for_test(scoring, &batch.sequence_start, &lead, shadow);
-                    let got = crate::algorithm::blastx::seed::x_seed_scan::x_word_finder_scan(
-                        scoring,
-                        batch,
-                        params,
-                        options,
-                        subject,
-                        lookup,
-                        d,
-                        Some(sent),
-                    )
-                    .unwrap();
-                    assert_eq!(got, expected, "{run} sent shadow={shadow}");
-                    assert!(
-                        d.offset == reference.offset && d.entries == reference.entries,
-                        "{run} sent shadow={shadow}"
-                    );
-                    sent_runs += 1;
-                }
+                let sent = XSent::for_test(scoring, &batch.sequence_start, &lead);
+                let got = crate::algorithm::blastx::seed::x_seed_scan::x_word_finder_scan(
+                    scoring,
+                    batch,
+                    params,
+                    options,
+                    subject,
+                    lookup,
+                    &mut sent_table,
+                    Some(sent),
+                )
+                .unwrap();
+                assert_eq!(got, expected, "{run} sent");
+                assert!(
+                    sent_table.offset == reference.offset
+                        && sent_table.entries == reference.entries,
+                    "{run} sent"
+                );
+                sent_runs += 1;
             }
             hits += actual.len();
         }
@@ -717,7 +764,7 @@ fn every_word_size_s_seed_stage_gives_the_reference_hits() {
         tables.push(run);
     }
     // Where the fused loop acts, the two-hit tables of 2 letters take 16-bit hits.
-    if x_bxdiag_mode() == 1 {
+    if x_bxdiag_on() {
         assert!(tables.iter().any(|t| t.contains("16-bit")), "{tables:?}");
     }
     eprintln!("tables: {tables:?}");

@@ -4,7 +4,6 @@
 // whose letters `fakeDatabaseLetters` gives.
 import { effectScope, shallowRef, watch } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { sha256Hex } from 'losat';
 import { recordKeyAt, recordKeys, type DirectoryFile } from 'losat/domain';
 import { RunCancelledError, type EnginePhase, type EngineRunRequest, type LettersRequest, type RecordLetterReader, type RecordLetters, type RunOutputSink, type ToolRunOptions, type ToolRunResult } from 'losat/ports';
 import { Coordinator, type SearchRequest, type SearchRunView } from '../../src/application/coordinator';
@@ -14,14 +13,13 @@ import { DATABASE_RUN_LETTERS, oidList } from '../../src/domain/database-letters
 import { extractionFasta, extractionTarget, planExtraction, type ReadResidues, type RecordTitle, type ResidueRequest } from '../../src/domain/extraction';
 import type { DatabaseSnapshot, RunSnapshot, RunStatus } from '../../src/domain/run';
 import { DataService } from '../../src/infra/data/data-service';
-import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine, fakeDatabaseLetters, fakeDatabaseTitle } from '../../src/infra/fake/fake-engine';
-import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeLetterReader } from '../../src/infra/fake/fake-fasta';
 import { told } from '../../src/ui/announcer';
 import { fastaFiles } from '../../src/ui/fasta-files';
 import { FastaWriter, randomLetters, seeded, type LineEnd } from './support/fasta-writer';
 import { memoryDownloader, type SavedFile } from './support/memory-downloader';
-import { NodeInflater } from './support/node-inflater';
+import { testCoordinator, testData } from './support/services';
 import { until } from './support/wait';
 
 /** The -outfmt of blastdbcmd that gives the titles of a database's sequences (domain/database-letters.ts, `titles`, `titlesByIds`). */
@@ -101,25 +99,8 @@ class RecordingReader implements RecordLetterReader {
 function setup() {
   const engine = new Engine();
   const reader = new RecordingReader();
-  let token = 0;
-  let id = 0;
-  const data = new DataService({
-    session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-    scanner: new FakeScanner(),
-    inflater: new NodeInflater(),
-    checker: new FakeInputChecker(),
-    letters: reader,
-    digest: sha256Hex,
-    newToken: () => `token-${++token}`,
-  });
-  const coordinator = new Coordinator({
-    engine,
-    data,
-    downloader: { save: () => undefined } as never,
-    now: () => 1000,
-    newRunId: () => `run-${++id}`,
-    digest: sha256Hex,
-  });
+  const data = testData({ letters: reader });
+  const coordinator = testCoordinator({ engine, data, now: () => 1000 });
   const open = (signal?: AbortSignal) =>
     openRunResidues({ run: (runId) => find(coordinator, runId), lettersTurn: (...args) => coordinator.lettersTurn(...args), data }, signal);
   /** The reading of a file that asks once, with its end. */

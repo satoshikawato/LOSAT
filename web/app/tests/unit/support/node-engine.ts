@@ -2,18 +2,16 @@
 // (LOSAT_WEB_REACTORS, build/reactors.ts). `NodeEngine` runs a search as the Engine worker does (the package's
 // EngineRuntime, on one thread) and checks an argv as the Data worker does, without the workers. A tool (makeblastdb, and
 // the blastdbcmd of `Coordinator.lettersTurn`) runs on the same runtime, with the package's router for its outputs.
-import { instantiateSerial, reactorControl, type ReactorAbi, ReactorInputChecker, ReactorLetterReader, ReactorScanner, reopening, sha256Hex, type EngineControl, type ToolControl } from 'losat';
+import { instantiateSerial, reactorControl, type ReactorAbi, ReactorInputChecker, ReactorLetterReader, ReactorScanner, reopening, type EngineControl, type ToolControl } from 'losat';
 import type { EngineGateway, EngineInput, EnginePhase, EngineRunRequest, RunOutputSink, ToolRunOptions, ToolRunResult, ToolValidateOptions } from 'losat/ports';
 import { workerInput } from '../../../../packages/losat/src/infra/engine-worker/gateway';
 import { EngineRuntime } from '../../../../packages/losat/src/infra/engine-worker/runtime';
 import { ToolOutputRouter } from '../../../../packages/losat/src/infra/engine-worker/tool-output';
-import { Coordinator, type SearchRequest, type SearchRunView } from '../../../src/application/coordinator';
+import type { SearchRequest, SearchRunView } from '../../../src/application/coordinator';
 import { ResultsBrowser } from '../../../src/application/results';
 import { SequenceFiles } from '../../../src/application/sequence-files';
-import { DataService } from '../../../src/infra/data/data-service';
-import { MemoryBlockStore } from '../../../src/infra/data/memory-block-store';
 import { memoryDownloader, type SavedFile } from './memory-downloader';
-import { NodeInflater } from './node-inflater';
+import { testCoordinator, testData } from './services';
 import { until } from './wait';
 
 export class NodeEngine implements EngineGateway {
@@ -92,25 +90,12 @@ export function engineSession(bytes: Uint8Array, openForCheck?: () => Promise<Re
   // The scan of an input on an instance of its own, as in LOSAT Web, and its check on one too, which a check's worker there keeps
   // for the next; the rest on the shared one.
   const reactor = reopening(instantiate);
-  let token = 0;
-  let id = 0;
-  const data = new DataService({
-    session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
+  const data = testData({
     scanner: new ReactorScanner(instantiate),
-    inflater: new NodeInflater(),
     checker: new ReactorInputChecker(openForCheck ?? instantiate),
     letters: new ReactorLetterReader(reactor),
-    digest: sha256Hex,
-    newToken: () => `token-${++token}`,
   });
-  const coordinator = new Coordinator({
-    engine,
-    data,
-    downloader: { save: () => undefined } as never,
-    now: () => 1000,
-    newRunId: () => `run-${++id}`,
-    digest: sha256Hex,
-  });
+  const coordinator = testCoordinator({ engine, data, now: () => 1000 });
   const find = (runId: string) => coordinator.state.get().runs.find((run) => run.snapshot.runId === runId) as SearchRunView | undefined;
   const saved: SavedFile[] = [];
   const files = new SequenceFiles({

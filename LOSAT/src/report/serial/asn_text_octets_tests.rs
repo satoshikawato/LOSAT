@@ -44,9 +44,9 @@ fn octets_after(start_column: usize, data: &[u8]) -> String {
 
 #[test]
 fn octets_wrap_at_every_start_column() {
-    let data: Vec<u8> = (0..70u32).map(|i| (i * 37 + 11) as u8).collect();
+    let data: Vec<u8> = (0..300u32).map(|i| (i * 37 + 11) as u8).collect();
     for start_column in 0..=100 {
-        for length in [0, 1, 2, 3, 38, 39, 40, 41, 70] {
+        for length in [0, 1, 2, 3, 38, 39, 40, 41, 47, 48, 49, 70, 86, 87, 88, 300] {
             assert_eq!(
                 octets_after(start_column, &data[..length]),
                 model(start_column, &data[..length]),

@@ -1192,7 +1192,6 @@ struct XRedoFixture {
     subjects: Vec<EncodedProtein>,
     lists: Vec<Option<BlastpHitList>>,
     batches: Vec<Range<usize>>,
-    evalue_adjust_contexts: Vec<crate::algorithm::blastp::kappa::EvalueAdjustContext>,
     gapped_params: KarlinParams,
     gapped_gumbel: BlastGumbelBlk,
     matrix_info: crate::core::composition_adjustment::adjust_scores::BlastMatrixInfo,
@@ -1339,21 +1338,12 @@ fn redo_fixture() -> XRedoFixture {
     let ideal =
         crate::stats::compute_blosum62_ideal_karlin_params().expect("BLOSUM62 ideal parameters");
     let batches = vec![0..3, 0..3, 0..3, 3..6, 3..6, 3..6];
-    let evalue_adjust_contexts = crate::algorithm::blastp::kappa::evalue_adjust_contexts(
-        &contexts,
-        &search_spaces,
-        &batches,
-        0,
-        None,
-    )
-    .expect("no refusal without unified P-values");
     XRedoFixture {
         contexts,
         search_spaces,
         subjects,
         lists,
         batches,
-        evalue_adjust_contexts,
         gapped_params,
         gapped_gumbel: crate::stats::spouge::lookup_protein_gumbel_params(&spec, db_letters as i64)
             .expect("BLOSUM62 11/1 Gumbel parameters"),
@@ -1452,7 +1442,6 @@ fn windows_computed_with_jobs_largest_first_equal_the_par_iter_windows() {
                         &fixture.subjects,
                     ),
                     query_batches: &fixture.batches,
-                    evalue_adjust_contexts: &fixture.evalue_adjust_contexts,
                     matrix: ScoringMatrix::Blosum62,
                     gapped_params: &fixture.gapped_params,
                     gapped_gumbel: Some(&fixture.gapped_gumbel),
@@ -1584,7 +1573,6 @@ fn windows_with_the_seg_store_emptied_after_each_equal_windows_with_one_store() 
                         &fixture.subjects,
                     ),
                     query_batches: &fixture.batches,
-                    evalue_adjust_contexts: &fixture.evalue_adjust_contexts,
                     matrix: ScoringMatrix::Blosum62,
                     gapped_params: &fixture.gapped_params,
                     gapped_gumbel: Some(&fixture.gapped_gumbel),
@@ -3099,7 +3087,6 @@ fn smith_waterman_jobs_equal_the_one_thread_call_on_the_window_start_heaps() {
                         &fixture.subjects,
                     ),
                     query_batches: &fixture.batches,
-                    evalue_adjust_contexts: &fixture.evalue_adjust_contexts,
                     matrix: ScoringMatrix::Blosum62,
                     gapped_params: &fixture.gapped_params,
                     gapped_gumbel: Some(&fixture.gapped_gumbel),

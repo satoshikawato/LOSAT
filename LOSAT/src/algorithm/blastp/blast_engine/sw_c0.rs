@@ -253,7 +253,6 @@ where
         gapped_params,
         gapped_gumbel,
         kappa_query_batches,
-        evalue_adjust_contexts,
         build_redo_align_params,
         fetch_excluded,
         fetch_notes,
@@ -323,7 +322,6 @@ where
                                 ctx.aa_len as i32,
                                 search_spaces[entry.q_idx].length_adjustment as i32,
                                 search_spaces[entry.q_idx].effective_space,
-                                evalue_adjust_contexts[entry.q_idx],
                             )
                         });
                     redo_align_params.ccat_query_length = ctx.aa_len as i32;
@@ -989,7 +987,6 @@ mod par {
         subjects: crate::algorithm::blastp::x_redo_subjects::XRedoSubjects<'a>,
         contexts: &'a [crate::algorithm::tblastx::lookup::QueryContext],
         search_spaces: &'a [crate::stats::search_space::SearchSpace],
-        evalue_adjust_contexts: &'a [kappa::EvalueAdjustContext],
         matrix: crate::config::ScoringMatrix,
         gapped_params: &'a crate::stats::KarlinParams,
         gapped_gumbel: Option<&'a crate::stats::BlastGumbelBlk>,
@@ -1051,7 +1048,6 @@ mod par {
                 ctx.aa_len as i32,
                 inputs.search_spaces[q_idx].length_adjustment as i32,
                 inputs.search_spaces[q_idx].effective_space,
-                inputs.evalue_adjust_contexts[q_idx],
             )
         });
         scratch.redo_params.ccat_query_length = ctx.aa_len as i32;
@@ -1151,7 +1147,6 @@ mod par {
             subjects: redo.subjects,
             contexts: redo.contexts,
             search_spaces: redo.search_spaces,
-            evalue_adjust_contexts: redo.evalue_adjust_contexts,
             matrix: redo.args.scoring.matrix,
             gapped_params: redo.gapped_params,
             gapped_gumbel: redo.gapped_gumbel.as_ref(),

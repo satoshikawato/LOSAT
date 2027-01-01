@@ -284,9 +284,6 @@ pub(crate) struct XRedoParSearch<'a, P> {
     pub subjects: super::x_redo_subjects::XRedoSubjects<'a>,
     /// Each query's batch (`kappa_query_batches`): the heaps its early termination test reads.
     pub query_batches: &'a [Range<usize>],
-    /// Each query's context of the E-value adjustment with a composition P-value
-    /// (`kappa::evalue_adjust_contexts`).
-    pub evalue_adjust_contexts: &'a [super::kappa::EvalueAdjustContext],
     pub matrix: ScoringMatrix,
     pub gapped_params: &'a KarlinParams,
     pub gapped_gumbel: Option<&'a BlastGumbelBlk>,
@@ -963,7 +960,6 @@ fn x_query_workspace<P>(search: &XRedoParSearch<'_, P>, q_idx: usize) -> BlastpK
         ctx.aa_len as i32,
         search.search_spaces[q_idx].length_adjustment as i32,
         search.search_spaces[q_idx].effective_space,
-        search.evalue_adjust_contexts[q_idx],
     )
 }
 

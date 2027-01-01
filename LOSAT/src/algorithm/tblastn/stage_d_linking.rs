@@ -543,9 +543,6 @@ fn x_link_values(
             if let Some(candidate) = best {
                 let combined =
                     combine_sets(&mut work, current, candidate, best_sum_score, best_evalue);
-                if let Some(window) = x_window.as_mut() {
-                    window.linked(&work, combined);
-                }
                 head = Some(combined);
             } else {
                 head = None;

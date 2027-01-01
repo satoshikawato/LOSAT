@@ -164,33 +164,6 @@ impl RedoParamsBuilder<'_> {
     }
 }
 
-/// Each query's context of the E-value adjustment with a composition P-value, in query order
-/// (`kappa::evalue_adjust_contexts`): the next query's of its batch (`kappa_query_batches`), or
-/// its own. With unified P-values a batch whose adjustment NCBI makes with a search space of 0
-/// is refused here, by the ids the reports show (`query_ids`).
-pub(super) fn evalue_adjust_contexts(
-    args: &ResolvedBlastpArgs,
-    contexts: &[QueryContext],
-    search_spaces: &[SearchSpace],
-    kappa_query_batches: &[Range<usize>],
-    query_ids: &[std::sync::Arc<[u8]>],
-) -> Result<Vec<kappa::EvalueAdjustContext>> {
-    let refuse = args
-        .comp_based_stats
-        .unified_p
-        .then(|| kappa::UnifiedPRefusal {
-            program: args.program_name(),
-            query_ids,
-        });
-    kappa::evalue_adjust_contexts(
-        contexts,
-        search_spaces,
-        kappa_query_batches,
-        args.searchsp.unwrap_or(0),
-        refuse,
-    )
-}
-
 /// Each query's batch as a range of the queries, one range per query in query order
 /// (`query_count`): the heaps that the early termination test of the query's redo reads.
 pub(super) fn kappa_query_batches(
@@ -234,9 +207,6 @@ pub(super) struct RedoInputs<'a, P> {
     pub(super) gapped_params: &'a KarlinParams,
     pub(super) gapped_gumbel: &'a Option<BlastGumbelBlk>,
     pub(super) kappa_query_batches: &'a [Range<usize>],
-    /// Each query's context of the E-value adjustment with a composition P-value
-    /// (`kappa::evalue_adjust_contexts`).
-    pub(super) evalue_adjust_contexts: &'a [kappa::EvalueAdjustContext],
     pub(super) build_redo_align_params: &'a P,
     /// The marks of the lists that the redo reaches and its fetch excludes, by query and place
     /// (`database::exclude_fetched`; empty without a database or a negative seqid list): only the
@@ -630,7 +600,6 @@ where
         gapped_params,
         gapped_gumbel,
         kappa_query_batches,
-        evalue_adjust_contexts,
         build_redo_align_params,
         fetch_excluded,
         fetch_notes,
@@ -648,7 +617,6 @@ where
         search_spaces,
         subjects,
         query_batches: kappa_query_batches,
-        evalue_adjust_contexts,
         matrix: args.scoring.matrix,
         gapped_params,
         gapped_gumbel: gapped_gumbel.as_ref(),
@@ -703,7 +671,6 @@ where
         gapped_params,
         gapped_gumbel,
         kappa_query_batches,
-        evalue_adjust_contexts,
         build_redo_align_params,
         ..
     } = *redo;
@@ -768,7 +735,6 @@ where
                             ctx.aa_len as i32,
                             search_spaces[q_idx].length_adjustment as i32,
                             search_spaces[q_idx].effective_space,
-                            evalue_adjust_contexts[q_idx],
                         )
                     });
                     let mut kappa_subject_range_cache = BlastpKappaSubjectRangeCache::new(None);
@@ -858,7 +824,6 @@ where
         gapped_params,
         gapped_gumbel,
         kappa_query_batches,
-        evalue_adjust_contexts,
         build_redo_align_params,
         ..
     } = *redo;
@@ -931,7 +896,6 @@ where
                     ctx.aa_len as i32,
                     search_spaces[q_idx].length_adjustment as i32,
                     search_spaces[q_idx].effective_space,
-                    evalue_adjust_contexts[q_idx],
                 );
                 let Some(preliminary_hit_list) = preliminary_hit_lists[q_idx].as_ref() else {
                     return Ok((q_idx, redone_match, kept_for_replay));
@@ -1567,7 +1531,6 @@ where
         gapped_params,
         gapped_gumbel,
         kappa_query_batches,
-        evalue_adjust_contexts,
         build_redo_align_params,
         fetch_excluded,
         fetch_notes,
@@ -1648,7 +1611,6 @@ where
             ctx.aa_len as i32,
             search_spaces[q_idx].length_adjustment as i32,
             search_spaces[q_idx].effective_space,
-            evalue_adjust_contexts[q_idx],
         );
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:133-151

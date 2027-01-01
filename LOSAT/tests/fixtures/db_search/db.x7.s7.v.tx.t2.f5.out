@@ -183,8 +183,17 @@
       <Hsp_hseq>CQRPWRNSSQRRYG**LERPVG*N</Hsp_hseq>
       <Hsp_midline>CQRPWRNSSQRRYG**LERPVG*N</Hsp_midline>
     </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>2</Hit_num>
+  <Hit_id>gb|AB000001.2|</Hit_id>
+  <Hit_def>B</Hit_def>
+  <Hit_accession>AB000001</Hit_accession>
+  <Hit_len>420</Hit_len>
+  <Hit_hsps>
     <Hsp>
-      <Hsp_num>9</Hsp_num>
+      <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>377.715</Hsp_bit-score>
       <Hsp_score>818</Hsp_score>
       <Hsp_evalue>3.90136e-109</Hsp_evalue>
@@ -203,7 +212,7 @@
       <Hsp_midline>SPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRRGVDRFMAKCLLFIDLPPTWSMYAWECIIAQGALIAPAETFLANVMEWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC</Hsp_midline>
     </Hsp>
     <Hsp>
-      <Hsp_num>10</Hsp_num>
+      <Hsp_num>2</Hsp_num>
       <Hsp_bit-score>337.851</Hsp_bit-score>
       <Hsp_score>731</Hsp_score>
       <Hsp_evalue>3.88962e-97</Hsp_evalue>
@@ -222,7 +231,7 @@
       <Hsp_midline>TRIDPILGVHLTDVARARPQKQSQPDVSLQ*PPRVRHRTICS*VCPKIPFHNIS*ECFGRGD*SALGDNALPGVHRPGWR*INE*QTFGHKTVNATSTTAKEAAADVFNM*ILT*MAGAFWSIENIARCQGPLHCVHPWR</Hsp_midline>
     </Hsp>
     <Hsp>
-      <Hsp_num>11</Hsp_num>
+      <Hsp_num>3</Hsp_num>
       <Hsp_bit-score>332.352</Hsp_bit-score>
       <Hsp_score>719</Hsp_score>
       <Hsp_evalue>1.75842e-95</Hsp_evalue>
@@ -241,7 +250,7 @@
       <Hsp_midline>HG*IQSLVSISRTLPGLDHRNSLSQMSASSNHHGCGIGQSVAKYVQKSHSITLAKNVSAGAIKAPWAIMHSQAYIDQVGGKSMNNRHLAIKRSTPRLRQQKKPQLMCLICKSLPKWPVLFGALKISLGVRAHFIVYIHG</Hsp_midline>
     </Hsp>
     <Hsp>
-      <Hsp_num>12</Hsp_num>
+      <Hsp_num>4</Hsp_num>
       <Hsp_bit-score>314.482</Hsp_bit-score>
       <Hsp_score>680</Hsp_score>
       <Hsp_evalue>4.22843e-90</Hsp_evalue>
@@ -260,7 +269,7 @@
       <Hsp_midline>SMDVHNEVGPDTERYFQCSKKHRPFR*GFTY*THQLRLLLLS*TWR*PFYGQMSVIH*FTANLVYVRLGVHYRPGRFNRPGRNILS*CYGMGFLDILSYRLSDAAPVVVTGG*HLAETVSVV*PGQRP*DGHQGLDLSV</Hsp_midline>
     </Hsp>
     <Hsp>
-      <Hsp_num>13</Hsp_num>
+      <Hsp_num>5</Hsp_num>
       <Hsp_bit-score>302.569</Hsp_bit-score>
       <Hsp_score>654</Hsp_score>
       <Hsp_evalue>1.63108e-86</Hsp_evalue>
@@ -279,7 +288,7 @@
       <Hsp_midline>LHGCTQ*SGP*HRAIFSMLQKAPAI*VRIYILNTSAAASFAVVDVALTVLWPNVCYSLIYRQPGLCTPGSALSPRAL*SPRPKHS*LMLWNGIFGHT*LQIVRCRTRGGYWRLTSG*DCFCGLARATSVRWTPRIGSIR</Hsp_midline>
     </Hsp>
     <Hsp>
-      <Hsp_num>14</Hsp_num>
+      <Hsp_num>6</Hsp_num>
       <Hsp_bit-score>155.484</Hsp_bit-score>
       <Hsp_score>333</Hsp_score>
       <Hsp_evalue>7.89226e-81</Hsp_evalue>
@@ -298,7 +307,7 @@
       <Hsp_midline>TDRSNPWCPSHGRCPG*TTETVSARCQPPVTTTGAASDNL*LSMSKNPIP*H*LRMFRPGRLK</Hsp_midline>
     </Hsp>
     <Hsp>
-      <Hsp_num>15</Hsp_num>
+      <Hsp_num>7</Hsp_num>
       <Hsp_bit-score>149.069</Hsp_bit-score>
       <Hsp_score>319</Hsp_score>
       <Hsp_evalue>7.89226e-81</Hsp_evalue>
@@ -316,8 +325,17 @@
       <Hsp_hseq>LAVNQ*ITDIWP*NGQRHVYDSKRSRS*CV*YVNPYLNGRCFLEH*KYRSVSGPTSLCTSME</Hsp_hseq>
       <Hsp_midline>LAVNQ*ITDIWP*NGQRHVYDSKRSRS*CV*YVNPYLNGRCFLEH*KYRSVSGPTSLCTSME</Hsp_midline>
     </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>3</Hit_num>
+  <Hit_id>gb|AB000001.1|</Hit_id>
+  <Hit_def>M</Hit_def>
+  <Hit_accession>AB000001</Hit_accession>
+  <Hit_len>405</Hit_len>
+  <Hit_hsps>
     <Hsp>
-      <Hsp_num>16</Hsp_num>
+      <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>350.68</Hsp_bit-score>
       <Hsp_score>759</Hsp_score>
       <Hsp_evalue>5.34246e-101</Hsp_evalue>
@@ -336,7 +354,7 @@
       <Hsp_midline>CSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQNDSYMQYAMDFLIGRATHSVNHDQMAPRHYGVSPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRRGVDRFMAKCLLFIDL</Hsp_midline>
     </Hsp>
     <Hsp>
-      <Hsp_num>17</Hsp_num>
+      <Hsp_num>2</Hsp_num>
       <Hsp_bit-score>327.77</Hsp_bit-score>
       <Hsp_score>709</Hsp_score>
       <Hsp_evalue>4.22745e-94</Hsp_evalue>
@@ -355,7 +373,7 @@
       <Hsp_midline>NQ*ITDIWP*NGQRHVYDSKRSRS*CV*YVNPYLNGRCFLEH*KYRSVSGPTSLCTSMERHHNVSGPFDRG*QSGWHGRLRSPWRIAYKSRFDVVFGLAGLRRISVTLGSPDNRRSSESRLFDEFWRLSRPIKN</Hsp_midline>
     </Hsp>
     <Hsp>
-      <Hsp_num>18</Hsp_num>
+      <Hsp_num>3</Hsp_num>
       <Hsp_bit-score>322.73</Hsp_bit-score>
       <Hsp_score>698</Hsp_score>
       <Hsp_evalue>1.3911e-92</Hsp_evalue>
@@ -374,7 +392,7 @@
       <Hsp_midline>*INE*QTFGHKTVNATSTTAKEAAADVFNM*ILT*MAGAFWSIENIARCQGPLHCVHPWRDTIMSRGHLIVVDRVGGTAD*EVHGVLHIRVVLTLFLVWLDFVVSQ*HWGLLTTADLLNPDFLMNFGDCPDP*RT</Hsp_midline>
     </Hsp>
     <Hsp>
-      <Hsp_num>19</Hsp_num>
+      <Hsp_num>4</Hsp_num>
       <Hsp_bit-score>318.606</Hsp_bit-score>
       <Hsp_score>689</Hsp_score>
       <Hsp_evalue>2.42532e-91</Hsp_evalue>
@@ -393,7 +411,7 @@
       <Hsp_midline>KSMNNRHLAIKRSTPRLRQQKKPQLMCLICKSLPKWPVLFGALKISLGVRAHFIVYIHGETP*CLGAI*SWLTEWVARPIKKSMAYCI*ESF*RCFWFGWTSSYLSNIGVS*QPPIF*IQTF**ILAIVQTHKE</Hsp_midline>
     </Hsp>
     <Hsp>
-      <Hsp_num>20</Hsp_num>
+      <Hsp_num>5</Hsp_num>
       <Hsp_bit-score>303.485</Hsp_bit-score>
       <Hsp_score>656</Hsp_score>
       <Hsp_evalue>8.60986e-87</Hsp_evalue>
@@ -412,7 +430,7 @@
       <Hsp_midline>DNRQNSSKSLDSEDRRLSGDPNVTEIRRSPAKPKTTSKRLLYAIRHGLLNRPCHPLCQPRSNGPETLWCLSMDVHNEVGPDTERYFQCSKKHRPFR*GFTY*THQLRLLLLS*TWR*PFYGQMSVIH*F</Hsp_midline>
     </Hsp>
     <Hsp>
-      <Hsp_num>21</Hsp_num>
+      <Hsp_num>6</Hsp_num>
       <Hsp_bit-score>284.24</Hsp_bit-score>
       <Hsp_score>614</Hsp_score>
       <Hsp_evalue>5.34867e-81</Hsp_evalue>

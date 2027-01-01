@@ -20,9 +20,9 @@ use crate::cli::NativeError;
 use crate::ncbi_str::{string_to_int, ALLOW_LEADING_SPACES, ALLOW_TRAILING_SPACES};
 use crate::seqdb::file::DbFile;
 use crate::seqdb::lmdb_read::ReadError;
-use crate::seqdb::tax_sqlite::{QueryReadFailure, TaxonomySqlite, VIEW_REFUSAL};
+use crate::seqdb::tax_sqlite::{QueryReadFailure, TaxonomySqlite};
 use crate::seqdb::{id_list, seqidlist, DbList, GiList, PigList, SearchPath, SeqidList, TaxidList};
-use crate::utils::os_bytes::os_str_bytes;
+use crate::utils::os_bytes::{os_str_bytes, path_of_bytes};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2257-2326
 // The exclusions among the list options, with `-subject` and (on the programs' `-subject_loc`)
@@ -137,6 +137,12 @@ pub(crate) const NO_TAXONOMY_WARNING: &str =
 
 /// NCBI's default name of the taxonomy file (`kDefaultName`, c++/src/objtools/blast/seqdb_reader/tax4blastsqlite.cpp).
 pub(crate) const TAXONOMY_FILE: &str = "taxonomy4blast.sqlite3";
+
+/// The end of a run whose taxonomy file at `path` is damaged or not of NCBI's form, for `reason`
+/// (`tax_sqlite::REFUSAL`; `PD-LOSAT-NCBI-DEFECTS #2645`).
+pub(crate) fn taxonomy_refusal(path: &[u8], reason: &str) -> anyhow::Error {
+    anyhow::anyhow!("{}: {reason}", String::from_utf8_lossy(path))
+}
 
 /// The reads of a run's list in this process (`DbFilterArgs::resolve`), which a test counts in a
 /// child process of its own.
@@ -350,8 +356,7 @@ impl DbFilterArgs {
             let Some(file) = path.resolve_file(&value) else {
                 return Err(not_accessible());
             };
-            let bytes = std::fs::read(crate::utils::os_bytes::path_of_bytes(&file))
-                .map_err(|_| not_accessible())?;
+            let bytes = std::fs::read(path_of_bytes(&file)).map_err(|_| not_accessible())?;
             stream_lines(&bytes)
         } else {
             value
@@ -363,11 +368,9 @@ impl DbFilterArgs {
         let source = if self.no_taxid_expansion {
             None
         } else {
-            match path
-                .resolve_file(TAXONOMY_FILE.as_bytes())
-                .map(|file| DbFile::open(&crate::utils::os_bytes::path_of_bytes(&file)))
-            {
-                Some(Ok(file)) => Some(file),
+            let file = path.resolve_file(TAXONOMY_FILE.as_bytes());
+            match file.map(|file| (DbFile::open(&path_of_bytes(&file)), file)) {
+                Some((Ok(source), file)) => Some((source, file)),
                 _ => {
                     warnings.post(WARNING, NO_TAXONOMY_WARNING.as_bytes())?;
                     None
@@ -375,14 +378,15 @@ impl DbFilterArgs {
             }
         };
         let taxonomy = match &source {
-            Some(file) => match TaxonomySqlite::open(file) {
-                Ok(taxonomy) => Some(taxonomy),
-                // Every exception of NCBI's constructor, a read that SQLite fails included
+            Some((source, file)) => match TaxonomySqlite::open(source) {
+                Ok(taxonomy) => Some((taxonomy, file)),
+                // A read that SQLite fails is an exception of NCBI's constructor
                 // (`tax_sqlite::QueryReadFailure`; review 1 of line WQA D18b, L3).
-                Err(ReadError::Unreadable(_) | ReadError::Format(_)) => {
+                Err(ReadError::Unreadable(_)) => {
                     warnings.post(WARNING, NO_TAXONOMY_WARNING.as_bytes())?;
                     None
                 }
+                Err(ReadError::Format(reason)) => return Err(taxonomy_refusal(file, &reason)),
             },
             None => None,
         };
@@ -397,33 +401,18 @@ impl DbFilterArgs {
                 .map_err(|_| invalid())?;
             if self.no_taxid_expansion {
                 tax_ids.insert(taxid);
-            } else if let Some(taxonomy) = &taxonomy {
+            } else if let Some((taxonomy, file)) = &taxonomy {
                 tax_ids.insert(taxid);
                 match taxonomy.descendants(taxid) {
                     Ok(descendants) => tax_ids.extend(descendants),
-                    // A view `TaxidInfo`, which NCBI reads and LOSAT does not
-                    // (`PD-LOSAT-NCBI-DEFECTS #2346`), refused in the words of `blastdbcmd`.
-                    Err(ReadError::Format(reason)) if reason == VIEW_REFUSAL => {
-                        return Err(crate::algorithm::common::database::refusal(
-                            &format!(
-                                "{TAXONOMY_FILE}: the descendants of taxid {taxid} are not \
-                                 readable ({reason})"
-                            ),
-                            &program.to_ascii_uppercase(),
-                        ));
-                    }
-                    // An error of SQLite's step (a read that fails, a damaged file): the
-                    // statement's destructor posts it before the per-id `catch`; a failed
-                    // prepare (no table `TaxidInfo`) posts nothing (`tax_sqlite::QueryReadFailure`;
-                    // review 1 of line WQA D18b, L3; line RL4 probes idxtext and tine1_idxempty).
-                    Err(error) => {
-                        if let Some(post) =
-                            QueryReadFailure::of(&error).and_then(|f| f.finalize_post(program))
-                        {
-                            warnings.post(ERROR, &post)?;
-                        }
+                    // The error of SQLite's step: the statement's destructor posts it before the
+                    // per-id `catch` (`tax_sqlite::QueryReadFailure`; review 1 of line WQA D18b,
+                    // L3).
+                    Err(ReadError::Unreadable(_)) => {
+                        warnings.post(ERROR, &QueryReadFailure::finalize_post(program))?;
                         return Err(invalid());
                     }
+                    Err(ReadError::Format(reason)) => return Err(taxonomy_refusal(file, &reason)),
                 }
             }
         }

@@ -518,8 +518,8 @@ def test_blastdb_aliastool_writes_the_alias_of_the_command_line(tmp_path, losat)
     words = ("-dblist", databases, "-dbtype", "prot", "-title", "both", "-out")
     output = pylosat.blastdb_aliastool(*words, str(tmp_path / "api"))
     stdout, stderr = losat("blastdb_aliastool", *words, str(tmp_path / "cli"))
-    # The first line of an alias file holds the date.
-    api, cli = ((tmp_path / f"{name}.pal").read_bytes().splitlines()[1:] for name in ("api", "cli"))
+    # The second line of an alias file holds the time, which may be another in each of the two.
+    api, cli = ((tmp_path / f"{name}.pal").read_bytes().splitlines()[2:] for name in ("api", "cli"))
     assert api == cli != []
     assert output.bytes.replace(b"/api", b"/cli") == stdout
     assert output.diagnostics_bytes.replace(b"/api", b"/cli") == stderr

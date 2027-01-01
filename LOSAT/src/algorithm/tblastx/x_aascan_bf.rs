@@ -30,8 +30,9 @@
 //! and resume), when the search scanned any. blastp keeps the
 //! scan of `tblastx/blast_aascan.rs`; blastx calls this scan and the candidate loop
 //! (`x_block_candidates`) always (LOSAT_X_BXSCANBF graduated 2026-10-26, `blastx/x_seed_scan.rs`); TBLASTX
-//! scans each subject range of a full table with this loop under its own switch, LOSAT_X_TBXSCANBF, and
-//! the compacted tables of its unit path with a loop of their own, LOSAT_X_TBXCELLMAP
+//! scans each subject range of the sparse full table of its reference frame loop with this loop under its
+//! own switch, LOSAT_X_TBXSCANBF, and the compacted tables of its unit path with a loop of their own,
+//! LOSAT_X_TBXCELLMAP
 //! (`tblastx/x_scan_bf.rs`).
 
 use crate::algorithm::tblastx::blast_aascan::{

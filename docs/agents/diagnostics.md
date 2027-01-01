@@ -8006,7 +8006,7 @@ Scheduling (each value computed by one thread with the original function; order 
   (`x_pair_par.rs`) and of the reference frame loop (`blast_engine/word_finder.rs`) walk the subject
   ranges as NCBI's `s_BlastAaScanSubject` (`blast_aascan.c:48-131`) does and scan each range without a
   branch on the presence bit: a full table with the loop of tblastn (TBNSCANBF, graduated; `tblastx/x_aascan_bf.rs`
-  `x_scan_one_range_bf`), a compacted one, as the unit path's are, as `LOSAT_X_TBXCELLMAP` says, passing
+  `x_scan_one_range_bf`), a compacted one (the unit path's sparse tables) as `LOSAT_X_TBXCELLMAP` says, passing
   on the room the earlier ranges of the call left, so every call returns NCBI's pairs and scan range
   (test `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects` against `s_blast_aa_scan_subject`:
   TBLASTX tables, subjects of one or many ranges, offset arrays down to the longest chain). The

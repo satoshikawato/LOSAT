@@ -6,7 +6,7 @@
 //! `s_DetermineScanningOffsets` (masksubj.inl:43-58) and tests the presence-vector bit of every
 //! word of a range. Here each range of a full table is scanned by tblastn's branch-free loop
 //! (`tblastx/x_aascan_bf.rs` `x_scan_one_range_bf`; its module text gives how it keeps NCBI's pairs
-//! and its stop for room), and each range of a compacted table, as the unit path's are, by
+//! and its stop for room), and each range of a compacted one (the unit path's sparse tables) by
 //! `x_scan_subject_map` (LOSAT_X_TBXCELLMAP, below). The ranges are walked as NCBI walks them and
 //! the room left after the earlier ranges of a call is passed on, so every call returns NCBI's
 //! pairs and `s_range`. The offset array must have `X_SCAN_BF_SLACK` entries after `array_size`

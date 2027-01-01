@@ -38,7 +38,7 @@ use crate::report::run_files::OpenFiles;
 use crate::seqdb::find::{find, Found};
 use crate::seqdb::{DbUse, EntryReach, SearchPath, SeqDb, SeqType, TaxonomyRead};
 use crate::utils::os_bytes::{os_str_bytes, path_of_bytes};
-use crate::utils::same_file::LogTarget;
+use crate::utils::same_file::{folder_identity, LogTarget};
 use crate::writedb::alias_file;
 
 /// Data files that `rpsbproc` reads from its `-d` directory (default `data`).
@@ -104,11 +104,10 @@ pub(crate) struct DirWalk {
     dbtype: String,
     recursive: bool,
     remove_redundant: bool,
-    /// The files other than those of `-logfile` that the run creates before its walk:
-    /// blastdbcmd's `-out`, blastdbcheck's report (the raw name of its `-logfile`). The check's
-    /// walk finds them for the run's walk (`Found::run_walk`), and leaves them out of its own
-    /// decision (`Found::walk`).
-    run_made: Vec<PathBuf>,
+    /// The file other than those of `-logfile` that the run creates before its walk: blastdbcmd's
+    /// `-out`. The check's walk finds it for the run's walk (`Found::run_walk`), and leaves it out
+    /// of its own decision (`Found::walk`).
+    run_made: Option<PathBuf>,
 }
 
 /// A database that the run reads with a sequence type and a use of its own: BLASTN's
@@ -413,8 +412,10 @@ pub(crate) enum MbIndexNames {
 /// with the walk of the run's directory that it made: `Reading::with_walk`), which the run then
 /// opens in place of a reading of its own (`ncbi_app::read`); `None` where the check read none.
 ///
-/// Fast path: when `log_name` is `None` or a special target (`-`, `""`, `/dev/null`), returns
-/// `Ok(None)` immediately without scanning `words` or touching the filesystem.
+/// Fast path: when `log_name` is `None` or a special target (`-`, `""`, `/dev/null`) and the
+/// program opens no file of `-logfile` itself ([`log_as_written`], which scans `words` for the
+/// three programs that can), returns `Ok(None)` without reading the arguments or touching the
+/// filesystem.
 pub(crate) fn check_disk_logfile_with<S: AsRef<OsStr>>(
     program: &str,
     words: &[S],
@@ -423,11 +424,14 @@ pub(crate) fn check_disk_logfile_with<S: AsRef<OsStr>>(
     files: &OpenFiles,
     log_name: Option<&OsStr>,
 ) -> Result<Option<Reading>, String> {
-    let Some(raw_name) = disk_log_name(log_name) else {
+    let name = disk_log_name(log_name);
+    let written = log_as_written(program, words);
+    let written = written.as_deref();
+    let Some(shown) = written.or(name) else {
         return Ok(None);
     };
     // Each file is read once for all the inputs that it is compared with (`LogTarget`).
-    let candidates: Vec<LogTarget> = disk_log_candidates(program, raw_name)
+    let candidates: Vec<LogTarget> = disk_log_candidates(name, written)
         .into_iter()
         .map(LogTarget::new)
         .collect();
@@ -440,7 +444,7 @@ pub(crate) fn check_disk_logfile_with<S: AsRef<OsStr>>(
         return Err(format!(
             "a -logfile file '{}' that is also an input file read by this run (appending \
              diagnostics to an input file corrupts it and can cause an endless read loop)",
-            raw_name.display()
+            shown.display()
         ));
     }
     Ok(inputs
@@ -455,20 +459,49 @@ pub(crate) fn disk_log_name(log_name: Option<&OsStr>) -> Option<&OsStr> {
     log_name.filter(|_| special_log_target(log_name).is_none())
 }
 
-/// The filesystem paths that opening `-logfile raw_name` on `Disk` would open or create for
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1199-1201
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:490-491
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1388
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:2229-2235
+/// The name, as written, of the file that the run of `program` with `words` opens itself for
+/// `-logfile`: the value that its argument reader gives the key (`OpenFiles::log_output`,
+/// `Args::output_file`, `Args::output_device`). The application's scan
+/// (`ncbi_environment::log_file`) can find another name or none (`-title -logfile -logfile X`,
+/// `-logfile-file X`). `None` for the programs that open no log themselves, which the argument
+/// tables cannot tell (every program has the key), and for a special name ([`disk_log_name`]).
+fn log_as_written<S: AsRef<OsStr>>(program: &str, words: &[S]) -> Option<OsString> {
+    if !matches!(program, "makeblastdb" | "makeprofiledb" | "blastdbcheck") {
+        return None;
+    }
+    let words: Vec<&OsStr> = words.iter().map(AsRef::as_ref).collect();
+    let Preparsed::Words { words: read, .. } = preparse(&words) else {
+        return None;
+    };
+    let mut written = None;
+    scan_argv_kinds(program, &read, |name, _, value| {
+        if name == "logfile" {
+            written = value;
+        }
+    });
+    disk_log_name(written).map(OsStr::to_os_string)
+}
+
+/// The filesystem paths that a run's openings of `-logfile` on `Disk` would open or create for
 /// writing:
-/// - NCBI's `log_file_name` path (when its checked directory exists and the path is not a
-///   directory, matching `ncbi_environment::open_log_file`);
-/// - for `makeblastdb`, also the raw `raw_name` path of its log (`OpenFiles::log_output`, which opens
-///   the raw OS path directly in addition to `diag_target`).
-fn disk_log_candidates(program: &str, raw_name: &OsStr) -> Vec<PathBuf> {
+/// - of `name`, the application's ([`disk_log_name`]): NCBI's `log_file_name` path (when its
+///   checked directory exists and the path is not a directory, matching
+///   `ncbi_environment::open_log_file`);
+/// - of `written`, the program's own ([`log_as_written`]): the raw path.
+fn disk_log_candidates(name: Option<&OsStr>, written: Option<&OsStr>) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     let cwd = ncbi_cwd();
-    if let Some(file) = log_file_name(
-        PathRules::HOST,
-        raw_name.as_encoded_bytes(),
-        cwd.as_deref().map(OsStr::as_encoded_bytes),
-    ) {
+    if let Some(file) = name.and_then(|name| {
+        log_file_name(
+            PathRules::HOST,
+            name.as_encoded_bytes(),
+            cwd.as_deref().map(OsStr::as_encoded_bytes),
+        )
+    }) {
         let dir_ok = file
             .directory
             .as_ref()
@@ -480,12 +513,22 @@ fn disk_log_candidates(program: &str, raw_name: &OsStr) -> Vec<PathBuf> {
             }
         }
     }
-    if program == "makeblastdb" && !raw_name.is_empty() && raw_name != "-" {
-        let raw = PathBuf::from(raw_name);
+    if let Some(raw) = written.map(PathBuf::from) {
         let parent_ok = raw
             .parent()
             .is_none_or(|dir| dir.as_os_str().is_empty() || dir.is_dir());
-        if parent_ok && !raw.is_dir() && !candidates.contains(&raw) {
+        // An ordinary name is the application's file by a relative path: one file, compared once.
+        // Not where the working directory's path does not lead to it (a folder above it that the
+        // user may not search): the application's name opens nothing there, this one the file.
+        let leads_here = |cwd: &&OsStr| {
+            let folder = folder_identity(Path::new(cwd));
+            folder.is_some() && folder == folder_identity(Path::new("."))
+        };
+        let full = cwd
+            .as_deref()
+            .filter(leads_here)
+            .map_or_else(|| raw.clone(), |cwd| Path::new(cwd).join(&raw));
+        if parent_ok && !raw.is_dir() && !candidates.contains(&full) {
             candidates.push(raw);
         }
     }
@@ -940,7 +983,7 @@ pub(crate) fn outputs_read_back<S: AsRef<OsStr> + Clone>(
             .collect()
     };
     let for_log = log.map_or_else(Vec::new, |name| {
-        read(&inputs, name, disk_log_candidates(program, name))
+        read(&inputs, name, disk_log_candidates(Some(name), None))
     });
     let registry = start.registry_inputs();
     inputs.files.retain(|file| !registry.contains(file));
@@ -1252,12 +1295,7 @@ fn dir_walk(program: &str, args: &Args) -> Option<DirWalk> {
     let (dir, made) = match program {
         // `-out` is opened before the walk, as NCBI's `Run` opens it first (`blastdbcmd::run_body`).
         "blastdbcmd" => (args.bytes("list")?, args.os_value("out")),
-        // The report's stream, the file of `-logfile` by its raw name, is opened before the
-        // walk (`blastdbcheck::work::run`).
-        "blastdbcheck" => (
-            args.bytes("dir").filter(|dir| !dir.is_empty())?,
-            args.os_value("logfile").filter(|_| args.given("logfile")),
-        ),
+        "blastdbcheck" => (args.bytes("dir").filter(|dir| !dir.is_empty())?, None),
         _ => return None,
     };
     Some(DirWalk {
@@ -1267,9 +1305,7 @@ fn dir_walk(program: &str, args: &Args) -> Option<DirWalk> {
         remove_redundant: args.given("remove_redundant_dbs"),
         run_made: made
             .filter(|name| !name.is_empty() && *name != "-")
-            .map(PathBuf::from)
-            .into_iter()
-            .collect(),
+            .map(PathBuf::from),
     })
 }
 

@@ -1,0 +1,100 @@
+name: SPD-ARM cp16
+on:
+  push:
+    branches: ['bench/spd-arm-cp16*']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with: {toolchain: 1.92.0}
+      - run: |
+          SHA=21a864a4634bdb8561178ffbb95410550f4aa764
+          git fetch -q --depth=1 origin $SHA && git checkout -q FETCH_HEAD
+          git log -1 --format=%H
+      - run: cd LOSAT && cargo build --release --locked --bin losat
+      - run: |
+          mkdir out && cp LOSAT/target/release/losat out/losat-new
+          sha256sum out/*; lscpu
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: {name: "bin-new-${{ matrix.os }}", path: out/, retention-days: 14}
+  test:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, ubuntu-24.04]
+        what: ['--lib -- x_aascan x_scan_bf x_pair_lut x_pair_par x_scan_byte', '--test tblastx -- cell_copy']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false, ref: "21a864a4634bdb8561178ffbb95410550f4aa764"}
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with: {toolchain: 1.92.0}
+      - run: |
+          set -o pipefail
+          (cd LOSAT && cargo test --locked ${{ matrix.what }}) 2>&1 | tee t.log
+          grep -E 'test result: ok[.] [1-9]' t.log
+  lint:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, cmd: "cargo fmt --check && cargo clippy --locked --lib --bins --tests -- -D warnings"}
+          - {os: ubuntu-24.04-arm, cmd: "cargo clippy --locked --lib --bins --tests -- -D warnings"}
+          - {os: ubuntu-24.04, cmd: "cargo clippy --locked --lib --bins --target wasm32-wasip1 -- -D warnings"}
+          - {os: ubuntu-24.04, cmd: "cargo clippy --locked --lib --bins --target wasm32-wasip1-threads -- -D warnings"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false, ref: "21a864a4634bdb8561178ffbb95410550f4aa764"}
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with: {toolchain: 1.92.0, components: "clippy, rustfmt", targets: "wasm32-wasip1,wasm32-wasip1-threads"}
+      - run: cd LOSAT && ${{ matrix.cmd }}
+  run:
+    needs: [build]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, ubuntu-24.04]
+        part: [ec, fly, fly5, bp, bx, tbn]
+        copy: [0, 1]
+        include:
+          - {os: ubuntu-24.04, part: tbn, copy: 2}
+          - {os: ubuntu-24.04, part: tbn, copy: 3}
+          - {os: ubuntu-24.04, part: tbn, copy: 4}
+          - {os: ubuntu-24.04, part: tbn, copy: 5}
+          - {os: ubuntu-24.04, part: tbn, copy: 6}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false, sparse-checkout: bench/arm}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: {pattern: "bin-*-${{ matrix.os }}", path: art/bin, merge-multiple: true}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: {pattern: "bin-*-${{ matrix.os }}", path: art/old, merge-multiple: true, run-id: 53142114086, github-token: '${{ github.token }}'}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: {name: work, path: art/work, run-id: 52539993254, github-token: '${{ github.token }}'}
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -q && sudo apt-get install -yq time "linux-tools-$(uname -r)"
+          [ "$(uname -m)" = aarch64 ] || export BENCH_NO_PERF=1
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          cp art/old/losat-dev art/bin/losat-dev; cp art/old/losat-head art/bin/losat-old; chmod +x art/bin/losat-*
+          mkdir res; lscpu | tee res/cpu.txt; sha256sum art/bin/* | tee res/bin.txt
+          python3 -u bench/arm/cp16.py art/work res ${{ matrix.part }} art/bin/losat-dev art/bin/losat-old art/bin/losat-new | tee res/log.txt
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: {name: 'res-${{ matrix.os }}-${{ matrix.part }}-${{ matrix.copy }}', path: res/, retention-days: 30}

@@ -11029,6 +11029,9 @@ fn run_in_pool(
                 let prefetch_queries =
                     crate::algorithm::common::database::PrefetchQueries::without_queries(
                         start, read.batch,
+                    )
+                    .where_reports_unchanged_by_load_throws(
+                        database::reports_unchanged_by_load_throws(&output_formats),
                     );
                 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-772
                 // A batch without Seq-aligns prefetches no sequence.

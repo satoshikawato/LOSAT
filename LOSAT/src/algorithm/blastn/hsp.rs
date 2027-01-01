@@ -151,6 +151,16 @@ impl BlastnOutputFormat {
         }
     }
 
+    /// Whether the format writes the same where every load of a subject with a positive taxid
+    /// throws: `report::db_subject::unchanged_by_load_throws` of its format and field list.
+    pub(crate) fn unchanged_by_load_throws(&self) -> bool {
+        crate::report::db_subject::unchanged_by_load_throws(
+            self.report_format(),
+            self.tabular_spec(),
+            crate::blastinput::app::Program::Blastn,
+        )
+    }
+
     /// Whether NCBI prefetches the subjects that each query batch reports before the batch's
     /// reports (outfmt 0 to 7 and 13 to 18, 10 and 20 as 6 and 7; with
     /// `PRE_FETCH_SEQS_LIMIT=2147483647` also 8, 9 and 12, `database::prefetches_subjects`): as the

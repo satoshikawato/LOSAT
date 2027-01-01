@@ -1323,10 +1323,11 @@ fn title_posts(lines: &[u8]) -> usize {
 // prefetches, `PrefetchFormat::reads_at`): the later format's prefetch texts come from the batch
 // prefetch of its own answer, which the call models apart from the first format's
 // (`other_answer::OtherAnswerRuns`; line WQA's walk F2, open point (ii), piece (d)). NCBI BLAST+
-// 2.17.0 posts the 7 titles once in outfmt 8, twice in 6 and 8 times in 0.
+// 2.17.0 posts the 7 titles twice in outfmt 6 and 8 times in outfmt 0; outfmt 8's own post of each is
+// that format's.
 #[test]
 fn a_later_formats_receiver_holds_its_own_prefetch_texts_beside_a_first_format_without_one() {
-    for (outfmt, own) in [("6", 7), ("0", 49)] {
+    for (outfmt, own) in [("6", 14), ("0", 56)] {
         let later = assert_later_receivers_as_alone(&TITLES, &["8", outfmt]);
         assert_eq!(title_posts(&later[1]), own, "outfmt {outfmt}");
     }
@@ -1335,17 +1336,26 @@ fn a_later_formats_receiver_holds_its_own_prefetch_texts_beside_a_first_format_w
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:734-736
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:819-838
 // The same where no batch prefetches (`PRE_FETCH_SEQS_LIMIT=0`, `s_PreFetchSeqs`): the later
-// format's reports load the subjects one by one, each with its title's post (line WQA's walk F2,
-// point 4 (a), 2026-12-26).
+// format's reports load the subjects one by one, whose taxonomy lookups give the warning of a short
+// `taxdb.btd` (line WQA's walk F2, point 4 (a), 2026-12-26).
 #[test]
 fn a_later_formats_receiver_holds_the_texts_of_its_reports_loads_one_by_one() {
     let test = "a_later_formats_receiver_holds_the_texts_of_its_reports_loads_one_by_one";
-    if !lib_child_support::in_child(module_path!(), test, &[("PRE_FETCH_SEQS_LIMIT", "0")]) {
+    let taxdb = taxdb_variant("offset_last_past_end");
+    let environment = [("PRE_FETCH_SEQS_LIMIT", "0"), ("BLASTDB", taxdb.as_str())];
+    if !lib_child_support::in_child(module_path!(), test, &environment) {
         return;
     }
+    let database = db_search_volumes(&["tm_cache_ngi"]);
+    let query = "tests/db_search/tm_cache_ngi_q2.fna";
+    let argv = ["losat", "blastn", "-query", query, "-db", &database];
     for outfmt in ["6", "0", "7"] {
-        let later = assert_later_receivers_as_alone(&TITLES, &["8", outfmt]);
-        assert!(title_posts(&later[1]) >= 7, "outfmt {outfmt}");
+        let later = assert_later_receivers_as_alone(&argv, &["8", outfmt]);
+        assert_eq!(
+            (short_btd_warnings(&later[0]), short_btd_warnings(&later[1])),
+            (0, 1),
+            "the receivers of outfmt 8 and {outfmt}"
+        );
     }
 }
 
@@ -1527,10 +1537,11 @@ fn the_first_written_format_holds_no_post_of_a_refused_formats_prefetch() {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
     let queries = TempFasta(temp_path("refused_q.fna"));
     let mut records = std::fs::read(directory.join("idlist/lnq1.fna")).expect("lnq1.fna");
-    records.extend(std::fs::read(directory.join("nz_n.fna")).expect("nz_n.fna"));
+    let others = directory.join("multidb/mix2_q.fna");
+    records.extend(std::fs::read(others).expect("mix2_q.fna"));
     std::fs::write(&queries.0, records).expect("the queries");
     let query = queries.0.display().to_string();
-    let database = db_search_volumes(&["idlist/pn", "nz_n"]);
+    let database = db_search_volumes(&["idlist/pn", "multidb/nut"]);
     let argv = [
         "losat", "blastn", "-query", &query, "-db", &database, "-evalue", "1e-3",
     ];

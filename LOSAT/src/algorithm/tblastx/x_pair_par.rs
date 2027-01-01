@@ -643,6 +643,7 @@ fn add_ns(counter: &AtomicU64, t0: Option<Instant>) {
 // No NCBI counterpart: prints counters; it does not change any value NCBI computes.
 pub fn print_summary() {
     x_kmerge::print_summary();
+    crate::algorithm::tblastx::x_scan_bf::print_summary();
     // LOSAT_X_SEEDCOMPACT: printed whenever the switch is on, so also when the unit path does not
     // run (zero counters). `bytes_saved` is what the unit outputs no longer
     // request: records x (size of `InitHSP` - size of `XUnitHsp`).

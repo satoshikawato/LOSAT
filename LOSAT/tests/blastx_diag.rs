@@ -545,3 +545,60 @@ fn a_named_switch_takes_the_cross_cell_batches_and_zero_turns_them_off() {
         }
     }
 }
+
+/// A `-window_size` whose sum with the letters of the query batch is over 2^30, for which NCBI's
+/// diagonal table never gets a length (`blastinput::app::check_diag_table_window`), is refused
+/// after the report of the batch before (`n`, which makes no table: no letter of it can match).
+#[test]
+fn a_window_without_a_diagonal_table_is_refused_after_the_reports_before() {
+    let n = format!(">n\n{}\n", "N".repeat(90));
+    let q = format!(
+        "{n}>q\n{}\n",
+        "ATGAAAGAACTGCTGCGTAGCGCGTTTCAGGATATTTATGAAAAATGC"
+    );
+    let inputs = Inputs::of_texts("blastx-window", &q, ">p\nMKELLRSAFQDIYEKC\n", "prot");
+    let first = inputs.dir.join("first.fa");
+    std::fs::write(&first, n).expect("input file");
+    for (db, outfmt, end, threads) in [
+        (false, "0", "\n\n  Database: ", "1"),
+        (false, "7", "# BLAST processed", "4"),
+        (true, "7", "# BLAST processed", "1"),
+    ] {
+        let run = |query: &std::path::Path| {
+            let target = inputs.target(db);
+            let query = query.to_str().unwrap();
+            let args = [
+                "-query",
+                query,
+                target[0],
+                target[1],
+                "-window_size",
+                "1073741824",
+            ];
+            losat()
+                .arg("blastx")
+                .args(args)
+                .args(["-outfmt", outfmt, "-num_threads", threads])
+                .vars(&[("BATCH_SIZE", "1")])
+                .run()
+        };
+        let what = format!("db {db} outfmt {outfmt} threads {threads}");
+        let alone = run(&first);
+        assert_eq!(alone.code, Some(0), "{what}: {}", alone.stderr);
+        let report = alone.text();
+        let report = &report[..report.rfind(end).expect("the end of the report")];
+        let refused = run(&inputs.query);
+        assert_eq!(refused.code, Some(1), "{what}: {}", refused.stderr);
+        assert_eq!(refused.text(), report, "{what}");
+        assert!(
+            refused
+                .stderr
+                .contains("Error: a -window_size of 1073741824 with a query of ")
+                && refused
+                    .stderr
+                    .ends_with(" is not supported by LOSAT's BLASTX\n"),
+            "{what}: {}",
+            refused.stderr
+        );
+    }
+}

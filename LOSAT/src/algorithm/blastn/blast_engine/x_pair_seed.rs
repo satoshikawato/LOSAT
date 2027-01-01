@@ -459,9 +459,10 @@ fn pool_threads() -> Option<usize> {
 }
 
 /// No NCBI counterpart: whether LOSAT_TIMING is set (read once). The dc-megablast stages time
-/// themselves and count when it is; a chunk of a search on one thread or of a task of the pool, one
-/// of many (LOSAT_X_BNDCONE), does not read the environment again and writes no shared counter
-/// (but when its map gets its first buckets or doubles them, `x_dc_latest.rs`).
+/// themselves and count when it is; a chunk of a search on one thread, of a task of the pool, one
+/// of many, or of several subjects on one table (LOSAT_X_BNDCONE), does not read the environment
+/// again and writes no shared counter (but when its map gets its first buckets or doubles them,
+/// `x_dc_latest.rs`).
 fn timing_env() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("LOSAT_TIMING").is_some())
@@ -516,9 +517,10 @@ fn owner_chunk(
 /// asked before it builds `Inputs`: always for a discontiguous table (`disc::run` decides with
 /// its own switches), else `run`'s tests for a contiguous table (`owner_chunk` and a pool of two
 /// threads or more), so a chunk that `run` would send back at once (every chunk of a database
-/// search: one thread has no pool, and a pool searches the subjects in parallel) costs neither
-/// the inputs nor the call. Such a chunk records the reference side of LOSAT_X_PAIRPAR here, as
-/// `run` recorded it, when the run records (`ScanBatch::x_reach_recording`: a test, no call).
+/// search: one thread has no pool, and a pool searches the subjects in parallel, or in order on
+/// one thread, `ScanBatch::one_table`) costs neither the inputs nor the call. Such a chunk records
+/// the reference side of LOSAT_X_PAIRPAR here, as `run` recorded it, when the run records
+/// (`ScanBatch::x_reach_recording`: a test, no call).
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 pub(super) fn wants(

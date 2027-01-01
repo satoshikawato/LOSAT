@@ -848,7 +848,11 @@ fn the_run_prefetch_answers_at_its_own_limit() {
     // here) is prefetched, which loads it whole, at the unset limit, and not at the limit 2.
     let walked = |prefetch: RunPrefetch| {
         prefetch
-            .loaded_before((&[], &[0..0]), SubjectFetch::Every, shared::XmlCuts::NONE)
+            .loaded_before(
+                (&[], &[0..0]),
+                SubjectFetch::Every,
+                shared::XmlCuts::of(false, &|_| false),
+            )
             .subjects(|hits, span| hits.get(span), |_, _| 3, |_, _, loads| [loads])
             .count()
     };

@@ -115,10 +115,11 @@ fn ends_at(
     }
 }
 
-/// Whether `program` follows NCBI's loads of the reported subjects by their Seq-ids: TBLASTX shows
-/// each hit as the sequence that it is aligned to (`ParsedSubject::into_own`) and looks none up.
+/// Whether `program` follows NCBI's loads of the reported subjects by their Seq-ids: BLASTN and
+/// TBLASTX show each hit as the sequence that it is aligned to (`ParsedSubject::into_own`) and look
+/// none up.
 fn walks_loads(program: Program) -> bool {
-    program != Program::Tblastx
+    !matches!(program, Program::Blastn | Program::Tblastx)
 }
 
 /// The units of the report stage that `program` takes through `run_collect`: with `-subject` and
@@ -140,9 +141,8 @@ fn paths(program: Program, database: bool) -> Vec<&'static str> {
             Program::Blastn | Program::Blastx => &["reported subjects"],
             _ => &["shown subjects"],
         });
-        // The run's record of a batch's loads, for a later batch or round. BLASTN makes it where it
-        // writes each batch's reports before the next (`run` of one format), BLASTP and TBLASTN
-        // never: they hold their batches. TBLASTX has no loads to record (`walks_loads`).
+        // The run's record of a batch's loads, for a later batch or round. BLASTP and TBLASTN make
+        // none: they hold their batches. BLASTN and TBLASTX have no loads to record (`walks_loads`).
         if matches!(program, Program::Blastx | Program::Psiblast) {
             paths.push("recorded subjects");
         }

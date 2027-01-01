@@ -93,8 +93,8 @@ pub(crate) struct DisplayMasks<'a> {
     /// Per subject, with `-lcase_masking`: the input lowercase of the subject's record.
     pub subject: Option<&'a [Vec<MaskedInterval>]>,
     /// Of a database search with `-db_soft_mask` or `-db_hard_mask`: the masks that its rows
-    /// show, by NCBI's Seq-id (`db_mask_search::DbRowMasks` of the stored masks of the search's
-    /// algorithm, `BlastnDatabase::display_masks`).
+    /// show (`db_mask_search::DbRowMasks` of the stored masks of the search's algorithm,
+    /// `BlastnDatabase::display_masks`).
     pub database: Option<&'a crate::algorithm::common::db_mask_search::DbRowMasks>,
 }
 
@@ -108,7 +108,6 @@ impl<'a> Rows<'a> {
         queries: QueryRecords<'a>,
         subjects: SubjectLetters<'a>,
         masks: &DisplayMasks<'a>,
-        subject_names: crate::report::record::SubjectNames<'a>,
         ungapped: bool,
     ) -> Self {
         let query_masks: Vec<Vec<MaskedInterval>> = masks
@@ -138,26 +137,7 @@ impl<'a> Rows<'a> {
             subjects,
             query_masks,
             subject_masks,
-            subject_names,
             ungapped,
-            found: Default::default(),
-        }
-    }
-
-    /// These rows' inputs, where the scope `seen` finds a query for a reported sequence of a
-    /// database search (by the call's query and the ordinal ids `ordinals`, by rank; `None` for
-    /// a subject set): its rows show that query's letters and `Length=` its length (line RG item
-    /// X7-3, as the tables', `found_rows_into`).
-    pub(crate) fn with_found(
-        self,
-        seen: crate::report::query_bioseq::FoundFrom<'a>,
-        ordinals: Option<&'a [u32]>,
-    ) -> Self {
-        Self {
-            // A subject set's records are numbered by subject index (`ordinals` `None`; line
-            // RG-XT item X7-6).
-            found: (seen, ordinals),
-            ..self
         }
     }
 }
@@ -290,40 +270,8 @@ pub(crate) fn xml_rows_into(
     displayed_rows_into(
         hsp,
         query,
-        (subjects.len(s_idx), subjects.held(s_idx)),
+        subjects.len(s_idx),
         |from, to| subjects.upper_letters(s_idx, from, to),
-        query_row,
-        subject_row,
-    )
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:116-121 (cited at
-// `blastp::blast_engine::report_prep::HeldLetters`: the rows read the Bioseq that the scope
-// gives for the Seq-align id)
-/// `xml_rows_into` of an HSP of a reported sequence whose Bioseq NCBI's scope finds as a query
-/// (line RG item X7-2b, `report::shown_bioseq::FoundBioseq`): the subject's row shows that
-/// query's letters `found` (upper case) in the sequence's place, to their end (then the gap
-/// character, `context_rows_into`). The found Bioseq is whole: its letters are read at the
-/// Seq-align's coordinates, which lie past the HSP's searched subject offsets by the shift that
-/// `run::shift_to_records` made (`BlastnHsp::subject_record_shift`): the start of a `-subject_loc`
-/// interval where the remap moves the pair (line WUX item D-59-1), 0 where it keeps it at the
-/// searched coordinates (`Placements::remap_offset`, line WUX item D-59-3).
-pub(crate) fn found_rows_into(
-    hsp: &BlastnHsp,
-    queries: QueryRecords<'_>,
-    found: &[u8],
-    query_row: &mut Vec<u8>,
-    subject_row: &mut Vec<u8>,
-) -> Result<()> {
-    let query = queries
-        .record(hsp.q_idx as usize)
-        .context("BLASTN HSP of an unknown query")?;
-    let found = found_subject(hsp, found);
-    displayed_rows_into(
-        hsp,
-        query,
-        (found.len(), true),
-        |from, to| found.get(from..to).unwrap_or_default().to_vec(),
         query_row,
         subject_row,
     )
@@ -337,25 +285,16 @@ pub(crate) struct Rows<'a> {
     query_masks: Vec<Vec<MaskedInterval>>,
     /// The subject masks that the rows show (`Rows::subject_masks`); `None` without them.
     subject_masks: Option<SubjectMasks<'a>>,
-    /// The subjects' Seq-align ids, which `x_FillLocList` compares with the queries' (`list`).
-    subject_names: crate::report::record::SubjectNames<'a>,
     /// Whether the search is ungapped (`-ungapped`, Dense-diag Seq-aligns).
     ungapped: bool,
-    /// The query Bioseqs that NCBI's scope finds for the reported sequences and, of a database
-    /// search, their ordinal ids by rank (`None`: a subject set's, by subject index; line RG-XT
-    /// item X7-6) (`Rows::with_found`; the default finds none).
-    found: (
-        crate::report::query_bioseq::FoundFrom<'a>,
-        Option<&'a [u32]>,
-    ),
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1568-1601
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1046-1052 and 1247-1250
-// A subject set's masks are those of each record; a database search's are NCBI's map by the
-// first Seq-id of each sequence, which every row reads by its Seq-align id: two sequences of
-// one Seq-id (`-db "a b"`) both show the masks of the later in the hit list (line DBID hr2dl,
-// D-11), as BLASTP and BLASTX show them (`db_mask_search::DbRowMasks`, D-13).
+// A subject set's masks are those of each record. NCBI maps those of a database search by the
+// first Seq-id of each sequence, which every row reads by its Seq-align id, so that two sequences
+// of one Seq-id (`-db "a b"`) both show the masks of the later in the hit list; here each shows its
+// own (`PD-LOSAT-NCBI-DEFECTS`).
 /// The subject masks of a report's rows.
 enum SubjectMasks<'a> {
     /// Of a subject set with `-lcase_masking`: each record's merged lowercase, by subject index,
@@ -373,59 +312,10 @@ impl Rows<'_> {
         self.query_masks.get(q_idx).map_or(&[], Vec::as_slice)
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:116-121 (cited at
-    // `found_rows_into`)
-    /// Where the letters that the rows of the call's query `q_idx` read for the subject `s_idx`
-    /// lie in the subject's record, as BLASTP's `HeldLetters::placement`. Its readers are the
-    /// subject lengths of outfmt 0 and of the caller's hit records (the `-subject_loc` lengths in
-    /// `run::post_process_hits_and_write`) and the query-anchored sections' subject letters
-    /// (`anchored`); outfmt 0's rows read `found_at` and the HSP's shift (`found_rows_into`).
-    /// None where the rows read the Bioseq that the scope finds (`found_at`), whole, at the
-    /// Seq-align's coordinates (the record's where `-subject_loc`'s remap moves the pair, the
-    /// searched where it keeps it, `Placements::remap_offset`, line WUX item D-59-3;
-    /// `found_rows_into` reads them past the HSP's searched offsets by the shift that
-    /// `run::shift_to_records` made), with that Bioseq's length; else the subject's `-subject_loc`
-    /// placement (`placements`), by whose start the rows of its own searched letters move, with
-    /// its record's length (line WUX item D-59-1).
-    pub(crate) fn subject_placement(
-        &self,
-        q_idx: usize,
-        s_idx: u32,
-        placements: &crate::blastinput::seq_range::Placements,
-    ) -> Option<crate::blastinput::seq_range::RecordPlacement> {
-        match self.found_at(q_idx, s_idx) {
-            Some(_) => None,
-            None => placements.get(s_idx as usize),
-        }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:116-121
-    /// The query Bioseq that the scope of the call's query `q_idx` finds for the reported
-    /// sequence `s_idx` (by rank of a database search, by subject index of a `-subject` set, line
-    /// RG-XT item X7-6; `with_found`): the one Bioseq whose letters and length outfmt 0's rows
-    /// (`pairwise_hits`), `subject_placement` and the query-anchored sections
-    /// (`algorithm::blastn::anchored`) read in the sequence's place (line RG item X7-3), and the
-    /// caller's found subjects name, with whether it is the query `q_idx`'s own
-    /// (`report::query_bioseq::FoundFrom::of_with_own`): its query-anchored section has that one
-    /// Bioseq on both rows, and NCBI BLAST+ may abort on it
-    /// (`blast_engine::report_write::refuse_pairwise_reports`).
-    pub(crate) fn found_at(
-        &self,
-        q_idx: usize,
-        s_idx: u32,
-    ) -> Option<(&crate::report::shown_bioseq::FoundBioseq, bool)> {
-        let (seen, ordinals) = self.found;
-        let ordinal = match ordinals {
-            Some(ordinals) => *ordinals.get(s_idx as usize)?,
-            None => s_idx,
-        };
-        seen.of_with_own(q_idx, ordinal)
-    }
-
     /// The half-open subject mask ranges `[start, end)` that the rows of the HSPs `hsps` (one
     /// subject's list of a query) show, in NCBI's order and unmerged: of a subject set's record,
     /// those NCBI's `GetSubjectMasks` gives with them (`subject_mask_regions`); of a database
-    /// sequence, those of its Seq-id (`SubjectMasks::Database`).
+    /// sequence, its stored ones (`SubjectMasks::Database`).
     fn subject_mask_ranges<'a>(
         &'a self,
         hsps: &'a [BlastnHsp],
@@ -454,7 +344,7 @@ impl Rows<'_> {
 
     /// The masks that the rows of the HSPs `hsps` (one subject's list of a query) show: of a
     /// subject set's record, those NCBI's `GetSubjectMasks` gives with them
-    /// (`subject_mask_regions`); of a database sequence, those of its Seq-id
+    /// (`subject_mask_regions`); of a database sequence, its stored ones
     /// (`SubjectMasks::Database`); in their order and unmerged: outfmt 0 and the query-anchored
     /// reports place each one on the first row that meets it (`query_anchored::fill_loc_list`).
     /// None without subject masks.
@@ -479,29 +369,6 @@ impl Rows<'_> {
             .subject_masks
             .as_ref()
             .map(|_| subject_mask_seek(self.subject_mask_ranges(&hsp_list.hsps)));
-        // Whether the rows' Seq-ids match (`seqid::relation::row_matches`, the query's record and
-        // the subject's Seq-align id): `x_FillLocList` then places a mask that misses its own row
-        // through the other (`set_query_row_masks`), asked only of a list with masks.
-        let pair = hsp_list.hsps.first().is_some_and(|hsp| {
-            let (q_idx, s_idx) = (hsp.q_idx as usize, hsp.s_idx as usize);
-            (list_subject_masks.is_some()
-                || self
-                    .query_masks
-                    .get(q_idx)
-                    .is_some_and(|masks| !masks.is_empty()))
-                && queries.searched().get(q_idx).is_some_and(|query| {
-                    crate::seqid::relation::row_matches(
-                        query.seq_id(),
-                        self.subject_names.seq_id(s_idx),
-                    )
-                })
-        });
-        // The query Bioseq that the scope finds for the list's subject (`found_at`).
-        let found = hsp_list
-            .hsps
-            .first()
-            .and_then(|hsp| self.found_at(hsp.q_idx as usize, hsp.s_idx))
-            .map(|(found, _)| found);
         for hsp in &hsp_list.hsps {
             let query = queries
                 .record(hsp.q_idx as usize)
@@ -511,7 +378,7 @@ impl Rows<'_> {
                 .records()
                 .get(s_idx)
                 .context("BLASTN HSP of an unknown subject")?;
-            let subject_length = found.map_or_else(|| subjects.len(s_idx), |found| found.length());
+            let subject_length = subjects.len(s_idx);
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1982
             // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:365-377
             // A BLASTN `-db` HSP whose Seq-align query start lies below 0 in record coordinates
@@ -555,30 +422,15 @@ impl Rows<'_> {
                 continue;
             }
             let (mut query_row, mut subject_row) = (Vec::new(), Vec::new());
-            let past_end = match found {
-                // The found query's letters in the sequence's place (line RG item X7-3).
-                Some(found) => {
-                    found_rows_into(
-                        hsp,
-                        queries,
-                        found.letters(),
-                        &mut query_row,
-                        &mut subject_row,
-                    )?;
-                    PastEnd::of(hsp, query, found_subject(hsp, found.letters()).len())
-                }
-                None => {
-                    displayed_rows_into(
-                        hsp,
-                        query,
-                        (subject_length, subjects.held(s_idx)),
-                        |from, to| subjects.upper_letters(s_idx, from, to),
-                        &mut query_row,
-                        &mut subject_row,
-                    )?;
-                    PastEnd::of(hsp, query, subject_length)
-                }
-            };
+            displayed_rows_into(
+                hsp,
+                query,
+                subject_length,
+                |from, to| subjects.upper_letters(s_idx, from, to),
+                &mut query_row,
+                &mut subject_row,
+            )?;
+            let query_past_end = query_past_end(hsp, query);
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1794-1798
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2127-2140
             // The identities that outfmt 0 shows are those of the displayed rows (the stored
@@ -595,37 +447,28 @@ impl Rows<'_> {
             // API and the Web adapter; the lists are left to the next HSP
             // (`query_anchored::output_seq`).
             // A row's residues are the Seq-align's, whatever letters it shows: a `-` past the end
-            // of a found query's letters (`found_rows_into`), of a shorter holder's or of the
-            // query's record is one (`shown_rows_gaps`), and so is a `-` of the letters themselves
-            // (a database subject's ambiguity run of NCBI4na 0, a library caller's record); its
-            // range is the HSP's. Only a row that the builder read past its letters' end
-            // (`PastEnd`) or whose letters in the HSP's range hold `-` (`query_row_gap_letters`,
-            // `subject_row_gap_letters`) shows one, so only such a row is scanned for them; every
-            // other row's `-` is a gap of the edit script.
-            let gap_letters = (
-                query_row_gap_letters(hsp, query),
-                match found {
-                    Some(found) => hold_gap_character(
-                        found_subject(hsp, found.letters()),
-                        hsp.internal_s_offset_0,
-                        hsp.internal_s_end_0,
-                    ),
-                    None => subject_row_gap_letters(hsp, &subjects),
-                },
+            // of the query's record is one (`shown_rows_gaps`), and so is a `-` of the letters
+            // themselves (a database subject's ambiguity run of NCBI4na 0, a library caller's
+            // record); its range is the HSP's. Only a query row that the builder read past its
+            // letters' end (`query_past_end`) or a row whose letters in the HSP's range hold `-`
+            // (`query_row_gap_letters`, `subject_row_gap_letters`) shows one, so only such a row is
+            // scanned for them; every other row's `-` is a gap of the edit script.
+            let (query_stored, subject_stored) = shown_rows_gaps(
+                hsp,
+                &query_row,
+                &subject_row,
+                query_past_end || query_row_gap_letters(hsp, query),
+                subject_row_gap_letters(hsp, &subjects),
             );
-            let (query_stored, subject_stored) =
-                shown_rows_gaps(hsp, &query_row, &subject_row, past_end, gap_letters);
             masks.clear();
             let query_loc = || loc_row(&query_row, &query_stored, (hsp.q_start, hsp.q_end));
             let subject_loc = || loc_row(&subject_row, &subject_stored, (hsp.s_start, hsp.s_end));
-            set_query_row_masks(
-                masks,
-                query_loc(),
-                &self.query_masks[hsp.q_idx as usize],
-                pair.then(subject_loc),
-            );
+            // A mask lies on its own sequence's row, whatever ids the two have
+            // (`PD-LOSAT-NCBI-DEFECTS`): `x_FillLocList` places one that misses its row through
+            // the other where the ids match.
+            set_query_row_masks(masks, query_loc(), &self.query_masks[hsp.q_idx as usize]);
             if let Some(subject_masks) = &list_subject_masks {
-                set_subject_row_masks(masks, subject_loc(), subject_masks, pair.then(query_loc));
+                set_subject_row_masks(masks, subject_loc(), subject_masks);
             }
             masks.lower_row(0, &mut query_row);
             masks.lower_row(1, &mut subject_row);
@@ -645,8 +488,7 @@ impl Rows<'_> {
             let mut hit = hsp.clone().into_hit();
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
             // And the mismatches are the columns that the rows count neither identical nor gaps,
-            // as the tables write them (`length - nident - gaps`): a found query's letters
-            // (`found`) change both.
+            // as the tables write them (`length - nident - gaps`).
             hit.mismatch += hit.num_ident as i64 - displayed_ident as i64;
             hit.num_ident = displayed_ident;
             hits.push(PairwiseHit {
@@ -686,20 +528,19 @@ impl Rows<'_> {
 // applied afterwards. Only the aligned segments are read: the segment of the minus-strand
 // context `[qs, qe)` is the reverse complement of query `[len - qe, len - qs)`, read in the
 // query's record (`context_letters`). The subject has `subject_length` letters, and
-// `subject_letters(from, to)` gives its letters `[from, to)` in uppercase; `held`: they are
-// another sequence's, whose record the writers write for the subject (`context_rows_into`).
+// `subject_letters(from, to)` gives its letters `[from, to)` in uppercase.
 #[cfg(test)]
 fn displayed_rows(
     hsp: &BlastnHsp,
     query: QueryRecord<'_>,
-    subject: (usize, bool),
+    subject_length: usize,
     subject_letters: impl FnOnce(usize, usize) -> Vec<u8>,
 ) -> Result<(Vec<u8>, Vec<u8>)> {
     let (mut query_row, mut subject_row) = (Vec::new(), Vec::new());
     displayed_rows_into(
         hsp,
         query,
-        subject,
+        subject_length,
         subject_letters,
         &mut query_row,
         &mut subject_row,
@@ -712,12 +553,19 @@ fn displayed_rows(
 fn displayed_rows_into(
     hsp: &BlastnHsp,
     query: QueryRecord<'_>,
-    subject: (usize, bool),
+    subject_length: usize,
     subject_letters: impl FnOnce(usize, usize) -> Vec<u8>,
     query_row: &mut Vec<u8>,
     subject_row: &mut Vec<u8>,
 ) -> Result<()> {
-    context_rows_into(hsp, query, subject, subject_letters, query_row, subject_row)?;
+    context_rows_into(
+        hsp,
+        query,
+        subject_length,
+        subject_letters,
+        query_row,
+        subject_row,
+    )?;
     if hsp.query_frame < 0 {
         reverse_complement_in_place(query_row);
         reverse_complement_in_place(subject_row);
@@ -725,42 +573,18 @@ fn displayed_rows_into(
     Ok(())
 }
 
-/// The found query's letters that the rows of `hsp` read in the subject's place: those from the
-/// subject record's shift on (`BlastnHsp::subject_record_shift`; `found_rows_into`).
-fn found_subject<'a>(hsp: &BlastnHsp, found: &'a [u8]) -> &'a [u8] {
-    found.get(hsp.subject_record_shift()..).unwrap_or_default()
-}
-
-/// Which of an HSP's two rows (`displayed_rows_into`) the builder read past the end of the letters
-/// read for it, showing those positions as the gap character: the query's past its record's end
-/// (`context_letters`), the subject's past a shorter holder's or a found query's end
-/// (`row_letters::shown_subject_row`). Such a row's `-` can be a residue (`shown_rows_gaps`).
-/// So can a `-` of the letters read for a row, which hold one only where a database subject's
-/// ambiguity runs hold NCBI4na 0 or where a library caller's record has one
+/// Whether `displayed_rows_into` builds the query's row of `hsp` past the end of the query's record,
+/// where its context reaches outside the record (`ContextSpan`'s `first` or `last`), showing those
+/// positions as the gap character (`context_letters`). Such a row's `-` can be a residue
+/// (`shown_rows_gaps`). So can a `-` of the letters read for a row, which hold one only where a
+/// database subject's ambiguity runs hold NCBI4na 0 or where a library caller's record has one
 /// (`SubjectLetters::gap_letters`, `query_row_gap_letters`; the FASTA reader drops a `-`,
 /// `fasta_reader::reader`'s `HyphenToIgnoreAndWarn`). Every `-` of another row is a gap of the
-/// edit script. Only `Rows::list` reads it (outfmt 0's masks), from the HSP's ranges
-/// (`PastEnd::of`): the row builders, which the tabular and XML reports share, compute nothing
-/// for it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct PastEnd {
-    pub(crate) query: bool,
-    pub(crate) subject: bool,
-}
-
-impl PastEnd {
-    /// The rows of `hsp` that `displayed_rows_into` builds past their letters' end: the query's
-    /// when its context reaches outside the record (`ContextSpan`'s `first` or `last`), the
-    /// subject's when the HSP's range ends past the `subject_length` letters read for it (a held
-    /// subject's, or a found query's `found_subject`), where `context_rows_into` fills the row
-    /// with gap characters (`row_letters::shown_subject_row`).
-    pub(crate) fn of(hsp: &BlastnHsp, query: QueryRecord<'_>, subject_length: usize) -> Self {
-        let span = context_span(hsp, query);
-        Self {
-            query: span.first + span.last > 0,
-            subject: hsp.internal_s_end_0 > subject_length,
-        }
-    }
+/// edit script. Only `Rows::list` reads it (outfmt 0's masks): the row builders, which the tabular
+/// and XML reports share, compute nothing for it.
+fn query_past_end(hsp: &BlastnHsp, query: QueryRecord<'_>) -> bool {
+    let span = context_span(hsp, query);
+    span.first + span.last > 0
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:279-300
@@ -845,13 +669,12 @@ fn context_span(hsp: &BlastnHsp, query: QueryRecord<'_>) -> ContextSpan {
 }
 
 /// The two rows in the direction of the HSP's query context (cleared first; their capacity is
-/// kept): a minus-strand HSP's rows are still to be reverse-complemented. `subject`: the number of
-/// letters of the subject's letters, and whether they are another sequence's (`held`), which
-/// alone may end before the HSP's range.
+/// kept): a minus-strand HSP's rows are still to be reverse-complemented. `subject_length`: the
+/// number of the subject's letters.
 fn context_rows_into(
     hsp: &BlastnHsp,
     query: QueryRecord<'_>,
-    (subject_length, held): (usize, bool),
+    subject_length: usize,
     subject_letters: impl FnOnce(usize, usize) -> Vec<u8>,
     query_row: &mut Vec<u8>,
     subject_row: &mut Vec<u8>,
@@ -866,28 +689,13 @@ fn context_rows_into(
         qs <= qe
             && query.offset as i64 + hsp.seqalign_query_start() >= 0
             && ss <= se
-            && (se <= subject_length || held),
+            && se <= subject_length,
         "BLASTN HSP outside its sequences"
     );
     let context = context_letters(hsp, query);
     let ungapped = [GapEditOp::Sub((qe - qs) as u32)];
     let ops = hsp.gap_info.as_deref().unwrap_or(&ungapped);
-    // A range past the letters' end is that of a subject whose record the writers take from a
-    // shorter holder (`common::database::ShownHolders::shown`, line DBID hr-2), whose letters
-    // the rows show to its end (`row_letters::shown_subject_row`: then gaps, and on the minus
-    // strand a segment that reaches its end shows none).
-    let subject = if se <= subject_length {
-        subject_letters(ss, se)
-    } else {
-        let inside = ss.min(subject_length);
-        crate::report::row_letters::shown_subject_row(
-            &subject_letters(inside, subject_length),
-            ss - inside,
-            ops,
-            hsp.query_frame < 0,
-            b'-',
-        )
-    };
+    let subject = subject_letters(ss, se);
     // The rows live in a `PairwiseHit` while the reports are written: their exact size, not
     // what growing leaves (a third more on the alignments of the BLASTN hit records). A
     // reused buffer keeps its capacity.
@@ -1016,22 +824,19 @@ fn query_row_gap_letters(hsp: &BlastnHsp, query: QueryRecord<'_>) -> bool {
 /// the gap character (`row_letters::shown_gap_columns`): a `-` in a segment of the HSP's
 /// Dense-seg where the row has letters (`RowSide::letter_segments` of its edit script, the last
 /// operation's columns first on the minus strand, where the rows are reversed). Such a `-` stands
-/// where the letters read for the row are not: past their end, or, on the minus strand, in every
-/// column of a segment that reaches past it (`row_letters::shown_subject_row`). The letters are a
-/// found query's (`found_rows_into`), a shorter holder's (`row_letters::shown_subject_row`), or
-/// the query record's for an HSP outside its context (`context_letters`). It also stands where
-/// the letters of a row hold one (`gap_letters`, the query's row and the subject's, from
-/// `query_row_gap_letters` and `subject_row_gap_letters`), which the Seq-align holds as a
-/// residue. A row that the builder did not read past its letters' end (`past_end`),
-/// and whose letters hold no `-`, shows none and is not scanned. The masks of the rows read them
+/// where the letters read for the query's row are past its record's end, for an HSP outside its
+/// context (`context_letters`, `query_past_end`), and where the letters of a row hold one
+/// (`query_row_gap_letters`, `subject_row_gap_letters`), which the Seq-align holds as a residue. A
+/// row without either (`scan_query`, `scan_subject` false) shows none and is not scanned. The masks
+/// of the rows read them
 /// (`loc_row`); the HSP's `PairwiseHit` does not keep them (`query_stored_gaps`,
 /// `subject_stored_gaps`), as nothing reads them there.
 fn shown_rows_gaps(
     hsp: &BlastnHsp,
     query_row: &[u8],
     subject_row: &[u8],
-    past_end: PastEnd,
-    gap_letters: (bool, bool),
+    scan_query: bool,
+    scan_subject: bool,
 ) -> (ColumnRuns, ColumnRuns) {
     let ungapped = [GapEditOp::Sub(query_row.len() as u32)];
     let ops = hsp.gap_info.as_deref().unwrap_or(&ungapped);
@@ -1044,12 +849,8 @@ fn shown_rows_gaps(
         }
     };
     (
-        stored(query_row, RowSide::Query, past_end.query || gap_letters.0),
-        stored(
-            subject_row,
-            RowSide::Subject,
-            past_end.subject || gap_letters.1,
-        ),
+        stored(query_row, RowSide::Query, scan_query),
+        stored(subject_row, RowSide::Subject, scan_subject),
     )
 }
 
@@ -1060,8 +861,7 @@ fn shown_rows_gaps(
 /// strand), as `x_FillLocList` places masks on it (`query_anchored::LocRow::of_ends`). Its range
 /// is the Seq-align's row's (`GetSeqStart`, `GetSeqStop`, from the Dense-seg's starts and
 /// lengths) whatever letters the row shows, and a `-` at a column of `stored`
-/// (`shown_rows_gaps`) is a residue (`query_anchored::shown_residue`): `x_FillLocList` places a
-/// mask past the end of a found query's letters on the row's `-` (line RG-KB item dbsm).
+/// (`shown_rows_gaps`) is a residue (`query_anchored::shown_residue`).
 fn loc_row<'a>(
     letters: &'a [u8],
     stored: &'a ColumnRuns,
@@ -1071,41 +871,28 @@ fn loc_row<'a>(
 }
 
 /// Sets the query's row `own` of `masks` (`HspMasks::set_row`, `loc_row`) to the masks of `shown`
-/// that meet it or the subject's row `subject` (given where the rows' Seq-ids match). The query's
-/// `shown` are disjoint and in order (`merged`), so the masks that can meet a row's span are found
-/// by binary search; those between the two rows' spans meet neither row and stay off the list
-/// (`fill_row_loc_list`).
-fn set_query_row_masks<O: Fn(usize) -> bool, R: Fn(usize) -> bool>(
+/// that meet it. The query's `shown` are disjoint and in order (`merged`), so the masks that can
+/// meet a row's span are found by binary search.
+fn set_query_row_masks<O: Fn(usize) -> bool>(
     masks: &mut crate::report::query_anchored::HspMasks,
     own: LocRow<'_, O>,
     shown: &[MaskedInterval],
-    subject: Option<LocRow<'_, R>>,
 ) {
     if shown.is_empty() {
         return;
     }
-    let meeting = |(low, high): (u64, u64)| {
-        shown.partition_point(|mask| mask.end <= low as usize)
-            ..shown.partition_point(|mask| mask.start <= high as usize)
-    };
-    let mut candidates = meeting(own.seq_range);
-    if let Some(subject) = &subject {
-        let other = meeting(subject.seq_range);
-        if candidates.is_empty() {
-            candidates = other;
-        } else if !other.is_empty() {
-            candidates = candidates.start.min(other.start)..candidates.end.max(other.end);
-        }
-    }
-    if candidates.is_empty() {
+    let (low, high) = own.seq_range;
+    let meeting = shown.partition_point(|mask| mask.end <= low as usize)
+        ..shown.partition_point(|mask| mask.start <= high as usize);
+    if meeting.is_empty() {
         return;
     }
     masks.set_row(
         0,
         0,
         own,
-        subject,
-        super::anchored::shown_masks(&shown[candidates]),
+        None::<LocRow<'_, fn(usize) -> bool>>,
+        super::anchored::shown_masks(&shown[meeting]),
     );
 }
 
@@ -1118,22 +905,17 @@ fn subject_mask_seek(ranges: impl Iterator<Item = (usize, usize)>) -> MaskSeek<u
 }
 
 /// Sets the subject's row `own` of `masks` (`HspMasks::set_row`, `loc_row`) to the masks of
-/// `shown` (`subject_mask_seek`) that meet it or the query's row `query` (given where the rows'
-/// Seq-ids match, which `x_FillLocList` tries first), in the order of the subject's list.
-fn set_subject_row_masks<O: Fn(usize) -> bool, R: Fn(usize) -> bool>(
+/// `shown` (`subject_mask_seek`) that meet it, in the order of the subject's list.
+fn set_subject_row_masks<O: Fn(usize) -> bool>(
     masks: &mut crate::report::query_anchored::HspMasks,
     own: LocRow<'_, O>,
     shown: &MaskSeek<usize>,
-    query: Option<LocRow<'_, R>>,
 ) {
     let (low, high) = own.seq_range;
-    let also = query
-        .as_ref()
-        .map(|query| (query.seq_range.0 as usize, query.seq_range.1 as usize));
-    masks.add_meeting(shown, low as usize, high as usize, also, |from, to| {
+    masks.add_meeting(shown, low as usize, high as usize, None, |from, to| {
         (from as u32, to as u32, 0)
     });
-    masks.set_row_met(1, 0, own, query);
+    masks.set_row_met(1, 0, own, None::<LocRow<'_, fn(usize) -> bool>>);
 }
 
 #[cfg(test)]

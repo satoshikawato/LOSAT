@@ -69,7 +69,7 @@ LOSAT は誤りを出す handler だけを同じ順に置いた（filtering、fo
 | `blast_aalookup.c:759-768` | overflow の cell の bank は 1024 個。release build に ASSERT は無く、使い切ると `overflow_banks` の外に書いて heap を壊す | 使い切る表は `overflow_banks_exhausted` にし、BLASTP は明示的な拒否（NCBI の欠陥、D3）。BLASTX は従来の panic のまま |
 | `blast_parameters.c:457-466`、`blast_kappa.c:2372-2384` | 予備と最後の gapped の X-drop は `(Int4)` の `MAX(double, double)` | TBLASTN の `local_extension_final_xdrop`・`local_kappa_redo_params`・予備の X-drop（`-xdrop_gap 1e9` の panic と `-xdrop_gap_final 1e9` の差を直した。`-comp_based_stats 0` の差は下の fence の行） |
 | `blast_hits.c:1224-1228`、`blast_traceback.c:425-433,1651-1686` | 部分翻訳（HSP の前後 99 塩基）の両端に fence（先頭からの翻訳も左端に）。traceback が fence に触れると subject を全翻訳でやり直し、`stat_length` は最後に翻訳した長さ | TBLASTN の `TargetTranslation::get`（`base` は符号付き、先頭からの窓の fence は位置 −1）。第 1 回の監査 TN-1（`-comp_based_stats 0` の小さい X-drop で e-value が違った） |
-| `blast_extend.c:52-57` | 対角の表の長さは query の長さ＋window を超える 2 の冪。和が 2^30 を超えると `Int4` で終わらないか回り込む | BLASTP・TBLASTX・TBLASTN は明示的な拒否（D8・D11、`app.rs` の `check_diag_table_window`。TBLASTN は 2027-01-01 から、前のバッチの報告の後） |
+| `blast_extend.c:52-57` | 対角の表の長さは query の長さ＋window を超える 2 の冪。和が 2^30 を超えると `Int4` で終わらないか回り込む | BLASTP・TBLASTX・TBLASTN・BLASTX は明示的な拒否（D8・D11、`app.rs` の `check_diag_table_window`。TBLASTN は 2027-01-01 から、前のバッチの報告の後。BLASTX も 2027-01-01 から同じ確認と文） |
 
 ## G. hit list の大きさ
 

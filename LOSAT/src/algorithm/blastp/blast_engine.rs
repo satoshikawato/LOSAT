@@ -134,10 +134,12 @@ mod phi_hooks;
 mod rps_hooks;
 // deltablast's domain search and conserved-domain PSSM (series PR, item PS13a).
 mod delta_hooks;
-pub(crate) use delta_hooks::{section_in_archive, DeltaRun, DomainFormatter};
+pub(crate) use delta_hooks::{section_in_archive, DeltaRun, DomainFormatter, DomainRun};
 // psiblast's rounds of FASTA queries (series PS, item PS5a): the round driver, reached from
 // `search_after_formatter`, and the round's outcome hook of `run_call`.
 mod psi_round;
+#[cfg(test)]
+pub(crate) use psi_round::run_delta_subjects;
 // The reads of the PSSMs at the boundaries between rounds, which decide whether psiblast's archive
 // goes on sharing another format's search (`LOSAT_X_PSIARCH`).
 pub(crate) mod archive_reads;
@@ -3229,7 +3231,7 @@ fn query_nomask_sequence(ctx: &QueryContext) -> &[u8] {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:936-951
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4305-4318
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2518-2521
-/// The outfmt 0 rows `hits` (the report's copies; the library API's records keep their letters)
+/// The outfmt 0 rows `hits` (the report's copies, or the library's: `report_write::RowMasks`)
 /// with their masks in lower case (`HspMasks::lower_row`): a query row's SEG masks of
 /// `query_masks` (`query_record_masks`), a subject row's runs of each list of `subject_masks`
 /// (the record's lower-case runs with `-lcase_masking`, `x_soft_subject::x_subject_masks`; a
@@ -5451,7 +5453,7 @@ fn answers_at_open(
 
 /// Whether a run of the arguments `args` that writes the reports of `outputs` looks the names of
 /// its subjects' taxids up (`TaxNameReads::of_formats`): asked for the database of `-db`
-/// (`open_search_database`) and for deltablast's domain database (`DeltaRun::set_settings`).
+/// (`open_search_database`) and for deltablast's domain database (`give_delta_settings`).
 fn looks_tax_names_up(
     args: &BlastpArgs,
     resolved: &ResolvedBlastpArgs,
@@ -5466,23 +5468,40 @@ fn looks_tax_names_up(
         .of_formats(outputs.formats.iter().map(|format| format.outfmt))
 }
 
+/// Gives deltablast the application's settings, with which it opens its domain database where its
+/// first domain search needs it, and whether the run looks names up (`DeltaRun::set_settings`), in
+/// a search of `-db` and of `-subject` alike: `settings`, or, in a search of records of the library
+/// (`run_local_formats`), those of its run's start (`DomainRun::with_settings`).
+fn give_delta_settings(
+    args: &BlastpArgs,
+    resolved: &ResolvedBlastpArgs,
+    settings: Option<&crate::blastinput::ncbi_environment::ApplicationSettings>,
+    outputs: &ReportOutputs<'_>,
+) {
+    let Some(delta) = resolved.delta.as_deref() else {
+        return;
+    };
+    let settings = settings.or_else(|| args.delta.as_ref()?.domain_run.settings());
+    if let Some(settings) = settings {
+        delta.set_settings(
+            settings.clone(),
+            looks_tax_names_up(args, resolved, outputs),
+        );
+    }
+}
+
 /// What the RPS programs of blastp's driver do between their options and the opening of the
 /// database (`open_search_database`), on the command line (`search_cli`) and in a search of the
-/// library (`search_database`) alike: deltablast gets the application's settings, with which it
-/// opens its domain database where its first domain search needs it, and rpsblast checks the
-/// database's frequency ratios (`rps_hooks::check_freq_ratio_file`).
+/// library (`search_database`) alike: deltablast gets the application's settings
+/// (`give_delta_settings`), and rpsblast checks the database's frequency ratios
+/// (`rps_hooks::check_freq_ratio_file`).
 fn before_database(
     args: &BlastpArgs,
     resolved: &mut ResolvedBlastpArgs,
     settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
-    if let Some(delta) = resolved.delta.as_deref() {
-        delta.set_settings(
-            settings.clone(),
-            looks_tax_names_up(args, resolved, outputs),
-        );
-    }
+    give_delta_settings(args, resolved, Some(settings), outputs);
     if resolved.rps_search.is_some() {
         rps_hooks::check_freq_ratio_file(resolved, settings, outputs.diagnostics)?;
     }
@@ -6221,6 +6240,7 @@ fn run_local_formats(
     // `-out` (`run_to_file`) is made where the command line opens it (`run`).
     outputs.open_out()?;
     let mut resolved = resolve_for_formats(&args, outputs)?;
+    give_delta_settings(&args, &resolved, None, outputs);
     // What the command line's search sets in the options handle (`open_search_database`).
     note_program_handle_sets(&args, &resolved)?;
     // The taxonomy database of the reports, where the command line asks (`open_search_database`).
@@ -15705,6 +15725,7 @@ fn prefetch_call<'a>(
         args,
         requested_formats,
         query_lengths,
+        query_frames,
         gapped_params,
         contexts,
         query_batches,
@@ -16323,7 +16344,24 @@ fn prefetch_call<'a>(
     // and its id and length are the query's (`FormatObserver::found_subjects`).
     if let (Some(hits_sink), Some(pairwise_hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref())
     {
-        hits_sink(std::sync::Arc::clone(pairwise_hits));
+        let parsed = listed_titles
+            .as_ref()
+            .map_or(records_parsed, |titles| titles.parsed.as_slice());
+        // With the lower case of outfmt 0's rows.
+        let row_masks = report_write::RowMasks {
+            args,
+            ranges,
+            query_records,
+            query_frames,
+            database,
+            names: report_write::subject_names(
+                (listed_subjects.as_ref(), database, parsed),
+                &[],
+                (shown_subjects, subject_records),
+            ),
+            shown_subjects,
+        };
+        hits_sink(row_masks.library_rows(pairwise_hits, phi_call.is_some())?);
         if let (Some(found), Some(observer)) = (found, outputs.observer.as_deref_mut()) {
             let subjects = crate::api::local_blast::FoundSubject::of_hits(pairwise_hits, |q, s| {
                 found(q, s).map(|(bioseq, _, _)| bioseq)
@@ -16333,9 +16371,6 @@ fn prefetch_call<'a>(
             }
         }
         if let Some(observer) = outputs.observer.as_deref_mut() {
-            let parsed = listed_titles
-                .as_ref()
-                .map_or(records_parsed, |titles| titles.parsed.as_slice());
             let hits = (&pairwise_hits[..], phi_occurrences.as_deref());
             post_subject_scores(
                 observer,

@@ -1026,6 +1026,14 @@ impl BlastpDatabase {
         self.taxdb.share_taxdb_of(&main.taxdb, &main.db);
     }
 
+    /// The end of a search in which this database shared `-db`'s states (`share_utf8_post_of`,
+    /// `share_taxdb_of`): it has its own again, before the run's next search starts it
+    /// (`HeldDatabase::open`) and it shares `-db`'s of that search.
+    pub(super) fn end_sharing(&mut self) {
+        self.db.end_sharing();
+        self.taxdb.end_sharing();
+    }
+
     /// The number of included sequences (`SeqDb::num_seqs`: the OIDs that the alias files'
     /// ranges and a list include, not NCBI's `GetNumSeqs`).
     pub(super) fn num_sequences(&self) -> u32 {
@@ -3134,7 +3142,7 @@ pub(super) struct ParsedSubjects {
 
 impl ParsedSubjects {
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
-    // `db_subject::RunLoads`)
+    // `db_subject::HitLoads::reaches`)
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-288
     /// The error `error` of [`Self::read`] in the reads of a call's titles, which BLASTP makes for
     /// every batch of the call at once (`ListedSubjects::read_titles`): NCBI makes a batch's reads

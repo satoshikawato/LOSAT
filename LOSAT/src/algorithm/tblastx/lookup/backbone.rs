@@ -102,8 +102,8 @@ pub(crate) fn ideal_karlin_params_of(matrix: ScoringMatrix) -> KarlinParams {
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_aalookup.h:53-67
 /// NCBI AaLookupBackboneCell. A cell of more than `AA_HITS_PER_CELL` hits keeps the cursor of its
 /// run in the overflow array in `entries[0]` (low 32 bits) and `entries[1]` (high 32 bits), read
-/// and written only by [`BackboneCell::cursor`], [`BackboneCell::set_cursor`] and
-/// [`XCell::x_cursor_at`]. NCBI's cursor and its count of overflow entries are `Int4`, which a
+/// and written only by [`BackboneCell::cursor`], [`BackboneCell::x_cursor_from`],
+/// [`BackboneCell::set_cursor`] and [`XCell::x_cursor_at`]. NCBI's cursor and its count of overflow entries are `Int4`, which a
 /// table of 2^31 overflow entries or more overflows (signed overflow; NCBI BLAST+ 2.17.0 crashes):
 /// an 8 GiB overflow array, for example `-threshold 3e9`, whose `Int4` `INT_MIN` makes every word
 /// a neighbour of every position. LOSAT's cursor holds any position of the array, in the cell's
@@ -159,6 +159,12 @@ impl BackboneCell {
         } else {
             both.rotate_left(32)
         }) as usize
+    }
+
+    /// The cursor of a cell of more than `AA_HITS_PER_CELL` hits from its first two entries.
+    #[inline(always)]
+    pub(crate) fn x_cursor_from(first: u32, second: u32) -> usize {
+        (u64::from(second) << 32 | u64::from(first)) as usize
     }
 
     /// Sets the cursor of a cell of more than `AA_HITS_PER_CELL` hits (`entries[0]` and

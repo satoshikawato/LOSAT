@@ -40,7 +40,8 @@
 //!   after it (unchanged) gives the serial `chunk_prelim_hits` element for element: the merge of a
 //!   subject's chunks and `-subject_besthit` see the same list.
 //! - Every other preliminary stage, with LOSAT_X_BNQGANY (on unless `=0`): the subjects that the
-//!   pool searches in parallel (`use_parallel`: `-db`, `-subject` with several records) and the
+//!   pool searches in parallel (`use_parallel`: `-db`, `-subject` with several records; those of a
+//!   search on one table too, which come in order, `ScanBatch::one_table`) and the
 //!   chunks of a long subject searched as tasks. The stage asks for a thread of the pool that has
 //!   nothing to do (`x_ask.rs`), first while it numbers its hits, before it sorts them: when one
 //!   came by then, the stage runs per query from its first hit, as above. Otherwise it is the owner

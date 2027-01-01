@@ -10,6 +10,7 @@
 
 use std::cell::RefCell;
 use std::fmt;
+use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -273,8 +274,11 @@ impl fmt::Display for Stopped {
 impl std::error::Error for Stopped {}
 
 thread_local! {
-    /// The signal of the library call whose code this thread runs (`enter`).
-    static CURRENT: RefCell<Option<StopSignal>> = const { RefCell::new(None) };
+    /// The signal of the library call whose code this thread runs (`enter`), whose guard takes it
+    /// back before the thread ends. Without a destructor the first use on a thread registers none
+    /// with the system (about 540 instructions in a small search).
+    static CURRENT: RefCell<ManuallyDrop<Option<StopSignal>>> =
+        const { RefCell::new(ManuallyDrop::new(None)) };
 }
 
 /// The signal of the library call that this thread runs for; `None` without one.
@@ -284,7 +288,7 @@ thread_local! {
 /// (`common::database::HeaderReader`, blastp's `x_read_shown`, `check`). A thread that the engine
 /// starts itself and that opens a pool enters its parent's first.
 pub(crate) fn current() -> Option<StopSignal> {
-    CURRENT.with(|current| current.borrow().clone())
+    CURRENT.with_borrow(|current| Option::clone(current))
 }
 
 /// [`Stopped`] once the caller of the library call that this thread runs for asked to stop: the
@@ -300,11 +304,16 @@ pub(crate) fn note(path: &'static str) {
     Stop::of(&current()).note(path);
 }
 
+/// Puts `signal` in this thread's place for it, and gives back what was there.
+fn replace(signal: Option<StopSignal>) -> Option<StopSignal> {
+    ManuallyDrop::into_inner(CURRENT.replace(ManuallyDrop::new(signal)))
+}
+
 /// This thread runs a call with `signal` until the guard is dropped, which gives the thread back
 /// the signal it had.
 pub(crate) fn enter(signal: Option<StopSignal>) -> StopGuard {
     StopGuard {
-        before: CURRENT.with(|current| current.replace(signal)),
+        before: replace(signal),
     }
 }
 
@@ -315,8 +324,7 @@ pub(crate) struct StopGuard {
 
 impl Drop for StopGuard {
     fn drop(&mut self) {
-        let before = self.before.take();
-        CURRENT.with(|current| *current.borrow_mut() = before);
+        drop(replace(self.before.take()));
     }
 }
 

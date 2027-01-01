@@ -236,9 +236,9 @@ pub(super) fn x_one_thread_error(
 ///
 /// The output is that of the blocks of `BLOCK_BYTES` (the one-thread order's) for any cut: the cut
 /// only moves where blocks end, the merge in ordinal order makes each sequence's decisions those
-/// of the one-thread loop whatever the worker's scratch searched before it (`diag_spec.rs`; not
-/// with two hits where stored soft masks are out of order), and the results are merged in ordinal
-/// order (module header). No floating-point operation changes order.
+/// of the one-thread loop whatever the worker's scratch searched before it (`diag_spec.rs`; a
+/// search that follows one table comes without `parallel`, `ScanBatch::one_table`), and the
+/// results are merged in ordinal order (module header). No floating-point operation changes order.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn x_search_blocks_cut<T, R, I, K, M>(
     database: &BlastnDatabase,

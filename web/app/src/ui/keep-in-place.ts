@@ -5,7 +5,8 @@
 //
 // One place is kept for every change: the reader's place when the reader is at a part of the page that keeps one (the
 // list of queries, the Graphic Summary, the Descriptions, the table of the HSPs, the Dot Plot: the pointer over it, or
-// the focus in it, with the list, its canvas or its rows on the screen), or else at the control that their last key was pressed on (while it has the
+// the focus in it, with the list, its canvas or its rows on the screen; the tabs of the results and the row of buttons
+// of the Alignments: the pointer over it only, pointedPlace), or else at the control that their last key was pressed on (while it has the
 // focus and is on the screen); else the place the change's caller gives (the
 // Alignments: the Range being read, which is the place the last keeping kept while nothing moved it since; the Dot Plot as
 // it is made: its section's end, for a reader below it, ResultsPanel's readBelow). So the plot
@@ -32,6 +33,8 @@ export interface PreferredPlace {
   region: () => Element | undefined;
   /** What stays put, while it is on the screen. */
   anchor: () => Element | undefined;
+  /** The reader is at it by the pointer only (pointedPlace): its region is there while the pointer is over it. */
+  pointed?: true;
 }
 const preferred = new Set<{ place: PreferredPlace }>();
 
@@ -44,16 +47,19 @@ const preferred = new Set<{ place: PreferredPlace }>();
  * reader from there all the same, until their next act.
  */
 let act: { x?: number; y?: number; over?: Element | null; focus: Element | null; scroll?: number; jumped?: true } | undefined;
-/** Where the pointer was at its last event, acts or not, and whether it rests there since: a finger leaves none behind. */
-let pointer: { x: number; y: number; rests: boolean } | undefined;
-function pointerOf(event: Event): NonNullable<typeof pointer> {
+/**
+ * Where the pointer was at its last event, acts or not, and whether it rests there since: a finger leaves none behind;
+ * and what it was over at its last act (`act`'s `over`, which a key's act does not have).
+ */
+let pointer: { x: number; y: number; rests: boolean; over: Element | null | undefined } | undefined;
+function pointerOf(event: Event, over: Element | null | undefined): NonNullable<typeof pointer> {
   const { clientX, clientY, pointerType } = event as PointerEvent;
-  return { x: clientX, y: clientY, rests: pointerType !== 'touch' };
+  return { x: clientX, y: clientY, rests: pointerType !== 'touch', over };
 }
 /** The pointer's act at `event`, over what it names (nothing: the region's box alone decides). */
 function pointerAct(event: Event, over?: Element | null): void {
   const focus = document.activeElement;
-  pointer = pointerOf(event);
+  pointer = pointerOf(event, over);
   const { x, y } = pointer;
   act = over === undefined ? { x, y, focus } : { x, y, over, focus };
 }
@@ -68,7 +74,7 @@ function onPointer(event: Event): void {
 function onPointerMove(event: Event): void {
   const { clientX, clientY, movementX, movementY } = event as MouseEvent;
   if (movementX === 0 && movementY === 0) {
-    pointer = pointerOf(event);
+    pointer = pointerOf(event, pointer?.over);
     return;
   }
   if (pointer?.x === clientX && pointer.y === clientY) return;
@@ -138,8 +144,8 @@ let listenings = 0;
 /**
  * The page listens to the reader's acts (the pointer, the wheel, the keys) from now until the returned stop, and while
  * another listening lasts. Every view whose changes keep a place (keepInPlace) listens from when it comes into the page
- * until it leaves, so that the act before any of its changes was heard: the Alignments, and the list of queries, the plots
- * and the tables by their preferred places. As the last listening ends, the page forgets the last act, and the last keeping (placeKept):
+ * until it leaves, so that the act before any of its changes was heard: the Alignments, and the list of queries, the plots,
+ * the tables and the rows of buttons by their preferred places. As the last listening ends, the page forgets the last act, and the last keeping (placeKept):
  * its place holds the view that measured it.
  */
 export function listenToReader(): () => void {
@@ -178,6 +184,24 @@ export function usePreferredPlace(place: PreferredPlace): void {
   let stop: (() => void) | undefined;
   onMounted(() => (stop = preferPlace(place)));
   onUnmounted(() => stop?.());
+}
+
+/**
+ * The place of a row of buttons (the tabs of the results, the Alignments' Previous and Next), which keeps where it is only
+ * while the pointer is over it: a click takes the button that the pointer rests on. With the focus alone in the row, the
+ * place is as without this: the button that the last key was pressed on, else the caller's (readerAnchor). The pointer is
+ * over it where it went to it, or after a wheel where its box is (as for the other places); not where a change brought it: as a file of the
+ * Alignments' Download is chosen, its list goes from under the pointer and the focus goes to Download, in the row, and
+ * the line of the file's progress brings the row under the pointer (each file took the page 33 px up, 2027-01-01).
+ */
+export function pointedPlace(row: () => Element | undefined): PreferredPlace {
+  const region = () => {
+    const element = row();
+    if (element === undefined || pointer === undefined) return undefined;
+    const { x, y, over } = pointer;
+    return (over === undefined || element.contains(over)) && isIn(element, x, y) ? element : undefined;
+  };
+  return { region, anchor: row, pointed: true };
 }
 
 /**
@@ -243,10 +267,12 @@ function onScreen(element: Element): boolean {
  * page scrolled by less than what goes cannot keep the place: at its top, the plot went a line up from under the pointer
  * as the notice lost its Cancel. So the text keeps the height it had while the reader is at a place below it, or the
  * pointer rests over one: a key, or a move of the focus, takes the reader elsewhere (readerAnchor), but a click without a
- * move still goes where the pointer is.
+ * move still goes where the pointer is. `pointed`: at the last
+ * change it was held for a row of buttons under the pointer (pointedPlace), whatever it was held for before: a click on a
+ * subject's row holds it for the Descriptions first.
  */
 let above: (() => HTMLElement | undefined) | undefined;
-let held: { element: HTMLElement; width: number } | undefined;
+let held: { element: HTMLElement; width: number; pointed: boolean } | undefined;
 const isBelow = (anchor: Element | undefined, element: Element): boolean => (topOf(anchor) ?? -Infinity) > topOf(element)!;
 /** Whether the pointer rests over a place below `element` now, with its anchor on the screen, whatever the last act was. */
 function restsBelow(element: Element): boolean {
@@ -267,8 +293,11 @@ function holdAbove(anchor: Element | undefined): void {
   if (element === undefined) return;
   const readerBelow = anchor !== undefined && isBelow(anchor, element) && placeAnchor() === anchor;
   if (!readerBelow && !restsBelow(element)) return;
+  const pointed = [...preferred].some(
+    ({ place }) => place.pointed === true && place.region() !== undefined && (anchor === undefined || anchor === place.anchor()),
+  );
   element.style.minHeight = `${element.getBoundingClientRect().height}px`;
-  held = { element, width: window.innerWidth };
+  held = { element, width: window.innerWidth, pointed };
 }
 /** The text takes the height of its words again; what is below it stays where it is, as far as the page scrolls. */
 function endHold(): void {
@@ -282,21 +311,22 @@ function endHold(): void {
   if (waiting === undefined && element.isConnected) scrollKeeping(bottom(), before);
 }
 /**
- * Ends the hold once neither the pointer nor the focus is at a place below the text, whichever was used last. It is
- * looked at whenever that may have come: at the reader's acts, a move of the focus, a scroll, a place that leaves the
+ * Ends the hold once neither the pointer nor the focus is at a place below the text, whichever was used last; the focus
+ * does not keep a hold that is for a row of buttons under the pointer (a click on a subject's row leaves it in the
+ * Descriptions, and the notice stayed 22 px too high after the pointer had left the buttons). It is looked at whenever that may have come: at the reader's acts, a move of the focus, a scroll, a place that leaves the
  * page. Not while a press keeps its control in its place: then as that press ends, with or without its click (a tap moves
  * no pointer after it); nor while a keeping waits, as what it keeps is not back under the pointer yet: then as it has
  * scrolled the page.
  */
 function endHoldOnceLeft(): void {
   if (held === undefined || waiting !== undefined || pressHeld()) return;
-  const { element } = held;
-  const focused = [...preferred].some(({ place }) => isBelow(place.anchor(), element) && place.region()?.contains(document.activeElement));
+  const { element, pointed } = held;
+  const focused = !pointed && [...preferred].some(({ place }) => isBelow(place.anchor(), element) && place.region()?.contains(document.activeElement));
   if (!focused && !isBelow(placeAnchor(), element) && !restsBelow(element)) endHold();
 }
 /**
  * Holds the height of `element`, a text above the places, while the pointer or the focus is at one of them, from now
- * until the returned stop: until the pointer and the focus left them, or the window has another width.
+ * until the returned stop: until the pointer and the focus left them (endHoldOnceLeft), or the window has another width.
  */
 export function holdHeight(element: () => HTMLElement | undefined): () => void {
   const onResize = () => held !== undefined && held.width !== window.innerWidth && endHold();

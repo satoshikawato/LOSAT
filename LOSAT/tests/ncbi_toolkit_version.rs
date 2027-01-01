@@ -351,8 +351,6 @@ fn the_library_s_tools_print_the_versions_as_the_command_line() {
                         (Some(0), text.clone(), 0),
                         "{program} {words:?}"
                     );
-                } else if matches!(program, "rpsblast" | "rpstblastn") {
-                    // Not in the library.
                 } else {
                     let stderr = String::from_utf8_lossy(&output.stderr);
                     assert_eq!(output.status.code(), Some(1), "{program} {words:?}");

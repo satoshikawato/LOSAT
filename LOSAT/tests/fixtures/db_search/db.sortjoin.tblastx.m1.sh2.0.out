@@ -20,7 +20,8 @@ Length=960
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  NIdent
 
 JHT00002.1 record two                                                 268      2196   65%    7e-76  1  30%       
-JHT00001.1 record one                                                 268      3082   58%    7e-76  1  30%       
+JHT00001.1 record one                                                 268      1541   58%    7e-76  1  30%       
+JHT00001 record one again                                             268      1541   58%    7e-76  1  30%       
 
 
 >JHT00002.1 record two
@@ -418,6 +419,9 @@ Query  345  PEDAN*LQGRHGP  383
             P D N +  RH P
 Sbjct  534  PNDMNHVILRHSP  496
 
+
+>JHT00001 record one again
+Length=960
 
  Score = 268 bits (580),  Expect = 7e-76
  Identities = 100/110 (91%), Positives = 104/110 (95%), Gaps = 0/110 (0%)

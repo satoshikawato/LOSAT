@@ -487,47 +487,52 @@ const LEAKS: Readonly<Record<string, Leak>> = {
 /** Leaves the page, so it comes after the others. */
 const NAVIGATION: Leak = { reports: PROXY, send: ({ address, marker }) => location.assign(`${address}?${marker}`) };
 
-test('control: each check reports each kind of leak', async ({ page, net, browserName }) => {
-  // The site's own service worker does nothing here: it would answer a leak to `/` from the release that it keeps.
-  net.serveScript(SERVICE_WORKER_PATH, '// nothing');
-  await navigate(page, '/');
-  await expect(page.getByTestId('search-panel')).toBeVisible();
-  expect(net.take()).toEqual([]);
-  net.serveScript(WORKER, `onmessage = ({ data }) => fetch(data.address, { method: 'POST', body: data.marker });`);
-  net.serveScript(NESTED_WORKER, `onmessage = ({ data }) => new Worker('${WORKER}').postMessage(data);`);
-  net.serveScript(
-    SERVICE_WORKER,
-    `oninstall = (event) => event.waitUntil(Promise.allSettled([
-      fetch('/leak/service-worker/?${MARKER.word}'),
-      fetch('https://rest.uniprot.org/leak/away-service-worker/?${MARKER.word}'),
-    ]));`,
-  );
+test.describe(() => {
+  // Its leaks are requests that are stopped, whose errors nothing in them catches.
+  test.use({ throwsItself: true });
 
-  const problems: Problem[] = [];
-  /** The reports of one kind of leak, each `<check> <source>`. */
-  const reported = (kind: string, { names }: Leak): string[] =>
-    problems.filter(({ what }) => (names === undefined ? what.includes(`/leak/${kind}/`) : names.test(what))).map(({ check, seenBy }) => `${check} ${seenBy}`);
-  const sendAll = async (leaks: Readonly<Record<string, Leak>>): Promise<void> => {
-    for (const [kind, { send, marker = MARKER.word }] of Object.entries(leaks)) await page.evaluate(send, { address: `/leak/${kind}/`, marker });
-    await expect
-      .poll(() => {
-        problems.push(...net.take());
-        return Object.entries(leaks).flatMap(([kind, leak]) =>
-          leak.not === browserName
-            ? []
-            : leak.reports.filter((report) => !reported(kind, leak).some((text) => text.startsWith(report))).map((report) => `${kind}: ${report}`),
-        );
-      }, { message: 'the reports that did not come', timeout: 30_000 })
-      .toEqual([]);
-  };
-  await sendAll(LEAKS);
-  await sendAll({ navigation: NAVIGATION });
-  expect(reported('unmarked', LEAKS['unmarked']!).filter((report) => report.startsWith('marker'))).toEqual([]);
-  expect(problems.filter(({ check, what }) => check === 'allow-list' && what.startsWith(`GET ${ORIGIN}/:`))).toEqual([]);
+  test('control: each check reports each kind of leak', async ({ page, net, browserName }) => {
+    // The site's own service worker does nothing here: it would answer a leak to `/` from the release that it keeps.
+    net.serveScript(SERVICE_WORKER_PATH, '// nothing');
+    await navigate(page, '/');
+    await expect(page.getByTestId('search-panel')).toBeVisible();
+    expect(net.take()).toEqual([]);
+    net.serveScript(WORKER, `onmessage = ({ data }) => fetch(data.address, { method: 'POST', body: data.marker });`);
+    net.serveScript(NESTED_WORKER, `onmessage = ({ data }) => new Worker('${WORKER}').postMessage(data);`);
+    net.serveScript(
+      SERVICE_WORKER,
+      `oninstall = (event) => event.waitUntil(Promise.allSettled([
+        fetch('/leak/service-worker/?${MARKER.word}'),
+        fetch('https://rest.uniprot.org/leak/away-service-worker/?${MARKER.word}'),
+      ]));`,
+    );
 
-  // What a second source still says of these requests is not a problem that the test left unread.
-  await page.context().close();
-  net.take();
+    const problems: Problem[] = [];
+    /** The reports of one kind of leak, each `<check> <source>`. */
+    const reported = (kind: string, { names }: Leak): string[] =>
+      problems.filter(({ what }) => (names === undefined ? what.includes(`/leak/${kind}/`) : names.test(what))).map(({ check, seenBy }) => `${check} ${seenBy}`);
+    const sendAll = async (leaks: Readonly<Record<string, Leak>>): Promise<void> => {
+      for (const [kind, { send, marker = MARKER.word }] of Object.entries(leaks)) await page.evaluate(send, { address: `/leak/${kind}/`, marker });
+      await expect
+        .poll(() => {
+          problems.push(...net.take());
+          return Object.entries(leaks).flatMap(([kind, leak]) =>
+            leak.not === browserName
+              ? []
+              : leak.reports.filter((report) => !reported(kind, leak).some((text) => text.startsWith(report))).map((report) => `${kind}: ${report}`),
+          );
+        }, { message: 'the reports that did not come', timeout: 30_000 })
+        .toEqual([]);
+    };
+    await sendAll(LEAKS);
+    await sendAll({ navigation: NAVIGATION });
+    expect(reported('unmarked', LEAKS['unmarked']!).filter((report) => report.startsWith('marker'))).toEqual([]);
+    expect(problems.filter(({ check, what }) => check === 'allow-list' && what.startsWith(`GET ${ORIGIN}/:`))).toEqual([]);
+
+    // What a second source still says of these requests is not a problem that the test left unread.
+    await page.context().close();
+    net.take();
+  });
 });
 
 // The body swallows its own failures: the only one that `test.fail` can meet is that of the end of `net`.

@@ -1,0 +1,52 @@
+PHIBLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: tfp
+           23 sequences; 3,263 total letters
+
+
+Query_1 e1: The combination 13 for gap opening cost and 1 for gap extension is not supported in PHI-BLAST with matrix BLOSUM62
+ Sequence contains no data 
+
+Query_2 o: The combination 13 for gap opening cost and 1 for gap extension is not supported in PHI-BLAST with matrix BLOSUM62
+ One or more O characters replaced by X for alignment score calculations at positions 60 
+Results from round 1
+
+
+Query= e1
+
+Length=0
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 0
+
+
+  Database: tfp
+    Posted date:  Oct 30, 2026  12:55 PM
+  Number of letters in database: 3,263
+  Number of sequences in database:  23
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 13, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

@@ -31,6 +31,7 @@ use super::program::Program;
 use super::search::Search;
 use super::start::{CallStart, Opening, RunLog, RunSink};
 use super::view::SubjectRow;
+use crate::algorithm::blastp::args::BlastpApp;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::blastinput::packed_records::PackedSide;
@@ -637,7 +638,8 @@ fn query_loc(command: &Commands) -> Option<&std::ffi::OsStr> {
         Commands::Psiblast(a) => a.query_loc.as_deref(),
         Commands::Rpsblast(a) => a.query_loc.as_deref(),
         Commands::Rpstblastn(a) => a.query_loc.as_deref(),
-        Commands::Deltablast(_) | Commands::Makedb(_) | Commands::Rpsbproc(_) => None,
+        Commands::Deltablast(a) => a.query_loc.as_deref(),
+        Commands::Makedb(_) | Commands::Rpsbproc(_) => None,
     }
 }
 
@@ -665,7 +667,8 @@ fn num_threads(command: &Commands) -> usize {
         Commands::Psiblast(a) => a.num_threads,
         Commands::Rpsblast(a) => usize::try_from(a.num_threads.max(1)).unwrap_or(1),
         Commands::Rpstblastn(a) => usize::try_from(a.num_threads.max(1)).unwrap_or(1),
-        Commands::Deltablast(_) | Commands::Makedb(_) | Commands::Rpsbproc(_) => 1,
+        Commands::Deltablast(a) => a.num_threads,
+        Commands::Makedb(_) | Commands::Rpsbproc(_) => 1,
     }
 }
 
@@ -686,7 +689,8 @@ fn count_options(command: &Commands) -> [Option<usize>; 3] {
         Commands::Psiblast(a) => [a.max_target_seqs, a.num_descriptions, a.num_alignments],
         Commands::Rpsblast(a) => [a.max_target_seqs, a.num_descriptions, a.num_alignments],
         Commands::Rpstblastn(a) => [a.max_target_seqs, a.num_descriptions, a.num_alignments],
-        Commands::Deltablast(_) | Commands::Makedb(_) | Commands::Rpsbproc(_) => [None; 3],
+        Commands::Deltablast(a) => [a.max_target_seqs, a.num_descriptions, a.num_alignments],
+        Commands::Makedb(_) | Commands::Rpsbproc(_) => [None; 3],
     }
 }
 
@@ -702,7 +706,8 @@ fn formatting_of(command: &Commands) -> Option<&crate::blastinput::report_counts
         Commands::Psiblast(a) => Some(&a.formatting),
         Commands::Rpsblast(a) => Some(&a.formatting),
         Commands::Rpstblastn(a) => Some(&a.formatting),
-        Commands::Deltablast(_) | Commands::Makedb(_) | Commands::Rpsbproc(_) => None,
+        Commands::Deltablast(a) => Some(&a.formatting),
+        Commands::Makedb(_) | Commands::Rpsbproc(_) => None,
     }
 }
 
@@ -726,7 +731,8 @@ pub(crate) fn report_counts_of(
 
 /// The cuts by which the output formats `numbers` (the formats of one hit list size, in the order
 /// in which their search writes them) are searched with others (`BlastpApp::search_cuts`:
-/// psiblast's, rpsblast's and rpstblastn's lists; the other programs' are not cut), the archive's
+/// psiblast's, deltablast's, rpsblast's and rpstblastn's lists; the other programs' are not cut),
+/// the archive's
 /// join decided by the options of `command` (`BlastpArgs::archive_joins`; options that do not
 /// convert keep the archive's own search, which then fails as the formats' searches do) where it
 /// may join (`may_join`; else it keeps its own search, the cuts of `LOSAT_X_PSIARCH=0`).
@@ -735,7 +741,7 @@ fn cuts_of(
     numbers: &[i32],
     may_join: bool,
 ) -> Vec<crate::algorithm::blastp::args::ListCut> {
-    use crate::algorithm::blastp::args::{BlastpApp, ListCut};
+    use crate::algorithm::blastp::args::ListCut;
     match command {
         Commands::Psiblast(args) => BlastpApp::Psiblast.search_cuts(numbers, || {
             may_join
@@ -749,7 +755,15 @@ fn cuts_of(
         Commands::Rpsblast(_) | Commands::Rpstblastn(_) => {
             BlastpApp::Rpsblast.search_cuts(numbers, || false)
         }
-        _ => vec![ListCut::Uncut; numbers.len()],
+        // Its archives join no other format's search (`BlastpArgs::archive_join`).
+        Commands::Deltablast(_) => BlastpApp::Deltablast.search_cuts(numbers, || false),
+        Commands::Blastp(_)
+        | Commands::Tblastn(_)
+        | Commands::Blastn(_)
+        | Commands::Tblastx(_)
+        | Commands::Blastx(_)
+        | Commands::Makedb(_)
+        | Commands::Rpsbproc(_) => vec![ListCut::Uncut; numbers.len()],
     }
 }
 
@@ -857,13 +871,24 @@ pub(super) fn grouped(
         .collect()
 }
 
-/// Whether the search of the format `outfmt` with the options of `command` counts its identities
-/// again for its reports, where a search takes one answer for all its formats: rpsblast
-/// (`rps_counts_again`). `None` for the other programs.
-fn counts_identities_again(command: &Commands, outfmt: &str) -> Option<bool> {
-    use crate::algorithm::blastp::{args::BlastpApp, blast_engine::rps_counts_again};
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:360-362,409-418
+/// The answer of the format `outfmt` (its number `number`) by which a search with the options of
+/// `command`, which takes one answer for all its formats, is searched apart from the formats of the
+/// other answer (`call_groups`):
+///
+/// - rpsblast: whether the search counts its identities again for its reports (`rps_counts_again`);
+/// - deltablast: whether the format is the archive (outfmt 11), for which NCBI's run of one round
+///   makes no domain section and its run of more writes them as pairwise reports
+///   (`blast_engine::section_in_archive`, one answer for a search's sections). Only the organism
+///   report (outfmt 18) would share its search (`BlastpApp::search_cuts`).
+///
+/// `None` for the other programs.
+fn searched_apart_by(command: &Commands, outfmt: &str, number: i32) -> Option<bool> {
+    use crate::algorithm::blastp::blast_engine::rps_counts_again;
+    use crate::blastinput::app::output_format::ARCHIVE_FORMAT;
     match command {
         Commands::Rpsblast(_) => Some(rps_counts_again(BlastpApp::Rpsblast, outfmt)),
+        Commands::Deltablast(_) => Some(number == ARCHIVE_FORMAT),
         Commands::Blastp(_)
         | Commands::Tblastn(_)
         | Commands::Blastn(_)
@@ -871,7 +896,6 @@ fn counts_identities_again(command: &Commands, outfmt: &str) -> Option<bool> {
         | Commands::Blastx(_)
         | Commands::Psiblast(_)
         | Commands::Rpstblastn(_)
-        | Commands::Deltablast(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => None,
     }
@@ -879,12 +903,12 @@ fn counts_identities_again(command: &Commands, outfmt: &str) -> Option<bool> {
 
 // No NCBI counterpart: the command line writes one format per run.
 /// The one producer of the searches of a library call of `formats` (their `-outfmt` numbers
-/// `numbers`): the groups of `search_groups`, each whose formats `counts_identities_again` answers
-/// in two ways as two searches, the first format's first: with a masked query the two count other
-/// identities, and each format shows those of its run alone.
+/// `numbers`): the groups of `search_groups`, each whose formats `searched_apart_by` answers in two
+/// ways as two searches, the first format's first, so that each format shows what its run alone
+/// shows: rpsblast's identities of a masked query, deltablast's domain sections.
 fn call_groups(command: &Commands, formats: &[&str], numbers: &[i32]) -> Vec<Vec<usize>> {
     let groups = search_groups(command, numbers, None);
-    let answer = |position: usize| counts_identities_again(command, formats[position]);
+    let answer = |position: usize| searched_apart_by(command, formats[position], numbers[position]);
     let mut split = Vec::with_capacity(groups.len());
     for group in groups {
         let first = group.first().and_then(|&position| answer(position));
@@ -995,13 +1019,16 @@ pub(super) fn run_local(
     run_end(result.and_then(|()| pssm_streams.map_or(Ok(()), |streams| streams.end())))
 }
 
-/// The PSSM streams of psiblast's `command` where its call is a run of its own
+/// The PSSM streams of psiblast's or deltablast's `command` where its call is a run of its own
 /// (`PssmCheckScope::Call`); the batches of `run_batches` share the run's, which the batches end
 /// after the last (`batches::Batches`).
 fn own_pssm_streams(command: &Commands) -> Option<crate::algorithm::psiblast::pssm::PssmVersions> {
     use crate::algorithm::psiblast::pssm::PssmCheckScope;
     match command {
         Commands::Psiblast(args) if args.pssm_check == PssmCheckScope::Call => {
+            Some(args.pssm_versions.clone())
+        }
+        Commands::Deltablast(args) if args.pssm_check == PssmCheckScope::Call => {
             Some(args.pssm_versions.clone())
         }
         _ => None,
@@ -1086,7 +1113,11 @@ pub(crate) fn search_database(
             let args = args.into_blastx_args()?;
             run_local_database_blastx(args, query, end, settings, &mut databases.blastx, outputs)
         }
-        Commands::Deltablast(_) | Commands::Makedb(_) | Commands::Rpsbproc(_) => {
+        Commands::Deltablast(args) => {
+            let args = deltablast_args(args, outputs)?;
+            run_local_database_blastp(args, query, end, settings, &mut databases.blastp, outputs)
+        }
+        Commands::Makedb(_) | Commands::Rpsbproc(_) => {
             unreachable!("Program::parse admits the search programs only")
         }
     }
@@ -1153,8 +1184,11 @@ fn run_local_entry(
             let args = psiblast_args(args, outputs)?;
             run_local_blastp(args, query, end, subject, "", "", outputs)
         }
+        Commands::Deltablast(args) => {
+            let args = deltablast_args(args, outputs)?;
+            run_local_blastp(args, query, end, subject, "", "", outputs)
+        }
         Commands::Rpsblast(_)
-        | Commands::Deltablast(_)
         | Commands::Rpstblastn(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => {
@@ -1172,16 +1206,38 @@ fn psiblast_args(
     args: crate::algorithm::psiblast::PsiblastArgs,
     outputs: &ReportOutputs<'_>,
 ) -> anyhow::Result<crate::algorithm::blastp::args::BlastpArgs> {
+    check_outfmts(args.out.as_deref(), outputs, BlastpApp::Psiblast)?;
+    args.into_blastp_args()
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:236-242
+/// blastp's arguments for deltablast's search (`DeltablastArgs::into_blastp_args`), after LOSAT's
+/// refusals of each requested format.
+fn deltablast_args(
+    args: crate::algorithm::deltablast::DeltablastArgs,
+    outputs: &ReportOutputs<'_>,
+) -> anyhow::Result<crate::algorithm::blastp::args::BlastpArgs> {
+    check_outfmts(args.out.as_deref(), outputs, BlastpApp::Deltablast)?;
+    args.into_blastp_args()
+}
+
+/// LOSAT's refusals of each requested format in a search of `app` with psiblast's options
+/// (`PsiblastArgs::check_outfmt`), `out` its `-out`.
+fn check_outfmts(
+    out: Option<&std::path::Path>,
+    outputs: &ReportOutputs<'_>,
+    app: BlastpApp,
+) -> anyhow::Result<()> {
     for format in &outputs.formats {
         // The library writes no search strategy file (`search::validate`).
         crate::algorithm::psiblast::PsiblastArgs::check_outfmt(
             format.outfmt,
-            format.side_out(args.out.as_deref()),
+            format.side_out(out),
             false,
-            crate::algorithm::blastp::args::BlastpApp::Psiblast,
+            app,
         )?;
     }
-    args.into_blastp_args()
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2800-2803
@@ -1610,7 +1666,7 @@ fn searches(
     if groups.len() > 1 {
         if let Some(option) = pssm_file_option(command) {
             return Err(Error::Argv(format!(
-                "{option} is not accepted by the library API with formats that take two searches (two hit list sizes, or psiblast's outfmt 5 and 13 to 16, its outfmt 18, or its outfmt 11 where it does not share another format's search, each with other formats): the PSSM files are one search's; search those formats in calls of their own"
+                "{option} is not accepted by the library API with formats that take two searches (two hit list sizes, or psiblast's or deltablast's outfmt 5 and 13 to 16, its outfmt 18, or its outfmt 11 where it does not share another format's search, each with other formats): the PSSM files are one search's; search those formats in calls of their own"
             ).into()));
         }
     }
@@ -1619,13 +1675,15 @@ fn searches(
 
 // No NCBI counterpart: the command line writes one format per run, so one search writes its PSSM
 // files; the library's call of formats that take two searches searches twice (`call_groups`).
-/// The PSSM file option (`-out_pssm`, else `-out_ascii_pssm`) of a psiblast search that can write
-/// one (`PsiblastPssmOptions::writes_files`).
+/// The PSSM file option (`-out_pssm`, else `-out_ascii_pssm`) of a psiblast or deltablast search
+/// that can write one (`PsiblastPssmOptions::writes_files`).
 fn pssm_file_option(command: &Commands) -> Option<&'static str> {
-    let Commands::Psiblast(args) = command else {
-        return None;
+    let args = match command {
+        Commands::Psiblast(args) => args.clone().into_blastp_args(),
+        Commands::Deltablast(args) => args.clone().into_blastp_args(),
+        _ => return None,
     };
-    let options = args.clone().into_blastp_args().ok()?.psiblast_pssm?;
+    let options = args.ok()?.psiblast_pssm?;
     options.writes_files().then(|| {
         if options.out_pssm.is_some() {
             "-out_pssm"
@@ -2224,7 +2282,7 @@ pub(super) fn records(
             let counts = record.query_range_lengths(0);
             // The RPS programs' hits may keep the identities of the searched letters, which are
             // fewer where the query is masked (rpsblast's in the searches that do not count them
-            // again, `counts_identities_again`), and have the positives of outfmt 0: the record
+            // again, `searched_apart_by`), and have the positives of outfmt 0: the record
             // counts both on the rows, as the tables do, whose positives are the identities. The
             // query's row shows its masked letters in lower case
             // (`blastx::report::lower_row_masks`); the tables count them as the letters they are.
@@ -2246,7 +2304,8 @@ pub(super) fn records(
                 | Program::Blastx
                 | Program::Tblastn
                 | Program::Tblastx
-                | Program::Psiblast => None,
+                | Program::Psiblast
+                | Program::Deltablast => None,
             };
             // BLASTN's hits have no positives: its reports show the identities.
             let (num_ident, num_positives) =
@@ -2310,8 +2369,9 @@ pub(super) fn records(
 ///
 /// Each report is what the command line writes to `-out` for that `-outfmt` alone: the formats
 /// are grouped by hit list size and by the cut of the hit lists (`call_groups`), one search per
-/// group, so a run with `-num_descriptions` or `-num_alignments`, and psiblast's outfmt 5 or 11
-/// with other formats, may search twice. The outfmt 11 and 18 of rpsblast and rpstblastn are a
+/// group, so a run with `-num_descriptions` or `-num_alignments`, and psiblast's or deltablast's
+/// outfmt 5 or 11 with other formats, may search twice. deltablast's outfmt 11 is always a search of
+/// its own. The outfmt 11 and 18 of rpsblast and rpstblastn are a
 /// search of their own; of rpsblast's other formats, those that count the identities again (0 to 7
 /// without a field list, 13 to 16) and those that do not (field lists, 8, 9, 10, 12, 20) are one
 /// search each. The HSP records, the statistics and the search messages are those of the first

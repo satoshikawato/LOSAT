@@ -67,6 +67,15 @@ pub enum BlastpApp {
     Deltablast,
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:236-242
+/// The size of deltablast's query batches: it reads `BATCH_SIZE` (an error of its value stops every
+/// run) and searches batches of one query only with more than one round (`more_rounds`;
+/// `-num_iterations` 0 too reads batches of the size).
+pub(crate) fn deltablast_query_batch_size(more_rounds: bool) -> Result<u32> {
+    let size = crate::blastinput::app::query_batch_size(10000)?;
+    Ok(if more_rounds { 1 } else { size })
+}
+
 impl BlastpApp {
     /// Whether the app runs psiblast's rounds and PSSM searches: psiblast and deltablast.
     pub fn is_psi(self) -> bool {
@@ -1138,17 +1147,11 @@ impl ResolvedBlastpArgs {
         match self.app {
             BlastpApp::Blastp => crate::blastinput::app::query_batch_size(10000),
             BlastpApp::Psiblast => Ok(1),
-            // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:236-242
-            // deltablast reads `BATCH_SIZE` (an error of its value stops every run) and searches
-            // batches of one query only with more than one round (`-num_iterations` 0 too reads
-            // batches of the size).
-            BlastpApp::Deltablast => {
-                let size = crate::blastinput::app::query_batch_size(10000)?;
-                Ok(match self.psi_rounds.as_ref() {
-                    Some(plan) if plan.num_iterations > 1 => 1,
-                    _ => size,
-                })
-            }
+            BlastpApp::Deltablast => deltablast_query_batch_size(
+                self.psi_rounds
+                    .as_ref()
+                    .is_some_and(|plan| plan.num_iterations > 1),
+            ),
             // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/rpsblast_args.cpp:141-144
             // (`eRPSBlast` takes the default of `GetQueryBatchSize`, 10000, or `BATCH_SIZE`.)
             BlastpApp::Rpsblast => crate::blastinput::app::query_batch_size(10000),

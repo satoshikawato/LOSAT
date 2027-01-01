@@ -55,7 +55,7 @@
 //! last write, where the host gives one. Not seen are:
 //!
 //! - a file rewritten while a call runs, as `run` does not see it (the next call does; but a running
-//!   call of rpsblast or rpstblastn can read profile files that have changed);
+//!   call of rpsblast, rpstblastn or deltablast can read profile files that have changed);
 //! - a file rewritten so that all of these stay the same: a write of the same size in the same
 //!   tick of the file system's clock as the one before; on Windows and WASI also one that sets the
 //!   old times again.
@@ -206,8 +206,9 @@ impl InputRecords {
 /// A call that finds the database changed on disk since it was opened (rebuilt, moved away, a
 /// volume or an alias file added, an id list edited) opens it again, so its result, or its error,
 /// is that of a search made at that moment. A file rewritten while a call reads it is not seen
-/// before the next call (but a running call of rpsblast or rpstblastn can read profile files that
-/// have changed). A call that fails leaves the session usable; where the system refused to open or
+/// before the next call (but a running call of rpsblast, rpstblastn or deltablast can read profile
+/// files that have changed). The opening opens `-db` alone: deltablast's domain database (`-rpsdb`)
+/// is opened by the first call, which fails where it is missing. A call that fails leaves the session usable; where the system refused to open or
 /// to read a file of the database, the next call opens the database again.
 ///
 /// A relative name of the database stays the one of the opening's working directory. A relative

@@ -72,7 +72,7 @@ use crate::algorithm::blastn::lookup::{NaLookupTable, PvDirectLookup, TwoStageLo
 use crate::algorithm::blastn::x_subject_store::x_blastna_into;
 use crate::blastinput::db_mask::ResolvedMask;
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::core::score_limit::{past_limit, score_limit_error};
+use crate::core::score_limit::{past_limit, score_limit_error, INT4_LETTERS};
 use crate::utils::threading::SearchPool;
 
 /// What the preliminary search of a subject reads of its batch, in groups below. Built once per
@@ -1365,7 +1365,11 @@ fn merge_chunk_list<const UNGAPPED: bool>(
     combined: &mut Vec<PrelimHit>,
     hits: Vec<PrelimHit>,
 ) -> Option<Vec<PrelimHit>> {
-    let merged = if past_limit(hits[0].prelim_score) {
+    // An ungapped walk past two of the query's sentinels (`x_ungap_count`, a raw X-drop past `Int4`)
+    // can wrap to the mark's value: a score past the limit has more than `INT4_LETTERS` letters.
+    let past = |hit: &PrelimHit| !UNGAPPED || hit.prelim_se - hit.prelim_ss > INT4_LETTERS;
+    let mut marked = hits.iter().take_while(|hit| past_limit(hit.prelim_score));
+    let merged = if marked.any(past) {
         Err(score_limit_error())
     } else {
         let split = HspListSplit::Subject { offset };

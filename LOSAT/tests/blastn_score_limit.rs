@@ -114,6 +114,31 @@ fn a_score_past_the_limit_ends_the_search_with_an_error() {
     }
 }
 
+/// An X-drop past `Int4` lets the walk of q3 pass the two sentinels before it, whose sum wraps to
+/// 2^31 - 1, the mark of a score past the limit: a short hit, which the search scores again.
+#[test]
+fn a_short_hit_whose_score_wraps_to_the_limit_is_no_error() {
+    let dir = temp_support::unique_dir("blastn_score_limit_wrap");
+    let queries = [
+        ("q1", &b"GGATCACAGTCTACACTGCT"[..]),
+        ("q2", b"GTTCCGTGTCTATACGAGG"),
+        ("q3", b"GAGTCCGAGGAGAGGGTGCTTCAG"),
+    ];
+    let subject = b"GGATCACAGTCTACACTGCTCCACTCCAACCCCGGCCCCTAGAGTCCGAGGAGAGGGTGCTTCAG";
+    write_fasta(&dir.path().join("q.fa"), &queries);
+    write_fasta(&dir.path().join("s.fa"), &[("s", subject)]);
+    let line = "blastn -task blastn-short -ungapped -xdrop_ungap 1e10 -strand plus -dust no \
+                -query q.fa -subject s.fa";
+    let mut args: Vec<&str> = line.split_whitespace().collect();
+    args.extend(["-outfmt", "6 qseqid qstart qend sstart send score"]);
+    let output = losat(dir.path(), &args);
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "q1\t1\t20\t1\t20\t20\nq3\t1\t24\t42\t65\t24\n"
+    );
+}
+
 /// The scoring of `OTHERS`, for a search whose query is not its subject.
 const SCORING: &str =
     "-reward 32766 -penalty -32766 -gapopen 98298 -gapextend 65532 -evalue 1e-20 \

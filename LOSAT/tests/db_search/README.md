@@ -5148,3 +5148,16 @@ be gone, or have lost its `.reject` ending; the rows of the other programs are a
   `db.x7.bp.qid2.b1.f5.reject`, `db.x7.bp.b2.bs1.f6.reject`, `db.x7.bp.case2.b1.f6.reject`, `db.x7.bp.tax.b1.f5.reject`,
   `db.x7.s7.v.bp.map1.reject`) are read or named by that name in the tests; they are no refusals any more. Nor are
   `db.rps.rej.fo22`, `db.ol.rps.rej.only2w` and `db.ol.rps.rej.no2w`, whose names keep `.rej.`.
+- `dbmaskp/own_a`, `own_b`, `own_s` (each `gb|KPA00001.1|`; `own_a` and `own_b` hold a filler too), `own_q.faa`, `own_sq.faa` (the
+  query `gb|KPA00001.1|`): rows `db.dbmaskp.own.*`, a sequence with the database masks of another one that has its id. The masks are the
+  lower-case letters of the FASTA files. In `dbmaskp/`, for X of `a`, `b`, `s`:
+
+      convert2blastmask -in own_X.faa -parse_seqids -masking_algorithm repeat -masking_options lower \
+          -outfmt maskinfo_asn1_bin -out own_X.asnb
+      makeblastdb -in own_X.faa -dbtype prot -title own_X -out own_X -parse_seqids -mask_data own_X.asnb
+
+- `dlz/qown_lc.faa` (`sp|P01003.1|`, letters 5 to 15 in lower case) against `dlz/wdom2`, whose first profile has that id: row
+  `db.dlz.rps.own.lcase.0`. NCBI draws the query's lower case at the profile's positions
+  (class 8 of `docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2709.md`).
+- `db.id.title.blastp.ta.*`: `ids/pdupe_t` (taxid 9606), then `ids/pdupe_a` (no taxid), as `db.id.title.tblastx.ta.*` above: NCBI's own
+  run, where no bug is in play.

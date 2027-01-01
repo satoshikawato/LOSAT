@@ -1544,11 +1544,12 @@ impl<'a> XWords<'a> {
     /// letters (a, b) (`XPairTable::row`, read by `for_each_word` once for the word). The
     /// recursion's two loops there give, for the bound `score` (less `row_max[a]`), the letters i of
     /// a's sorted row with `score + row_a[i] >= threshold`, and for each the letters j of b's with
-    /// `score + row_a[i] - row_max[b] + row_b[j] >= threshold`: the pairs with `row_a[i] + row_b[j]
-    /// >= threshold - (score - row_max[b])` (the second test implies the first, `row_b[j] <=
-    /// row_max[b]`), a prefix of the row. Their cells `partial + char_a[i] * A^(w-2) + char_b[j] *
-    /// A^(w-1)` are `partial + code * A^(w-2)`. The same cells in another order within the offset,
-    /// which does not change the table (`for_each_word_in`).
+    /// `score + row_a[i] - row_max[b] + row_b[j] >= threshold`: the pairs with
+    /// `row_a[i] + row_b[j] >= threshold - (score - row_max[b])` (the second test implies the first,
+    /// `row_b[j] <= row_max[b]`), a prefix of the row. Their cells
+    /// `partial + char_a[i] * A^(w-2) + char_b[j] * A^(w-1)` are `partial + code * A^(w-2)`. The
+    /// same cells in another order within the offset, which does not change the table
+    /// (`for_each_word_in`).
     fn neighbors<Q: XQueryWord + ?Sized>(
         &self,
         row: &XPairRow,

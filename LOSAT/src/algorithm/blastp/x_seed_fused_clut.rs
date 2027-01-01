@@ -33,10 +33,11 @@
 //! (so that no loop ends at a cell's last hit, a mispredict per cell), as `q - s` and `s + diagonal
 //! offset`, by `x_lean_copy` (out of line, without a call), which stops when fewer than [`X_RUN`]
 //! of the [`X_STAGE_CAP`] places are left or the list ends; one loop (`x_stage_test`, out of line)
-//! then gives the staged hits in order to the test of `x_scan_flat_fseed_loop`: the diagonal is `(q
-//! - s) & mask` and the query offset `(q - s) + s`. A run's second half of 4 hits is read from `k +
-//! 4` only where the cell has more than 4 hits left, else from `k` again (places past the run's
-//! length, written and left unread), so that a cell of few hits does not read the line after them.
+//! then gives the staged hits in order to the test of `x_scan_flat_fseed_loop`: the diagonal is
+//! `(q - s) & mask` and the query offset `(q - s) + s`. A run's second half of 4 hits is read from
+//! `k + 4` only where the cell has more than 4 hits left, else from `k` again (places past the
+//! run's length, written and left unread), so that a cell of few hits does not read the line after
+//! them.
 //! So the hits, their order, the tests, the entries and the calls are those of
 //! `x_scan_flat_fseed_loop` (which makes its whole list before any test, too); the staged values do
 //! not depend on the table's entries. Each loop is out of line, so the others keep their code.

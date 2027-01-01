@@ -1,5 +1,4 @@
 use super::*;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 // C11 6.3.1.4: a double converts to `int` truncated toward zero when the truncated value is
 // representable; otherwise (and for NaN) the behaviour is undefined, which `int4_of` refuses.
@@ -995,7 +994,6 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
         program: "RPSTBLASTN",
     };
     let consensus = ProfileLetters::new(&setup, volume, 0);
-    let of_several = AtomicUsize::new(0);
     let shown = |results: RpsVolumeResults| -> Vec<String> {
         results
             .refused
@@ -1004,11 +1002,6 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
             .map(|(refusal, result)| match (refusal, result) {
                 (Some(refusal), None) => format!("refused: {refusal}"),
                 (None, Some(Ok(traced))) => {
-                    let lists = traced.hit_list.iter().flat_map(|list| &list.hsplist_array);
-                    let oids: Vec<u32> = lists.map(|list| list.oid).collect();
-                    // The highest profile whose PSSM was rescaled, of the lists kept or not.
-                    assert!(oids.iter().all(|&oid| Some(oid) <= traced.k_mark));
-                    of_several.fetch_add(usize::from(oids.len() > 1), Ordering::Relaxed);
                     format!("{:?} {:?}", traced.hit_list, traced.k_mark)
                 }
                 (None, Some(Err(error))) => format!("failed: {error}"),
@@ -1033,7 +1026,6 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
         .filter(|shown| shown.starts_with("Some(BlastpHitList"))
         .count();
     assert!(with_hits >= 4, "{serial:?}");
-    assert!(of_several.load(Ordering::Relaxed) >= 1, "{serial:?}");
     for threads in [2, 4] {
         let workers = RpsWorkers::new(threads);
         let parallel = crate::utils::threading::with_search_pool(threads, "RPSTBLASTN", |pool| {
@@ -1045,6 +1037,69 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
         })
         .unwrap();
         assert_eq!(parallel, serial, "{threads} threads");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// blast_traceback.c:1210-1235: without composition-based statistics each list whose rescaled PSSM
+// exists writes its profile's K, and the stream gives the lists by ordinal id (blast_hspstream.c:196-203),
+// so the K of the highest profile stays (`batch_gapped_k`), also where threads share the lists.
+// The query holds the letters of rps_mini's three profiles, the highest profile's first.
+#[test]
+#[cfg_attr(
+    not(feature = "parallel"),
+    ignore = "needs threads: a build without the parallel feature has none"
+)]
+fn the_marked_profile_is_that_of_the_last_list_at_every_thread_count() {
+    use crate::algorithm::rps_search::volumes::{ProfileLetters, RpsVolumeSet, RpsVolumeSetup};
+    let proteins = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/rps/q40.faa"),
+    )
+    .unwrap();
+    let sequences: Vec<String> = proteins
+        .split('>')
+        .filter(|record| !record.is_empty())
+        .map(|record| record.lines().skip(1).collect())
+        .collect();
+    let letters: String = [(4, 1100, 1290), (32, 0, 190), (18, 300, 480)]
+        .iter()
+        .map(|&(record, start, end): &(usize, usize, usize)| &sequences[record][start..end])
+        .collect();
+    let letters = encoded(&letters);
+    let options = RpsSearch::default();
+    let gumbel = crate::stats::spouge::lookup_protein_gumbel_params(
+        &crate::config::ProteinScoringSpec::default(),
+        1_000_000,
+    )
+    .unwrap();
+    let run = RpsRun {
+        queries: vec![cutoff_query(&letters, 20_000_000)],
+        batches: &[1],
+        cutoff_subject_length: 180,
+        ..x_drop_run(&gumbel, &options, 15.0, 25.0)
+    };
+    let (dir, db) = rps_mini("mark");
+    let volumes = RpsVolumeSet::of(&db);
+    let volume = &volumes.volumes[0];
+    let mut setup = RpsVolumeSetup::new("RPSBLAST");
+    assert!(setup.check(volume, false).unwrap().is_ok());
+    let Ok(files) = setup.reopen(volume, false).unwrap() else {
+        panic!("rps_mini opens");
+    };
+    let consensus = ProfileLetters::new(&setup, volume, 0);
+    for threads in [1, 4] {
+        crate::utils::threading::with_search_pool(threads, "RPSBLAST", |pool| {
+            let workers = RpsWorkers::new(threads);
+            let results = run.search_volume(&files, &consensus, pool, &workers);
+            let traced = results.all()?.remove(0);
+            let hit_list = traced.hit_list.expect("the query has hits");
+            let mut oids: Vec<u32> = hit_list.hsplist_array.iter().map(|list| list.oid).collect();
+            oids.sort_unstable();
+            assert_eq!(oids, [0, 1, 2], "{threads} threads");
+            assert_eq!(traced.k_mark, Some(2), "{threads} threads");
+            Ok(())
+        })
+        .unwrap();
     }
     let _ = std::fs::remove_dir_all(dir);
 }

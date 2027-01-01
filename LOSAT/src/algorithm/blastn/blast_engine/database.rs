@@ -2624,6 +2624,7 @@ where
         let found: Vec<Result<Option<Traced<R>>>> = pool.install(|| {
             listed
                 .par_iter()
+                .with_max_len(1)
                 .map(|entry| {
                     // The lock is released before a new scratch is made.
                     let held = idle().pop();

@@ -7674,16 +7674,20 @@ Scheduling (each value computed by one thread with the original function; order 
   subject frame once with the batch's table: 0.99 (47.33 ->
   46.91 s). Joined the strict set on these timings (no case slower; Owner decision of 2026-10-17 that
   the branch-free scans of blastp / blastx / tblastx join the set once each shows no loss).
-- `LOSAT_X_TBXCELLCOPY=1` TBLASTX (speed; in the strict set from the pull request that added it, 2027-01-01, on by
-  default; `=0` turns it off; `tblastx/x_scan_bf.rs` `x_copy_block`): wherever a compacted group table of the unit
-  path is scanned (the tables of short queries; the reference frame loop's keep the full backbone and the copy of
-  `x_scan_one_range_bf`), at every word size and on every target. The scan branched, for every candidate word, on
-  whether the cell's hits are its own entries or a run of the overflow array, a branch that is hard to predict. Now
+- `LOSAT_X_TBXCELLCOPY=1` TBLASTX, TBLASTN, BLASTX (speed; in the strict set from the pull request that added it,
+  2027-01-01, on by default; `=0` turns it off; `tblastx/x_scan_bf.rs` `x_copy_block`): wherever a compacted group table of
+  TBLASTX's unit path is scanned (the tables of short queries), and, since 2027-01-02, in the branch-free scan of a table of
+  the full backbone (`tblastx/x_aascan_bf.rs` `x_scan_one_range_bf`: TBLASTN's units and BLASTX's direct loop
+  where the scan on presence bytes does not run, that is at `-word_size 2` and `4`, and at 3 for tables that are not
+  sparse on CPUs without its vector forms; TBLASTX's reference frame loop), on every target. The scans branched, for
+  every candidate word, on whether the cell's hits are its own entries or a run of the overflow array, a branch that is hard to predict. Now
   the hits of a block of 256 words are copied in two steps: the four integers of every candidate's cell (its entries
   and its count) are written as four pairs, and the place of the pairs of a cell of more than three hits is listed;
   then the runs of the listed cells are written in those places, four pairs at a time, with the cursor and the count
-  read back from the pairs of the first step. The candidates and the rank that finds a word's cell are as before, no
-  table is added, and nothing is written past the three entries the offset arrays have after their end. Every call
+  read back from the pairs of the first step. Since 2027-01-02 the cells before a block's first run are copied one after
+  the other, so a table whose cells nearly all hold their hits pays for no second step, and the first 16 hits of a run
+  (until then 8) are written without a branch on their number. The candidates and the rank that finds a
+  word's cell are as before, no table is added, and nothing is written past the three entries the offset arrays have after their end. Every call
   returns NCBI's pairs and scan range (tests `x_scan_compact_equals_ncbi_scan_on_made_tables`, words of 1 to 4
   letters, and `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects`, against `s_blast_aa_scan_subject`;
   `tests/tblastx_cell_copy.rs` for whole searches). `LOSAT_X_STATS` prints `[X_STATS] TBXCELLCOPY calls=`. The same
@@ -7698,6 +7702,7 @@ Scheduling (each value computed by one thread with the original function; order 
   to 0.97; at `-word_size 4` with 1,500 bases ×0.79 to 0.83 and ×0.72 to 0.79, with five ×0.82 to 0.83 and ×0.90 to
   0.91, with 300 bases ×0.98 to 1.00 and ×0.91 to 0.98; at `-word_size 2` with 300 bases ×0.85 to 0.86 and ×0.86. Max
   RSS ×0.998 to 1.008.
+  @MEASURED@
 - `LOSAT_X_TBXSCANBYTE=1` TBLASTX (speed; in the strict set from the pull request that added it,
   2026-11-16, on by default; `=0` turns it off; `tblastx/x_scan_bf.rs` `x_scan_subject_byte`): the
   unit path's group tables of the full backbone, those `LOSAT_X_TBXSCANBF` leaves to NCBI's loop

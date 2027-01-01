@@ -1180,7 +1180,7 @@ fn two_hits_with_the_querys_pdb_id_are_each_their_own_record() {
 // BLASTN: a `-subject` record whose Seq-id two queries of its batch have is written with its own ids,
 // title and letters in every format: gb|KCW91004| (for gb|KCW91004.1| and gb|KCW91004.2|, of which
 // NCBI BLAST+ 2.17.0 takes one for it, the archive too) and gi|91008|lcl|kcd8 (for two queries
-// lcl|kcd8, row `db.x76.blastn.disp_several.f0`: a query's title in outfmt 0).
+// lcl|kcd8, row `db.x76.blastn.disp_several.db.f0`: a query's title in outfmt 0).
 #[test]
 fn a_subject_record_with_two_queries_id_is_shown_as_itself() {
     for (query, id, line) in [

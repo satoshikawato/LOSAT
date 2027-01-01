@@ -300,7 +300,8 @@ fn blastx_and_tblastn_refuse_a_query_and_a_subject_with_one_id() {
 // (generated id `lcl|Subject_1`) found by the query `>Subject_1 a`, and the record
 // `lcl|Subject_1 subjtitle` found by the query `lcl|Subject_1 later`. The rows
 // `db.x76.blastp.gen.f0` and `db.x76.blastp.subj1_titled.f0` hold NCBI's bytes. BLASTN shows the
-// record's own title, or the one that is made for a record without a title.
+// record's own title, and none for a record without one (row `db.x76.blastn.gen.f0`): NCBI makes the title
+// `unnamed protein product` for a protein record alone.
 #[test]
 fn outfmt_0_shows_a_subject_with_a_query_s_id_with_its_own_title_in_blastn_the_query_s_in_blastp() {
     for &(program, query_letters, subject_letters) in &PROGRAMS[..2] {
@@ -311,7 +312,7 @@ fn outfmt_0_shows_a_subject_with_a_query_s_id_with_its_own_title_in_blastn_the_q
                 ["Subject_1 qtitle"],
                 [""],
                 "qtitle",
-                "unnamed protein product",
+                if own { "" } else { "unnamed protein product" },
             ),
             (
                 "titled0",
@@ -348,8 +349,9 @@ fn outfmt_0_shows_a_subject_with_a_query_s_id_with_its_own_title_in_blastn_the_q
                 .iter()
                 .position(|line| line.starts_with("Sequences producing significant alignments:"))
                 .unwrap_or_else(|| panic!("{program} {tag}: {stdout}"));
-            assert!(
-                lines[table + 2].starts_with(&format!("{title} ")),
+            assert_eq!(
+                lines[table + 2][..60].trim_end(),
+                title,
                 "{program} {tag}: {stdout}"
             );
             // The other title stands at most in the line `Query= `.
@@ -1166,7 +1168,7 @@ fn of1_run(args: &[&str]) -> (i32, String, String) {
 // 81-325`) under `-parse_deflines`, NCBI BLAST+ 2.17.0's merge of formats 1 to 4 takes the two for one
 // sequence and aborts (`double free or corruption (out)`, exit 134; probes `bn.t3b.bself.f1` to `f4`).
 // BLASTN writes the subject as a sequence of its own: the report of the same search whose query has
-// another id, that id apart (NCBI writes that report for the other id, ws 2027-01-01).
+// another id, that id apart.
 #[test]
 fn blastn_writes_a_subject_that_repeats_the_query_as_a_sequence_of_its_own() {
     let dir = temp_dir("blastn_repeated_record");

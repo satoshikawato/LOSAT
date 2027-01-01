@@ -64,14 +64,13 @@ import { searchedProgram, type RunStatus, type ToolRunSnapshot } from '../../src
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine, FAKE_MARKER, fakeDatabaseLetters, fakeDatabaseTitle } from '../../src/infra/fake/fake-engine';
-import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { COUNTS_IN_USE, type CountsLocks } from '../../src/ports/counts';
 import type { DataGateway } from '../../src/ports/data';
 import type { Downloader } from '../../src/ports/download';
 import { servedHashing } from './support/hashing';
 import { MemoryOpfs } from './support/memory-opfs';
 import { DiskFile } from './support/disk-file';
-import { NodeInflater } from './support/node-inflater';
+import { testCoordinator, testData } from './support/services';
 import { renderHtml } from './support/ssr';
 import RunStatusBlock from '../../src/ui/RunStatus.vue';
 
@@ -98,28 +97,16 @@ function setup(
   countsLocks?: CountsLocks,
 ) {
   const store = new MemoryBlockStore();
-  let token = 0;
-  const data = new DataService({
-    session: { store, cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-    scanner: new FakeScanner(),
-    inflater: new NodeInflater(),
-    checker: new FakeInputChecker(),
-    letters: new FakeLetterReader(),
-    digest: sha256Hex,
-    newToken: () => `token-${++token}`,
-  });
+  const data = testData({ store });
   const saved: Array<{ fileName: string; text: string; type: string }> = [];
   const downloader: CoordinatorDeps['downloader'] = {
     save: (fileName, bytes, type) => saved.push({ fileName, text: new TextDecoder().decode(bytes), type }),
   };
-  let id = 0;
-  const coordinator = new Coordinator({
+  const coordinator = testCoordinator({
     engine,
     data: wrap(data),
     downloader,
     now: () => 1000,
-    newRunId: () => `run-${++id}`,
-    digest: sha256Hex,
     ...(dataWorkerEnded === undefined ? {} : { dataWorkerEnded }),
     ...(countsLocks === undefined ? {} : { countsLocks }),
   });

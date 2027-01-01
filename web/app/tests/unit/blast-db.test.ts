@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { sha256Hex } from 'losat';
 import type { EngineRunRequest } from 'losat/ports';
 import { Coordinator, type MadeDatabase } from '../../src/application/coordinator';
 import { holdsInputs, SearchDraft } from '../../src/application/draft';
@@ -45,13 +44,10 @@ import { countsUrl } from '../../src/domain/counts';
 import { hspTable } from '../../src/domain/hsp-table';
 import { approvedDifference } from '../../src/domain/ncbi-difference';
 import { outfmtOption } from '../../src/domain/output-format';
-import { DataService } from '../../src/infra/data/data-service';
-import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
-import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import type { DatabaseMemory, DatabaseSlot, RememberedDatabase } from '../../src/ports/db-memory';
-import { NodeInflater } from './support/node-inflater';
 import { runEnd } from './support/run-end';
+import { testCoordinator, testData, testDraft } from './support/services';
 
 const TEST_MTIME = 1_764_100_000_000;
 
@@ -766,38 +762,9 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
       runCalls.push(req);
       return origRun(req, out, onPhase);
     };
-    let token = 0;
-    const data = new DataService({
-      session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-      scanner: new FakeScanner(),
-      inflater: new NodeInflater(),
-      checker: new FakeInputChecker(),
-      letters: new FakeLetterReader(),
-      digest: sha256Hex,
-      newToken: () => `token-${++token}`,
-    });
-    const coordinator = new Coordinator({
-      engine,
-      data,
-      downloader: { save: () => undefined },
-      now: () => 1_700_000_000_000,
-      newRunId: (() => {
-        let n = 1;
-        return () => `run-${n++}`;
-      })(),
-      digest: sha256Hex,
-    });
-    const draft = new SearchDraft({
-      engine,
-      data,
-      enqueueAll: (requests) => coordinator.enqueueAll(requests),
-      runInput: (revisionIds) => coordinator.runInput(revisionIds),
-      digest: sha256Hex,
-      fetcher: { fetch: async () => ({ ok: false, reason: 'not-found' }) },
-      ...(memory === undefined ? {} : { databaseMemory: memory }),
-      now: () => 0,
-      debounceMs: 0,
-    });
+    const data = testData();
+    const coordinator = testCoordinator({ engine, data, now: () => 1_700_000_000_000 });
+    const draft = testDraft({ engine, data, coordinator, ...(memory === undefined ? {} : { databaseMemory: memory }) });
     const results = new ResultsBrowser({
       data,
       alignments: (runId, alignments) => coordinator.alignments(runId, alignments),

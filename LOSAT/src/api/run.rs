@@ -199,11 +199,12 @@ pub struct HspRecord {
     pub comp_adjust_method: Option<u8>,
     /// The aligned query row, `-` for gaps, where the search renders it. Its masked letters are in
     /// lower case where outfmt 0 shows them so: in every program but psiblast, whose rounds show
-    /// none of the query (a PHI-BLAST search does), and tblastn with a PSSM.
+    /// none of the query (its PHI-BLAST round does), and tblastn with a PSSM. To compare the letters
+    /// of the two rows, compare them in one case.
     pub query_aligned: Option<String>,
     /// The aligned subject row, `-` for gaps, where the search renders it. Its masked letters
     /// (`-lcase_masking`, `-db_soft_mask`, `-db_hard_mask`) are in lower case where outfmt 0 shows
-    /// them so (tblastn and tblastx show none of `-lcase_masking`).
+    /// them so (tblastn, tblastx and psiblast's PHI-BLAST round show none of the subjects' masks).
     pub subject_aligned: Option<String>,
 }
 

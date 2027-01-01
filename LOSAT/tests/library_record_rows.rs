@@ -2,7 +2,10 @@
 //! show the masks in lower case as the rows of `-outfmt 0` of the same call do, in every program;
 //! the tables' `qseq` and `sseq` have none, and the records' counts are those of the letters.
 
-use losat::api::{read_input_records, run_collect, validate, HspRecord, Inputs, Outcome, Program};
+use losat::api::{
+    open_session, read_input_records, run_batches, run_collect, validate, HspRecord, Inputs,
+    Outcome, Program,
+};
 
 use crate::library_rps::Databases;
 use crate::support::{db_search, fasta};
@@ -82,7 +85,7 @@ fn shown(outcome: &Outcome, report: usize, hsp: &HspRecord) -> [String; 2] {
 /// letter of the query's rows and of the subjects' is in lower case as `masked` says, the table
 /// has upper case, and the record counts on its letters.
 fn check(program: Program, options: &[&str], inputs: Inputs<'_>, masked: [bool; 2]) {
-    const TABLE: &str = "6 qseq sseq gaps gapopen length";
+    const TABLE: &str = "6 qseq sseq nident positive mismatch gaps gapopen length";
     let context = format!("{program} {options:?}");
     let search = validate(program, options).unwrap_or_else(|error| panic!("{context}: {error}"));
     let run = |formats: &[&str]| {
@@ -116,7 +119,10 @@ fn check(program: Program, options: &[&str], inputs: Inputs<'_>, masked: [bool; 
         let span = table.spans[hsp.index].clone();
         if let Some(span) = span {
             let row = String::from_utf8_lossy(&table.bytes[span]);
-            let counts = format!("{}\t{}\t{}", hsp.gaps, hsp.gap_open, hsp.length);
+            let counts = format!(
+                "{}\t{}\t{}\t{}\t{}\t{}",
+                hsp.num_ident, hsp.num_positives, hsp.mismatch, hsp.gaps, hsp.gap_open, hsp.length
+            );
             assert_eq!(
                 row.trim_end(),
                 format!("{query}\t{subject}\t{counts}"),
@@ -129,6 +135,10 @@ fn check(program: Program, options: &[&str], inputs: Inputs<'_>, masked: [bool; 
     for formats in [&["6"][..], &["0"], &[TABLE], &["5"]] {
         assert_eq!(run(formats).hsps, outcome.hsps, "{context}, {formats:?}");
     }
+    // Nor on the call that takes them: one batch of queries at a time.
+    let batches = run_batches(&search, inputs).unwrap();
+    let batched: Vec<_> = batches.flat_map(|batch| batch.unwrap().hsps).collect();
+    assert_eq!(batched, outcome.hsps, "{context}, in batches");
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2495-2521
@@ -156,7 +166,8 @@ fn a_subject_sets_records_show_the_masks_of_outfmt_0() {
             [true, true],
         ),
         (Program::Blastx, &both, [true, true]),
-        // NCBI BLAST+ 2.17.0 shows no lower case of the subject here either.
+        // Nor does NCBI show the subject's: the rows e2d.tblastn.lcase.0 and sml.tblastx.slc.0 of
+        // tests/outfmt0_manifest.tsv align a lower-case run of the subject.
         (Program::Tblastn, &both, [true, false]),
         (Program::Tblastx, &both, [true, false]),
     ] {
@@ -201,8 +212,7 @@ fn a_databases_records_show_the_masks_of_outfmt_0() {
     let profiles = profiles.name("rps_mini");
     let masked = db_search("dbmaskp/ps5");
     let queries = db_search("dbmaskp/qp.faa");
-    let [mask, seg, lower] =
-        ["rps/mask.faa", "rps/w25.faa", "rps/ps15n.fna"].map(|name| fasta(name));
+    let [mask, seg, lower] = ["rps/mask.faa", "rps/w25.faa", "rps/ps15n.fna"].map(fasta);
     for (program, query, database, options, shown) in [
         (
             Program::Blastp,
@@ -244,5 +254,12 @@ fn a_databases_records_show_the_masks_of_outfmt_0() {
         let query = std::fs::read(query).unwrap();
         let records = read_input_records(&search, &query, b"").unwrap();
         check(program, options, records.database(database), shown);
+        let whole = run_collect(&search, records.database(database), &["6"]).unwrap();
+        let mut session = open_session(&search, database, &mut std::io::sink()).unwrap();
+        let again = session.run_collect(records.queries(), &["6"]).unwrap();
+        assert_eq!(
+            again.hsps, whole.hsps,
+            "{program} {options:?}, in a session"
+        );
     }
 }

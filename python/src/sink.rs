@@ -257,22 +257,19 @@ fn set_context(py: Python<'_>, error: &PyErr, earlier: PyErr) {
 /// Writes the report that `search` makes into `object`, flushes it and returns the diagnostics
 /// that `search` returned. An error of the object comes back as it is; it stops the search, and
 /// nothing more is written or flushed. A failed search has written its report up to the failure.
-/// Either exception has the count of the bytes that the object took (`bytes_written`). What
-/// `search` returns beside its result drops after the last use of the object.
-pub(crate) fn run_into<'py, K: Send>(
+/// Either exception has the count of the bytes that the object took (`bytes_written`).
+pub(crate) fn run_into<'py>(
     object: &Bound<'py, PyAny>,
-    search: impl FnOnce(&mut Chunks<'_>) -> (Result<Vec<u8>, Failure>, K) + Send,
+    search: impl FnOnce(&mut Chunks<'_>) -> Result<Vec<u8>, Failure> + Send,
 ) -> PyResult<Bound<'py, PyBytes>> {
     let py = object.py();
     let mut output = Output { object, written: 0 };
     let work = |mut chunks: Chunks<'_>| {
-        let (ran, kept) = search(&mut chunks);
-        (ran, kept, chunks.end())
+        let ran = search(&mut chunks);
+        (ran, chunks.end())
     };
-    let ((ran, kept, stopped), taken) = beside(py, work, |chunk| output.take(chunk))?;
+    let ((ran, stopped), taken) = beside(py, work, |chunk| output.take(chunk))?;
     let ended = taken.and_then(|()| output.flush());
-    // The inputs, which can be large.
-    py.detach(move || drop(kept));
     let ran = ran.map_err(|mut failure| {
         failure.written.bytes_written = Some(output.written);
         exception(failure)

@@ -220,6 +220,10 @@ pub(super) fn subject_names<'a>(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1547-1548
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1581-1584
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1247-1250
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2495-2521
 /// What the lower case of the outfmt 0 rows is read from: the reports' (`write_pairwise`,
 /// `write_phi_window`) and that of the library's records (`library_rows`).
 pub(super) struct RowMasks<'a> {

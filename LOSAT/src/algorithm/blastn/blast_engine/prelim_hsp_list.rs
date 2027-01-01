@@ -31,8 +31,8 @@ use super::{
     purge_prelim_hits_with_common_endpoints, score_compare_prelim_hits, sort_prelim_hits_by_score,
     x_ask, x_bn_sort_in_place, x_number_hits, x_qgroup_par, x_sort_chunk_hits,
     x_sort_numbered_chunk_hits, x_sort_ungapped_hits, BlastIntervalTree, DiagHashTable,
-    FastaRecord, GapAlignScratch, GreedyAlignScratch, IndexMethod, PrelimHit, QueryContext,
-    SubjectChunk, TreeHsp, UngappedHit, XAheadScratch, COMPRESSION_RATIO,
+    FastaRecord, GapAlignScratch, GreedyAlignScratch, PrelimHit, QueryContext, SubjectChunk,
+    TreeHsp, UngappedHit, XAheadScratch, COMPRESSION_RATIO,
 };
 use crate::algorithm::blastn::interval_tree::x_group_grid_cells;
 use crate::utils::xahead::{with_blocking_helpers, Ahead};
@@ -304,8 +304,6 @@ fn prelim_tree_hsp(hit: &PrelimHit, ctx: &QueryContext) -> TreeHsp {
         subject_offset: hit.prelim_ss as i32,
         subject_end: hit.prelim_se as i32,
         score: hit.prelim_score,
-        query_frame: ctx.frame,
-        query_length: ctx.len as i32,
         query_context_offset: ctx.query_offset,
         subject_frame_sign: 1,
     }
@@ -523,8 +521,6 @@ pub(super) fn gapped_score_list(
                         subject_offset: u.ss() as i32,
                         subject_end: u.se() as i32,
                         score: u.score(),
-                        query_frame: u_ctx.frame,
-                        query_length: u_ctx.len as i32,
                         query_context_offset: u_ctx.query_offset,
                         subject_frame_sign: 1,
                     };
@@ -565,8 +561,6 @@ pub(super) fn gapped_score_list(
                 subject_offset: uh.ss() as i32,
                 subject_end: uh.se() as i32,
                 score: uh.score(),
-                query_frame: ctx.frame,
-                query_length: ctx.len as i32,
                 query_context_offset: ctx.query_offset,
                 subject_frame_sign,
             };
@@ -838,11 +832,7 @@ pub(super) fn gapped_score_list(
                 seed_ss,
                 prelim_evalue: 0.0,
             };
-            interval_tree.add_hsp(
-                prelim_tree_hsp(&prelim_hit, ctx),
-                ctx.query_offset,
-                IndexMethod::QueryAndSubject,
-            );
+            interval_tree.add_hsp(prelim_tree_hsp(&prelim_hit, ctx), ctx.query_offset);
             prelim_hits.push(prelim_hit);
         }
         None
@@ -1000,11 +990,7 @@ fn cut_rest(
             );
             for hit in kept {
                 let ctx = &query_contexts[hit.context_idx as usize];
-                tree.add_hsp(
-                    prelim_tree_hsp(hit, ctx),
-                    ctx.query_offset,
-                    IndexMethod::QueryAndSubject,
-                );
+                tree.add_hsp(prelim_tree_hsp(hit, ctx), ctx.query_offset);
             }
             let mut out = Vec::new();
             let (calls, skipped, _) = gapped_score_list(

@@ -1850,7 +1850,9 @@ pub struct ReportOutputs<'a> {
     /// Receives the final, sorted hit list with rendered alignments, once per call. It may come
     /// before or after the reports are written (blastp's query blocks hand it over after the
     /// last block, `LOSAT_X_BPQBLOCK`). The list is shared, not copied: it holds an alignment's
-    /// rows for every HSP, which the reports read while the caller keeps it for its records.
+    /// rows for every HSP, which the reports read while the caller keeps it for its records. Only
+    /// in blastp, psiblast and rpsblast with masks that outfmt 0 shows is it a copy of its own.
+    /// The masked letters of its rows are in lower case as outfmt 0 shows them.
     /// A pair whose reported database sequence NCBI's scope finds as a query of the call (line
     /// RG item X7-3: a `-parse_deflines` query whose Seq-id a database sequence holds) has the
     /// rows and identities of that query's letters, as outfmt 0 to 4 show them, where the program

@@ -214,3 +214,29 @@ fn refusals() {
         "shifts by a negative count",
     );
 }
+
+// NCBI BLAST+ 2.17.0, psiblast with each pattern and a query without it: whether the error's text
+// starts with the warning (line RL4, item psi-phi-pattern-error-with-empty-record).
+#[test]
+fn the_wildcard_warning_follows_the_product_of_overlapping_positions() {
+    for (text, warns) in [
+        ("W-W-G-x(0,29)", false),
+        ("W-W-G-x(0,30)", true),
+        ("W-W-W-W-x(0,40)-W", false),
+        ("x(0,1)-W-W-W-x(0,15)", false),
+        ("W-W-W-x(0,1)-x(0,15)", true),
+        ("W-W-W-x(0,1)-x(2)-x(0,15)", true),
+        ("W-W-W-x(0,1)-U-x(0,15)", true),
+        ("W-W-W-x(0,1)-U-K-x(0,15)", false),
+        ("W-W-W-x(0,1)-W-x(0,15)", true),
+        ("W-W-W-x(0,1)-K-x(0,15)", false),
+        ("W-W-W-x(0,1)-[WA]-x(0,15)", true),
+        ("W-W-W-x(0,1)-[WA](2)-x(0,15)", true),
+        ("W-W-W-x(0,1)-[WA]-A-x(0,15)", true),
+        ("W-W-W-x(0,1)-[WA]-K-x(0,15)", false),
+        ("W-W-W-x(0,1)-{K}-x(0,15)", true),
+        ("W-W-W-x(0,1)-{W}-x(0,15)", false),
+    ] {
+        assert_eq!(compiled(text).many_wildcards, warns, "{text}");
+    }
+}

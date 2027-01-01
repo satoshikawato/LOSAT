@@ -1,0 +1,75 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "phiblastp",
+      "version": "PHIBLASTP 2.17.0+",
+      "reference": "Zheng Zhang, Alejandro A. Sch&auml;ffer, Webb Miller, Thomas L. Madden, David J. Lipman, Eugene V. Koonin, and Stephen F. Altschul (1998), \"Protein sequence similarity searches using patterns as seeds\", Nucleic Acids Res. 26:3986-3990.",
+      "search_target": {
+        "db": "tests/db_search/taxfilter/tfp"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 13,
+        "gap_extend": 1,
+        "filter": "F",
+        "pattern": "G-K-V-G"
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_1",
+          "query_title": "e1",
+          "query_len": 0,
+          "stat": {
+            "db_num": 23,
+            "db_len": 3263,
+            "hsp_len": 0,
+            "eff_space": 0,
+            "kappa": -1,
+            "lambda": -1,
+            "entropy": -1
+          },
+          "message": "Query_1 e1:  Query_1 e1: The combination 13 for gap opening cost and 1 for gap extension is not supported in PHI-BLAST with matrix BLOSUM62\u000A Sequence contains no data  No hits found \u000ANo hits found"
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "phiblastp",
+      "version": "PHIBLASTP 2.17.0+",
+      "reference": "Zheng Zhang, Alejandro A. Sch&auml;ffer, Webb Miller, Thomas L. Madden, David J. Lipman, Eugene V. Koonin, and Stephen F. Altschul (1998), \"Protein sequence similarity searches using patterns as seeds\", Nucleic Acids Res. 26:3986-3990.",
+      "search_target": {
+        "db": "tests/db_search/taxfilter/tfp"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 13,
+        "gap_extend": 1,
+        "filter": "F",
+        "pattern": "G-K-V-G"
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_2",
+          "query_title": "o",
+          "query_len": 142,
+          "stat": {
+            "db_num": 23,
+            "db_len": 3263,
+            "hsp_len": 0,
+            "eff_space": 0,
+            "kappa": -1,
+            "lambda": -1,
+            "entropy": -1
+          },
+          "message": "Query_2 o:  Query_2 o: The combination 13 for gap opening cost and 1 for gap extension is not supported in PHI-BLAST with matrix BLOSUM62\u000A One or more O characters replaced by X for alignment score calculations at positions 60  No hits found \u000ANo hits found"
+        }
+      }
+    }
+  }
+]
+}

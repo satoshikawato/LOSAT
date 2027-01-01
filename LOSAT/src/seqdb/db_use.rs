@@ -117,12 +117,12 @@ impl MaskUse {
 enum IdLookups {
     /// No lookup.
     None,
-    /// The lookups of the ids that the database's own sequences hold (a search's hits,
-    /// `blastdbcheck`, blast_formatter's alignments): makeblastdb writes both files of an index
-    /// for each kind of id that a volume holds, so the run opens an index whose two files are
-    /// there; where only one file is there, it opens the other (which `-logfile` would make) if
-    /// the volume's sequences hold that kind ([`IndexRead::IfHeld`]). A trace id that the string
-    /// index holds is looked up in the trace-id index first.
+    /// The lookups of the ids that the database's own sequences hold (a search's hits, but not
+    /// tblastn's and tblastx's, `blastdbcheck`, blast_formatter's alignments): makeblastdb writes
+    /// both files of an index for each kind of id that a volume holds, so the run opens an index
+    /// whose two files are there; where only one file is there, it opens the other (which
+    /// `-logfile` would make) if the volume's sequences hold that kind ([`IndexRead::IfHeld`]). A
+    /// trace id that the string index holds is looked up in the trace-id index first.
     Held,
     /// The lookups of an id list (an option's or an alias file's) or of an id that an option
     /// names: a file of the index whose other file is there, whether the file itself is or not.
@@ -446,14 +446,14 @@ pub(crate) struct DbUse {
     lengths: bool,
     /// Whether the run opens the database at all.
     opens: bool,
-    /// The string index of a version 4 volume (`.nsi`/`.nsd`): a search's lookups, a string id
-    /// of an id list.
+    /// The string index of a version 4 volume (`.nsi`/`.nsd`): a search's lookups of its hits (not
+    /// in tblastn and tblastx, which look no hit up), a string id of an id list.
     string_index: IdLookups,
-    /// The GI index (`.nni`/`.nnd`): a search's lookups of the hits of a database with GIs, a GI
-    /// list.
+    /// The GI index (`.nni`/`.nnd`): a search's lookups of its hits (not in tblastn and tblastx)
+    /// in a database with GIs, a GI list.
     gi_index: IdLookups,
-    /// The trace-id index (`.nti`/`.ntd`): a search's lookups of a database with trace ids, a
-    /// trace-id list.
+    /// The trace-id index (`.nti`/`.ntd`): a search's lookups of its hits (not in tblastn and
+    /// tblastx) in a database with trace ids, a trace-id list.
     trace_index: IdLookups,
     /// Whether an alias file's `TILIST` asked for the trace-id ISAM (which opens `.nti`/`.ntd`
     /// even on version 5 volumes, unlike `-entry` and hit lookups).
@@ -818,7 +818,8 @@ impl DbUse {
                         == 0
                 });
             }
-            // The strategy file may hold any of the options above.
+            // The strategy file may hold any of the options above. It may also be another program's
+            // (`tblastx` runs a BLASTX strategy), whose engine looks the ids of its hits up.
             "import_search_strategy" => {
                 self.imports_strategy = true;
                 self.negative_taxid_list = true;

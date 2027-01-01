@@ -465,8 +465,13 @@ impl DustMasker {
     /// equals `start`, then `start` and `stop` up by one) leave `sl` the same where `sl == max_size`
     /// and raise it by one otherwise; each step of the suffix trim raises `L`, so it lowers `sl`, and
     /// the trim reads the ring at `sl - 1` (`XHot::shift_window`'s `off`).
+    ///
+    /// Not inlined: a function of its own gives this loop, which takes nearly every letter, all the
+    /// registers. Inside its callers the compiler kept the loop's scalars on the stack or not
+    /// depending on the code around it: 0.7 to 1.9 % more instructions in DUST-heavy searches when an
+    /// unused second loop beside it was deleted.
     #[allow(clippy::too_many_arguments)]
-    #[inline(always)]
+    #[inline(never)]
     fn x_run_full(
         &self,
         seq: &[u8],

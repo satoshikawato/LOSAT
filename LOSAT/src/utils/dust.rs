@@ -149,7 +149,8 @@ impl DustMasker {
     /// with `start` 0, `stop` the last position and its own random state. One shared copy for
     /// blastn and dustmasker kept those values live in the inner loop, which then moved
     /// registers on every letter: blastn's DUST ran 7.6 % more instructions than dev's
-    /// (callgrind of ba17fdf17, megablast, 12 MB of cDNA).
+    /// (callgrind of ba17fdf17, megablast, 12 MB of cDNA). That was before the letters of a full
+    /// window had a function of their own (`x_run_full`), which all callers share.
     #[inline(always)]
     pub(crate) fn mask_range(
         &self,
@@ -168,6 +169,10 @@ impl DustMasker {
     }
 
     /// Save masked regions from perfect intervals
+    ///
+    /// Not inlined: most letters save nothing, and its state would take the registers of the loops
+    /// that call it.
+    #[inline(never)]
     fn save_masked_regions(
         &self,
         result: &mut Vec<MaskedInterval>,

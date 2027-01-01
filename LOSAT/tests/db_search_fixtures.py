@@ -866,11 +866,14 @@ def expected_text(row: dict[str, str], library: bool = False) -> str:
     library's run its `library-expect: ` text where the cell has one. The library checks an argv before it
     knows the inputs (`api::validate`), so a row whose command line's refusal comes from an input's word
     (NCBI's exclusion of `-phi_pattern` by `-in_msa`, line RG item K4i-2b) has the library's message of
-    the argv alone, which is the command line's message of that argv with a query of records."""
+    the argv alone, which is the command line's message of that argv with a query of records. LOSAT's own refusal,
+    which the command line writes after `Error: `, is the library's message without it (`api::Error`)."""
     texts = {match[1]: match[2] for match in reversed(list(EXPECT_TEXT.finditer(row["covers"])))}
     if "" not in texts:
         raise SystemExit(f"{row['row_id']}: the covers cell has no 'expect: ' text")
-    return texts["library-"] if library and "library-" in texts else texts[""]
+    if not library:
+        return texts[""]
+    return texts.get("library-", texts[""]).removeprefix("Error: ")
 
 
 # The first `expect: ` and `library-expect: ` texts of a covers cell, each to a ` | ` or the end of the cell.

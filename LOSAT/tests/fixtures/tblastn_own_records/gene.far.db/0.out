@@ -1,0 +1,87 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: s
+           2 sequences; 1,866 total letters
+
+
+
+Query= gene1 the protein
+
+Length=150
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+gene1 the gene in its contig                                          312     3e-111
+para1 a paralog                                                       225     3e-81 
+
+
+>gene1 the gene in its contig
+Length=1413
+
+ Score = 312 bits (800),  Expect = 3e-111, Method: Compositional matrix adjust.
+ Identities = 147/150 (98%), Positives = 147/150 (98%), Gaps = 0/150 (0%)
+ Frame = +1
+
+Query  1     YLMFIMKHNQLNHLASVVKKCRHRDSSPPMCSAFPIKARDKNHCCNQAVGVLKISRADQP  60
+             YLMFIMKHNQLNHLASVVKKCRHRDSSPP CSAFPIKARDKNHCCNQAVGVLKISRADQP
+Sbjct  901   YLMFIMKHNQLNHLASVVKKCRHRDSSPPWCSAFPIKARDKNHCCNQAVGVLKISRADQP  1080
+
+Query  61    EECFDRDPWHETWNWFWHPHCYSKCFLPGKMSKHTNNFNTQQGRCGYQVCFPQQINIYTF  120
+             EECFDRDPWHETWNWFWHPHCYSKCFLPGKMSKHTNNFNTQQGRCGYQVCFPQQINIYTF
+Sbjct  1081  EECFDRDPWHETWNWFWHPHCYSKCFLPGKMSKHTNNFNTQQGRCGYQVCFPQQINIYTF  1260
+
+Query  121   LADVMYQWTTSHVMSPDMILKARGQAMYYH  150
+             LADVMYQWT SHVMSPDMILKAR QAMYYH
+Sbjct  1261  LADVMYQWTKSHVMSPDMILKARMQAMYYH  1350
+
+
+>para1 a paralog
+Length=453
+
+ Score = 225 bits (573),  Expect = 3e-81, Method: Compositional matrix adjust.
+ Identities = 110/150 (73%), Positives = 115/150 (77%), Gaps = 0/150 (0%)
+ Frame = +1
+
+Query  1    YLMFIMKHNQLNHLASVVKKCRHRDSSPPMCSAFPIKARDKNHCCNQAVGVLKISRADQP  60
+            Y  FIMK N L H ASVVK CRHRDS PP C AFPIKARDKNH  NQA G+LK S A QP
+Sbjct  1    YWQFIMKGNLLQHSASVVKTCRHRDSEPPCCMAFPIKARDKNHHPNQADGILKYSTASQP  180
+
+Query  61   EECFDRDPWHETWNWFWHPHCYSKCFLPGKMSKHTNNFNTQQGRCGYQVCFPQQINIYTF  120
+            + CFD  PWHE W WF HPHCYSKC  PGKMS+HTNN NTQQGRCGYQVC PQQI +YTF
+Sbjct  181  QPCFDLSPWHEYWKWFEHPHCYSKCVQPGKMSQHTNNANTQQGRCGYQVCRPQQIAMYTF  360
+
+Query  121  LADVMYQWTTSHVMSPDMILKARGQAMYYH  150
+             ADVMYQW   H  +P MILK RGQAMYYH
+Sbjct  361  AADVMYQWWCHHEENPAMILKIRGQAMYYH  450
+
+
+
+Lambda      K        H        a         alpha
+   0.326    0.135    0.484    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 70680
+
+
+  Database: s
+    Posted date:  (date)
+  Number of letters in database: 1,866
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

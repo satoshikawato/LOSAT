@@ -33,7 +33,7 @@ fn assert_reports(dir: &Path, case: &str, arguments: &[&str], outfmts: &[&str]) 
         };
         for threads in [1, 4] {
             let mut command = losat();
-            if case.starts_with("copies") || case.starts_with("parted") {
+            if case.starts_with("copies") || case.starts_with("parted") || case.contains(".tax.") {
                 command.env("BLASTDB", test_file("seqdb/taxdb/good"));
             }
             let run = command
@@ -101,6 +101,40 @@ fn a_database_sequence_with_the_querys_id_is_its_own_record() {
         &["-query", "q.fa", "-db", "s", "-parse_deflines"],
         &["0", "1", "5", "6", "15", "18"],
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:782-795, 1011-1019
+// The gene begins behind the protein's length in its record: NCBI reads no letter of the protein
+// there, and writes a wrong row without a message (`-outfmt 6`: 0.000 % identity, `slen` 150).
+#[test]
+fn a_gene_far_in_its_record_with_the_proteins_id_has_its_own_row() {
+    check(
+        "gene.far.db",
+        &[("s", None)],
+        &["-query", "q.fa", "-db", "s", "-parse_deflines"],
+        &["0", "1", "5", "6"],
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:986-1031
+// NCBI's organism report leaves the hit with the query's id out, lists the first of two sequences of
+// one id twice, and leaves the second out where it follows the first.
+#[test]
+fn the_organism_report_lists_every_hit_under_its_own_organism() {
+    check(
+        "gene.tax.db",
+        &[("s", Some("9606"))],
+        &["-query", "q.fa", "-db", "s", "-parse_deflines"],
+        &["0", "18"],
+    );
+    for case in ["two.tax.db", "two.adj.tax.db"] {
+        check(
+            case,
+            &[("a", Some("9606")), ("b", Some("99990"))],
+            &["-query", "q.fa", "-db", "a b"],
+            &["18"],
+        );
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:466-482

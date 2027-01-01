@@ -9316,14 +9316,18 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
                     .any(|oid| std_seg_lengths_throw(&grouped[oid]))
                     .then_some(EmptyRowsStop::StdSegLengths)
             });
+        // A hit of copies is named by the copy its heading names (`group_heading`).
+        let parsed = self.found.parsed_of(self.parsed_subjects, q_idx);
         write_blastn_description_table(
             writer,
-            (descriptions, &|key| group.description_subject(key)),
+            (descriptions, &|key| {
+                group.named_subject(key, group.description_subject(key), &parsed)
+            }),
             order.len() <= self.report.num_descriptions,
             grouped,
             given,
             &group.subject_titles,
-            &self.found.parsed_of(self.parsed_subjects, q_idx),
+            &parsed,
             self.subject_sources,
             self.report.show_linked_set_size,
             false,

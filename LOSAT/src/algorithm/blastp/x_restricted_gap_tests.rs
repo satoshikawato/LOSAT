@@ -999,7 +999,7 @@ fn x_bpgap_arrays_hold_the_band_not_the_subject() {
     let mut rng = Random::xorshift_star(0x5E_ED0F_BA4D_0001);
     let mut scratch = GapAlignScratch::new();
     let m = MATRICES[0];
-    let q = random_seq(&mut rng, 300, 20, false);
+    let q = random_seq(&mut rng, 301, 20, false);
     let s = random_seq(&mut rng, 50_000, 20, false);
     let want = reference(&q, 0, &s, 0, 300, 50_000, m, 11, 1, 38, false, &mut scratch);
     let want0 = reference(&q, 0, &s, 0, 300, 5_000, m, 11, 0, 38, false, &mut scratch);

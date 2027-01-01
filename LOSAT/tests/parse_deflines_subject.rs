@@ -13,9 +13,9 @@
 //! it (probe `DI7/ws/pd_sub.py`, 2026-11-01; the other way, the subject is
 //! itself: fix round 1 of line RG-X item X7-1w). A record given as both query and subject is
 //! searched, except where NCBI stops (BLASTX, TBLASTN; probe `DI7/ws/pd_self.py`, DECISIONS 15,
-//! 19). BLASTP and TBLASTX show each subject as its own record, whatever query or subject has its
-//! id (line RG-ID E1 and E5). Outfmt 0 draws its masks at the first row whose Seq-id matches the mask's and whose range
-//! meets it, as NCBI does (line RG-KB item 12d, 2026-11-29). The reports that NCBI writes as LOSAT
+//! 19). BLASTN, BLASTP and TBLASTX show each subject as its own record, whatever query or subject has
+//! its id (line RG-ID). Outfmt 0 draws its masks at the first row whose Seq-id matches the mask's and
+//! whose range meets it, as NCBI does (line RG-KB item 12d, 2026-11-29). The reports that NCBI writes as LOSAT
 //! does are the `pd.*` rows of `tests/outfmt0_manifest.tsv`.
 //!
 //! The last test is of two queries with one id: the order of the messages of the second.

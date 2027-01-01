@@ -1402,7 +1402,7 @@ fn a_subject_found_as_a_query_is_resolved_as_the_command_line() {
 /// `db.x76.blastp.weak_unver.p2.f6`, `db.x76.blastn.own_lcl.p2.f*`, `db.x76.tblastx.own_lcl.p2.f*`),
 /// and so do those of a database sequence found as a query (rows `db.x72.bp.own_lcl.*`,
 /// `db.x72.bn.own_lcl.*`, `db.x72.tx.own_lcl.*`; BLASTX's and TBLASTN's id and length).
-/// BLASTP (#2709) and TBLASTX write the subject's own record: its length, identities and letters.
+/// BLASTN, BLASTP and TBLASTX write the subject's own record: its length, identities and letters.
 #[test]
 fn the_records_of_a_subject_found_as_a_query_are_the_columns_of_its_rows() {
     let fixture = |name: &str| {
@@ -7164,8 +7164,8 @@ fn a_query_row_that_starts_with_gaps_counts_as_the_table() {
 /// reports showed the subject's own record where NCBI shows the query), where the search meets
 /// the query (`Error::Search`, line RG-XT item lib-refusal-order-fmt). Subjects of another
 /// reading that find no query, and a query of a subject's defline and letters (one record with
-/// it, as in one reading), are the command line's reports. BLASTP and TBLASTX refuse no such query:
-/// `two_readings_are_as_one_where_hits_are_their_own_records`.
+/// it, as in one reading), are the command line's reports. BLASTN, BLASTP and TBLASTX refuse no
+/// such query: `two_readings_are_as_one_where_hits_are_their_own_records`.
 #[test]
 fn records_of_two_readings_are_refused_where_the_subjects_find_a_query() {
     let fixture = |name: &str| {
@@ -7262,7 +7262,7 @@ fn records_of_two_readings_are_refused_where_the_subjects_find_a_query() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
-/// BLASTP and TBLASTX show each hit as the record that it is aligned to (line RG-ID E1 and E5), so a
+/// BLASTN, BLASTP and TBLASTX show each hit as the record that it is aligned to (line RG-ID), so a
 /// query whose Seq-id a subject record has with other contents (`lcl|kco1`) is searched
 /// whatever reading gave the records: one `read_inputs` call, two of them (the queries, the
 /// subjects) or the fields of `read_input_records` give the command line's report in every format,
@@ -7280,6 +7280,12 @@ fn two_readings_are_as_one_where_hits_are_their_own_records() {
             Program::Blastp,
             "qpp_own_lcl_2.faa",
             "kcp.fa",
+            "kc12c own_lcl subject",
+        ),
+        (
+            Program::Blastn,
+            "qnn_own_lcl_2.fna",
+            "kcn.fa",
             "kc12c own_lcl subject",
         ),
         (
@@ -7359,8 +7365,8 @@ fn batches_error(search: &losat::api::Search, inputs: Inputs<'_>) -> Option<Erro
 /// line refuses is the call's error, as in a call of one reading of the records
 /// (`read_input_records`) and on LOSAT's command line (before: the refusal of the query; dev
 /// d3f21b4132 and NCBI BLAST+ 2.17.0 probed 2026-12-23 by line RG-XT: NCBI refuses `blastx
-/// -outfmt 17` of such records with SAM's error, LOSAT's command line too). BLASTP and TBLASTX,
-/// which refuse no such query, give the same errors.
+/// -outfmt 17` of such records with SAM's error, LOSAT's command line too). BLASTN, BLASTP
+/// and TBLASTX, which refuse no such query, give the same errors.
 #[test]
 fn a_query_that_two_readings_refuse_comes_after_the_formats_and_the_options() {
     let fixture = |name: &str| {

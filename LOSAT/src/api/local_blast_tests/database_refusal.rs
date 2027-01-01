@@ -235,7 +235,8 @@ impl DisplayIdSearch {
 // title (line RG item X7-2h, review RV2H-1 B2-1). One call of both, in every program:
 // - of a later batch's query: each format as its command line alone;
 // - of an earlier batch's query: outfmt 0 refuses it (kept case 2 of that item) with words that
-//   say so, not those of a query of the batch that reports it (BLASTN and TBLASTX write it as alone);
+//   say so, not those of a query of the batch that reports it (BLASTN, BLASTP and TBLASTX write it as
+//   alone);
 // - of several queries of one earlier batch, whose batches the run's scope does not tell: each
 //   format as its command line alone, outfmt 0 writing the sequence, as NCBI's description lines
 //   do: they ask the scope of the reporting batch, which holds none of them (LOSAT looks the id
@@ -434,8 +435,9 @@ const PSIBLAST: DisplayIdSearch = DisplayIdSearch {
     pad: (b'X', 0),
 };
 
-/// BLASTN's or TBLASTX's rows and outfmt 5 of the search `argv` of two queries, a hit of the one database
-/// sequence `id` (`DisplayIdSearch::judged_with`) and a later batch's query `later` that has its id,
+/// BLASTN's, BLASTP's or TBLASTX's rows and outfmt 5 of the search `argv` of two queries, a hit of the
+/// one database sequence `id` (`DisplayIdSearch::judged_with`) and a later batch's query `later` that
+/// has its id,
 /// show that sequence with its own title and letters, and the later query with its own name and
 /// length.
 fn assert_seq_align_id_shown_as_itself(argv: &[&str], id: &str) {
@@ -603,10 +605,9 @@ fn a_generated_id_of_a_later_batchs_query_beside_outfmt_5() {
 
 // A database sequence whose Seq-align id, `gb|AAQ00001|`, NCBI BLAST+'s scope matches weakly to
 // the ids of several queries read with `-parse_deflines` (two versions of it), in every program.
-// BLASTN and TBLASTX write the sequence itself in every format. In the others outfmt 5
-// alone keeps the run's scope, which holds them all: BLASTP writes the first added of them (item
-// b5-2 of line RG-KB); the other formats alone keep one batch's scope and
-// write or refuse as that batch alone finds it (line RG item X7-2h, review RV2H-2 N2): both
+// BLASTN, BLASTP and TBLASTX write the sequence itself in every format. In the others outfmt 5
+// alone keeps the run's scope, which holds them all; the other formats alone keep one batch's scope
+// and write or refuse as that batch alone finds it (line RG item X7-2h, review RV2H-2 N2): both
 // versions in the reporting batch, one in it and one in an earlier batch (its one query), none
 // in it (nothing found). A call of outfmt 5 and outfmt 6, in either order, writes or refuses each
 // format as its run alone: the call keeps the finds of the two scopes apart (decision
@@ -786,8 +787,8 @@ fn tblastx_writes_the_hit_itself_where_a_formats_scope_finds_a_query() {
 // criterion of Owner decision 15, which X7-6 superseded for `-subject`, Q-X76-15=A) both are the
 // same bytes, and every format of LOSAT Web's call (outfmt 5 its own, then 6, 7, 11 and 0) writes
 // as its command line alone, in BLASTP, BLASTN and TBLASTX (rows `db.x72h.*` hold NCBI's outfmt 5,
-// and TBLASTX's pairwise report, `db.x72h.tx.self.f0`; BLASTN's and TBLASTX's hits are the
-// database's own records;
+// and TBLASTX's pairwise report, `db.x72h.tx.self.f0`; BLASTN's, BLASTP's and TBLASTX's hits
+// are the database's own records;
 // PSIBLAST's outfmt 5, which cuts the hit lists before each round's PSSM, is searched apart from
 // its other formats by LOSAT Web and the library, `BlastpApp::search_cuts`: its row
 // `db.x72h.ps.self.f5` checks it alone). Where the later query's title is another

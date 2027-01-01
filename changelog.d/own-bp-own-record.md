@@ -7,5 +7,7 @@
   stop. Many such searches that LOSAT refused now run (in `rpsblast`, including profiles left out by alias
   `FIRST_OID`, `LAST_OID` or `OIDLIST`). Scores, E-values and the hits found do not change (apart from
   `-max_target_seqs` in multi-volume `rpsblast` when two profiles share an ID). With `-db_soft_mask` or
-  `-db_hard_mask`, `blastp` `-outfmt 0`–`4` show each hit's own masked letters rather than another sequence's
+  `-db_hard_mask`, `blastp` `-outfmt 0`–`4` show each hit's own masked letters rather than another sequence's.
+  With `-parse_deflines`, the Rust library and `pylosat` no longer refuse a `blastn`, `blastp` or `tblastx` query whose ID
+  a subject has with other letters: they write the command line's report
   ([record](docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2709.md)).

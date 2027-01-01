@@ -127,8 +127,8 @@ fn a_tblastn_format_after_one_without_reads_reads_its_own_loads() {
 /// off (the caller's child process): the two scopes may give a subject different records, so the
 /// shared search refuses the call (`FormatThrow::over_batches`; it wrote the run's scope's record
 /// in the table before) and the library writes each format's run alone. The same rule in TBLASTN:
-/// `tblastn::tblastn_outfmt_5_beside_a_table_writes_each_formats_own_scope`. BLASTN and TBLASTX show
-/// each hit's own record in every format, whatever the scope: their shared search writes both.
+/// `tblastn::tblastn_outfmt_5_beside_a_table_writes_each_formats_own_scope`. BLASTN, BLASTP
+/// and TBLASTX show each hit's own record in every format, whatever the scope: their shared search writes both.
 fn assert_split_outfmt_5_beside_a_table_as_alone(program: &str) {
     for queries in ["12", "21", "11"] {
         let file = split_queries(queries);
@@ -201,7 +201,7 @@ fn multidb(names: &[&str]) -> String {
 /// The calls whose first format, outfmt 8, reads no sequence, and whose later table stops at its
 /// own prefetch of a sequence whose lookup NCBI ends with an error: the call's one search ends
 /// there (`common::database::later_stop_refusal`), the library writes outfmt 8 by its run alone,
-/// and the table ends with the error of its own. BLASTN's and TBLASTX's tables look no sequence up
+/// and the table ends with the error of its own. BLASTN's, BLASTP's and TBLASTX's tables look no sequence up
 /// and are written ([`assert_mix2_rows`]).
 #[test]
 fn a_later_table_ends_at_the_stop_of_its_own_prefetch() {

@@ -12861,7 +12861,7 @@ fn prefetch_selection<'s>(
     // subjects of `ParsedSubject::hidden_by_query`, whose lookups then neither stop nor fail it;
     // this one acts on the subjects left (no find noted, as in the programs without
     // `PrefetchQueries::finding`, such as BLASTX and TBLASTN), after `stops`, and only on a load
-    // that would write a text. A subject that is its own record (BLASTP, RPSBLAST and TBLASTX
+    // that would write a text. A subject that is its own record (BLASTN, BLASTP, RPSBLAST and TBLASTX
     // write every hit as the sequence that was hit, `ParsedSubject::own_record`) is never taken:
     // its Seq-align id names the record itself, which no query of the scope takes the place of,
     // so its load writes its text of a damaged taxonomy file wherever the id meets a query's

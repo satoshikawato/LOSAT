@@ -639,9 +639,9 @@ impl DbUse {
         ..Self::SEQUENCES
     };
 
-    /// The use of a search that writes every hit from its own record: [`DbUse::SEQUENCES`], with
-    /// a report that reaches the subjects until its options say otherwise. It looks up the ids of
-    /// its id lists alone.
+    /// The use of a search that writes every hit from its own record (PD-LOSAT-NCBI-DEFECTS #2579,
+    /// #2700, #2709): [`DbUse::SEQUENCES`], with a report that reaches the subjects until its
+    /// options say otherwise. It looks up the ids of its id lists alone.
     const OWN_RECORD_SEARCH: Self = Self {
         reader: Reader::Search(ReportReads::pairwise(SearchReport::PAIRWISE)),
         ..Self::SEQUENCES
@@ -654,16 +654,6 @@ impl DbUse {
         gi_index: IdLookups::Held,
         trace_index: IdLookups::Held,
         ..Self::OWN_RECORD_SEARCH
-    };
-
-    /// The use of a search whose report writes each hit from the sequence that was hit
-    /// (PD-LOSAT-NCBI-DEFECTS #2579, #2709): it looks no hit up by its id, so it opens an id index
-    /// only for an id list.
-    const OWN_RECORD_SEARCH: Self = Self {
-        string_index: IdLookups::None,
-        gi_index: IdLookups::None,
-        trace_index: IdLookups::None,
-        ..Self::SEARCH
     };
 
     /// The use of `deltablast`'s domain database (`-rpsdb`, default `cdd_delta`): a search with

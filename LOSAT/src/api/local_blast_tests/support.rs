@@ -1831,7 +1831,7 @@ pub(super) fn sseq_as_query_slices(table: &str, query: &str) -> Vec<String> {
 /// and subject row as the custom tabular report of the same call writes them (`sstart send nident
 /// sseq`, which NCBI BLAST+ 2.17.0 writes, `db.x76.*.sloc*` rows), for a pair whose Seq-align
 /// `-subject_loc`'s remap moves as for one it keeps at the searched coordinates (line WUX item
-/// D-59-3, 2026-12-18). BLASTN and TBLASTX show the `-subject` record itself, at its own
+/// D-59-3, 2026-12-18). BLASTN, BLASTP and TBLASTX show the `-subject` record itself, at its own
 /// coordinates, in both.
 pub(super) fn assert_hit_records_as_table(
     program: &str,

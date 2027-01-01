@@ -4678,8 +4678,8 @@ fn only_a_query_found_by_the_id_itself_takes_a_subject_from_the_prefetch() {
     assert_eq!(text(&[]), written);
 }
 
-/// A subject that is its own record (BLASTP's, RPSBLAST's and TBLASTX's hits, `ParsedSubject::into_own`)
-/// is never taken from the prefetch's loads by a query that holds its id: its load reads the
+/// A subject that is its own record (BLASTN's, BLASTP's, RPSBLAST's and TBLASTX's hits,
+/// `ParsedSubject::into_own`) is never taken from the prefetch's loads by a query that holds its id: its load reads the
 /// record itself and writes its text of the damaged taxonomy database, as where no query has the
 /// id (the fixture and the queries of `only_a_query_found_by_the_id_itself_takes_a_subject_from_the_prefetch`;
 /// NCBI 2.17.0 blastp with other ids for the query and the hit writes the text, review 2 of PR 2709,

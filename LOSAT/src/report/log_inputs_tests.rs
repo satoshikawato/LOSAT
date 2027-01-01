@@ -1643,6 +1643,13 @@ fn a_complete_gi_pair_is_refused_only_where_the_headers_hold_gis() {
                 "blastn {form} {name}"
             );
         }
+        // A half pair of the trace-id index, whose other file the run finds and opens.
+        if form == "n4" {
+            std::fs::copy(fixtures.join("ti/h.nnd"), to.join("db.ntd")).unwrap();
+            let index = to.join("db.nti");
+            assert!(refused("tblastn", &words, &index), "tblastn {form} db.nti");
+            assert!(!refused("blastn", &words, &index), "blastn {form} db.nti");
+        }
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

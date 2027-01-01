@@ -24,6 +24,9 @@ use losat_web_adapter::store;
 static HELD: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
 static LONGEST: AtomicUsize = AtomicUsize::new(0);
+/// How many blocks longer than `BOUND` were taken.
+static OVER: AtomicUsize = AtomicUsize::new(0);
+static BOUND: AtomicUsize = AtomicUsize::new(usize::MAX);
 /// The bytes that the last long block gave back, while nothing was taken since.
 static BACK: AtomicUsize = AtomicUsize::new(0);
 /// The blocks of `MIB` or more that were taken, but for those that took what `BACK` had: each of them can
@@ -37,6 +40,9 @@ struct Counted;
 fn taken(size: usize) {
     PEAK.fetch_max(HELD.fetch_add(size, Relaxed) + size, Relaxed);
     LONGEST.fetch_max(size, Relaxed);
+    if size > BOUND.load(Relaxed) {
+        OVER.fetch_add(1, Relaxed);
+    }
     if size > BACK.swap(0, Relaxed) && size >= MIB {
         NEW.fetch_add(1, Relaxed);
     }
@@ -123,15 +129,16 @@ fn handle(program: &str, role: u32, text: Vec<u8>) -> u32 {
         .0
 }
 
-/// The longest block that a run of `program` with every output takes for `subjects` subjects `letters`,
-/// which the query does not hit.
-fn longest_of_a_run(program: &str, letters: &str, subjects: usize) -> usize {
+/// How many blocks longer than `bound` a run of `program` with every output takes for `subjects` subjects
+/// `letters`, which the query does not hit.
+fn long_blocks_of_a_run(program: &str, letters: &str, subjects: usize, bound: usize) -> usize {
     let subjects = format!(">s\n{letters}\n").repeat(subjects);
     let letters = lines(600, ONE_LINE, "\n", false);
     let query = handle(program, 0, [b">q\n", &letters[..]].concat());
     let subject = handle(program, 1, subjects.into_bytes());
     let words = [program, "-query", "q", "-subject", "s", "-num_threads", "1"];
-    LONGEST.store(0, Relaxed);
+    OVER.store(0, Relaxed);
+    BOUND.store(bound, Relaxed);
     store::with_inputs(
         Program::parse(program).unwrap(),
         query,
@@ -142,10 +149,10 @@ fn longest_of_a_run(program: &str, letters: &str, subjects: usize) -> usize {
     )
     .unwrap()
     .unwrap();
-    let longest = LONGEST.load(Relaxed);
+    BOUND.store(usize::MAX, Relaxed);
     store::release(query).unwrap();
     store::release(subject).unwrap();
-    longest
+    OVER.load(Relaxed)
 }
 
 /// `letters` letters in lines of `width`, each with its end of line; runs of 300 upper-case and 200
@@ -318,18 +325,19 @@ fn a_record_takes_one_block_that_its_input_bounds() {
         "{part} bytes a record, {full} in a full list"
     );
 
-    // A run's longest list with one entry a subject is that of its preliminary hits' lists; an entry with
-    // each subject's Bioseq would be several times as long.
+    // A run's longest list with one entry a subject is BLASTP's of its coded subjects (a `Vec` and a
+    // length each); an entry with each subject's Bioseq would be several times as long. The blocks
+    // that a run takes whatever its subjects are (BLASTP's lookup table, whose regions are padded so that
+    // glibc maps them) are those of a run with one subject.
     const SUBJECTS: usize = 200_000;
     for (program, letters) in [
         ("blastn", "ACGTTGCAACACGTTGCAAC"),
         ("blastp", "MKVLWWERKHYFPQNDIMKE"),
     ] {
-        let longest = longest_of_a_run(program, letters, SUBJECTS);
-        assert!(
-            longest <= SUBJECTS * size_of::<Vec<u8>>(),
-            "{program}: a block of {longest} for {SUBJECTS} subjects"
-        );
+        let bound = SUBJECTS * size_of::<[usize; 4]>();
+        let [one, many] =
+            [1, SUBJECTS].map(|subjects| long_blocks_of_a_run(program, letters, subjects, bound));
+        assert_eq!(many, one, "{program}: blocks over {bound} bytes");
     }
 
     // More bytes to come than a block can hold: the request is bounded, and where there is no memory for

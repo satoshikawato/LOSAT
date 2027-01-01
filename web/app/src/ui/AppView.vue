@@ -234,27 +234,27 @@ watchEffect(() => {
     props.blastFormatterDraft.ensureLoaded();
   }
 });
-const searchPanel = ref<InstanceType<typeof SearchPanel>>();
-const makeblastdbPanel = ref<InstanceType<typeof MakeblastdbPanelComponent>>();
-const resultsPanel = ref<InstanceType<typeof ResultsPanelComponent>>();
+const searchPanel = ref<InstanceType<typeof SearchPanel> | null>(null);
+const makeblastdbPanel = ref<InstanceType<typeof MakeblastdbPanelComponent> | null>(null);
+const resultsPanel = ref<InstanceType<typeof ResultsPanelComponent> | null>(null);
 const pendingRefStops = new Set<() => void>();
 let unmounted = false;
 
-const hasShowHeading = <T extends { showHeading: () => void }>(instance: T | undefined): instance is T =>
-  typeof (instance as { showHeading?: unknown } | undefined)?.showHeading === 'function';
+const hasShowHeading = <T extends { showHeading: () => void }>(instance: T | null): instance is T =>
+  typeof (instance as { showHeading?: unknown } | null)?.showHeading === 'function';
 
 const hasShowMessagesAtTop = (
-  instance: InstanceType<typeof MakeblastdbPanelComponent> | undefined,
+  instance: InstanceType<typeof MakeblastdbPanelComponent> | null,
 ): instance is InstanceType<typeof MakeblastdbPanelComponent> =>
-  typeof (instance as { showMessagesAtTop?: unknown } | undefined)?.showMessagesAtTop === 'function';
+  typeof (instance as { showMessagesAtTop?: unknown } | null)?.showMessagesAtTop === 'function';
 
 /**
  * Waits until an async panel's inner component has mounted and exposed its methods (before its
  * chunk resolves, Vue's template ref points to AsyncComponentWrapper's empty proxy).
  */
 async function whenRefReady<T>(
-  target: Ref<T | undefined>,
-  isReady: (instance: T | undefined) => instance is T,
+  target: Ref<T | null>,
+  isReady: (instance: T | null) => instance is T,
   stillValid: () => boolean,
   failed: Ref<boolean>,
 ): Promise<T | undefined> {
@@ -291,8 +291,8 @@ async function whenRefReady<T>(
 function foldOut(name: string, loader: () => Promise<{ default: Component }>) {
   const { component, failed } = lazyPanel(name, loader, true);
   const [open, opened] = [ref(false), ref(false)];
-  const panel = ref<{ showHeading: () => void }>();
-  const button = ref<HTMLElement>();
+  const panel = ref<{ showHeading: () => void } | null>(null);
+  const button = ref<HTMLElement | null>(null);
   async function toggle(): Promise<void> {
     open.value = !open.value;
     if (!open.value) return button.value?.focus();
@@ -494,7 +494,7 @@ const onPopState = () => void arrived();
  * From a press until its click, the main area keeps its height, and what the page says above the tabs stays as it was,
  * so the page does not move under the press (press-hold.ts).
  */
-const mainArea = ref<HTMLElement>();
+const mainArea = ref<HTMLElement | null>(null);
 const pressing = ref(false);
 let stopHold: () => void = () => undefined;
 /** `source` as it was when a press started, until its click; as it is between presses. */
@@ -514,7 +514,7 @@ const updateShown = steady(() => releaseState.value.update);
  * (the update's Reload): the focus goes to the tab shown, the next control (WA2-AX-04), and not to the page's body, from
  * where Tab would start again at the top. A step of the update that has a next button gives it the focus (UpdateNotice).
  */
-const notices = ref<HTMLElement>();
+const notices = ref<HTMLElement | null>(null);
 useKeepFocus(notices, () => mainTabs.value?.focus());
 
 // A file dropped outside an input's drop zone would make the browser open it in place of

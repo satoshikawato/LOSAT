@@ -92,9 +92,9 @@ const view = defineModel<ResultsView>('view', { default: 'hits' });
 const marks = defineModel<SubjectMarks>('marks', { required: true });
 const toolSection = ref<'outputs' | 'details'>('outputs');
 const state = useStore(props.results.state);
-const heading = ref<HTMLElement>();
-const alignments = ref<InstanceType<typeof AlignmentsView>>();
-const filterForm = ref<InstanceType<typeof ResultFilters>>();
+const heading = ref<HTMLElement | null>(null);
+const alignments = ref<InstanceType<typeof AlignmentsView> | null>(null);
+const filterForm = ref<InstanceType<typeof ResultFilters> | null>(null);
 /** The tabs of the views: the next control after the notices, which takes the focus from a notice that left with it (AppView's Dismiss). */
 const viewTabs = ref<{ focus: (options?: FocusOptions) => void; $el: Element }>();
 // The notices above them come, go and change by themselves.
@@ -256,8 +256,8 @@ function cancelMade(): void {
   if (madeJob.value !== undefined) props.coordinator.cancelFormat(madeJob.value);
 }
 const downloadsId = useId();
-const downloadsButton = ref<HTMLButtonElement>();
-const downloadsList = ref<HTMLElement>();
+const downloadsButton = ref<HTMLButtonElement | null>(null);
+const downloadsList = ref<HTMLElement | null>(null);
 const downloadsOpen = useOpenList(downloadsButton, downloadsList);
 const saver = new OutputSaver(props.coordinator);
 const downloadProblem = useStore(saver.problem);
@@ -285,14 +285,14 @@ onUnmounted(stopDotPlotTriggers);
  * The scroll is instant: Firefox ended a smooth one early while the run was read.
  */
 function showHeading(): void {
-  if (heading.value !== undefined) jumpTo(heading.value);
+  if (heading.value !== null) jumpTo(heading.value);
   holdHeading();
 }
 /** Moves the focus to the panel's heading, which takes it only while it holds it (holdFocus): a click on it focuses nothing. */
 function holdHeading(): void {
-  if (heading.value !== undefined) holdFocus(heading.value);
+  if (heading.value !== null) holdFocus(heading.value);
 }
-const editButton = ref<HTMLButtonElement>();
+const editButton = ref<HTMLButtonElement | null>(null);
 /** The focus back on "Edit Search", which the user took back (`ReplaceDialog`). */
 function focusEditSearch(): void {
   editButton.value?.focus();

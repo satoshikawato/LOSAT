@@ -43,7 +43,7 @@ const emit = defineEmits<{ cancel: [] }>();
 /** Ranges shown on each side of the selected one, and added by "Show earlier/later matches". */
 const REACH = 25;
 
-const root = ref<HTMLElement>();
+const root = ref<HTMLElement | null>(null);
 const subject = computed(() => props.state.subjects.find((s) => s.sIdx === props.state.sIdx));
 /** The subject's position in the Descriptions' order. */
 const position = computed(() => props.state.subjects.findIndex((s) => s.sIdx === props.state.sIdx));
@@ -56,8 +56,8 @@ const download = ref<{ focus(): void }>();
  * The band of "Subject N of M" and the buttons, and under them the open list of "Download" (FastaDownload `listIn`); null
  * once it left the page (Vue's template ref).
  */
-const band = ref<HTMLElement | null>();
-usePreferredPlace(pointedPlace(() => band.value ?? undefined));
+const band = ref<HTMLElement | null>(null);
+usePreferredPlace(pointedPlace(() => band.value));
 const ranges = computed(() => props.state.ranges);
 const selectedAt = computed(() => ranges.value.findIndex((range) => sameHsp(range.id, props.state.hsp)));
 const detail = computed(() => props.state.detail);
@@ -135,7 +135,7 @@ function rangeAnchor(): Place {
   const first = blocks.find((block) => onScreen(block.getBoundingClientRect().top));
   if (first !== undefined) return () => topOf(first);
   const end = root.value;
-  if (end !== undefined && onScreen(end.getBoundingClientRect().bottom)) {
+  if (end !== null && onScreen(end.getBoundingClientRect().bottom)) {
     return () => endOf(end);
   }
   const cut = blocks.find((block) => block.getBoundingClientRect().top < 0 && block.getBoundingClientRect().bottom > 0);
@@ -273,7 +273,7 @@ let viewObserver: IntersectionObserver | undefined;
 let stopListening: (() => void) | undefined;
 /** Observes the blocks whose section waits to be read, or could not be read (after each change of the blocks shown). */
 function observe(): void {
-  if (observer === undefined || root.value === undefined) return;
+  if (observer === undefined || root.value === null) return;
   observer.disconnect();
   if (!inView) {
     observeDirty = true;
@@ -333,7 +333,7 @@ onMounted(() => {
   // Zero top margin so scrolling past Alignments down to Dot Plot stops observing off-screen
   // Range blocks immediately, while 300px bottom margin pre-loads ranges approaching from below.
   viewObserver = new IntersectionObserver(viewChanged, { rootMargin: '0px 0px 300px 0px' });
-  if (root.value !== undefined) viewObserver.observe(root.value);
+  if (root.value !== null) viewObserver.observe(root.value);
   observe();
 });
 onUnmounted(() => {
@@ -377,9 +377,9 @@ function retryMade(): void {
  * card keeps it when its buttons go (SourceCard's rewrite). Tab goes on from it to the button that came in their place.
  * The place can take the focus only while it holds it (holdFocus): a click on its text focuses nothing.
  */
-const madePlace = ref<HTMLElement>();
+const madePlace = ref<HTMLElement | null>(null);
 useKeepFocus(madePlace, () => {
-  if (madePlace.value !== undefined) holdFocus(madePlace.value);
+  if (madePlace.value !== null) holdFocus(madePlace.value);
 });
 /**
  * A Range's "Try again" leaves as it is pressed ("Reading the alignment…" comes in its place), and "Show earlier matches"

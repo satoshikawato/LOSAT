@@ -74,6 +74,13 @@ export default tseslint.config(
           message: "The browser refuses a BroadcastChannel where the site's data is blocked: open it with siteChannel (src/infra/browser/site-channel.ts).",
         },
         {
+          // Vue sets a template ref to null as its element leaves the page: a ref typed without null hid a test for
+          // undefined alone from the type check, and the Graphic Summary's drawing threw after Escape closed its popover.
+          selector:
+            "CallExpression[callee.name=/^(ref|shallowRef)$/][arguments.length=0] > TSTypeParameterInstantiation > :matches(TSTypeReference[typeName.name=/^((HTML|SVG).*Element|Element|InstanceType)$/], TSUnionType:has(> TSTypeReference[typeName.name=/^((HTML|SVG).*Element|Element|InstanceType)$/]))",
+          message: 'A template ref is null while its element is not in the page: type it with null and start it there, ref<HTMLElement | null>(null).',
+        },
+        {
           // `x instanceof Error ? x.message : ...` throws for a reason that is a revoked Proxy or has a throwing getter, in
           // the very path that reports it (line WQA's D49b, 2026-12-04): failureText never throws.
           selector:

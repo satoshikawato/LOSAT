@@ -41,11 +41,11 @@ const MAX_ROWS = 10;
 const subjects = computed(() => props.occurrence?.subjects ?? props.state.subjects);
 const selectedPosition = computed(() => subjects.value.findIndex((subject) => subject.sIdx === props.state.sIdx));
 const unit = computed(() => props.state.loaded?.units.subject ?? '');
-const scroller = ref<HTMLElement>();
+const scroller = ref<HTMLElement | null>(null);
 /** The band of the heading, which useColumnWidths watches: shown and hidden with the table, beside the scroller. */
-const band = ref<HTMLElement>();
+const band = ref<HTMLElement | null>(null);
 /** The hidden texts in the cells' and the labels' type that useColumnWidths watches (the last child of the scroller). */
-const samples = ref<HTMLElement>();
+const samples = ref<HTMLElement | null>(null);
 const gutter = ref(0);
 // The rows keep their place while the reader is at the table, as the notice above the results changes: a click chooses the
 // row that the pointer rests on.

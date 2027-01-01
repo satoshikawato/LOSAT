@@ -21,7 +21,8 @@
 // timeout of 120000ms exceeded". stalled-test.spec.ts fails where a test runs without the fixture.
 //
 // A test of the `context` (or support/profile.ts's `profile`) fixture also fails where the page threw an exception that
-// LOSAT Web did not catch (support/page-errors.ts).
+// LOSAT Web did not catch and that could be read (support/page-errors.ts), but for a test whose own script throws
+// (`throwsItself`).
 import { test as base, type TestInfo } from '@playwright/test';
 import { RENAMED_NAMES_FILE, renameUnuploadable } from './artifact-names';
 import { watchStalledTest } from './browser-threads';
@@ -33,10 +34,11 @@ import { withoutPageErrors } from './page-errors';
  */
 const functionEnded = new WeakMap<TestInfo, () => boolean>();
 
-export const test = base.extend<{ stalledTest: void; uploadableOutputs: void; ownTime: void }>({
-  context: async ({ context, browserName }, use) => {
+export const test = base.extend<{ throwsItself: boolean; stalledTest: void; uploadableOutputs: void; ownTime: void }>({
+  throwsItself: [false, { option: true }],
+  context: async ({ context, browserName, throwsItself }, use) => {
     if (browserName === 'webkit') await context.addInitScript(standInWakeLock);
-    await withoutPageErrors(context, () => use(context));
+    await (throwsItself ? use(context) : withoutPageErrors(context, () => use(context)));
   },
   stalledTest: [
     async ({ playwright }, use, testInfo) => watchStalledTest(playwright, () => use(), testInfo),

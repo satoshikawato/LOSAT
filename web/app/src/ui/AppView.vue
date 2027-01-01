@@ -131,7 +131,7 @@ function lazyPanel<T extends Component>(part: string, loader: () => Promise<{ de
       },
     ));
   // Not as its `errorComponent`: Vue then also writes the error, which the page has already said, to the console.
-  const component = defineAsyncComponent<Component>({ loader: () => load().catch(() => missingComponent), loadingComponent, delay: 400 });
+  const component = defineAsyncComponent({ loader: () => load().catch(() => missingComponent as Component as T), loadingComponent, delay: 400 });
   return { component, failed, load };
 }
 const tabName = (tab: MainTab) => `The ${[...MAIN_TABS, ...TOOL_TABS].find((each) => each.value === tab)!.label} tab`;

@@ -49,11 +49,10 @@ test('an exception that nothing caught is said with its words', async ({ browser
   }
 });
 
-/** The exception of a page that a test does not look at: only the fixture can fail the test. */
+/** An exception of the page that the test does not look at. The test's own failure is not said, so that only the fixture can fail it. */
 async function throwUnseen(page: Page): Promise<void> {
   const said = page.waitForEvent('console');
-  await page.evaluate(() => console.error(new TypeError('unseen')));
-  await said;
+  await Promise.all([said, page.evaluate(() => console.error(new TypeError('unseen')))]).catch(() => undefined);
 }
 
 test.fail('a test of support/test.ts fails where its page threw', ({ page }) => throwUnseen(page));

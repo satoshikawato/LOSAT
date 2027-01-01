@@ -405,7 +405,7 @@ fn a_profile_with_the_id_of_a_query_is_written_as_itself() {
         case.check_formats(FORMATS);
 
         // The profile's id and length, and its title in the table: not those of the query.
-        let table = case.cli("6 sseqid slen stitle qlen", &[]).stdout;
+        let table = case.cli("6 saccver slen stitle qlen", &[]).stdout;
         let table = String::from_utf8(table).unwrap();
         let of_id: Vec<Vec<&str>> = table
             .lines()

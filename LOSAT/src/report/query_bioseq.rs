@@ -407,7 +407,7 @@ pub(crate) struct ScopeNotes {
     generated: rustc_hash::FxHashSet<(usize, u32)>,
     /// Every noted pair of both kinds (`pairs` and `generated`) by the database sequence's
     /// ordinal id, which answers in O(1) expected time which queries find a sequence without a
-    /// walk of all pairs ([`FoundShown::finds`], [`FoundShown::finds_in`]).
+    /// walk of all pairs ([`ScopeNotes::finds_in`]).
     by_ordinal: rustc_hash::FxHashMap<u32, FoundQueries>,
     /// By the searched query of the run and the ordinal id of a reported sequence whose display
     /// id (not its Seq-align id) the scope of that query finds as a query: that query's Bioseq,

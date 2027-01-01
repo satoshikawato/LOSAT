@@ -215,6 +215,13 @@ fn a_databases_records_show_the_masks_of_outfmt_0() {
     // Two sequences of one Seq-id, each with masks of its own (rows db.dbmaskp.own.other.*).
     let one_id = [db_search("dbmaskp/own_a"), db_search("dbmaskp/own_b")].join(" ");
     let one_id_query = db_search("dbmaskp/own_q.faa");
+    // Their FASTA files have the letters that the masks were made from, a mask in lower case, as
+    // NCBI's rows of db.dbmaskp.own.other.0 show them.
+    let own_letters = ["dbmaskp/own_a.faa", "dbmaskp/own_b.faa"].map(|file| {
+        let text = std::fs::read_to_string(db_search(file)).unwrap();
+        let first = text.split('>').nth(1).unwrap();
+        first.lines().skip(1).collect::<String>()
+    });
     let [mask, seg, lower] = ["rps/mask.faa", "rps/w25.faa", "rps/ps15n.fna"].map(fasta);
     for (program, query, database, options, shown) in [
         (
@@ -265,6 +272,14 @@ fn a_databases_records_show_the_masks_of_outfmt_0() {
         let records = read_input_records(&search, &query, b"").unwrap();
         check(program, options, records.database(database), shown);
         let whole = run_collect(&search, records.database(database), &["6"]).unwrap();
+        if *database == one_id {
+            let rows = whole.hsps.iter().map(|hsp| hsp.subject_aligned.as_deref());
+            let own = own_letters.iter().map(|letters| Some(letters.as_str()));
+            assert!(
+                rows.eq(own),
+                "{program} {options:?}: each sequence's own masks"
+            );
+        }
         let mut session = open_session(&search, database, &mut std::io::sink()).unwrap();
         let again = session.run_collect(records.queries(), &["6"]).unwrap();
         assert_eq!(

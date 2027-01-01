@@ -252,8 +252,9 @@ impl RowMasks<'_> {
     }
 
     /// `-db_soft_mask` and `-db_hard_mask`: the subjects' stored masks that meet the query's HSPs
-    /// with them (`rows`), by NCBI's Seq-id (and by the sequence, where every hit is its own), shown in lower case as `-lcase_masking` shows a FASTA
-    /// subject's (`db_mask_search::shown_db_subject_masks`).
+    /// with them (`rows`), by NCBI's Seq-id (and by the sequence, where every hit is its own), shown
+    /// in lower case as `-lcase_masking` shows a FASTA subject's
+    /// (`db_mask_search::shown_db_subject_masks`).
     fn of_database(&self, rows: &[PairwiseHit]) -> Result<Option<SubjectRowMasks>> {
         use crate::algorithm::common::db_mask_search as db_mask;
         use crate::report::record::SubjectNames;

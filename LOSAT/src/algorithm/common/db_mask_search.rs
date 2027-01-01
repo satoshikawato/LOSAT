@@ -375,7 +375,9 @@ pub(crate) fn subject_id_keys(
 // each sequence (a sequence with none that meets its HSPs adds nothing; a later sequence's
 // replace an earlier one's of an equal Seq-id), and each row of the pairwise report shows the
 // entry of its Seq-align id. Two database sequences share a Seq-id only across databases with
-// parsed Seq-ids (`-db "a b"`, an alias of both): each row then shows the masks of the last.
+// parsed Seq-ids (`-db "a b"`, an alias of both): each row then shows the masks of the last,
+// but in BLASTP, whose keys hold the subject's rank too, so that each sequence has its own
+// (PD-LOSAT-NCBI-DEFECTS, #2709).
 /// The subject masks that the HSPs `hsps` (query, subject rank and subject range `[offset, end)`
 /// of each, in the order of the hit lists: [`row_subject_ranges`] of the pairwise rows, or
 /// BLASTN's HSP lists) show in lower case, by (query, subject rank), inclusive: each subject's

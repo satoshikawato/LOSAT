@@ -17,6 +17,8 @@ where a freeze would move it.
 Columns: row_id, program, kind, db, query, extra_args, outfmt, rc, stdout_sha256, stdout_bytes, stderr_sha256, covers,
 and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files and side_sha256 (a row without them has
 12 cells; `xinclude_fixtures.py` says what they mean).
+A `blastp`, `rpsblast` or `tblastx` row that a covers cell, a comment or an older decision entry names may be gone, or may
+have lost its `.reject` ending: #2579 and #2709 took out the rows that tested the same thing as another one.
 
 - `kind ncbi`: stdout, stderr and exit status (rc) equal the frozen bytes of NCBI BLAST+ 2.17.0
   `PROGRAM -db ... -num_threads 1` (`LOSAT/tests/fixtures/db_search/<row_id>.out`, `.err` when stderr is not empty).

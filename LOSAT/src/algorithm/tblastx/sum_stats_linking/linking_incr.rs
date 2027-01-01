@@ -1145,12 +1145,10 @@ thread_local! {
 }
 
 /// No NCBI counterpart: `list` emptied for the next group, without its memory when that is the
-/// memory of a long list (more than 1,024 elements).
+/// memory of a long list (8 KiB or more).
 fn x_emptied<T>(mut list: Vec<T>) -> Vec<T> {
     list.clear();
-    if list.capacity() > 1024 {
-        list = Vec::new();
-    }
+    crate::utils::x_mapped::x_keep_small(&mut list, 8 << 10);
     list
 }
 

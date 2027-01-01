@@ -52,6 +52,6 @@ fn a_thread_keeps_only_short_lists() {
     let kept = x_emptied(short);
     assert!(kept.is_empty());
     assert_eq!((kept.as_ptr(), kept.capacity()), (at, 8));
-    let long: Vec<u32> = (0..1025).collect();
+    let long: Vec<u32> = (0..2048).collect();
     assert_eq!(x_emptied(long).capacity(), 0);
 }

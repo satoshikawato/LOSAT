@@ -1,9 +1,10 @@
 //! The cutoffs of a TBLASTX query batch's contexts, set up before its subjects are searched: the
 //! check of the average subject length, the cutoff score, length adjustment and effective search
-//! space of every context, its `ln K`, the smallest cutoff, the per-query statistics of the reports, and
-//! the Karlin block of the smallest Lambda that the linking cutoffs read; and the statistics each
-//! subject reads (`SubjectStatistics`): the batch's, or the subject's own where NCBI computes the
-//! statistics of each subject (`per_subject_cutoffs`, `SubjectStatistics::of_subject`).
+//! space of every context, its `ln K`, the smallest cutoff, the per-query statistics of the
+//! reports, and the Karlin block of the smallest Lambda that the linking cutoffs read; and the
+//! statistics each subject reads (`SubjectStatistics`): the batch's, or the subject's own where
+//! NCBI computes the statistics of each subject (`per_subject_cutoffs`,
+//! `SubjectStatistics::of_subject`).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:887-999
 //! (`BLAST_GapAlignSetUp`), which calls blast_setup.c:699-850 (`BLAST_CalcEffLengths`);
@@ -117,9 +118,9 @@ pub(super) fn subject_length_check(
     Ok(())
 }
 
-/// The cutoff score, length adjustment and effective search space of every context, the queries'
-/// report statistics and the smallest-Lambda block of the linking cutoffs, after the average
-/// subject length check (`subject_length_check`).
+/// The cutoff score, length adjustment, effective search space and `ln K` of every context, the
+/// queries' report statistics and the smallest-Lambda block of the linking cutoffs, after the
+/// average subject length check (`subject_length_check`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:887-999
 /// (`BLAST_GapAlignSetUp`, the average length at :969-980) and :699-850 (`BLAST_CalcEffLengths`);

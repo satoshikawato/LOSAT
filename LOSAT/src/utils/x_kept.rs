@@ -6,7 +6,7 @@
 //! TBLASTX links many groups of a few HSPs (20 D. melanogaster cDNAs x the zebrafish cDNAs: 314,358
 //! groups in the first batch of queries). In threaded WebAssembly all threads share one allocator
 //! behind one lock, and an allocation for each group made them wait for it. With glibc, arrays of
-//! this size that are freed at the top of the heap go back to the system, and the next ones are
+//! 32 to 128 KiB that are freed at the top of the heap go back to the system, and the next ones are
 //! faulted in again. So a thread takes its short buffers from an `XKept` and gives them back.
 
 use std::cell::RefCell;
@@ -19,8 +19,8 @@ pub(crate) const X_KEPT_BYTES: usize = 128 << 10;
 /// are three).
 const X_KEPT_BUFFERS: usize = 4;
 
-/// No NCBI counterpart: the buffers of one thread (a `thread_local!`) that are done, each as long as
-/// its users needed.
+/// No NCBI counterpart: the buffers of one thread (a `thread_local!`) that are done, each with room
+/// for a power of two (`take`).
 pub(crate) struct XKept<T>(RefCell<Vec<Vec<T>>>);
 
 impl<T> XKept<T> {

@@ -1859,9 +1859,9 @@ pub struct ReportOutputs<'a> {
     /// the two searches those that repeat each other are in the call's diagnostics, once, and the
     /// others in the receivers of the formats of the search that made them (`search_apart`).
     pub later_warnings: Option<&'a mut [LaterPosts]>,
-    /// Receives the final, sorted hit list with rendered alignments, once per call (psiblast and
-    /// deltablast: once per `FormatObserver::round_begin`; the domain sections of deltablast's
-    /// `-show_domain_hits` are in the reports only and hand over no list). It may come
+    /// Receives the final, sorted hit list with rendered alignments, once per call, or in
+    /// a search with rounds once per `FormatObserver::round_begin` (the domain sections of
+    /// deltablast's `-show_domain_hits` are in the reports only and hand over no list). It may come
     /// before or after the reports are written (blastp's query blocks hand it over after the
     /// last block, `LOSAT_X_BPQBLOCK`). The list is shared, not copied: it holds an alignment's
     /// rows for every HSP, which the reports read while the caller keeps it for its records.

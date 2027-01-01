@@ -2737,17 +2737,14 @@ fn search_delta_batch(
         // own (`DeltaCall::of`).
         let last = (held.len() * results).saturating_sub(1);
         let mut at = 0;
-        'results: for (held_at, (first_call, searched)) in
-            std::mem::take(&mut held).into_iter().enumerate()
-        {
+        for (held_at, (first_call, searched)) in std::mem::take(&mut held).into_iter().enumerate() {
             let (query_shared, round) = (first_call.shared.clone(), first_call.io.shared.clone());
             let mut first_call = Some(first_call);
             for (subject, searched) in subject_results(searched, results).enumerate() {
-                // As psiblast's rounds (`run_queries`): where every format has failed alone, no
-                // further result begins, as its prefetch would hand over no hit list.
-                if super::formats_all_failed(&outputs.formats) {
-                    break 'results;
-                }
+                // Where every format has failed alone, the call ends as each one's run alone
+                // ended: no further result begins, whose prefetch would hand over no hit list, and
+                // none is reported.
+                outputs.end_if_all_failed()?;
                 let call = match first_call.take() {
                     Some(call) => call,
                     None => {
@@ -5472,25 +5469,27 @@ pub(crate) fn run_delta_subjects(
     subject_records: &[FastaRecord],
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
-    let resolved = super::resolve_for_formats(&args, outputs)?;
-    let delta = resolved.delta.as_deref().expect("deltablast's arguments");
-    delta.set_settings(Default::default(), false);
-    let subjects = SubjectSet {
-        records: Cow::Borrowed(subject_records),
-        coded: super::CodedOnce::of_records(args.lcase_masking),
-        placements: seq_range::Placements::default(),
-    };
-    super::search(
-        resolved,
-        query_records,
-        query_end.reading(),
-        &subjects,
-        None,
-        "",
-        outputs,
-        None,
-        &super::pssm_check_scope(&args),
-    )
+    outputs.run_records(args, None, None, false, |args, outputs| {
+        let resolved = super::resolve_for_formats(&args, outputs)?;
+        let delta = resolved.delta.as_deref().expect("deltablast's arguments");
+        delta.set_settings(Default::default(), false);
+        let subjects = SubjectSet {
+            records: Cow::Borrowed(subject_records),
+            coded: super::CodedOnce::of_records(args.lcase_masking),
+            placements: seq_range::Placements::default(),
+        };
+        super::search(
+            resolved,
+            query_records,
+            query_end.reading(),
+            &subjects,
+            None,
+            "",
+            outputs,
+            None,
+            &super::pssm_check_scope(&args),
+        )
+    })
 }
 
 #[cfg(test)]

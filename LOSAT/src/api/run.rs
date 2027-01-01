@@ -203,7 +203,7 @@ pub struct HspRecord {
     pub query_aligned: Option<String>,
     /// The aligned subject row, `-` for gaps, where the search renders it. Its masked letters
     /// (`-lcase_masking`, `-db_soft_mask`, `-db_hard_mask`) are in lower case where outfmt 0 shows
-    /// them so (tblastn shows none of `-lcase_masking`).
+    /// them so (tblastn and tblastx show none of `-lcase_masking`).
     pub subject_aligned: Option<String>,
 }
 

@@ -158,7 +158,7 @@ fn a_subject_sets_records_show_the_masks_of_outfmt_0() {
         (Program::Blastx, &both, [true, true]),
         // NCBI BLAST+ 2.17.0 shows no lower case of the subject here either.
         (Program::Tblastn, &both, [true, false]),
-        (Program::Tblastx, &both, [true, true]),
+        (Program::Tblastx, &both, [true, false]),
     ] {
         let [query_na, subject_na] = [
             matches!(

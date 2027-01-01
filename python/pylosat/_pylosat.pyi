@@ -199,7 +199,7 @@ class Hsp:
     @property
     def subject_aligned(self) -> str | None:
         """`sseq`: the aligned subject row, `-` for gaps. Its masked letters are in lower case where
-        outfmt 0 shows them so (tblastn shows none of `-lcase_masking`)."""
+        outfmt 0 shows them so (tblastn and tblastx show none of `-lcase_masking`)."""
     @property
     def query_range(self) -> slice:
         """The query interval as a 0-based slice on the record's plus strand."""

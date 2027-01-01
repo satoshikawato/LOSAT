@@ -77,7 +77,7 @@ For every option: `losat psiblast -help`.
 
 Supports `-outfmt` `0`–`16`, `18`, and `20` (with `-phi_pattern`, `8`, `9`, and `12` give NCBI's error if an alignment is found). Formats `6`, `7`, `10`, and `20` take custom fields (e.g. `-outfmt "6 qseqid sseqid evalue"`); `delim=` is checked while columns keep tabs or commas.
 
-- `0` shows each round and splits round 2+ descriptions into model sequences versus newly found or previously above-threshold sequences; `1`–`4` replace alignments with query-anchored blocks plus `0`'s footer (`-html` formats `0`–`4` and `18`, leaving other formats unchanged).
+- `0` shows each round and splits round 2+ descriptions into model sequences versus newly found or previously above-threshold sequences; `1`–`4` replace alignments with query-anchored blocks plus `0`'s footer (`-html` formats `0`–`4` and `18`, and the round-1 pairwise report that `11` writes with `-phi_pattern`, leaving archives and other formats unchanged).
 - `5` writes one `Iteration` per round in one XML document; `7` counts rounds in comments; `8`, `9`, `12` emit one Seq-annot or Seq-align set per round; `18` lists every hit per round without cutting to `-max_target_seqs`.
 - `13`–`16` group rounds per query (`Iteration` with `-db`, `Search` with `-subject`); FASTA queries against `-db` emit after all rounds without query title and with scores only (no rows).
 - `11` writes one archive per round (round 2+ embed the searched PSSM); with `-subject`, it stops at the first PSSM round (round 2 for FASTA, round 1 for `-in_pssm`/`-in_msa`) after prior archives with `Empty reference for the search database.` (exit 3).

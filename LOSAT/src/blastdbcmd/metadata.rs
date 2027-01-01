@@ -36,16 +36,10 @@ pub(super) fn metadata(
     out: OutputDevice<'_>,
 ) -> i32 {
     let prefix = metadata_user_path(args.bytes("metadata_output_prefix").as_deref());
-    let separator = std::path::MAIN_SEPARATOR as u8;
     let dbname: Vec<&[u8]> = name
         .split(|&byte| byte == b' ')
         .filter(|piece| !piece.is_empty())
-        .map(
-            |piece| match piece.iter().rposition(|&byte| byte == separator) {
-                Some(off) => &piece[off + 1..],
-                None => piece,
-            },
-        )
+        .map(crate::seqdb::alias::base_name)
         .collect();
     let last_updated = match iso8601_date_time(date) {
         Ok(text) => text,

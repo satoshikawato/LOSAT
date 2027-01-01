@@ -19,7 +19,7 @@
 // without a signal and the build goes on (exception 10).
 #![cfg(unix)]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::SystemTime;
 
@@ -27,8 +27,9 @@ use crate::closed_pipe::closed_pipe;
 use crate::lmdb_pages::lmdb_pages_check;
 use crate::mac_file_buffer::{ncbi_file_on_this_host, MacFile};
 
-mod temp_support;
-use temp_support::{empty_home, SYSTEM_WIDE_REGISTRY};
+use crate::support::dbfiles::{files_below, fnv1a64, names_with, undated_log};
+use crate::support::temp::{empty_home, SYSTEM_WIDE_REGISTRY};
+use crate::support::{losat, test_file, TestDir};
 
 const NUC: &str = ">seq1 first\nACGTACGTACGTAGCTAGCTAGCTAGCATCGATCGATCGATCGATCGTAGCTAGCTAGCTAGCTAGCATGC\n>seq2 second\nTTGACCGGTTAACCGGTTAAGGCCTTAAGGCCTTAAACGTACGTACGTAGCTAGCTAGCATCGATCGATCG\n";
 // Test protein: N-terminal part of E. coli AsnA (RefSeq NP_418200.1), Cys51 changed to Ala.
@@ -41,28 +42,6 @@ const FAILED_WRITE: &str = "BLAST failed to write output\n";
 /// `-logfile` log of the probe).
 const LOG: &str = "\n\nBuilding a new DB, current time: <T>\nNew DB name:   <D>/d\nNew DB title:  t\nSequence type: Nucleotide\nKeep MBits: T\nMaximum file size: 3000000000B\nAdding sequences from FASTA; added 2 sequences in <S> seconds.\n\n\n";
 
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(name: &str) -> Self {
-        let dir = std::fs::canonicalize(std::env::temp_dir())
-            .unwrap()
-            .join(format!(
-                "losat-mkdb-closed-pipe-{name}-{}",
-                std::process::id()
-            ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 /// `losat makeblastdb` in `dir` with `words`, its standard output `stdout`.
 fn makeblastdb(dir: &Path, words: &[&str], stdout: Stdio) -> Output {
     makeblastdb_with(dir, words, stdout, Stdio::piped())
@@ -71,7 +50,8 @@ fn makeblastdb(dir: &Path, words: &[&str], stdout: Stdio) -> Output {
 /// `losat makeblastdb` in `dir` with `words`, its standard output `stdout` and its standard error
 /// `stderr`.
 fn makeblastdb_with(dir: &Path, words: &[&str], stdout: Stdio, stderr: Stdio) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+    let mut command = losat();
+    command.env_remove("LOSAT_BLASTX_WORKER_LOG");
     command.current_dir(dir);
     empty_home(&mut command, dir);
     command
@@ -80,32 +60,12 @@ fn makeblastdb_with(dir: &Path, words: &[&str], stdout: Stdio, stderr: Stdio) ->
         .stdin(Stdio::null())
         .stdout(stdout)
         .stderr(stderr);
-    for (name, _) in std::env::vars_os() {
-        let name = name.to_string_lossy().into_owned();
-        if name.starts_with("LOSAT_")
-            || name.starts_with("NCBI_CONFIG")
-            || name == "BLASTDB"
-            || name.starts_with("LMDB_")
-        {
-            command.env_remove(name);
-        }
-    }
     command.output().expect("run losat makeblastdb")
-}
-
-/// The names of the entries of `dir`, in order.
-fn names(dir: &Path) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    names.sort();
-    names
 }
 
 /// The files of `dir` with their bytes and modification times.
 fn snapshot(dir: &Path) -> Vec<(String, Vec<u8>, SystemTime)> {
-    names(dir)
+    names_with(dir, "")
         .into_iter()
         .map(|name| {
             let path = dir.join(&name);
@@ -117,19 +77,7 @@ fn snapshot(dir: &Path) -> Vec<(String, Vec<u8>, SystemTime)> {
 
 /// The time, the output directory and the seconds of a log masked.
 fn masked(log: &str, d: &Path) -> String {
-    let mut out = log.replace(d.to_str().unwrap(), "<D>");
-    for (start, end, fill) in [
-        ("current time: ", "\n", "<T>"),
-        (" sequences in ", " seconds.", "<S>"),
-    ] {
-        if let Some(i) = out.find(start) {
-            let from = i + start.len();
-            if let Some(j) = out[from..].find(end) {
-                out.replace_range(from..from + j, fill);
-            }
-        }
-    }
-    out
+    undated_log(&log.replace(d.to_str().unwrap(), "<D>"))
 }
 
 #[test]
@@ -143,62 +91,62 @@ fn a_closed_pipe_at_the_first_line_makes_no_file() {
             &["-dbtype", "nucl", "-blastdb_version", "4", "-parse_seqids"][..],
         ),
     ] {
-        let tmp = TempDir::new(name);
-        std::fs::write(tmp.0.join("in.fa"), input).unwrap();
+        let tmp = TestDir::new(&format!("losat-mkdb-closed-pipe-{name}"));
+        std::fs::write(tmp.join("in.fa"), input).unwrap();
         let words = [
             &["-in", "in.fa"][..],
             words,
             &["-out", "p/d", "-title", "t"],
         ]
         .concat();
-        let output = makeblastdb(&tmp.0, &words, closed_pipe());
+        let output = makeblastdb(&tmp, &words, closed_pipe());
         assert_eq!(output.status.code(), Some(6), "{name}");
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
             FAILED_WRITE,
             "{name}"
         );
-        assert!(names(&tmp.0.join("p")).is_empty(), "{name}");
+        assert!(names_with(&tmp.join("p"), "").is_empty(), "{name}");
     }
 }
 
 #[test]
 fn an_old_database_of_the_name_is_left_as_it_was() {
-    let tmp = TempDir::new("old");
-    std::fs::write(tmp.0.join("in.fa"), NUC).unwrap();
+    let tmp = TestDir::new("losat-mkdb-closed-pipe-old");
+    std::fs::write(tmp.join("in.fa"), NUC).unwrap();
     let words = ["-in", "in.fa", "-dbtype", "nucl", "-out", "p/d", "-title"];
-    let built = makeblastdb(&tmp.0, &[&words[..], &["old"]].concat(), Stdio::null());
+    let built = makeblastdb(&tmp, &[&words[..], &["old"]].concat(), Stdio::null());
     assert_eq!(built.status.code(), Some(0));
-    let before = snapshot(&tmp.0.join("p"));
+    let before = snapshot(&tmp.join("p"));
     assert!(before.iter().any(|(name, _, _)| name == "d.nsq"));
-    let output = makeblastdb(&tmp.0, &[&words[..], &["t"]].concat(), closed_pipe());
+    let output = makeblastdb(&tmp, &[&words[..], &["t"]].concat(), closed_pipe());
     assert_eq!(output.status.code(), Some(6));
     assert_eq!(String::from_utf8_lossy(&output.stderr), FAILED_WRITE);
-    assert!(snapshot(&tmp.0.join("p")) == before);
+    assert!(snapshot(&tmp.join("p")) == before);
 }
 
 #[test]
 fn logfile_builds_with_the_pipe_closed() {
-    let tmp = TempDir::new("logfile");
-    std::fs::write(tmp.0.join("in.fa"), NUC).unwrap();
+    let tmp = TestDir::new("losat-mkdb-closed-pipe-logfile");
+    std::fs::write(tmp.join("in.fa"), NUC).unwrap();
     let words = [
         "-in", "in.fa", "-dbtype", "nucl", "-out", "p/d", "-title", "t", "-logfile", "l.log",
     ];
-    let output = makeblastdb(&tmp.0, &words, closed_pipe());
+    let output = makeblastdb(&tmp, &words, closed_pipe());
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&output.stderr), "");
     assert_eq!(
-        names(&tmp.0.join("p")),
+        names_with(&tmp.join("p"), ""),
         ["d.ndb", "d.nhr", "d.nin", "d.njs", "d.not", "d.nsq", "d.ntf", "d.nto"]
     );
-    let log = std::fs::read_to_string(tmp.0.join("l.log")).unwrap();
-    assert_eq!(masked(&log, &tmp.0.join("p")), LOG);
+    let log = std::fs::read_to_string(tmp.join("l.log")).unwrap();
+    assert_eq!(masked(&log, &tmp.join("p")), LOG);
 }
 
 #[test]
 fn a_logfile_that_is_the_closed_pipe_makes_no_file() {
-    let tmp = TempDir::new("logfile-stdout");
-    std::fs::write(tmp.0.join("in.fa"), NUC).unwrap();
+    let tmp = TestDir::new("losat-mkdb-closed-pipe-logfile-stdout");
+    std::fs::write(tmp.join("in.fa"), NUC).unwrap();
     let words = [
         "-in",
         "in.fa",
@@ -211,10 +159,10 @@ fn a_logfile_that_is_the_closed_pipe_makes_no_file() {
         "-logfile",
         "/dev/stdout",
     ];
-    let output = makeblastdb(&tmp.0, &words, closed_pipe());
+    let output = makeblastdb(&tmp, &words, closed_pipe());
     assert_eq!(output.status.code(), Some(6));
     assert_eq!(String::from_utf8_lossy(&output.stderr), FAILED_WRITE);
-    assert!(names(&tmp.0.join("p")).is_empty());
+    assert!(names_with(&tmp.join("p"), "").is_empty());
 }
 
 // A reader that closes the pipe after the line "Maximum file size", while makeblastdb waits for its
@@ -252,26 +200,17 @@ fn a_reader_gone_before_the_sequences_leaves_the_volume_empty() {
             None,
         ),
     ] {
-        let dir = TempDir::new(name);
-        let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-        command.current_dir(&dir.0);
-        empty_home(&mut command, &dir.0);
+        let dir = TestDir::new(&format!("losat-mkdb-closed-pipe-{name}"));
+        let mut command = losat();
+        command.env_remove("LOSAT_BLASTX_WORKER_LOG");
+        command.current_dir(&*dir);
+        empty_home(&mut command, &dir);
         command
             .arg("makeblastdb")
             .args(["-in", "-", "-out", "p/d", "-title", "t"])
             .args(words)
             .stdin(Stdio::piped())
             .stderr(Stdio::piped());
-        for (variable, _) in std::env::vars_os() {
-            let variable = variable.to_string_lossy().into_owned();
-            if variable.starts_with("LOSAT_")
-                || variable.starts_with("NCBI_CONFIG")
-                || variable == "BLASTDB"
-                || variable.starts_with("LMDB_")
-            {
-                command.env_remove(variable);
-            }
-        }
         let (reader, writer) = std::io::pipe().unwrap();
         // A writer of the test's own, to wait after it has dropped the reader until no child of
         // another thread holds a copy of it (`closed_pipe::until_no_reader`). The thread that waits
@@ -313,7 +252,7 @@ fn a_reader_gone_before_the_sequences_leaves_the_volume_empty() {
             FAILED_WRITE,
             "{name}"
         );
-        let p = dir.0.join("p");
+        let p = dir.join("p");
         let Some(volume) = volume else {
             // The output directory, which the build makes before its first line, and nothing in it.
             assert_eq!(std::fs::read_dir(&p).unwrap().count(), 0, "{name}");
@@ -400,14 +339,6 @@ struct Row {
 /// The first lines of a log, its time and directory masked.
 const LOG_HEAD: &str =
     "\n\nBuilding a new DB, current time: <T>\nNew DB name:   <D>/d\nNew DB title:  ";
-
-const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
-
-fn fnv1a64(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(FNV_START, |hash, &byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-    })
-}
 
 /// The probe's letters: `n` of `letters` from a linear congruential generator seeded by `seed`.
 fn letters(n: usize, seed: u64, letters: &[u8]) -> Vec<u8> {
@@ -527,7 +458,6 @@ fn write_inputs(dir: &Path) {
     for (name, bytes) in files {
         std::fs::write(dir.join(name), bytes).unwrap();
     }
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     for (from, name) in [
         ("writedb_v5/d.txt", "d.txt"),
         ("writedb_v5/raw_n.fa", "raw_n.fa"),
@@ -535,28 +465,11 @@ fn write_inputs(dir: &Path) {
         ("writedb_v5/oid_pflag2.fa", "oid_pflag2.fa"),
         ("writedb_v5/raw_pig/e4.asn", "e4.asn"),
     ] {
-        std::fs::copy(tests.join(from), dir.join(name)).unwrap();
+        std::fs::copy(test_file(from), dir.join(name)).unwrap();
     }
-    for name in names(&tests.join("blastdbcmd/db")) {
+    for name in names_with(&test_file("blastdbcmd/db"), "") {
         if name.starts_with("nm5.") || name.starts_with("n5.") {
-            std::fs::copy(tests.join("blastdbcmd/db").join(&name), dir.join(&name)).unwrap();
-        }
-    }
-}
-
-/// The files under `at`, a directory in `dir`, with their paths relative to `dir`.
-fn files_under(dir: &Path, at: &Path, out: &mut Vec<(String, PathBuf)>) {
-    for name in names(at) {
-        let path = at.join(&name);
-        if path.is_dir() {
-            files_under(dir, &path, out);
-        } else {
-            let relative = path
-                .strip_prefix(dir)
-                .unwrap()
-                .to_string_lossy()
-                .into_owned();
-            out.push((relative, path));
+            std::fs::copy(test_file("blastdbcmd/db").join(&name), dir.join(&name)).unwrap();
         }
     }
 }
@@ -565,10 +478,10 @@ fn files_under(dir: &Path, at: &Path, out: &mut Vec<(String, PathBuf)>) {
 fn a_post_on_a_closed_standard_error_ends_the_build_where_ncbis_ends() {
     let mut failures = Vec::new();
     for row in ROWS {
-        let tmp = TempDir::new(&format!("cerr-{}", row.name));
-        let dir = &tmp.0;
+        let tmp = TestDir::new(&format!("losat-mkdb-closed-pipe-cerr-{}", row.name));
+        let dir: &Path = &tmp;
         write_inputs(dir);
-        let inputs = names(dir);
+        let inputs = names_with(dir, "");
         let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
         command
             .current_dir(dir)
@@ -581,7 +494,6 @@ fn a_post_on_a_closed_standard_error_ends_the_build_where_ncbis_ends() {
             .env("TZ", "UTC")
             .env("LC_ALL", "C")
             .env("NCBI_CONFIG_PATH", dir)
-            .env("LOSAT_BLASTX_WORKER_LOG", "/dev/null")
             .stdout(Stdio::piped())
             .stderr(closed_pipe());
         // An instrumented build (cargo llvm-cov, the nightly coverage jobs) writes its profile where
@@ -618,17 +530,16 @@ fn a_post_on_a_closed_standard_error_ends_the_build_where_ncbis_ends() {
         if log != want {
             failures.push(format!("{label}: log {log:?}"));
         }
-        let mut made = Vec::new();
-        files_under(dir, dir, &mut made);
-        made.retain(|(name, _)| !inputs.contains(name) && name != SYSTEM_WIDE_REGISTRY);
-        made.sort();
-        let names_made: Vec<&str> = made.iter().map(|(name, _)| name.as_str()).collect();
+        let mut made = files_below(dir);
+        made.retain(|name| !inputs.contains(name) && name != SYSTEM_WIDE_REGISTRY);
+        let names_made: Vec<&str> = made.iter().map(String::as_str).collect();
         let names_want: Vec<&str> = row.files.iter().map(|(name, _, _)| *name).collect();
         if names_made != names_want {
             failures.push(format!("{label}: files {names_made:?}"));
             continue;
         }
-        for ((name, path), &(_, size, hash)) in made.iter().zip(row.files) {
+        for (name, &(_, size, hash)) in made.iter().zip(row.files) {
+            let path = &dir.join(name);
             let bytes = std::fs::read(path).unwrap();
             if let Some(check) = lmdb_pages_check(name, size, &bytes) {
                 if let Err(difference) = check {
@@ -1183,8 +1094,8 @@ const ROWS: &[Row] = &[
 /// c++/src/objtools/blast/seqdb_writer/writedb_lmdb.cpp:383-392.
 #[test]
 fn a_refusal_of_losats_own_is_followed_by_no_message_of_the_destructor() {
-    let tmp = TempDir::new("own-end");
-    let dir = &tmp.0;
+    let tmp = TestDir::new("losat-mkdb-closed-pipe-own-end");
+    let dir: &Path = &tmp;
     // Test proteins (the input of NCBI's run above): the first residues of E. coli AsnA (RefSeq
     // NP_418200.1) and two short stretches of other test inputs.
     std::fs::write(
@@ -1220,10 +1131,13 @@ fn a_refusal_of_losats_own_is_followed_by_no_message_of_the_destructor() {
          aborts); LOSAT refuses the database (-blastdb_version 4 writes it)\n"
     );
     assert_eq!(masked(&String::from_utf8_lossy(&output.stdout), dir), log);
-    assert!(names(&dir.join("o")).is_empty());
+    assert!(names_with(&dir.join("o"), "").is_empty());
     std::fs::remove_dir_all(dir.join("o")).unwrap();
     let closed = makeblastdb_with(dir, &words, Stdio::piped(), closed_pipe());
     assert_eq!(closed.status.code(), Some(1), "standard error closed");
     assert_eq!(masked(&String::from_utf8_lossy(&closed.stdout), dir), log);
-    assert!(names(&dir.join("o")).is_empty(), "standard error closed");
+    assert!(
+        names_with(&dir.join("o"), "").is_empty(),
+        "standard error closed"
+    );
 }

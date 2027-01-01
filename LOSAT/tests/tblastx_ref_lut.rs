@@ -13,75 +13,20 @@
 //! every cell it can) at one thread. On the default path the unit path builds its own tables and
 //! the switch acts only on a batch a gate or the guard sends back.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
+use crate::support::{
+    fasta, letters, losat, scratch, tblastx_path, write_fasta, LosatCommand, Run,
+};
 
-/// The binary with no `LOSAT_*` variable that chooses a code path, then `switches`.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
-/// (`cargo test --all-features`, as in CI) needs that file name as soon as a search has more than
-/// one thread, and it selects nothing.
-fn losat(switches: &[(&str, &str)]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    for (name, value) in switches {
-        command.env(name, value);
-    }
-    command
-}
-
-fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "losat-tblastx-ref-lut-{tag}-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn letters(name: &str) -> Vec<u8> {
-    std::fs::read_to_string(fasta(name))
-        .unwrap()
-        .lines()
-        .filter(|line| !line.starts_with('>'))
-        .flat_map(|line| line.trim().bytes())
-        .collect()
-}
-
-fn record(defline: &str, letters: &[u8]) -> String {
-    let mut text = format!(">{defline}\n");
-    for line in letters.chunks(70) {
-        text.push_str(std::str::from_utf8(line).unwrap());
-        text.push('\n');
-    }
-    text
-}
-
-/// Writes `records` (defline, letters) to `dir/name`.
-fn write(dir: &Path, name: &str, records: &[(&str, &[u8])]) -> PathBuf {
-    let path = dir.join(name);
-    let text: String = records.iter().map(|(d, l)| record(d, l)).collect();
-    std::fs::write(&path, text).unwrap();
-    path
-}
-
-/// The report (outfmt 6) and stderr of one run.
+/// One run (outfmt 6 on standard output).
 fn tblastx(
     query: &Path,
     subject: &Path,
     threshold: Option<&str>,
     threads: u32,
     switches: &[(&str, &str)],
-) -> (Vec<u8>, String) {
+) -> Run {
     let options: &[&str] = match threshold {
         Some(threshold) => &["-threshold", threshold],
         None => &[],
@@ -96,49 +41,28 @@ fn tblastx_with(
     options: &[&str],
     threads: u32,
     switches: &[(&str, &str)],
-) -> (Vec<u8>, String) {
-    let mut command = losat(switches);
-    command
+) -> Run {
+    let run = losat()
         .arg("tblastx")
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(subject)
-        .args(["-outfmt", "6", "-num_threads", &threads.to_string()])
-        .args(options);
-    command.env("LOSAT_X_STATS", "1");
-    let output = command.output().expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{switches:?} {options:?} threads {threads}: {stderr}"
-    );
+        .query(query)
+        .subject(subject)
+        .args(["-outfmt", "6"])
+        .threads(threads)
+        .args(options)
+        .vars(switches)
+        .env("LOSAT_X_STATS", "1")
+        .ok();
     if switches.contains(&REFERENCE) {
         // The chunk-switch gate sends every batch to the reference frame loop: no unit runs.
-        let [units, fallback_gate] = pair_par(&stderr);
+        let [units, fallback_gate] = tblastx_path(&run.stderr);
         assert_eq!(
             (units, fallback_gate >= 1),
             (0, true),
-            "{switches:?} {options:?} threads {threads}: the frame loop:\n{stderr}"
+            "{switches:?} {options:?} threads {threads}: the frame loop:\n{}",
+            run.stderr
         );
     }
-    (output.stdout, stderr)
-}
-
-/// `[X_STATS] PAIRPAR`: units, fallback_gate.
-fn pair_par(stderr: &str) -> [u64; 2] {
-    let line = stderr
-        .lines()
-        .find(|line| line.starts_with("[X_STATS] PAIRPAR "))
-        .unwrap_or_else(|| panic!("no [X_STATS] PAIRPAR line in: {stderr}"));
-    ["units", "fallback_gate"].map(|name| {
-        let key = format!("{name}=");
-        line.split_whitespace()
-            .find_map(|field| field.strip_prefix(key.as_str()))
-            .unwrap_or_else(|| panic!("no {name} in {line}"))
-            .parse()
-            .expect("counter")
-    })
+    run
 }
 
 const REFERENCE: (&str, &str) = ("LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS", "1");
@@ -148,58 +72,61 @@ const SWITCH_OFF: (&str, &str) = ("LOSAT_X_TBXLUT", "0");
 /// MelaMJNV, 30 kb of PemoMJNVA), threshold 13 and 11, one, four, eight and sixteen threads.
 #[test]
 fn the_reference_loop_reports_the_same_with_the_table_filled_in_place() {
-    let dir = temp_dir("thresholds");
-    let mje = letters("MjeNMV.fasta");
-    let query = write(
-        &dir,
-        "q.fna",
+    let dir = scratch("losat-tblastx-ref-lut");
+    let mje = letters(&fasta("MjeNMV.fasta"));
+    let query = write_fasta(
+        dir.join("q.fna"),
         &[("mje_a", &mje[..1_500]), ("mje_b", &mje[20_000..22_000])],
+        70,
     );
-    let subject = write(
-        &dir,
-        "s.fna",
+    let subject = write_fasta(
+        dir.join("s.fna"),
         &[
-            ("mela", &letters("MelaMJNV.fasta")[..40_000]),
-            ("pemo", &letters("PemoMJNVA.fasta")[..30_000]),
+            ("mela", &letters(&fasta("MelaMJNV.fasta"))[..40_000]),
+            ("pemo", &letters(&fasta("PemoMJNVA.fasta"))[..30_000]),
         ],
+        70,
     );
     for threshold in [None, Some("11")] {
         for threads in [1, 4, 8, 16] {
-            let (base, _) = tblastx(
+            let base = tblastx(
                 &query,
                 &subject,
                 threshold,
                 threads,
                 &[REFERENCE, SWITCH_OFF],
-            );
+            )
+            .stdout;
             assert!(
                 !base.is_empty(),
                 "threshold {threshold:?}: no hits to compare"
             );
-            let (with, _) = tblastx(&query, &subject, threshold, threads, &[REFERENCE]);
+            let with = tblastx(&query, &subject, threshold, threads, &[REFERENCE]).stdout;
             assert_eq!(
                 base, with,
                 "LOSAT_X_TBXLUT, threshold {threshold:?}, threads {threads}"
             );
         }
     }
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 /// `-threshold +inf` (every word in every cell): a 450-base query against 3 kb, one thread.
 #[test]
 fn every_word_threshold_gives_the_same_report() {
-    let dir = temp_dir("inf");
-    let query = write(&dir, "q.fna", &[("mje", &letters("MjeNMV.fasta")[..450])]);
-    let subject = write(
-        &dir,
-        "s.fna",
-        &[("mela", &letters("MelaMJNV.fasta")[..3_000])],
+    let dir = scratch("losat-tblastx-ref-lut");
+    let query = write_fasta(
+        dir.join("q.fna"),
+        &[("mje", &letters(&fasta("MjeNMV.fasta"))[..450])],
+        70,
     );
-    let (base, _) = tblastx(&query, &subject, Some("+inf"), 1, &[REFERENCE, SWITCH_OFF]);
-    let (with, _) = tblastx(&query, &subject, Some("+inf"), 1, &[REFERENCE]);
+    let subject = write_fasta(
+        dir.join("s.fna"),
+        &[("mela", &letters(&fasta("MelaMJNV.fasta"))[..3_000])],
+        70,
+    );
+    let base = tblastx(&query, &subject, Some("+inf"), 1, &[REFERENCE, SWITCH_OFF]).stdout;
+    let with = tblastx(&query, &subject, Some("+inf"), 1, &[REFERENCE]).stdout;
     assert_eq!(base, with, "LOSAT_X_TBXLUT at -threshold +inf");
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 /// The one-hit word finder (`-window_size 0`, which runs in the reference frame loop) with words of
@@ -209,12 +136,16 @@ fn every_word_threshold_gives_the_same_report() {
 /// builder's (`=0`), at one and four threads. A 450-base query against 3 kb.
 #[test]
 fn the_one_hit_loop_reports_the_same_at_other_word_sizes_and_matrices() {
-    let dir = temp_dir("one-hit");
-    let query = write(&dir, "q.fna", &[("mje", &letters("MjeNMV.fasta")[..450])]);
-    let subject = write(
-        &dir,
-        "s.fna",
-        &[("mela", &letters("MelaMJNV.fasta")[..3_000])],
+    let dir = scratch("losat-tblastx-ref-lut");
+    let query = write_fasta(
+        dir.join("q.fna"),
+        &[("mje", &letters(&fasta("MjeNMV.fasta"))[..450])],
+        70,
+    );
+    let subject = write_fasta(
+        dir.join("s.fna"),
+        &[("mela", &letters(&fasta("MelaMJNV.fasta"))[..3_000])],
+        70,
     );
     for options in [
         &["-window_size", "0", "-word_size", "4", "-threshold", "7"][..],
@@ -222,21 +153,23 @@ fn the_one_hit_loop_reports_the_same_at_other_word_sizes_and_matrices() {
         &["-window_size", "0", "-matrix", "BLOSUM45"][..],
     ] {
         for threads in [1, 4] {
-            let (base, base_stats) =
-                tblastx_with(&query, &subject, options, threads, &[SWITCH_OFF]);
-            assert!(!base.is_empty(), "{options:?}: no hits to compare");
-            let (with, with_stats) = tblastx_with(&query, &subject, options, threads, &[]);
-            assert_eq!(base, with, "LOSAT_X_TBXLUT, {options:?}, threads {threads}");
+            let base = tblastx_with(&query, &subject, options, threads, &[SWITCH_OFF]);
+            assert!(!base.stdout.is_empty(), "{options:?}: no hits to compare");
+            let with = tblastx_with(&query, &subject, options, threads, &[]);
+            assert_eq!(
+                base.stdout, with.stdout,
+                "LOSAT_X_TBXLUT, {options:?}, threads {threads}"
+            );
             // Both runs took the reference frame loop, whose table the switch builds.
-            for stats in [&base_stats, &with_stats] {
-                let [units, fallback_gate] = pair_par(stats);
+            for stats in [&base, &with] {
+                let [units, fallback_gate] = tblastx_path(&stats.stderr);
                 assert_eq!(
                     (units, fallback_gate >= 1),
                     (0, true),
-                    "{options:?} threads {threads}: the frame loop:\n{stats}"
+                    "{options:?} threads {threads}: the frame loop:\n{}",
+                    stats.stderr
                 );
             }
         }
     }
-    std::fs::remove_dir_all(&dir).ok();
 }

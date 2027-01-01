@@ -2,6 +2,7 @@ use super::html::{guess_encoding, Encoding};
 use super::prefix_suffix::title_ends_in_organism;
 use super::*;
 use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+use crate::utils::random_tests::Random;
 
 fn title_before_decoding_of(
     title: &[u8],
@@ -982,13 +983,8 @@ fn a_title_whose_first_word_needs_no_source_gives_it_with_any_source() {
         }
     }
     let alphabet: &[u8] = b" [],.;~():&#aBM G1pX\x81\xc3\xa9";
-    let mut seed: u64 = 0x5eed_1234_abcd_0001;
-    let mut next = |bound: usize| {
-        seed = seed
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        ((seed >> 33) as usize) % bound
-    };
+    let mut random = Random::lcg(0x5eed_1234_abcd_0001);
+    let mut next = |bound: usize| random.below(bound);
     for _ in 0..60_000 {
         let len = 1 + next(20);
         let mut title: Vec<u8> = (0..len).map(|_| alphabet[next(alphabet.len())]).collect();

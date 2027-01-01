@@ -14,6 +14,7 @@ use crate::core::composition_adjustment::redo_alignment::{
 use crate::core::composition_adjustment::smith_waterman_match::{SwRedoEndless, SwRedoFailed};
 use crate::utils::glibc_fma_libm::GlibcLibm;
 use crate::utils::matrix::aa_char_to_ncbistdaa;
+use crate::utils::random_tests::Random;
 
 const SCALE: f64 = 32.0;
 
@@ -401,18 +402,6 @@ fn a_significant_score_zero_is_decided_by_the_first_cell() {
     assert_eq!(alignments(&run.result.unwrap()).len(), 2);
 }
 
-/// A deterministic generator of the random matches (xorshift64).
-struct Rng(u64);
-
-impl Rng {
-    fn below(&mut self, n: usize) -> usize {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        (self.0 % n as u64) as usize
-    }
-}
-
 /// A call's outcome, an error by its text.
 fn outcome(run: &Run) -> std::result::Result<&BlastRedoOneMatchResult, String> {
     run.result.as_ref().map_err(|error| format!("{error:#}"))
@@ -434,7 +423,7 @@ fn a_redo_resumed_at_its_open_heap_test_equals_the_redo_answered_true() {
         BlastCompoAdjustMode::CompositionMatrixAdjust,
         BlastCompoAdjustMode::ForceFullMatrixAdjust,
     ];
-    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut rng = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     let (mut aligned, mut failed, mut endless, mut not_asked) = (0, 0, 0, 0);
     for case in 0..400 {
         let w_first = rng.below(2) == 0;
@@ -516,7 +505,7 @@ fn a_redo_resumed_at_its_open_heap_test_equals_the_redo_answered_true() {
 #[test]
 fn c0_unadjusted_redo_and_resumed_open_heap_test_match_known_true() {
     const LETTERS: &[u8] = b"ARNDCQEGHILKMFPSTWYV";
-    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    let mut rng = Random::xorshift(0x2545_f491_4f6c_dd1d);
     let (mut aligned, mut failed, mut endless, mut not_asked) = (0, 0, 0, 0);
     let mut p = params_in(BlastCompoAdjustMode::NoCompositionBasedStats, false, 1);
     p.score_divisor = 1.0;

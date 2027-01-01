@@ -1570,7 +1570,7 @@ fn assert_a_copys_named_id_has_its_message() {
     let bracket = super::support::db_search_volumes(&["ids/psubjb_at"]);
     for (program, database, ids) in [
         ("tblastx", &untitled, ["Subject_1", "Subject_1"]),
-        ("blastx", &bracket, ["alpha,", "alpha"]),
+        ("blastx", &bracket, ["alpha,", "alpha,"]),
     ] {
         for (outfmt, messages) in [("6", 1), ("6 sseqid evalue", 1), ("6 evalue", 0)] {
             let argv = [

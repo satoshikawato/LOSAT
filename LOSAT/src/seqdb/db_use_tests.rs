@@ -131,7 +131,7 @@ fn an_id_index_is_opened_only_where_the_other_file_of_its_pair_is_there() {
     assert_eq!(reads(&id_reads(DbUse::TOOL, true, &[]), Yes), complete);
 }
 
-// Line OWN-BX (PD-LOSAT-NCBI-DEFECTS fragments 2632 and 2707): blastx, rpstblastn and tblastx
+// Line OWN-BX (PD-LOSAT-NCBI-DEFECTS fragments 2579 and 2707): blastx, rpstblastn and tblastx
 // write each hit with the record of its own sequence, read by ordinal id, so no id index is opened
 // for a hit, its pair complete or half. An id list (an option's, an alias file's, one that an
 // imported strategy may hold) keeps its lookups, and rpstblastn looks up the ids of the profiles

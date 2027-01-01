@@ -656,7 +656,7 @@ impl DbUse {
 
     /// The use of a search whose reports write each hit with the record of its own sequence, read
     /// by ordinal id (`algorithm::common::database::read_own_header`: `blastx`, `rpstblastn` and
-    /// `tblastx`, PD-LOSAT-NCBI-DEFECTS fragments 2632 and 2707): [`DbUse::SEARCH`] without the
+    /// `tblastx`, PD-LOSAT-NCBI-DEFECTS fragments 2579 and 2707): [`DbUse::SEARCH`] without the
     /// lookups of the hits' ids. An id list's lookups are noted with the list
     /// ([`DbUse::note_list`]).
     const OWN_RECORDS: Self = Self {
@@ -926,7 +926,6 @@ impl DbUse {
         }
     }
 
-    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1179-1214
     /// Takes in that the database's alias files have a filter (`alias::has_filters`: an OID range,
     /// an OID list, an id list or a membership bit). The search of `rpstblastn` reports profiles
     /// that a filter leaves out, and looks the id of each such profile up
@@ -945,6 +944,7 @@ impl DbUse {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1179-1214
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:320-347
     /// The use that the run's options make, once they are all read: `blastdbcmd`'s mode, in
     /// the order of NCBI's `Run` (`-info`, then `-metadata`, then `-tax_info`, which looks the

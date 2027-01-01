@@ -630,7 +630,7 @@ describe('the letters of the subjects of a -db run', () => {
       page.extract('list', { sources: [source], fileName: 'run-1.aligned.fa', region: { kind: 'hit' } });
       // The file is under way from the call, and a second one is refused; `busy` comes with its writing, once its code has loaded.
       expect(files.state.get()).not.toHaveProperty('busy');
-      expect(await files.extract({ sources: [source], fileName: 'run-1.sequences.fa', region: { kind: 'whole' } })).toEqual({ ok: false, message: 'Another FASTA file is being written. Wait until it ends.' });
+      expect(await files.extract({ sources: [source], fileName: 'run-1.sequences.fa', region: { kind: 'whole' } })).toEqual({ ok: false, message: 'Another file is being written. Wait until it ends.' });
       await vi.waitFor(() => expect(coordinator.state.get().letters).toEqual([{ runId, runNumber: 1 }]));
       const waiting = `Waiting for run ${find(coordinator, running)!.snapshot.number}`;
       await vi.waitFor(() => expect(toldTexts).toEqual([waiting]));

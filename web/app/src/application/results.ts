@@ -10,6 +10,7 @@ import { foundQueries, queriesWithText, recordName, subjectLength } from '../dom
 import { frame, hspLabel, out0Range, out0SubjectRange, out6Range, subjectSpan, translates, type HspTable } from '../domain/hsp-table';
 import { largestHitList, MadeOutfmt0Indexer, mapMadeOutfmt0, type MadeMap } from '../domain/made-outfmt0';
 import { mapSeqIds, negativeList, SeqIdsReader, SEVERAL_LINES } from '../domain/made-seqids';
+import { headingLine } from '../domain/outfmt0';
 import { shownScores, splitOutfmt6Row, type Outfmt6Row } from '../domain/outfmt6';
 import { programById, residueUnit } from '../domain/programs';
 import {
@@ -40,7 +41,7 @@ import { toolTakesValue } from '../domain/tools';
 import type { RunStore, ToolRunStore } from '../ports/data';
 import { NotMadeError, type AnyRunView, type AppState, type MadeOutput, type RunView, type ToolRunView } from './coordinator';
 import { archiveOf, failedOutput, isToolRun, keptOutputsWritten } from './run-kept';
-import type { HitRecord, HitRun, HitSource } from './sequence-files';
+import type { DescriptionsSource, DescriptionTitle, HitRecord, HitRun, HitSource } from './sequence-files';
 import { Store } from './store';
 
 /** The identity of an HSP: its run, its query record, its round (0 without rounds), and its rank within that (query, round). */
@@ -329,7 +330,7 @@ export class ResultsBrowser {
   /** Outfmt 0 sections of the loaded run read or being read, by `${qIdx}:${round}:${rank}`; another run drops them. */
   private sections = new Map<string, Promise<string | undefined>>();
   /** Outfmt 0 subject headings of the loaded run read or being read, by subject record index. */
-  private headingReads = new Map<number, Promise<string | undefined>>();
+  private headingReads = new Map<number, Promise<string>>();
   /** The made text of the loaded run (`madeText`): asked once, and again after a failure that is not the run's answer. */
   private madeRead: Promise<MadeText | undefined> | undefined;
   /** Its map, once made (the lists' `text`, `refresh`). */
@@ -615,13 +616,7 @@ export class ResultsBrowser {
     if (loaded === undefined) throw new Error('no run is shown, so it has no HSPs to take');
     const { snapshot, record } = loaded.run;
     const { table } = loaded.index;
-    const run: HitRun = {
-      runId: snapshot.runId,
-      number: snapshot.number,
-      // The frames and the letters are of the program that searched, which a search strategy file can name.
-      program: searchedProgram(loaded.run) ?? snapshot.program,
-      ...(snapshot.database === undefined ? {} : { database: true }),
-    };
+    const run = hitRun(loaded.run);
     const foundAs = foundQueries(runInputRecords(loaded.run, 'query'), record.shownIds);
     const unit = residueUnit(loaded.kinds.subject);
     // One object for each subject, which its HSPs share.
@@ -655,6 +650,51 @@ export class ResultsBrowser {
         coordinates: { s_start: table.sStart[row]!, s_end: table.sEnd[row]! },
       };
     });
+  }
+
+  /**
+   * What the CSV file of the Descriptions takes of subjects of the shown list, or of the table of a pattern occurrence
+   * (`occurrence`), in the order given (application/sequence-files.ts): the texts of their cells as they are now, and their
+   * descriptions, each read when it is asked (`title`), whatever is shown meanwhile, also another run. One that cannot be
+   * read, or not made for a reason that is not the run's answer (`NotMadeError`: a cancel), rejects.
+   */
+  descriptions(sIdxs: readonly number[], occurrence?: number): DescriptionsSource {
+    const { loaded, qIdx, round, subjects, occurrences } = this.state.get();
+    if (loaded === undefined) throw new Error('no run is shown, so it has no Descriptions to take');
+    const listed = occurrence === undefined ? subjects : occurrences.find((one) => one.occurrence === occurrence)?.subjects;
+    const entries = new Map(listed?.map((entry) => [entry.sIdx, entry]));
+    // A subject's heading is the round's, whichever occurrence's table it is in (`listSubjects`).
+    const groups = new Map(queryRound(loaded.index.queries.get(qIdx ?? -1), round)?.subjects.map((group) => [group.sIdx, group]));
+    const token = this.loadToken;
+    const reads = this.headingReads;
+    let made: Promise<MadeText | { readonly failed: string }> | undefined;
+    // The shown run's, which a request makes again after a failure that is not the run's answer, as a section's; the file has
+    // its own of a run that is left before it is made.
+    const make = async () => (token === this.loadToken ? await this.madeText(loaded, true) : undefined) ?? (await this.makeText(undefined, loaded))!;
+    // Asked once for the file.
+    const madeOnce = () =>
+      (made ??= make().catch((error: unknown) => {
+        if (error instanceof NotMadeError) return { failed: failureText(error).message };
+        throw error;
+      }));
+    const title = async (sIdx: number, row: number): Promise<DescriptionTitle> => {
+      const stored = out0SubjectRange(loaded.index.table, row);
+      if (stored !== undefined) return { title: stored[1] > stored[0] ? headingLine(await this.headingRead(loaded, sIdx, stored, undefined, reads)) : '' };
+      const text = await madeOnce();
+      if ('failed' in text) return { missing: notShown(text.failed) };
+      const missing = noMadeHeading(loaded, text.map, text.seqIds, row);
+      if (missing !== undefined) return { missing };
+      return { title: headingLine(await this.headingRead(loaded, sIdx, [text.map.headingStart[row]!, text.map.headingEnd[row]!], text.id, reads)) };
+    };
+    return {
+      run: hitRun(loaded.run),
+      rows: sIdxs.map((sIdx) => {
+        const [entry, group] = [entries.get(sIdx), groups.get(sIdx)];
+        if (entry === undefined || group === undefined) throw new RangeError(`the Descriptions of run ${loaded.run.snapshot.number} do not list subject ${sIdx}`);
+        const row = headingRow(loaded.index.table, group);
+        return { id: entry.first.sseqid, length: entry.length, values: entry.values?.text, title: () => title(sIdx, row) };
+      }),
+    };
   }
 
   /**
@@ -858,11 +898,10 @@ export class ResultsBrowser {
     );
   }
 
-  /** Reads a subject's heading from a range of outfmt 0 (stored, or the made text's `made`), once per run. */
-  private headingRead(loaded: LoadedRun, sIdx: number, range: readonly [number, number], made?: string): Promise<string | undefined> {
-    let read = this.headingReads.get(sIdx);
+  /** Reads a subject's heading from a range of outfmt 0 (stored, or the made text's `made`), once per run (`reads`: the run's). */
+  private headingRead(loaded: LoadedRun, sIdx: number, range: readonly [number, number], made?: string, reads = this.headingReads): Promise<string> {
+    let read = reads.get(sIdx);
     if (read === undefined) {
-      const reads = this.headingReads;
       read = this.readOutfmt0(loaded, range, made);
       reads.set(sIdx, read);
       // A read that fails is tried again at the next request.
@@ -885,13 +924,9 @@ export class ResultsBrowser {
   private madeText(loaded: LoadedRun, again: boolean): Promise<MadeText | undefined> {
     if (this.madeRead !== undefined) return this.madeRead;
     const before = this.state.get().made;
-    if (before?.phase === 'failed' && (!again || before.final)) return Promise.reject(new Error(before.reason));
+    if (before?.phase === 'failed' && (!again || before.final)) return Promise.reject(new (before.final ? NotMadeError : Error)(before.reason));
     const token = this.loadToken;
-    // A cancel of its job (`Coordinator.cancelFormat`: the Cancel of the notice or the Alignments) is said in words of its
-    // own, not in those of the job's run id (review MAIN N2); it is not the run's answer, so a later request makes it again.
-    const read = this.makeText(token, loaded).catch((error: unknown) => {
-      throw error instanceof RunCancelledError ? new Error(MADE_CANCELLED) : error;
-    });
+    const read = this.makeText(token, loaded);
     this.madeRead = read;
     this.set({ made: { phase: 'making' } });
     if (before?.phase === 'failed') this.refresh();
@@ -918,31 +953,41 @@ export class ResultsBrowser {
     return read;
   }
 
-  private async makeText(token: number, loaded: LoadedRun): Promise<MadeText | undefined> {
-    const made = await this.deps.alignments(loaded.run.snapshot.runId, largestHitList(loaded.index));
+  /** Whether the run that `token` was given for is no longer the loaded one; never without a token. */
+  private isLeft(token: number | undefined): boolean {
+    return token !== undefined && token !== this.loadToken;
+  }
+
+  /** Has the text made and maps it; with `token`, undefined once the run is left. */
+  private async makeText(token: number | undefined, loaded: LoadedRun): Promise<MadeText | undefined> {
+    // A cancel of its job (`Coordinator.cancelFormat`: the Cancel of the notice or the Alignments) is said in words of its
+    // own, not in those of the job's run id (review MAIN N2); it is not the run's answer, so a later request makes it again.
+    const made = await this.deps.alignments(loaded.run.snapshot.runId, largestHitList(loaded.index)).catch((error: unknown) => {
+      throw error instanceof RunCancelledError ? new Error(MADE_CANCELLED) : error;
+    });
     const indexer = new MadeOutfmt0Indexer(flagGiven(loaded.run.snapshot.argv, '-html'));
     const read = (start: number) =>
       start < made.stdoutSize ? this.deps.data.readToolOutputRange(made.id, 'stdout', start, Math.min(made.stdoutSize, start + MADE_PIECE)) : undefined;
     // The Data worker reads the next piece while this one is indexed; every read asked is awaited.
-    let next = token === this.loadToken ? read(0) : undefined;
+    let next = this.isLeft(token) ? undefined : read(0);
     for (let start = 0; next !== undefined; start += MADE_PIECE) {
       const piece = await next;
-      if (token !== this.loadToken) return undefined;
+      if (this.isLeft(token)) return undefined;
       next = read(start + MADE_PIECE);
       indexer.push(piece);
     }
-    if (token !== this.loadToken) return undefined;
+    if (this.isLeft(token)) return undefined;
     const map = mapMadeOutfmt0(indexer.end(), loaded.index);
     const seqIds = made.seqIds === undefined ? undefined : await this.readSeqIds(token, loaded, made.seqIds);
-    if (token !== this.loadToken) return undefined;
+    if (this.isLeft(token)) return undefined;
     return { id: made.id, map, seqIds };
   }
 
   /** Each table row's definition lines from blast_formatter's Seq-id rows (`MadeOutput.seqIds`), read in pieces as the text is. */
-  private async readSeqIds(token: number, loaded: LoadedRun, seqIds: NonNullable<MadeOutput['seqIds']>): Promise<Uint8Array | undefined> {
+  private async readSeqIds(token: number | undefined, loaded: LoadedRun, seqIds: NonNullable<MadeOutput['seqIds']>): Promise<Uint8Array | undefined> {
     const reader = new SeqIdsReader();
     for (let start = 0; start < seqIds.stdoutSize; start += MADE_PIECE) {
-      if (token !== this.loadToken) return undefined;
+      if (this.isLeft(token)) return undefined;
       reader.push(await this.deps.data.readToolOutputRange(seqIds.id, 'stdout', start, Math.min(seqIds.stdoutSize, start + MADE_PIECE)));
     }
     const rows = reader.end();
@@ -963,7 +1008,7 @@ export class ResultsBrowser {
     if (made === undefined) return undefined;
     const { map } = made;
     const [start, end] = part === 'heading' ? [map.headingStart[row]!, map.headingEnd[row]!] : [map.sectionStart[row]!, map.sectionEnd[row]!];
-    if (start < 0 || (part === 'heading' && withheld(loaded, map, made.seqIds, row) !== undefined)) return undefined;
+    if (start < 0 || (part === 'heading' && noMadeHeading(loaded, map, made.seqIds, row) !== undefined)) return undefined;
     return { id: made.id, range: [start, end] };
   }
 
@@ -973,9 +1018,9 @@ export class ResultsBrowser {
     if ((heading ? out0SubjectRange(table, row) : out0Range(table, row)) !== undefined) return { text: 'stored' };
     const map = this.madeMap;
     if (map !== undefined) {
-      if ((heading ? map.headingStart[row]! : map.sectionStart[row]!) < 0) return { text: 'missing', noHeading: notShown(UNMATCHED) };
-      const flag = heading ? withheld(loaded, map, this.madeSeqIds, row) : undefined;
-      return flag === undefined ? { text: 'made' } : { text: 'made', noHeading: withheldReason(flag) };
+      if (!heading) return map.sectionStart[row]! < 0 ? { text: 'missing', noHeading: notShown(UNMATCHED) } : { text: 'made' };
+      const noHeading = noMadeHeading(loaded, map, this.madeSeqIds, row);
+      return { text: map.headingStart[row]! < 0 ? 'missing' : 'made', ...(noHeading === undefined ? {} : { noHeading }) };
     }
     const made = this.state.get().made;
     return made?.phase === 'failed' ? { text: 'missing', noHeading: notShown(made.reason) } : { text: 'making' };
@@ -1311,6 +1356,24 @@ function withheld(loaded: LoadedRun, map: MadeMap, seqIds: Uint8Array | undefine
   const lines = seqIds?.[row];
   if (lines !== undefined && lines !== 0) return lines === SEVERAL_LINES ? flag : undefined;
   return map.definitionLines[row]! > 1 ? flag : undefined;
+}
+
+/** A run as the files of its hits name it (application/sequence-files.ts). */
+function hitRun({ snapshot, record }: RunView): HitRun {
+  return {
+    runId: snapshot.runId,
+    number: snapshot.number,
+    // The frames and the letters are of the program that searched, which a search strategy file can name.
+    program: searchedProgram({ snapshot, record }) ?? snapshot.program,
+    ...(snapshot.database === undefined ? {} : { database: true }),
+  };
+}
+
+/** Why the heading of `row`'s subject is not shown from the made text; undefined where it is. */
+function noMadeHeading(loaded: LoadedRun, map: MadeMap, seqIds: Uint8Array | undefined, row: number): string | undefined {
+  if (map.headingStart[row]! < 0) return notShown(UNMATCHED);
+  const flag = withheld(loaded, map, seqIds, row);
+  return flag === undefined ? undefined : withheldReason(flag);
 }
 
 function withheldReason(flag: string): string {

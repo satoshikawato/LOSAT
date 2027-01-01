@@ -107,10 +107,8 @@ fn a_raw_list_keeps_the_scaled_score_and_a_bit_score_of_0() {
 fn a_raw_list_hands_back_no_counts() {
     use super::Kept;
     let mut hsp = BlastpHsp::from_hit(crate::common::Hit {
-        identity: 0.0,
         length: 190,
         mismatch: 2,
-        gapopen: 0,
         q_start: 1,
         q_end: 190,
         s_start: 1,
@@ -118,18 +116,10 @@ fn a_raw_list_hands_back_no_counts() {
         e_value: 1e-5,
         bit_score: 10.0,
         num_ident: 188,
-        query_frame: 0,
         query_length: 190,
-        q_idx: 0,
-        s_idx: 0,
         raw_score: 20,
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
-        gap_info: None,
         num_positives: 190,
+        ..crate::common::Hit::blank()
     });
     let mut normalized = hsp.clone();
     Kept::Normalized.hand_back_counts(&mut normalized, |hsp| {

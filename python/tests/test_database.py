@@ -65,6 +65,46 @@ def test_a_database_gives_the_rows_of_its_report(case):
         assert int(fields[9]) == hsp.s_end
 
 
+def profile_database(directory: Path) -> str:
+    """The profile database `rps_mini` of the engine's tests, inflated into `directory`."""
+    for path in (ENGINE_TESTS / "db_search/rps").glob("rps_mini.*.gz"):
+        (directory / path.stem).write_bytes(gzip.decompress(path.read_bytes()))
+    return str(directory / "rps_mini")
+
+
+def test_rpsblast_searches_a_profile_database(losat, tmp_path):
+    query, database = engine_file("fasta/rps/mask.faa"), profile_database(tmp_path)
+    # With the lower case masked, outfmt 6 and a table of columns come from two searches.
+    formats = ["0", "6", "6 qaccver saccver nident mismatch evalue"]
+    search = pylosat.Search("rpsblast", lcase_masking=True)
+    records, profiles = pylosat.Sequences.from_fasta(query), pylosat.Database(database)
+    outcome = search.run(records, profiles, outfmt=formats)
+    with search.open_session(profiles) as session:
+        for _ in range(2):
+            assert session.run(records, outfmt=formats) == outcome
+    for report, outfmt in zip(outcome.reports, formats, strict=True):
+        stdout, stderr = losat(
+            "rpsblast", "-query", query, "-db", database, "-lcase_masking", "-outfmt", outfmt
+        )
+        assert report.bytes == stdout
+        assert outcome.diagnostics == stderr.decode()
+    rows = outcome.reports[2].text.splitlines()
+    assert rows
+    for row, hsp in zip(rows, outcome.hsps, strict=True):
+        fields = row.split("\t")
+        assert fields[:2] == [hsp.query_id, hsp.subject_id]
+        assert [int(field) for field in fields[2:4]] == [hsp.num_ident, hsp.mismatch]
+
+
+def test_rpsblast_takes_no_subject_sequences(losat_fails):
+    query = engine_file("fasta/rps/mask.faa")
+    records = pylosat.Sequences.from_fasta(query)
+    with pytest.raises(pylosat.LosatError) as failure:
+        pylosat.Search("rpsblast").run(records, records, outfmt="6")
+    stderr = losat_fails("rpsblast", "-query", query, "-subject", query, "-outfmt", "6")
+    assert str(failure.value) == stderr.decode().rstrip("\n")
+
+
 # Series Q item Q6b: a PSSM query (`-in_pssm` of psiblast and tblastn), against a database and
 # against records: (program, PSSM under LOSAT/tests, subject, whether it is a database).
 PSSM_QUERIES = [
@@ -478,8 +518,8 @@ def test_blastdb_aliastool_writes_the_alias_of_the_command_line(tmp_path, losat)
     words = ("-dblist", databases, "-dbtype", "prot", "-title", "both", "-out")
     output = pylosat.blastdb_aliastool(*words, str(tmp_path / "api"))
     stdout, stderr = losat("blastdb_aliastool", *words, str(tmp_path / "cli"))
-    # The first line of an alias file holds the date.
-    api, cli = ((tmp_path / f"{name}.pal").read_bytes().splitlines()[1:] for name in ("api", "cli"))
+    # The second line of an alias file holds the time, which may be another in each of the two.
+    api, cli = ((tmp_path / f"{name}.pal").read_bytes().splitlines()[2:] for name in ("api", "cli"))
     assert api == cli != []
     assert output.bytes.replace(b"/api", b"/cli") == stdout
     assert output.diagnostics_bytes.replace(b"/api", b"/cli") == stderr

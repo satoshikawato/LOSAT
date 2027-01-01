@@ -255,13 +255,13 @@ fn a_pair_with_an_untitled_subject_is_refused_where_a_report_makes_titles() {
     }
 }
 
-// BLASTN, BLASTP and TBLASTX write a `-subject` record that NCBI's scope finds as a query, as
-// NCBI's reports write it (line RG-XT item X7-6): the rows `db.x76.{blastn,blastp,tblastx}.own_lcl.*`
-// (a record found by its own id, the case `title` below), `db.x76.{blastn,blastp,tblastx}.qeqs.f6`
-// and `db.x76.{blastn,blastp,tblastx}.gen.f6` (the cases `qeqs` and `gen`, on these records) hold
-// NCBI's bytes, and the rows `db.x76.blastp.own_lcl.p2.f0`, `db.x76.blastp.weak_unver.p2.f1`,
-// `db.x76.blastp.own_pdb.p1.f2` and `db.x76.blastp.own_lcl.p2.f3` those of BLASTP's query-anchored
-// writer, which formats 1 to 4 share. BLASTX and TBLASTN, where NCBI stops with `eBadAlignment`
+// BLASTP writes a `-subject` record that NCBI's scope finds as a query as NCBI's reports write it
+// (line RG-XT item X7-6), BLASTN and TBLASTX write the record itself (PD-LOSAT-NCBI-DEFECTS #2700,
+// #2579): the rows `db.x76.{blastn,blastp,tblastx}.own_lcl.*` (a record found by its own id, the case
+// `title` below), `db.x76.{blastn,blastp,tblastx}.qeqs.f6` and `db.x76.{blastn,blastp,tblastx}.gen.f6`
+// (the cases `qeqs` and `gen`, on these records), and the rows `db.x76.blastp.own_lcl.p2.f0`,
+// `db.x76.blastp.weak_unver.p2.f1`, `db.x76.blastp.own_pdb.p1.f2` and `db.x76.blastp.own_lcl.p2.f3` of
+// BLASTP's query-anchored writer, which formats 1 to 4 share. BLASTX and TBLASTN, where NCBI stops with `eBadAlignment`
 // (the query and the record are of two molecule types), refuse it.
 #[test]
 fn blastx_and_tblastn_refuse_a_query_and_a_subject_with_one_id() {
@@ -349,8 +349,9 @@ fn blastn_and_blastp_outfmt_0_show_a_subject_found_as_a_query_with_the_query_s_t
 
 // NCBI BLAST+ 2.17.0 on these records (probe of fix round 1 of line RG-X item X7-1w,
 // fix1/tests_probe): a subject `NP_000001` beside a query `NP_000001.1` is shown as the query
-// (BLASTN, BLASTP, TBLASTX: sseqid `ref|NP_000001.1|`), which LOSAT writes (line RG-XT item X7-6,
-// the rows `db.x76.{blastn,blastp,tblastx}.weak_unver.p2.f6`); BLASTX and TBLASTN stop with a C++
+// (BLASTN, BLASTP, TBLASTX: sseqid `ref|NP_000001.1|`), which LOSAT writes in BLASTP (line RG-XT item
+// X7-6, the row `db.x76.blastp.weak_unver.p2.f6`; BLASTN and TBLASTX write the subject's own id);
+// BLASTX and TBLASTN stop with a C++
 // exception (rc 255) either way, and LOSAT refuses.
 #[test]
 fn blastx_and_tblastn_refuse_a_subject_without_a_version_beside_the_query_s_version() {
@@ -1362,16 +1363,15 @@ fn tblastx_writes_a_subject_that_repeats_the_query_as_a_sequence_of_its_own() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:142-165
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
-/// Two subjects whose ids match (`pdb|1ABC|A`, `pdb|1ABC|`) in one `Hit` of the XML and JSON reports,
-/// in either order, with a query `pdb|1ABC|A`: the HSPs of `pdb|1ABC|A` are read in the query, which
-/// NCBI's scope finds by that id, those of `pdb|1ABC|` in their own record (letters, identities and,
-/// in TBLASTX, the frames of its minus strand, counted from the end of a length of its own).
-/// `tests/fixtures/outfmt16/pd_join_*`: NCBI BLAST+ 2.17.0, two runs identical (line WQA, 2026-12-29).
-/// TBLASTX writes each subject as a `Hit` of its own with its own title and letters:
-/// `pd_join_tblastx_*` are NCBI's reports of the same records with ids that do not match (line
-/// RG-ID, 2026-12-31), the ids then put back.
+/// Two subjects whose ids match (`pdb|1ABC|A`, `pdb|1ABC|`), in either order, with a query
+/// `pdb|1ABC|A`: BLASTN and TBLASTX write each in a `Hit` of its own of the XML and JSON reports,
+/// with its own title, letters, identities and, in TBLASTX, the frames of its minus strand, counted
+/// from the end of its own length. NCBI puts both in one `Hit` and reads the HSPs of `pdb|1ABC|A`
+/// in the query, which its scope finds by that id. `tests/fixtures/outfmt16/pd_join_*`: the reports
+/// of NCBI BLAST+ 2.17.0 for the same records with ids that do not match (line RG-ID, TBLASTX
+/// 2026-12-31, BLASTN 2027-01-01), the ids then put back.
 #[test]
-fn each_hsp_of_subjects_joined_in_one_hit_is_read_by_its_own_id() {
+fn two_subjects_whose_ids_match_are_two_hits_of_their_own_letters() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     for (program, options) in [
         ("blastn", &["-task", "blastn", "-dust", "no"][..]),

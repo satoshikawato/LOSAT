@@ -14,7 +14,8 @@
 //! writes a text at a load that looks a taxid up (`tests/seqdb/taxdb/bad_magic`, `-outfmt` 0 and 6;
 //! NCBI 2.17.0 on ws, `rgxt76dev_lr/p4`), NCBI writes the same: the stop comes before the batch's
 //! loads; TBLASTN refused, its check of the loads' title posts asking loads
-//! after the stop (BLASTN and TBLASTX, without a stop, refuse there).
+//! after the stop (BLASTN and TBLASTX, without a stop, refuse there; BLASTN posts the title first,
+//! as NCBI does before a taxonomy text where no prefetch stops: ws 2027-01-01).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -148,7 +149,8 @@ fn blastp_posts_the_stopping_batch_seq_align_title_before_the_stop() {
 
 /// BLASTN and TBLASTX go on where NCBI's lookup of an id ends its run, and refuse the title in the formats
 /// that read it (0, 5, 6 and 18), as in a list without such a lookup; outfmt 8 posts it alone, as
-/// NCBI does.
+/// NCBI does. Where a load writes a taxonomy text, BLASTN's refusal comes after the post of the
+/// batch's Seq-aligns, the first message of NCBI's run without a stop.
 #[test]
 fn blastn_and_tblastx_have_no_stop_and_refuse_the_title_that_posts() {
     for (name, extra) in [("blastn", &[][..]), ("tblastx", &["-max_hsps", "1"])] {
@@ -167,6 +169,11 @@ fn blastn_and_tblastx_have_no_stop_and_refuse_the_title_that_posts() {
         );
         let load = ", in a query batch whose prefetch LOSAT does not model: a load of the batch's \
                 prefetch writes a text of the run's taxonomy database";
+        // BLASTN has posted the batch's Seq-align title when it asks its loads.
+        let posted = match name {
+            "blastn" => post(name),
+            _ => Vec::new(),
+        };
         for (outfmt, taxdb, start) in [
             ("0", None, format!("{refusal}{program}")),
             ("5", None, format!("{refusal}{program}")),
@@ -177,7 +184,10 @@ fn blastn_and_tblastx_have_no_stop_and_refuse_the_title_that_posts() {
         ] {
             let output = run(&dir, name, input, (&db, taxdb), outfmt);
             let cell = format!("{name} -outfmt {outfmt} BLASTDB {taxdb:?}");
-            let stderr = String::from_utf8_lossy(&output.stderr);
+            let before = if taxdb.is_some() { &posted[..] } else { b"" };
+            let stderr = output.stderr.strip_prefix(before);
+            let stderr = stderr.unwrap_or_else(|| panic!("{cell}: {output:?}"));
+            let stderr = String::from_utf8_lossy(stderr);
             assert!(stderr.starts_with(&start), "{cell}: {stderr}");
             assert!(stderr.ends_with(&program), "{cell}: {stderr}");
             assert_eq!(stderr.lines().count(), 1, "{cell}: {stderr}");

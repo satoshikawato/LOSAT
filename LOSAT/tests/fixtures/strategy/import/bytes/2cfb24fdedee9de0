@@ -73,24 +73,14 @@ Blast4-archive ::= {
           id {
             local str "Subject_2"
           },
-          descr {
-            user {
-              type str "CFastaReader",
-              data {
-                {
-                  label str "DefLine",
-                  data str ">Subject_2 a query with a subject\'s name"
-                }
-              }
-            },
-            title "a query with a subject's name"
-          },
           inst {
             repr raw,
             mol na,
-            length 200,
-            seq-data ncbi2na '049131660FBCB5C3BA3A0475B9C0240FF96E7DB02E3A1856
-00C6A3A953A7B0E0A9EA2073E7A5660CE27A02D7CE0B38BFD758'H
+            length 477,
+            seq-data ncbi2na 'EFADCF303F2746F3BC7C95D279EF754E1514ECBA28DF0BF7
+44BC9B4E9C3FD4F94888B0FEE0D117B111F11FA8C7CE4D4685BFDE146CF61F550D7A8B94DC7CA8
+D89025103E426E8CDA380150070131A1FD49D23C9A9A90CB9D4E57D3C494FA54C7B3FEA36D4D1F
+47095A403F9FF2468BBD4D8C6FCD071831C0'H
           }
         }
       },

@@ -872,31 +872,51 @@ pub(super) fn letters_of(bioseq: Bioseq<'_>) -> Option<Vec<u8>> {
     whole.then(|| map.letters(0, end, &mut out)).map(|()| out)
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:586-607
+/// The start of the `-query_loc` of the object of `request`, its own `RequiredStart`: the options
+/// that NCBI's formatter keeps are those of the file's first search. None where the range leaves
+/// the object's first query whole.
+pub(super) fn range_start(request: &Request) -> Option<u32> {
+    let start = own_param(request, b"RequiredStart", "integer")?.int();
+    u32::try_from(start & 0xFFFF_FFFF).ok()
+}
+
+/// Whether a PSSM of `length` letters can be of a query of `held` letters: the whole query, or the
+/// part of it that begins at `start`, the `-query_loc` of its search.
+pub(super) fn holds_part(held: i64, start: Option<u32>, length: i64) -> bool {
+    held == length || start.is_some_and(|start| i64::from(start) + length <= held)
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:90-127
-/// Whether a round whose query has the letters `next` can be of the query of the round before,
-/// `held`. A PSSM has `X` where the search replaced or masked a letter of the user's query, and
-/// deltablast's holds the `-query_loc` alone, which begins at `from` in `held`.
-pub(super) fn one_query((held, from): (&[u8], u32), next: &[u8]) -> bool {
-    let searched = match held.len() == next.len() {
-        true => Some(held),
-        false => held
-            .get(from as usize..)
-            .and_then(|part| part.get(..next.len())),
+/// The letters of the user's query `held` in the places of the letters `next` of a round's PSSM,
+/// which has `X` where the search replaced or masked one, and of deltablast's the `-query_loc`
+/// alone, which begins at `start` in `held`. `None` where the PSSM is not of that query.
+fn part_of_round<'h>(held: &'h [u8], start: Option<u32>, next: &[u8]) -> Option<&'h [u8]> {
+    let part = match held.len() == next.len() {
+        true => held,
+        false => held.get(start? as usize..)?.get(..next.len())?,
     };
-    let kept = |letter: u8| letter == b'X' || PROTEIN_KINDS[usize::from(letter)] == 3;
-    searched.is_some_and(|searched| {
-        let mut pairs = searched.iter().zip(next);
-        pairs.all(|(&held, &next)| held == next || next == b'X' || !kept(held))
-    })
+    let mut pairs = part.iter().zip(next);
+    pairs
+        .all(|(held, next)| held == next || *next == b'X')
+        .then_some(part)
+}
+
+/// Whether a round whose query has the letters `next` can be of the query of the round before,
+/// `held` ([`part_of_round`]).
+pub(super) fn one_query(held: &[u8], start: Option<u32>, next: &[u8]) -> bool {
+    part_of_round(held, start, next).is_some()
 }
 
 /// The query record `bioseq` of a later round's PSSM with the letters of the user's query, for an
-/// XML2 or JSON document: the PSSM's has `X` where the search replaced an `O`. `None` where
-/// the user's query has the same letters, or is another sequence (another id or length, another
-/// letter). `database` gives the letters of the database's sequence of an ordinal id that is
-/// as long as asked. No letter is read before the lengths agree, nor of a record that stores none.
+/// XML2 or JSON document: the PSSM's has `X` where the search replaced or masked one, and is of
+/// the `-query_loc` from `start` on ([`part_of_round`]). `None` where the user's query has the same
+/// letters there, or is another sequence (another id or length, another letter). `database` gives
+/// the letters of the database's sequence of an ordinal id that can hold as many as asked
+/// ([`holds_part`]). No letter is read before the lengths agree, nor of a record that stores none.
 pub(super) fn round_query(
     users: &UserQueries,
+    start: Option<u32>,
     database: impl Fn(u32, i64) -> Option<Vec<u8>>,
     bioseq: Bioseq<'_>,
 ) -> Option<Value> {
@@ -905,7 +925,7 @@ pub(super) fn round_query(
         UserQueries::Records(queries) => {
             let mut records = queries.bioseqs().into_iter();
             let record = records.find(|record| record.best_id() == bioseq.best_id())?;
-            (record.length() == Some(length)).then(|| letters_of(record))??
+            holds_part(record.length()?, start, length).then(|| letters_of(record))??
         }
         UserQueries::Database(sequences) => {
             let named = |(id, _): &&(ParsedSeqId, u32)| bioseq.ids().any(|held| held == id);
@@ -915,18 +935,16 @@ pub(super) fn round_query(
         }
     };
     let searched = letters_of(bioseq)?;
-    let replaced = |(&given, &searched): (&u8, &u8)| (given, searched) == (b'O', b'X');
-    let mut pairs = given.iter().zip(&searched);
-    if given == searched
-        || given.len() != searched.len()
-        || !pairs.all(|pair| pair.0 == pair.1 || replaced(pair))
-    {
+    let given = part_of_round(&given, start, &searched)?;
+    if given == searched {
         return None;
     }
     let mut shown = bioseq.value().value.clone();
     let inst = member_mut(&mut shown, member::bioseq::INST.at)?;
-    *member_mut(inst, member::seq_inst::SEQ_DATA.at)? =
-        Value::Choice(member::seq_data::NCBIEAA.at, Box::new(Value::Str(given)));
+    *member_mut(inst, member::seq_inst::SEQ_DATA.at)? = Value::Choice(
+        member::seq_data::NCBIEAA.at,
+        Box::new(Value::Str(given.to_vec())),
+    );
     Some(shown)
 }
 
@@ -961,10 +979,10 @@ pub(super) fn hit_ids(request: &Request, alignments: &[V<'_>], first_object: boo
 /// [`prove`] for the queries that are locations in an object with a database: NCBI's formatter
 /// takes the database's record of a location's id as the query, also where the query was another
 /// sequence. The lookups are the report's own, in its order, on a copy of the run's loaders (the
-/// report makes them again). A letter that the search masked in the database may count or not
-/// ([`hard_mask`]), and so may one of the query that a PSSM does not hold ([`masked_in_pssm`]). A
-/// hit whose lookup fails is not proved: the report ends there, or its
-/// limit of hits leaves that one out.
+/// report makes them again). Of the letters that the search masked in the database ([`hard_mask`])
+/// a hit's count has all or none, and none of those of the query that a PSSM does not hold
+/// ([`masked_in_pssm`]; [`can_count`]). A hit whose lookup fails is not proved: the report ends
+/// there, or its limit of hits leaves that one out.
 pub(super) fn prove_located(
     inputs: &ObjectInputs<'_>,
     request: &Request,
@@ -1036,37 +1054,32 @@ pub(super) fn prove_located(
             let protein =
                 source.found_protein(&listed, &queries, inputs.database.map(|(_, db)| db));
             let nucleotide = [!entry.found_protein(), !protein];
-            let range = converted(&align, nucleotide).and_then(|pair| {
+            let fits = converted(&align, nucleotide).and_then(|pair| {
                 let codes = codes.display_for_widths(pair.widths);
                 let (range, plus) = (row_extent(&pair, 1), Some([true; 2]));
                 let row = (at, entry);
                 let letters = cache.letters(range, plus, codes, &scope, inputs, source, row);
-                let mut letters = letters.ok()?;
-                let masked = match (hard_mask, source, letters.subject.letters) {
+                let letters = letters.ok()?;
+                let under_hard_mask = match (hard_mask, source, letters.subject.letters) {
                     (
                         Some(mask),
                         &SubjectSource::Database { ordinal, .. },
                         RowSource::Held(held, from),
-                    ) => masked_letters(mask, (ordinal, protein), (held, from))
-                        .map(|masked| (masked, from)),
+                    ) => masked_letters(mask, (ordinal, protein), (held, from)),
                     _ => None,
                 };
-                if let Some((masked, from)) = &masked {
-                    letters.subject.letters = RowSource::Held(masked, *from);
-                }
                 let in_pssm = match letters.query.letters {
                     RowSource::Held(held, from) if !lower_case.is_empty() => {
                         let ranges = lower_case.iter().copied();
-                        Some((written_over((held, from), ranges, b'X'), from))
+                        Some(written_over((held, from), ranges, b'X'))
                     }
                     _ => None,
                 };
-                if let Some((masked, from)) = &in_pssm {
-                    letters.query.letters = RowSource::Held(masked, *from);
-                }
-                letters_alike(&pair, nucleotide, &letters)
+                let written = [in_pssm, under_hard_mask];
+                let fits = |low: i64, high: i64| (masked || low <= count) && count <= high;
+                can_count(&pair, nucleotide, letters, &written, fits)
             });
-            if !range.is_some_and(|(low, high)| (masked || low <= count) && count <= high) {
+            if fits != Some(true) {
                 return Err(lost(query));
             }
         }
@@ -1179,6 +1192,36 @@ fn converted(align: &ReadAlign<'_>, nucleotide: [bool; 2]) -> Option<PairDenseg>
         translated => nucleotide == translated,
     };
     molecules_fit.then_some(pair)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:324-355
+/// Whether the identical letters of `letters` along `pair` can be a count that `fits` takes (the
+/// least and the most of them); `None` where they do not read. `written` are the held letters of
+/// the query and of the subject with the masks of the search over them: a count leaves out all
+/// pairs under the query's (a PSSM's), and all or none of those under the subject's (an ungapped
+/// search counts on the letters of the database itself).
+fn can_count<'r>(
+    pair: &PairDenseg,
+    nucleotide: [bool; 2],
+    mut letters: RowLetters<'r>,
+    written: &'r [Option<Vec<u8>>; 2],
+    fits: impl Fn(i64, i64) -> bool,
+) -> Option<bool> {
+    let (low, high) = letters_alike(pair, nucleotide, &letters)?;
+    let [query, subject] = written;
+    let mut left_out = 0;
+    if let (Some(query), RowSource::Held(_, from)) = (query, letters.query.letters) {
+        letters.query.letters = RowSource::Held(query, from);
+        left_out = low - letters_alike(pair, nucleotide, &letters)?.0;
+    }
+    let all = fits(low - left_out, high - left_out);
+    let (false, Some(subject), RowSource::Held(_, from)) = (all, subject, letters.subject.letters)
+    else {
+        return Some(all);
+    };
+    letters.subject.letters = RowSource::Held(subject, from);
+    left_out = low - letters_alike(pair, nucleotide, &letters)?.0;
+    Some(fits(low - left_out, high - left_out))
 }
 
 /// The least and the most identical letters of `letters` along `pair`; `None` where they do not

@@ -24,7 +24,8 @@ use super::archive::{
 };
 use super::formatter_options::FormatterOptions;
 use super::own_record::{
-    letters_of, one_query, HitIds, Hits, JoinQuery, LastQuery, QueryPlace, UserQueries,
+    holds_part, letters_of, one_query, round_query, HitIds, Hits, JoinQuery, LastQuery, QueryPlace,
+    UserQueries,
 };
 use super::pairwise::{covered_program, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
@@ -418,6 +419,8 @@ pub(super) struct Document {
     /// The queries of the last object without a PSSM, whose letters the later rounds show
     /// (`own_record::round_query`; XML2 and JSON).
     user_queries: Option<UserQueries>,
+    /// The start of the `-query_loc` of their object.
+    user_start: Option<u32>,
     /// The query of the last result held (`held_iters`), and its place in its object until that
     /// is written; `None` where no later object's query is known to be the same. With the query, the
     /// program and service of its search: the report names one program.
@@ -426,7 +429,7 @@ pub(super) struct Document {
     /// The letters of the query of the last result held, in an archive with a database, and the
     /// start of its `-query_loc`: a PSSM's results are a later round of that query only if its
     /// query can have them (`one_query`).
-    held_letters: Option<(Vec<u8>, u32)>,
+    held_letters: Option<(Vec<u8>, Option<u32>)>,
     /// Iterations / `-subject` searches of the currently held XML2/JSON query (`holds_back()`).
     held_iters: Vec<HeldIter<'static>>,
     buf: Vec<u8>,
@@ -468,6 +471,8 @@ pub(super) struct ObjectArgs<'a> {
     /// (`tabular::ObjectInputs::loaders`).
     pub(super) loaders: &'a super::tabular::LoaderRun,
     pub(super) iteration: std::result::Result<Option<u32>, ()>,
+    /// The start of the object's own `-query_loc` (`own_record::range_start`).
+    pub(super) range_start: Option<u32>,
     /// The run's index of outfmt 7's subjects (`tabular::ObjectInputs::subject_index`), which the
     /// scope's inputs carry.
     pub(super) subject_index: &'a std::cell::Cell<u32>,
@@ -736,6 +741,7 @@ impl Document {
             head,
             stale_queries: Vec::new(),
             user_queries: None,
+            user_start: None,
             last_query: None,
             last_place: None,
             held_letters: None,
@@ -820,15 +826,17 @@ impl Document {
         // (`own_record::round_query`).
         let round_queries: Vec<Option<Value>> = match (&self.user_queries, request_queries) {
             (Some(users), Queries::Pssm(_)) => {
+                let start = self.user_start;
                 let letters = |ordinal: u32, length: i64| {
                     let db = args
                         .database
                         .filter(|db| db.seqtype() == SeqType::Protein)?;
                     let of = db.protein_length(ordinal).ok()?;
-                    (i64::from(of) == length).then(|| database_letters(db, ordinal).ok())?
+                    holds_part(of.into(), start, length)
+                        .then(|| database_letters(db, ordinal).ok())?
                 };
                 (request_queries.bioseqs().into_iter())
-                    .map(|bioseq| super::own_record::round_query(users, letters, bioseq))
+                    .map(|bioseq| round_query(users, start, letters, bioseq))
                     .collect()
             }
             _ => Vec::new(),
@@ -1161,7 +1169,7 @@ impl Document {
         let of_pssm = matches!(request_queries, Queries::Pssm(_));
         let later_round = of_pssm
             && match (&self.held_letters, query_letters(0)) {
-                (Some((held, from)), Some(letters)) => one_query((held, *from), &letters),
+                (Some((held, start)), Some(letters)) => one_query(held, *start, &letters),
                 _ => true,
             };
         let object_subjects = ObjectSubjects {
@@ -1356,8 +1364,11 @@ impl Document {
         let last = sets.len().checked_sub(1);
         let last = last.filter(|&last| holds_back && last + 1 == queries.len());
         let held = last.filter(|_| args.database.is_some());
-        let from = args.options.query_range.from;
-        self.held_letters = held.and_then(query_letters).map(|held| (held, from));
+        let letters = held.and_then(query_letters);
+        self.held_letters = letters.map(|held| (held, args.range_start));
+        if !of_pssm {
+            self.user_start = args.range_start;
+        }
         if holds_back && !of_pssm {
             self.last_query = None;
             self.last_place = last.and_then(|q| match join_query(q)? {

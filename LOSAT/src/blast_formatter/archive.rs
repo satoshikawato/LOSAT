@@ -1077,6 +1077,7 @@ impl<'r, 'o> Run<'r, 'o> {
             taxdb: &self.taxdb,
             loaders: &self.loaders,
             iteration,
+            range_start: super::own_record::range_start(request),
             subject_index: &self.subject_index,
             seq_ids: search.seq_ids,
             hit_ids: &ids_tell,
@@ -1361,6 +1362,7 @@ impl<'r, 'o> Run<'r, 'o> {
             None => super::own_record::hit_ids(request, &alignments, self.loaders.first_object()),
         };
         if structured {
+            let range_start = super::own_record::range_start(&search.request);
             // The document keeps the object's queries for the rounds after it.
             let Request {
                 queries,
@@ -1401,6 +1403,7 @@ impl<'r, 'o> Run<'r, 'o> {
                 taxdb: &self.taxdb,
                 loaders: &self.loaders,
                 iteration,
+                range_start,
                 subject_index: &self.subject_index,
                 seq_ids: search.seq_ids,
                 hit_ids: &hit_ids,

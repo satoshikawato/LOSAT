@@ -504,8 +504,8 @@ fn a_query_range_is_the_one_of_its_object() {
 }
 
 /// The letters that a later round shows for the PSSM's query `searched` of the id [`B`] and the
-/// user's queries `users`; `None` where the PSSM's record is shown as it is.
-fn round_letters(users: &UserQueries, searched: &str) -> Option<String> {
+/// user's queries `users`, of a `-query_loc` from `start` on; `None` where the PSSM's record is shown as it is.
+fn round_letters(users: &UserQueries, start: Option<u32>, searched: &str) -> Option<String> {
     let inst = match searched {
         "" => "repr virtual, mol aa, length 2147483647".to_owned(),
         letters => format!(
@@ -519,9 +519,10 @@ fn round_letters(users: &UserQueries, searched: &str) -> Option<String> {
     );
     let round = Queries::Pssm(read(&text, named::PSSMWITHPARAMETERS));
     let bioseq = round.bioseqs()[0];
-    let database =
-        |ordinal, length| (length == 4).then(|| [b"MKVL", b"MKOL"][ordinal as usize].to_vec());
-    let shown = round_query(users, database, bioseq)?;
+    let database = |ordinal, length| {
+        holds_part(4, start, length).then(|| [b"MKVL", b"MKOL"][ordinal as usize].to_vec())
+    };
+    let shown = round_query(users, start, database, bioseq)?;
     let shown = Bioseq::of(V::new(named::BIOSEQ, &shown));
     assert_eq!(shown.best_id(), bioseq.best_id());
     let (map, mut out) = (SeqMap::of(shown).unwrap(), Vec::new());
@@ -534,19 +535,31 @@ fn a_later_round_shows_the_letters_of_the_users_query() {
     let users =
         |letters: &str| UserQueries::Records(Queries::BioseqSet(set(&[(C, "MKWL"), (B, letters)])));
     let given = users("MKOL");
-    assert_eq!(round_letters(&given, "MKXL").as_deref(), Some("MKOL"));
-    // The same letters, and a sequence that is not the user's: only `X` stands for an `O`.
+    let whole = |users: &UserQueries, searched: &str| round_letters(users, None, searched);
+    assert_eq!(whole(&given, "MKXL").as_deref(), Some("MKOL"));
+    // -lcase_masking: `X` for any letter.
+    assert_eq!(whole(&given, "XXXL").as_deref(), Some("MKOL"));
+    // The same letters, and a sequence that is not the user's.
     for searched in ["MKOL", "MKWL", "MRXL", "MKXLA", "MKX", ""] {
-        assert_eq!(round_letters(&given, searched), None, "{searched}");
+        assert_eq!(whole(&given, searched), None, "{searched}");
     }
-    assert_eq!(round_letters(&users("MKWL"), "MKXL"), None);
+    assert_eq!(whole(&users("MKWL"), "MKVL"), None);
     // A location's sequence is the database's.
     let id = |id: &str| bioseqs(&set(&[(id, "M")]))[0].best_id().unwrap().clone();
     let located = |ordinal| UserQueries::Database(vec![(id(C), 0), (id(B), ordinal)]);
-    assert_eq!(round_letters(&located(1), "MKXL").as_deref(), Some("MKOL"));
-    assert_eq!(round_letters(&located(0), "MKXL"), None);
-    assert_eq!(round_letters(&located(1), "MKXLA"), None);
-    assert_eq!(round_letters(&located(1), ""), None);
+    assert_eq!(whole(&located(1), "MKXL").as_deref(), Some("MKOL"));
+    assert_eq!(whole(&located(0), "MKWL"), None);
+    assert_eq!(whole(&located(1), "MKXLA"), None);
+    assert_eq!(whole(&located(1), ""), None);
+    // -query_loc: the part that the PSSM was made of.
+    for users in [&given, &located(1)] {
+        let part = |start, searched| round_letters(users, Some(start), searched);
+        assert_eq!(part(1, "KX").as_deref(), Some("KO"));
+        assert_eq!(part(1, "KXL").as_deref(), Some("KOL"));
+        for (start, searched) in [(1, "KO"), (0, "KX"), (2, "XLA"), (u32::MAX, "X")] {
+            assert_eq!(part(start, searched), None, "{start} {searched}");
+        }
+    }
 }
 
 /// The archive `name` of the frozen rows with the path of its database made absolute.
@@ -585,24 +598,29 @@ fn a_location_is_proved_by_the_letters_that_a_hard_mask_left() {
     let named = text.replacen(by_id, by_name, 1);
     assert_ne!(named, text);
     assert_eq!(report_of(&named, "6 sseqid nident"), counts);
-    let other = text.replacen("value int 49", "value int 48", 1);
+    // An ungapped search counts the masked letters too.
+    let ungapped = text.replacen("value int 46", "value int 67", 1);
+    assert_ne!(ungapped, text);
+    assert_eq!(report_of(&ungapped, "6 sseqid nident"), counts);
+    let count = |count: &str| text.replacen("value int 49", count, 1);
+    let (other, between) = (count("value int 48"), count("value int 55"));
     let (before, masking) = text.split_at(text.find("SubjectMaskingType").unwrap());
     let soft = before.to_owned() + &masking.replacen("value integer 2", "value integer 1", 1);
     let lost = "does not hold the sequence of gb|AAA00001.1| ";
-    for changed in [other, soft] {
+    for changed in [other, between, soft] {
         assert_ne!(changed, text);
         assert_refused(&changed, &FORMATS, lost);
     }
 }
 
 // deltablast -lcase_masking: its PSSM has `X` for the lower-case letters of the query, so the counts
-// leave them out (the same 49 and 46, as of a query with letters 30 to 51 in lower case).
+// leave them out (the same 49 and 46, as of a query with letters 30 to 50 in lower case).
 #[test]
 fn a_location_is_proved_by_the_letters_that_the_lower_case_left() {
     let mut text = archive_with_db("own_hmask");
     let mask = "program-options {\n        {\n          name \"LCaseMask\",\n          value query-mask \
                 {\n            locations {\n              packed-int {\n                {\n                  \
-                from 29,\n                  to 50,\n                  id genbank {\n                    \
+                from 29,\n                  to 49,\n                  id genbank {\n                    \
                 accession \"AAA00001\",\n                    version 1\n                  }\n                \
                 }\n              }\n            },\n            frame notset\n          }\n        },";
     for (plain, masked) in [
@@ -623,6 +641,8 @@ fn a_location_is_proved_by_the_letters_that_the_lower_case_left() {
     let lost = "does not hold the sequence of gb|AAA00001.1| ";
     for (whole, changed) in [
         ("value int 49", "value int 47"),
+        ("value int 49", "value int 55"),
+        ("value int 46", "value int 67"),
         ("service \"delta_blast\"", "service \"plain\""),
         (
             "accession \"AAA00001\",\n                    version 1",
@@ -679,6 +699,12 @@ fn a_report_holds_the_rounds_of_one_query_alone() {
         text = text.replacen(whole, cut, 1);
     }
     assert_eq!(reported_queries(&text), [two("the user query")]);
+    // The range is the object's own, not that of the file's first search.
+    let whole = archive_with_db("own_dl");
+    for file in [whole.clone() + &text, text.clone() + &whole] {
+        let reports = [two("the user query"), two("the user query")];
+        assert_eq!(reported_queries(&file), reports);
+    }
     let elsewhere = text.replacen("value integer 5\n", "value integer 4\n", 1);
     assert_ne!(elsewhere, text);
     assert_eq!(reported_queries(&elsewhere).len(), 2);

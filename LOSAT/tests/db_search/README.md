@@ -2744,6 +2744,8 @@ BLASTN and TBLASTN inputs of the query-anchored rows (rows `db.of1.bn.*` and `db
 - `bself.fa` (copies of a 80-letter stretch: the second with a 5-letter insertion, the third ungapped and
   mutated; `-query_loc 1-80 -subject_loc 81-325 -parse_deflines`, NCBI aborts) and `bselfrc.fa` (a record with an
   inverted repeat and a lower-case run; with itself under `-parse_deflines` its rows of both strands).
+- `bsplit.fa`: a record of a 300-letter stretch, a copy with two insertions and a mutated copy with one; against itself
+  (`-query_loc 1-300 -subject_loc 301-1156 -parse_deflines`) NCBI writes one alignment on two rows (row `db.of1.bn.bsplit.f1`, exception #2700).
 - `bself81` (the database of `bself81.fa`, `bself.fa`'s letters 81-325 under its id `lcl|bself`; version 4,
   `-parse_seqids`) and `bself81_q.fa` (its letters 1-80): the database twin of the `bself.fa` abort. With
   `-parse_deflines` NCBI's scope finds the query's own Bioseq for the database sequence; outfmt 0 is a report
@@ -3964,6 +3966,8 @@ and `-html`; the query-anchored outfmt 2 and 4 show a subject's masks too and ch
   `-parse_seqids` (both ids `gnl|BL_ORD_ID|0`: shown; control).
 - `lc_embgi`, `lc_same`: lower-case masks (`convert2blastmask -masking_algorithm repeat`, algorithm id 40, read with
   `-db_soft_mask 40`) on `emb|CAA12345.1|gi|5555|` (not shown) and `gb|AB123456.1|` (shown; control).
+- `lc_copy`: a copy of `lc_same`'s record (same id, title and letters; made in the same way) with the lower case at 31 to 70.
+  Row `db.kb12e.blastn.xc.f2` searches both: each copy's row shows its own database's masks (exception #2700).
 - `q_qa`, `q_qb`, `q_qm`, `q_q2`, `q_qe` (`lcl|q1 query`): the subject's mask ends where the alignment starts (`qa`),
   lies inside it (`qb`), inside it on the minus strand (`qm`), two HSPs with a mask each (`q2`), the alignment ends
   where the mask starts (`qe`); `q_qb_gb.fa`: `qb` with the id `gb|AB123456|` that names `gb|AB123456.1|`.

@@ -976,8 +976,8 @@ struct DiagHashTable {
     // LOSAT_X_DIAGLV are on and the table takes two hits. No NCBI counterpart. The folds of a
     // dc-megablast strips stage read it (`retrieve_below::<true>`) and keep it (`insert_memo`,
     // `insert_inl` with `MEMO`), so it stays the memo of the cells from stage to stage; the inserts of
-    // the reference fold (`insert_of`) do not keep it, and the next stage makes it again
-    // (`x_lv2_begin`).
+    // the reference fold (`insert_of`, or `insert_inl` without `MEMO`) do not keep it, and the next
+    // stage makes it again (`x_lv2_begin`).
     x_last: Vec<x_diag_lv::LvLast>,
     // LOSAT_X_DIAGLV2: whether the reference fold took a discontiguous chunk with this table since
     // `x_last` was the memo of the cells (`two_stage_scan`, one store per chunk).
@@ -1144,7 +1144,7 @@ impl DiagHashTable {
             }
         }
         // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): this insert writes `level` into one cell
-        // of this bucket (the match, a take-over or the append below). No NCBI counterpart;
+        // of this bucket (the match, a take-over or the new cell at the head). No NCBI counterpart;
         // with the switch off `max_level` is empty and this is one length test.
         if let Some(max_level) = self.max_level.get_mut(bucket) {
             if *max_level < level {
@@ -1152,7 +1152,7 @@ impl DiagHashTable {
             }
             // EXPERIMENT (LOSAT_X_DIAGLV2, `x_diag_lv.rs`): this insert is the bucket's latest.
             // No NCBI counterpart; with the switch off `x_last` is empty and this is one length
-            // test (none without `MEMO`: the reference fold's `insert_of`).
+            // test (none without `MEMO`: the reference fold's inserts).
             if MEMO {
                 if let Some(last) = self.x_last.get_mut(bucket) {
                     last.note(diag, level, hit_len, hit_saved);

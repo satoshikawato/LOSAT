@@ -55,20 +55,17 @@ impl Linked {
         Some((cell.level, cell.hit_len, cell.hit_saved))
     }
 
-    /// The insert, and the ranks that the writable cells of the chain had before it, from 1.
-    fn insert(&mut self, new: DiagHashCell, s_off: i32, window: i32) -> Vec<u32> {
+    /// The insert, and whether it took a cell of the chain (else it made one).
+    fn insert(&mut self, new: DiagHashCell, s_off: i32, window: i32) -> bool {
         let bucket = diag_spec::bucket_of(new.diag);
         let walk = self.walk(bucket);
-        let mut writable = Vec::new();
-        for (&index, rank) in walk.iter().zip(1..) {
+        let writable = walk.iter().find(|&&index| {
             let cell = self.chain[index].0;
-            if cell.diag == new.diag || s_off - cell.level > window {
-                writable.push(rank);
-            }
-        }
-        if let Some(&rank) = writable.first() {
-            self.chain[walk[rank as usize - 1]].0 = new;
-            return writable;
+            cell.diag == new.diag || s_off - cell.level > window
+        });
+        if let Some(&index) = writable {
+            self.chain[index].0 = new;
+            return true;
         }
         let made = self.chain.len();
         match walk.last() {
@@ -81,7 +78,7 @@ impl Linked {
                 self.backbone[bucket] = made;
             }
         }
-        writable
+        false
     }
 }
 
@@ -142,9 +139,10 @@ fn the_cells_are_those_of_the_linked_chains() {
                 };
                 let (level, len, saved) = (new.level, new.hit_len, new.hit_saved);
                 table.insert_plain(diag, level, len, saved, s_off, insert_window);
-                match linked.insert(new, s_off, insert_window).len() {
-                    0 => made += 1,
-                    _ => taken += 1,
+                if linked.insert(new, s_off, insert_window) {
+                    taken += 1;
+                } else {
+                    made += 1;
                 }
             }
             same(&table, &linked, &at);

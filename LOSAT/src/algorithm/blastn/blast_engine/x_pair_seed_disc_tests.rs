@@ -1140,8 +1140,8 @@ fn plain_table(window: usize, offset: i32) -> DiagHashTable {
 }
 
 /// `fold_two_hit::<PT, LEAN, MEMO>` (the chains' own fold) against `fold_two_hit_on` on
-/// `Chains` of the same constants, from equal tables: the hits, the table (with its level bounds
-/// and memo), the counts, and what a partition's fold writes to `out`.
+/// `Chains` of the same `LEAN` and `MEMO`, from equal tables: the hits, the table (with its level
+/// bounds and memo), the counts, and what a partition's fold writes to `out`.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1185,7 +1185,7 @@ fn copies_agree_in<const PT: bool, const LEAN: bool, const MEMO: bool>(
     fold_two_hit_on::<PT, LEAN, _>(
         x,
         seeds,
-        &mut Chains::<PT, LEAN, MEMO>::new(x, &mut hash),
+        &mut Chains::<LEAN, MEMO>::new(x, &mut hash),
         &mut hits,
         None,
         &mut 0,
@@ -1289,7 +1289,7 @@ fn the_fold_on_the_map_makes_the_decisions_of_the_chains() {
                             &xw,
                             &seeds,
                             &mut Traced {
-                                inner: Chains::<false, false, false>::new(&xw, &mut hash),
+                                inner: Chains::<false, false>::new(&xw, &mut hash),
                                 seeds: lv,
                                 reads: &mut reads,
                                 inserts: &mut inserts,
@@ -1647,7 +1647,7 @@ fn a_chunk_whose_ranges_step_back_goes_to_the_chains() {
                     &x,
                     &seeds,
                     &mut Traced {
-                        inner: Chains::<false, false, false>::new(&x, &mut hash),
+                        inner: Chains::<false, false>::new(&x, &mut hash),
                         seeds: lv,
                         reads: &mut reads,
                         inserts: &mut inserts,
@@ -1695,7 +1695,7 @@ fn a_chunk_whose_ranges_step_back_goes_to_the_chains() {
                             &x,
                             &seeds,
                             &mut Traced {
-                                inner: Chains::<false, false, false>::new(&x, &mut got_hash),
+                                inner: Chains::<false, false>::new(&x, &mut got_hash),
                                 seeds: lv,
                                 reads: &mut got_reads,
                                 inserts: &mut got_inserts,

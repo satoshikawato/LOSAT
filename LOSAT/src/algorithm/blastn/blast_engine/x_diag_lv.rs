@@ -138,8 +138,8 @@
 //! (v4-A15 ab5). The reference fold, the one-hit strips folds, and with the switch off (or
 //! LOSAT_X_DIAGLV off: `x_last` empty) the dc-megablast strips folds call
 //! `retrieve_below::<false>` and an insert without the memo (`DiagHashTable::insert_of`,
-//! `insert_history`, or their body `insert_inl` inlined in `na_scan.rs`; `insert_plain` on a table
-//! without the one-thread history), the code before the switch.
+//! `insert_history`, or their body `insert_inl` inlined in `na_scan.rs` and `pair_extend.rs`;
+//! `insert_plain` on a table without the one-thread history), the code before the switch.
 //! (Debug builds assert the memo's validity, `DiagHashTable::x_last_fresh`.)
 
 use super::{DiagHashTable, DIAGHASH_NUM_BUCKETS};

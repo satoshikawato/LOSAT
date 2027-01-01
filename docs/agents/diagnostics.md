@@ -5781,7 +5781,8 @@ Scheduling (each value computed by one thread with the original function; order 
   16 / 8 physical cores with the siblings idle, `numactl --membind 1`, the arms in rotated order, 16 rounds at 16
   threads; dc-megablast of 31,168 D. melanogaster cDNAs against 3 Mb of chromosome 2L, `-subject`, every output NCBI's
   5c357f81): dev's form 1.441 s, 147.07 G instructions, 58.39 G cycles, max RSS 237 MiB; the lean reader, the scan into
-  lists and the untracked folds x0.957 (cycles x0.946, 133.04 G instructions, 221 MiB); with the steps as well (this
+  lists and the untracked folds (folds that did not record the buckets they change; now the only form) x0.957
+  (cycles x0.946, 133.04 G instructions, 221 MiB); with the steps as well (this
   switch) x0.951 (median x0.952, no round slower, cycles x0.939, 137.12 G instructions, 220 MiB), at 8 threads x0.946.
   Of the parts (s16, the same window): the untracked folds -2.7 G instructions and -0.5 G cycles; the scan into lists
   -4 G instructions and -15 MiB (the strip buffers' copies) but about the same cycles (its stores go to buffers other
@@ -6412,7 +6413,7 @@ Scheduling (each value computed by one thread with the original function; order 
   bucket's bound, which answers no cell exactly where the bound skips), so the reference fold
   (`extend_offset_pairs`: without `LOSAT_X_BNDCONE` one thread, and on a pool a chunk that finds no idle thread and the part
   of a chunk before a split, `LOSAT_X_BNUNITS`; until #2552 every worker with many subjects) runs the code before the switch
-  (`DiagHashTable::insert_of`, `retrieve_below::<false>`) and may change the table between stages. (Keeping the memo
+  (`DiagHashTable::insert_of` or its body inlined, `retrieve_below::<false>`) and may change the table between stages. (Keeping the memo
   in the reference fold made 100 16S queries against a 16S database at 16 threads x1.008 slower, where the walks it
   saves are one cell long.) One-hit tables (megablast, blastn, blastn-short) keep no memo, and the one-hit strips folds
   (PAIRPAR, `LOSAT_X_PAIRPARNA`) take the same memo-free calls. The dc strips stage runs an instance per state
@@ -6450,10 +6451,13 @@ Scheduling (each value computed by one thread with the original function; order 
   `seed_stage_array_of::<LEAN>`, so with the switch off on a table without the memo it is the code before the two
   switches (the same instructions apart from the layout: the field offsets of the table, which gained the memo, and
   the partition states' indexing). The `LEAN`
-  instance takes `s_TypeOfWord`'s early return
-  itself (na_ungapped.c:531 `if (word_length == lut_word_length) return 1;`, always so for a discontiguous word: no call, no
-  arguments, the offsets unchanged and nothing extended) and inlines the diagonal-hash insert
-  (`DiagHashTable::insert_inl`: the statements of `insert_plain`, or of `insert_memo` with the memo). Same statements in the same order. The reference
+  instance inlines the diagonal-hash insert
+  (`DiagHashTable::insert_inl`: the statements of `insert_plain`, or of `insert_memo` with the memo) and takes
+  `s_TypeOfWord`'s early return itself (na_ungapped.c:531 `if (word_length == lut_word_length) return 1;`, always so for
+  a discontiguous word: the offsets unchanged and nothing extended). That return saves no call any more: it is inline in
+  `type_of_word`, so with `=0` no fold makes a call there either, and on the diagonal hash the switch now changes only
+  the inlining of the insert (on the maps of `LOSAT_X_DCLATEST` it also selects `TOW`, see `LOSAT_X_DCFOLDREG`; the
+  evidence below is from before). Same statements in the same order. The reference
   fold (`extend_offset_pairs`) is not changed (one-thread searches, and since #2552 subject and chunk tasks,
   reach the strips folds with `LOSAT_X_BNDCONE`).
   Tests: the dc strips stage tests of `x_pair_seed_disc.rs` (both instances on a table with bounds and memo),

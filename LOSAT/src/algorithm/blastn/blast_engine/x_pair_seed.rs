@@ -1306,8 +1306,6 @@ fn fold<const PT: bool, const HISTORY: bool>(
     let x_lv_seeds = super::x_diag_lv::LvSeeds::new(x.window_size > 0, word_length, x.window_size);
     counts.seeds += seeds.len() as u64;
     for (x_k, seed) in seeds.iter().enumerate() {
-        // EXPERIMENT (LOSAT_X_PAIRPARFOLD): the seed's place in the stage.
-        let x_key = if PT { out.key(pos, x_k) } else { 0 };
         let context_idx = seed.context as usize;
         let ctx = &x.query_contexts[context_idx];
         let q_idx = context_idx as u32;
@@ -1494,7 +1492,8 @@ fn fold<const PT: bool, const HISTORY: bool>(
             UngappedHit::saved(q_idx, ctx, q_off, s_off, &ungapped),
         );
         if PT {
-            out.hit_keys.push(x_key);
+            // EXPERIMENT (LOSAT_X_PAIRPARFOLD): the seed's place in the stage.
+            out.hit_keys.push(out.key(pos, x_k));
         }
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941

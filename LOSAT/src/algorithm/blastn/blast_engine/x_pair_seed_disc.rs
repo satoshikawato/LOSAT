@@ -102,11 +102,13 @@ pub(super) fn arr_on() -> bool {
 
 /// No NCBI counterpart: reads LOSAT_X_FOLDLEAN once (a strict-set switch since 2026-10-22: on
 /// unless it is `0`). With it the strips folds
-/// (`fold_two_hit`, `fold_two_hit_array`) run their `LEAN` instances: no call of
-/// `type_of_word` where it returns at once (`word_length == lut_word_length`, always
-/// so in the scope: a discontiguous word has no word extension), and the diagonal-hash insert
-/// inlined (`DiagHashTable::insert_inl`). The same statements in the same order, so it does not
-/// change any value NCBI computes.
+/// (`fold_two_hit`, `fold_two_hit_array`) run their `LEAN` instances, with the diagonal-hash insert
+/// inlined (`DiagHashTable::insert_inl`). They also take `type_of_word`'s early return themselves
+/// (`word_length == lut_word_length`, always so in the scope: a discontiguous word has no word
+/// extension), which saves no call: that return is inline in `type_of_word`, so with the switch off
+/// no fold makes a call there either. On the maps of LOSAT_X_DCLATEST the return is a constant of
+/// the instance of LOSAT_X_DCFOLDREG's fold (`TOW`, `x_dc_fold_reg.rs`). The same statements in the
+/// same order, so it does not change any value NCBI computes.
 fn lean_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_FOLDLEAN"))
@@ -657,15 +659,15 @@ trait FoldTable {
     );
 }
 
-/// The diagonal hash of a fold (NCBI's table) for the tests of `fold_two_hit_on`: with `PT` a
-/// partition's table (LOSAT_X_PAIRPARFOLD), `LEAN` and `MEMO` as for `fold_two_hit`; with LOSAT_X_DIAGLV's bounds (`x_lv`) the retrieve skips the walks below the
-/// seed's bound.
+/// The diagonal hash of a fold (NCBI's table) for the tests of `fold_two_hit_on`: `LEAN` and `MEMO`
+/// as for `fold_two_hit`; with LOSAT_X_DIAGLV's bounds (`x_lv`) the retrieve skips the walks below
+/// the seed's bound.
 #[cfg(all(
     test,
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-struct Chains<'a, const PT: bool, const LEAN: bool, const MEMO: bool> {
+struct Chains<'a, const LEAN: bool, const MEMO: bool> {
     hash: &'a mut DiagHashTable,
     x_lv: bool,
     x_lv_seeds: super::super::x_diag_lv::LvSeeds,
@@ -676,7 +678,7 @@ struct Chains<'a, const PT: bool, const LEAN: bool, const MEMO: bool> {
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-impl<'a, const PT: bool, const LEAN: bool, const MEMO: bool> Chains<'a, PT, LEAN, MEMO> {
+impl<'a, const LEAN: bool, const MEMO: bool> Chains<'a, LEAN, MEMO> {
     /// The table of a fold of the seeds of `x`.
     #[inline(always)]
     fn new(x: &Inputs<'_>, hash: &'a mut DiagHashTable) -> Self {
@@ -701,7 +703,7 @@ impl<'a, const PT: bool, const LEAN: bool, const MEMO: bool> Chains<'a, PT, LEAN
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-impl<const PT: bool, const LEAN: bool, const MEMO: bool> FoldTable for Chains<'_, PT, LEAN, MEMO> {
+impl<const LEAN: bool, const MEMO: bool> FoldTable for Chains<'_, LEAN, MEMO> {
     #[inline(always)]
     fn retrieve(&mut self, diag: i32, s_off_pos: usize) -> (i32, bool) {
         // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): the same decisions without the walk
@@ -883,8 +885,6 @@ fn fold_two_hit<const PT: bool, const LEAN: bool, const MEMO: bool>(
     let x_lv_seeds = super::super::x_diag_lv::LvSeeds::new(two_hits, word_length, window_size);
     counts.seeds += seeds.len() as u64;
     for (x_k, seed) in seeds.iter().enumerate() {
-        // EXPERIMENT (LOSAT_X_PAIRPARFOLD): the seed's place in the stage.
-        let x_key = if PT { out.key(pos, x_k) } else { 0 };
         let context_idx = seed_context(x, seed);
         let ctx = &x.query_contexts[context_idx];
         let q_idx = context_idx as u32;
@@ -1132,7 +1132,8 @@ fn fold_two_hit<const PT: bool, const LEAN: bool, const MEMO: bool>(
             UngappedHit::saved(q_idx, ctx, q_off, s_off, &ungapped),
         );
         if PT {
-            out.hit_keys.push(x_key);
+            // EXPERIMENT (LOSAT_X_PAIRPARFOLD): the seed's place in the stage.
+            out.hit_keys.push(out.key(pos, x_k));
         }
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
@@ -1248,8 +1249,6 @@ fn fold_two_hit_on<const PT: bool, const LEAN: bool, T: FoldTable>(
                 table.ahead(later);
             }
         }
-        // EXPERIMENT (LOSAT_X_PAIRPARFOLD): the seed's place in the stage.
-        let x_key = if PT { out.key(pos, x_k) } else { 0 };
         let context_idx = seed_context(x, seed);
         let ctx = &x.query_contexts[context_idx];
         let q_idx = context_idx as u32;
@@ -1481,7 +1480,8 @@ fn fold_two_hit_on<const PT: bool, const LEAN: bool, T: FoldTable>(
             UngappedHit::saved(q_idx, ctx, q_off, s_off, &ungapped),
         );
         if PT {
-            out.hit_keys.push(x_key);
+            // EXPERIMENT (LOSAT_X_PAIRPARFOLD): the seed's place in the stage.
+            out.hit_keys.push(out.key(pos, x_k));
         }
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941

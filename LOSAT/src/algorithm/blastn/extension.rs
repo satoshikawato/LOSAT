@@ -562,7 +562,8 @@ mod approx_context_tests;
 /// Note: reward and penalty parameters are NOT used (NCBI BLAST does not check actual matches)
 ///
 /// The return of a table whose words are the whole word (na_ungapped.c:531) is inline: the scan
-/// of such a table comes here with every hit that it extends. The rest is `type_of_longer_word`.
+/// of a two-stage table of whole words (`pair_extend.rs`) comes here with every hit that passes the
+/// `last_hit` test. The rest is `type_of_longer_word`.
 #[inline(always)]
 pub fn type_of_word<F>(
     q_off: usize,

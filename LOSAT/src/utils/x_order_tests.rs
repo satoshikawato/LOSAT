@@ -43,3 +43,16 @@ fn x_sort_stable_by_order_keeps_sorted_and_reverses() {
     x_sort_stable_by_order(&mut equal, |_, _| Ordering::Equal);
     assert_eq!(equal, vec![(7, 'a'), (7, 'b'), (7, 'c')]);
 }
+
+// No NCBI counterpart: an order of 1 MiB (131,072 indices) takes the mapped capacity.
+#[test]
+fn x_sort_stable_by_order_matches_stable_sort_with_a_mapped_order() {
+    let n = super::super::x_mapped::X_MAPPED_FROM / size_of::<usize>() + 1;
+    let mut state = 0x2545_F491_4F6C_DD1Du64;
+    let input: Vec<(u64, usize)> = (0..n).map(|i| (next(&mut state) % 1000, i)).collect();
+    let mut want = input.clone();
+    want.sort_by_key(|item| item.0);
+    let mut got = input;
+    x_sort_stable_by_order(&mut got, |a, b| a.0.cmp(&b.0));
+    assert!(got == want);
+}

@@ -1,9 +1,8 @@
 import { gzipSync, zstdCompressSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { sha256Hex } from 'losat';
 import { recordKeyList, type InputRole, type RegistryFile, type StrategyFile } from 'losat/domain';
 import type { EnginePrepareHint, StartResult, ValidationResult } from 'losat/ports';
-import { Coordinator, type EnqueueAllResult, type RunView, type SearchRequest } from '../../src/application/coordinator';
+import type { EnqueueAllResult, RunView, SearchRequest } from '../../src/application/coordinator';
 import { isToolRun } from '../../src/application/run-kept';
 import { registryName } from '../../src/application/conffile';
 import { cannotFollow, noSequenceOf, queryEndBefore, SearchDraft, tooLargeText, type DraftSource } from '../../src/application/draft';
@@ -11,12 +10,10 @@ import { recordTableOf, tableRecord, type RecordTable } from '../../src/domain/d
 import { fastaParser, programById } from '../../src/domain/programs';
 import { InputMemoryError, InputTooLargeError } from '../../src/ports/data';
 import { DataService } from '../../src/infra/data/data-service';
-import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
-import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
-import { NodeInflater } from './support/node-inflater';
 import { runEnd } from './support/run-end';
+import { testCoordinator, testData, testDraft } from './support/services';
 import { until } from './support/wait';
 
 const rows = (t: RecordTable) => Array.from({ length: t.count }, (_, i) => tableRecord(t, i));
@@ -31,16 +28,7 @@ function setup(
     fetcher?: FakeAccessionFetcher;
   } = {},
 ) {
-  let token = 0;
-  const data = new DataService({
-    session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-    scanner: new FakeScanner(),
-    inflater: new NodeInflater(),
-    checker: new FakeInputChecker(),
-    letters: new FakeLetterReader(),
-    digest: sha256Hex,
-    newToken: () => `token-${++token}`,
-  });
+  const data = testData();
   const checks: string[] = [];
   const checkInput = data.checkInput.bind(data);
   data.checkInput = async (reader, revisionIds) => {
@@ -70,28 +58,17 @@ function setup(
     dropped.push(sourceId);
     return dropSource(sourceId);
   };
-  let id = 0;
-  const coordinator = new Coordinator({
-    engine: { ...engine, run: fake.run.bind(fake), cancel: fake.cancel.bind(fake) },
-    data,
-    downloader: { save: () => undefined },
-    now: () => 0,
-    newRunId: () => `run-${++id}`,
-    digest: sha256Hex,
-  });
+  const coordinator = testCoordinator({ engine: { ...engine, run: fake.run.bind(fake), cancel: fake.cancel.bind(fake) }, data });
   const requests: SearchRequest[][] = [];
-  const draft = new SearchDraft({
+  const draft = testDraft({
     engine,
     data,
+    coordinator,
     enqueueAll: async (batch): Promise<EnqueueAllResult> => {
       requests.push([...batch]);
       return options.useCoordinator ? coordinator.enqueueAll(batch) : { ok: true, runIds: batch.map((_, i) => `r${i}`) };
     },
-    runInput: (revisionIds) => coordinator.runInput(revisionIds),
-    digest: sha256Hex,
     fetcher: options.fetcher ?? new FakeAccessionFetcher(),
-    now: () => 0,
-    debounceMs: 0,
   });
   /** What the data layer holds: its sources, and the sources of its revisions. */
   const held = () => {

@@ -11,6 +11,7 @@
 
 use super::blast_engine::TblastxHsp;
 use crate::core::hspfilter_culling::{CullKey, CullingForest};
+use crate::utils::x_mapped::x_free_exact;
 
 /// The query context of a TBLASTX HSP within its query: NCBI's contexts of a translated
 /// query are its frames 1, 2, 3, -1, -2, -3 (`BLAST_GetAllTranslations`).
@@ -65,8 +66,8 @@ impl CullingWriter {
     /// TBLASTX is not BLASTN: the context is the HSP's own and the offsets are the frame
     /// offsets of `Blast_HSPInit` (`sort_query_offset`, `sort_query_end`). The HSPs of
     /// `hsp_list` come in its order; an HSP that is not saved is freed.
-    pub(crate) fn run(&mut self, hsp_list: Vec<TblastxHsp>, oid: u32) {
-        for hsp in hsp_list {
+    pub(crate) fn run(&mut self, mut hsp_list: Vec<TblastxHsp>, oid: u32) {
+        for hsp in hsp_list.drain(..) {
             let cid = tblastx_context(hsp.hit.query_frame);
             let qlen = self.context_lengths[cid];
             let key = CullKey {
@@ -77,6 +78,7 @@ impl CullingWriter {
             };
             self.forest.save(cid, qlen, oid, key, hsp);
         }
+        x_free_exact(&mut hsp_list);
     }
 
     /// The HSPs that the trees keep, as `s_BlastHSPCullingFinal` puts them into the hit

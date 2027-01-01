@@ -2,17 +2,13 @@
 // waits for one failed download, and then says so; a failure by itself downloads nothing again. A download asks three
 // times before it fails and can take 90 s, and a press of a tool tab waited for up to four of them one after the other.
 import { describe, expect, it } from 'vitest';
-import { reactorControl, ReactorInputChecker, ReactorScanner, reopening, sha256Hex, UnavailableError, WasmEngine, type EngineControl, type ToolControl } from 'losat';
+import { reactorControl, ReactorInputChecker, ReactorScanner, reopening, UnavailableError, WasmEngine, type EngineControl, type ToolControl } from 'losat';
 import type { EnqueueAllResult } from '../../src/application/coordinator';
 import { withRemedy } from '../../src/application/availability';
 import { SearchDraft } from '../../src/application/draft';
 import { MakeblastdbDraft } from '../../src/application/makeblastdb-draft';
-import { DataService } from '../../src/infra/data/data-service';
-import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
-import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
-import { FakeLetterReader } from '../../src/infra/fake/fake-fasta';
-import { NodeInflater } from './support/node-inflater';
+import { testData, testDraft } from './support/services';
 import { settle } from './support/wait';
 
 const FAILURE = 'LOSAT could not download its engine file /engine/losat-web-serial-0123.wasm.gzip (network error)';
@@ -61,25 +57,8 @@ function makeblastdb(control: EngineControl & ToolControl, loadModule: () => Pro
 }
 
 function search(open: () => Promise<never>) {
-  const data = new DataService({
-    session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-    scanner: new ReactorScanner(open),
-    inflater: new NodeInflater(),
-    checker: new ReactorInputChecker(open),
-    letters: new FakeLetterReader(),
-    digest: sha256Hex,
-    newToken: () => crypto.randomUUID(),
-  });
-  return new SearchDraft({
-    engine: { ...dataControl(open), prepare: () => undefined },
-    data,
-    runInput: (revisionIds) => data.buildRunInput(revisionIds),
-    digest: sha256Hex,
-    enqueueAll: async (): Promise<EnqueueAllResult> => ({ ok: true, runIds: ['run'] }),
-    fetcher: new FakeAccessionFetcher(),
-    now: () => 0,
-    debounceMs: 0,
-  });
+  const data = testData({ scanner: new ReactorScanner(open), checker: new ReactorInputChecker(open) });
+  return testDraft({ engine: { ...dataControl(open), prepare: () => undefined }, data });
 }
 
 describe('the downloads that a server without the engine file is asked for', () => {

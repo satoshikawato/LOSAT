@@ -16,7 +16,7 @@
   as NCBI's `blast_formatter` then asks NCBI's servers for the ID, unless another
   hit of the archive loaded that sequence (NCBI's output there needs no server; LOSAT does not write
   it yet).
-- The search programs also write, as NCBI BLAST+ 2.17.0 writes it, a `-db` sequence whose Seq-align
+- The search programs (other than `tblastn` and `tblastx`, as above) also write, as NCBI BLAST+ 2.17.0 writes it, a `-db` sequence whose Seq-align
   ID's lookup first gives another sequence that does not hold that ID (`lcl|300` after `bbs|300`,
   `lcl|CCC00003` after `gb|CCC00003.1|`, `gnl|BL_ORD_ID|4` of another sequence): NCBI BLAST+ gets no
   sequence for it either and writes it as above, and LOSAT refuses it where NCBI stops, as above.

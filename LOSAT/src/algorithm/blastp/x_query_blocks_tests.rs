@@ -243,6 +243,7 @@ fn the_xml_checks_agree_with_the_writers_functions() {
     };
     let ok_subject = |record: &FastaRecord| {
         XmlSubjects::Records {
+            joins_ids: true,
             records: std::slice::from_ref(record),
             length: &|_| 0,
             protein: true,

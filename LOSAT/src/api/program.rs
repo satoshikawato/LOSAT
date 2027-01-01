@@ -35,6 +35,9 @@ pub enum Program {
     /// Protein query against a database of profiles (`Inputs::database` only: the command line's
     /// `rpsblast` has no `-subject`).
     Rpsblast,
+    /// Translated nucleotide query against a database of profiles (`Inputs::database` only, as
+    /// `Rpsblast`).
+    Rpstblastn,
 }
 
 impl Program {
@@ -47,6 +50,7 @@ impl Program {
         Program::Tblastn,
         Program::Psiblast,
         Program::Rpsblast,
+        Program::Rpstblastn,
     ];
 
     /// The command-line name of the program (`blastn`, ...): the first argv word of the
@@ -60,6 +64,7 @@ impl Program {
             Program::Tblastx => "tblastx",
             Program::Psiblast => "psiblast",
             Program::Rpsblast => "rpsblast",
+            Program::Rpstblastn => "rpstblastn",
         }
     }
 
@@ -76,6 +81,7 @@ impl Program {
             "tblastx" => Ok(Program::Tblastx),
             "psiblast" => Ok(Program::Psiblast),
             "rpsblast" => Ok(Program::Rpsblast),
+            "rpstblastn" => Ok(Program::Rpstblastn),
             "makeblastdb" | "makedb" => Err(Error::Argv(
                 format!("{name} is not a search program: run_makeblastdb runs it").into(),
             )),
@@ -112,12 +118,8 @@ impl Program {
             "rpsbproc" => Err(Error::Argv(
                 "rpsbproc is not a search program: run_rpsbproc runs it".into(),
             )),
-            // rpstblastn (series PR, item PS12a) runs on the command line; the API has no program
+            // deltablast (series PR, item PS13a) runs on the command line; the API has no program
             // for it yet.
-            "rpstblastn" => Err(Error::Argv(
-                "rpstblastn is not available through the library API".into(),
-            )),
-            // deltablast (series PR, item PS13a) likewise.
             "deltablast" => Err(Error::Argv(
                 "deltablast is not available through the library API".into(),
             )),
@@ -133,7 +135,8 @@ impl Program {
             // psiblast's rounds and rpsblast's search run in blastp's driver
             // (`algorithm::psiblast`, `algorithm::rpsblast`).
             Program::Blastp | Program::Psiblast | Program::Rpsblast => Engine::Blastp,
-            Program::Blastx => Engine::Blastx,
+            // rpstblastn's search runs in blastx's driver (`algorithm::rpstblastn`).
+            Program::Blastx | Program::Rpstblastn => Engine::Blastx,
             Program::Tblastn => Engine::Tblastn,
             Program::Tblastx => Engine::Tblastx,
         }
@@ -144,6 +147,7 @@ impl Program {
         match self {
             Program::Psiblast => "PSIBLAST",
             Program::Rpsblast => "RPSBLAST",
+            Program::Rpstblastn => "RPSTBLASTN",
             program => program.engine().name(),
         }
     }

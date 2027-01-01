@@ -1808,6 +1808,8 @@ fn a_volume_of_another_scoring_than_the_runs_is_refused() {
 
     let mut setup = RpsVolumeSetup::new("RPSBLAST");
     assert!(setup.check(volume, false).unwrap().is_ok());
+    // The set-up reads a file again where its times differ.
+    std::thread::sleep(std::time::Duration::from_millis(40));
     for header in ["BLOSUM45\n14\n2\n", "BLOSUM45\x0b14\x0b2\x0b"] {
         std::fs::write(&aux, format!("{header}{values}")).unwrap();
         assert!(refusal(&mut setup).contains("whose volumes differ in the matrix"));

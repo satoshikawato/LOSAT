@@ -7,23 +7,23 @@
 # Database: tests/db_search/t5/npig1
 # Fields: query id, subject id, subject length, subject title, evalue
 # 7 hits found
-qb	Unknown	0	N/A	1.24e-94
-qb	Unknown	0	N/A	5.22e-88
-qb	Unknown	0	N/A	9.86e-84
-qb	Unknown	0	N/A	2.36e-78
-qb	Unknown	0	N/A	5.60e-69
-qb	Unknown	0	N/A	3.96e-39
-qb	Unknown	0	N/A	3.96e-39
+qb	gnl|PIG|x001	360	throwing record	1.24e-94
+qb	gnl|PIG|x001	360	throwing record	5.22e-88
+qb	gnl|PIG|x001	360	throwing record	9.86e-84
+qb	gnl|PIG|x001	360	throwing record	2.36e-78
+qb	gnl|PIG|x001	360	throwing record	5.60e-69
+qb	gnl|PIG|x001	360	throwing record	3.96e-39
+qb	gnl|PIG|x001	360	throwing record	3.96e-39
 # TBLASTX 2.17.0+
 # Query: PIG:x001 other query
 # Database: tests/db_search/t5/npig1
 # Fields: query id, subject id, subject length, subject title, evalue
 # 7 hits found
-gnl|PIG|x001	gnl|PIG|x001	360	N/A	1.24e-94
-gnl|PIG|x001	gnl|PIG|x001	360	N/A	5.22e-88
-gnl|PIG|x001	gnl|PIG|x001	360	N/A	9.86e-84
-gnl|PIG|x001	gnl|PIG|x001	360	N/A	2.36e-78
-gnl|PIG|x001	gnl|PIG|x001	360	N/A	5.60e-69
-gnl|PIG|x001	gnl|PIG|x001	360	N/A	3.96e-39
-gnl|PIG|x001	gnl|PIG|x001	360	N/A	3.96e-39
+gnl|PIG|x001	gnl|PIG|x001	360	throwing record	1.24e-94
+gnl|PIG|x001	gnl|PIG|x001	360	throwing record	5.22e-88
+gnl|PIG|x001	gnl|PIG|x001	360	throwing record	9.86e-84
+gnl|PIG|x001	gnl|PIG|x001	360	throwing record	2.36e-78
+gnl|PIG|x001	gnl|PIG|x001	360	throwing record	5.60e-69
+gnl|PIG|x001	gnl|PIG|x001	360	throwing record	3.96e-39
+gnl|PIG|x001	gnl|PIG|x001	360	throwing record	3.96e-39
 # BLAST processed 3 queries

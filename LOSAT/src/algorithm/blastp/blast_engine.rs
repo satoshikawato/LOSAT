@@ -138,6 +138,8 @@ pub(crate) use delta_hooks::{section_in_archive, DeltaRun, DomainFormatter, Doma
 // psiblast's rounds of FASTA queries (series PS, item PS5a): the round driver, reached from
 // `search_after_formatter`, and the round's outcome hook of `run_call`.
 mod psi_round;
+#[cfg(test)]
+pub(crate) use psi_round::run_delta_subjects;
 // The reads of the PSSMs at the boundaries between rounds, which decide whether psiblast's archive
 // goes on sharing another format's search (`LOSAT_X_PSIARCH`).
 pub(crate) mod archive_reads;
@@ -3229,7 +3231,7 @@ fn query_nomask_sequence(ctx: &QueryContext) -> &[u8] {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:936-951
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4305-4318
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2518-2521
-/// The outfmt 0 rows `hits` (the report's copies; the library API's records keep their letters)
+/// The outfmt 0 rows `hits` (the report's copies, or the library's: `report_write::RowMasks`)
 /// with their masks in lower case (`HspMasks::lower_row`): a query row's SEG masks of
 /// `query_masks` (`query_record_masks`), a subject row's runs of each list of `subject_masks`
 /// (the record's lower-case runs with `-lcase_masking`, `x_soft_subject::x_subject_masks`; a
@@ -15689,6 +15691,7 @@ fn prefetch_call<'a>(
         args,
         requested_formats,
         query_lengths,
+        query_frames,
         gapped_params,
         contexts,
         query_batches,
@@ -16307,7 +16310,24 @@ fn prefetch_call<'a>(
     // and its id and length are the query's (`FormatObserver::found_subjects`).
     if let (Some(hits_sink), Some(pairwise_hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref())
     {
-        hits_sink(std::sync::Arc::clone(pairwise_hits));
+        let parsed = listed_titles
+            .as_ref()
+            .map_or(records_parsed, |titles| titles.parsed.as_slice());
+        // With the lower case of outfmt 0's rows.
+        let row_masks = report_write::RowMasks {
+            args,
+            ranges,
+            query_records,
+            query_frames,
+            database,
+            names: report_write::subject_names(
+                (listed_subjects.as_ref(), database, parsed),
+                &[],
+                (shown_subjects, subject_records),
+            ),
+            shown_subjects,
+        };
+        hits_sink(row_masks.library_rows(pairwise_hits, phi_call.is_some())?);
         if let (Some(found), Some(observer)) = (found, outputs.observer.as_deref_mut()) {
             let subjects = crate::api::local_blast::FoundSubject::of_hits(pairwise_hits, |q, s| {
                 found(q, s).map(|(bioseq, _, _)| bioseq)
@@ -16317,9 +16337,6 @@ fn prefetch_call<'a>(
             }
         }
         if let Some(observer) = outputs.observer.as_deref_mut() {
-            let parsed = listed_titles
-                .as_ref()
-                .map_or(records_parsed, |titles| titles.parsed.as_slice());
             let hits = (&pairwise_hits[..], phi_occurrences.as_deref());
             post_subject_scores(
                 observer,

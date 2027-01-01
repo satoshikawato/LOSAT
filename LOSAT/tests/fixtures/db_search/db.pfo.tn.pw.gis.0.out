@@ -334,7 +334,7 @@ Length=295
 Sequences producing significant alignments:                          (Bits)  Value
 
 loadord the unparsed hit at OID 0                                     318     9e-113
-ref|NM_000002.1|Unknown                                               293     5e-105
+ref|NM_000002.1|loadord packed number 2                               293     5e-105
 
 
 >loadord the unparsed hit at OID 0
@@ -357,7 +357,26 @@ Query  263  CSLDESQAATWAKLVDHVYGIIFKAIDDDGNAK  295
 Sbjct  585  CSLDESQAATWAKLVDHVYGIIFKAIDDDGNAK  683
 
 
-Sequence with id NM_000002 no longer exists in database...alignment skipped
+>NM_000002.1 loadord packed number 2
+Length=577
+
+ Score = 293 bits (749),  Expect = 5e-105, Method: Compositional matrix adjust.
+ Identities = 145/158 (92%), Positives = 147/158 (93%), Gaps = 0/158 (0%)
+ Frame = +2
+
+Query  1    MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  60
+            MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG
+Sbjct  38   MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  217
+
+Query  61   KKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP  120
+            KKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP
+Sbjct  218  KKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP  397
+
+Query  121  AVHASLDKFLASVSTVLTSKYRMNSDEVQLIKKTWEIP  158
+            AVHASLDKFLASVSTVLTSKYR     V ++   W  P
+Sbjct  398  AVHASLDKFLASVSTVLTSKYR*AGASVAMLLAPWASP  511
+
+
 
 Lambda      K        H        a         alpha
    0.319    0.133    0.391    0.792     4.96 

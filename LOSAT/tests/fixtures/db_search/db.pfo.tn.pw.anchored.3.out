@@ -57,18 +57,92 @@ Length=142
 Sequences producing significant alignments:                          (Bits)  Value
 
 ENSTTEST0001.1 copy of record 1                                       286     4e-104
-ENST00000251595.11 Unknown                                            286     4e-104
-ENST00000320868.9 Unknown                                             286     4e-104
-ENSDART00000113098.5 Unknown                                          152     5e-51 
+ENST00000251595.11 cdna chromosome:GRCh38:16:172876:173710:1 gene...  286     4e-104
+ENST00000320868.9 cdna chromosome:GRCh38:16:176680:177522:1 gene:...  286     4e-104
+ENSDART00000113098.5 cdna chromosome:GRCz11:3:55100045:55100936:1...  152     5e-51 
 ENSDART00000101709.5 cdna chromosome:GRCz11:3:55093581:55094399:1...  151     6e-51 
 ENSDART00000125092.4 cdna chromosome:GRCz11:3:55120330:55121125:-...  144     1e-47 
-ENST00000335295.4 Unknown                                             115     2e-36 
-ENST00000336906.6 Unknown                                             113     5e-36 
+ENST00000335295.4 cdna chromosome:GRCh38:11:5225464:5227071:-1 ge...  115     2e-36 
+ENST00000336906.6 cdna chromosome:GRCh38:11:5253188:5254781:-1 ge...  113     5e-36 
 ENSDART00000053077.6 cdna chromosome:GRCz11:3:55091230:55092051:-...  102     2e-31 
-ENST00000396895.3 Unknown                                             102     3e-31 
+ENST00000396895.3 cdna chromosome:GRCh38:11:5268345:5269945:-1 ge...  102     3e-31 
 ENSDART00000101713.5 cdna chromosome:GRCz11:3:55103445:55104310:-...  90.1    1e-26 
-ENST00000292901.8 Unknown                                             86.7    2e-25 
+ENST00000292901.8 cdna chromosome:GRCh38:11:5232678:5234658:-1 ge...  86.7    2e-25 
 ENSDART00000066384.5 cdna chromosome:GRCz11:12:20349865:20350629:...  85.9    3e-25 
-ENST00000652335.1 Unknown                                             66.2    8e-18 
+ENST00000652335.1 cdna chromosome:GRCh38:16:142728:153964:1 gene:...  66.2    8e-18 
 
 
+
+Query_2               1    MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHF-DLS-----H---  51
+16                    38   ...............................................-...-----.---  190
+ENST00000251595.11    38   ...............................................-...-----.---  190
+ENST00000320868.9     38   ...............................................-...-----.---  190
+ENSDART00000113098.5  116  .S..DT..AV...I.A.ISPK.D.I.....A..LTVY.Q.....S.WA...-----P---  271
+8                     42   .S.TAK..AVI.GF...IASQ.DSI.Q..MG..LTVY.Q..I..A.WP.H.-----L---  197
+11                    92   .S..AK..AA..TL.A.IAGK.DDI.HD..S..LIVY.Q.....S.WK...-----P---  247
+ENST00000335295.4     60     .T.EE.SA.T.L....--NVD.V.G...G.LLVVY.W.QRF.ES.G...TPDAVM---  218
+ENST00000336906.6     63     FTEE..ATITSL....NVE--DA.G.T.G.LLVVY.W.QRF.DS.GN..-----S---  206
+10                    144     .DSERKTIASV.S.I--NVD.I.PQT.A.VLVVY.W.QR..GA.G...-----C---  284
+ENST00000396895.3     77         E.AA.TSL.S.MNVE--.A.G...G.LLVVY.W.QRF.DS.GN..-----SPSA  217
+9                     126       .ER.AILGL...L--NID.I.PQ..S.CLIVY.W.QR..AT.GN..-----SPAA  269
+ENST00000292901.8     235    .T.EE..A.N.L....NVD.--V.G...G.LLVVY.W.QRF.ES.G...-----SPDA  387
+12                    143                         .A.PK..Q.ALIVY.W.QR..GS.GN.Y-----N---  229
+ENST00000652335.1     380  .S.TKTER.IIVSM.A.ISTQ.DTI.T.T...L...H.Q........-..H-----P---  532
+
+Query_2               52   --GSA-----QVKGHGKKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSH  104
+16                    191  --...-----..................................................  349
+ENST00000251595.11    191  --...-----..................................................  349
+ENST00000320868.9     191  --...-----..................................................  349
+ENSDART00000113098.5  272  --..G-----P..K...TIMG.VGE.ISKI..LVGG.A...E...F......A...I...  430
+8                     198  --...-----...K...I.MG.I.D..GKI..LLG...S......T......G...I...  356
+11                    248  --...-----P.RK...T.MGGVAE..SKI..LNAG.LN..E...FQ.....A...I...  406
+ENST00000335295.4     219  --.NP-----K..A.....LG.FSDGL..L.NLKGTFAT..E..CD..H...E..R..GN  377
+ENST00000336906.6     207  --A..IMGNPK..A.....LTS.GD.IK.L..LKGTFAQ..E..CD..H...E.....GN  380
+10                    285  --A..IMGNPK.SE...T.LK..EK..KN...IKTTYAK..Q..CE..N...D.....AD  458
+ENST00000396895.3     218  IL.NP-----K..A.....LTSFGD.IKNM.NLKP.FAK..E..CD..H...E.....GN  382
+9                     270  IM.NP-----K.AA..RT.MGG.ER.IKNM.NVK.TYA...VM.SE..H...D..R..AD  434
+ENST00000292901.8     388  VM.NP-----K..A.....LG.FSDGL..L.NLKGTF.Q..E..CD..H...E..RV     543
+12                    230  --AE.IINNPK.AA..TV.LHG.DR.MKNM..IK.TYAE..V..SE..H...D..R..AD  403
+ENST00000652335.1     533  --...-----.L                                                  547
+
+Query_2               105  CLLVTLAAHL-PAEFTPAVHASLDKFLASVSTVLTSKYR  142
+16                    350  ..........-............................  463
+ENST00000251595.11    350  ..........-............................  463
+ENST00000320868.9     350  ..........-............................  463
+ENSDART00000113098.5  431  NVI.VI.MLF-..D...E..V.V...FNNLALA.SE...  544
+8                     357  NI.....V.F-..D..AE..VAV.....AL.AA.AD...  470
+11                    407  NI..V..TLF-..D...EA.VAM....SALALAMSE...  520
+ENST00000335295.4     378  V.VCV..H.F-GK....P.Q.AYQ.VV.G.ANA.AH..   488
+ENST00000336906.6     381  V.VTV..I.F-GK....E.Q..WQ.MVTG.ASA.S.R.   491
+10                    459  ..SIVI.TNF-GPA.N.S.QSTWQ.L.SV.VAA...R.   569
+ENST00000396895.3     383  VMVII..T.F-GK....E.Q.AWQ.LVSA.AIA.AH..   493
+9                     435  .IT.CA.MKFGQ.G.NAD.QEAWQ....V.VSA.CRQ.   548
+12                    404  ..TIVI.STM-G.A..ADMQ.AWQ....V.VSA.QRQ.   514
+
+
+Lambda      K        H        a         alpha
+   0.319    0.130    0.385    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 336945
+
+
+  Database: multidb na
+    Posted date:  Nov 1, 2026  11:22 AM
+  Number of letters in database: 4,849
+  Number of sequences in database:  8
+
+  Database: multidb nnp
+    Posted date:  Nov 1, 2026  11:22 AM
+  Number of letters in database: 6,665
+  Number of sequences in database:  9
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

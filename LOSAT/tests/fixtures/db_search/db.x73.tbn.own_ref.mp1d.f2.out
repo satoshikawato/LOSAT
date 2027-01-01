@@ -19,6 +19,41 @@ Length=121
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-NM_912002.1 q own_ref pos1                                            112     1e-36
+NM_912002.1 kc12c own_ref subject                                     112     1e-36
 
 
+
+NM_912002.1  3    AMKRYVGVDMHKMWMHKDWDRWTAKMMTMHYTGCRWCNTMGKTACYTVNAMKVMNNWSDY  62
+NM_912002.1  10   AMKRYVGVDMHKMWMHKDWDRWTAKMMTMHYTGCRWCNTMGKTACYTVNAMKVMNNWSDY  228
+                       \    \  \    \               \  \              \    \  
+                       |    |  |    |               |  |              |    |  
+                       E   FL  I   IE               E  E            QLE   LL
+
+NM_912002.1  63   NSDRCVCMGNDSMMTKKWDWHYRRYRRYTG  92
+NM_912002.1  235  NSDRCVCMGNDEMTKIKWDWHYFRLRIYTG  360
+                  \      \   \         \        
+                  |      |   |         |        
+                  IQ     F FSM  IIYLPRRE
+
+
+Lambda      K        H        a         alpha
+   0.326    0.132    0.507    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 219240
+
+
+  Database: kc12c kcn
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 9,600
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

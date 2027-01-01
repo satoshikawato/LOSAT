@@ -38,23 +38,23 @@ Length=160
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-gb||KCNAMEEq weak_name holder                                         258     8e-94
+gb|KCW91005.1|KCNAMEEkc12c weak_name subject                          258     8e-94
 
 
->KCNAMEE q weak_name holder
-Length=120
+>KCW91005.1 kc12c weak_name subject
+Length=360
 
  Score = 258 bits (659),  Expect = 8e-94, Method: Compositional matrix adjust.
- Identities = 0/120 (0%), Positives = 1/120 (1%), Gaps = 0/120 (0%)
+ Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
  Frame = +1
 
 Query  1    FFHYNCTDVWCKHLCRCSMMRVQPWPPNPGNRMSLPVKDATMKMRTYNINISQDAEGAVC  60
-                    +                                                   
-Sbjct  1    XXXXXXXXLXXXXXXXXXXXXXXXXXXXJXXXXXXXXXXX--------------------  180
+            FFHYNCTDVWCKHLCRCSMMRVQPWPPNPGNRMSLPVKDATMKMRTYNINISQDAEGAVC
+Sbjct  1    FFHYNCTDVWCKHLCRCSMMRVQPWPPNPGNRMSLPVKDATMKMRTYNINISQDAEGAVC  180
 
 Query  61   RAMPPVWFFHHTVIMMRIFETNEKCDPWHQALDWFMIIDGAKYMHQFWCANDQYTKTQNK  120
-                                                                        
-Sbjct  181  ------------------------------------------------------------  360
+            RAMPPVWFFHHTVIMMRIFETNEKCDPWHQALDWFMIIDGAKYMHQFWCANDQYTKTQNK
+Sbjct  181  RAMPPVWFFHHTVIMMRIFETNEKCDPWHQALDWFMIIDGAKYMHQFWCANDQYTKTQNK  360
 
 
 

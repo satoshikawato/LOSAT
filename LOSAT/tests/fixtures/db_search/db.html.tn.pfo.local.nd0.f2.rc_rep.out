@@ -26,3 +26,125 @@ Database: multidb na; multidb nnp
 Length=147
 
 
+
+Query_1               1    MVHLTPEEKSAVTALWGKVNVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPK  60
+ENST00000335295.4     51   MVHLTPEEKSAVTALWGKVNVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPK  230
+ENST00000396895.3     56   MVHFTAEEKAAVTSLWSKMNVEEAGGEALGRLLVVYPWTQRFFDSFGNLSSPSAILGNPK  235
+ENST00000336906.6     54   MGHFTEEDKATITSLWGKVNVEDAGGETLGRLLVVYPWTQRFFDSFGNLSSASAIMGNPK  233
+ENST00000292901.8     226  MVHLTPEEKTAVNALWGKVNVDAVGGEALGRLLVVYPWTQRFFESFGDLSSPDAVMGNPK  405
+10                    132  MVQWSDSERKTIASVWSKINVDEIGPQTLARVLVVYPWTQRYFGAFGDLSCASAIMGNPK  311
+9                     108  MVEWTDAERTAILGLWGKLNIDEIGPQALSRCLIVYPWTQRYFATFGNLSSPAAIMGNPK  287
+12                    77   MVAWTAEERAFIQDIFSKLNYEEAGPKALQRALIVYPWTQRYFGSFGNLYNAEAIINNPK  256
+ENSDART00000113098.5  116   MSLSDTDKAVVKAIWAKISADEIGAEALARMLTVYPQTKTYFSHWADLSP-----GSGP  283
+                                               \                                       
+                                               |                                       
+                                              PK
+16                    44      LSPADKTNVKAAWGKVHAGEYGAEALERMFLSFPTTKTYFPHF-DLS-----HGSAQ  202
+                                              \                                        
+                                              |                                        
+                                             GA
+ENST00000251595.11    44      LSPADKTNVKAAWGKVHAGEYGAEALERMFLSFPTTKTYFPHF-DLS-----HGSAQ  202
+                                              \                                        
+                                              |                                        
+                                             GA
+ENST00000320868.9     44      LSPADKTNVKAAWGKVHAGEYGAEALERMFLSFPTTKTYFPHF-DLS-----HGSAQ  202
+                                              \                                        
+                                              |                                        
+                                             GA
+8                     48      LTAKDKAVIKGFWGKIQADSIGQEAMGRMLTVYPQTKIYFAHW-----PDHSLGSAQ  209
+                                              \                                        
+                                              |                                        
+                                             AS
+11                    92    MSLSAKDKAAVKTLWAKIKADDIGHDALSRMLIVYPQTKTYFSHWKDLSP-----GSAP  259
+                                              \                                        
+                                              |                                        
+                                             AG
+
+Query_1               61   VKAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFG  120
+ENST00000335295.4     231  VKAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFG  410
+ENST00000396895.3     236  VKAHGKKVLTSFGDAIKNMDNLKPAFAKLSELHCDKLHVDPENFKLLGNVMVIILATHFG  415
+ENST00000336906.6     234  VKAHGKKVLTSLGDAIKHLDDLKGTFAQLSELHCDKLHVDPENFKLLGNVLVTVLAIHFG  413
+ENST00000292901.8     406  VKAHGKKVLGAFSDGLAHLDNLKGTFSQLSELHCDKLHVDPENFRVCKKV            555
+10                    312  VSEHGKTVLKALEKAVKNVDDIKTTYAKLSQLHCEKLNVDPDNFKLLADCLSIVIATNFG  491
+9                     288  VAAHGRTVMGGLERAIKNMDNVKNTYAALSVMHSEKLHVDPDNFRLLADCITVCAAMKFG  467
+12                    257  VAAHGTVVLHGLDRAMKNMDDIKNTYAELSVLHSEKLHVDPDNFRLLADCLTIVIASTMG  436
+ENSDART00000113098.5  284  VKKHGKTIMGAVGEAISKIDDLVGGLAALSELHAFKLRVDPANFKILSHNVIVVIAMLFP  463
+16                    203  VKGHGKKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLP  382
+ENST00000251595.11    203  VKGHGKKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLP  382
+ENST00000320868.9     203  VKGHGKKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLP  382
+8                     210  VKKHGKIVMGAITDAVGKIDDLLGALSSLSDLHATKLRVDPGNFKILSHNILVTLAVHFP  389
+11                    260  VRKHGKTVMGGVAEAVSKIDDLNAGLLNLSELHAFQLRVDPANFKILSHNILVVLATLFP  439
+
+Query_1               121  KEFTPPVQAAYQKVVAGVANALAHKYH  147
+ENST00000335295.4     411  KEFTPPVQAAYQKVVAGVANALAHKYH  491
+ENST00000396895.3     416  KEFTPEVQAAWQKLVSAVAIALAHKYH  496
+ENST00000336906.6     414  KEFTPEVQASWQKMVTGVASALSSRYH  494
+10                    492  PAFNPSVQSTWQKLLSVVVAALTSRY   569
+9                     468  QAFNADVQEAWQKFLAVVVSALCRQYH  551
+                             \                        
+                             |                        
+                             G
+12                    437  AAFTADMQAAWQKFLAVVVSALQRQYH  517
+ENSDART00000113098.5  464  ADFTPEVHVSVDKFFNNLALALSEKYR  544
+16                    383  AEFTPAVHASLDKFLASVSTVLTSKY   460
+ENST00000251595.11    383  AEFTPAVHASLDKFLASVSTVLTSKY   460
+ENST00000320868.9     383  AEFTPAVHASLDKFLASVSTVLTSKY   460
+8                     390  ADFTAEVHVAVDKFLAALSAALADKYR  470
+11                    440  ADFTPEAHVAMDKFLSALALAMSEKYR  520
+
+
+Lambda      K        H        a         alpha
+   0.320    0.137    0.422    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 347928
+
+
+<b>Query=</b> mix2_u the glob1 ORF of multidb/nnp
+
+Length=153
+
+
+
+Query_2  1    MNSDEVQLIKKTWEIPVATPTDSGAAILTQFFNRFPSNLEKFPFRDVPLEELSGNARFRA  60
+13       225  MNSDEVQLIKKTWEIPVATPTDSGAAILTQFFNRFPSNLEKFPFRDVPLEELSGNARFRA  404
+
+Query_2  61   HAGRIIRVFDESIQVLGQDGDLEKLDEIWTKIAVSHIPRTVSKESYNQLKGVILDVLTAA  120
+13       405  HAGRIIRVFDESIQVLGQDGDLEKLDEIWTKIAVSHIPRTVSKESYNQLKGVILDVLTAA  584
+
+Query_2  121  CSLDESQAATWAKLVDHVYGIIFKAIDDDGNAK  153
+13       585  CSLDESQAATWAKLVDHVYGIIFKAIDDDGNAK  683
+
+
+Lambda      K        H        a         alpha
+   0.318    0.135    0.396    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 367080
+
+
+  Database: multidb na
+    Posted date:  Nov 1, 2026  11:22 AM
+  Number of letters in database: 4,849
+  Number of sequences in database:  8
+
+  Database: multidb nnp
+    Posted date:  Nov 1, 2026  11:22 AM
+  Number of letters in database: 6,665
+  Number of sequences in database:  9
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

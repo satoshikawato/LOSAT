@@ -18,11 +18,7 @@ Blast4-archive ::= {
       subject sequences {
         {
           id {
-            local str "kco1",
-            other {
-              accession "NP_999777",
-              version 1
-            }
+            local str "kco1"
           },
           descr {
             user {
@@ -30,19 +26,19 @@ Blast4-archive ::= {
               data {
                 {
                   label str "DefLine",
-                  data str ">lcl|kco1|ref|NP_999777.1| q own_nonbest pos1"
+                  data str ">lcl|kco1 kc12c own_lcl subject"
                 }
               }
             },
-            title "q own_nonbest pos1"
+            title "kc12c own_lcl subject"
           },
           inst {
             repr raw,
-            mol aa,
-            length 160,
-            seq-data ncbieaa "IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYE
-MRWEYFTAICSWIFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAWDTGTSG
-QDIKAPEDFTWIPACHKDGPMIWWRDSIDLTPDL"
+            mol na,
+            length 360,
+            seq-data ncbi2na '34D8675BD451151DC1ACD9C58214456FDDCEC6B5857B9AFA
+C6B16B3A7845067BC1AFDC6039BEA0C7D167379DFA37DAF9BCDE92011EB1DCE06FF5B0415BAADE
+E52BC04806E16DE9D66F7DCDC60ACE44D9E139159E9CD38D00E9FA'H
           }
         },
         {

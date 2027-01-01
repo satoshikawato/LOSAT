@@ -2763,8 +2763,8 @@ BLASTN and TBLASTN inputs of the query-anchored rows (rows `db.of1.bn.*` and `db
   the query's 61-80), `t_fr` (two plus frames over 46-55), `t_ins`, `t_mins` (insertions on a plus and a minus
   frame), `t_mdel`, `t_code` (codons that genetic code 2 translates otherwise: AGA, AGG, ATA, TGA);
   `tnsids.fa`: four of them under parsed ids; `tnqid.fa` (`lcl|Query_1`) and `tnqgi.fa` (`gi|778|lcl|Query_1`):
-  the refusals `db.of1.tn.qid.reject` and `db.of1.tn.qgi.reject` (NCBI's merge reads the protein query as the
-  sequence's nucleotides; its description line shows the query's title).
+  the row `db.of1.tn.qgi` (NCBI's merge reads the protein query as the
+  sequence's nucleotides; its description line shows the query's title; LOSAT shows the sequence that was hit).
 - `bnsr.nal`: an alias of the OIDs 2 to 4 of `bns` (rows labelled by OID).
 
 The databases (version 4; `.njs` deleted). Run from `LOSAT/`:

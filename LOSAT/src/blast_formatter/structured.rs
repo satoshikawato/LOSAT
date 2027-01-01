@@ -1466,8 +1466,9 @@ impl Document {
 /// does not match `result_id` (`CSeq_id::Match`; no id matches none), or the archive does not tell
 /// that these are of the same query (`same_query` of the first one: a later round's object, one
 /// without queries after an object of one query, or an equal query with the masks of the first
-/// one, searched by the same program). NCBI asks for the match alone, and so shows a query under the title, length and masks of
-/// another one whose id matches (two searches of a `Query_1`; PD-LOSAT-NCBI-DEFECTS #2577).
+/// one, searched by the same program). NCBI asks for the match alone, and so shows a query under
+/// the title, length and masks of another one whose id matches (two searches of a `Query_1`;
+/// PD-LOSAT-NCBI-DEFECTS #2577).
 fn ends_held(
     held: &[HeldIter<'_>],
     result_id: Option<&ParsedSeqId>,

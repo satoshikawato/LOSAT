@@ -58,8 +58,9 @@ pub(crate) struct RowContext<'s> {
     /// subject that no Bioseq holds (an empty Bioseq handle), whose minus-strand frame NCBI
     /// cannot read (`row_hsp`).
     pub(crate) subject_found: bool,
-    /// Whether that Bioseq is a query's, which the scope finds before the subject's own record:
-    /// `nident` alone counts none of its letters (`TabularSpec::keeps_engine_count`).
+    /// Whether that Bioseq is a query's that the scope finds before a database's sequence, which can
+    /// be another one: `nident` alone counts none of its letters
+    /// (`TabularSpec::keeps_engine_count`).
     pub(crate) subject_is_query: bool,
 }
 

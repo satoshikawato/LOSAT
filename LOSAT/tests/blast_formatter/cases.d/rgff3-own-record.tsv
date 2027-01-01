@@ -21,3 +21,7 @@ ownrec_equal_0	-archive in/own_equal.asn -outfmt 0
 ownrec_equal_6	-archive in/own_equal.asn -outfmt 6
 ownrec_equal_15	-archive in/own_equal.asn -outfmt 15
 ownrec_equal_11	-archive in/own_equal.asn -outfmt 11
+# ownrec_batch: BATCH_SIZE=10 blastp -parse_deflines -outfmt 11 (PR #2577, 2027-01-01) of lcl|contig_1 "the first query" (50 letters) and lcl|contig_2 "the second query" (40) against lcl|contig_1 "the subject" (40, 4 of them unlike the second query's): two batches, two objects; the second counts 36 identical letters, and its -subject list holds the first query, which that object does not name.
+ownrec_batch_0	-archive in/own_batch.asn -outfmt 0
+ownrec_batch_6	-archive in/own_batch.asn -outfmt 6
+ownrec_batch_15	-archive in/own_batch.asn -outfmt 15

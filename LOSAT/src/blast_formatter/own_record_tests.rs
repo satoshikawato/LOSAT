@@ -212,6 +212,15 @@ fn formatted(text: &str, format: &str) -> (i32, usize, String) {
     (status, out.len(), String::from_utf8(err).unwrap())
 }
 
+/// What `-outfmt format` of the archive `text` writes.
+fn report_of(text: &str, format: &str) -> String {
+    let line = ["-archive", "-", "-outfmt", format].map(std::ffi::OsString::from);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let status = super::super::run_with(&line, &mut text.as_bytes(), &mut out, &mut err);
+    assert_eq!(status, 0, "{}", String::from_utf8_lossy(&err));
+    String::from_utf8(out).unwrap()
+}
+
 const FORMATS: [&str; 6] = ["0", "5", "6 evalue", "15", "16", "18"];
 
 fn assert_refused(text: &str, formats: &[&str], message: &str) {
@@ -404,6 +413,30 @@ fn a_hit_of_another_id_of_its_record_is_written_where_none_was_lost() {
     assert_refused(&counted, &FORMATS, lost);
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
+// A query that is a `-subject` sequence too, in letters that a search may leave out of its count: the
+// record shown is the one aligned, so `nident` alone shows its count, not the archive's 0.
+#[test]
+fn nident_alone_counts_the_letters_of_a_query_that_is_a_subject_too() {
+    let text = with_the_query_listed(&with_ids(BEST, "local str \"q9\""));
+    let letters = |part: &str| {
+        let end = part.find('"').unwrap();
+        "X".repeat(150) + &part[end..]
+    };
+    let mut parts = text.split("ncbieaa \"");
+    let first = parts.next().unwrap().to_owned();
+    let text = parts.fold(first, |text, part| text + "ncbieaa \"" + &letters(part));
+    let text = text.replace("value int 149", "value int 0");
+    assert_eq!(
+        report_of(&text, "6 sseqid nident"),
+        "AAA00012.1\t150\nq9\t150\n"
+    );
+    assert_eq!(
+        report_of(&text, "6 nident pident"),
+        "150\t100.000\n".repeat(2)
+    );
+}
+
 // blastp -parse_deflines of two queries in two batches, the first named as the `-subject` sequence:
 // NCBI's list holds the first query in that sequence's place, in the second object too, which does
 // not have that query.
@@ -524,11 +557,7 @@ fn archive_with_db(name: &str) -> String {
 /// The queries that the reports of `-outfmt 15` of `text` show: one report after the other, the
 /// title of the query of each of its searches or rounds.
 fn reported_queries(text: &str) -> Vec<Vec<String>> {
-    let line = ["-archive", "-", "-outfmt", "15"].map(std::ffi::OsString::from);
-    let (mut out, mut err) = (Vec::new(), Vec::new());
-    let status = super::super::run_with(&line, &mut text.as_bytes(), &mut out, &mut err);
-    assert_eq!(status, 0, "{}", String::from_utf8_lossy(&err));
-    let out = String::from_utf8(out).unwrap();
+    let out = report_of(text, "15");
     let title = |at: &str| at.split('"').nth(1).unwrap().to_owned();
     (out.split("\"report\":").skip(1))
         .map(|report| {

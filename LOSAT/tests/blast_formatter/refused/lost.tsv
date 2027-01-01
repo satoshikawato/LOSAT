@@ -75,8 +75,8 @@ of7_loc_db_ver_g	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that n
 of6_loc_db_ver_h_s	HitsOutOfOrder	hit 2 is of the query gb|AB000011.2|, an id that no query has (only like gb|AB000011.1|)
 of6_loc_db_ids_s	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
 of6_loc_db_ids_b_s	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
-of6_loc_subjl_ids_s	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
-of10_loc_subjl_ids_b	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+of6_loc_subjl_ids_s	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+of10_loc_subjl_ids_b	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
 of6_loc_db_dup_tax_tg	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1|: nothing tells whose a hit is, and NCBI's search writes the first record in both places
 of6_loc_db_dup_tax_6c	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1|: nothing tells whose a hit is, and NCBI's search writes the first record in both places
 of7_loc_db_two_tax_7m	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
@@ -100,8 +100,8 @@ of11_loc_db_v2u	LostSequence	hit 1: no record has exactly the query id gb|AB0000
 of11_loc_db_v2u_b	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
 of11_loc_db_v2u_c	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (only like gb|AB000011.2|)
 of11_loc_db_v2u_t	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
-of6_loc_subjl_ids_all	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
-of6_loc_subjl_ids_all_p	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+of6_loc_subjl_ids_all	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+of6_loc_subjl_ids_all_p	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
 loc_bn2_0	LostSequence	query 1 is the location gb|AB000012.1| of 200 letters, the record of that id has 400
 loc_bn2_0p0	LostSequence	query 1 is the location gb|AB000012.1| of 200 letters, the record of that id has 400
 loc_bn2_1	LostSequence	query 1 is the location gb|AB000012.1| of 200 letters, the record of that id has 400
@@ -262,18 +262,18 @@ e6_unr_d_2	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no quer
 e6_unr_d_3	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
 e6_unr_d_4	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
 e6_unr_d_6	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
-subjl_ids_0	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
-subjl_ids_0_p	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
-subjl_ids_1	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
-subjl_ids_2	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
-subjl_ids_3	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
-subjl_ids_4	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
-subjl_ids_b_0	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
-subjl_ids_b_0_p	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
-subjl_ids_b_1	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
-subjl_ids_b_2	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
-subjl_ids_b_3	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
-subjl_ids_b_4	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+subjl_ids_0	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+subjl_ids_0_p	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+subjl_ids_1	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+subjl_ids_2	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+subjl_ids_3	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+subjl_ids_4	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+subjl_ids_b_0	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+subjl_ids_b_0_p	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+subjl_ids_b_1	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+subjl_ids_b_2	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+subjl_ids_b_3	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+subjl_ids_b_4	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
 of6_loc_db_rqa_tx_c	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
 of6_loc_db_rqa_tx_c_p0	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
 of7_loc_db_rqa_c	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
@@ -432,18 +432,18 @@ l5_loc_db_v2u_17	LostSequence	hit 1: no record has exactly the query id gb|AB000
 l5_loc_db_v2u_t_17	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
 l5_loc_db_ver_d_17	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.2|)
 l5_e6_one_d_17	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
-l5_loc_subjl_ids_13	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
-l5_loc_subjl_ids_14	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
-l5_loc_subjl_ids_15	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
-l5_loc_subjl_ids_16	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
-l5_loc_subjl_ids_b_13	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
-l5_loc_subjl_ids_b_14	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
-l5_loc_subjl_ids_b_15	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
-l5_loc_subjl_ids_b_16	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
-l5_loc_subjl_ids_13_pd	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
-l5_loc_subjl_ids_14_pd	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
-l5_loc_subjl_ids_15_pd	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
-l5_loc_subjl_ids_16_pd	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+l5_loc_subjl_ids_13	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+l5_loc_subjl_ids_14	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+l5_loc_subjl_ids_15	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+l5_loc_subjl_ids_16	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+l5_loc_subjl_ids_b_13	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+l5_loc_subjl_ids_b_14	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+l5_loc_subjl_ids_b_15	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+l5_loc_subjl_ids_b_16	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+l5_loc_subjl_ids_13_pd	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+l5_loc_subjl_ids_14_pd	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+l5_loc_subjl_ids_15_pd	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+l5_loc_subjl_ids_16_pd	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
 l5_loc_db_unv_p_17sqsr	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
 l5_loc_db_v2u_17sqsr	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
 l5_loc_db_v2u_t_17sqsr	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
@@ -829,6 +829,8 @@ l2q_bnn_14	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide s
 l2q_bnn_15	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
 l2q_bnn_16	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
 6hd_l81_0	LostSequence	hit 2 (gb|AB000014.1|, lcl|AB): the archive counts 390 identical letters, the record lcl|ab that the id finds gives 400
+6hd_la_b_0h	LostSequence	hit 1 is of ref|NM_000001.1| (an id edited by hand), by which no search of NCBI names the record of that id (its best id is gb|AB000001.1|), and that record is the query's too: nothing tells that it was the one aligned
+6hd_la_b_0	LostSequence	hit 1 is of ref|NM_000001.1| (an id edited by hand), by which no search of NCBI names the record of that id (its best id is gb|AB000001.1|), and that record is the query's too: nothing tells that it was the one aligned
 a11_p3_0	LostSequence	hit 1: no record has exactly the subject id gb|LOCUS3|LOCUS3; emb|LOCUS3|LOCUS3 is only like it
 a11_p3_5	LostSequence	hit 1: no record has exactly the subject id gb|LOCUS3|LOCUS3; emb|LOCUS3|LOCUS3 is only like it
 a11_p3_6	LostSequence	hit 1: no record has exactly the subject id gb|LOCUS3|LOCUS3; emb|LOCUS3|LOCUS3 is only like it
@@ -1203,20 +1205,23 @@ pigl_axl_0h_d3a2	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds (2
 ownrec_equal_0	LostSequence	two unlike -subject records have the id gb|AAA00001.1| of both hits and the same number of letters like the query's; NCBI's search wrote the second in both places
 ownrec_equal_6	LostSequence	two unlike -subject records have the id gb|AAA00001.1| of both hits and the same number of letters like the query's; NCBI's search wrote the second in both places
 ownrec_equal_15	LostSequence	two unlike -subject records have the id gb|AAA00001.1| of both hits and the same number of letters like the query's; NCBI's search wrote the second in both places
+ownrec_batch_0	LostSequence	the second object's -subject list holds the query lcl|contig_1 of the first object (50 letters) in the place of the -subject sequence of that id; the hit counts 36 identical letters, that record has 3
+ownrec_batch_6	LostSequence	the second object's -subject list holds the query lcl|contig_1 of the first object (50 letters) in the place of the -subject sequence of that id; the hit counts 36 identical letters, that record has 3
+ownrec_batch_15	LostSequence	the second object's -subject list holds the query lcl|contig_1 of the first object (50 letters) in the place of the -subject sequence of that id; the hit counts 36 identical letters, that record has 3
 scope_first_6	LostSequence	hit 1: no record has exactly the subject id dbj|AB000007.1|; ref|AB000007.1| is only like it
 scope_before_6	LostSequence	hit 1 (gi|12, gb|AB000007|NMX): the archive counts 99 identical letters, the records of these ids give 103
-scope_location_10	LostSequence	hit 1 (lcl|ab, emb|P12345|): the archive counts 99 identical letters, the records of these ids give 103
+scope_location_10	LostSequence	query 1 is the location lcl|ab, by which no search of NCBI names the record of that id (its best id is another one); hit 1 (lcl|ab, emb|P12345|): the archive counts 99 identical letters, the records of these ids give 103
 scope_later_6	LostSequence	hit 1: no record has exactly the subject id dbj|AB000007.1|; ref|AB000007.1| is only like it
 scope_later_tie_6	LostSequence	hit 1 (gi|12, gb|AB000007|NMX): the archive counts 99 identical letters, the records of these ids give 103
 scope_Pa_6	LostSequence	two unlike -subject records have the id gb|AB000001.1| of hit 2, "s1 subject one" and, as its second id, "s2 subject two": the archive does not tell which was aligned
 scope_Pa_6p0	LostSequence	two unlike -subject records have the id gb|AB000001.1| of hit 2, "s1 subject one" and, as its second id, "s2 subject two": the archive does not tell which was aligned
-scope_Rn_6p	LostSequence	hit 2 (gb|AB000003.1|, gb|AB000001.1|NAMEX): the archive counts 99 identical letters, the records of these ids give 105
+scope_Rn_6p	LostSequence	query 2 is the location ref|XP_000002.1|, by which no search of NCBI names the record of that id (its best id is gb|AB000001.1|NAMEX); hit 2 (gb|AB000003.1|, gb|AB000001.1|NAMEX): the archive counts 99 identical letters, the records of these ids give 105
 scope_Ql_L7	LostSequence	hit 2: no record has exactly the query id pir|AB12|; gb|AB12|AB12 is only like it
 scope_S_gp_6	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
 scope_slen_6p	LostSequence	hit 2: no record has exactly the subject id gb|AB000001|; gb|AB000001.1| is only like it
 scope_unread_6	LostSequence	hit 2: no record has exactly the subject id dbj|NAMEY|NAMEY; sp||NAMEY|NAMEY|reviewed| is only like it
 scope_release_6	LostSequence	hit 3: no record has exactly the subject id prf|NAMEX|NAMEX
-scope_local_6	LostSequence	hit 1 (lcl|5, gnl|Y|7): the archive counts 99 identical letters, the records of these ids give 103
+scope_local_6	LostSequence	query 1 is the location lcl|5, by which no search of NCBI names the record of that id (its best id is the Swiss-Prot one); hit 1 (lcl|5, gnl|Y|7): the archive counts 99 identical letters, the records of these ids give 103
 scope_order_6	LostSequence	hit 1: no record has exactly the subject id gb|ABCDE7|; emb|ABCDE7.1| is only like it
 scope_located_6	LostSequence	hit 1: no record has exactly the subject id gb|ABCDE7|NAMEY; emb|ABCDE7.1| is only like it
 scope_giim_6	LostSequence	hit 1 (lcl|q1, bbs|5): the archive counts 119 identical letters, the first of the records of that id gives 117

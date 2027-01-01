@@ -5691,7 +5691,7 @@ pub(super) fn print_object(
                 &codes,
                 query,
                 subjects.facts[s_idx],
-                &subjects.sources[s_idx],
+                (&subjects.sources[s_idx], inputs.database.is_some()),
             );
             if let Some(length) = row.query_length {
                 ctx.query_length = i64::from(length);
@@ -6544,7 +6544,7 @@ impl<'p> PrePass<'p, '_, '_> {
             self.codes,
             self.lookups.entry(self.scope.queries, row.query as usize),
             subjects.facts[at],
-            &subjects.sources[at],
+            (&subjects.sources[at], self.inputs.database.is_some()),
         );
         let fetch = self.fetches[usize::from(align.variant() == "std")];
         row_scores(align, self.spec)
@@ -6737,7 +6737,7 @@ impl<'p> PrePass<'p, '_, '_> {
             self.codes,
             query,
             subjects.facts[s_idx],
-            &subjects.sources[s_idx],
+            (&subjects.sources[s_idx], self.inputs.database.is_some()),
         );
         if let Some(length) = row.query_length {
             ctx.query_length = i64::from(length);
@@ -6935,14 +6935,16 @@ fn length_end(error: RenderError, key: BioseqKey, s_idx: usize) -> RowEnd {
 }
 
 /// What the row of the query `query` and a subject of `facts` (`Subjects::facts`) and of source
-/// `subject` reads besides its Seq-align (`RowContext`).
+/// `subject` reads besides its Seq-align (`RowContext`). `database`: whether the object has one,
+/// where a query found by the subject's id can stand in a database sequence's place; the query
+/// found in an object without one is the sequence aligned (`own_record`).
 fn row_context<'s>(
     spec: &'s TabularSpec,
     blastn: bool,
     codes: &'s GeneticCodes,
     query: &QueryEntry<'_>,
     (subject_nucleotide, subject_length): (bool, i64),
-    subject: &SubjectSource,
+    (subject, database): (&SubjectSource, bool),
 ) -> RowContext<'s> {
     RowContext {
         spec,
@@ -6953,7 +6955,7 @@ fn row_context<'s>(
         codes,
         query_found: query.found(),
         subject_found: !matches!(subject, SubjectSource::NoBioseq(_)),
-        subject_is_query: matches!(subject, SubjectSource::Query(_)),
+        subject_is_query: database && matches!(subject, SubjectSource::Query(_)),
     }
 }
 

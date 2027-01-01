@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,7 @@ import ci_fast_regressions as fast  # noqa: E402
 import db_search_fixtures as db_fixtures  # noqa: E402
 import fasta_input_fixtures as fasta_input  # noqa: E402
 import range_regression_fixtures as range_fixtures  # noqa: E402
+import regression_harness as harness  # noqa: E402
 import tblastx_regression_fixtures as tblastx_fixtures  # noqa: E402
 import xinclude_fixtures as xinclude  # noqa: E402
 from frozen_allowlist import Allowlist  # noqa: E402
@@ -157,9 +159,9 @@ class BlastnFixtureTests(unittest.TestCase):
                               for r in rows], module.CASES, module.__name__)
             for r in rows:
                 data = (module.FIXTURES / f"{r['case_id']}.out").read_bytes()
-                self.assertEqual(module.sha256(data), r["stdout_sha256"], r["case_id"])
+                self.assertEqual(harness.sha256(data), r["stdout_sha256"], r["case_id"])
                 err = module.FIXTURES / f"{r['case_id']}.err"
-                self.assertEqual(module.sha256(err.read_bytes()) if err.exists() else "", r["stderr_sha256"], r["case_id"])
+                self.assertEqual(harness.sha256(err.read_bytes()) if err.exists() else "", r["stderr_sha256"], r["case_id"])
 
 
 class DbSearchFixtureTests(unittest.TestCase):
@@ -1983,7 +1985,7 @@ class NcbiUsageReportOffTests(unittest.TestCase):
 
     def caller_env(self, home: str) -> dict[str, str]:
         # the freeze commands refuse to run with these set or with a ~/.ncbirc
-        env = {k: v for k, v in os.environ.items() if k not in fasta_input.REPORT_ENV + range_fixtures.REPORT_ENV}
+        env = {k: v for k, v in os.environ.items() if k not in fasta_input.REPORT_ENV + harness.REPORT_ENV}
         return env | {"HOME": home, "BLAST_USAGE_REPORT": "true"}
 
     def test_fasta_input_freeze(self):
@@ -2005,23 +2007,49 @@ class NcbiUsageReportOffTests(unittest.TestCase):
             self.assertEqual((Path(tmp) / "out" / f"{one.row_id}.merged").read_bytes(), b"false")
             self.assertEqual(written[0][1], "false")  # the version line: `blastn -version`'s output
 
-    def test_range_regression_freeze(self):
-        case = range_fixtures.CASES[0]
-        program = case[1].split(" ", 1)[0]
-        with tempfile.TemporaryDirectory() as tmp:
-            bin_dir = stand_in_bin(Path(tmp), {"blastn", program})
-            fixtures_dir = Path(tmp) / "fixtures"
-            with unittest.mock.patch.object(range_fixtures, "CASES", [case]), \
-                    unittest.mock.patch.object(range_fixtures, "FIXTURES", fixtures_dir), \
-                    unittest.mock.patch.object(range_fixtures, "MANIFEST", fixtures_dir / "manifest.tsv"), \
-                    unittest.mock.patch.dict(os.environ, self.caller_env(tmp), clear=True), \
-                    contextlib.redirect_stdout(io.StringIO()):
-                range_fixtures.command_freeze(argparse.Namespace(bin_dir=str(bin_dir)))
-                # LOSAT's runs (`check_one`) go through run_case without `env_of`
-                self.assertEqual(fixtures.run_case(str(bin_dir / program), [], "x", "", "").stdout, b"true")
-            self.assertEqual((fixtures_dir / f"{case[0]}.out").read_bytes(), b"false")
-            self.assertIn("of false (", (fixtures_dir / "manifest.tsv").read_text())
-
+    def test_the_three_fixture_scripts_freeze_and_check_through_the_harness(self):
+        # Each script's own description, its command line (--oracle or --bin-dir, --only, --threads) and prepare;
+        # the harness' tests hold the rest. Two cases of each script, the first one selected by --only.
+        log = Path(tempfile.mkdtemp()) / "log"
+        self.addCleanup(shutil.rmtree, log.parent)
+        stand_in = log.parent / "stand_in"
+        stand_in.write_text('#!/bin/sh\necho "$BLAST_USAGE_REPORT $*" >> "$LOG"\n')
+        stand_in.chmod(0o755)
+        bin_dir = log.parent / "bin"
+        bin_dir.mkdir()
+        for program in ("blastn", "blastp", "tblastn", "tblastx", "blastx"):
+            (bin_dir / program).symlink_to(stand_in)
+        for module, option, oracle in ((fixtures, "--oracle", bin_dir / "blastn"),
+                                       (tblastx_fixtures, "--oracle", bin_dir / "tblastx"),
+                                       (range_fixtures, "--bin-dir", bin_dir)):
+            with self.subTest(module.__name__):
+                fixtures_dir = log.parent / module.__name__
+                cases = [module.CASES[0], module.CASES[-1]]
+                prefix = cases[0][0]
+                self.assertFalse(cases[1][0].startswith(prefix))
+                prepared = []
+                patches = [unittest.mock.patch.object(module, "CASES", cases),
+                           unittest.mock.patch.object(module, "FIXTURES", fixtures_dir),
+                           unittest.mock.patch.dict(os.environ, self.caller_env(str(log.parent)) | {"LOG": str(log)},
+                                                    clear=True)]
+                if hasattr(module, "prepare_runtime_inputs"):
+                    patches.append(unittest.mock.patch.object(module, "prepare_runtime_inputs",
+                                                              lambda: prepared.append(1)))
+                with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
+                    for patch in patches:
+                        stack.enter_context(patch)
+                    for argv in (["freeze", option, str(oracle)], ["freeze", option, str(oracle), "--only", prefix],
+                                 ["check", "--losat", str(stand_in), "--jobs", "1", "--threads", "2", "--only", prefix]):
+                        with unittest.mock.patch.object(sys, "argv", ["script", *argv]):
+                            module.main()
+                self.assertEqual(len(prepared), 3 if hasattr(module, "prepare_runtime_inputs") else 0)
+                *freezes, check_run = log.read_text().splitlines()
+                self.assertEqual(len(freezes), 5)  # `-version` and two cases, then `-version` and the selected one
+                log.unlink()
+                self.assertTrue(all(line.startswith("false ") for line in freezes), freezes)  # NCBI: usage report off
+                self.assertTrue(check_run.startswith("true ") and check_run.endswith(" -num_threads 2"), check_run)
+                self.assertEqual([row["case_id"] for row in harness.read_manifest(fixtures_dir / "manifest.tsv")],
+                                 [case[0] for case in cases])
 
 
 class WasmDbTotalRowsTests(unittest.TestCase):

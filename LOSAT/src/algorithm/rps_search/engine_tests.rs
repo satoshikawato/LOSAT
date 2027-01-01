@@ -1810,7 +1810,11 @@ fn a_volume_has_the_scoring_of_its_own_aux() {
     };
 
     let mut setup = RpsVolumeSetup::new("RPSBLAST");
-    let mut set_up = || setup.check(volume, false).unwrap().ok().unwrap();
+    let mut set_up = || {
+        // The set-up reads a file again where its times differ.
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        setup.check(volume, false).unwrap().ok().unwrap()
+    };
     assert_eq!(set_up(), RpsScoring::default());
     for header in ["BLOSUM45\n14\n2\n", "BLOSUM45\x0b14\x0b2\x0b"] {
         std::fs::write(&aux, format!("{header}{values}")).unwrap();

@@ -146,8 +146,10 @@ pub(crate) struct RpsFrame<'a> {
     /// The letters between two sentinels as searched (SEG, lower-case masks,
     /// `Blast_MaskUnsupportedAA`); a frame without letters is two sentinels.
     pub(crate) aa_seq: &'a [u8],
-    /// The letters as read (between two sentinels) where the searched ones differ: the reports'
-    /// identities count on them (`traceback::formatter_identities`).
+    /// The letters as read (between two sentinels) where the searched ones differ and the HSPs'
+    /// identities are counted on them again (`traceback::formatter_identities`): rpsblast's
+    /// reports read that count. rpstblastn gives none: BLASTX's reports, which write its results,
+    /// count the identities on their rows.
     pub(crate) aa_seq_nomask: Option<&'a [u8]>,
     /// Whether its Karlin-Altschul parameters exist (an invalid context gets no HSP: its cutoffs
     /// are `INT4_MAX`, blast_parameters.c:916-919).
@@ -1348,10 +1350,11 @@ impl RpsWorkers {
 }
 
 /// What the RPS searches of one database keep from search to search (series PR, item PS13a:
-/// deltablast's domain search searches each query batch of its run, `blast_engine::delta_hooks`):
-/// the set-up of the volumes, which checks each volume's files at its first search and where one
-/// has changed since (`RpsVolumeSetup::open`). Worker scratches (`RpsWorkers`) live
-/// only for the duration of each RPS search and are dropped before the main `-db` search or report
+/// deltablast's domain search searches each query batch of its run, `blast_engine::delta_hooks`;
+/// rpstblastn each window of query batches; the library's batches and sessions both RPS programs):
+/// the set-up of the volumes, which keeps what the searches have checked of each volume's files
+/// until one of them changes (`RpsVolumeSetup::open`). Worker scratches (`RpsWorkers`) live only
+/// for the duration of each RPS search and are dropped before the main `-db` search or report
 /// prefetch, matching NCBI's `x_FindDomainHits` lifetime. The volumes' mappings are each search's
 /// own, as NCBI maps the files for each search (`CSetupFactory::CreateRpsStructures`): their pages
 /// leave the resident set when the search ends.

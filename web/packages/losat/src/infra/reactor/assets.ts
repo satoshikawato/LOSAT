@@ -12,7 +12,7 @@ export interface ReactorAsset {
   readonly size: number;
   /** SHA-256 of the artifact that web/adapter/tools/build_reactors.py built. */
   readonly artifactSha256: string;
-  /** How the served module differs from the artifact (the threaded module's shared-memory guard). */
+  /** How the served module differs from the artifact: the threaded module's shared-memory guard, the function names left out. */
   readonly transform?: string;
 }
 
@@ -25,9 +25,9 @@ export interface EngineAssets {
 
 /**
  * A short name of a module for records and messages: the artifact's file name and digest
- * prefix, and whether the served module is guarded.
+ * prefix, and whether the served module is guarded (the names left out change nothing that runs).
  */
 export function engineBuildName(kind: 'serial' | 'threads', asset: ReactorAsset): string {
-  const guarded = asset.transform === undefined ? '' : ' (shared-memory guard)';
+  const guarded = asset.transform?.startsWith('shared-memory guard') === true ? ' (shared-memory guard)' : '';
   return `losat-web-${kind}.wasm sha256:${asset.artifactSha256.slice(0, 16)}${guarded}`;
 }

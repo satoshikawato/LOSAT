@@ -1578,6 +1578,21 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
         refusal("blastp", "taxonomy4blast.sqlite3"),
         "taxonomy4blast.sqlite3 shadowing BLASTDB: validate"
     );
+    // One that is not in NCBI's form ends the run with the command line's error.
+    let sqlite = tmp_dir.join("taxonomy4blast.sqlite3");
+    std::fs::write(&sqlite, b"no database").unwrap();
+    let mut other_form = sqlite_shadow_words[..sqlite_shadow_words.len() - 2].to_vec();
+    other_form[6] = "../../LOSAT/tests/db_search/taxfilter/tfp";
+    assert_eq!(
+        run_db_of(&other_form).0.unwrap_err(),
+        format!(
+            "{}: this file is damaged, or it is not taxonomy4blast.sqlite3 as NCBI distributes it; \
+             replace it with the one in https://ftp.ncbi.nlm.nih.gov/blast/db/taxdb.tar.gz",
+            sqlite.display()
+        ),
+        "taxonomy4blast.sqlite3 in another form: run"
+    );
+    std::fs::copy(&sqlite_fixture, &sqlite).unwrap();
     // When `taxdb.bti` exists in BLASTDB, every format of a search of a database refuses
     // `-logfile taxdb.bti`, which the run would find first, in place of BLASTDB's file (line WQA
     // D35).
@@ -3138,13 +3153,28 @@ fn a_weak_id_family_is_in_every_output_of_a_run() {
 // Such a pair of which one record has no title: the registration takes it, and the run refuses it
 // in each output that makes titles (outfmt 0), as the CLI's run of that format does. Where the
 // argv asks for another format, stream 0 fails alone (abi_v2.md §5, stream 9) and the others hold
-// what they hold without it, the archive among them; the argv's own outfmt 0 fails the run.
+// what they hold without it, the archive among them; the argv's own outfmt 0 fails the run. TBLASTX
+// writes them all: each hit is the record that was hit.
 #[test]
 fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
     use super::tests::{registered_streams, try_registered_streams};
     const NUCLEOTIDES: &str =
         "ATGGCTAAACGTCTGGAAGATTTTGGTCATCCGAGCACCTGGTATCAAGCTGAATGTCGTAAACTGGGTATTCCGTAA";
     const PROTEIN: &str = "MAKRLEDFGHPSTWYQAECRKLGIPMAKRLEDFGHPSTWYQAECRKLGIP";
+    // The lines of TBLASTX's pairwise report that name a subject: those of NCBI BLAST+ 2.17.0 for
+    // the same search with ids that do not match (NP_000002.1, and NP_000007.1, for NP_000001.1),
+    // that id put back. For the ids as they are, its report leaves the titled record out.
+    const OWN_NAMES: [&str; 4] = [
+        "NP_000001.1                                                           68.4    4e-18  1",
+        "NP_000001 x                                                           68.4    4e-18  1",
+        ">NP_000001.1 ",
+        ">NP_000001 x",
+    ];
+    let names_of = |report: &[u8]| -> Vec<String> {
+        let named = |line: &&str| line.trim_start_matches('>').starts_with("NP_");
+        let report = text(report);
+        report.lines().filter(named).map(str::to_string).collect()
+    };
     for (program, query, letters) in [
         ("blastn", NUCLEOTIDES, NUCLEOTIDES),
         ("blastp", PROTEIN, PROTEIN),
@@ -3163,6 +3193,11 @@ fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
         };
         let (table, own_11) = (of("6"), of("11"));
         for (streams, argv) in [(&table, "-outfmt 6"), (&own_11, "-outfmt 11")] {
+            if program == "tblastx" {
+                assert_eq!(names_of(&streams[&0]), OWN_NAMES, "{argv}");
+                assert_eq!(streams.get(&STREAM_DISCARD), None, "{argv}");
+                continue;
+            }
             assert!(
                 streams.get(&0).is_none_or(Vec::is_empty),
                 "{program} {argv}"
@@ -3179,6 +3214,8 @@ fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
                 1,
                 "{program} {argv}: {messages}"
             );
+        }
+        for (streams, argv) in [(&table, "-outfmt 6"), (&own_11, "-outfmt 11")] {
             for stream in [6, 7] {
                 let table = text(&streams[&stream]);
                 assert!(
@@ -3190,6 +3227,11 @@ fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
         let archive = text(&own_11[&STREAM_CUSTOM]);
         assert!(archive.starts_with("Blast4-archive ::= {"), "{program}");
         assert_eq!(text(&table[&STREAM_ARCHIVE]), archive, "{program}");
+        if program == "tblastx" {
+            let own_0 = registered_streams(&words, query, subject);
+            assert_eq!(names_of(&own_0[&0]), OWN_NAMES, "-outfmt 0");
+            continue;
+        }
         let error = try_registered_streams(&words, query, subject).unwrap_err();
         assert!(error.contains(&refusal), "{program}: {error}");
     }

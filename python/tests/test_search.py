@@ -186,7 +186,8 @@ def test_a_search_is_a_value():
 
 def test_describe_is_the_engines_table():
     assert pylosat.PROGRAMS == (
-        "blastn", "blastp", "blastx", "tblastn", "tblastx", "psiblast", "rpsblast"
+        "blastn", "blastp", "blastx", "tblastn", "tblastx", "psiblast", "rpsblast",
+        "rpstblastn",
     )
     description = pylosat.describe("blastp")
     parameters = {parameter.name: parameter for parameter in description.parameters}

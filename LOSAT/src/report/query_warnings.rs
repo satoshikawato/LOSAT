@@ -2272,12 +2272,18 @@ pub(crate) fn messages_of(
     messages
 }
 
+/// What the message of PHI-BLAST's table without a Karlin block holds, and no other message of a
+/// query (`algorithm::phi_search::stats::phi_karlin`).
+pub(crate) const NOT_IN_PHI_BLAST: &str = " in PHI-BLAST";
+
 /// The messages of a query in the order of its warning: sorted without repeats (see
-/// `query_warning`), `EMPTY_DATABASE_MESSAGE` last. The messages of a query read past its earlier
-/// record's end stay as they are: their producers (`messages_of`; BLASTN's writers, which have this
-/// message and `EMPTY_DATABASE_MESSAGE` only) give them in NCBI's order, which is no order of the
-/// texts and can hold the read's message twice (`IdentityReset`; a translated query of a batch that
-/// NCBI did not search: `INVALID_QUERY_MESSAGE`, whose message has no query, then the read's).
+/// `query_warning`), the message of PHI-BLAST's table first (`NOT_IN_PHI_BLAST`: it has no query,
+/// and NCBI does not search its batch, as `IdentityReset::Skipped`), `EMPTY_DATABASE_MESSAGE` last.
+/// The messages of a query read past its earlier record's end stay as they are: their producers
+/// (`messages_of`; BLASTN's writers, which have this message and `EMPTY_DATABASE_MESSAGE` only)
+/// give them in NCBI's order, which is no order of the texts and can hold the read's message twice
+/// (`IdentityReset`; a translated query of a batch that NCBI did not search:
+/// `INVALID_QUERY_MESSAGE`, whose message has no query, then the read's).
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1043-1054
 // NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_types.hpp:295-304
 pub fn sorted_query_messages(messages: &[String]) -> Vec<&String> {
@@ -2286,7 +2292,13 @@ pub fn sorted_query_messages(messages: &[String]) -> Vec<&String> {
         return messages.iter().collect();
     }
     let mut sorted: Vec<&String> = messages.iter().collect();
-    sorted.sort_by_key(|message| (message.as_str() == EMPTY_DATABASE_MESSAGE, *message));
+    sorted.sort_by_key(|message| {
+        (
+            message.as_str() == EMPTY_DATABASE_MESSAGE,
+            !message.contains(NOT_IN_PHI_BLAST),
+            *message,
+        )
+    });
     sorted.dedup();
     sorted
 }
@@ -2637,24 +2649,33 @@ pub fn repr_not_supported_error(repr: &str) -> String {
 }
 
 /// The text of the set-up's error of one query whose one message is the warning `message`
-/// (`push_search_message`).
-pub(crate) fn setup_error(message: &str) -> String {
-    let mut text = Vec::with_capacity(message.len() + 10);
-    push_search_message(
-        &mut text,
-        crate::ncbi_exception::Severity::Warning,
-        message.as_bytes(),
-    );
-    String::from_utf8(text).expect("a text between two ASCII parts is UTF-8")
+/// (`each_query_text`).
+fn setup_error(message: &str) -> String {
+    String::from_utf8(each_query_text(&[message.as_bytes()], 1))
+        .expect("a text between two ASCII parts is UTF-8")
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:97-107
+/// The text of the set-up's error of a query batch whose messages are the warnings `messages`, in
+/// NCBI's order, posted for each of its `queries` queries (`push_search_message`): a message
+/// without a query (`kBlastMessageNoContext`) goes to every query of the batch, those without
+/// letters too.
+pub(crate) fn each_query_text(messages: &[&[u8]], queries: usize) -> Vec<u8> {
+    let mut text = Vec::new();
+    for _ in 0..queries {
+        for message in messages {
+            push_search_message(&mut text, crate::ncbi_exception::Severity::Warning, message);
+        }
+    }
+    text
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1012-1025
 // NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_types.hpp:180-186
 /// Appends to `text` one message of NCBI's `TSearchMessages::ToString`, the text of the set-up
 /// error of a query batch: the message's severity (`CSearchMessage::GetMessage` puts it first), its
-/// text `message`, and a space after it. The one producer of that item (`setup_error`,
-/// `each_query_error`, the set-up errors of BLASTN's Karlin-Altschul blocks and of a matrix the
-/// score block cannot load).
+/// text `message`, and a space after it. The one producer of that item (`each_query_text`, the
+/// set-up errors of BLASTN's Karlin-Altschul blocks and of a matrix the score block cannot load).
 pub(crate) fn push_search_message(
     text: &mut Vec<u8>,
     severity: crate::ncbi_exception::Severity,
@@ -2669,22 +2690,14 @@ pub(crate) fn push_search_message(
 }
 
 /// NCBI's engine error (exit 3) of a query batch whose set-up stops with the warning `message`
-/// posted for each of its `queries` searched queries (`push_search_message`; `BLAST engine error:`,
+/// posted for each of its `queries` searched queries (`each_query_text`; `BLAST engine error:`,
 /// `blastinput::app::engine_error`): the masks of the batch that its every query's set-up makes
 /// again and fails the same way (the repeat search's error, `blastn::repeat_filter::batch_error`;
 /// WindowMasker's, `blastn::window_masker::batch_error`; a read past a repeated record's earlier
 /// record by DUST or WindowMasker, `blastinput::query_batch::QueryMasks`), or a batch whose queries
 /// all have no letters (`Sequence contains no data`).
 pub(crate) fn each_query_error(message: &[u8], queries: usize) -> crate::cli::NativeError {
-    let mut messages = Vec::with_capacity(queries * (message.len() + 10));
-    for _ in 0..queries {
-        push_search_message(
-            &mut messages,
-            crate::ncbi_exception::Severity::Warning,
-            message,
-        );
-    }
-    crate::blastinput::app::engine_native_error(&messages)
+    crate::blastinput::app::engine_native_error(&each_query_text(&[message], queries))
 }
 
 /// The list of residue positions of NCBI's `GetSequenceProtein` messages: the first, then up to

@@ -65,12 +65,11 @@
 //!   batch's title and reader warnings). Search space overflows
 //!   (`context_statistics::setup_failure` -> `ErrorAfterBatchReports`) follow the same path, so
 //!   both stream on and stream off write the reports of the batches before and then the refusal,
-//!   matching NCBI. Tabular row stops (`FailedLookupRefusal`, including a subject set's failed
-//!   tabular id from `tabular_subject_ids`, and NCBI's alignment exception,
-//!   `report::tabular::RowStopKind::UnresolvedRow`) are met while writing the rows in query order
+//!   matching NCBI. Tabular row stops (`FailedLookupRefusal`, a subject set's failed
+//!   tabular id from `tabular_subject_ids`) are met while writing the rows in query order
 //!   (`report::tabular::row_stop_end`), so both stream on and stream off write the reports of the
 //!   batches before, the stopping batch's posts and report bytes up to the stopping field, and
-//!   then the refusal or the exception, matching NCBI. Any other error that LOSAT
+//!   then the refusal. Any other error that LOSAT
 //!   raises where NCBI would not stop (LOSAT's other refusals: stored title, ambiguity data,
 //!   prefetch, parsed Seq-id, taxonomy record, and the like) is written without the reports of the
 //!   batches before by the off path, and after them with the switch (drop-in DECISIONS 44: as NCBI
@@ -78,10 +77,10 @@
 //!   that batch, nothing is read before the search). These are the refusals of a reported subject:
 //!   with `-db` a definition line that does not read as the reports read it, holds a byte outside
 //!   ' ' ..= '~' or gives no tabular subject id (`database::reported_subjects`), with parsed
-//!   Seq-ids a header that the reports refuse and two sequences that outfmt 0 would join
-//!   (`check_reported_parsed`, `check_joined_hits`), one that the batches' prefetch reads where
-//!   no report reads it (the Seq-annots with `PRE_FETCH_SEQS_LIMIT=2147483647`, a table of fields
-//!   that read nothing of the subject) and cannot read as NCBI does (`check_prefetched_parsed`),
+//!   Seq-ids a header that the reports refuse (`check_reported_parsed`), one that the batches'
+//!   prefetch reads where no report reads it (the Seq-annots with
+//!   `PRE_FETCH_SEQS_LIMIT=2147483647`, a table of fields that read nothing of the subject) and
+//!   cannot read as NCBI does (`check_prefetched_parsed`),
 //!   ambiguity data that the traceback cannot decode (`traceback_listed`), a taxid or a lookup of
 //!   the taxonomy database that the prefetch refuses (`batch_prefetch`), and what a custom tabular
 //!   report reads (the taxonomy fields, the names of the taxonomy database, `sall*`); with a

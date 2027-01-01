@@ -1012,13 +1012,10 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
         );
     }
     // `-parse_deflines`: the same queries under ids of their own stream; under their own ids (the
-    // database's) the reports of a batch write NCBI's bytes for a sequence with the id of one of
-    // that batch's queries (NCBI empties its scope after each batch, line RG, Q1c): the tables
-    // the found query's letters in `sseq` too (line RG-XT item X7-2b), the pairwise report
-    // (outfmt 0) the found query's record and letters (line RG item X7-3). Every query reports
-    // the database's last sequences (`-max_target_seqs 3`), so with the records in reverse order
-    // the third batch holds their ids and its reports write them as found; in their own order no
-    // batch of them reports its own.
+    // database's) each sequence is still written as itself, also where a query of its batch has
+    // its id. Every query reports the database's last sequences (`-max_target_seqs 3`), so with
+    // the records in reverse order the third batch holds their ids; in their own order no batch of
+    // them reports its own.
     let reversed = dir.join("reversed.fna");
     {
         let text = std::fs::read_to_string(&query).unwrap();
@@ -1481,9 +1478,8 @@ fn custom_tabular_reports_give_the_off_bytes() {
     // names are not found and no lookup is refused), the queries that hit only from the third
     // batch on, 25 sequences each (the sequences with taxids among them). A refusal comes after
     // the comment lines of the eight queries without hits (outfmt 7), the report of those alone:
-    // with the switch (`Some(false)`: LOSAT's refusal of a parsed Seq-id), or with and without it
-    // (`Some(true)`: a lookup of the empty `taxdb.btd`, where NCBI dies at the batch's load, at the
-    // place of line DBID item rf-1).
+    // with and without the switch (`true`: a lookup of the empty `taxdb.btd`, where NCBI dies at
+    // the batch's load, at the place of line DBID item rf-1).
     let ids = |name: &str| {
         test_file("db_search/ids")
             .join(name)

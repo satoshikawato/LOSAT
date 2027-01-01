@@ -1,6 +1,7 @@
 use super::*;
 use crate::algorithm::common::hard_chunk_scan::OneWord;
 use crate::utils::matrix::{ncbistdaa, protein_score_rows};
+use crate::utils::random_tests::Random;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1078-1127
 #[test]
@@ -101,13 +102,8 @@ fn test_extend_two_hit_returns_ncbi_payload_when_left_stops_before_first_hit() {
 /// included.
 #[test]
 fn one_word_extension_is_the_reference_two_hit_extension() {
-    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
-    let mut next = |below: u64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state % below
-    };
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
+    let mut next = |below: u64| random.below(below);
     let mut extended = 0;
     for _ in 0..20_000 {
         let word = 2 + next(4) as i32;
@@ -162,17 +158,8 @@ fn one_word_extension_is_the_reference_two_hit_extension() {
 // gives what `extend_two_hit` and `extend_one_hit` give on the chunk's letters.
 #[test]
 fn extensions_around_a_chunk_match_the_chunk_s_inside_it() {
-    let mut state = 0x2545_F491_4F6C_DD1Du64;
-    let mut letters = || -> Vec<u8> {
-        (0..52)
-            .map(|_| {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                1 + (state % 22) as u8
-            })
-            .collect()
-    };
+    let mut random = Random::xorshift(0x2545_F491_4F6C_DD1D);
+    let mut letters = || -> Vec<u8> { (0..52).map(|_| 1 + random.below(22_u8)).collect() };
     let query = letters();
     let around = letters();
     let chunk = ChunkLetters {

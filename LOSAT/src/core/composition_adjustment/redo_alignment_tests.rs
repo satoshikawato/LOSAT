@@ -1,5 +1,6 @@
 use super::BlastCompoAlignmentContext::PreliminaryHspIndex;
 use super::*;
+use crate::utils::random_tests::Random;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:80,644-751;
 // c++/src/algo/blast/core/blast_kappa.c:1498-1525:
@@ -1051,13 +1052,8 @@ fn the_middle_of_the_near_identical_walk_counts_in_every_caller() {
 // offsets, as NCBI reads it), and subjects with runs of letter 0 (the table's last entry).
 #[test]
 fn near_identical_on_residues_equals_the_table() {
-    let mut x = 0x2545_F491_4F6C_DD1Du64;
-    let mut next = move |n: u64| {
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        x % n
-    };
+    let mut random = Random::xorshift(0x2545_F491_4F6C_DD1D);
+    let mut next = move |n: u64| random.below(n);
     let mut true_answers = 0;
     for round in 0..20_000 {
         let letters = [2, 3, 28][round % 3];

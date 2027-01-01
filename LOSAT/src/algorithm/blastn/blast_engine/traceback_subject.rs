@@ -544,7 +544,8 @@ pub(super) struct RecordLetters {
 
 impl RecordLetters {
     /// The letters of the record `subject` in each of `spans` and the pad of a range on both sides
-    /// of it (`x_tb_range_pad`), whose outermost base is the fence.
+    /// of it (`x_tb_range_pad`), in the pieces of `BasePieces::around`: the outermost base of a
+    /// piece, in the pad or outside it, is the fence.
     pub(super) fn around(
         subject: &BlastnSubjectRef<'_>,
         spans: impl Iterator<Item = (usize, usize)>,

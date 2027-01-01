@@ -341,6 +341,12 @@ fn a_record_in_pieces_has_the_whole_records_letters_there() {
             vec![(0, long)],
             vec![(0, 5), (7, 8), (4_001, 4_002), (long - 3, long)],
             vec![(3, 2 * WORK_BASES + 9), (2 * WORK_BASES + 30, long - 1)],
+            // With the pad of 16 a part of the work ends at the last byte of a piece, and the next one
+            // starts at the first byte of a piece.
+            vec![
+                (1_000, WORK_BASES + 880),
+                (2 * WORK_BASES, 2 * WORK_BASES + 50),
+            ],
         ];
         // short ranges at every remainder of a packed byte
         let mut at = 1;

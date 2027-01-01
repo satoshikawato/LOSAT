@@ -3304,8 +3304,8 @@ impl BasePieces {
     /// The pieces that hold each of `spans` (`[from, to)`, in any order) and `pad` bases on both
     /// sides of it, within a sequence of `length` bases: the runs of the blocks of 128 bases that
     /// these have a base in. The spans are marked in a map of one bit a block, not listed and sorted:
-    /// of a long sequence with many HSPs that was a part of every query batch that one thread made
-    /// while the others waited. Two pieces are a block apart at least, so the tables of the finished
+    /// one thread makes the pieces for every query batch, and of a long sequence there can be
+    /// thousands of spans. Two pieces are a block apart at least, so the tables of the finished
     /// pieces take no more than the bases that they leave out.
     pub fn around(
         spans: impl IntoIterator<Item = (usize, usize)>,

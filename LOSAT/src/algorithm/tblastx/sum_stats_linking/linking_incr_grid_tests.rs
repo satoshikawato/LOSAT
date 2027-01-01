@@ -1,4 +1,4 @@
-use super::Grid;
+use super::{x_emptied, Grid};
 use crate::utils::x_block::{x_words, XBlock};
 
 /// Every cell of a grid gives its own HSPs, and every key without a cell none, for tables of few

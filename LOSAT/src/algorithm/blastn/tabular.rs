@@ -860,6 +860,7 @@ fn tabular_hsp<'r>(
         gap_opens: hsp.gapopen,
         gaps,
         num_ident: hsp.num_ident,
+        engine_ident: hsp.num_ident,
         q_frame: 1,
         s_frame: if hsp.s_start > hsp.s_end { -1 } else { 1 },
         rows,

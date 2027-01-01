@@ -976,3 +976,61 @@ fn the_failed_batchs_title_posts_are_its_own_and_its_refusal_comes_where_the_run
     assert_eq!(failed(&call), None);
     assert_eq!(firsts(call.take_title_posts(|_| true).unwrap()), [0, 2]);
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
+// `nident` alone with an engine's count of 0: the row whose identities are of the subject's own
+// letters shows them (ten identical columns) and its frame; one whose identities the reports
+// counted again on a holder's letters (`ReportedSubjects::recounted`) keeps NCBI's 0 and 0
+// (`TabularSpec::keeps_engine_count`). With identities NCBI counts the holder's letters.
+#[test]
+fn nident_alone_counts_no_holders_letters() {
+    use super::super::mapped_row_range_tests::run_report;
+    use super::super::stage_e_report::ShownSubjects;
+    use super::super::x_subject_store::SubjectLetters;
+    use crate::common::GapEditOp::Sub;
+    let cwd = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-tblastn-db-holder-{}-{:?}",
+        crate::utils::test_dir::process_id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir_all(&cwd).unwrap();
+    let database = open_with_taxdb("x16_ntaxid", None, &cwd);
+    let stream = database.x_stream(1, None).unwrap();
+    let mut hitlists = vec![hitlist(&[(1, 50), (0, 40)])];
+    let mut titles = DatabaseTitles::new();
+    let into = (&mut titles, &mut Default::default());
+    read_titles(&database, &hitlists, 0, Default::default(), into).unwrap();
+    let mut reported = reported_subjects(
+        &database,
+        &titles,
+        &mut hitlists,
+        (SubjectLetters::Stream(&stream), true),
+        reading(),
+        &[],
+        false,
+    )
+    .unwrap();
+    let pairwise = crate::report::pairwise::PairwiseDatabase::new(Vec::new());
+    let mut row = |recounted: Vec<usize>, num_ident: i32| {
+        reported.recounted = recounted;
+        let shown = ShownSubjects::Database {
+            name: b"db",
+            pairwise: &pairwise,
+            reported: &reported,
+            oids: crate::seqdb::OidMap::unrestricted(),
+            hard_masked: false,
+            seen: Default::default(),
+        };
+        assert_eq!(shown.counts_holder(0, 0), !reported.recounted.is_empty());
+        assert!(!shown.counts_holder(0, 1));
+        let report = run_report(vec![Sub(10)], "6 nident sframe", num_ident, Some(&shown));
+        assert!(report.error.is_none(), "{:?}", report.error);
+        report.stdout
+    };
+    assert_eq!(row(Vec::new(), 0), "10\t1\n");
+    assert_eq!(row(vec![0], 0), "0\t0\n");
+    assert_eq!(row(vec![0], 3), "10\t1\n");
+    drop(stream);
+    drop(database);
+    std::fs::remove_dir_all(&cwd).unwrap();
+}

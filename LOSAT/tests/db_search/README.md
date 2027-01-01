@@ -1439,7 +1439,9 @@ a search where neither is included in the PSSM nor shown (`db.id.psr.k.i2.6`, `-
 Review 2 (`ids/psr_gz.faa`: `gb|SSS00001.1|` identical to the query, `gb|AAA00001.1|`, `gim|123`; `ids/psr_gimn.fna`: `gim|456`
 and `gb|NNN00001.1|`, queries `ids/psr_qp.fna` and `ids/psr_qm.fna`): `db.id.psr.last.k2.*` is `psr_k` with
 `-inclusion_ethresh 1e-135 -max_target_seqs 2` (outfmt 6 and 0, the last row of the PSSM's multiple alignment) and
-`db.id.psr.gz.r2m2.6` the same search of `psr_gz`. A giim id is refused wherever a report reads its sequence:
+`db.id.psr.gz.r2m2.6` the same search of `psr_gz`. A giim id is refused wherever a report reads its sequence, but
+for TBLASTX, which writes the hit as itself (`db.id.psr.gim.tbx6s`, `tbx0`: NCBI's bytes with `bbm|456` in the place of
+`gim|456`, put back). The rows
 `db.id.psr.gim.bp6q`, `bnm6q` and `tbx6q` (`qseqid`, which reads nothing of the subject; the blastn row has NCBI's
 `Error pre-fetching sequence data` warning in its `.err`) are NCBI's bytes, and `db.id.psr.gim.bp6.reject`,
 `bnm6.reject` and `ni.reject` (psiblast with three rounds; `sseqid`, where NCBI writes `Unknown`) are LOSAT's refusals.
@@ -3252,6 +3254,19 @@ letter after the mask; `nucl_t4n.fna` stores the 4 freed bases as `N`, so that t
 the other rows are NCBI's own, which equal its run of the near input there. Masks that overlap in
 start order (`overlap`, `th1.15`) are searched with NCBI's rows (M4b-3c part 2); masks stored out of
 the order of their start (`unsorted`, `th2.11`) stay refused.
+
+The rows `db.tmask.tx.hard.{nib,nia_nib}.nident.6` (PR #2579) read inputs written by `../make_dbmaskt_nident.py`: `ni_b.fna`,
+aligned to `ni_q.fna` in frames 1/-3 with one identical residue, whose codon has the masked base (61); and
+`ni_a.fna`, another sequence of the same id (`nid1`). The frame's masked part starts one residue past that codon, so the
+HSP holds the residue, and the engine leaves it out of its count: NCBI's `nident` is 0 alone and 1 beside `pident`.
+
+```
+python3 ../make_dbmaskt_nident.py .
+makeblastdb -in ni_a.fna -dbtype nucl -parse_seqids -out nia -title "another sequence of the same id" -blastdb_version 4 \
+  -mask_data ni.asnt
+makeblastdb -in ni_b.fna -dbtype nucl -parse_seqids -out nib -title "one base masked" -blastdb_version 4 -mask_data ni.asnt
+rm -f *.njs
+```
 
 The review rows of PR 2 (2026-11-21; `db.tmask.*.te.*`, `*.tl.*`, `*.th1.*`, `*.tm5.*.w0.*`, `*.3f`, `*.1a`) read
 inputs written by `ncbi-parity-20261019/M/m4b/scripts3/gen_fix3.py` (seed 20261124): `edge.fna` (`e1`, 1,200 bases whose

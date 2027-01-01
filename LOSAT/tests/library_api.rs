@@ -1713,10 +1713,11 @@ fn a_call_of_several_formats_writes_a_subject_find_as_each_format_alone() {
 /// (`lcl|kco1`) or weakly (`gb|KCW91004.1`) is written in every mix of the pairwise report, XML and
 /// the tables, each format as its call alone and the command line write it (as the differential
 /// driver `tests/multi_format_diff.py` finds; a `-subject` record:
-/// `a_call_of_several_formats_writes_a_subject_find_as_each_format_alone`). A database record
-/// of the generated id of a query without `-parse_deflines` (`db_search/of1/qid`), which the
-/// pairwise report refuses alone and the tables write, fails the call with the pairwise report's
-/// own error, the command line's.
+/// `a_call_of_several_formats_writes_a_subject_find_as_each_format_alone`), and so is a database
+/// record of the generated id of a query without `-parse_deflines` (`db_search/of1/qid`), which
+/// BLASTP writes as its own record (#2709; NCBI BLAST+ 2.17.0 writes the same where the record has
+/// another id, 2027-01-01). PSIBLAST's pairwise report refuses that record alone and its tables write
+/// it: its call of them fails with the pairwise report's own error, the command line's.
 #[test]
 fn a_blastp_call_of_several_formats_decides_a_find_as_each_format_alone() {
     const SETS: [&[&str]; 4] = [&["0", "6"], &["0", "6", "7"], &["5", "6"], &["0", "5"]];
@@ -1774,15 +1775,25 @@ fn a_blastp_call_of_several_formats_decides_a_find_as_each_format_alone() {
         };
         check(&context, &collect, &|outfmt| case.cli(outfmt));
     }
-    // The generated id `Query_1`, a record of the database: the pairwise report refuses it alone.
-    let case = DatabaseCase {
-        program: Program::Blastp,
+    // The generated id `Query_1`, a record of the database: BLASTP writes the record, PSIBLAST's
+    // pairwise report refuses it alone.
+    let qid = |program| DatabaseCase {
+        program,
         query: "db_search/of1/qid_q1.fa",
         db: "db_search/of1/qid",
         options: &[],
     };
+    let case = qid(Program::Blastp);
     let (_, records, search) = case.read();
     let (db, query_name) = (engine_tests(case.db), engine_tests(case.query));
+    let inputs = Inputs::database(&records, &db).named(&query_name, "ignored");
+    let collect = |formats: &[&str]| {
+        run_collect(&search, inputs, formats)
+            .unwrap_or_else(|error| panic!("blastp qid {formats:?}: {error}"))
+    };
+    check("blastp qid", &collect, &|outfmt| case.cli(outfmt));
+    let case = qid(Program::Psiblast);
+    let (_, records, search) = case.read();
     let inputs = Inputs::database(&records, &db).named(&query_name, "ignored");
     for outfmt in ["6", "7"] {
         let bytes = run_collect(&search, inputs, &[outfmt])
@@ -1797,7 +1808,13 @@ fn a_blastp_call_of_several_formats_decides_a_find_as_each_format_alone() {
     }
     let refusal = run_collect(&search, inputs, &["0"]).expect_err("qid -outfmt 0 alone: written");
     let output = command(env!("CARGO_BIN_EXE_losat"))
-        .args(["blastp", "-query", query_name.as_str(), "-db", db.as_str()])
+        .args([
+            "psiblast",
+            "-query",
+            query_name.as_str(),
+            "-db",
+            db.as_str(),
+        ])
         .args(["-outfmt", "0"])
         .output()
         .expect("run the command line");
@@ -4040,177 +4057,245 @@ fn weak_id_family_subjects_by_format() {
 }
 
 /// Such a pair of which one record has no title (`x7s7/v_map_s.fa`: `gb|AAA00001| part A` and
-/// `gb|AAA00001.1|`): a call is refused with the command line's message where one of its formats
-/// makes titles (row `db.x7.s7.v.bp.map1.reject`); the tables, the archive and `run_batches` take
-/// the records.
+/// `gb|AAA00001.1|`): a call of PSIBLAST is refused with the command line's message where one of its
+/// formats makes titles; the tables, the archive and `run_batches` take the records. BLASTP writes
+/// each hit as its own record (#2709), the untitled one too, in every format (row
+/// `db.x7.s7.v.bp.map1.reject`, NCBI's bytes).
 #[test]
 fn an_untitled_weak_pair_is_refused_where_a_format_makes_titles() {
-    let search = validate(Program::Blastp, &["-parse_deflines", "-evalue", "1e-3"]).unwrap();
-    let (queries, subjects) = read_inputs(
-        &search,
-        &std::fs::read(engine_tests("db_search/x7s7/v_map_q.fa")).unwrap(),
-        &std::fs::read(engine_tests("db_search/x7s7/v_map_s.fa")).unwrap(),
-    )
-    .unwrap();
-    let inputs = Inputs::new(&queries, &subjects);
-    for formats in [&["0"][..], &["0", "6"], &["6", "0"], &["11", "5"]] {
-        let error = run_collect(&search, inputs, formats).unwrap_err();
-        assert!(matches!(error, Error::Search(_)), "{formats:?}: {error:?}");
-        assert_eq!(
-            error.to_string(),
-            untitled_pair_refusal("gb|AAA00001.1|"),
-            "{formats:?}"
-        );
-    }
-    for formats in [&["6"][..], &["11"], &["11", "6"]] {
-        let outcome = run_collect(&search, inputs, formats)
-            .unwrap_or_else(|error| panic!("{formats:?}: {error}"));
-        assert!(
-            outcome
-                .reports
-                .iter()
-                .all(|report| !report.bytes.is_empty()),
-            "{formats:?}"
-        );
-    }
-    let batches: Vec<_> = run_batches(&search, inputs)
-        .unwrap()
-        .collect::<Result<_, _>>()
+    let [query, subject] =
+        ["v_map_q.fa", "v_map_s.fa"].map(|name| engine_tests(&format!("db_search/x7s7/{name}")));
+    let options: &'static [&'static str] = &["-parse_deflines", "-evalue", "1e-3"];
+    for program in [Program::Psiblast, Program::Blastp] {
+        let case = Case {
+            program,
+            query: "",
+            subject: "",
+            options,
+            formats: &[],
+        };
+        let search = validate(program, options).unwrap();
+        let (queries, subjects) = read_inputs(
+            &search,
+            &std::fs::read(&query).unwrap(),
+            &std::fs::read(&subject).unwrap(),
+        )
         .unwrap();
-    let whole = run_collect(&search, inputs, &["6"]).unwrap();
-    assert!(!whole.hsps.is_empty());
-    assert_eq!(
-        batches.iter().map(|batch| batch.hsps.len()).sum::<usize>(),
-        whole.hsps.len()
-    );
+        let inputs = Inputs::new(&queries, &subjects).named(&query, &subject);
+        for formats in [&["0"][..], &["0", "6"], &["6", "0"], &["11", "5"]] {
+            let outcome = run_collect(&search, inputs, formats);
+            if program == Program::Blastp {
+                let outcome =
+                    outcome.unwrap_or_else(|error| panic!("{program} {formats:?}: {error}"));
+                for report in outcome
+                    .reports
+                    .iter()
+                    .filter(|report| report.outfmt != "11")
+                {
+                    let (bytes, _) = cli(&case, query.as_ref(), subject.as_ref(), &report.outfmt);
+                    assert!(
+                        !bytes.is_empty() && report.bytes == bytes,
+                        "{program} {formats:?}: -outfmt {}",
+                        report.outfmt
+                    );
+                }
+                continue;
+            }
+            let error = outcome.unwrap_err();
+            assert!(
+                matches!(error, Error::Search(_)),
+                "{program} {formats:?}: {error:?}"
+            );
+            assert_eq!(
+                error.to_string(),
+                untitled_pair_refusal(program, "gb|AAA00001.1|"),
+                "{program} {formats:?}"
+            );
+        }
+        for formats in [&["6"][..], &["11"], &["11", "6"]] {
+            let outcome = run_collect(&search, inputs, formats)
+                .unwrap_or_else(|error| panic!("{program} {formats:?}: {error}"));
+            assert!(
+                outcome
+                    .reports
+                    .iter()
+                    .all(|report| !report.bytes.is_empty()),
+                "{program} {formats:?}"
+            );
+        }
+        let batches: Vec<_> = run_batches(&search, inputs)
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let whole = run_collect(&search, inputs, &["6"]).unwrap();
+        assert!(!whole.hsps.is_empty());
+        assert_eq!(
+            batches.iter().map(|batch| batch.hsps.len()).sum::<usize>(),
+            whole.hsps.len()
+        );
+    }
 }
 
-/// LOSAT's refusal of BLASTP of a pair of one accession with and without a version of which one
+/// LOSAT's refusal of `program` of a pair of one accession with and without a version of which one
 /// record has no title; `id`: the later record's.
-fn untitled_pair_refusal(id: &str) -> String {
+fn untitled_pair_refusal(program: Program, id: &str) -> String {
     format!(
         "two subject records have the accession of {id} with and without a version under \
          -parse_deflines, one of them without a title (NCBI BLAST+'s reports make one and may \
-         then show one record in the other's place); this is not supported by LOSAT's BLASTP"
+         then show one record in the other's place); this is not supported by LOSAT's {}",
+        program.name().to_uppercase()
     )
 }
 
 /// The `-subject` records of two readings in one call: a pair that they join is judged as a pair
 /// of one reading is, and two records of one id are refused, as the reader refuses them in one
-/// file.
+/// file. PSIBLAST refuses a pair of one weak family with an untitled record where a format makes
+/// titles; BLASTP writes each as its own record (#2709; the lines of NCBI BLAST+ 2.17.0 where the
+/// untitled record has an id of another family, 2027-01-01).
 #[test]
 fn the_subjects_of_two_readings_are_judged_as_one() {
     const LETTERS: &str = "MAKRLEDFGHPSTWYQAECRKLGIPMAKRLEDFGHPSTWYQAECRKLGIP";
-    let search = validate(Program::Blastp, &["-parse_deflines"]).unwrap();
-    let read = |defline: &str| {
-        read_inputs(
-            &search,
-            format!(">q1 a\n{LETTERS}\n").as_bytes(),
-            format!(">{defline}\n{LETTERS}\n").as_bytes(),
-        )
-        .unwrap()
-    };
-    let joined = |first: &str, second: &str| {
-        let ((queries, mut subjects), (_, more)) = (read(first), read(second));
-        subjects.extend(more);
-        (queries, subjects)
-    };
-    let formats: [&[&str]; 4] = [&["0"], &["6"], &["11"], &["0", "6"]];
+    for program in [Program::Psiblast, Program::Blastp] {
+        let search = validate(program, &["-parse_deflines"]).unwrap();
+        let read = |defline: &str| {
+            read_inputs(
+                &search,
+                format!(">q1 a\n{LETTERS}\n").as_bytes(),
+                format!(">{defline}\n{LETTERS}\n").as_bytes(),
+            )
+            .unwrap()
+        };
+        let joined = |first: &str, second: &str| {
+            let ((queries, mut subjects), (_, more)) = (read(first), read(second));
+            subjects.extend(more);
+            (queries, subjects)
+        };
+        let formats: [&[&str]; 4] = [&["0"], &["6"], &["11"], &["0", "6"]];
 
-    let (queries, subjects) = joined("gb|AAA00001| x", "gb|AAA00001.1| y");
-    for formats in formats {
-        run_collect(&search, Inputs::new(&queries, &subjects), formats)
-            .unwrap_or_else(|error| panic!("{formats:?}: {error}"));
-    }
-
-    let (queries, subjects) = joined("gb|AAA00001|", "gb|AAA00001.1| y");
-    let inputs = Inputs::new(&queries, &subjects);
-    for formats in formats {
-        let outcome = run_collect(&search, inputs, formats);
-        if formats.contains(&"0") {
-            let error = outcome.unwrap_err();
-            assert!(matches!(error, Error::Search(_)), "{formats:?}: {error:?}");
-            assert_eq!(
-                error.to_string(),
-                untitled_pair_refusal("gb|AAA00001.1|"),
-                "{formats:?}"
-            );
-        } else {
-            outcome.unwrap_or_else(|error| panic!("{formats:?}: {error}"));
+        let (queries, subjects) = joined("gb|AAA00001| x", "gb|AAA00001.1| y");
+        for formats in formats {
+            run_collect(&search, Inputs::new(&queries, &subjects), formats)
+                .unwrap_or_else(|error| panic!("{program} {formats:?}: {error}"));
         }
-    }
-    let hsps: usize = run_batches(&search, inputs)
-        .unwrap()
-        .map(|batch| batch.unwrap().hsps.len())
-        .sum();
-    assert_eq!(hsps, 2);
 
-    let (queries, subjects) = joined("gb|AAA00001.1| x", "gb|AAA00001.1| y");
-    let inputs = Inputs::new(&queries, &subjects);
-    let refused = |error: Error, context: &str| {
-        assert!(matches!(error, Error::Search(_)), "{context}: {error:?}");
-        assert!(
-            error
-                .to_string()
-                .starts_with("two subject records have the Seq-id gb|AAA00001.1| "),
-            "{context}: {error}"
-        );
-    };
-    for formats in formats {
-        refused(
-            run_collect(&search, inputs, formats).unwrap_err(),
-            &format!("{formats:?}"),
-        );
+        let (queries, subjects) = joined("gb|AAA00001|", "gb|AAA00001.1| y");
+        let inputs = Inputs::new(&queries, &subjects);
+        for formats in formats {
+            let outcome = run_collect(&search, inputs, formats);
+            if program == Program::Psiblast && formats.contains(&"0") {
+                let error = outcome.unwrap_err();
+                assert!(
+                    matches!(error, Error::Search(_)),
+                    "{program} {formats:?}: {error:?}"
+                );
+                assert_eq!(
+                    error.to_string(),
+                    untitled_pair_refusal(program, "gb|AAA00001.1|"),
+                    "{program} {formats:?}"
+                );
+            } else {
+                let outcome =
+                    outcome.unwrap_or_else(|error| panic!("{program} {formats:?}: {error}"));
+                if let Some(report) = outcome.reports.iter().find(|report| report.outfmt == "0") {
+                    let report = String::from_utf8_lossy(&report.bytes);
+                    for title in ["AAA00001.1 y", "AAA00001 unnamed protein product"] {
+                        assert!(
+                            report.contains(&format!("\n>{title}\n")),
+                            "{program} {formats:?}: {report}"
+                        );
+                    }
+                }
+            }
+        }
+        let hsps: usize = run_batches(&search, inputs)
+            .unwrap()
+            .map(|batch| batch.unwrap().hsps.len())
+            .sum();
+        assert_eq!(hsps, 2);
+
+        let (queries, subjects) = joined("gb|AAA00001.1| x", "gb|AAA00001.1| y");
+        let inputs = Inputs::new(&queries, &subjects);
+        let refused = |error: Error, context: &str| {
+            assert!(matches!(error, Error::Search(_)), "{context}: {error:?}");
+            assert!(
+                error
+                    .to_string()
+                    .starts_with("two subject records have the Seq-id gb|AAA00001.1| "),
+                "{context}: {error}"
+            );
+        };
+        for formats in formats {
+            refused(
+                run_collect(&search, inputs, formats).unwrap_err(),
+                &format!("{program} {formats:?}"),
+            );
+        }
+        let Err(error) = run_batches(&search, inputs) else {
+            panic!("run_batches searched two records of one id");
+        };
+        refused(error, "run_batches");
     }
-    let Err(error) = run_batches(&search, inputs) else {
-        panic!("run_batches searched two records of one id");
-    };
-    refused(error, "run_batches");
 }
 
 /// The subjects of one reading that another reading's join (`InputRecords::subject`): the call
-/// judges its subjects as those of one reading, whatever a call before it judged.
+/// judges its subjects as those of one reading, whatever a call before it judged. The pair with an
+/// untitled record is PSIBLAST's refusal; BLASTP writes both records (#2709).
 #[test]
 fn subjects_that_join_a_reading_are_judged_with_it() {
     const LETTERS: &str = "MAKRLEDFGHPSTWYQAECRKLGIPMAKRLEDFGHPSTWYQAECRKLGIP";
-    let search = validate(Program::Blastp, &["-parse_deflines"]).unwrap();
-    let read = |query: &str, defline: &str| {
-        read_input_records(
-            &search,
-            query.as_bytes(),
-            format!(">{defline}\n{LETTERS}\n").as_bytes(),
-        )
-        .unwrap()
-    };
-    let query = format!(">q1 a\n{LETTERS}\n");
-    let mut records = read(&query, "gb|AAA00001|");
-    let alone = run_collect(&search, records.inputs(), &["0"]).unwrap();
-    records.subject.extend(read("", "gb|AAA00001.1| y").subject);
-    for formats in [&["0"][..], &["6", "0"]] {
-        let error = run_collect(&search, records.inputs(), formats).unwrap_err();
-        assert!(matches!(error, Error::Search(_)), "{formats:?}: {error:?}");
-        assert_eq!(
-            error.to_string(),
-            untitled_pair_refusal("gb|AAA00001.1|"),
-            "{formats:?}"
-        );
-    }
-    let table = run_collect(&search, records.inputs(), &["6"]).unwrap();
-    assert_eq!(table.hsps.len(), 2);
-    // The reading's own subjects again: no pair is left.
-    records.subject.truncate(1);
-    let again = run_collect(&search, records.inputs(), &["0"]).unwrap();
-    assert_eq!(again.reports[0].bytes, alone.reports[0].bytes);
+    for program in [Program::Psiblast, Program::Blastp] {
+        let search = validate(program, &["-parse_deflines"]).unwrap();
+        let read = |query: &str, defline: &str| {
+            read_input_records(
+                &search,
+                query.as_bytes(),
+                format!(">{defline}\n{LETTERS}\n").as_bytes(),
+            )
+            .unwrap()
+        };
+        let query = format!(">q1 a\n{LETTERS}\n");
+        let mut records = read(&query, "gb|AAA00001|");
+        let alone = run_collect(&search, records.inputs(), &["0"]).unwrap();
+        records.subject.extend(read("", "gb|AAA00001.1| y").subject);
+        for formats in [&["0"][..], &["6", "0"]] {
+            let outcome = run_collect(&search, records.inputs(), formats);
+            if program == Program::Blastp {
+                let outcome =
+                    outcome.unwrap_or_else(|error| panic!("{program} {formats:?}: {error}"));
+                assert_eq!(outcome.hsps.len(), 2, "{program} {formats:?}");
+                continue;
+            }
+            let error = outcome.unwrap_err();
+            assert!(
+                matches!(error, Error::Search(_)),
+                "{program} {formats:?}: {error:?}"
+            );
+            assert_eq!(
+                error.to_string(),
+                untitled_pair_refusal(program, "gb|AAA00001.1|"),
+                "{program} {formats:?}"
+            );
+        }
+        let table = run_collect(&search, records.inputs(), &["6"]).unwrap();
+        assert_eq!(table.hsps.len(), 2);
+        // The reading's own subjects again: no pair is left.
+        records.subject.truncate(1);
+        let again = run_collect(&search, records.inputs(), &["0"]).unwrap();
+        assert_eq!(again.reports[0].bytes, alone.reports[0].bytes);
 
-    records.subject.extend(read("", "gb|AAA00001| y").subject);
-    for formats in [&["0"][..], &["6"], &["11"]] {
-        let error = run_collect(&search, records.inputs(), formats).unwrap_err();
-        assert!(matches!(error, Error::Search(_)), "{formats:?}: {error:?}");
-        let error = error.to_string();
-        assert!(
-            error.starts_with("two subject records have the Seq-id gb|AAA00001| "),
-            "{formats:?}: {error}"
-        );
+        records.subject.extend(read("", "gb|AAA00001| y").subject);
+        for formats in [&["0"][..], &["6"], &["11"]] {
+            let error = run_collect(&search, records.inputs(), formats).unwrap_err();
+            assert!(
+                matches!(error, Error::Search(_)),
+                "{program} {formats:?}: {error:?}"
+            );
+            let error = error.to_string();
+            assert!(
+                error.starts_with("two subject records have the Seq-id gb|AAA00001| "),
+                "{program} {formats:?}: {error}"
+            );
+        }
     }
 }
 

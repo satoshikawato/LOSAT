@@ -33,7 +33,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::makembindex_fixtures::fnv1a64;
+use crate::support::dbfiles::digest_row;
 use crate::support::temp::empty_home;
 use crate::support::{losat, test_file, LosatCommand, TestDir};
 
@@ -163,11 +163,7 @@ fn made_files(root: &Path, before: &BTreeMap<String, (u64, SystemTime)>) -> Stri
             continue;
         }
         let bytes = std::fs::read(root.join(&path)).unwrap();
-        files.push_str(&format!(
-            "{path}\t{}\t{:016x}\n",
-            bytes.len(),
-            fnv1a64(&bytes)
-        ));
+        files.push_str(&digest_row(&path, &bytes));
     }
     files
 }

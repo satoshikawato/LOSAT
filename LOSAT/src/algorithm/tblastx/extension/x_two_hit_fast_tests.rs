@@ -1,29 +1,17 @@
 use super::super::query_batch::InBatch;
 use super::*;
 use crate::algorithm::tblastx::scoring::{Blosum62Score, MatrixScore, TbxScore};
-
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-}
+use crate::utils::random_tests::Random;
 
 /// `len` residues from `lo..hi`.
-fn random_seq(rng: &mut Rng, len: usize, lo: u8, hi: u8) -> Vec<u8> {
+fn random_seq(rng: &mut Random, len: usize, lo: u8, hi: u8) -> Vec<u8> {
     (0..len)
         .map(|_| lo + rng.below((hi - lo) as u64) as u8)
         .collect()
 }
 
 /// A copy of `base` with substitutions of probability `1/rate`.
-fn mutate(rng: &mut Rng, base: &[u8], rate: u64) -> Vec<u8> {
+fn mutate(rng: &mut Random, base: &[u8], rate: u64) -> Vec<u8> {
     base.iter()
         .map(|&c| {
             if rng.below(rate) != 0 {
@@ -43,7 +31,7 @@ fn check_call(q: &[u8], s: &[u8], sl: usize, sr: usize, qr: usize, d: i32) {
     assert_eq!(got, expect, "sl={sl} sr={sr} qr={qr} d={d}");
 }
 
-fn check_pair(q: &[u8], s: &[u8], rng: &mut Rng, calls: usize, dmax: i32) -> u64 {
+fn check_pair(q: &[u8], s: &[u8], rng: &mut Random, calls: usize, dmax: i32) -> u64 {
     if q.len() < WORD || s.len() < WORD {
         return 0;
     }
@@ -66,7 +54,7 @@ fn check_pair(q: &[u8], s: &[u8], rng: &mut Rng, calls: usize, dmax: i32) -> u64
 // code 1..=27, short and long, X-drops up to the largest the table is exact for.
 #[test]
 fn fast_two_hit_equals_the_reference_on_random_inputs() {
-    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let mut compared = 0u64;
     for round in 0..400 {
         let len = match round % 4 {
@@ -99,7 +87,7 @@ fn fast_two_hit_equals_the_reference_on_random_inputs() {
 // codes 28..=255 score as the reference scores them.
 #[test]
 fn fast_two_hit_equals_the_reference_at_ties_sentinels_and_odd_codes() {
-    let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+    let mut rng = Random::xorshift(0xD1B5_4A32_D192_ED03);
     for (a, b) in [
         (1u8, 2u8),
         (1, 20),
@@ -111,12 +99,12 @@ fn fast_two_hit_equals_the_reference_at_ties_sentinels_and_odd_codes() {
     ] {
         for _ in 0..300 {
             let len = WORD + rng.below(200) as usize;
-            let pick = |rng: &mut Rng| if rng.below(2) == 0 { a } else { b };
+            let pick = |rng: &mut Random| if rng.below(2) == 0 { a } else { b };
             let q: Vec<u8> = (0..len).map(|_| pick(&mut rng)).collect();
             let s: Vec<u8> = (0..len + rng.below(10) as usize)
                 .map(|_| pick(&mut rng))
                 .collect();
-            let d = 1 + rng.below(12) as i32;
+            let d = 1 + rng.below(12_i32);
             check_pair(&q, &s, &mut rng, 20, d);
             let mut inner = s.clone();
             let at = rng.below(inner.len() as u64) as usize;
@@ -271,7 +259,7 @@ type Check<'a> = dyn FnMut(&[u8], &[u8], usize, usize, usize, i32) + 'a;
 fn walk_calls<const W: usize>(
     q: &[u8],
     s: &[u8],
-    rng: &mut Rng,
+    rng: &mut Random,
     calls: usize,
     dmax: i32,
     check: &mut Check<'_>,
@@ -306,7 +294,7 @@ fn walk_calls<const W: usize>(
 /// two-letter alphabets `ties` (ties for the best, drops equal to the X-drop) with a code 0
 /// inside a sequence. Returns the number of calls.
 fn walk_rounds<const W: usize>(
-    rng: &mut Rng,
+    rng: &mut Random,
     rounds: usize,
     ties: &[(u8, u8)],
     check: &mut Check<'_>,
@@ -335,12 +323,12 @@ fn walk_rounds<const W: usize>(
     for &(a, b) in ties {
         for _ in 0..40 {
             let len = W + rng.below(200) as usize;
-            let pick = |rng: &mut Rng| if rng.below(2) == 0 { a } else { b };
+            let pick = |rng: &mut Random| if rng.below(2) == 0 { a } else { b };
             let q: Vec<u8> = (0..len).map(|_| pick(rng)).collect();
             let mut s: Vec<u8> = (0..len + rng.below(10) as usize)
                 .map(|_| pick(rng))
                 .collect();
-            let d = 1 + rng.below(20) as i32;
+            let d = 1 + rng.below(20_i32);
             n += walk_calls::<W>(&q, &s, rng, 10, d, check);
             let at = rng.below(s.len() as u64) as usize;
             s[at] = 0;
@@ -397,7 +385,7 @@ fn walk_edges<const W: usize>(top: u8, check: &mut Check<'_>) {
 /// reference with `MatrixScore::with_word(matrix, W)`, directly and through the search's
 /// dispatch (`TbxScore::table_two_hit`, `TbxScore::sent_two_hit`); the calls they leave to the
 /// reference (X-drops outside 1..=127, a word that does not fit) are left.
-fn matrix_walks_equal_the_reference<const W: usize>(matrix: ScoringMatrix, rng: &mut Rng) {
+fn matrix_walks_equal_the_reference<const W: usize>(matrix: ScoringMatrix, rng: &mut Random) {
     let scores = MatrixScore::with_word(matrix, W);
     let sc = scores;
     assert_eq!(sc.word(), W);
@@ -488,7 +476,7 @@ fn matrix_walks_equal_the_reference<const W: usize>(matrix: ScoringMatrix, rng: 
 // matrix with words of 2 letters (`-word_size 2`) give the reference walks' values.
 #[test]
 fn matrix_walks_equal_the_reference_at_word_length_2() {
-    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    let mut rng = Random::xorshift(0x2545_F491_4F6C_DD1D);
     for matrix in ScoringMatrix::ALL {
         matrix_walks_equal_the_reference::<2>(matrix, &mut rng);
     }
@@ -498,7 +486,7 @@ fn matrix_walks_equal_the_reference_at_word_length_2() {
 // than BLOSUM62; BLOSUM62's search takes `two_hit` and `two_hit_sent`).
 #[test]
 fn matrix_walks_equal_the_reference_at_word_length_3() {
-    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     for matrix in ScoringMatrix::ALL {
         matrix_walks_equal_the_reference::<3>(matrix, &mut rng);
     }
@@ -507,7 +495,7 @@ fn matrix_walks_equal_the_reference_at_word_length_3() {
 // No NCBI counterpart (two LOSAT paths). The same with words of 4 letters (`-word_size 4`).
 #[test]
 fn matrix_walks_equal_the_reference_at_word_length_4() {
-    let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+    let mut rng = Random::xorshift(0xD1B5_4A32_D192_ED03);
     for matrix in ScoringMatrix::ALL {
         matrix_walks_equal_the_reference::<4>(matrix, &mut rng);
     }
@@ -540,7 +528,7 @@ const BOUND_TOP: u8 = 20;
 /// A made-up matrix at the walks' bounds: random scores in -MAX_MATRIX_SCORE..=MAX_MATRIX_SCORE,
 /// `BOUND_TOP` against itself MAX_MATRIX_SCORE, -127 for 1 against 2, and BLAST_SCORE_MIN for
 /// code 0 against anything.
-fn bound_cells(rng: &mut Rng) -> &'static [[i32; MATRIX_LETTERS]; MATRIX_LETTERS] {
+fn bound_cells(rng: &mut Random) -> &'static [[i32; MATRIX_LETTERS]; MATRIX_LETTERS] {
     let mut cells = [[0i32; MATRIX_LETTERS]; MATRIX_LETTERS];
     for (q, row) in cells.iter_mut().enumerate() {
         for (s, v) in row.iter_mut().enumerate() {
@@ -559,7 +547,7 @@ fn bound_cells(rng: &mut Rng) -> &'static [[i32; MATRIX_LETTERS]; MATRIX_LETTERS
 }
 
 /// `check_walks` of the made-up matrix with words of `W` letters.
-fn bound_walks_equal_the_reference<const W: usize>(rng: &mut Rng) {
+fn bound_walks_equal_the_reference<const W: usize>(rng: &mut Random) {
     let cells = bound_cells(rng);
     let mut t = Box::new(MatrixWalkTable([0; MATRIX_TABLE_LEN], [0; KEY_TABLE_LEN]));
     assert!(fill_matrix_table(&mut t.0, |a, b| cells[a as usize][b as usize]));
@@ -581,7 +569,7 @@ fn bound_walks_equal_the_reference<const W: usize>(rng: &mut Rng) {
 // (BLAST_SCORE_MIN, read as -128) to `W - 1` scores of 42 (126 at 4 letters).
 #[test]
 fn walks_at_the_score_bound_equal_the_reference_at_every_word_length() {
-    let mut rng = Rng(0x9E6C_63D0_676A_9A99);
+    let mut rng = Random::xorshift(0x9E6C_63D0_676A_9A99);
     bound_walks_equal_the_reference::<2>(&mut rng);
     bound_walks_equal_the_reference::<3>(&mut rng);
     bound_walks_equal_the_reference::<4>(&mut rng);
@@ -631,7 +619,7 @@ fn check_sent(q: &[u8], s: &[u8], sl: usize, sr: usize, qr: usize, d: i32) {
     }
 }
 
-fn check_sent_pair(q: &[u8], s: &[u8], rng: &mut Rng, calls: usize, dmax: i32) -> u64 {
+fn check_sent_pair(q: &[u8], s: &[u8], rng: &mut Random, calls: usize, dmax: i32) -> u64 {
     if q.len() < WORD || s.len() < WORD {
         return 0;
     }
@@ -663,7 +651,7 @@ fn check_sent_pair(q: &[u8], s: &[u8], rng: &mut Rng, calls: usize, dmax: i32) -
 // code 1..=27, X-drops up to 127.
 #[test]
 fn sentinel_walks_equal_the_reference_on_random_inputs() {
-    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    let mut rng = Random::xorshift(0x2545_F491_4F6C_DD1D);
     let mut compared = 0u64;
     for round in 0..400 {
         let len = match round % 4 {
@@ -724,7 +712,7 @@ fn sentinel_walks_stop_at_both_ends_as_the_bound_does() {
 // keys' bytes past the letters); a buffer with a byte of 32 or more does not take the path.
 #[test]
 fn sentinel_walks_equal_the_reference_at_ties_inner_sentinels_and_odd_codes() {
-    let mut rng = Rng(0x9E6C_63D0_676A_9A99);
+    let mut rng = Random::xorshift(0x9E6C_63D0_676A_9A99);
     for (a, b) in [(5u8, 40u8), (27, 255), (31, 32)] {
         let frame = [0u8, a, b, a, b, 0];
         assert!(!sent_frame(true, &frame), "{a} {b}");
@@ -742,12 +730,12 @@ fn sentinel_walks_equal_the_reference_at_ties_inner_sentinels_and_odd_codes() {
     ] {
         for _ in 0..300 {
             let len = WORD + rng.below(200) as usize;
-            let pick = |rng: &mut Rng| if rng.below(2) == 0 { a } else { b };
+            let pick = |rng: &mut Random| if rng.below(2) == 0 { a } else { b };
             let q: Vec<u8> = (0..len).map(|_| pick(&mut rng)).collect();
             let s: Vec<u8> = (0..len + rng.below(10) as usize)
                 .map(|_| pick(&mut rng))
                 .collect();
-            let d = 1 + rng.below(12) as i32;
+            let d = 1 + rng.below(12_i32);
             check_sent_pair(&q, &s, &mut rng, 20, d);
             let mut inner = s.clone();
             let at = rng.below(inner.len() as u64) as usize;

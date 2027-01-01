@@ -17,10 +17,10 @@ import os
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal, Protocol, overload
+from typing import TYPE_CHECKING, Generic, Literal, Protocol, TypeVar, overload
 
 from . import _pylosat
-from ._pylosat import HspTable, TableRow
+from ._pylosat import HspTable, Records, SearchError, TableRow
 
 if TYPE_CHECKING:
     from typing_extensions import Self, Unpack
@@ -200,15 +200,17 @@ class Alignment:
         object.__setattr__(self, "path", os.fspath(self.path))
 
 
-def _query(query: Sequences | Pssm | Alignment) -> tuple[bytes | str, str] | str | dict[str, str]:
+def _query(query: Sequences | Records | Pssm | Alignment) -> _pylosat._Query:
+    if isinstance(query, Records):
+        return _records(query, "query")
     if isinstance(query, Pssm):
         return query.path
     if isinstance(query, Alignment):
         return {"alignment": query.path}
     if not isinstance(query, Sequences):
         raise TypeError(
-            "the query is a Sequences (from_fasta, from_text or from_pairs), "
-            f"a Pssm (from_file) or an Alignment (from_file), not {query!r}"
+            "the query is a Sequences (from_fasta, from_text or from_pairs), the query of a "
+            f"Search.read, a Pssm (from_file) or an Alignment (from_file), not {query!r}"
         )
     return _input(query, "query")
 
@@ -230,9 +232,22 @@ def _input(sequences: Sequences, role: str) -> tuple[bytes | str, str]:
     return sequences._named(role)
 
 
-def _subject(subject: Sequences | Database) -> tuple[bytes | str | None, str]:
+def _records(records: Records, role: str) -> Records:
+    if records.role != role:
+        raise ValueError(f"these are the {records.role} records of a Search.read, not its {role}")
+    return records
+
+
+def _subject(subject: Sequences | Records | Database) -> _pylosat._Subject:
+    if isinstance(subject, Records):
+        return _records(subject, "subject")
     if isinstance(subject, Database):
         return None, subject.name
+    if not isinstance(subject, Sequences):
+        raise TypeError(
+            "the subject is a Sequences (from_fasta, from_text or from_pairs), the subject of a "
+            f"Search.read or a Database, not {subject!r}"
+        )
     return _input(subject, "subject")
 
 
@@ -522,6 +537,30 @@ class Outcome:
         return _messages_of(self.query_messages, query)
 
 
+_QueryRecords = TypeVar("_QueryRecords", bound="Records | None", covariant=True)
+_SubjectRecords = TypeVar("_SubjectRecords", bound="Records | None", covariant=True)
+
+
+@dataclass(frozen=True)
+class InputRecords(Generic[_QueryRecords, _SubjectRecords]):
+    """The records of a search's FASTA inputs, read once (`Search.read`)."""
+
+    query: _QueryRecords
+    """The query records, to give to a search as its query; `None` if no query was given."""
+    subject: _SubjectRecords
+    """The subject records, to give to a search as its subject; `None` if no subject was given."""
+    query_error: SearchError | None
+    """The reader's error on the query record after the last one of `query`, if it met one: what a
+    search of the records raises too, in the query batch that reaches that record."""
+    query_error_warnings_bytes: bytes
+    """The reader's messages about the record of `query_error`: their bytes."""
+
+    @property
+    def query_error_warnings(self) -> str:
+        """`query_error_warnings_bytes` as text, with one U+FFFD per maximal ill-formed subpart."""
+        return self.query_error_warnings_bytes.decode("utf-8", "replace")
+
+
 def _formats(outfmt: str | Sequence[str]) -> list[str]:
     return [outfmt] if isinstance(outfmt, str) else list(outfmt)
 
@@ -669,10 +708,11 @@ class Search:
     `msa_master_idx` and `ignore_msa_master` choose), and psiblast's `-phi_pattern` is the `phi_pattern`
     argument of a search; psiblast's PSSM files (`out_pssm`, `out_ascii_pssm`) are written where the
     command line writes them. The search itself
-    is `run`, `batches`, `run_to_file` or `run_into`; `open_session` opens a database once for many
-    of them, and `resolve` tells which database they will use. `-logfile`, `-conffile` and
-    `-dryrun` work as on the command line (`from_argv`): each search opens the file of `-logfile`
-    and loads the file of `-conffile`, and `dry_run` tells a search that searches nothing.
+    is `run`, `batches`, `run_to_file` or `run_into`; `read` reads the `Sequences` once and
+    `open_session` opens a database once for many of them, and `resolve` tells which database they
+    will use. `-logfile`, `-conffile` and `-dryrun` work as on the command line (`from_argv`): each
+    search opens the file of `-logfile` and loads the file of `-conffile`, and `dry_run` tells a
+    search that searches nothing.
     """
 
     __slots__ = ("_argv", "_program")
@@ -742,7 +782,8 @@ class Search:
         """Whether the words have `-dryrun`: a search then runs NCBI's application start (the file
         of `-logfile`, the file of `-conffile`) and checks the settings, and searches nothing.
         `run` gives an empty report per format, `run_to_file` makes no file, `run_into` writes
-        nothing and `batches` gives one batch of no query; the query and subject are not read."""
+        nothing and `batches` gives one batch of no query; the query and subject are not read, and
+        `read` gives no records."""
         return _pylosat.dry_run(self._program, list(self._argv))
 
     def __eq__(self, other: object) -> bool:
@@ -759,10 +800,59 @@ class Search:
     def __reduce__(self) -> tuple[object, tuple[str, tuple[str, ...]]]:
         return (Search.from_argv, (self._program, self._argv))
 
+    @overload
+    def read(self, query: Sequences, subject: None = None) -> InputRecords[Records, None]: ...
+    @overload
+    def read(self, query: Sequences, subject: Sequences) -> InputRecords[Records, Records]: ...
+    @overload
+    def read(self, query: None = None, *, subject: Sequences) -> InputRecords[None, Records]: ...
+    @overload
+    def read(
+        self, query: Sequences | None, subject: Sequences | None
+    ) -> InputRecords[Records | None, Records | None]: ...
+
+    def read(
+        self, query: Sequences | None = None, subject: Sequences | None = None
+    ) -> InputRecords[Records | None, Records | None]:
+        """Reads the FASTA inputs of a search: their records, to look at or for many searches.
+
+        `query` and `subject` of the result take the place of the `Sequences` in `run`,
+        `run_to_file`, `run_into` and `batches` and in the calls of a `Session`, in any number of
+        them and beside any other kind of input. The search then gives what it gives for the
+        `Sequences`. They fit every `Search` of the same program and the same `parse_deflines` (and,
+        for a query read with `parse_deflines`, the same `strand`); another raises `ArgumentError`,
+        which names the option. Query records given as the subject, or the reverse, raise
+        `ValueError`.
+
+        With `parse_deflines`, read the query and the subject in one call: where a query has the id
+        of a subject with other contents, a search of records of two calls, or of records beside
+        `Sequences`, raises `SearchError`.
+
+        `Records` holds a `Record` for each record, with the id that the reports write for it and
+        the reader's messages about it. A subject that the reader refuses, or a file that does not
+        open, raises here what the search raises. The reader's error on a query record is in
+        `InputRecords.query_error`: a search raises it when it reaches that record, after the
+        reports of the query batches before. An input without a record gives empty `Records` and no
+        error here: a search of them ends as that of the input. The GIL is released.
+
+        A search with `-dryrun` reads nothing: its records are none, also for another search, and it
+        takes any records unchecked.
+        """
+        if query is None and subject is None:
+            raise TypeError("read takes a query, a subject or both")
+        return InputRecords(
+            *_pylosat.read(
+                self._program,
+                list(self._argv),
+                None if query is None else _input(query, "query"),
+                None if subject is None else _input(subject, "subject"),
+            )
+        )
+
     def run(
         self,
-        query: Sequences | Pssm | Alignment,
-        subject: Sequences | Database,
+        query: Sequences | Records | Pssm | Alignment,
+        subject: Sequences | Records | Database,
         *,
         outfmt: str | Sequence[str] = (),
         phi_pattern: bytes | str | os.PathLike[str] | None = None,
@@ -795,8 +885,8 @@ class Search:
 
     def run_to_file(
         self,
-        query: Sequences | Pssm | Alignment,
-        subject: Sequences | Database,
+        query: Sequences | Records | Pssm | Alignment,
+        subject: Sequences | Records | Database,
         *,
         outfmt: str,
         path: str | os.PathLike[str],
@@ -825,8 +915,8 @@ class Search:
 
     def run_into(
         self,
-        query: Sequences | Pssm | Alignment,
-        subject: Sequences | Database,
+        query: Sequences | Records | Pssm | Alignment,
+        subject: Sequences | Records | Database,
         *,
         outfmt: str,
         output: ByteSink,
@@ -879,8 +969,8 @@ class Search:
 
     def batches(
         self,
-        query: Sequences | Pssm | Alignment,
-        subject: Sequences | Database,
+        query: Sequences | Records | Pssm | Alignment,
+        subject: Sequences | Records | Database,
         *,
         phi_pattern: bytes | str | os.PathLike[str] | None = None,
         subject_rows: bool = False,
@@ -1003,7 +1093,7 @@ class Session:
 
     def run(
         self,
-        query: Sequences | Pssm | Alignment,
+        query: Sequences | Records | Pssm | Alignment,
         *,
         outfmt: str | Sequence[str] = (),
         phi_pattern: bytes | str | os.PathLike[str] | None = None,
@@ -1018,7 +1108,7 @@ class Session:
 
     def run_to_file(
         self,
-        query: Sequences | Pssm | Alignment,
+        query: Sequences | Records | Pssm | Alignment,
         *,
         outfmt: str,
         path: str | os.PathLike[str],
@@ -1033,7 +1123,7 @@ class Session:
 
     def run_into(
         self,
-        query: Sequences | Pssm | Alignment,
+        query: Sequences | Records | Pssm | Alignment,
         *,
         outfmt: str,
         output: ByteSink,
@@ -1049,7 +1139,7 @@ class Session:
 
     def batches(
         self,
-        query: Sequences | Pssm | Alignment,
+        query: Sequences | Records | Pssm | Alignment,
         *,
         phi_pattern: bytes | str | os.PathLike[str] | None = None,
         subject_rows: bool = False,

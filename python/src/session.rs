@@ -35,7 +35,7 @@ use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedBytes;
 use pyo3::types::{PyBytes, PyTuple};
 
-use crate::search::{self, checked, Batches, Call, NamedQuery, Steps};
+use crate::search::{self, checked, Batches, Call, NamedQuery, NamedSubject, Steps};
 use crate::{exception, Failure, Written};
 
 /// Why a session does not take a call. These are uses of the object that Python allows and the
@@ -170,7 +170,7 @@ impl Turn {
         phi_pattern: Option<PyBackedBytes>,
     ) -> Result<Call, api::Error> {
         let search = self.shared.search.clone();
-        let subject = (None, self.shared.database.clone());
+        let subject = NamedSubject::Named(None, self.shared.database.clone());
         Call::read(search, query, subject, phi_pattern, Some(self))
     }
 }

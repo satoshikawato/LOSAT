@@ -1,24 +1,11 @@
 use super::super::{DiscTemplateType, MaskedInterval};
 use super::*;
-
-/// A small deterministic generator (xorshift64*).
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-}
+use crate::utils::random_tests::Random;
 
 /// Random BLASTNA queries over few distinct letters (so cells get long chains), with
 /// ambiguities and masks.
 fn queries(
-    rng: &mut Rng,
+    rng: &mut Random,
     n: usize,
     len: usize,
 ) -> (Vec<Vec<u8>>, Vec<i32>, Vec<Vec<MaskedInterval>>) {
@@ -74,7 +61,7 @@ fn words<'a>(
 
 #[test]
 fn the_runs_are_the_chains_with_the_fills_presence_vector_and_counters() {
-    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut rng = Random::xorshift_star(0x9e37_79b9_7f4a_7c15);
     let cases = [
         (DiscTemplateType::T11_16Coding, 16, 22usize, 5usize),
         (DiscTemplateType::T11_18Optimal, 18, 22, 7),
@@ -151,7 +138,7 @@ fn the_runs_are_the_chains_with_the_fills_presence_vector_and_counters() {
 #[test]
 fn csrs_through_the_keep_share_its_qs() {
     use super::super::x_mb_lut_keep::Keep;
-    let mut rng = Rng(0x7173_6b65_6570_0001);
+    let mut rng = Random::xorshift_star(0x7173_6b65_6570_0001);
     let (template_type, template_length, cells, bts) =
         (DiscTemplateType::T11_16Coding, 16, 1usize << 22, 5);
     let pv_len = cells >> bts;
@@ -218,7 +205,7 @@ fn csrs_through_the_keep_share_its_qs() {
 #[test]
 fn a_csr_kept_without_its_qs_frees_it() {
     use super::super::x_mb_lut_keep::Keep;
-    let mut rng = Rng(0x7173_6b65_6570_0002);
+    let mut rng = Random::xorshift_star(0x7173_6b65_6570_0002);
     let (template_type, template_length, cells, bts) =
         (DiscTemplateType::T11_16Coding, 16, 1usize << 22, 5);
     let pv_len = cells >> bts;
@@ -363,7 +350,7 @@ fn byte_counts_give_the_presence_ranks_and_exact_counts() {
 #[test]
 fn both_counts_give_the_same_ranks() {
     let forms = XPop::x_forms();
-    let mut x = 0x2545_F491_4F6C_DD1Du64;
+    let mut random = Random::xorshift(0x2545_F491_4F6C_DD1D);
     let mut words = vec![
         0u64,
         1,
@@ -373,9 +360,7 @@ fn both_counts_give_the_same_ranks() {
         0x5555_5555_5555_5555,
     ];
     for _ in 0..10_000 {
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
+        let x = random.next();
         words.push(x);
         words.push(x & (x >> 3) & (x >> 5));
     }

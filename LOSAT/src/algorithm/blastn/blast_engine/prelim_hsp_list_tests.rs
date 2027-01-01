@@ -182,7 +182,7 @@ impl Lists {
         let batch = PrelimBatch {
             query_context_index: &index,
             query_concat_length: self.concat.len(),
-            diag_container_query_length: self.concat.len(),
+            diag_array: self.concat.len() <= 8000,
             encoded_query_concat_blastna: &self.concat,
             encoded_query_concat_blastna_with_sentinels: &[],
             encoded_queries_blastna: &letters,

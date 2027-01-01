@@ -18,42 +18,24 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
-mod temp_support;
-use temp_support::{empty_home, SYSTEM_WIDE_REGISTRY};
+use crate::support::temp::{empty_home, SYSTEM_WIDE_REGISTRY};
+use crate::support::{bare, scratch};
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "losat-toolkit-version-{name}-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 /// `losat <program> <words>` in `dir` with an environment of NCBI's probes (`env -i PATH HOME`),
 /// its standard output on `stdout`.
 fn run_to(dir: &Path, program: &str, words: &[&str], stdout: Stdio) -> Output {
-    let mut command = Command::new(BIN);
-    command.env_clear().env("PATH", "/usr/bin:/bin");
-    empty_home(&mut command, "/nonexistent");
+    let mut command = bare(BIN, dir);
     command
         .env("BLAST_USAGE_REPORT", "false")
-        .current_dir(dir)
         .arg(program)
         .args(words)
-        .stdin(Stdio::null())
         .stdout(stdout)
         .stderr(Stdio::piped());
-    // The `--all-features` build's BLASTX diagnostic probe needs its log (as in CI).
-    if let Some(log) = std::env::var_os("LOSAT_BLASTX_WORKER_LOG") {
-        command.env("LOSAT_BLASTX_WORKER_LOG", log);
-    }
     command.spawn().unwrap().wait_with_output().unwrap()
 }
 
@@ -194,7 +176,7 @@ fn expected(program: &str, word: &str) -> String {
 
 #[test]
 fn the_full_versions_are_ncbi_s_forms_with_losat_s_values() {
-    let dir = scratch("forms");
+    let dir = scratch("losat-toolkit-version-forms");
     for (program, value_option) in PROGRAMS {
         for word in ["-version-full", "-version-full-xml", "-version-full-json"] {
             let text = expected(program, word);
@@ -247,12 +229,11 @@ fn the_full_versions_are_ncbi_s_forms_with_losat_s_values() {
             );
         }
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn the_full_versions_come_before_the_configuration() {
-    let dir = scratch("start");
+    let dir = scratch("losat-toolkit-version-start");
     for (program, _) in PROGRAMS {
         let text = expected(program, "-version-full");
         // A malformed `<program>.ini` and `.ncbirc` are not read (probes `vf_ini_bad`,
@@ -299,7 +280,6 @@ fn the_full_versions_come_before_the_configuration() {
             );
         }
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// The library's tools (`api::run_makeblastdb`, `run_blastdbcmd`, `run_dustmasker`,
@@ -312,7 +292,7 @@ fn the_full_versions_come_before_the_configuration() {
 /// The library runs are `examples/library_command_line`, in the command line's environment.
 #[test]
 fn the_library_s_tools_print_the_versions_as_the_command_line() {
-    let dir = scratch("library");
+    let dir = scratch("losat-toolkit-version-library");
     let example = crate::library_examples::example_binary("library_command_line");
     let library = |program: &str, words: &[&str]| {
         let mut command = Command::new(&example);
@@ -385,7 +365,6 @@ fn the_library_s_tools_print_the_versions_as_the_command_line() {
         }
         let _ = fs::remove_file(dir.join("log.txt"));
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // NCBI writes the version to `cout` and never checks it: a full disk drops it, exit status 0
@@ -398,7 +377,7 @@ fn the_library_s_tools_print_the_versions_as_the_command_line() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_version_on_a_full_disk_ends_with_the_text_of_a_failed_write() {
-    let dir = scratch("full");
+    let dir = scratch("losat-toolkit-version-full");
     for (program, ..) in PROGRAMS {
         for word in ["-version-full-xml", "-version-full-json"] {
             let full = fs::OpenOptions::new()
@@ -414,5 +393,4 @@ fn a_version_on_a_full_disk_ends_with_the_text_of_a_failed_write() {
             );
         }
     }
-    let _ = fs::remove_dir_all(&dir);
 }

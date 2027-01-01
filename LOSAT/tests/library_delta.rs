@@ -53,9 +53,9 @@ const FORMAT_CASES: &[&str] = &[
     "-query q_serpin.faa -subject subj_win12.faa -rpsdb deltatest -num_iterations 3",
     "-query q_rnd.faa -db dbs -rpsdb deltatest -show_domain_hits",
     "-query q_none.faa -db dbs -rpsdb deltatest -show_domain_hits",
-    "-query q_serpin.faa -db dbs -rpsdb deltatest_nocbs -show_domain_hits",
+    "-query q_serpin.faa -db dbs -rpsdb deltatest_nocbs -comp_based_stats 0 -show_domain_hits",
     "-query q_serpin.faa -db dbs -rpsdb deltatest_utf8 -show_domain_hits",
-    "-query q_serpin.faa -db dbs -rpsdb dt_f2 -show_domain_hits",
+    "-query q_oid2.faa -db dbs -rpsdb dt_f2 -domain_inclusion_ethresh 1e-15 -show_domain_hits",
 ];
 
 /// Each format alone and all that run in one call, 11 and 18 among them: bytes, diagnostics and
@@ -63,7 +63,9 @@ const FORMAT_CASES: &[&str] = &[
 #[test]
 fn every_format_is_the_command_lines() {
     for argv in FORMAT_CASES {
-        case(argv).check_formats(FORMATS);
+        let case = case(argv);
+        assert!(case.cli("0", &[]).status.success(), "{argv}");
+        case.check_formats(FORMATS);
     }
 }
 
@@ -142,9 +144,13 @@ const RECORD_CASES: &[(&str, bool)] = &[
     ),
 ];
 
-/// The first word of a record's title.
-fn first_word(title: &[u8]) -> &[u8] {
-    title.split(|&byte| byte == b' ').next().unwrap()
+/// The first words of the title lines of the FASTA file `path`.
+fn ids(path: &str) -> Vec<String> {
+    let text = std::fs::read_to_string(path).unwrap();
+    let titles = text.lines().filter_map(|line| line.strip_prefix('>'));
+    titles
+        .map(|title| title.split(' ').next().unwrap().to_string())
+        .collect()
 }
 
 /// The records are the rows of the rounds, with their query, round and `-subject` record, and none
@@ -166,11 +172,11 @@ fn the_records_are_the_rows_of_the_rounds() {
             ..case
         };
         let report = plain.cli(COLUMNS, &[]).stdout;
-        let input = plain.read().0;
+        let queries = ids(&case.query_path());
         let query_of = |row: &[u8]| {
             let id = row.split(|&byte| byte == b'\t').nth(18).unwrap();
-            let mut ids = input.query.iter().map(|query| first_word(query.title()));
-            ids.position(|query| query == id).unwrap()
+            let query = queries.iter().position(|query| query.as_bytes() == id);
+            query.unwrap_or_else(|| panic!("{argv}: {}", String::from_utf8_lossy(row)))
         };
         let mut lines: Vec<&[u8]> = rows(&report).into_iter().map(|row| &report[row]).collect();
         lines.sort_by_key(|row| query_of(row));
@@ -179,8 +185,8 @@ fn the_records_are_the_rows_of_the_rounds() {
             check_columns(argv, hsp, row);
             assert_eq!((hsp.index, hsp.q_idx), (at, query_of(row)), "{argv}");
             if case.against == "-subject" {
-                let subject = first_word(input.subject[hsp.s_idx].title());
-                assert_eq!(hsp.subject_id.as_bytes(), subject, "{argv}: record {at}");
+                let subject = &ids(&case.db)[hsp.s_idx];
+                assert_eq!(hsp.subject_id, *subject, "{argv}: record {at}");
             }
         }
         assert!(
@@ -227,7 +233,7 @@ fn the_statistics_are_those_of_the_xml_report() {
 }
 
 /// Searches that fail, and words of the error: `-rpsdb` that is not there, its default name, one of
-/// several volumes; a query without letters beside another one; `-db` that is not there.
+/// several volumes, one without `.freq`; a query without letters beside another one; `-db` that is not there.
 #[test]
 fn the_errors_are_the_command_lines() {
     for (argv, words) in [
@@ -240,6 +246,10 @@ fn the_errors_are_the_command_lines() {
         (
             "-query q_serpin.faa -db dbs -rpsdb delta2",
             "several volumes",
+        ),
+        (
+            "-query q_serpin.faa -db dbs -rpsdb deltatest_nocbs",
+            "no frequency ratios",
         ),
         (
             "-query q_x2.faa -db dbs -rpsdb deltatest",
@@ -288,39 +298,32 @@ fn check_pssm_files(argv: &str) -> Vec<(String, Vec<u8>)> {
 /// The PSSM files of each round, of the domain hits (one round) and after the last round.
 #[test]
 fn the_pssm_files_are_the_command_lines() {
-    for (argv, each) in [
-        ("-query q_two.faa -db dbs -rpsdb deltatest", false),
+    let two = "-query q_two.faa -db dbs -rpsdb deltatest";
+    let set = "-query q_serpin.faa -subject subj_win12.faa -rpsdb deltatest";
+    for (search, options, numbers) in [
+        (two, "", &[""][..]),
+        (two, "-save_each_pssm", &[".1"]),
+        (two, "-save_pssm_after_last_round", &[""]),
         (
-            "-query q_two.faa -db dbs -rpsdb deltatest -save_each_pssm",
-            true,
+            two,
+            "-save_pssm_after_last_round -save_each_pssm",
+            &[".1", ".2"],
         ),
+        (two, "-num_iterations 3", &[""]),
         (
-            "-query q_two.faa -db dbs -rpsdb deltatest -save_pssm_after_last_round",
-            false,
+            two,
+            "-num_iterations 3 -save_pssm_after_last_round -save_each_pssm",
+            &[".1", ".2", ".3", ".4", ".5", ".6"],
         ),
-        (
-            "-query q_two.faa -db dbs -rpsdb deltatest -num_iterations 3",
-            false,
-        ),
-        (
-            "-query q_two.faa -db dbs -rpsdb deltatest -num_iterations 3 -save_each_pssm \
-             -save_pssm_after_last_round",
-            true,
-        ),
-        (
-            "-query q_serpin.faa -subject subj_win12.faa -rpsdb deltatest -num_iterations 2 \
-             -save_each_pssm",
-            true,
-        ),
+        (set, "-num_iterations 2 -save_each_pssm", &[".1", ".2"]),
     ] {
-        let files = check_pssm_files(argv);
+        let files = check_pssm_files(&format!("{search} {options}"));
         let names: Vec<&str> = files.iter().map(|file| &*file.0).collect();
-        if each {
-            assert!(names.contains(&"p.asn.2"), "{argv}: {names:?}");
-            assert!(names.contains(&"p.txt.2"), "{argv}: {names:?}");
-        } else {
-            assert_eq!(names, ["p.asn", "p.txt"], "{argv}");
-        }
+        let of = |kind: &str| -> Vec<String> {
+            let numbers = numbers.iter();
+            numbers.map(|number| format!("p.{kind}{number}")).collect()
+        };
+        assert_eq!(names, [of("asn"), of("txt")].concat(), "{search} {options}");
     }
 }
 
@@ -378,7 +381,8 @@ fn the_batches_child() {
         ("sq1.faa", ["delta/q_serpin.faa", "t5/hd_q1.faa"]),
     ] {
         let mut utf8 = case(&format!(
-            "-query {} -db dbs -rpsdb deltatest_utf8 -show_domain_hits -evalue 1e-5",
+            "-query {} -db dbs -rpsdb deltatest_utf8 -show_domain_hits -evalue 1e-5 \
+             -max_target_seqs 1",
             joined(name, parts)
         ));
         utf8.db = format!(
@@ -474,11 +478,10 @@ fn the_calls_of_a_session_see_the_domain_database_as_it_is() {
         ("deltatest.freq", &exchange_letters),
         ("deltatest.wcounts", &exchange_letters),
         ("domains.pal", &|path| {
-            std::fs::write(path, format!("{ALIAS}FIRST_OID 2\n")).unwrap();
+            let other = tests("db_search/delta/deltatest_utf8");
+            std::fs::write(path, format!("TITLE domains\nDBLIST {other}\n")).unwrap();
         }),
-        ("deltatest.freq", &|path| {
-            std::fs::remove_file(path).unwrap();
-        }),
+        ("domains.pal", &|path| std::fs::write(path, ALIAS).unwrap()),
     ];
     for (at, (file, change)) in changes.iter().enumerate() {
         change(&directory.join(file));
@@ -491,7 +494,7 @@ fn the_calls_of_a_session_see_the_domain_database_as_it_is() {
         }
         case.records(&["0", "6"]);
     }
-    for file in ["domains.pal", "deltatest.wcounts"] {
+    for file in ["domains.pal", "deltatest.freq", "deltatest.wcounts"] {
         check_session_without(&case, &directory.join(file));
     }
 

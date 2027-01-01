@@ -9449,8 +9449,8 @@ enum Subjects<'a> {
 /// subject run on the threads of `pool` (`ungapped_units`), and what they keep stays in the list's
 /// order. Each HSP is decided by itself, so the list is that of the walk over the whole subject. The
 /// error returned is the one of the first unit, by place, whose letters could not be read; the HSPs
-/// are then to be dropped. This function takes no lock. Its caller may hold that of the pass's
-/// hand-over (`x_bnstream.rs`) while it waits for the units: no unit takes that lock, nor does
+/// are then to be dropped. This function holds no lock while it waits for its units. Its caller may
+/// hold that of the pass's hand-over (`x_bnstream.rs`) meanwhile: no unit takes that lock, nor does
 /// another job of the pool that the waiting thread may run.
 #[allow(clippy::too_many_arguments)]
 fn ungapped_subject_stage<E: Send>(

@@ -13,7 +13,7 @@ const props = defineProps<{ text: string; label: string }>();
 const chunks = computed(() => outputChunks(props.text));
 /** A new text has new blocks: a block remembers the height it was last laid out with. */
 const generation = ref(0);
-const view = ref<HTMLElement>();
+const view = ref<HTMLElement | null>(null);
 let marked = false;
 
 /**

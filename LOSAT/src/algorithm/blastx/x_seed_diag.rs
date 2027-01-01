@@ -1,4 +1,4 @@
-//! EXPERIMENT (LOSAT_X_BXDIAG / LOSAT_X_BXDIAGSHADOW): the BLASTX two-hit seed stage with the
+//! EXPERIMENT (LOSAT_X_BXDIAG): the BLASTX two-hit seed stage with the
 //! subject scan and the diagonal test in one loop, and the hits of one lookup cell tested in AVX2
 //! batches of eight (by default the batches cross the cells' borders: see the LOSAT_X_BXCROSS
 //! paragraph below, where they rest on a conflict test instead).
@@ -35,9 +35,7 @@
 //! otherwise blastp's AVX2 batches on an x86-64 CPU with AVX2 and POPCNT and the per-hit loop elsewhere, as
 //! LOSAT_X_BPDIAG chooses;
 //! `LOSAT_X_BXDIAG=per-hit` and `LOSAT_X_BXDIAG=scalar` force the per-hit loop or the scalar batch
-//! (diagnostics; the tests use them). `LOSAT_X_BXDIAGSHADOW` (any value) also runs the reference on
-//! a copy of the diagonal table for every subject and stops (panics) if the hit lists or the tables
-//! differ, and prints a summary at exit. With `LOSAT_TIMING=1` a run prints
+//! (diagnostics; the tests use them). With `LOSAT_TIMING=1` a run prints
 //! `[TIMING] blastx_diag: mode=<avx2-cross-defer|avx2-cross|w128-cross|avx2-defer|scalar|per-hit> subjects=N cells=N
 //! batched_hits=N candidates=N` (the subjects the fused loop scanned, the cells it tested in
 //! batches, their hits, and the hits passed to the closure; zeros but the subjects with `per-hit`).
@@ -45,7 +43,7 @@
 //! blastp's AVX2 batches are `XDiagMode::Avx2Defer` (LOSAT_X_BPDEFER: the calls of a cell's
 //! candidates after its batches); the argument that the calls, their order and the table are the
 //! per-hit loop's is in `x_seed_fused`'s module header. They run only with a value of
-//! `LOSAT_X_BXDIAG` or `LOSAT_X_BXDIAGSHADOW` where LOSAT_X_BXCROSS's cell test does not
+//! `LOSAT_X_BXDIAG` where LOSAT_X_BXCROSS's cell test does not
 //! (`LOSAT_X_BXCROSS=0`). Until 2026-11-02 they had a switch and a rule of
 //! their own (LOSAT_X_BXDEFER, LOSAT_X_BXDEFERMIN at 7 hits per used cell), and those places fused
 //! tables from 9 hits per used cell; no default table reached the rule, as 9 is above 7, and every
@@ -78,7 +76,7 @@
 //! lookup query (at most 65,535 letters, so every query offset and every cell's count fits). The
 //! fused loop is generic over the table's cell, and widens each hit to an `i32` before any
 //! arithmetic (`(q - s) & mask`, `q - diff`), so the tables, calls and reports are those of the
-//! table of `Int4` hits. Every other table (the direct loop's, `-window_size 0`, the shadow mode,
+//! table of `Int4` hits. Every other table (the direct loop's, `-window_size 0`,
 //! a longer query batch, the compressed table of `-word_size` 5 to 7 and `-task blastx-fast`, and
 //! the table of 4-letter words, which the joint builder makes with `Int4` hits and the fused loop
 //! scans as it is) keeps `Int4` hits.
@@ -97,10 +95,9 @@
 //! of every table the fused loop takes where the CPU has AVX2 and POPCNT (a subject whose offsets
 //! reach 2^30 with the diagonal offset takes the per-hit loop), and in 128 bits
 //! (LOSAT_X_BXCROSS128, below) where it does not; `LOSAT_X_BXCROSS=0`, or a CPU without either,
-//! leaves the direct loop on every table (with a value of `LOSAT_X_BXDIAG` or
-//! `LOSAT_X_BXDIAGSHADOW`, blastp's AVX2 batches above, or the per-hit loop without AVX2 and POPCNT).
-//! `LOSAT_X_BXDIAGMIN` still chooses the tables (above), and `LOSAT_X_BXDIAGSHADOW` compares it
-//! with the reference like the other cell tests. The batches run at 1,024 staged hits. The timing
+//! leaves the direct loop on every table (with a value of `LOSAT_X_BXDIAG`,
+//! blastp's AVX2 batches above, or the per-hit loop without AVX2 and POPCNT).
+//! `LOSAT_X_BXDIAGMIN` still chooses the tables (above). The batches run at 1,024 staged hits. The timing
 //! line names `mode=avx2-cross` (`mode=avx2-cross-defer` with
 //! LOSAT_X_BXCROSSDEFER, below) and ends with `cross_splits=N` (the windows of
 //! eight staged hits with a repeated entry, which these batches test in parts and
@@ -120,7 +117,7 @@
 //! header has the form and why the calls, their order and the table are those of the AVX2 batches.
 //! A switch of the strict set (class platform): on unless it is `0`; `2` runs it in place of the
 //! AVX2 batches on any x86-64 CPU with SSSE3, SSE4.1 and POPCNT (diagnostic; the tests). With it the
-//! fused loop runs by default in the WebAssembly build too (`x_bxdiag_mode`), on the tables
+//! fused loop runs by default in the WebAssembly build too (`x_bxdiag_on`), on the tables
 //! `LOSAT_X_BXDIAGMIN` gives it, and they take 16-bit hits there as on x86-64. The timing line then
 //! names `mode=w128-cross` and ends with `cross_splits=N`.
 //!
@@ -200,24 +197,17 @@ fn x_with_context_table<R>(
     })
 }
 
-// No NCBI counterpart: reads the LOSAT_X_BXDIAG switches once; it does not change any value NCBI
+// No NCBI counterpart: reads the LOSAT_X_BXDIAG switch once; it does not change any value NCBI
 // computes.
-/// EXPERIMENT (LOSAT_X_BXDIAG): 0 = off, 1 = the fused loop, 2 = shadow
-/// (`LOSAT_X_BXDIAGSHADOW`: the fused loop and the reference on a copy of the table, compared).
+/// EXPERIMENT (LOSAT_X_BXDIAG): whether the fused loop acts.
 /// A switch of the strict set: on unless it is `0`; on
 /// by default (not set, or empty) only with a cell test of batches across the cells' borders,
 /// LOSAT_X_BXCROSS's or LOSAT_X_BXCROSS128's ([`x_cross_batches`]).
-pub(crate) fn x_bxdiag_mode() -> u8 {
-    static MODE: OnceLock<u8> = OnceLock::new();
-    *MODE.get_or_init(|| {
+pub(crate) fn x_bxdiag_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
         let named = std::env::var("LOSAT_X_BXDIAG").is_ok_and(|v| !v.trim().is_empty());
-        if std::env::var_os("LOSAT_X_BXDIAGSHADOW").is_some() {
-            2
-        } else if crate::utils::xswitch::on("LOSAT_X_BXDIAG") && (named || x_cross_batches()) {
-            1
-        } else {
-            0
-        }
+        crate::utils::xswitch::on("LOSAT_X_BXDIAG") && (named || x_cross_batches())
     })
 }
 
@@ -312,11 +302,11 @@ fn x_min_hits_per_cell() -> u64 {
 /// loop scans the tables of this search, `None` elsewhere. The build stores the hits in 16 bits
 /// when the lookup query fits and the table's hits per used cell reach the cutoff, which is the
 /// test [`x_fused_pays`] makes of the finished table: a `BxLookup::Narrow` table is one the fused
-/// loop scans (the fused loop is the one for `-window_size` above 0 when `x_bxdiag_mode()` is 1,
-/// [`x_word_finder_diag`]); the direct loop scans the tables with fewer hits per cell, the one-hit
-/// stage, and `LOSAT_X_BXDIAGSHADOW`'s (mode 2) every table, all with `Int4` hits.
+/// loop scans (the fused loop is the one for `-window_size` above 0 where [`x_bxdiag_on`],
+/// [`x_word_finder_diag`]); the direct loop scans the tables with fewer hits per cell and the
+/// one-hit stage's, all with `Int4` hits.
 pub(crate) fn x_narrow_cutoff(options: &ResolvedOptions) -> Option<u64> {
-    (x_bxdiag_mode() == 1 && options.window_size > 0).then(x_min_hits_per_cell)
+    (x_bxdiag_on() && options.window_size > 0).then(x_min_hits_per_cell)
 }
 
 // No NCBI counterpart: a property of the lookup table that chooses LOSAT's loop; it does not
@@ -415,13 +405,13 @@ fn x_table_ratio_if_fused<K: XCell>(
     kept: &XKeptPresence,
     options: &ResolvedOptions,
 ) -> Option<(u64, bool)> {
-    if x_bxdiag_mode() != 1 || options.window_size <= 0 {
+    if !x_bxdiag_on() || options.window_size <= 0 {
         return None;
     }
     Some(x_table_ratio(table, kept.build))
 }
 
-// No NCBI counterpart: counters of the timing line and of the shadow summary.
+// No NCBI counterpart: counters of the timing line.
 /// EXPERIMENT (LOSAT_X_BXDIAGMIN): the (thread, table) choices for the fused loop (`[0]`) and
 /// for the other loop (`[1]`), and the least and greatest hits per used cell (hundredths) seen.
 static X_TABLES: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
@@ -435,13 +425,11 @@ static X_CANDIDATES: AtomicU64 = AtomicU64::new(0);
 /// parts by LOSAT_X_BXCROSS's AVX2 batches, hit by hit by LOSAT_X_BXCROSS128's), added with the
 /// other counts once per subject scan ([`x_add_counts`]).
 static X_SPLITS: AtomicU64 = AtomicU64::new(0);
-static X_SHADOW_SUBJECTS: AtomicU64 = AtomicU64::new(0);
-static X_SHADOW_SHORT: AtomicU64 = AtomicU64::new(0);
 
 // No NCBI counterpart: a LOSAT timing line.
 /// EXPERIMENT (LOSAT_X_BXDIAG): with the switch on, the `[TIMING] blastx_diag` line of the run.
 pub(crate) fn x_write_timing(out: &mut dyn std::io::Write) -> std::io::Result<()> {
-    if x_bxdiag_mode() != 0 {
+    if x_bxdiag_on() {
         write!(
             out,
             "[TIMING] blastx_diag: mode={} subjects={} cells={} batched_hits={} candidates={} min_hits_per_cell={} tables_fused={} tables_other={} hits_per_cell={}-{}",
@@ -465,30 +453,9 @@ pub(crate) fn x_write_timing(out: &mut dyn std::io::Write) -> std::io::Result<()
     Ok(())
 }
 
-// No NCBI counterpart: prints the shadow-mode counters; it does not change any value NCBI computes.
-/// EXPERIMENT (LOSAT_X_BXDIAGSHADOW): one line at exit with what the shadow mode compared.
-pub(crate) fn x_print_shadow_summary() {
-    if x_bxdiag_mode() == 2 {
-        crate::report::ostream::diag_line!(
-            "[X_SHADOW] BXDIAG subjects_compared={} (hit lists identical; diagonal tables identical, not compared for {} subjects shorter than a word less one letter)",
-            X_SHADOW_SUBJECTS.load(Relaxed),
-            X_SHADOW_SHORT.load(Relaxed)
-        );
-    }
-}
-
 /// EXPERIMENT (LOSAT_X_BXDIAG): the fused loop for one subject where the switch acts (module
 /// header), `None` elsewhere (the one-hit stage, the compressed lookup table, a table with fewer
-/// hits per used cell than LOSAT_X_BXDIAGMIN outside the shadow mode). With the shadow
-/// switch the reference runs on a copy of the table and both results are compared.
-///
-/// A subject shorter than a word less one letter (one residue with word size 3) has one scan
-/// position whose word runs past the sentinel: the reference reads that byte unchecked and the
-/// fused scan reads it as a sentinel (`x_seed_fused::x_scan_cells`). With one scan position no
-/// hit is extended, and the entry such a hit leaves lies a window and the subject's length behind
-/// the next subject's offsets, where every later hit reads it as no previous hit; so the hit lists
-/// are compared and the tables, which may differ in that entry, are not (as blastp's
-/// fused loop does for the tables of subjects shorter than a word).
+/// hits per used cell than LOSAT_X_BXDIAGMIN).
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516-606
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn x_word_finder_diag<S: BxScoring>(
@@ -502,95 +469,40 @@ pub(crate) fn x_word_finder_diag<S: BxScoring>(
     sent: Option<XSent<'_, S>>,
 ) -> Result<Option<Vec<InitHsp>>> {
     let Lookup::Standard(table, kept) = lookup else {
-        if x_bxdiag_mode() != 2 {
-            crate::utils::xreach::x_reach!("LOSAT_X_BXDIAG", false);
-        }
+        crate::utils::xreach::x_reach!("LOSAT_X_BXDIAG", false);
         return Ok(None);
     };
     if options.window_size <= 0 {
-        if x_bxdiag_mode() != 2 {
-            crate::utils::xreach::x_reach!("LOSAT_X_BXDIAG", false);
-        }
+        crate::utils::xreach::x_reach!("LOSAT_X_BXDIAG", false);
         return Ok(None);
     }
-    let mode = x_cell_mode();
-    if x_bxdiag_mode() != 2 {
-        // EXPERIMENT (LOSAT_X_BXDIAGMIN): a batch with few hits per cell goes to the other loop.
-        let pays = x_fused_pays(table, kept.build);
-        crate::utils::xreach::x_reach!("LOSAT_X_BXDIAG", pays);
-        if !pays {
-            return Ok(None);
-        }
-        let (hits, counts) = x_word_finder_fused_or_sent(
-            scoring, mode, batch, parameters, options, subject, table, kept, diagonals, sent,
-        )?;
-        x_add_counts(counts);
-        return Ok(Some(hits));
+    // EXPERIMENT (LOSAT_X_BXDIAGMIN): a batch with few hits per cell goes to the other loop.
+    let pays = x_fused_pays(table, kept.build);
+    crate::utils::xreach::x_reach!("LOSAT_X_BXDIAG", pays);
+    if !pays {
+        return Ok(None);
     }
-    let mut copy = Diagonals {
-        entries: diagonals.entries.clone(),
-        offset: diagonals.offset,
-        window: diagonals.window,
-        wide_offset: diagonals.wide_offset,
-        x_db_masks: None,
-        x_gapped: None,
-        x_ungapped: None,
-    };
-    let reference = word_finder_any(
+    let (hits, counts) = x_word_finder_fused_or_sent(
         scoring,
+        x_cell_mode(),
         batch,
         parameters,
         options,
         subject,
-        lookup,
-        &mut copy,
-        |_| {},
-    )?;
-    let (fused, counts) = x_word_finder_fused_or_sent(
-        scoring, mode, batch, parameters, options, subject, table, kept, diagonals, sent,
+        table,
+        kept,
+        diagonals,
+        sent,
     )?;
     x_add_counts(counts);
-    if fused != reference {
-        let at = fused
-            .iter()
-            .zip(&reference)
-            .position(|(a, b)| a != b)
-            .unwrap_or(fused.len().min(reference.len()));
-        panic!(
-            "LOSAT_X_BXDIAGSHADOW: hit lists differ at {at} (fused {} / reference {}): fused {:?} reference {:?}",
-            fused.len(),
-            reference.len(),
-            fused.get(at),
-            reference.get(at)
-        );
-    }
-    assert_eq!(
-        copy.offset, diagonals.offset,
-        "LOSAT_X_BXDIAGSHADOW: diagonal offset differs"
-    );
-    if subject.len() < table.word_length as usize {
-        X_SHADOW_SHORT.fetch_add(1, Relaxed);
-    } else if let Some(at) = copy
-        .entries
-        .iter()
-        .zip(&diagonals.entries)
-        .position(|(a, b)| a != b)
-    {
-        panic!(
-            "LOSAT_X_BXDIAGSHADOW: diagonal entry {at} differs: fused {:#x} reference {:#x}",
-            diagonals.entries[at].raw_bits(),
-            copy.entries[at].raw_bits()
-        );
-    }
-    X_SHADOW_SUBJECTS.fetch_add(1, Relaxed);
-    Ok(Some(fused))
+    Ok(Some(hits))
 }
 
 /// EXPERIMENT (LOSAT_X_BXDIAG): the fused loop for one subject on the table of 16-bit hits
 /// (`x_word_finder_diag` for a [`NarrowLookup`]). The table was built to be fused (the build's
 /// test is [`x_fused_pays`]'s on the finished table, and [`x_narrow_cutoff`] its options'), so it
 /// is never handed to the direct loop; where the fused loop does not act (`-window_size 0` or
-/// another `LOSAT_X_BXDIAG` mode, which no table of 16-bit hits is built for) the reference word
+/// `LOSAT_X_BXDIAG` off, for which no table of 16-bit hits is built) the reference word
 /// finder scans it.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516-606 (as in
 // `x_word_finder_diag`)
@@ -606,7 +518,7 @@ pub(crate) fn x_word_finder_narrow<S: BxScoring>(
     sent: Option<XSent<'_, S>>,
 ) -> Result<Vec<InitHsp>> {
     let NarrowLookup { table, kept } = lookup;
-    if options.window_size <= 0 || x_bxdiag_mode() != 1 {
+    if options.window_size <= 0 || !x_bxdiag_on() {
         return word_finder_narrow(
             scoring,
             batch,

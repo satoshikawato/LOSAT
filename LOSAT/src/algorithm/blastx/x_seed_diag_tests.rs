@@ -1,6 +1,7 @@
 use super::*;
 use crate::algorithm::blastp::x_seed_fused::XDiagMode;
 use crate::algorithm::blastx::{input::parse_fasta, parameters, query_setup::prepare_queries};
+use crate::utils::random_tests::Random;
 
 /// The cell tests this machine can run (blastp's AVX2 batches, with LOSAT_X_BXCROSS its
 /// batches, their calls deferred with LOSAT_X_BXCROSSDEFER and not, and LOSAT_X_BXCROSS128's
@@ -376,6 +377,62 @@ fn the_fused_loop_matches_the_reference_on_many_cells_and_subjects() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-606
+// The same 6 kb against subjects that the protein files of the tests above do not give: 0 to 12
+// residues (fewer than a word, one scan position, a few), and 13 to 300 residues, of any code 1 to
+// 27, of one letter, or copied from a frame of the query with substitutions (long walks, and hits
+// of one diagonal close together, so that the cross-cell batches meet repeated entries). One table
+// for all of them from a fresh start, and single ones from just below 2^30, which the longer ones
+// pass from 150 below.
+#[test]
+fn the_fused_loop_matches_the_reference_on_short_and_random_subjects() {
+    let (query, _, _) = other_matrix_inputs();
+    let mut random = Random::xorshift(0x9E37_79B9_7F4A_7C15);
+    let (batch, ..) = search(&query, 40, 100, false);
+    let mut subjects = Vec::new();
+    for i in 0..278 {
+        let n = if i < 78 {
+            i % 13
+        } else {
+            13 + random.below(288)
+        };
+        let context = &batch.contexts[random.below(batch.contexts.len())];
+        let frame = &batch.sequence_start[1 + context.offset..][..context.length];
+        let from = random.below(frame.len() - n);
+        let letter = 1 + random.below(27) as u8;
+        let kind = random.below(4);
+        let mut subject: Vec<u8> = (0..n)
+            .map(|k| match kind {
+                0 => 1 + random.below(27) as u8,
+                1 => letter,
+                _ if random.below(12) == 0 => 1 + random.below(27) as u8,
+                _ => frame[from + k],
+            })
+            .collect();
+        subject.push(0);
+        subjects.push(subject);
+    }
+    for (window, narrow) in [(40, false), (40, true), (400, false), (400, true)] {
+        let s = search(&query, window, 100, narrow);
+        for mode in modes() {
+            let (hits, counts) = compare(&s, &subjects, mode, |_| {});
+            assert!(hits > 0, "window={window} {mode:?}: no hit");
+            if mode.name().contains("-cross") {
+                assert!(counts[3] > 0, "{mode:?}: no repeated entry");
+            }
+            for (i, subject) in subjects.iter().enumerate().step_by(5) {
+                for below_limit in [3_000, 150] {
+                    eprintln!("subject {i}, {below_limit} below 2^30");
+                    compare(&s, std::slice::from_ref(subject), mode, |d| {
+                        d.offset = (1 << 30) - below_limit;
+                        d.entries.fill(DiagStruct::clear(window));
+                    });
+                }
+            }
+        }
+    }
+}
+
 /// The 6 kb of AP027131 as a query and its first 40 proteins as subjects (with their mean
 /// length) of the tests of the other matrices.
 fn other_matrix_inputs() -> (Vec<u8>, Vec<Vec<u8>>, usize) {
@@ -572,9 +629,9 @@ fn another_matrix_s_seed_stage_gives_the_reference_hits() {
             }
         }
     }
-    // Where the fused loop acts (`x_bxdiag_mode`: AVX2 and POPCNT, or a value of
+    // Where the fused loop acts (`x_bxdiag_on`: AVX2 and POPCNT, or a value of
     // LOSAT_X_BXDIAG), some of these tables take 16-bit hits and the others the direct loop.
-    if x_bxdiag_mode() == 1 {
+    if x_bxdiag_on() {
         assert!(widths.iter().any(|w| w.1), "{widths:?}");
         assert!(widths.iter().any(|w| !w.1), "{widths:?}");
     }
@@ -707,7 +764,7 @@ fn every_word_size_s_seed_stage_gives_the_reference_hits() {
         tables.push(run);
     }
     // Where the fused loop acts, the two-hit tables of 2 letters take 16-bit hits.
-    if x_bxdiag_mode() == 1 {
+    if x_bxdiag_on() {
         assert!(tables.iter().any(|t| t.contains("16-bit")), "{tables:?}");
     }
     eprintln!("tables: {tables:?}");

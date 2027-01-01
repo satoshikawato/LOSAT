@@ -84,12 +84,12 @@ const MINOR_PX = 4;
 const AXIS_PX = PAD + TITLE_PX + GAP + LABEL_PX + GAP + MAJOR_PX;
 const MARGIN = { left: AXIS_PX, top: AXIS_PX, right: 14, bottom: 10 } as const;
 
-const figure = ref<HTMLElement>();
+const figure = ref<HTMLElement | null>(null);
 /** An empty line as wide as the plot's stage (its width is the room the plot has). */
-const ruler = ref<HTMLElement>();
-const base = ref<HTMLCanvasElement>();
-const overlay = ref<HTMLCanvasElement>();
-const popup = ref<HTMLElement>();
+const ruler = ref<HTMLElement | null>(null);
+const base = ref<HTMLCanvasElement | null>(null);
+const overlay = ref<HTMLCanvasElement | null>(null);
+const popup = ref<HTMLElement | null>(null);
 const popupTitle = useId();
 const stageWidth = ref(600);
 
@@ -245,7 +245,7 @@ function render(): void {
   if (hoverDirty) {
     hoverDirty = false;
     hovered = pointer === undefined || drag?.moved ? -1 : pick(pointer.x, pointer.y);
-    if (base.value !== undefined) base.value.style.cursor = drag?.moved ? 'grabbing' : hovered >= 0 ? 'pointer' : '';
+    if (base.value !== null) base.value.style.cursor = drag?.moved ? 'grabbing' : hovered >= 0 ? 'pointer' : '';
   }
   if (baseDirty) {
     baseDirty = false;
@@ -256,15 +256,15 @@ function render(): void {
   // What the canvas shows, for the measurements (tests/e2e/results-measure.spec.ts): the frames
   // drawn and the selected HSP drawn. Set here, not through Vue, so that they are in the page in
   // the frame that drew them.
-  if (base.value !== undefined) {
+  if (base.value !== null) {
     base.value.dataset['drawn'] = String(++drawn);
     base.value.dataset['drawnSelected'] = selected.value === undefined ? '' : `${selected.value.id.qIdx}:${selected.value.id.rank}`;
   }
 }
 
 /** Sizes a canvas for the screen's pixel ratio (only when its size changed: that clears it). */
-function prepare(canvas: HTMLCanvasElement | undefined): CanvasRenderingContext2D | null {
-  if (canvas === undefined) return null;
+function prepare(canvas: HTMLCanvasElement | null): CanvasRenderingContext2D | null {
+  if (canvas === null) return null;
   const ratio = window.devicePixelRatio || 1;
   const w = Math.round(canvasWidth.value * ratio);
   const h = Math.round(canvasHeight.value * ratio);
@@ -413,7 +413,7 @@ function drawBase(): void {
   context.fillText(yTitle, 0, 0);
   context.restore();
   // The titles and the tick labels as drawn, for the tests.
-  if (base.value !== undefined) {
+  if (base.value !== null) {
     base.value.dataset['titles'] = JSON.stringify([xTitle, yTitle]);
     base.value.dataset['ticks'] = JSON.stringify([xLabels.map((t) => tickLabel(t, xTicks.unit)), yLabels.map((t) => tickLabel(t, yTicks.unit))]);
   }
@@ -738,7 +738,7 @@ function showAlignment(): void {
 function placePopup(): void {
   const element = popup.value;
   const i = selectedIndex.value;
-  if (!popupOpen.value || element === undefined || i < 0) return;
+  if (!popupOpen.value || element === null || i < 0) return;
   if (!popupBelow.value) {
     const height = element.offsetHeight;
     if (height !== popupHeight.value) popupHeight.value = height;
@@ -774,7 +774,7 @@ onMounted(() => {
     const next = Math.floor(entries[0]?.contentRect.width ?? stageWidth.value);
     if (next > 0 && next !== stageWidth.value) stageWidth.value = next;
   });
-  if (ruler.value !== undefined) {
+  if (ruler.value !== null) {
     // A plot mounted in a hidden pane has no width (display: none): it is drawn once its observer finds it shown, at
     // the width that its ruler then has, never at a width made up for it.
     const width = Math.floor(ruler.value.getBoundingClientRect().width);
@@ -793,7 +793,7 @@ onMounted(() => {
     },
     { rootMargin: '50px 0px' },
   );
-  if (figure.value !== undefined) viewObserver.observe(figure.value);
+  if (figure.value !== null) viewObserver.observe(figure.value);
   base.value?.addEventListener('wheel', onWheel, { passive: false });
   schedule(true);
   // The first frame is drawn once Vue has applied the measured canvas size, before the browser shows the canvas blank.

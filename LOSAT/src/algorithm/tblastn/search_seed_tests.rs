@@ -2,11 +2,14 @@ use super::*;
 use crate::algorithm::blastp::encoding::ncbistdaa_to_ascii;
 use crate::algorithm::common::translated_chunks::unmasked_translated_chunks;
 use crate::algorithm::tblastn::search_gapped::{preliminary_stages, scan_profile};
+use crate::algorithm::tblastn::trace_tests::{
+    assert_same_list, atg_around, frame_call, hex, long_chunk_call, long_subject, query_contexts,
+    slices, Folder, FRAMES,
+};
 use crate::sequence::packed_subject::SubjectNt;
 use crate::utils::random_tests::Random;
 use anyhow::bail;
 use std::collections::HashMap;
-use std::fs;
 
 /// Frame `frame` of `plan` and its index.
 fn x_frame_of(plan: &XSubjectPlan, frame: i8) -> (usize, XFrame) {
@@ -36,22 +39,6 @@ fn x_with_units(
     })
 }
 
-fn read_fasta(path: &str) -> Vec<(String, Vec<u8>)> {
-    let text = fs::read_to_string(path).unwrap();
-    let mut records: Vec<(String, Vec<u8>)> = Vec::new();
-    for line in text.lines() {
-        if let Some(id) = line.strip_prefix('>') {
-            records.push((
-                id.split_whitespace().next().unwrap().to_string(),
-                Vec::new(),
-            ));
-        } else {
-            records.last_mut().unwrap().1.extend(line.as_bytes());
-        }
-    }
-    records
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:68-96:
 // one context per protein query; query offsets advance by length + 1.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:478-505:
@@ -60,16 +47,10 @@ fn read_fasta(path: &str) -> Vec<(String, Vec<u8>)> {
 // local -subject oracle; no final-output filter is applied to candidates.
 #[test]
 fn multi_query_candidate_contexts_and_order_match_ncbi() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/multi_query_20260924/"
-    );
-    let queries = read_fasta(&format!("{root}query.faa"));
-    let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
-    let refs: Vec<&[u8]> = queries
-        .iter()
-        .map(|(_, sequence)| sequence.as_slice())
-        .collect();
+    let folder = Folder::stage_c("multi_query_20260924");
+    let queries = folder.queries();
+    let subject = folder.subject();
+    let refs = slices(&queries);
     let frames: Vec<_> = refs
         .iter()
         .map(|query| vec![encode_protein_query_frame_with_seg(query, None)])
@@ -87,59 +68,26 @@ fn multi_query_candidate_contexts_and_order_match_ncbi() {
             )
         })
         .collect();
-    let trace = fs::read_to_string(format!("{root}query_context.tsv")).unwrap();
-    let expected_contexts: Vec<_> = trace
-        .lines()
-        .filter(|line| line.starts_with("QUERY_CONTEXT\t0\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            (
-                f[3].parse().unwrap(),
-                f[4].parse().unwrap(),
-                f[5].parse().unwrap(),
-                f[7] == "1",
-            )
-        })
-        .collect();
-    assert_eq!(actual_contexts, expected_contexts);
+    assert_eq!(
+        actual_contexts,
+        query_contexts(&folder.trace("query_context.tsv"))
+    );
 
-    let trace = fs::read_to_string(format!("{root}candidate.stderr")).unwrap();
-    let frame_order = [1, 2, 3, -1, -2, -3];
+    let trace = folder.trace("candidate.stderr");
     let expected: Vec<Seed> = trace
-        .lines()
-        .filter(|line| line.starts_with("CAND\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            Seed {
-                frame: frame_order[f[1].parse::<usize>().unwrap()],
-                chunk_offset: 0,
-                query_offset: f[3].parse().unwrap(),
-                subject_offset: f[4].parse().unwrap(),
-            }
-        })
+        .rows("CAND")
+        .iter()
+        .map(|row| row.seed(frame_call))
         .collect();
     let actual = preliminary_stages(
         &refs,
-        subject,
+        &subject,
         1,
         scan_profile(refs.len(), None, 13, false, ScoringMatrix::Blosum62, 3),
     )
     .unwrap()
     .seeds;
-    if actual != expected {
-        let first = actual
-            .iter()
-            .zip(&expected)
-            .position(|(left, right)| left != right)
-            .unwrap_or(actual.len().min(expected.len()));
-        panic!(
-            "first multi-query candidate difference at {first}: Rust={:?}, NCBI={:?}; counts Rust={} NCBI={}",
-            actual.get(first),
-            expected.get(first),
-            actual.len(),
-            expected.len()
-        );
-    }
+    assert_same_list("multi-query candidate", &actual, &expected);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:227-245,438-465:
@@ -148,13 +96,10 @@ fn multi_query_candidate_contexts_and_order_match_ncbi() {
 // the subject scanner emits global query offsets in its observed order.
 #[test]
 fn alternate_matrix_word2_candidates_and_contexts_match_ncbi() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/alternate_matrix_word2_20260924/"
-    );
-    let queries = read_fasta(&format!("{root}query.faa"));
-    let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
-    let refs: Vec<&[u8]> = queries.iter().map(|(_, seq)| seq.as_slice()).collect();
+    let folder = Folder::stage_c("alternate_matrix_word2_20260924");
+    let queries = folder.queries();
+    let subject = folder.subject();
+    let refs = slices(&queries);
     let frames: Vec<_> = refs
         .iter()
         .map(|query| vec![encode_protein_query_frame_with_seg(query, None)])
@@ -163,57 +108,29 @@ fn alternate_matrix_word2_candidates_and_contexts_match_ncbi() {
     let (lookup, contexts) =
         build_ncbi_lookup_for_profile(&frames, 16, &karlin, false, ScoringMatrix::Blosum45, 2);
     assert_eq!(lookup.word_length, 2);
-    let trace = fs::read_to_string(format!("{root}query_context.tsv")).unwrap();
-    let expected_contexts: Vec<_> = trace
-        .lines()
-        .filter(|line| line.starts_with("QUERY_CONTEXT\t0\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            (
-                f[3].parse::<usize>().unwrap(),
-                f[4].parse::<i32>().unwrap(),
-                f[5].parse::<usize>().unwrap(),
-                f[7] == "1",
-            )
-        })
-        .collect();
     let actual_contexts: Vec<_> = contexts
         .iter()
         .map(|ctx| (ctx.q_idx as usize, ctx.frame_base, ctx.aa_len, ctx.is_valid))
         .collect();
-    assert_eq!(actual_contexts, expected_contexts);
-    let trace = fs::read_to_string(format!("{root}candidate.stderr")).unwrap();
-    let frame_order = [1, 2, 3, -1, -2, -3];
+    assert_eq!(
+        actual_contexts,
+        query_contexts(&folder.trace("query_context.tsv"))
+    );
+    let trace = folder.trace("candidate.stderr");
     let expected: Vec<Seed> = trace
-        .lines()
-        .filter(|line| line.starts_with("CAND\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            Seed {
-                frame: frame_order[f[1].parse::<usize>().unwrap()],
-                chunk_offset: 0,
-                query_offset: f[3].parse().unwrap(),
-                subject_offset: f[4].parse().unwrap(),
-            }
-        })
+        .rows("CAND")
+        .iter()
+        .map(|row| row.seed(frame_call))
         .collect();
     let actual = preliminary_stages(
         &refs,
-        subject,
+        &subject,
         1,
         scan_profile(refs.len(), None, 16, false, ScoringMatrix::Blosum45, 2),
     )
     .unwrap()
     .seeds;
-    if actual != expected {
-        let first = actual
-            .iter()
-            .zip(&expected)
-            .position(|(left, right)| left != right)
-            .unwrap_or(actual.len().min(expected.len()));
-        panic!("first BLOSUM45/word-2 candidate difference at {first}: Rust={:?}, NCBI={:?}; counts Rust={} NCBI={}",
-            actual.get(first), expected.get(first), actual.len(), expected.len());
-    }
+    assert_same_list("BLOSUM45/word-2 candidate", &actual, &expected);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:427-474
@@ -222,24 +139,20 @@ fn alternate_matrix_word2_candidates_and_contexts_match_ncbi() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:767-775,804-812
 #[test]
 fn ncbi_preliminary_subject_frames_match_all_fixture_bytes() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/run_20260923/"
-    );
-    let records = read_fasta(&format!("{root}subjects.fna"));
+    let folder = Folder::stage_c("run_20260923");
+    let records = folder.fasta("subjects.fna");
     let by_id: HashMap<_, _> = records.iter().map(|(id, dna)| (id.as_str(), dna)).collect();
-    let query = &read_fasta(&format!("{root}query.faa"))[0].1;
+    let query = folder.query();
     let mut plans = HashMap::new();
-    let trace = fs::read_to_string(format!("{root}ncbi_frame_trace.tsv")).unwrap();
+    let trace = folder.trace("ncbi_frame_trace.tsv");
     let mut compared = 0;
-    for line in trace.lines().skip(1) {
-        let columns: Vec<_> = line.split('\t').collect();
-        let subject_id = columns[1];
-        let frame: i8 = columns[2].parse().unwrap();
+    for row in trace.table() {
+        let subject_id = row.str(1);
+        let frame: i8 = row.get(2);
         // The frames the search translates: the unit path's plan.
         let plan = plans.entry(subject_id).or_insert_with(|| {
             x_scan_plan(
-                &[query],
+                &[&query],
                 SubjectNt::Letters(by_id[subject_id]).into(),
                 1,
                 None,
@@ -256,16 +169,9 @@ fn ncbi_preliminary_subject_frames_match_all_fixture_bytes() {
             .unwrap()
         });
         let (index, actual) = x_frame_of(&plan.subject, frame);
-        let actual_hex: String = plan.subject.aa_seq(index)[1..=actual.aa_len]
-            .iter()
-            .map(|base| format!("{base:02x}"))
-            .collect();
-        assert_eq!(
-            actual.aa_len,
-            columns[3].parse::<usize>().unwrap(),
-            "{subject_id}/{frame}"
-        );
-        assert_eq!(actual_hex, columns[4], "{subject_id}/{frame}");
+        let actual_hex = hex(&plan.subject.aa_seq(index)[1..=actual.aa_len]);
+        assert_eq!(actual.aa_len, row.get::<usize>(3), "{subject_id}/{frame}");
+        assert_eq!(actual_hex, row.str(4), "{subject_id}/{frame}");
         compared += 1;
     }
     assert_eq!(compared, 78);
@@ -274,30 +180,26 @@ fn ncbi_preliminary_subject_frames_match_all_fixture_bytes() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:478-505
 #[test]
 fn ncbi_all_candidates_match_in_set_and_order() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/run_20260923/"
-    );
-    let query = &read_fasta(&format!("{root}query.faa"))[0].1;
-    let records = read_fasta(&format!("{root}subjects.fna"));
-    let trace = fs::read_to_string(format!("{root}ncbi_candidates.tsv")).unwrap();
+    let folder = Folder::stage_c("run_20260923");
+    let query = folder.query();
+    let records = folder.fasta("subjects.fna");
+    let trace = folder.trace("ncbi_candidates.tsv");
     let expected: Vec<_> = trace
-        .lines()
-        .skip(1)
-        .map(|line| {
-            let fields: Vec<_> = line.split('\t').collect();
+        .table()
+        .iter()
+        .map(|row| {
             (
-                fields[1].to_string(),
-                fields[2].parse::<i8>().unwrap(),
-                fields[4].parse::<u32>().unwrap(),
-                fields[5].parse::<u32>().unwrap(),
+                row.str(1).to_string(),
+                row.get::<i8>(2),
+                row.get::<u32>(4),
+                row.get::<u32>(5),
             )
         })
         .collect();
     let mut actual = Vec::new();
     for (id, subject) in &records {
         let seeds = preliminary_stages(
-            &[query],
+            &[&query],
             subject,
             1,
             scan_profile(1, None, 13, false, ScoringMatrix::Blosum62, 3),
@@ -322,30 +224,26 @@ fn ncbi_all_candidates_match_in_set_and_order() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/masksubj.inl:51-59
 #[test]
 fn ncbi_lowercase_mask_candidates_match_in_set_and_order() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/lowercase_20260923/"
-    );
-    let query = &read_fasta(&format!("{root}query.faa"))[0].1;
-    let records = read_fasta(&format!("{root}subjects.fna"));
-    let trace = fs::read_to_string(format!("{root}ncbi_candidates.tsv")).unwrap();
+    let folder = Folder::stage_c("lowercase_20260923");
+    let query = folder.query();
+    let records = folder.fasta("subjects.fna");
+    let trace = folder.trace("ncbi_candidates.tsv");
     let expected: Vec<_> = trace
-        .lines()
-        .skip(1)
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
+        .table()
+        .iter()
+        .map(|row| {
             (
-                f[1].to_string(),
-                f[2].parse::<i8>().unwrap(),
-                f[4].parse::<u32>().unwrap(),
-                f[5].parse::<u32>().unwrap(),
+                row.str(1).to_string(),
+                row.get::<i8>(2),
+                row.get::<u32>(4),
+                row.get::<u32>(5),
             )
         })
         .collect();
     let mut actual = Vec::new();
     for (id, subject) in &records {
         for seed in preliminary_stages(
-            &[query],
+            &[&query],
             subject,
             1,
             scan_profile(1, None, 13, true, ScoringMatrix::Blosum62, 3),
@@ -361,15 +259,7 @@ fn ncbi_lowercase_mask_candidates_match_in_set_and_order() {
             ));
         }
     }
-    if actual != expected {
-        let first = actual
-            .iter()
-            .zip(&expected)
-            .position(|(left, right)| left != right)
-            .unwrap_or(actual.len().min(expected.len()));
-        panic!("first lowercase candidate mismatch at {first}: Rust={:?}, NCBI={:?}; counts Rust={} NCBI={}",
-               actual.get(first), expected.get(first), actual.len(), expected.len());
-    }
+    assert_same_list("lowercase candidate", &actual, &expected);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:427-474
@@ -377,16 +267,13 @@ fn ncbi_lowercase_mask_candidates_match_in_set_and_order() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:492-505
 #[test]
 fn ncbi_ambiguity_spectrum_frames_and_candidates_match() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/ambiguity_20260923/"
-    );
-    let query = &read_fasta(&format!("{root}query.faa"))[0].1;
-    let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
+    let folder = Folder::stage_c("ambiguity_20260923");
+    let query = folder.query();
+    let subject = folder.subject();
     // The frames the search translates: the unit path's plan.
     let plan = x_scan_plan(
-        &[query],
-        SubjectNt::Letters(subject).into(),
+        &[&query],
+        SubjectNt::Letters(&subject).into(),
         1,
         None,
         13,
@@ -400,33 +287,22 @@ fn ncbi_ambiguity_spectrum_frames_and_candidates_match() {
     )
     .unwrap()
     .unwrap();
-    let frame_trace = fs::read_to_string(format!("{root}ncbi_frame_trace.tsv")).unwrap();
-    for line in frame_trace.lines().skip(1) {
-        let f: Vec<_> = line.split('\t').collect();
-        let frame: i8 = f[2].parse().unwrap();
+    let frame_trace = folder.trace("ncbi_frame_trace.tsv");
+    for row in frame_trace.table() {
+        let frame: i8 = row.get(2);
         let (index, actual) = x_frame_of(&plan.subject, frame);
-        let hex: String = plan.subject.aa_seq(index)[1..=actual.aa_len]
-            .iter()
-            .map(|base| format!("{base:02x}"))
-            .collect();
-        assert_eq!(hex, f[4], "frame {frame}");
+        let actual_hex = hex(&plan.subject.aa_seq(index)[1..=actual.aa_len]);
+        assert_eq!(actual_hex, row.str(4), "frame {frame}");
     }
-    let trace = fs::read_to_string(format!("{root}ncbi_candidates.tsv")).unwrap();
+    let trace = folder.trace("ncbi_candidates.tsv");
     let expected: Vec<_> = trace
-        .lines()
-        .skip(1)
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            (
-                f[2].parse::<i8>().unwrap(),
-                f[4].parse::<u32>().unwrap(),
-                f[5].parse::<u32>().unwrap(),
-            )
-        })
+        .table()
+        .iter()
+        .map(|row| (row.get::<i8>(2), row.get::<u32>(4), row.get::<u32>(5)))
         .collect();
     let actual: Vec<_> = preliminary_stages(
-        &[query],
-        subject,
+        &[&query],
+        &subject,
         1,
         scan_profile(1, None, 13, false, ScoringMatrix::Blosum62, 3),
     )
@@ -443,26 +319,22 @@ fn ncbi_ambiguity_spectrum_frames_and_candidates_match() {
 // New NCBI -outfmt 6 output supplies the frame and aligned subject AA.
 #[test]
 fn six_frame_translation_and_seed_coverage() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/run_20260923/"
-    );
-    let query = &read_fasta(&format!("{root}query.faa"))[0].1;
-    let records = read_fasta(&format!("{root}subjects.fna"));
+    let folder = Folder::stage_c("run_20260923");
+    let query = folder.query();
+    let records = folder.fasta("subjects.fna");
     let by_id: HashMap<_, _> = records.iter().map(|(id, dna)| (id.as_str(), dna)).collect();
-    let output = fs::read_to_string(format!("{root}raw_isolation_fields.out")).unwrap();
+    let output = folder.trace("raw_isolation_fields.out");
     let mut frames_checked = 0;
-    for line in output.lines() {
-        let fields: Vec<_> = line.split('\t').collect();
-        let subject_id = fields[1];
+    for row in output.lines() {
+        let subject_id = row.str(1);
         if !(subject_id.starts_with("plus") || subject_id.starts_with("minus")) {
             continue;
         }
-        let expected_frame: i8 = fields[7].parse().unwrap();
+        let expected_frame: i8 = row.get(7);
         let subject = by_id[subject_id];
         // The frames the search translates: the unit path's plan.
         let plan = x_scan_plan(
-            &[query],
+            &[&query],
             SubjectNt::Letters(subject).into(),
             1,
             None,
@@ -482,9 +354,12 @@ fn six_frame_translation_and_seed_coverage() {
             .iter()
             .map(|&aa| ncbistdaa_to_ascii(aa))
             .collect();
-        assert!(translated.contains(fields[9]), "{subject_id}: {translated}");
+        assert!(
+            translated.contains(row.str(9)),
+            "{subject_id}: {translated}"
+        );
         let seeds = preliminary_stages(
-            &[query],
+            &[&query],
             subject,
             1,
             scan_profile(1, None, 13, false, ScoringMatrix::Blosum62, 3),
@@ -508,26 +383,22 @@ fn six_frame_translation_and_seed_coverage() {
 // unambiguous saved pair must exist in the Rust scan for the same frame.
 #[test]
 fn ncbi_saved_init_seeds_exist_in_rust_word_scan() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/run_20260923/"
-    );
-    let query = &read_fasta(&format!("{root}query.faa"))[0].1;
-    let records = read_fasta(&format!("{root}subjects.fna"));
+    let folder = Folder::stage_c("run_20260923");
+    let query = folder.query();
+    let records = folder.fasta("subjects.fna");
     let by_id: HashMap<_, _> = records.iter().map(|(id, dna)| (id.as_str(), dna)).collect();
-    let trace = fs::read_to_string(format!("{root}ncbi_init_trace.tsv")).unwrap();
+    let trace = folder.trace("ncbi_init_trace.tsv");
     let mut compared = 0;
-    for line in trace.lines().skip(1) {
-        let fields: Vec<_> = line.split('\t').collect();
-        let subject_id = fields[1];
+    for row in trace.table() {
+        let subject_id = row.str(1);
         if subject_id == "ambiguous" {
             continue;
         }
-        let frame: i8 = fields[2].parse().unwrap();
-        let q_seed: u32 = fields[4].parse().unwrap();
-        let s_seed: u32 = fields[5].parse().unwrap();
+        let frame: i8 = row.get(2);
+        let q_seed: u32 = row.get(4);
+        let s_seed: u32 = row.get(5);
         let seeds = preliminary_stages(
-            &[query],
+            &[&query],
             by_id[subject_id],
             1,
             scan_profile(1, None, 13, false, ScoringMatrix::Blosum62, 3),
@@ -548,23 +419,20 @@ fn ncbi_saved_init_seeds_exist_in_rust_word_scan() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_filter.c:1381
 #[test]
 fn seg_suppresses_low_complexity_query_seeds() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/run_20260923/"
-    );
-    let query = &read_fasta(&format!("{root}query_low.faa"))[0].1;
-    let subject = &read_fasta(&format!("{root}low_subject.fna"))[0].1;
+    let folder = Folder::stage_c("run_20260923");
+    let query = folder.fasta("query_low.faa").remove(0).1;
+    let subject = folder.fasta("low_subject.fna").remove(0).1;
     let unmasked = preliminary_stages(
-        &[query],
-        subject,
+        &[&query],
+        &subject,
         1,
         scan_profile(1, None, 13, false, ScoringMatrix::Blosum62, 3),
     )
     .unwrap()
     .seeds;
     let masked = preliminary_stages(
-        &[query],
-        subject,
+        &[&query],
+        &subject,
         1,
         scan_profile(
             1,
@@ -584,44 +452,26 @@ fn seg_suppresses_low_complexity_query_seeds() {
     );
     assert!(!unmasked.is_empty());
     assert!(masked.is_empty());
-    assert!(fs::read(format!("{root}low_query_seg_on.out"))
-        .unwrap()
-        .is_empty());
-    assert!(!fs::read(format!("{root}low_query_seg_off.out"))
-        .unwrap()
-        .is_empty());
+    assert!(folder.text("low_query_seg_on.out").is_empty());
+    assert!(!folder.text("low_query_seg_off.out").is_empty());
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:747-775,804-841
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:478-505
 #[test]
 fn code32_api_oracle_candidates_match_in_set_and_order() {
-    let fixture = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_a/fixtures/"
-    );
-    let trace_root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/code32_20260923/"
-    );
-    let query = &read_fasta(&format!("{fixture}query.faa"))[0].1;
-    let subject = &read_fasta(&format!("{fixture}subject_code32.fna"))[0].1;
-    let trace = fs::read_to_string(format!("{trace_root}ncbi_candidates.tsv")).unwrap();
+    let fixture = Folder::new("tlosan_stage_a/fixtures");
+    let query = fixture.query();
+    let subject = fixture.fasta("subject_code32.fna").remove(0).1;
+    let trace = Folder::stage_c("code32_20260923").trace("ncbi_candidates.tsv");
     let expected: Vec<_> = trace
-        .lines()
-        .skip(1)
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            (
-                f[0].parse::<i8>().unwrap(),
-                f[2].parse::<u32>().unwrap(),
-                f[3].parse::<u32>().unwrap(),
-            )
-        })
+        .table()
+        .iter()
+        .map(|row| (row.get::<i8>(0), row.get::<u32>(2), row.get::<u32>(3)))
         .collect();
     let actual: Vec<_> = preliminary_stages(
-        &[query],
-        subject,
+        &[&query],
+        &subject,
         32,
         scan_profile(1, None, 13, false, ScoringMatrix::Blosum62, 3),
     )
@@ -637,23 +487,20 @@ fn code32_api_oracle_candidates_match_in_set_and_order() {
 // NCBI reference (598d8ae6): c++/src/objects/seqfeat/gc.prt:340-347
 #[test]
 fn code_32_changes_search_words_and_ambiguity_resolves() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_a/fixtures/"
-    );
-    let query = &read_fasta(&format!("{root}query.faa"))[0].1;
-    let subject = &read_fasta(&format!("{root}subject_code32.fna"))[0].1;
+    let fixture = Folder::new("tlosan_stage_a/fixtures");
+    let query = fixture.query();
+    let subject = fixture.fasta("subject_code32.fna").remove(0).1;
     let code1 = preliminary_stages(
-        &[query],
-        subject,
+        &[&query],
+        &subject,
         1,
         scan_profile(1, None, 13, false, ScoringMatrix::Blosum62, 3),
     )
     .unwrap()
     .seeds;
     let code32 = preliminary_stages(
-        &[query],
-        subject,
+        &[&query],
+        &subject,
         32,
         scan_profile(1, None, 13, false, ScoringMatrix::Blosum62, 3),
     )
@@ -669,14 +516,14 @@ fn code_32_changes_search_words_and_ambiguity_resolves() {
         .iter()
         .any(|seed| seed.frame == 1 && seed.query_offset == 0 && seed.subject_offset == 0));
     assert!(preliminary_stages(
-        &[query],
+        &[&query],
         b"ATN",
         32,
         scan_profile(1, None, 13, false, ScoringMatrix::Blosum62, 3)
     )
     .is_ok());
     assert!(preliminary_stages(
-        &[query],
+        &[&query],
         b"atg",
         32,
         scan_profile(1, None, 13, false, ScoringMatrix::Blosum62, 3)
@@ -691,27 +538,10 @@ fn code_32_changes_search_words_and_ambiguity_resolves() {
 // scansub emits every pair in frame/chunk order over both long chunks.
 #[test]
 fn long_multi_query_every_candidate_and_context_matches_ncbi() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/"
-    );
-    let fixture = format!("{root}long_multi_query_20260924/");
-    let queries = read_fasta(&format!("{fixture}query.faa"));
-    let refs: Vec<&[u8]> = queries.iter().map(|(_, seq)| seq.as_slice()).collect();
-    let plus1 = read_fasta(&format!("{root}run_20260923/subjects.fna"))
-        .into_iter()
-        .find(|(id, _)| id == "plus1")
-        .unwrap()
-        .1;
-    let mut subject = Vec::with_capacity(15_000_962);
-    for _ in 0..4_999_950 {
-        subject.extend_from_slice(b"ATG");
-    }
-    subject.extend_from_slice(&plus1);
-    for _ in 0..250 {
-        subject.extend_from_slice(b"ATG");
-    }
-    assert_eq!(subject.len(), 15_000_962);
+    let folder = Folder::stage_c("long_multi_query_20260924");
+    let queries = folder.queries();
+    let refs = slices(&queries);
+    let subject = long_subject();
     let frames: Vec<_> = refs
         .iter()
         .map(|query| vec![encode_protein_query_frame_with_seg(query, None)])
@@ -722,44 +552,28 @@ fn long_multi_query_every_candidate_and_context_matches_ncbi() {
         .iter()
         .map(|c| (c.q_idx as usize, c.frame_base, c.aa_len, c.is_valid))
         .collect();
-    let gapped_trace = fs::read_to_string(format!("{fixture}gapped_events.tsv")).unwrap();
-    let expected_contexts: Vec<_> = gapped_trace
-        .lines()
-        .filter(|line| line.starts_with("QUERY_CONTEXT\t0\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            (
-                f[3].parse().unwrap(),
-                f[4].parse().unwrap(),
-                f[5].parse().unwrap(),
-                f[7] == "1",
-            )
-        })
-        .collect();
+    let gapped_trace = folder.trace("gapped_events.tsv");
+    let expected_contexts = query_contexts(&gapped_trace);
     assert_eq!(actual_contexts, expected_contexts);
     assert_eq!(
         actual_contexts,
         [(0, 0, 120, true), (1, 121, 70, true), (2, 192, 120, false)]
     );
-    let trace = fs::read_to_string(format!("{fixture}candidate.stderr")).unwrap();
-    assert_eq!(
-        trace.lines().filter(|l| l.starts_with("PARAM\t")).count(),
-        12
-    );
-    assert_eq!(trace.lines().filter(|l| l.starts_with("END\t")).count(), 12);
+    let trace = folder.trace("candidate.stderr");
+    assert_eq!(trace.rows("PARAM").len(), 12);
+    assert_eq!(trace.rows("END").len(), 12);
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:478-505:
     // scansub reads the same per-call scan
     // parameters and chunk state before returning each ordered pair.
     let params: Vec<_> = trace
-        .lines()
-        .filter(|l| l.starts_with("PARAM\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
+        .rows("PARAM")
+        .iter()
+        .map(|row| {
             (
-                f[1].parse::<usize>().unwrap(),
-                f[2].parse::<i32>().unwrap(),
-                f[3].parse::<i32>().unwrap(),
-                f[4].parse::<i32>().unwrap(),
+                row.get::<usize>(1),
+                row.get::<i32>(2),
+                row.get::<i32>(3),
+                row.get::<i32>(4),
             )
         })
         .collect();
@@ -767,19 +581,11 @@ fn long_multi_query_every_candidate_and_context_matches_ncbi() {
     for (call, row) in params.iter().enumerate() {
         assert_eq!(*row, (call, 16, 16, 28));
     }
-    let frame_order = [1, 2, 3, -1, -2, -3];
-    let chunk_rows = fs::read_to_string(format!("{fixture}frame_chunks.tsv")).unwrap();
+    let chunk_rows = folder.trace("frame_chunks.tsv");
     let observed_chunks: Vec<_> = chunk_rows
-        .lines()
-        .filter(|line| line.starts_with("FRAME_CHUNK\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            (
-                f[1].parse::<usize>().unwrap(),
-                f[2].parse::<i8>().unwrap(),
-                f[3].parse::<usize>().unwrap(),
-            )
-        })
+        .rows("FRAME_CHUNK")
+        .iter()
+        .map(|row| (row.get::<usize>(1), row.get::<i8>(2), row.get::<usize>(3)))
         .collect();
     assert_eq!(observed_chunks.len(), 12);
     for (call, row) in observed_chunks.iter().enumerate() {
@@ -787,38 +593,25 @@ fn long_multi_query_every_candidate_and_context_matches_ncbi() {
             *row,
             (
                 call,
-                frame_order[call / 2],
+                FRAMES[call / 2],
                 if call % 2 == 0 { 5_000_000 } else { 420 }
             )
         );
     }
     let mut candidate_counts = [0usize; 12];
-    let expected: Vec<_> = trace
-        .lines()
-        .filter(|l| l.starts_with("CAND\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            let call: usize = f[1].parse().unwrap();
-            candidate_counts[call] += 1;
-            Seed {
-                frame: frame_order[call / 2],
-                chunk_offset: if call.is_multiple_of(2) { 0 } else { 4_999_900 },
-                query_offset: f[3].parse().unwrap(),
-                subject_offset: f[4].parse().unwrap(),
-            }
+    let expected: Vec<Seed> = trace
+        .rows("CAND")
+        .iter()
+        .map(|row| {
+            candidate_counts[row.call()] += 1;
+            row.seed(long_chunk_call)
         })
         .collect();
     assert_eq!(expected.len(), 394);
     let ends: Vec<_> = trace
-        .lines()
-        .filter(|l| l.starts_with("END\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            (
-                f[1].parse::<usize>().unwrap(),
-                f[2].parse::<usize>().unwrap(),
-            )
-        })
+        .rows("END")
+        .iter()
+        .map(|row| (row.get::<usize>(1), row.get::<usize>(2)))
         .collect();
     assert_eq!(ends.len(), 12);
     for (call, row) in ends.iter().enumerate() {
@@ -833,15 +626,7 @@ fn long_multi_query_every_candidate_and_context_matches_ncbi() {
     )
     .unwrap()
     .seeds;
-    if actual != expected {
-        let first = actual
-            .iter()
-            .zip(&expected)
-            .position(|(left, right)| left != right)
-            .unwrap_or(actual.len().min(expected.len()));
-        panic!("first long multi-query candidate difference at {first}: Rust={:?}, NCBI={:?}; counts Rust={} NCBI={}",
-               actual.get(first), expected.get(first), actual.len(), expected.len());
-    }
+    assert_same_list("long multi-query candidate", &actual, &expected);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:804-841:
@@ -849,61 +634,24 @@ fn long_multi_query_every_candidate_and_context_matches_ncbi() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-505:
 #[test]
 fn long_subject_every_candidate_matches_ncbi_in_chunk_order() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/"
-    );
-    let inserts = read_fasta(&format!("{root}run_20260923/subjects.fna"));
-    let plus1 = &inserts.iter().find(|(id, _)| id == "plus1").unwrap().1;
-    let frame_order = [1, 2, 3, -1, -2, -3];
+    let plus1 = Folder::stage_c("run_20260923").subject_named("plus1");
+    let ordered = Folder::stage_c("ordered_candidates_20260924");
     for (fixture, mask_lowercase) in [
         ("long_chunk_20260924", false),
         ("masked_chunk_boundary_20260924", true),
     ] {
-        let query = &read_fasta(&format!("{root}{fixture}/query.faa"))[0].1;
-        let mut subject = Vec::with_capacity(15_000_962);
-        for _ in 0..4_999_950 {
-            subject.extend_from_slice(b"ATG");
-        }
-        subject.extend_from_slice(plus1);
-        for _ in 0..250 {
-            subject.extend_from_slice(b"ATG");
-        }
-        assert_eq!(subject.len(), 15_000_962);
+        let query = Folder::stage_c(fixture).query();
+        let mut subject = long_subject();
         if mask_lowercase {
             subject[14_999_700..15_000_000].make_ascii_lowercase();
         }
-        let trace = fs::read_to_string(format!(
-            "{root}ordered_candidates_20260924/{fixture}.stderr"
-        ))
-        .unwrap();
-        assert_eq!(
-            trace
-                .lines()
-                .filter(|line| line.starts_with("PARAM\t"))
-                .count(),
-            12
-        );
-        assert_eq!(
-            trace
-                .lines()
-                .filter(|line| line.starts_with("END\t"))
-                .count(),
-            12
-        );
-        let expected: Vec<_> = trace
-            .lines()
-            .filter(|line| line.starts_with("CAND\t"))
-            .map(|line| {
-                let f: Vec<_> = line.split('\t').collect();
-                let call: usize = f[1].parse().unwrap();
-                Seed {
-                    frame: frame_order[call / 2],
-                    chunk_offset: if call.is_multiple_of(2) { 0 } else { 4_999_900 },
-                    query_offset: f[3].parse().unwrap(),
-                    subject_offset: f[4].parse().unwrap(),
-                }
-            })
+        let trace = ordered.trace(&format!("{fixture}.stderr"));
+        assert_eq!(trace.rows("PARAM").len(), 12);
+        assert_eq!(trace.rows("END").len(), 12);
+        let expected: Vec<Seed> = trace
+            .rows("CAND")
+            .iter()
+            .map(|row| row.seed(long_chunk_call))
             .collect();
         let actual = preliminary_stages(
             &[query.as_slice()],
@@ -913,17 +661,7 @@ fn long_subject_every_candidate_matches_ncbi_in_chunk_order() {
         )
         .unwrap()
         .seeds;
-        if actual != expected {
-            let first = actual
-                .iter()
-                .zip(&expected)
-                .position(|(left, right)| left != right)
-                .unwrap_or(actual.len().min(expected.len()));
-            panic!(
-                "{fixture}: first candidate difference at {first}: Rust={:?}, NCBI={:?}; counts Rust={} NCBI={}",
-                actual.get(first), expected.get(first), actual.len(), expected.len()
-            );
-        }
+        assert_same_list(&format!("{fixture} candidate"), &actual, &expected);
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:246-264,478-500,804-841:
     // s_GetNextSubjectChunk skips a middle chunk with no soft range;
@@ -932,39 +670,29 @@ fn long_subject_every_candidate_matches_ncbi_in_chunk_order() {
         ("no_range_middle_20260924", false),
         ("no_range_two_hits_20260924", true),
     ] {
-        let query = &read_fasta(&format!("{root}{fixture}/query.faa"))[0].1;
+        let folder = Folder::stage_c(fixture);
+        let query = folder.query();
         let mut subject = if early_hit {
-            let mut nt = b"ATG".repeat(4_998_450);
-            nt.extend_from_slice(plus1);
+            let mut nt = atg_around(&plus1, 4_998_450, 0);
             nt.push(b'A');
-            nt.extend_from_slice(&b"ATG".repeat(10_000_050 - 4_998_450 - 121));
-            nt.extend_from_slice(plus1);
+            nt.extend(atg_around(&plus1, 10_000_050 - 4_998_450 - 121, 250));
             nt
         } else {
-            let mut nt = b"ATG".repeat(10_000_050);
-            nt.extend_from_slice(plus1);
-            nt
+            atg_around(&plus1, 10_000_050, 250)
         };
-        subject.extend_from_slice(&b"ATG".repeat(250));
         assert_eq!(subject.len(), 30_001_262);
         subject[14_997_000..30_000_000].make_ascii_lowercase();
-        let trace = fs::read_to_string(format!(
-            "{root}ordered_candidates_20260924/{fixture}.stderr"
-        ))
-        .unwrap();
+        let trace = ordered.trace(&format!("{fixture}.stderr"));
         let frames = [1, 1, 2, 2, 3, 3, -1, -1, -1, -2, -2, -2, -3, -3, -3];
         let offsets = [
             0, 9_999_800, 0, 9_999_800, 0, 9_999_800, 0, 4_999_900, 9_999_800, 0, 4_999_900,
             9_999_800, 0, 4_999_900, 9_999_800,
         ];
-        let range_trace = fs::read_to_string(format!("{root}{fixture}/chunk_ranges.tsv")).unwrap();
+        let range_trace = folder.trace("chunk_ranges.tsv");
         let calls: Vec<_> = range_trace
-            .lines()
-            .filter(|line| line.starts_with("RANGE_CALL\t"))
-            .map(|line| {
-                let f: Vec<_> = line.split('\t').collect();
-                (f[2].parse::<i8>().unwrap(), f[3].parse::<usize>().unwrap())
-            })
+            .rows("RANGE_CALL")
+            .iter()
+            .map(|row| (row.get::<i8>(2), row.get::<usize>(3)))
             .collect();
         assert_eq!(calls.len(), 15);
         for (call, (frame, length)) in calls.iter().enumerate() {
@@ -978,33 +706,12 @@ fn long_subject_every_candidate_matches_ncbi_in_chunk_order() {
                 }
             );
         }
-        assert_eq!(
-            trace
-                .lines()
-                .filter(|line| line.starts_with("PARAM\t"))
-                .count(),
-            15
-        );
-        assert_eq!(
-            trace
-                .lines()
-                .filter(|line| line.starts_with("END\t"))
-                .count(),
-            15
-        );
-        let expected: Vec<_> = trace
-            .lines()
-            .filter(|line| line.starts_with("CAND\t"))
-            .map(|line| {
-                let f: Vec<_> = line.split('\t').collect();
-                let call: usize = f[1].parse().unwrap();
-                Seed {
-                    frame: frames[call],
-                    chunk_offset: offsets[call],
-                    query_offset: f[3].parse().unwrap(),
-                    subject_offset: f[4].parse().unwrap(),
-                }
-            })
+        assert_eq!(trace.rows("PARAM").len(), 15);
+        assert_eq!(trace.rows("END").len(), 15);
+        let expected: Vec<Seed> = trace
+            .rows("CAND")
+            .iter()
+            .map(|row| row.seed(|call| (frames[call], offsets[call])))
             .collect();
         let actual = preliminary_stages(
             &[query.as_slice()],
@@ -1014,17 +721,7 @@ fn long_subject_every_candidate_matches_ncbi_in_chunk_order() {
         )
         .unwrap()
         .seeds;
-        if actual != expected {
-            let first = actual
-                .iter()
-                .zip(&expected)
-                .position(|(left, right)| left != right)
-                .unwrap_or(actual.len().min(expected.len()));
-            panic!(
-                "{fixture}: first candidate difference at {first}: Rust={:?}, NCBI={:?}; counts Rust={} NCBI={}",
-                actual.get(first), expected.get(first), actual.len(), expected.len()
-            );
-        }
+        assert_same_list(&format!("{fixture} candidate"), &actual, &expected);
     }
 }
 
@@ -1052,18 +749,11 @@ fn unmasked_long_translated_chunks_match_ncbi_wordfinder_calls() {
             TranslatedChunk::new(4_999_900, 101),
         ]
     );
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/long_chunk_20260924/frame_chunks.tsv"
-    );
-    let trace = fs::read_to_string(path).unwrap();
+    let trace = Folder::stage_c("long_chunk_20260924").trace("frame_chunks.tsv");
     let observed: Vec<(i8, usize)> = trace
-        .lines()
-        .filter(|line| line.starts_with("FRAME_CHUNK\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            (f[2].parse().unwrap(), f[3].parse().unwrap())
-        })
+        .rows("FRAME_CHUNK")
+        .iter()
+        .map(|row| (row.get(2), row.get(3)))
         .collect();
     let expected: Vec<_> = [1, 2, 3, -1, -2, -3]
         .into_iter()
@@ -2034,6 +1724,39 @@ fn x_scan_unit_reads_a_range_before_its_chunk_at_the_chunk_s_offsets() {
     // (19, 19), raised to the word at the frame's last letter: none (it holds the NULLB after the
     // frame); (19, -6): none; (-8, 20): frame 2 to 27.
     assert_eq!(scan(2, 8), at_chunk(2..=27));
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:264-266 (GetOffsetArraySize)
+// Not a port of an NCBI unit case: a plan's offset array holds `X_PAIR_ROOM` + the longest chain
+// entries, at most 1024 x the longest chain. A query of one repeated letter puts all its words in
+// the same cells, so the longest chain is the number of its words.
+#[test]
+fn a_plan_has_room_for_x_pair_room_and_the_longest_chain() {
+    let subject = x_test_subject(300);
+    for (chain, entries) in [(10, 10_240), (32, 32_768), (33, 32_801), (200, 32_968)] {
+        let query = vec![b'W'; chain + 2];
+        let plan = x_scan_plan(
+            &[query.as_slice()],
+            SubjectNt::Letters(&subject).into(),
+            1,
+            None,
+            13,
+            false,
+            ScoringMatrix::Blosum62,
+            3,
+            &std::sync::OnceLock::new(),
+            &Default::default(),
+            None,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        let XPlanLookup::Aa(table) = &plan.lookup else {
+            panic!("the standard table of word size 3")
+        };
+        assert_eq!(table.longest_chain as usize, chain);
+        assert_eq!(plan.pair_capacity, entries, "longest chain {chain}");
+    }
 }
 
 // No NCBI counterpart (LOSAT_X_TBNPAGES): the plan of `subject` (subject `oid` of `side`), for the

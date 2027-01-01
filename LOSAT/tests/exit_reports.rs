@@ -781,11 +781,6 @@ fn each_listed_variable_alone_still_writes_its_report() {
             "[X_BNTBRANGE] sequences in ranges ",
         ),
         (
-            "LOSAT_X_BXDIAGSHADOW",
-            "1",
-            "[X_SHADOW] BXDIAG subjects_compared=",
-        ),
-        (
             "LOSAT_X_BXSUBJFLOWSHADOW",
             "1",
             "[X_SHADOW] BXSUBJFLOW tasks_compared=",

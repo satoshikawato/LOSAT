@@ -156,11 +156,6 @@ impl PackedSide<'_> {
         self.letters.get(index).map(PackedNucleotide::len)
     }
 
-    /// Whether the side holds a pushed record, which keeps its caller's local ID.
-    pub(crate) fn has_pushed(&self) -> bool {
-        self.read < self.letters.len()
-    }
-
     /// The local ID that `record`, record `ordinal` of the side, has as a query: `Query_N` for a
     /// record that the reader read, which holds the ID it has as a subject, and a pushed record's
     /// own.

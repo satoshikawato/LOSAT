@@ -2306,7 +2306,8 @@ most 9 in BLOSUM62).
   `PR/followups/rps_lcl_query_title.md`'s fixture, `tests/fasta/rps/col_qp.faa` the protein of it, `col_qn.fna` its
   back-translation). Rows `db.rps.of11.col` and `db.rpstbn.of11.col` are NCBI's archive; `db.rps.of5col` and `db.rps.of15col` NCBI's
   BLAST XML and JSON, which show the query's Bioseq for the entry (line RG item X7-2c); `db.rpstbn.rej.of15col` is
-  RPSTBLASTN's JSON with the profile as itself (NCBI's own run stops with an exception after half a document). The files keep their original names
+  RPSTBLASTN's JSON with the profile as itself (NCBI's own run ends with exit status 0 and an empty document,
+  `{ "BlastOutput2": [ ] }`, the exception on standard error). The files keep their original names
   (`rpscol`): the `.pin` and the `.aux` name them.
 - `rpscoltax` (PS15a-2, review S1): `rpscol`'s profile made again with the taxid 9606: only its
   `.phr`, `.pin`, `.pdb`, `.pot` and `.ptf` are here (the `.pin` names the `.pdb`, so the files keep that name); a row's

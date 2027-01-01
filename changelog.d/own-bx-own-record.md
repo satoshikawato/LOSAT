@@ -8,4 +8,5 @@
   `-db_soft_mask` and `-db_hard_mask`, lower case marks the hit's own masked letters. Scores, E-values, coordinates and the
   hits found do not change. In the library, `blastx` and `tblastx` no longer refuse a `-parse_deflines` query whose ID a
   subject has. Where one hit shows several copies of one record, `blastx`, `rpstblastn` and `tblastx` write the messages about
-  a damaged taxonomy database for the copy that the hit names alone, as NCBI BLAST+ does ([record](docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2707.md)).
+  a damaged taxonomy database for the copy that the hit names alone, as NCBI BLAST+ does; a table with tax IDs or taxonomy
+  names shows them for each copy, and keeps the messages of each ([record](docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2707.md)).

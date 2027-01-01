@@ -1803,10 +1803,9 @@ fn matches_any_input(
     ) {
         return true;
     }
-    inputs
-        .mb_index
-        .as_ref()
-        .is_some_and(|index| matches_mb_index(candidates, index, &volumes_of, &search_path))
+    inputs.mb_index.as_ref().is_some_and(|index| {
+        matches_mb_index(candidates, index, &volumes_of, &search_path, inputs.db_use)
+    })
 }
 
 /// The sequence types tried when resolving a BLAST database for `program` (`SeqDb::open_in` /
@@ -2016,18 +2015,19 @@ fn matches_mb_index(
     index: &MbIndexNames,
     volumes_of: &[(&OsStr, Vec<Vec<u8>>)],
     search_path: &SearchPath,
+    db_use: DbUse,
 ) -> bool {
     match index {
         MbIndexNames::OldStyle(names) => names
             .iter()
-            .any(|name| matches_old_style_index(candidates, name, search_path)),
+            .any(|name| matches_old_style_index(candidates, name, search_path, db_use)),
         MbIndexNames::NewStyle(dbs) => dbs.iter().any(|db| {
             let volumes = volumes_of
                 .iter()
                 .find(|(name, _)| *name == db.as_os_str())
                 .map_or(&[][..], |(_, volumes)| volumes.as_slice());
             matches_new_style_index(candidates, volumes, search_path, files::LineEnds::HOST)
-                || matches_old_style_index(candidates, db, search_path)
+                || matches_old_style_index(candidates, db, search_path, db_use)
         }),
     }
 }
@@ -2073,11 +2073,13 @@ fn matches_new_style_index(
 /// Whether any candidate `-logfile` path matches an old-style MegaBLAST index volume that the
 /// loader looks for along `search_path` for the value `index_name` (`old_style_names`: every
 /// volume of each name's range, `<base>.NN.idx`, 00 to 99 by default); the loader refuses a range
-/// that it never finishes before it looks for that name's volumes.
+/// that it never finishes before it looks for that name's volumes. Also the files that finding the
+/// database of each name checks or reads (`BlastnDatabase::volumes_of_name`).
 fn matches_old_style_index(
     candidates: &[LogTarget],
     index_name: &OsStr,
     search_path: &SearchPath,
+    db_use: DbUse,
 ) -> bool {
     let bytes = crate::utils::os_bytes::os_str_bytes(index_name);
     for name in old_style_names(&bytes) {
@@ -2089,6 +2091,11 @@ fn matches_old_style_index(
             if matches_bytes_path(candidates, &target) {
                 return true;
             }
+        }
+        let read = SeqDb::read_paths(name.base(), SeqType::Nucleotide, search_path, db_use);
+        let mut looked_up = read.files.iter().take(read.looked_up);
+        if looked_up.any(|file| matches_bytes_path(candidates, file)) {
+            return true;
         }
     }
     false

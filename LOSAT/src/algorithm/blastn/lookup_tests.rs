@@ -1,6 +1,7 @@
 //! Unit tests for blastn/lookup.rs
 
 use crate::algorithm::blastn::lookup::reverse_complement;
+use crate::utils::random_tests::Random;
 
 #[test]
 fn test_reverse_complement_basic() {
@@ -139,13 +140,8 @@ fn x_range_words_gives_the_counted_loop_s_words() {
         }
         (out, amb)
     }
-    let mut state = 0x5eed_0b1du64;
-    let mut next = || {
-        state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        (state >> 33) as u32
-    };
+    let mut random = Random::lcg(0x5eed_0b1d);
+    let mut next = || random.next() as u32;
     let mut words_seen = 0usize;
     for round in 0..400 {
         let len = (next() % 301) as usize;
@@ -192,13 +188,8 @@ fn x_range_words_gives_the_counted_loop_s_words() {
 #[test]
 fn contains_hit_answers_the_chain_s_offsets() {
     use crate::algorithm::blastn::lookup::build_two_stage_lookup;
-    let mut seed = 0x00C0_47A1_u64;
-    let mut next = |n: u64| {
-        seed = seed
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        (seed >> 33) % n
-    };
+    let mut random = Random::lcg(0x00C0_47A1);
+    let mut next = |n: u64| random.below(n);
     let mut seq: Vec<u8> = Vec::new();
     seq.extend(std::iter::repeat_n(0u8, 40));
     for _ in 0..30 {

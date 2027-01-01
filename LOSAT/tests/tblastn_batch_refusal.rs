@@ -984,3 +984,67 @@ fn a_search_space_overflow_writes_the_reports_of_the_batches_before() {
         }
     }
 }
+
+/// A `-window_size` whose sum with the length of the query batch is over 2^30, where NCBI's
+/// diagonal table never gets a length (`check_diag_table_window`), fails the batch after the
+/// report of the batch before (`xx`, which NCBI does not search: no letter of it can match), as
+/// `xx` alone writes it without the epilog, and in one batch after the prolog alone.
+#[test]
+fn a_window_without_a_diagonal_table_is_refused_after_the_reports_before() {
+    let temp = scratch("losat-tblastn-batch-refusal-window");
+    let dir: &Path = &temp;
+    let subject = fasta(dir, "s.fna", &[("pa", &pa())]);
+    let xx = ("xx", "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX");
+    let first = fasta(dir, "xx.faa", &[xx]);
+    let queries = fasta(dir, "xq.faa", &[xx, ("qa", QA)]);
+    let second = fasta(dir, "qa.faa", &[("qa", QA)]);
+    let run = |query: &Path, outfmt: &str, threads: &str| {
+        losat(
+            dir,
+            &[("BATCH_SIZE", "1")],
+            &[
+                "tblastn",
+                "-query",
+                query.to_str().unwrap(),
+                "-subject",
+                subject.to_str().unwrap(),
+                "-window_size",
+                "1073741824",
+                "-outfmt",
+                outfmt,
+                "-num_threads",
+                threads,
+            ],
+        )
+    };
+    let message = format!(
+        "a -window_size of 1073741824 with a query of {} letters (their sum is over 2^30, where \
+         NCBI BLAST+ never ends or wraps a 32-bit integer) is not supported by LOSAT's TBLASTN",
+        QA.len()
+    );
+    for threads in ["1", "4"] {
+        for outfmt in ["0", "7"] {
+            let case = format!("outfmt {outfmt} threads {threads}");
+            let alone = run(&first, outfmt, threads);
+            assert_eq!(alone.code, Some(0), "{case}: {}", alone.stderr);
+            let end = if outfmt == "0" {
+                EPILOG
+            } else {
+                "# BLAST processed"
+            };
+            let text = String::from_utf8_lossy(&alone.stdout);
+            let written = text.find(end).expect("the end of the report");
+            let refused = run(&queries, outfmt, threads);
+            assert_refused(&refused, &message, &case);
+            assert_bytes(&refused.stdout, &alone.stdout[..written], &case);
+        }
+        let case = format!("one batch, threads {threads}");
+        let refused = run(&second, "0", threads);
+        assert_refused(&refused, &message, &case);
+        let text = String::from_utf8_lossy(&refused.stdout);
+        assert!(
+            text.starts_with("TBLASTN ") && !text.contains("Query= "),
+            "{case}: {text}"
+        );
+    }
+}

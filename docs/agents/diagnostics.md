@@ -817,16 +817,19 @@ What runs per target:
   blastx's direct loop (`LOSAT_X_TBNSCANBYTE`, `LOSAT_X_BXSCANBYTE`, with `LOSAT_X_LISTSTEP`, `LOSAT_X_CHAINRUN` and
   `LOSAT_X_COPYHOLD`; little-endian only), but not for tblastx's tables of
   the full backbone, which keep NCBI's loop (`LOSAT_X_TBXSCANBYTE`);
+  the block scan of tblastn's and blastx's compressed tables of word sizes 5 to 7 (`LOSAT_X_CLUTBLOCK`; little-endian only),
+  as with AVX2;
   the Dekker product is
   compiled for wasm32 only; the Newton lanes take eight problems per round;
   long query groups of tblastx are scanned in slices, as on x86_64 but by a bound of its own (`LOSAT_X_TBXQSLICE`; never on
   wasm32);
   everything else as on wasm32.
-- Any other target: no vector X-drop DP is compiled (the scalar port runs), the codons of packed subjects come eight at a
-  time from one word, the Newton lanes stay four wide, and the scan on presence bytes runs its plain loops, for sparse
-  tables only (big-endian aarch64 too); there is no cache hint, and the megablast lookup fill runs in batches as on
-  wasm32 (neither holds for big-endian aarch64, which has both as aarch64 does); no slices of long tblastx queries
-  (again but for big-endian aarch64); otherwise as on aarch64.
+- Any other target: no vector X-drop DP is compiled (the scalar port runs), the codons of packed subjects come eight
+  at a time from one word, the Newton lanes stay four wide, the scan on presence bytes runs its plain loops, for
+  sparse tables only, and the compressed tables of word sizes 5 to 7 are scanned a word at a time (both on big-endian
+  aarch64 too); there is no cache hint, the megablast lookup fill runs in batches as on wasm32, and there are no slices
+  of long tblastx queries (none of the three holds for big-endian aarch64, which has all as aarch64 does); otherwise as
+  on aarch64.
 - One thread (`-num_threads 1`, a build without the `parallel` feature, wasm32 without
   `wasm-threads`): the scheduling switches (`AHEAD`, `GREEDYSPEC`, `PAIRPAR` for
   blastn/megablast, `BXPAR`,
@@ -1863,17 +1866,30 @@ Rebuilding less:
   medians) MOB-suite x0.927 (each of the five pairs faster), BlobToolKit x0.922, mlst x0.980 to x1.000; max RSS within
   0.6 % (MOB-suite 86.5 / 87.0 MiB, BlobToolKit 220.8 / 221.8 MiB; x0.994 and x0.999 in a second run). The decode's
   share of MOB-suite's cycles 8.6 % -> 1.5 % (perf record).
-- `LOSAT_X_BNEXTFIRST=1` (BLASTN, a megablast-type table whose lookup width is below the word size: `-task megablast`
-  and `-word_size` 12 or more, `-task blastn` with a lookup width of 9 or 10; speed; in the strict set from the pull
-  request that added it (perf/bn-ext-first, 2026-11-16); `=0` keeps the order before) extends each
-  lookup hit to its word before it looks up the hit's query context (`pair_extend::extend_offset_pairs`, its form
-  `EXT_FIRST`), as NCBI's `s_BlastNaExtend` does (the context is looked up in `s_BlastnDiag*ExtendInitialHit`, for a word
+- `LOSAT_X_BNEXTFIRST=1` (BLASTN, two-stage tables but the small-query one, window 0 or above; speed; in the strict
+  set from the pull request that added it (perf/bn-ext-first, 2026-11-16); `=0` keeps the order before) looks up a
+  hit's query context later than at the hit's start (`pair_extend::extend_offset_pairs`), in one of two forms that the
+  table's widths give.
+  `FULL_WORD` (perf/spd-dc-fullword): the lookup width is the word size (`-task blastn`'s 11 of 11, from about 90,000
+  query letters, 10 of 10 and 12 of 12, and the general loop of dc-megablast: `-window_size 0`,
+  `-off_diagonal_range`). The hit is its word (NCBI's `s_BlastNaExtendDirect`), the word type is 1 with no call
+  (na_ungapped.c:531) and the diagonal's steps read offsets only, so the context is looked up for the ungapped
+  extension (na_ungapped.c:730, 900), as in NCBI: a hit that its diagonal rejects, or that waits for a second hit
+  (`-window_size` above 0), looks up none. Evidence for `FULL_WORD` (workstation, Xeon 6338, one thread, one core of a
+  timed lease, arms alternating, medians; the base = dev 664812d97d; every report identical), wall time and
+  instructions: 300 zebrafish cDNAs against a database, `-task blastn` x0.918 / x0.901, `-window_size 40` x0.780 /
+  x0.723, `-word_size 10` x0.900 / x0.884, dc-megablast `-window_size 0` x0.935 / x0.919 and `-off_diagonal_range 5`
+  x0.935 / x0.867, megablast (the other form) x1.00 / x0.998; Sakai against EDL933, `-task blastn -window_size 40`,
+  x0.883 / x0.817.
+  `EXT_FIRST`: the lookup width is below the word size (`-task megablast` and `-word_size` 13 or more, `-task blastn`
+  with a lookup width of 9 or 10). It extends each lookup hit to its word before it looks up the hit's query context,
+  as NCBI's `s_BlastNaExtend` does (the context is looked up in `s_BlastnDiag*ExtendInitialHit`, for a word
   that was found). The extension reads neither the context nor its bounds (the query's sentinels end it), so the same
   hits extend to the same words; a hit whose word is not found does nothing more. The order before looks up the context
-  of every hit first. Not for a table whose width is the word size (`-task blastn`'s 11 of 11:
-  nothing to extend), the small-query table (its extension takes the context's bounds), nor with LOSAT_DEBUG_BLASTN, the
+  of every hit first. Neither form runs with the small-query
+  table (its extension takes the context's bounds), nor with LOSAT_DEBUG_BLASTN, the
   debug window or blastn traces, which print or count a hit before its extension (`x_reach!` marks the form per batch).
-  Evidence (workstation, Xeon 6338, one thread; the base = dev 9f630198e; every report identical): instructions
+  Evidence for `EXT_FIRST` (workstation, Xeon 6338, one thread; the base = dev 9f630198e; every report identical): instructions
   (perf stat) MOB-suite's megablast 112.3 G -> 101.8 G (cycles x0.926), mlst's search (`example.fna` against the 225,777
   pubMLST alleles, word 32, lookup width 12) 3.33 G -> 3.02 G (x0.971), ABRicate (width 11 of 11, the form before)
   x0.998-0.999, Easyfig's `-task blastn` x0.999; time (a timed lease of 8 cores, both arms alternating, warm-up + 5
@@ -2673,13 +2689,11 @@ Rebuilding less:
   cells after its backbone and eight zero hits after its overflow array so that the load stays inside the allocation
   (the padding is in no count, `longest_chain` or presence bit). The spares of the block search keep the vectors of one
   width (`XAaSpares::give16`, `x_make_room` with the width); a spare of the other width is dropped, not reused.
-  `LOSAT_X_BPLK16SHADOW=1` (diagnostic, never in the set): for each table of 16-bit hits the reference builder also
-  builds the table of 32-bit hits and the two are compared cell by cell (same `num_used`, same hit list, same pv,
-  `longest_chain` and fields; the padding is zero), panicking with the cell's index on a difference. Lib tests
-  `table_of_u16_hits_equals_the_table_of_i32_hits` (short queries, a low-complexity query, the block at 65,535 and
-  65,536 letters), `spares_serve_the_builds_of_both_widths` and
-  `scans_of_the_table_of_u16_hits_equal_the_scans_of_the_table_of_i32_hits` (every cell test and scan of the fused
-  loop). The tables and loops of 32-bit hits are the generic instances for `BackboneCell`/`i32`, whose reads are the
+  Lib tests: `table_of_u16_hits_equals_the_table_of_i32_hits` (short queries, a low-complexity query, the block at
+  65,535 and 65,536 letters) and `spares_serve_the_builds_of_both_widths` compare the two tables cell by cell (same
+  `num_used`, same hit list, same pv, `longest_chain` and fields; the padding is zero);
+  `scans_of_the_table_of_u16_hits_equal_the_scans_of_the_table_of_i32_hits` compares every cell test and scan of the
+  fused loop. The tables and loops of 32-bit hits are the generic instances for `BackboneCell`/`i32`, whose reads are the
   expressions the code had before; with the switch off, every program runs the instructions of the code before
   (`perf stat` instructions:u of the dev base and of `=0` x1.0000 on three blastp cases and a blastx one).
   Evidence (ws, binary 4bcbaf70 on dev 03528945 against `=0` and the dev base, reports identical; v4-D12 s20): peak
@@ -2927,13 +2941,14 @@ Rebuilding less:
   environments have one length (UniRef50 10 queries 16,056 / 16,058 KiB, tblastn-fast 30 proteins 36,724 / 36,740
   KiB, medians of 4; an environment variable of another length had moved it by up to 56 KiB).
 - `LOSAT_X_CLUTBLOCK=1` tblastn, blastx (speed; in the strict set from the pull request that added it, 2026-12-24,
-  line SPD-TBN item C6; `=0` turns it off; class platform: x86-64 CPUs with AVX2 and POPCNT;
-  `tblastx/lookup/x_clut_scan.rs` `XFlatCompressedLookup::x_scan_by_blocks`, `x_list_avx2`) scans the flat compressed
+  line SPD-TBN item C6; `=0` turns it off; class platform: x86-64 CPUs with AVX2 and POPCNT, and since 2026-12-31
+  little-endian aarch64 (NEON); `tblastx/lookup/x_clut_scan.rs`
+  `XFlatCompressedLookup::x_scan_by_blocks`, `x_clut_scan_blocks.rs` `x_list_avx2`, `x_list_neon`) scans the flat compressed
   tables of word sizes 5 to 7 (`-task tblastn-fast` and `-task blastx-fast`, word size 5, and `-word_size` 5 to 7 of
   tblastn and blastx; tblastn's `x_scan_compressed_call`, BLASTX's `x_compressed_scan`) by blocks of 4,096 word starts
   instead of `scan_subject`'s loop. The structural cause: `scan_subject` handles one word start a step, a chain of a
   table load of the next letter, a reciprocal multiply for the index, a presence-bit load and a branch on it, so every
-  start costs the chain's latency whether it has hits or not. The block lister lists eight starts a step: the 16
+  start costs the chain's latency whether it has hits or not. The block lister lists eight starts a step (AVX2): the 16
   letters from the first start mapped to digits by two `pshufb` halves, each start's index formed from the digits
   (`maddubs`, `mullo`), the eight presence bits read by eight scalar loads (no gather: the workstation's Ice Lake
   cores run `vpgatherdd` slowly under the GDS microcode), and the starts with their bit compacted in order through a
@@ -2951,9 +2966,20 @@ Rebuilding less:
   (`calls`: the calls of `x_scan_by_blocks`, the scans of those tables; `by_blocks`: the calls that ran by blocks, all
   of them on such CPUs by default, none with `=0` or on other CPUs; counted once per call);
   `the_default_scans_by_blocks_and_zero_does_not` reads it for `-task tblastn-fast` and `-task blastx-fast`. It holds
-  for every input of these tables on such CPUs. Other CPUs, aarch64 and WebAssembly run `scan_subject`: the portable
+  for every input of these tables on such CPUs. Other CPUs and WebAssembly run `scan_subject`: the portable
   form of the same lister (a scalar rolled index with a branch-free list) took x1.13 of dev's cycles on one protein x
   the human genome `-task tblastn-fast`, so it is not used. blastp-fast's scans of the same tables do not call it.
+  On aarch64 the lister takes sixteen starts a step: the block's letters are first mapped to digits and to marks of
+  the letters outside the alphabet (`tbx`), in two arrays; a step forms the indexes from unaligned loads of the digits
+  (the pairs of digits in 8 bits), stores them at their starts' places, reads the sixteen presence bits by scalar
+  loads and stores the offsets of the listed starts by the same table of positions per mask; the listed indexes are
+  moved together after the block. A form with eight starts a step, as with AVX2, gave no time on one protein x a fly
+  genome on Neoverse V3 (x1.01). Measured 2026-12-31 on GitHub's arm64 runners (Neoverse N2 and V3, one core, one
+  thread, every output the same bytes as dev's; a second dev arm took x0.980 to x1.009 of the first, at `-word_size 6`
+  x0.935 to x0.979), wall time of dev's: tblastn-fast one protein x the fly genome x0.655 to x0.697, 4 proteins x0.513
+  to x0.647, 40 proteins x0.408 to x0.594; tblastn 4 proteins x the fly genome `-threshold 21`, `-word_size 6` x0.406
+  to x0.436, `-word_size 7` x0.442 to x0.499; blastx-fast of 50 kb x0.606 to x0.714 and of 300 bases x0.855 to x0.876;
+  max RSS x0.988 to x0.997.
   Measured 2026-12-24 on the workstation (2x Xeon Gold 6338, node 1, one core, `-num_threads 1`, a probe build with
   the forms as build-time arms against a dev build and a second dev build for the spread, a warm-up and 5 rounds, arms
   rotated; every output the same bytes as dev's, 66 rows): cycles of dev's x0.816 on one protein x the human genome

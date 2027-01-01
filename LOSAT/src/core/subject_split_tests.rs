@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 fn chunks(masks: &[(u32, u32)], length: usize) -> Vec<HardChunk> {
     chunks_of(masks, length, true)
@@ -131,13 +132,8 @@ fn a_scan_of_the_complement_goes_back_only_with_masks_out_of_order() {
         assert_eq!(masks_in_start_order(masks), in_order, "{masks:?}");
         assert_eq!(scan_goes_back(masks, 60), !in_order, "{masks:?}: the scan");
     }
-    let mut seed = 0x2545_F491_4F6C_DD1Du64;
-    let mut next = |bound: u32| {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        (seed % u64::from(bound)) as u32
-    };
+    let mut random = Random::xorshift(0x2545_F491_4F6C_DD1D);
+    let mut next = |bound: u32| random.below(bound);
     let (mut in_order, mut back) = (0, 0);
     for case in 0..20_000 {
         let mut masks: Vec<(u32, u32)> = (0..next(6))

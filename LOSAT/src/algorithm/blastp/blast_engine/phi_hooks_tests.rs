@@ -153,29 +153,18 @@ fn split_hit_list_by_occurrence_keeps_indices_past_u16_max_and_reordered_ties_se
             identity: 100.0,
             length: 40,
             mismatch: 0,
-            gapopen: 0,
             q_start,
             q_end: q_start + 39,
             s_start: 1,
             s_end: 40,
             gapped_q_start: (q_start - 1) as i32,
-            gapped_s_start: 0,
             e_value: 1e-10,
             bit_score: 80.0,
             num_ident: 40,
-            query_context: 0,
-            query_frame: 0,
-            subject_frame: 0,
             query_length: 65_720,
-            q_idx: 0,
-            s_idx: 0,
             raw_score: score,
-            gap_info: None,
             num_positives: 40,
-            comp_adjustment_method: 0,
-            seqalign_ends_from_ops: false,
-            engine_uncounted: false,
-            num: 1,
+            ..BlastpHsp::blank()
         }
         .with_phi_occurrence(PhiOccurrenceIndex::new(occ))
     };
@@ -339,30 +328,19 @@ fn each_library_row_is_reported_under_its_batch_s_first_query() {
     let hsp = |q_idx: u32| BlastpHsp {
         identity: 100.0,
         length: 3,
-        mismatch: 0,
-        gapopen: 0,
         q_start: 2,
         q_end: 4,
         s_start: 1,
         s_end: 3,
         gapped_q_start: 1,
-        gapped_s_start: 0,
         e_value: 1e-3,
         bit_score: 20.0,
         num_ident: 3,
-        query_context: 0,
-        query_frame: 0,
-        subject_frame: 0,
         query_length: 15,
         q_idx,
-        s_idx: 0,
         raw_score: 40,
-        gap_info: None,
         num_positives: 3,
-        comp_adjustment_method: 0,
-        seqalign_ends_from_ops: false,
-        engine_uncounted: false,
-        num: 1,
+        ..BlastpHsp::blank()
     };
     let list = |hsps: usize, q_idx: u32| {
         let mut list = BlastpHitList::new(1);
@@ -411,8 +389,6 @@ fn each_library_row_is_reported_under_its_batch_s_first_query() {
         let row = crate::report::PairwiseHit::from(crate::common::Hit {
             identity: 100.0,
             length: 3,
-            mismatch: 0,
-            gapopen: 0,
             q_start: 2,
             q_end: 4,
             s_start: 1,
@@ -420,18 +396,16 @@ fn each_library_row_is_reported_under_its_batch_s_first_query() {
             e_value: 1e-3,
             bit_score: 20.0,
             num_ident: 3,
-            query_frame: 0,
             query_length: 15,
             q_idx: first as u32,
-            s_idx: 0,
             raw_score: 40,
             sort_query_offset: 1,
             sort_query_end: 4,
             sort_subject_offset: 0,
             sort_subject_end: 3,
             has_sort_offsets: true,
-            gap_info: None,
             num_positives: 3,
+            ..crate::common::Hit::blank()
         });
         Ok(vec![row; lists.iter().map(list_hsps).sum()])
     };
@@ -497,15 +471,9 @@ fn phi_final_hsp_reads_gap_residues_past_the_end() {
         query_end: 5,
         subject_start: 0,
         subject_end: 6,
-        gapped_query_start: 0,
-        gapped_subject_start: 0,
         raw_score: 30,
-        query_context: 0,
-        query_frame: 0,
-        subject_frame: 0,
         query_length: 5,
-        q_idx: 0,
-        s_idx: 0,
+        ..BlastpPreliminaryHsp::blank()
     };
     // Trailing `Ins(2)` is a subject end gap (rendered as spaces, not `-`), so `-` past the
     // query's end does not match it (`alnvec.cpp:361-373`).
@@ -610,7 +578,6 @@ fn remap_hsp_subject_past_end_truncates_and_invalidates_scores() {
         identity: 90.0,
         length: 6,
         mismatch: 1,
-        gapopen: 0,
         q_start: 1,
         q_end: 3,
         s_start: 1,
@@ -618,18 +585,11 @@ fn remap_hsp_subject_past_end_truncates_and_invalidates_scores() {
         e_value: 1e-10,
         bit_score: 50.0,
         num_ident: 5,
-        query_frame: 0,
         query_length: 3,
-        q_idx: 0,
-        s_idx: 0,
         raw_score: 100,
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
         gap_info: Some(vec![GapEditOp::Sub(6)]),
         num_positives: 5,
+        ..Hit::blank()
     });
     hsp.num = 2;
     hsp.seqalign_ends_from_ops = true;
@@ -662,7 +622,6 @@ fn remap_hsp_subject_past_end_truncates_and_invalidates_scores() {
     let mut merged_ins = BlastpHsp::from_hit(Hit {
         identity: 100.0,
         length: 7,
-        mismatch: 0,
         gapopen: 1,
         q_start: 1,
         q_end: 3,
@@ -671,22 +630,15 @@ fn remap_hsp_subject_past_end_truncates_and_invalidates_scores() {
         e_value: 1e-10,
         bit_score: 50.0,
         num_ident: 5,
-        query_frame: 0,
         query_length: 3,
-        q_idx: 0,
-        s_idx: 0,
         raw_score: 100,
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
         gap_info: Some(vec![
             GapEditOp::Sub(4),
             GapEditOp::Ins(1),
             GapEditOp::Sub(2),
         ]),
         num_positives: 5,
+        ..Hit::blank()
     });
     merged_ins.seqalign_ends_from_ops = true;
     remap_hsp_subject_past_end(
@@ -707,7 +659,6 @@ fn remap_hsp_subject_past_end_truncates_and_invalidates_scores() {
     let mut trailing_del = BlastpHsp::from_hit(Hit {
         identity: 75.0,
         length: 4,
-        mismatch: 0,
         gapopen: 1,
         q_start: 1,
         q_end: 3,
@@ -716,18 +667,11 @@ fn remap_hsp_subject_past_end_truncates_and_invalidates_scores() {
         e_value: 1e-10,
         bit_score: 50.0,
         num_ident: 3,
-        query_frame: 0,
         query_length: 3,
-        q_idx: 0,
-        s_idx: 0,
         raw_score: 100,
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
         gap_info: Some(vec![GapEditOp::Sub(3), GapEditOp::Del(1)]),
         num_positives: 3,
+        ..Hit::blank()
     });
     trailing_del.seqalign_ends_from_ops = true;
     remap_hsp_subject_past_end(
@@ -766,7 +710,6 @@ fn remap_hsp_subject_past_end_truncates_and_invalidates_scores() {
     let mut split_del = BlastpHsp::from_hit(Hit {
         identity: 60.0,
         length: 5,
-        mismatch: 0,
         gapopen: 1,
         q_start: 1,
         q_end: 3,
@@ -775,18 +718,11 @@ fn remap_hsp_subject_past_end_truncates_and_invalidates_scores() {
         e_value: 1e-10,
         bit_score: 50.0,
         num_ident: 3,
-        query_frame: 0,
         query_length: 3,
-        q_idx: 0,
-        s_idx: 0,
         raw_score: 100,
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
         gap_info: Some(vec![GapEditOp::Sub(3), GapEditOp::Del(2)]),
         num_positives: 3,
+        ..Hit::blank()
     });
     split_del.seqalign_ends_from_ops = true;
     remap_hsp_subject_past_end(
@@ -836,30 +772,18 @@ fn a_phi_reports_lookups_follow_the_pattern_occurrences() {
         let hsp = BlastpHsp {
             identity: 100.0,
             length: 10,
-            mismatch: 0,
-            gapopen: 0,
             q_start: 1,
             q_end: 10,
             s_start: 1,
             s_end: 10,
-            gapped_q_start: 0,
-            gapped_s_start: 0,
             e_value,
             bit_score: 30.0,
             num_ident: 10,
-            query_context: 0,
-            query_frame: 0,
-            subject_frame: 0,
             query_length: 20,
-            q_idx: 0,
             s_idx: oid,
             raw_score: 60,
-            gap_info: None,
             num_positives: 10,
-            comp_adjustment_method: 0,
-            seqalign_ends_from_ops: false,
-            engine_uncounted: false,
-            num: 1,
+            ..BlastpHsp::blank()
         };
         BlastpHspList {
             oid,
@@ -1062,30 +986,18 @@ fn subject_list(oid: u32, e_value: f64, occurrence: Option<usize>) -> BlastpHspL
     let mut hsp = BlastpHsp {
         identity: 100.0,
         length: 10,
-        mismatch: 0,
-        gapopen: 0,
         q_start: 1,
         q_end: 10,
         s_start: 1,
         s_end: 10,
-        gapped_q_start: 0,
-        gapped_s_start: 0,
         e_value,
         bit_score: 30.0,
         num_ident: 10,
-        query_context: 0,
-        query_frame: 0,
-        subject_frame: 0,
         query_length: 20,
-        q_idx: 0,
         s_idx: oid,
         raw_score: 60,
-        gap_info: None,
         num_positives: 10,
-        comp_adjustment_method: 0,
-        seqalign_ends_from_ops: false,
-        engine_uncounted: false,
-        num: 1,
+        ..BlastpHsp::blank()
     };
     if let Some(occurrence) = occurrence {
         hsp = hsp.with_phi_occurrence(PhiOccurrenceIndex::new(occurrence));
@@ -1257,30 +1169,18 @@ fn subject_hit_list(lists: &[(u32, f64)]) -> Option<BlastpHitList> {
         hsps: vec![BlastpHsp {
             identity: 100.0,
             length: 10,
-            mismatch: 0,
-            gapopen: 0,
             q_start: 1,
             q_end: 10,
             s_start: 1,
             s_end: 10,
-            gapped_q_start: 0,
-            gapped_s_start: 0,
             e_value,
             bit_score: 30.0,
             num_ident: 10,
-            query_context: 0,
-            query_frame: 0,
-            subject_frame: 0,
             query_length: 20,
-            q_idx: 0,
             s_idx: oid,
             raw_score: 60,
-            gap_info: None,
             num_positives: 10,
-            comp_adjustment_method: 0,
-            seqalign_ends_from_ops: false,
-            engine_uncounted: false,
-            num: 1,
+            ..BlastpHsp::blank()
         }],
         best_evalue: e_value,
     };

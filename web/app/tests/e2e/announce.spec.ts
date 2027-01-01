@@ -5,6 +5,7 @@
 // the focus to the page's body. WA2-AX-06: n and p on the Dot Plot are told. WA2-AX-08: the
 // output texts that scroll are Tab stops, also in WebKit. WA2-AX-13: the hidden file input is not
 // a second button.
+import { readFileSync } from 'node:fs';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { tabBack, tabForward } from './support/keyboard';
 import { test } from './support/test';
@@ -481,6 +482,44 @@ for (const place of ['Descriptions', 'Alignments'] as const) {
     await onDownload('the file saved');
   });
 }
+
+test("the CSV file of the Descriptions waits for a description that is made from the run's archive, and says so; Cancel ends the file alone, saves nothing, and leaves the focus on its Download", fakeEngineOnly("the FakeEngine's runs wait on the page's timers, which the test holds"), async ({
+  page,
+}) => {
+  await listen(page);
+  await holdMadeJob(page);
+  const names: string[] = [];
+  page.on('download', (download) => names.push(download.suggestedFilename()));
+  const section = page.getByTestId('section-descriptions');
+  const download = page.getByTestId('subject-download');
+  await page.getByTestId('subject-mark-all').check();
+  const ask = async () => {
+    await download.click();
+    await page.getByTestId('subject-download-descriptions').click();
+    await expect(section.getByTestId('fasta-progress-phase')).toHaveText('Waiting for the alignments of run 1');
+    await expect(section.getByTestId('fasta-progress-far')).toHaveText(/^[12] of 3 records$/);
+  };
+  await ask();
+  await expect(page.getByTestId('section-alignments').getByTestId('fasta-progress')).toBeVisible();
+  await forget(page);
+  await section.getByTestId('fasta-progress-cancel').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('fasta-progress')).toHaveCount(0);
+  await expect(page.getByTestId('fasta-summary')).toHaveCount(0);
+  await expect(page.getByTestId('fasta-problem')).toHaveCount(0);
+  await expect(download).toBeFocused();
+  // The page still makes the text, which it shows too.
+  await expect(madeNotice(page)).toHaveAttribute('data-made', 'making');
+
+  await ask();
+  const saved = page.waitForEvent('download');
+  await page.clock.resume();
+  const file = await saved;
+  await expect(section.getByTestId('fasta-saved')).toContainText(`Saved ${file.suggestedFilename()}: 3\u00a0sequences`);
+  expect(names).toEqual([file.suggestedFilename()]);
+  await expect.poll(() => told(page)).toContainEqual(expect.stringContaining('Cancelled'));
+  expect(readFileSync((await file.path())!, 'utf8').split('\r\n').slice(1).map((line) => line.split(',').at(-1))).toEqual(['s1', 's2', 's3', '']);
+});
 
 test('"Run LOSAT" that cannot start says why in an alert, and keeps the focus', async ({ page }) => {
   await start(page);

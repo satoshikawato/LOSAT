@@ -3306,7 +3306,10 @@ fn untitled_pair_refusal(program: &str) -> String {
 
 /// The same pair in a run of a file query, which has the subject handle alone: the untitled one is
 /// refused in the run's outfmt 0 and in an own format that makes titles, and runs in a table; the
-/// titled one runs.
+/// titled one runs. TBLASTN writes both, each hit as the record that was hit: the lines of its
+/// pairwise report that name a subject are those of NCBI BLAST+ 2.17.0 (2027-01-01) for the same
+/// search with ids that do not match (NP_000002.1, and NP_000007.1, for NP_000001.1), that id put
+/// back (`tests/fixtures/tblastn_own_records/pssm.pair.subj`).
 #[test]
 fn an_untitled_weak_pair_of_a_file_query_fails_the_outputs_that_make_titles() {
     use super::tests::try_registered_streams;
@@ -3329,6 +3332,26 @@ fn an_untitled_weak_pair_of_a_file_query_fails_the_outputs_that_make_titles() {
             let own = if outfmt == "0" { &[][..] } else { &own };
             try_registered_streams(&[&words[..], own].concat(), b"", subject.as_bytes())
         };
+        if program == "tblastn" {
+            for (title, report) in [("", "untitled.out"), (" y", "titled.out")] {
+                let names = |report: &[u8]| -> Vec<String> {
+                    let named = |line: &&str| line.trim_start_matches('>').starts_with("NP_");
+                    let report = text(report);
+                    report.lines().filter(named).map(str::to_string).collect()
+                };
+                let ncbi = std::fs::read(file("tblastn_own_records/pssm.pair.subj/") + report);
+                let expected = names(&ncbi.unwrap());
+                assert_eq!(expected.len(), 4, "{report}: {expected:?}");
+                for outfmt in ["0", "5", "6"] {
+                    let context = format!("{program} {option} -outfmt {outfmt} {report}");
+                    let streams =
+                        run(outfmt, title).unwrap_or_else(|error| panic!("{context}: {error}"));
+                    assert_eq!(names(&streams[&0]), expected, "{context}");
+                    assert_eq!(streams.get(&STREAM_DISCARD), None, "{context}");
+                }
+            }
+            continue;
+        }
         let refusal = untitled_pair_refusal(program);
         for outfmt in ["0", "5"] {
             let context = format!("{program} {option} -outfmt {outfmt}");

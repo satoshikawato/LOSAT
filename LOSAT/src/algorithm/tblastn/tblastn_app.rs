@@ -2645,9 +2645,7 @@ fn search(
         // the search's batches (`database::fetch_excluded`), and their reads of headers.
         // The first format, whose prefetch each batch asks, at the run's limit (`RunPrefetch`).
         let prefetch = super::database::RunPrefetch::of(&outputs.formats);
-        let reads = CallReads::of(database, prefetch, || {
-            query_input.batches(batch_size)
-        });
+        let reads = CallReads::of(database, prefetch, || query_input.batches(batch_size));
         // Graduated 2026-10-22 (was LOSAT_X_TBNSSIDE, LOSAT_X_TBNBATCH): the batches of the
         // loop below searched ahead (`x_search_batches`), each with its range; `None` when there
         // is none. A batch whose range does not match is searched by the loop.
@@ -3051,9 +3049,9 @@ fn search(
                     pairwise_reading(&resolved, &outputs.formats),
                     taxdb_found,
                 );
-                let rows_open = |hitlists: &[super::stage_d_results::KappaResultHitList]| {
-                    database.open_for_rows(reported, hitlists, row_lookups)
-                };
+                // Whether it reads the copies of one record that a hit joins once.
+                let joins_copies = first_report
+                    .is_some_and(crate::blastinput::app::ReportFormat::reads_joined_copies_once);
                 // The batch whose loads the loop makes: its refusal where NCBI crashes ends the
                 // run there, after the reports of the batches before (`shared::batch_loads_error`,
                 // `load_stop`).
@@ -3099,9 +3097,13 @@ fn search(
                                     Posts::of_lines(prefetch_warning("tblastn")),
                                 ));
                             } else if taxdb_found || database.parsed_seqids() {
+                                // The subjects that the first format's hits read, each hit once.
+                                let loaded =
+                                    reported.loaded_ranks(hitlists, pairwise, joins_copies)?;
                                 let messages = database.batch_prefetch(
                                     reported,
                                     hitlists,
+                                    loaded.as_ref(),
                                     &prefetch_queries(Some(reported), span.start)
                                         .where_reports_unchanged_by_load_throws(
                                         crate::report::db_subject::unchanged_by_load_throws_outfmts(
@@ -3114,7 +3116,12 @@ fn search(
                                 // The rows of a batch whose reports load one by one open it with each
                                 // query's reads (below).
                                 if !one_by_one {
-                                    rows_open(hitlists)?;
+                                    database.open_for_rows(
+                                        reported,
+                                        hitlists,
+                                        loaded.as_ref(),
+                                        row_lookups,
+                                    )?;
                                 }
                                 // After the reader's messages of the batch, in its first query
                                 // (`query_warnings::query_posts`).
@@ -3140,9 +3147,6 @@ fn search(
                                     // The first format writes the texts where it reads each subject
                                     // (`places_subject_reads`), else before the report.
                                     if places_reads {
-                                        let joins_copies = first_report.is_some_and(
-                                            crate::blastinput::app::ReportFormat::joins_adjacent_copies,
-                                        );
                                         subject_reads.set(
                                             query,
                                             database.subject_read_texts(
@@ -3160,7 +3164,14 @@ fn search(
                                         query_warning_lines[query].extend(messages);
                                     }
                                 }
-                                rows_open(shown)?;
+                                let loaded =
+                                    reported.loaded_ranks(shown, pairwise, joins_copies)?;
+                                database.open_for_rows(
+                                    reported,
+                                    shown,
+                                    loaded.as_ref(),
+                                    row_lookups,
+                                )?;
                             }
                         }
                         // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:275

@@ -27,7 +27,7 @@
 //! opening of the database, the reader's errors and the rules for the stored titles are
 //! shared with BLASTP, BLASTN, TBLASTN and BLASTX (`algorithm::common::database`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -411,13 +411,17 @@ impl TblastxDatabase {
     }
 
     /// The Blast-def-line taxid of each reported sequence by rank (`reported`: the ordinal id of
-    /// each rank and the sequences with parsed Seq-ids; every rank is reported, a rank is made
-    /// from a hit) and what the taxonomy database says about it, for the XML2 and JSON formats
+    /// each rank and the sequences with parsed Seq-ids; `hits`: the hits that the ranks are made
+    /// from, of which the copies of a record that do not name a `Hit` are left out) and what the taxonomy database says about it, for the XML2 and JSON formats
     /// (`common::database::read_reported_taxonomy`: the taxid, `sciname`, and the taxonomy
     /// database's refusals before any byte). The texts of the
     /// loads are the batches' prefetches' or reads', modelled before this call.
-    pub(crate) fn read_taxids(&self, reported: &ReportedSubjects) -> Result<XmlTaxa> {
-        let ranks: std::collections::BTreeSet<usize> = (0..reported.ordinals.len()).collect();
+    pub(crate) fn read_taxids(
+        &self,
+        reported: &ReportedSubjects,
+        hits: &[TblastxHsp],
+    ) -> Result<XmlTaxa> {
+        let ranks = named_hit_subjects(hits, |rank| reported.parsed.get(rank)?.as_deref());
         let (taxids, taxonomy, parsed_taxonomy, notes) = shared::read_reported_taxonomy(
             &self.db,
             &self.taxdb,
@@ -692,6 +696,60 @@ pub(crate) fn subject_read_texts(
     )
 }
 
+/// The ordinal ids of the subjects that the prefetch of the query batch whose reported hits are
+/// `ordered` (in report order, by query and ordinal id) loads for the first format, where its hits
+/// join copies of one record: the copy that names each hit, as the reports' reads one by one
+/// ([`read_ordinals`], whose arguments these are; `pairwise` of a hit that the report does not show
+/// too). `None`: every reported subject (a format that shows each copy as its own row, a batch
+/// without copies).
+pub(crate) fn prefetched_ordinals(
+    ordered: &[TblastxHsp],
+    titles: &DatabaseTitles,
+    pairwise: Option<crate::report::pairwise::PairwiseReading>,
+    joins_copies: bool,
+) -> Option<BTreeSet<usize>> {
+    let parsed = |ordinal: usize| titled_parsed(titles, ordinal);
+    if (pairwise.is_none() && !joins_copies)
+        || !subject_hsps(ordered).any(|hsps| {
+            let ordinal = hsps[0].hit.s_idx;
+            shared::is_later_copy(ordinal, parsed(ordinal as usize))
+        })
+    {
+        return None;
+    }
+    let queries = ordered.chunk_by(|a, b| a.hit.q_idx == b.hit.q_idx);
+    Some(match pairwise {
+        Some(reading) => queries
+            .flat_map(|hits| {
+                let reads = pairwise_read_order(hits, parsed, reading);
+                reads.every_named_subject().collect::<Vec<usize>>()
+            })
+            .collect(),
+        None => named_hit_subjects(ordered, parsed),
+    })
+}
+
+/// The subjects that name the `Hit`s of the hits `ordered` (by query, in report order), by the key
+/// that they name the subjects by, whose definition lines `parsed` gives
+/// (`shared::named_hit_subjects`).
+fn named_hit_subjects<'p>(
+    ordered: &[TblastxHsp],
+    parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
+) -> BTreeSet<usize> {
+    let queries = (ordered.chunk_by(|a, b| a.hit.q_idx == b.hit.q_idx))
+        .map(|hits| hits.iter().map(|hsp| hsp.hit.s_idx as usize));
+    shared::named_hit_subjects(queries, parsed)
+}
+
+/// The hits of `ordered` whose subjects are among `loaded` ([`prefetched_ordinals`]).
+pub(crate) fn loaded_hits<'h>(
+    ordered: &'h [TblastxHsp],
+    loaded: Option<&'h BTreeSet<usize>>,
+) -> impl Iterator<Item = &'h TblastxHsp> {
+    (ordered.iter())
+        .filter(move |hsp| loaded.is_none_or(|ids| ids.contains(&(hsp.hit.s_idx as usize))))
+}
+
 /// The open of the taxonomy database by the rows `rows` of the hits `hits` (by ordinal id) after
 /// their batch's prefetch (`shared::RowLookups::open_after_prefetch`).
 pub(crate) fn open_for_rows<'h>(
@@ -715,7 +773,7 @@ pub(crate) fn open_for_rows<'h>(
 /// reads: those of its rows that read them, `shown` (those that a report reaches, in report
 /// order), or for the pairwise report (`pairwise`: how it reads them) those that it shows of the
 /// query's hits `ordered` in the order that it reads them (`pairwise_read_order`,
-/// `PairwiseReads::subjects`), but those that no report reaches (`HitLoads::reached`: a load that
+/// `PairwiseReads::named_subjects`), but those that no report reaches (`HitLoads::reached`: a load that
 /// throws has read the candidates' headers, `common::database::load_read_texts`).
 pub(crate) fn read_ordinals(
     shown: &[&TblastxHsp],
@@ -727,7 +785,7 @@ pub(crate) fn read_ordinals(
     match pairwise {
         Some(reading) => {
             pairwise_read_order(ordered, |ordinal| titled_parsed(titles, ordinal), reading)
-                .subjects()
+                .named_subjects()
                 .into_iter()
                 .map(|ordinal| ordinal as u32)
                 .collect()
@@ -780,14 +838,15 @@ fn pairwise_scores(hsp: &TblastxHsp) -> crate::report::hit_sort::HspScores {
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-788
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1111-1141
 /// NCBI's prefetch of the query batch whose reported hits are `ordered` (in report order, by
-/// ordinal id) on standard error (`shared::batch_prefetch`): the taxonomy texts of
-/// [`prefetch_messages`], and the warning `Error pre-fetching sequence data` where a file of the
+/// ordinal id) on standard error (`shared::batch_prefetch`) of the subjects `loaded`
+/// ([`prefetched_ordinals`]): the taxonomy texts of [`prefetch_messages`], and the warning `Error pre-fetching sequence data` where a file of the
 /// taxonomy database cannot be read. NCBI writes that warning also where its lookup of a hit's
 /// Seq-id throws or finds no sequence; every hit here is read by its place in the database
 /// (`shared::read_own_header`), so no sequence is missing and nothing is written of one.
 pub(crate) fn batch_prefetch(
     database: &TblastxDatabase,
     ordered: &[TblastxHsp],
+    loaded: Option<&BTreeSet<usize>>,
     titles: &DatabaseTitles,
     queries: &shared::PrefetchQueries<'_>,
 ) -> Result<crate::report::diag_log::Posts> {
@@ -795,7 +854,7 @@ pub(crate) fn batch_prefetch(
         &database.db,
         &database.taxdb,
         std::iter::empty::<(usize, shared::PrefetchSubject<'_>)>(),
-        ordered.iter().map(|hsp| {
+        loaded_hits(ordered, loaded).map(|hsp| {
             let ordinal = hsp.hit.s_idx;
             shared::PrefetchSubject::unflipped(ordinal, titled_parsed(titles, ordinal as usize))
         }),

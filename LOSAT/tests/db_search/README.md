@@ -1524,7 +1524,13 @@ lookups of its taxids. `tests/taxonomy_read_order.rs` compares LOSAT's merged st
 (`tests/fixtures/taxonomy_read_order`) in the six programs, with `ids/prd_txself` for a plural name's open, and
 `ids/txr_s` and `ids/txr_sn` (`make_ids.py --taxrow-only`; F `gb|FFF00001.1|` taxid 99990, a fragment of the query that
 `-sorthits 3` puts before A) for the order of the pairwise report's reads (line DBID taxrow2): `bad_magic`'s open comes
-before F's description line, where the sorted report reads first.
+before F's description line, where the sorted report reads first. With `-db "ids/txr_p ids/txr_s"` and `-db "ids/txr_n
+ids/txr_sn"` (A in both), and with `ids/pdup_tu`, `ids/pdupe_at` and `ids/ndup_at`, two copies of one record are one hit:
+NCBI loads the first database's copy alone (BLASTX and TBLASTX; cases `*.pf*` with the prefetch on).
+
+TBLASTN reads such a hit once too (cases `tblastn.cp*` and `tblastn.pf*`): the protein query `ids/txr_q.faa` with `-db
+"ids/txr_n ids/txr_sn"`, and `ids/pdup_q.faa` with `ids/ndup_at`, of whose copies only the second has a taxid, which nothing
+asks for.
 
 Review 3 of pssmread (rows `db.id.prd3.*`; `ids/prd_np` and its version 4 copy `ids/prd_np_4` from `ids/prd_np.faa`, A and B
 without `-parse_seqids` and taxid 99990 by `-taxid 99990`, and `ids/prd_tc` from `ids/prd_tc.faa`, A taxid 99990 and B taxid

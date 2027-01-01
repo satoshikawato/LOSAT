@@ -648,6 +648,12 @@ impl ReportFormat {
         use ReportFormat::*;
         matches!(self, Xml | Xml2 | Json | Xml2S | JsonS)
     }
+
+    /// Whether BLASTX's and TBLASTX's report writer gives the copies of one record that follow each
+    /// other one hit, which it reads once: `joins_adjacent_copies`, and the organism report.
+    pub fn reads_joined_copies_once(self) -> bool {
+        self.joins_adjacent_copies() || self == ReportFormat::TaxFormat
+    }
 }
 
 /// LOSAT's search programs, for what depends on the program in the reading of `-outfmt`.

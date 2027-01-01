@@ -21,7 +21,7 @@
 //! opening of the database, the reader's errors and the rules for the stored titles are
 //! shared with BLASTP and BLASTN (`algorithm::common::database`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -343,14 +343,15 @@ impl TblastnDatabase {
     /// database says about it, for the XML2 and JSON formats
     /// (`algorithm::common::database::read_reported_taxonomy`, with the definition lines of the
     /// sequences with parsed Seq-ids); the sequences of `hitlists` with HSPs are the reported
-    /// ones (their subject index is the rank, `reported_subjects`). The texts of the loads are the
-    /// batches' prefetches' or reads', modelled before this call.
+    /// ones (their subject index is the rank, `reported_subjects`), of which the copies of a record
+    /// that do not name a `Hit` are left out. The texts of the loads are the batches' prefetches' or
+    /// reads', modelled before this call.
     pub(super) fn read_taxids(
         &self,
         reported: &ReportedSubjects,
         hitlists: &[KappaResultHitList],
     ) -> Result<XmlTaxa> {
-        let ranks: std::collections::BTreeSet<usize> = reported_ranks(hitlists).collect();
+        let ranks = reported.named_hit_ranks(hitlists);
         let (taxids, taxonomy, parsed_taxonomy, notes) = shared::read_reported_taxonomy(
             &self.db,
             &self.taxdb,
@@ -408,15 +409,17 @@ impl TblastnDatabase {
     }
 
     /// The open of the taxonomy database by the rows `rows` of the final hit lists `hitlists`
-    /// (subjects named by rank, `reported_subjects`) after their batch's prefetch
+    /// (subjects named by rank, `reported_subjects`), which read the subjects `loaded`
+    /// (`ReportedSubjects::loaded_ranks`), after their batch's prefetch
     /// (`shared::RowLookups::open_after_prefetch`).
     pub(super) fn open_for_rows(
         &self,
         reported: &ReportedSubjects,
         hitlists: &[KappaResultHitList],
+        loaded: Option<&BTreeSet<usize>>,
         rows: shared::RowLookups,
     ) -> Result<()> {
-        let subjects = reported_ranks(hitlists)
+        let subjects = loaded_of(hitlists, loaded)
             .map(|rank| (reported.ordinals[rank], reported.parsed_subject(rank)));
         rows.open_after_prefetch(&self.db, &self.taxdb, subjects, PROGRAM)
     }
@@ -450,7 +453,7 @@ impl TblastnDatabase {
     /// first read of each subject that writes one, with its rank, where a query's report reads
     /// its subjects one by one: in the order of the hit lists, or, for the pairwise report
     /// (`pairwise`: how it reads them), those that it shows in the order that it reads them
-    /// (`pairwise_read_order`, `PairwiseReads::subjects`).
+    /// (`pairwise_read_order`, `PairwiseReads::named_subjects`).
     pub(super) fn subject_read_texts(
         &self,
         reported: &ReportedSubjects,
@@ -471,7 +474,7 @@ impl TblastnDatabase {
                 |rank| reported.parsed.get(rank).and_then(Option::as_deref),
                 reading,
             )?
-            .subjects(),
+            .named_subjects(),
             None => shared::one_by_one_query_reads(
                 lists.map(|list| list.oid as usize),
                 |rank| reported.parsed_subject(rank),
@@ -498,12 +501,13 @@ impl TblastnDatabase {
 
     /// The sequences that the prefetch of a query batch whose final hit lists are `hitlists`
     /// (subjects named by rank, `reported_subjects`) reads: those with HSPs in them (the protein
-    /// query has no strand).
+    /// query has no strand) of the ranks `loaded` (`ReportedSubjects::loaded_ranks`).
     fn prefetch_subjects<'s>(
         reported: &'s ReportedSubjects,
         hitlists: &'s [KappaResultHitList],
+        loaded: Option<&'s BTreeSet<usize>>,
     ) -> impl Iterator<Item = shared::PrefetchSubject<'s>> + 's {
-        reported_ranks(hitlists).map(|rank| {
+        loaded_of(hitlists, loaded).map(|rank| {
             shared::PrefetchSubject::unflipped(
                 reported.ordinals[rank],
                 reported.parsed_subject(rank),
@@ -515,7 +519,8 @@ impl TblastnDatabase {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1111-1141
     /// NCBI's prefetch of the query batch whose final hit lists are `hitlists` (subjects named by
     /// rank, `reported_subjects`) on standard error (`shared::batch_prefetch`): the taxonomy
-    /// texts of the sequences with HSPs in them, and the warning `Error pre-fetching sequence data`
+    /// texts of the sequences with HSPs in them of the ranks `loaded`
+    /// (`ReportedSubjects::loaded_ranks`), and the warning `Error pre-fetching sequence data`
     /// where a file of the taxonomy database cannot be read. NCBI writes that warning also where
     /// its lookup of a hit's Seq-id throws or finds no sequence; every hit here is read by its
     /// place in the database (`shared::read_own_header`), so no sequence is missing and nothing is
@@ -524,13 +529,14 @@ impl TblastnDatabase {
         &self,
         reported: &ReportedSubjects,
         hitlists: &[KappaResultHitList],
+        loaded: Option<&BTreeSet<usize>>,
         queries: &shared::PrefetchQueries<'_>,
     ) -> Result<crate::report::diag_log::Posts> {
         shared::batch_prefetch(
             &self.db,
             &self.taxdb,
             std::iter::empty::<(usize, shared::PrefetchSubject<'_>)>(),
-            Self::prefetch_subjects(reported, hitlists),
+            Self::prefetch_subjects(reported, hitlists, loaded),
             PROGRAM,
             queries,
         )
@@ -1085,6 +1091,48 @@ impl ReportedSubjects {
         self.parsed.get(rank).and_then(Option::as_deref)
     }
 
+    /// The ranks that name the `Hit`s of the queries whose final hit lists are `hitlists`
+    /// (subjects named by rank, `reported_subjects`; `shared::named_hit_subjects`).
+    fn named_hit_ranks(&self, hitlists: &[KappaResultHitList]) -> BTreeSet<usize> {
+        let queries =
+            (hitlists.iter()).map(|hitlist| reported_ranks(std::slice::from_ref(hitlist)));
+        shared::named_hit_subjects(queries, |rank| self.parsed_subject(rank))
+    }
+
+    /// The ranks of the sequences that the prefetch of the query batch whose final hit lists are
+    /// `hitlists` (subjects named by rank, `reported_subjects`) loads for the first format, where
+    /// its hits join copies of one record: the copy that names each hit, as the reports' reads one
+    /// by one (`TblastnDatabase::subject_read_texts`, whose arguments these are; `pairwise` of a hit
+    /// that the report does not show too). `None`: every reported sequence (a format that shows each
+    /// copy as its own row, a batch without copies).
+    pub(super) fn loaded_ranks(
+        &self,
+        hitlists: &[KappaResultHitList],
+        pairwise: Option<crate::report::pairwise::PairwiseReading>,
+        joins_copies: bool,
+    ) -> Result<Option<BTreeSet<usize>>> {
+        if (pairwise.is_none() && !joins_copies)
+            || !reported_ranks(hitlists)
+                .any(|rank| shared::is_later_copy(self.ordinals[rank], self.parsed_subject(rank)))
+        {
+            return Ok(None);
+        }
+        let Some(reading) = pairwise else {
+            return Ok(Some(self.named_hit_ranks(hitlists)));
+        };
+        let mut loaded = BTreeSet::new();
+        for hitlist in hitlists {
+            let reads = pairwise_read_order(
+                (hitlist.lists().iter()).filter(|list| !list.hsps.hsps.is_empty()),
+                |rank| Ok(self.lengths[rank]),
+                |rank| self.parsed_subject(rank),
+                reading,
+            )?;
+            loaded.extend(reads.every_named_subject());
+        }
+        Ok(Some(loaded))
+    }
+
     /// The reported sequences as the library's records name them (`shared::library_subjects`).
     pub(super) fn library_subjects(
         &self,
@@ -1130,6 +1178,15 @@ fn reported_ranks(hitlists: &[KappaResultHitList]) -> impl Iterator<Item = usize
         .flat_map(KappaResultHitList::lists)
         .filter(|list| !list.hsps.hsps.is_empty())
         .map(|list| list.oid as usize)
+}
+
+/// Those of them ([`reported_ranks`]) that are among `loaded` (`ReportedSubjects::loaded_ranks`;
+/// `None`: all).
+fn loaded_of<'h>(
+    hitlists: &'h [KappaResultHitList],
+    loaded: Option<&'h BTreeSet<usize>>,
+) -> impl Iterator<Item = usize> + 'h {
+    reported_ranks(hitlists).filter(move |rank| loaded.is_none_or(|loaded| loaded.contains(rank)))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1146-1169

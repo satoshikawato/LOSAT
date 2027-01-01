@@ -1442,6 +1442,13 @@ pub(crate) trait QuerySections: Sync {
     /// pfoff-3, L-1).
     fn view(&self) -> super::pairwise::PairwiseView;
 
+    /// The subject whose load shows subject `s_idx` of hit `key` of `group`, where the program
+    /// shows every hit as its own sequence: the copy that names the hit
+    /// (`QueryGroup::named_subject`); `s_idx` itself by default.
+    fn loaded_subject(&self, _group: &QueryGroup<'_>, _key: HitKey, s_idx: u32) -> u32 {
+        s_idx
+    }
+
     /// Whether the query's alignments are one section (`alignments`) in place of each subject's
     /// (`subject`): the query-anchored reports, outfmt 1 to 4 (`report::query_anchored`).
     fn merges_alignments(&self) -> bool {
@@ -1671,9 +1678,10 @@ pub(crate) fn alignment_start<S: QuerySections, W: ReportWrite>(
     place: ReportHook<'_, '_, W>,
 ) -> io::Result<()> {
     let s_idx = group.subject(key);
+    let loaded = sections.loaded_subject(group, key, s_idx);
     if position > 0 || sections.html_links().is_none() {
         end_here(end, position)?;
-        place.load(s_idx, writer)?;
+        place.load(loaded, writer)?;
         return joined_loads(sections, group, key, writer, place);
     }
     let ncbirc = ReportPlace::Html(super::html_ids::HtmlPost::Ncbirc);
@@ -1681,10 +1689,10 @@ pub(crate) fn alignment_start<S: QuerySections, W: ReportWrite>(
         place.at(ncbirc, writer)?;
         html_links_densegs(sections, group, writer)?;
         end_here(end, position)?;
-        place.load(s_idx, writer)?;
+        place.load(loaded, writer)?;
     } else {
         end_here(end, position)?;
-        place.load(s_idx, writer)?;
+        place.load(loaded, writer)?;
         place.at(ncbirc, writer)?;
         html_links_densegs(sections, group, writer)?;
     }

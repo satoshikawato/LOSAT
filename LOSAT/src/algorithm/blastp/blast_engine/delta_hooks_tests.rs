@@ -478,9 +478,7 @@ fn search(
     let end = crate::api::QueryEnd::Input;
     let subject = args.subject.as_deref().map(records);
     let result = match subject {
-        Some(subject) => {
-            super::super::run_local(args, query, &end, &subject, "", "", &mut outputs)
-        }
+        Some(subject) => super::super::run_local(args, query, &end, &subject, "", "", &mut outputs),
         None => super::super::run_local_database(
             args,
             query,
@@ -564,7 +562,11 @@ fn a_later_query_batch_goes_on_with_the_domain_database() {
             let mut run = RunOf::new();
             let first = search(&mut run, &argv, "6", &queries[..1], 0);
             let later = search(&mut run, &argv, "6", &queries[1..], 1);
-            assert_eq!((&first.result, &later.result), (&Ok(()), &Ok(())), "{argv:?}");
+            assert_eq!(
+                (&first.result, &later.result),
+                (&Ok(()), &Ok(())),
+                "{argv:?}"
+            );
             assert_eq!(first.report + &later.report, whole.report, "{argv:?}");
             assert_eq!(first.posts + &later.posts, whole.posts, "{argv:?}");
         }

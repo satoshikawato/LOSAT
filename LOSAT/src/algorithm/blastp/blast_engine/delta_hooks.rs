@@ -448,9 +448,7 @@ impl DeltaRun {
             .lock()
             .expect("deltablast's settings")
             .clone()
-            .ok_or_else(|| {
-                anyhow!("LOSAT internal error: deltablast has no application settings")
-            })
+            .ok_or_else(|| anyhow!("LOSAT internal error: deltablast has no application settings"))
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:244-259
@@ -723,11 +721,8 @@ impl DeltaRun {
         let mut held = self.options.domain_run.held();
         let goes_on = self.first_query_ordinal > 0 && held.opened_in_run;
         let mut unwritten = std::io::sink();
-        let diagnostics: &mut (dyn std::io::Write + Send) = if goes_on {
-            &mut unwritten
-        } else {
-            diagnostics
-        };
+        let diagnostics: &mut (dyn std::io::Write + Send) =
+            if goes_on { &mut unwritten } else { diagnostics };
         let archive = archive.filter(|_| !goes_on);
         let mut args: BlastpArgs = (*self.options.domain).clone();
         args.matrix_search = Some(settings.matrix_search.clone());

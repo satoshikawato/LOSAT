@@ -19,11 +19,12 @@ use crate::sequence::packed_subject::PackedNucleotide;
 use crate::utils::genetic_code::GeneticCode;
 use crate::utils::matrix::protein_display_score;
 use crate::utils::x_mapped::x_free_exact;
+use crate::utils::x_order::x_sort_stable_by_order;
 
 use super::blast_engine::{TblastxHsp, TblastxQueryStats};
 #[cfg(test)]
 use super::hit_collector::QueryLists;
-use super::hit_collector::{x_free_hits, TblastxHspList};
+use super::hit_collector::TblastxHspList;
 use super::scoring::{Blosum62Score, TbxScore};
 
 /// The 4-bit IUPAC code of a nucleotide as the display's translation table reads it
@@ -2244,14 +2245,16 @@ pub(crate) fn culled_hit_order(
             .or_default()
             .push(hsp);
     }
-    x_free_hits(hits);
+    x_free_exact(&mut hits);
     let prelim_max = CullingForest::<TblastxHsp>::prelim_max(culling_limit);
     let mut ordered = Vec::new();
     for (q_idx, subjects) in lists {
         let context_lengths = tblastx_context_lengths(query_lengths[q_idx as usize]);
         let mut writer = CullingWriter::new(prelim_max, context_lengths);
         for (oid, mut hsps) in subjects {
-            hsps.sort_by(|a, b| crate::common::score_compare_hsps(&a.hit, &b.hit));
+            x_sort_stable_by_order(&mut hsps, |a, b| {
+                crate::common::score_compare_hsps(&a.hit, &b.hit)
+            });
             if filters.reap_by_query_coverage(&mut hsps, &context_lengths) {
                 x_free_exact(&mut hsps);
                 continue;

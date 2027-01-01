@@ -59,8 +59,9 @@ pub(super) static X_HIT_LISTS: XPool<TblastxHsp> = XPool::new(|| X_LISTS_IDLE_BY
 /// faulted anew once in a batch that takes seconds.
 const X_LISTS_IDLE_BYTES: usize = 4 << 20;
 
-/// Frees `hits`, or gives it to `X_HIT_LISTS` when it has `X_MAPPED_FROM` bytes or more. The lists of
-/// the best-hit and culling paths are grown by `append`, so their capacity may lie below the ceiling.
+/// Frees `hits`, whose HSPs are still in it (their number is what the pool counts), or gives it to
+/// `X_HIT_LISTS` when it has `X_MAPPED_FROM` bytes or more. The lists of the best-hit and culling
+/// paths are grown by `append`, so their capacity may lie below the ceiling.
 pub(super) fn x_free_hits(mut hits: Vec<TblastxHsp>) {
     let used = hits.len();
     x_past_ceiling(&mut hits);

@@ -207,7 +207,7 @@ fn presence_shifts(word: usize, alphabet: usize) -> [u32; 2] {
 // outside the alphabet at every density, block lengths around the step's and the block's edges and
 // tails.
 #[test]
-fn the_listing_equals_the_starts_ncbi_tests() {
+pub(in crate::algorithm::tblastx) fn the_listing_equals_the_starts_ncbi_tests() {
     for (word, alphabet, shifts) in [(5, 15, [5, 5]), (6, 15, [5, 7]), (7, 10, [5, 7])] {
         assert_eq!(presence_shifts(word, alphabet), shifts, "word size {word}");
     }
@@ -242,7 +242,7 @@ fn the_listing_equals_the_starts_ncbi_tests() {
 // The digits kept per thread follow the table: tables of word sizes 5, 6, 7 and 5 again, each the
 // uncached check's.
 #[test]
-fn the_kept_digits_follow_the_table() {
+pub(in crate::algorithm::tblastx) fn the_kept_digits_follow_the_table() {
     let mut rng = Rng(0x0123_4567_89ab_cdef);
     let (_, wide, _) = tables(&mut rng);
     let mut list = XScanList::new();
@@ -255,6 +255,22 @@ fn the_kept_digits_follow_the_table() {
         };
         assert!(want.is_some());
         assert_eq!(kept, want, "word size {}", table.word_length);
+    }
+    // The same word size and alphabet with one letter of another digit, and with one letter outside
+    // the alphabet: the kept digits follow.
+    let t = XScanTable::new(&wide[0]);
+    let letter = (0..32).find(|&c| t.scaled[c] > 0).unwrap();
+    for changed in [0, -1] {
+        let mut scaled = *t.scaled;
+        scaled[letter] = changed;
+        let other = XScanTable {
+            scaled: &scaled,
+            ..t
+        };
+        assert!(list.digits::<5>(&t).is_some());
+        let kept = list.digits::<5>(&other).unwrap();
+        assert_eq!(kept[letter], if changed == 0 { 0 } else { 0xFF });
+        assert_eq!(Some(kept), other.vector_digits::<5>());
     }
     // A letter from code 32 in the alphabet, or a scaled letter that is not a digit's: the call
     // runs `scan_subject`.
@@ -366,7 +382,7 @@ fn check_scan<H: XQueryOffset>(rng: &mut Rng, query: &[u8], table: &XFlatCompres
 // longest cell up (a call stopping in a block, the next listing it again from there), `i32` and
 // `u16` tables of word sizes 5 to 7.
 #[test]
-fn the_block_scan_equals_scan_subject_on_every_call() {
+pub(in crate::algorithm::tblastx) fn the_block_scan_equals_scan_subject_on_every_call() {
     if !vector_forms() {
         return;
     }

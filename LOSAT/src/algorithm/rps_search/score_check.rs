@@ -46,7 +46,8 @@ pub(crate) fn score_bounds(rows: &[[i32; BLASTAA_SIZE]], alphabet: usize) -> (i6
 
 /// What the searches of a run have checked of a volume, a bit each: its profiles' scores
 /// (`ScoreCheck`) or its lookup table's cells (`CellCheck`). The volume's set-up keeps them from
-/// query batch to query batch (`RpsVolumeSetup`), so a run reads each for the check once.
+/// query batch to query batch (`RpsVolumeSetup`), so a run reads each for the check once until one
+/// of the volume's files changes.
 #[derive(Debug)]
 pub(crate) struct CheckedMarks(Box<[AtomicU64]>);
 

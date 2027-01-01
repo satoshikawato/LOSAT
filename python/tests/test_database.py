@@ -72,11 +72,16 @@ def profile_database(directory: Path) -> str:
     return str(directory / "rps_mini")
 
 
-def test_rpsblast_searches_a_profile_database(losat, tmp_path):
-    query, database = engine_file("fasta/rps/mask.faa"), profile_database(tmp_path)
-    # With the lower case masked, outfmt 6 and a table of columns come from two searches.
-    formats = ["0", "6", "6 qaccver saccver nident mismatch evalue"]
-    search = pylosat.Search("rpsblast", lcase_masking=True)
+PROFILE_SEARCHES = [("rpsblast", "fasta/rps/mask.faa"), ("rpstblastn", "fasta/rps/ps15n.fna")]
+
+
+@pytest.mark.parametrize(("program", "queries"), PROFILE_SEARCHES)
+def test_a_profile_database_gives_the_command_lines_reports(program, queries, losat, tmp_path):
+    query, database = engine_file(queries), profile_database(tmp_path)
+    # With the lower case masked, two searches of rpsblast write these formats: its table of columns
+    # and its Seq-annot (outfmt 8) keep the identities of the searched letters.
+    formats = ["0", "6", "6 qaccver saccver nident mismatch evalue", "8"]
+    search = pylosat.Search(program, lcase_masking=True)
     records, profiles = pylosat.Sequences.from_fasta(query), pylosat.Database(database)
     outcome = search.run(records, profiles, outfmt=formats)
     with search.open_session(profiles) as session:
@@ -84,7 +89,7 @@ def test_rpsblast_searches_a_profile_database(losat, tmp_path):
             assert session.run(records, outfmt=formats) == outcome
     for report, outfmt in zip(outcome.reports, formats, strict=True):
         stdout, stderr = losat(
-            "rpsblast", "-query", query, "-db", database, "-lcase_masking", "-outfmt", outfmt
+            program, "-query", query, "-db", database, "-lcase_masking", "-outfmt", outfmt
         )
         assert report.bytes == stdout
         assert outcome.diagnostics == stderr.decode()
@@ -96,12 +101,13 @@ def test_rpsblast_searches_a_profile_database(losat, tmp_path):
         assert [int(field) for field in fields[2:4]] == [hsp.num_ident, hsp.mismatch]
 
 
-def test_rpsblast_takes_no_subject_sequences(losat_fails):
-    query = engine_file("fasta/rps/mask.faa")
+@pytest.mark.parametrize(("program", "queries"), PROFILE_SEARCHES)
+def test_a_profile_search_takes_no_subject_sequences(program, queries, losat_fails):
+    query = engine_file(queries)
     records = pylosat.Sequences.from_fasta(query)
     with pytest.raises(pylosat.LosatError) as failure:
-        pylosat.Search("rpsblast").run(records, records, outfmt="6")
-    stderr = losat_fails("rpsblast", "-query", query, "-subject", query, "-outfmt", "6")
+        pylosat.Search(program).run(records, records, outfmt="6")
+    stderr = losat_fails(program, "-query", query, "-subject", query, "-outfmt", "6")
     assert str(failure.value) == stderr.decode().rstrip("\n")
 
 
@@ -518,8 +524,8 @@ def test_blastdb_aliastool_writes_the_alias_of_the_command_line(tmp_path, losat)
     words = ("-dblist", databases, "-dbtype", "prot", "-title", "both", "-out")
     output = pylosat.blastdb_aliastool(*words, str(tmp_path / "api"))
     stdout, stderr = losat("blastdb_aliastool", *words, str(tmp_path / "cli"))
-    # The first line of an alias file holds the date.
-    api, cli = ((tmp_path / f"{name}.pal").read_bytes().splitlines()[1:] for name in ("api", "cli"))
+    # The second line of an alias file holds the time, which may be another in each of the two.
+    api, cli = ((tmp_path / f"{name}.pal").read_bytes().splitlines()[2:] for name in ("api", "cli"))
     assert api == cli != []
     assert output.bytes.replace(b"/api", b"/cli") == stdout
     assert output.diagnostics_bytes.replace(b"/api", b"/cli") == stderr

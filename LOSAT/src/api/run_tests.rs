@@ -58,7 +58,7 @@ fn groups_follow_the_hit_list_sizes() {
 
 // No NCBI counterpart: the command line writes one format per run.
 #[test]
-fn rpsblast_searches_its_two_identity_counts_apart() {
+fn the_searches_of_the_rps_programs() {
     let groups = |program, options: &[&str], formats: &[&str]| {
         let command = validate(program, options)
             .unwrap()
@@ -106,6 +106,16 @@ fn rpsblast_searches_its_two_identity_counts_apart() {
         vec![vec![0, 2], vec![1, 3]]
     );
     assert_eq!(groups(Program::Blastp, &[], &mixed), all(&mixed));
+    // rpstblastn's hits keep one count for every format; only the archive and the organism report,
+    // whose lists the formatter does not cut, are a search of their own.
+    assert_eq!(
+        groups(
+            Program::Rpstblastn,
+            &[],
+            &["6 qseqid", "8", "0", "11", "18", "9"]
+        ),
+        vec![vec![0, 1, 2, 5], vec![3, 4]]
+    );
     // After the split by the hit list sizes, which puts the tables first.
     assert_eq!(
         groups(
@@ -1122,13 +1132,17 @@ fn blastp_outfmt_0_beside_5_names_a_later_batchs_query_where_the_range_skips_non
 // NCBI's scope of a query batch holds the records that `-query_loc` skips
 // (`blast_fasta_input.cpp:395, 450-453`), so the description line of `gi|91008|lcl|kcd8`, whose
 // display id is the skipped record `lcl|kcd8`, takes that record's title in the translated
-// programs too (`SeenRun::skipped`; BLASTN's and BLASTP's: rows `db.x73.{bn,bp}.disp.skip.ql.f0`).
+// programs too (`SeenRun::skipped`; BLASTN's and BLASTP's: rows `db.x73.{bn,bp}.disp.skip.ql.f0`),
+// but in TBLASTX, whose lines show the sequence's own title.
 #[test]
 fn translated_programs_describe_a_sequence_by_the_query_record_that_the_range_skips() {
-    for (program, range, query, database) in [
-        (Program::Blastx, "41-400", "qnn_skip_1.fna", "kcp"),
-        (Program::Tblastn, "11-120", "qpp_skip_1.faa", "kcn"),
-        (Program::Tblastx, "41-400", "qnn_skip_1.fna", "kcn"),
+    const SKIPPED: &str = "\nkcd8 SKIPPED short rec ";
+    // The title of the database sequence (`tests/db_search/x76/kcn.fa`, the same records).
+    const OWN: &str = "\nkcd8 kc12c disp subject ";
+    for (program, range, query, database, line) in [
+        (Program::Blastx, "41-400", "qnn_skip_1.fna", "kcp", SKIPPED),
+        (Program::Tblastn, "11-120", "qpp_skip_1.faa", "kcn", SKIPPED),
+        (Program::Tblastx, "41-400", "qnn_skip_1.fna", "kcn", OWN),
     ] {
         let options = ["-evalue", "1e-10", "-parse_deflines", "-query_loc", range];
         let search = validate(program, &options).unwrap();
@@ -1139,10 +1153,7 @@ fn translated_programs_describe_a_sequence_by_the_query_record_that_the_range_sk
         let inputs = Inputs::database(&queries, &database).named(&query, "ignored");
         let outcome = run_collect(&search, inputs, &["0"]).unwrap();
         let pairwise = String::from_utf8_lossy(&outcome.reports[0].bytes);
-        assert!(
-            pairwise.contains("\nkcd8 SKIPPED short rec "),
-            "{program:?}: {pairwise}"
-        );
+        assert!(pairwise.contains(line), "{program:?}: {pairwise}");
     }
 }
 

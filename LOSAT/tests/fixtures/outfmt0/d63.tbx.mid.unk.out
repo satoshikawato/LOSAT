@@ -150,6 +150,9 @@ Sequence with id rnd no longer exists in database...alignment skipped
 Sequence with id rnd no longer exists in database...alignment skipped
 Sequence with id rnd no longer exists in database...alignment skipped
 Sequence with id rnd no longer exists in database...alignment skipped
+>LOCUSY y
+Length=150
+
  Score = 146 bits (313),  Expect = 1e-39
  Identities = 50/50 (100%), Positives = 50/50 (100%), Gaps = 0/50 (0%)
  Frame = +1/+1

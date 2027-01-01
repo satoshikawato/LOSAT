@@ -190,17 +190,23 @@ fn two_subjects_with_one_accession_with_and_without_a_version_are_read() {
         assert!(stdout.contains("Query= q1"), "{program}");
         // NCBI's one hit: the two records' HSPs under one `>` heading in each program (probes of
         // review 3 of line DBID item s7v, `blastdb-ids-20261021/R/ad122/s7v/rv3b/work/probe/pds/`).
-        assert_eq!(
-            stdout.lines().filter(|line| line.starts_with('>')).count(),
-            1,
-            "{program}: {stdout}"
-        );
+        // TBLASTX: a hit for each record, under its own title; of two equal hits NCBI writes the
+        // later record first (its run of `NP_000001 x` and `NP_000009.1 y`, 2026-12-31).
+        let headings: Vec<&str> = (stdout.lines())
+            .filter(|line| line.starts_with('>'))
+            .collect();
+        if program == "tblastx" {
+            assert_eq!(headings, [">NP_000001.1 y", ">NP_000001 x"], "{stdout}");
+        } else {
+            assert_eq!(headings.len(), 1, "{program}: {stdout}");
+        }
     }
 }
 
 // The same pair with one record without a title: the reports that make a title for it may show one
 // record in the other's place in NCBI BLAST+, so LOSAT refuses the pair in them at the first query
-// (rows `db.x7.s7.v.*.map1.reject`); the table, which makes none, shows each record as itself.
+// (rows `db.x7.s7.v.*.map1.reject`); the table, which makes none, shows each record as itself, and
+// so does TBLASTX in every report.
 #[test]
 fn a_pair_with_an_untitled_subject_is_refused_where_a_report_makes_titles() {
     for (program, query_letters, subject_letters) in PROGRAMS {
@@ -217,15 +223,24 @@ fn a_pair_with_an_untitled_subject_is_refused_where_a_report_makes_titles() {
             (status, String::from_utf8(stdout).unwrap(), stderr)
         };
         let (status, stdout, stderr) = search("0");
-        assert_eq!(status, 1, "{program}: {stderr}");
-        assert!(!stdout.contains("Query= "), "{program}: {stdout}");
-        let refusal = format!(
-            "two subject records have the accession of ref|NP_000001.1| with and without a version \
-             under -parse_deflines, one of them without a title (NCBI BLAST+'s reports make one and \
-             may then show one record in the other's place); this is not supported by LOSAT's {}",
-            program.to_uppercase()
-        );
-        assert!(stderr.contains(&refusal), "{program}: {stderr}");
+        if program == "tblastx" {
+            assert_eq!(status, 0, "{stderr}");
+            let headings: Vec<&str> = (stdout.lines())
+                .filter(|line| line.starts_with('>'))
+                .collect();
+            assert_eq!(headings, [">NP_000001.1 ", ">NP_000001 x"], "{stdout}");
+        } else {
+            assert_eq!(status, 1, "{program}: {stderr}");
+            assert!(!stdout.contains("Query= "), "{program}: {stdout}");
+            let refusal = format!(
+                "two subject records have the accession of ref|NP_000001.1| with and without a \
+                 version under -parse_deflines, one of them without a title (NCBI BLAST+'s reports \
+                 make one and may then show one record in the other's place); this is not supported \
+                 by LOSAT's {}",
+                program.to_uppercase()
+            );
+            assert!(stderr.contains(&refusal), "{program}: {stderr}");
+        }
         let (status, stdout, stderr) = search("6");
         assert_eq!(status, 0, "{program}: {stderr}");
         let subjects: std::collections::BTreeSet<_> = stdout
@@ -671,10 +686,10 @@ fn outfmt_0_of_one_record_with_masks_is_written() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
-// TBLASTX's `nident` alone for a subject that the scope finds as the query, whose HSPs (F over Y in
-// every column) have no identity: the row shows the subject's own count, 0, and the HSP's frames,
-// not the count of the query's letters against themselves (`tblastx::tabular::row_letters`). With
-// another field of the alignment NCBI's formatter reads the found query, and so does LOSAT.
+// TBLASTX's `nident` for a subject whose id is the query's, whose HSPs (F over Y in every column)
+// have no identity: the row shows the subject's own count, 0, and the HSP's frames, alone and with
+// another field of the alignment, where NCBI's formatter counts the query's letters against
+// themselves (`PD-LOSAT-NCBI-DEFECTS`, #2579 class 1).
 #[test]
 fn tblastx_counts_a_subject_found_as_the_query_by_its_own_letters() {
     let (query, subject) = ("TTT".repeat(40), "TAC".repeat(40));
@@ -699,10 +714,10 @@ fn tblastx_counts_a_subject_found_as_the_query_by_its_own_letters() {
     assert!(alone.iter().all(|row| row == "0\t1"), "{alone:?}");
     let opened = table("6 nident sframe length");
     assert_eq!(opened.len(), alone.len());
-    for row in &opened {
-        let cells: Vec<&str> = row.split('\t').collect();
-        assert_eq!(cells[0], cells[2], "{row}");
-    }
+    assert!(
+        opened.iter().all(|row| row.starts_with("0\t1\t")),
+        "{opened:?}"
+    );
 }
 
 // The option reads the subject's ids; without it the same file has no conflicts.
@@ -1223,135 +1238,79 @@ fn blastn_query_anchored_refuses_a_database_sequence_named_as_a_query() {
 // title (`tx.t3c.d.qgi.f1`). Line RG item X7-1 (PD-LOSAT-NCBI-DEFECTS 1.128): their outfmt 0 shows
 // the query in the sequence's place (NCBI BLAST+ 2.17.0, exit 0: BLASTX `Query_1 bxq coding query
 // in six frames`, `Length=1229` for the protein of 125 letters; TBLASTX the query's title; probes
-// `bx.qid.f0`, `tx.qid.f0` of `x71/probe2` and `x71/fix2/of0`; rows `db.x7.bx.qid.f0.reject`,
-// `db.x7.tx.qid.f0.reject` and their `qgi` rows hold NCBI's bytes before the first query's report).
-// Both programs write their prolog before the search, as NCBI does, so the refusal follows it.
+// `bx.qid.f0`, `tx.qid.f0` of `x71/probe2` and `x71/fix2/of0`; row `db.x7.bx.qid.f0.reject`
+// and its `qgi` row hold NCBI's bytes before the first query's report; TBLASTX writes the sequence's own record).
+// BLASTX writes its prolog before the search, as NCBI does, so its refusal follows it. TBLASTX writes
+// the report, whose hit is the database sequence itself: outfmt 0's section is that of NCBI's search
+// with `-parse_deflines` (rows `db.x7.pdf0.tx.*`), where the query's id is another.
 #[test]
-fn blastx_and_tblastx_query_anchored_refuse_a_database_sequence_named_as_a_query() {
-    for (program, prefix, version) in [
+fn blastx_query_anchored_refuses_and_tblastx_writes_a_database_sequence_named_as_a_query() {
+    for (db, refusal) in [
         (
-            "blastx",
-            "bx",
-            concat!("BLASTX (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n"),
+            "bxqid",
+            "database sequence 0 has the Seq-id lcl|Query_1, the id of a query (generated, or the \
+             PSSM's) in the query batch that reports it",
         ),
         (
-            "tblastx",
-            "tx",
-            concat!("TBLASTX (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n"),
+            "bxqgi",
+            "database sequence 0 has the display id lcl|Query_1 (the id of its description line)",
         ),
     ] {
-        let query = format!("{prefix}q.fa");
-        for (db, refusal) in [
-            (
-                format!("{prefix}qid"),
-                "database sequence 0 has the Seq-id lcl|Query_1, the id of a query (generated, or \
-                 the PSSM's) in the query batch that reports it",
-            ),
-            (
-                format!("{prefix}qgi"),
-                "database sequence 0 has the display id lcl|Query_1 (the id of its description \
-                 line)",
-            ),
-        ] {
-            for outfmt in ["0", "1", "3"] {
-                let (status, stdout, stderr) =
-                    of1_run(&[program, "-query", &query, "-db", &db, "-outfmt", outfmt]);
-                assert_eq!(status, 1, "{program} {db} outfmt {outfmt}: {stderr}");
-                assert!(
-                    stderr.contains(refusal),
-                    "{program} {db} outfmt {outfmt}: {stderr}"
-                );
-                assert!(
-                    stdout.starts_with(version) && !stdout.contains("Query="),
-                    "{program} {db} outfmt {outfmt}: {stdout}"
-                );
-            }
-        }
-    }
-}
-
-// Line RG T3c fix 1: `txself.fa` is one record read as the query and as the subject under
-// `-parse_deflines`. TBLASTX's formats 1 to 4 add their Dense-segs with `fForceTranslation`, not
-// `fPreserveRows`, so NCBI's `CAlnMix` takes the query's row and the record's subject rows for one
-// sequence and folds the record's HSPs with itself into the query row (probes `tx.t3c.self.f1` to
-// `f4`, exit 0; `report::query_anchored::aln_mix`): LOSAT writes the report, the same at 1 and 4
-// threads (its bytes are NCBI's: rows `db.of1.tx.self.*` of the fixtures).
-#[test]
-fn tblastx_query_anchored_writes_one_record_as_a_query_and_a_subject() {
-    for outfmt in ["0", "1", "4"] {
-        let mut outputs = Vec::new();
-        for threads in ["1", "4"] {
-            let (status, stdout, stderr) = of1_run(&[
-                "tblastx",
-                "-query",
-                "txself.fa",
-                "-subject",
-                "txself.fa",
-                "-parse_deflines",
-                "-outfmt",
-                outfmt,
-                "-num_threads",
-                threads,
-            ]);
-            assert_eq!(status, 0, "outfmt {outfmt} n{threads}: {stderr}");
+        for outfmt in ["0", "1", "3"] {
+            let (status, stdout, stderr) =
+                of1_run(&["blastx", "-query", "bxq.fa", "-db", db, "-outfmt", outfmt]);
+            assert_eq!(status, 1, "{db} outfmt {outfmt}: {stderr}");
+            assert!(stderr.contains(refusal), "{db} outfmt {outfmt}: {stderr}");
             assert!(
-                stdout.contains("Query= txself"),
-                "outfmt {outfmt} n{threads}: {stdout}"
+                stdout.starts_with(concat!("BLASTX (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n"))
+                    && !stdout.contains("Query="),
+                "{db} outfmt {outfmt}: {stdout}"
             );
-            if outfmt != "0" {
-                assert!(
-                    stdout.contains("For reading frame +1 of query sequence:"),
-                    "outfmt {outfmt} n{threads}: {stdout}"
-                );
-            }
-            outputs.push(stdout);
         }
-        assert_eq!(outputs[0], outputs[1], "outfmt {outfmt}: n1 and n4 differ");
+    }
+    let frozen = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/db_search");
+    // The query's section of a report of outfmt 0, without the names of the database.
+    let section = |report: &str| {
+        let start = report.find("Query= ").expect("the query's section");
+        let end = report.find("\nLambda").expect("the end of the section");
+        report[start..end].to_string()
+    };
+    for (db, title) in [
+        ("txqid", "Query_1 nucleotide named as the query"),
+        ("txqgi", "Query_1 nucleotide with display id"),
+    ] {
+        for outfmt in ["0", "1", "3"] {
+            let (status, stdout, stderr) =
+                of1_run(&["tblastx", "-query", "txq.fa", "-db", db, "-outfmt", outfmt]);
+            assert_eq!(status, 0, "{db} outfmt {outfmt}: {stderr}");
+            assert!(
+                stdout.contains(&format!("\n{title} ")),
+                "{db} outfmt {outfmt}: {stdout}"
+            );
+            if outfmt == "0" {
+                let row = format!("db.x7.pdf0.tx.{}.out", &db[2..]);
+                let ncbi = std::fs::read_to_string(frozen.join(row)).unwrap();
+                assert_eq!(section(&stdout), section(&ncbi), "{db}");
+            }
+        }
     }
 }
 
-/// NCBI BLAST+ 2.17.0's standard error where its merge of a query-anchored section throws at
-/// `file`, `line`, in `function`, with `message` (`CATCH_ALL`'s report, exit 255), in LOSAT's
-/// words (NCBI's text through `losat::wording`, AGENTS.md rule 8).
-fn merge_exception(file: &str, line: u32, function: &str, message: &str) -> String {
-    losat::wording::losat_text(&format!(
-        "Error: NCBI C++ Exception:\n    T0 \"/home/coremake/release_build/build/\
-         PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_\
-         1751374548/c++/compilers/unix/../../src/objtools/alnmgr/{file}\", line {line}: Error: \
-         (CAlnException::eMergeFailure) ncbi::objects::{function}() - {message}\n\n"
-    ))
-    .into_owned()
-}
-
-// Line RG T3c fix 2 (PD-LOSAT-NCBI-DEFECTS 1.39, rule 2): `txrep2.fa` is one record of two copies of a
-// coding piece. As the query (`-query_loc 1-300`, the first copy; or after `lcl|other1` in `txrep2b.fa`)
-// and the subject (`-subject_loc 301-600`, the second) under `-parse_deflines`, the first HSP of the
-// record with itself that NCBI's merge takes puts subject positions on the query's own row where the
-// query has none, and `x_Merge` throws `Start iterator already exists for seq2` (probes
-// `f1.rep2.qs.f1`, `f1.rep2.qs.f3`, `f1.rep2b.b1.sl.f1` of `T/t3/fix1_t3c/cases_fix1.tsv`). `txmg0.fa` is
-// a tandem record `A+A` and `txmg0s.fa` that record, then a subject holding `A` (`-subject_loc
-// 154-303 -seg no`): the merge joins segments of the query's row and `Build` throws `Infinite loop
-// detected` (review 2 of fix 1, `mg0.sx.f1`). NCBI's application catches the exception and exits with
-// 255, its stream flushed: the reports of the queries before, the query's heading and description
-// table, no epilog, and the exception on standard error. LOSAT writes the same, at 1 and 4 threads and
-// with `BATCH_SIZE=1` (formats 1 to 4 are written batch by batch); the whole bytes are the fixture rows
-// `db.of1.tx.throw.*`. Outfmt 0 of the same search is a report.
+// Line RG-ID E1: a `-subject` record that repeats the query (one id, title and letters, `-parse_deflines`)
+// is a sequence of its own in TBLASTX's reports: each is the report of the same search whose query has
+// another id, that id apart, at 1 and 4 threads and with `BATCH_SIZE=1`. NCBI BLAST+ 2.17.0 writes that
+// report for the other id (`db.of1.tx.*` searches, ws 2026-12-31); for one id its `CAlnMix` takes the
+// two for one sequence, so its formats 1 to 4 leave out the row of the subject's best alignment
+// (`txself.fa`) or end with an exception of the merge, exit status 255 (`txrep2.fa`, one record of two
+// copies of a coding piece: `Start iterator already exists for seq2`; `txmg0.fa`, a tandem record:
+// `Infinite loop detected`).
 #[test]
-fn tblastx_query_anchored_ends_with_ncbi_s_exception_where_its_merge_throws() {
-    let start_iterator = merge_exception(
-        "alnmerger.cpp",
-        790,
-        "CAlnMixMerger::x_Merge",
-        "CAlnMixMerger::x_Merge(): Internal error: Start iterator already exists for seq2.",
-    );
-    let infinite_loop = merge_exception(
-        "alnsegments.cpp",
-        168,
-        "CAlnMixSegments::Build",
-        "CAlnMixSegments::Build(): Internal error: Infinite loop detected.",
-    );
+fn tblastx_writes_a_subject_that_repeats_the_query_as_a_sequence_of_its_own() {
+    let dir = temp_dir("tblastx_repeated_record");
     let of1 = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/of1");
+    let itself: &[&str] = &["-subject", "txself.fa"];
     let rep2: &[&str] = &["-subject", "txrep2.fa", "-subject_loc", "301-600"];
+    let first: &[&str] = &[rep2, &["-query_loc", "1-300"]].concat();
     let mg0: &[&str] = &[
         "-subject",
         "txmg0s.fa",
@@ -1360,84 +1319,49 @@ fn tblastx_query_anchored_ends_with_ncbi_s_exception_where_its_merge_throws() {
         "-seg",
         "no",
     ];
-    // (query, subject, `-query_loc 1-300`, `BATCH_SIZE`, outfmt, NCBI's exception)
-    let cases: [(&str, &[&str], bool, Option<&str>, &str, Option<&String>); 8] = [
-        ("txrep2.fa", rep2, true, None, "0", None),
-        ("txrep2.fa", rep2, true, None, "1", Some(&start_iterator)),
-        ("txrep2.fa", rep2, true, None, "3", Some(&start_iterator)),
-        (
-            "txrep2b.fa",
-            rep2,
-            false,
-            Some("1"),
-            "1",
-            Some(&start_iterator),
-        ),
-        ("txrep2b.fa", rep2, false, None, "2", Some(&start_iterator)),
-        ("txmg0.fa", mg0, false, None, "0", None),
-        ("txmg0.fa", mg0, false, None, "1", Some(&infinite_loop)),
-        ("txmg0.fa", mg0, false, None, "4", Some(&infinite_loop)),
+    // (query, its id and another, the search's options, `BATCH_SIZE`, outfmt)
+    let ids = [("txself", "txselq"), ("rep2", "repq"), ("mg0", "mgq")];
+    let cases: [(&str, (&str, &str), &[&str], Option<&str>, &str); 11] = [
+        ("txself.fa", ids[0], itself, None, "0"),
+        ("txself.fa", ids[0], itself, None, "1"),
+        ("txself.fa", ids[0], itself, None, "4"),
+        ("txrep2.fa", ids[1], first, None, "0"),
+        ("txrep2.fa", ids[1], first, None, "1"),
+        ("txrep2.fa", ids[1], first, None, "3"),
+        ("txrep2b.fa", ids[1], rep2, Some("1"), "1"),
+        ("txrep2b.fa", ids[1], rep2, None, "2"),
+        ("txmg0.fa", ids[2], mg0, None, "0"),
+        ("txmg0.fa", ids[2], mg0, None, "1"),
+        ("txmg0.fa", ids[2], mg0, None, "4"),
     ];
-    for (query, subject, query_loc, batch_size, outfmt, exception) in cases {
-        let mut outputs = Vec::new();
-        for threads in ["1", "4"] {
+    for (query, (id, other), options, batch_size, outfmt) in cases {
+        let text = std::fs::read_to_string(of1.join(query)).unwrap();
+        let renamed = dir.path().join(query);
+        std::fs::write(&renamed, text.replace(id, other)).unwrap();
+        let report = |query: &Path, threads: &str| {
             let mut command = losat();
             command
                 .current_dir(&of1)
-                .args(["tblastx", "-query", query])
-                .args(subject)
-                .args([
-                    "-parse_deflines",
-                    "-outfmt",
-                    outfmt,
-                    "-num_threads",
-                    threads,
-                ]);
-            if query_loc {
-                command.args(["-query_loc", "1-300"]);
-            }
+                .args(["tblastx", "-parse_deflines", "-query"])
+                .arg(query)
+                .args(options)
+                .args(["-outfmt", outfmt, "-num_threads", threads]);
             if let Some(size) = batch_size {
                 command.env("BATCH_SIZE", size);
             }
             let output = command.output().unwrap();
-            let (status, stdout, stderr) = (
-                output.status.code().unwrap_or(-1),
-                String::from_utf8(output.stdout).unwrap(),
-                String::from_utf8_lossy(&output.stderr).into_owned(),
-            );
-            let what = format!("{query} {batch_size:?} outfmt {outfmt} n{threads}");
-            let Some(exception) = exception else {
-                assert_eq!(status, 0, "{what}: {stderr}");
-                assert!(stdout.contains("Lambda"), "{what}: {stdout}");
-                continue;
-            };
-            assert_eq!(status, 255, "{what}: {stderr}");
-            assert_eq!(&stderr, exception, "{what}");
-            assert!(
-                stdout.starts_with(concat!("TBLASTX (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n")),
-                "{what}: {stdout}"
-            );
-            // The report ends with the query's description table, before its alignments.
-            let last = &stdout[stdout.rfind("\n\n\nQuery= ").expect("a query's report")..];
-            assert!(
-                last.contains("Sequences producing significant alignments:")
-                    && last.ends_with("\n\n")
-                    && !last.contains("Lambda")
-                    && !last.contains("For reading frame"),
-                "{what}: {stdout}"
-            );
-            // The report of `lcl|other1` before it, also in the same batch.
+            let what = format!("{query:?} {batch_size:?} outfmt {outfmt} n{threads}");
+            assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{what}");
+            assert_eq!(output.status.code(), Some(0), "{what}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let expected = report(&renamed, "1").replace(other, id);
+        assert!(expected.contains(&format!("Query= {id} ")), "{expected}");
+        for threads in ["1", "4"] {
             assert_eq!(
-                stdout.contains("Query= other1"),
-                query == "txrep2b.fa",
-                "{what}: {stdout}"
-            );
-            outputs.push(stdout);
-        }
-        if outputs.len() == 2 {
-            assert_eq!(
-                outputs[0], outputs[1],
-                "{query} outfmt {outfmt}: n1 and n4 differ"
+                report(Path::new(query), threads),
+                expected,
+                "{query} {batch_size:?} outfmt {outfmt} n{threads}"
             );
         }
     }
@@ -1450,6 +1374,9 @@ fn tblastx_query_anchored_ends_with_ncbi_s_exception_where_its_merge_throws() {
 /// NCBI's scope finds by that id, those of `pdb|1ABC|` in their own record (letters, identities and,
 /// in TBLASTX, the frames of its minus strand, counted from the end of a length of its own).
 /// `tests/fixtures/outfmt16/pd_join_*`: NCBI BLAST+ 2.17.0, two runs identical (line WQA, 2026-12-29).
+/// TBLASTX writes each subject as a `Hit` of its own with its own title and letters:
+/// `pd_join_tblastx_*` are NCBI's reports of the same records with ids that do not match (line
+/// RG-ID, 2026-12-31), the ids then put back.
 #[test]
 fn each_hsp_of_subjects_joined_in_one_hit_is_read_by_its_own_id() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

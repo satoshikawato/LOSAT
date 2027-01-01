@@ -11,7 +11,7 @@ use crate::blastinput::seq_range::{record_frame, Placements};
 use crate::config::ScoringMatrix;
 use crate::core::blast_hits::trim_by_max_hsps;
 use crate::core::subject_pos::SubjectPos;
-use crate::report::outfmt6::{write_hit_row, HitFields, OutputConfig};
+use crate::report::outfmt6::{write_hit_row, HitFields};
 use crate::report::pairwise::{PairwiseHit, SumN};
 use crate::report::row_letters::row_text;
 use crate::sequence::packed_subject::PackedNucleotide;
@@ -1330,7 +1330,6 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
     mut probe: Option<&mut FormatProbe<'_>>,
     mut warnings: Option<&mut crate::report::query_warnings::QueryWarnings<'_>>,
 ) -> io::Result<Option<crate::report::tabular::RowStop>> {
-    let config = OutputConfig::ncbi_compat();
     let mut by_query: Vec<Vec<(HspIndex, &TblastxHsp)>> = vec![Vec::new(); query_titles.len()];
     for (hsp_index, hsp) in hits.iter().enumerate() {
         by_query[hsp.hit.q_idx as usize].push((hsp_index, hsp));
@@ -1385,7 +1384,6 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
                 hsp,
                 query_ids,
                 crate::algorithm::common::tabular::printed_id(subject_ids, hsp.hit.s_idx as usize),
-                &config,
                 probe.as_deref_mut().map(|probe| (probe, hsp_index)),
             )?;
         }
@@ -1413,7 +1411,6 @@ pub(crate) fn write_tabular_row<W: Write>(
     hsp: &TblastxHsp,
     query_ids: &[Arc<[u8]>],
     subject_id: &[u8],
-    config: &OutputConfig,
     marks: Option<(&mut FormatProbe<'_>, HspIndex)>,
 ) -> io::Result<()> {
     let hit = &hsp.hit;
@@ -1421,10 +1418,9 @@ pub(crate) fn write_tabular_row<W: Write>(
     let query_id = query_ids
         .get(hit.q_idx as usize)
         .map_or(&b""[..], |id| id.as_ref());
-    write_hit_row(writer, marks, config, || HitFields {
+    write_hit_row(writer, marks, || HitFields {
         query_id,
         subject_id,
-        identity: hit.identity,
         num_ident: hit.num_ident,
         length: hit.length,
         mismatch: hit.mismatch,

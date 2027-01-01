@@ -166,6 +166,9 @@ fn every_cell_test_scans_every_subject_and_the_timing_line_names_it() {
         if mode != "per-hit" {
             assert!(!line.contains(" cells=0 "), "{what}: {line}");
         }
+        if cross == "0" {
+            assert!(!line.contains("cross_splits="), "{what}: {line}");
+        }
     }
 }
 
@@ -512,15 +515,15 @@ fn the_128_bit_cross_cell_batches_give_the_reports_of_the_reference() {
 }
 
 // EXPERIMENT (LOSAT_X_BXCROSS): the batches across the cells' borders scan every subject with a value
-// of `LOSAT_X_BXDIAG` too, and `0` (white space around it ignored) leaves blastp's AVX2
-// batches with a value of `LOSAT_X_BXDIAG`; an empty value is the default.
+// of `LOSAT_X_BXDIAG` too, and `0` with white space around it leaves blastp's AVX2 batches. (The empty
+// value and a plain `0`: `every_cell_test_scans_every_subject_and_the_timing_line_names_it`.)
 #[test]
 fn a_named_switch_takes_the_cross_cell_batches_and_zero_turns_them_off() {
     let inputs = inputs();
     let args = searches(&inputs).remove(0);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let reference = blastx(&args, &[OFF]);
-    for value in ["", "1"] {
+    for (value, mode) in [("1", cross_mode("")), (" 0 ", blastp_mode())] {
         let what = format!("LOSAT_X_BXDIAG=1 LOSAT_X_BXCROSS={value:?}");
         let run = blastx(
             &args,
@@ -536,32 +539,9 @@ fn a_named_switch_takes_the_cross_cell_batches_and_zero_turns_them_off() {
         let line =
             diag_line(&run).unwrap_or_else(|| panic!("{what}: no timing line: {}", run.stderr));
         assert!(field(line, "subjects") >= 150, "{what}: {line}");
-        assert!(
-            line.contains(&format!("mode={} ", cross_mode(""))),
-            "{line}"
-        );
-    }
-    // Off: blastp's AVX2 batches (on every table with LOSAT_X_BXDIAGMIN=0).
-    for env in [
-        &[("LOSAT_X_BXCROSS", "0")][..],
-        &[("LOSAT_X_BXCROSS", " 0 ")][..],
-    ] {
-        let what = format!("{env:?}");
-        let mut env = env.to_vec();
-        env.extend([
-            ("LOSAT_X_BXDIAG", "1"),
-            ("LOSAT_X_BXDIAGMIN", "0"),
-            ("LOSAT_TIMING", "1"),
-        ]);
-        let run = blastx(&args, &env);
-        assert_eq!(run.code, Some(0), "{what}: {}", run.stderr);
-        assert!(run.stdout == reference.stdout, "{what}: report differs");
-        let line =
-            diag_line(&run).unwrap_or_else(|| panic!("{what}: no timing line: {}", run.stderr));
-        assert!(
-            line.contains(&format!("mode={} ", blastp_mode())),
-            "{what}: {line}"
-        );
-        assert!(!line.contains("cross_splits="), "{what}: {line}");
+        assert!(line.contains(&format!("mode={mode} ")), "{what}: {line}");
+        if value == " 0 " {
+            assert!(!line.contains("cross_splits="), "{what}: {line}");
+        }
     }
 }

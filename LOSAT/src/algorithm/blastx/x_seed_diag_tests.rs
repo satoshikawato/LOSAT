@@ -377,11 +377,11 @@ fn the_fused_loop_matches_the_reference_on_many_cells_and_subjects() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-606
-// The same 6 kb against subjects that no protein file gives: 0 to 12 residues (fewer than a word,
-// one scan position, a few), and 13 to 300 residues, of any code 1 to 27, of one letter, or copied
-// from a frame of the query with substitutions (long walks, and hits of one diagonal close together,
+// The same 6 kb against subjects that the protein files of the tests above do not give: 0 to 12
+// residues (fewer than a word, one scan position, a few), and 13 to 300 residues, of any code 1 to
+// 27, of one letter, or copied from a frame of the query with substitutions (long walks, and hits of one diagonal close together,
 // so that the cross-cell batches meet repeated entries). One table for all of them from a fresh
-// start, and single ones from just below 2^30, where the longer ones pass it.
+// start, and single ones from just below 2^30, which the longer ones pass from 150 below.
 #[test]
 fn the_fused_loop_matches_the_reference_on_short_and_random_subjects() {
     let (query, _, _) = other_matrix_inputs();

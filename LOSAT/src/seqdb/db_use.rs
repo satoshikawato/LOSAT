@@ -652,7 +652,7 @@ impl DbUse {
     /// The use of a search whose report writes each hit from the sequence that was hit
     /// (PD-LOSAT-NCBI-DEFECTS #2579, #2709): it looks no hit up by its id, so it opens an id index
     /// only for an id list.
-    const OWN_RECORDS_SEARCH: Self = Self {
+    const OWN_RECORD_SEARCH: Self = Self {
         string_index: IdLookups::None,
         gi_index: IdLookups::None,
         trace_index: IdLookups::None,
@@ -673,7 +673,7 @@ impl DbUse {
 
     /// The use of `program` before its options are read: a search opens its sequence, header and
     /// index files and the id indexes (not blastp, rpsblast and tblastx:
-    /// [`DbUse::OWN_RECORDS_SEARCH`]), and the RPS files for `rpsblast` and `rpstblastn`; a tool
+    /// [`DbUse::OWN_RECORD_SEARCH`]), and the RPS files for `rpsblast` and `rpstblastn`; a tool
     /// that reads the sequences in OID order [`DbUse::SEQUENCES`]; makeblastdb, which copies a
     /// database's sequences with their masks (`-input_type blastdb`), those and the masks;
     /// `blastdbcheck` the sequences and the lookups of their ids; `blast_formatter` the
@@ -684,7 +684,7 @@ impl DbUse {
     pub(crate) fn of_program(program: &str) -> Self {
         match program {
             "blastn" | "blastx" | "tblastn" | "deltablast" => Self::SEARCH,
-            "blastp" | "tblastx" => Self::OWN_RECORDS_SEARCH,
+            "blastp" | "tblastx" => Self::OWN_RECORD_SEARCH,
             "psiblast" => Self {
                 lookups: TaxNameReads {
                     archive_after_prefetch: true,
@@ -694,7 +694,7 @@ impl DbUse {
             },
             "rpsblast" => Self {
                 rps: true,
-                ..Self::OWN_RECORDS_SEARCH
+                ..Self::OWN_RECORD_SEARCH
             },
             "rpstblastn" => Self {
                 rps: true,

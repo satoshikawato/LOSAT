@@ -132,13 +132,18 @@ fn an_id_index_is_opened_only_where_the_other_file_of_its_pair_is_there() {
     );
 
     // An alias file's TILIST opens the trace-id index of a version 5 volume too.
-    let mut tilist = DbUse::of_program("blastp");
+    let mut tilist = DbUse::of_program("psiblast");
     tilist.note_list(IdListKind::Ti);
     let tilist = tilist.resolved();
     let rows = id_reads(tilist, true, &complete);
     assert_eq!(reads(&rows, Yes), ["ti", "td"]);
     assert_eq!(reads(&rows, UnlessUnheld), ["ni", "nd"]);
     assert_eq!(reads(&id_reads(tilist, true, &["ti"]), Yes), ["td"]);
+    let mut tilist = DbUse::of_program("blastp");
+    tilist.note_list(IdListKind::Ti);
+    let rows = id_reads(tilist.resolved(), true, &complete);
+    assert_eq!(reads(&rows, Yes), ["ti", "td"]);
+    assert_eq!(reads(&rows, No), ["si", "sd", "ni", "nd"]);
 
     // A tool that none of the others is opens every file.
     assert_eq!(reads(&id_reads(DbUse::TOOL, true, &[]), Yes), complete);
@@ -370,7 +375,9 @@ fn a_search_that_ends_at_the_xinclude_error_reads_only_its_opening() {
                 assert_eq!(db_use.reads_extension("hr", seqtype), !ends, "{what}");
                 assert_eq!(db_use.reads_extension("sq", seqtype), !ends, "{what}");
             }
-            let held = if ends { No } else { UnlessUnheld };
+            // blastp, rpsblast and tblastx look no hit up by its id (#2709).
+            let looks_up = !matches!(program, "blastp" | "rpsblast" | "tblastx");
+            let held = if looks_up && !ends { UnlessUnheld } else { No };
             let rows = id_reads(db_use, false, &complete);
             assert_eq!(reads(&rows, held), complete, "{what}");
             // The RPS files are opened at the search (rpsblast) or with the search's units

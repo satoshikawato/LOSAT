@@ -26,13 +26,14 @@
 // Memory. A run begins with KEEP_BYTES for each of its threads. A page that must make room is one that no thread used
 // lately (`frame`, the clock algorithm). A page that was used, went and is read again shows that more memory would have
 // saved the read, if the store had room for all that went since (as Linux decides from its refault distance,
-// mm/workingset.c). The store takes that memory, up to STORE_BYTES, where such reads take a larger share of the threads' time
-// than it adds to the browser's memory (BROWSER_BYTES): a part of the run's time is worth the same part of its memory. So a
-// search that reads a database for each batch of its queries keeps it all where it fits and the batches are short, and one
-// that computes for long between its reads, or reads the database once, keeps what it kept at its start. A frame's memory is
-// taken when it is first written, and goes when the workers of the ended run next collect their garbage. The array of a
-// Blob's read is given back as soon as its bytes are copied (input-source.ts `giveBack`): left to the collector, the arrays
-// of 16 threads took 5 GB in Firefox.
+// mm/workingset.c). The store takes that memory, up to STORE_BYTES, where such reads take a larger share of the threads'
+// time than it adds to the browser's memory (BROWSER_BYTES): a part of the run's time is worth the same part of its
+// memory. All such reads count together, also those that would have needed more memory than the one that asks for it. So
+// a search that reads a database for each batch of its queries keeps it all where it fits and the batches are short, and
+// one that computes for long between its reads, or reads the database once, keeps what it kept at its start. A frame's
+// memory is taken when it is first written, and goes when the workers of the ended run next collect their garbage. The
+// array of a Blob's read is given back as soon as its bytes are copied (input-source.ts `giveBack`): left to the
+// collector, the arrays of 16 threads took 5 GB in Firefox.
 //
 // The module uses only syntax that Node can run by stripping its types (tests/support/kept-store-worker.ts).
 
@@ -274,7 +275,7 @@ export class KeptStore {
 
   /**
    * After a read of `ms` that took `again` pages which a store of `room` frames more than at its start would have kept: takes
-   * `again` frames more, where the time of such reads is worth the memory of `room`.
+   * `again` frames more, where the time of all such reads is worth the memory of `room`.
    */
   private grow(ms: number, again: number, room: number): void {
     const { ints } = this;

@@ -136,7 +136,7 @@ E-values, scores and the hits found are NCBI's. Coordinates are NCBI's too, exce
 
 Two different sequences are two hits. In a database, copies of one record (same definition lines except for tax IDs, same letters) that follow each other in the hit list are one hit; if another hit stands between them, they are two. In the reports, the joined hit takes the title and tax IDs of whichever copy in that hit stands first in the database (a copy separated by another hit has its own title and tax IDs); in the tables, each row keeps the tax IDs of its own copy. Two `-subject` records are never one hit, and two records of one `-subject` file with the same ID under `-parse_deflines` are refused ([What LOSAT refuses](refusals.md#all-five-search-programs)).
 
-Record: [the decision record for `tblastx` showing the sequence that was hit](https://github.com/satoshikawato/LOSAT/blob/dev/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2579.md).
+Records: [the decision record for `tblastn` showing the sequence that was hit](https://github.com/satoshikawato/LOSAT/blob/dev/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2736.md) and [the decision record for `tblastx` showing the sequence that was hit](https://github.com/satoshikawato/LOSAT/blob/dev/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2579.md).
 
 ### `-taxids` expansion, and an accession on very many sequences
 

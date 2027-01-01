@@ -10413,24 +10413,22 @@ fn a_subject_found_in_every_report_that_loads_it_is_not_loaded_for_its_rows() {
     assert!(loads.loaded(3) && loads.loaded_in(1..2, 3));
     // Formats that read in different scopes (`ThrowRefusal::Scopes`): a found subject is loaded by
     // those whose scope does not hold the query, in the prefetch or one by one, so another sequence
-    // with its id (S4) may answer there; one whose lookup throws ends some of them. Not where
-    // nothing answers for it (S3), nor where no query hides it, nor in formats of one scope, which
-    // all find the query.
+    // with its id (S4) may answer there. Not in formats of one scope, which all find the query.
     let s4 = sequence(vec![gb("AB000002", 1)], 4);
     let parsed = |key: usize| match key {
         4 => Some(&s4),
         _ => parsed(key),
     };
     let every: &[(usize, usize)] = &[(0, 1), (0, 2), (0, 3)];
-    for (why, one_by_one, pairs, apart) in [
-        (ThrowRefusal::Scopes, true, every, [true, true, false]),
-        (ThrowRefusal::Scopes, false, every, [true, true, false]),
-        (ThrowRefusal::Mixed, true, every, [false; 3]),
-        (ThrowRefusal::Mixed, false, every, [false; 3]),
-        (ThrowRefusal::FormatBeside, false, every, [false; 3]),
-        (ThrowRefusal::Format, true, every, [false; 3]),
-        (ThrowRefusal::Scopes, true, &[], [false; 3]),
-        (ThrowRefusal::Mixed, true, &[], [false; 3]),
+    for (why, one_by_one, pairs) in [
+        (ThrowRefusal::Scopes, true, every),
+        (ThrowRefusal::Scopes, false, every),
+        (ThrowRefusal::Mixed, true, every),
+        (ThrowRefusal::Mixed, false, every),
+        (ThrowRefusal::FormatBeside, false, every),
+        (ThrowRefusal::Format, true, every),
+        (ThrowRefusal::Scopes, true, &[]),
+        (ThrowRefusal::Mixed, true, &[]),
     ] {
         let read = ReportRead {
             one_by_one,
@@ -10446,8 +10444,6 @@ fn a_subject_found_in_every_report_that_loads_it_is_not_loaded_for_its_rows() {
             (&found(pairs), NO_HOLDER_LINES),
         );
         let case = format!("{why:?} {one_by_one} {pairs:?}");
-        let answers = [1, 2, 3].map(|key| loads.found_apart(0, key, parsed(key).unwrap()));
-        assert_eq!(answers, apart, "{case}");
         // S2 and S4 share an id: each is another sequence for the other where both are loaded.
         let shown = why == ThrowRefusal::Scopes || (why == ThrowRefusal::Mixed && pairs.is_empty());
         assert_eq!(

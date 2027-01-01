@@ -2838,14 +2838,6 @@ impl QueryIndex {
         self.spellings.extend(other.spellings.iter().copied());
     }
 
-    /// Numbers the next query `first` (not below the number of the next query,
-    /// [`QueryIndex::add`]): the queries before it that are not added hold no ids, as where
-    /// `extend` adds an index of queries numbered from 0 after `first` queries.
-    pub(crate) fn number_next(&mut self, first: usize) {
-        debug_assert!(first >= self.len);
-        self.len = first;
-    }
-
     /// What the scope finds among these queries for a reported sequence with the keys `keys` by
     /// its Seq-align id (the record writers' lookup); `None`: the BLAST database loader answers.
     pub(crate) fn found(&self, keys: &ReportedKeys) -> Option<Found> {

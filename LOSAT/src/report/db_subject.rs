@@ -10822,8 +10822,8 @@ impl From<Vec<Option<usize>>> for ReportKeys {
 /// in a later batch too ([`ScopeHolders::scope`]; review 2 of line DBID pfoff-4, M1). The formats
 /// of one search of a call of the library, outfmt 5 and another, take the scope of the outfmt 5
 /// run for all ([`FormatThrow::and`]) in a call of one batch, whose two scopes are one. Over
-/// several batches the two scopes may give a subject different records, so BLASTN, BLASTX, TBLASTN
-/// and TBLASTX refuse each subject that another sequence may answer for
+/// several batches the two scopes may give a subject different records, so BLASTX refuses each
+/// subject that another sequence may answer for
 /// ([`FormatThrow::over_batches`]; the library then runs each format alone); BLASTP walks once for
 /// each answer ([`FormatAnswers`]). The call's searches by hit list size each walk with their own
 /// formats' answer ([`FormatThrow::of_search`] keeps it where the call does not refuse), each
@@ -15131,20 +15131,6 @@ impl HitLoads {
     /// ([`FormatThrow::over_batches`]).
     pub fn scopes_apart(&self) -> bool {
         self.refused == Some(ThrowRefusal::Scopes)
-    }
-
-    /// Whether formats that read in different scopes ([`HitLoads::scopes_apart`]) may write the
-    /// subject `subject` (`key`), which the scope of the batch of report `report` finds as a query
-    /// in some of them, apart from each other: a format whose scope does not hold that query loads
-    /// it, and another sequence may answer that load, or the lookup throws or gives what LOSAT
-    /// refuses in that format's run alone ([`ParsedSubject::fetched`]), or its handle is empty
-    /// there ([`ParsedSubject::empty_handle`]).
-    pub fn found_apart(&self, report: usize, key: usize, subject: &ParsedSubject) -> bool {
-        self.scopes_apart()
-            && self.found(report, key)
-            && (self.shown.contains_key(&key)
-                || subject.empty_handle()
-                || subject.fetched(true, HitLoad::Loaded).is_err())
     }
 
     /// Whether the scope of the batch of some report of `reports` finds the subject `key` as a

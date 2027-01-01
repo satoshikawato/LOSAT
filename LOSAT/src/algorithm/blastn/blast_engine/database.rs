@@ -2708,12 +2708,6 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
     let limit = shared::prefetch_seqs_limit();
     let prefetch = loads_format(output_formats);
     ParsedShown {
-        holder_tables: shared::HolderTables::of(
-            output_formats
-                .iter()
-                .filter(|format| format.is_tabular())
-                .map(|format| format.tabular_spec()),
-        ),
         tabular: output_formats
             .iter()
             .any(|format| format.tabular_reads_subject()),
@@ -2721,16 +2715,6 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
         structured: output_formats
             .iter()
             .any(|format| format.is_structured_xml()),
-        joined: shared::JoinedHits {
-            by_previous: pairwise,
-            by_first: output_formats.iter().any(|format| {
-                format.is_structured_xml()
-                    || format.tabular_spec().is_some_and(|spec| {
-                        spec.needs()
-                            .joins_subjects(crate::blastinput::app::Program::Blastn)
-                    })
-            }),
-        },
         sam: output_formats
             .iter()
             .any(|format| matches!(format, BlastnOutputFormat::Sam(_))),
@@ -2761,10 +2745,6 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
                     ),
                 )
             }),
-            limit,
-        ),
-        scopes_apart: shared::FormatBatches::scopes_apart(
-            output_formats.iter().map(|format| format.prefetch_format()),
             limit,
         ),
     }

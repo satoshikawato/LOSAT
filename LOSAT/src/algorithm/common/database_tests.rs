@@ -3534,14 +3534,11 @@ fn what_the_reports_show_of_a_rank_is_what_its_read_reads() {
         tabular: true,
         pairwise: true,
         structured: true,
-        joined: BY_FIRST,
         sam: true,
         taxonomy: true,
         words: printed,
         prefetched: true,
         titles: TitleReads::Reports,
-        holder_tables: HolderTables::default(),
-        scopes_apart: false,
     };
     assert!(Never.shown(shown).is_none());
     let seq_aligns = SeqAligns.shown(shown).unwrap();
@@ -3556,7 +3553,7 @@ fn what_the_reports_show_of_a_rank_is_what_its_read_reads() {
     let loaded = Loaded.shown(shown).unwrap();
     assert_eq!(loaded.titles, TitleReads::Reports);
     assert!(loaded.pairwise && loaded.tabular && loaded.structured && loaded.sam);
-    assert!(loaded.taxonomy && loaded.prefetched && loaded.joined.any());
+    assert!(loaded.taxonomy && loaded.prefetched);
     assert_eq!(loaded.words, printed);
 }
 
@@ -3706,46 +3703,31 @@ fn every_ranks_read_is_its_read_where_a_subject_may_be_read_by_no_load() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2735-2790
-// #2201 with #2492: beside outfmt 5, whose scope finds the subject as an earlier batch's query, a
-// table's scope loads it, and the lookup of that load reads the headers of the id's other
-// versions: one whose title posts (`tc_dmg_p`'s sequence 0) is refused as in the table's run alone.
+// #2201 with #2492: the lookup of a subject's load reads the headers of the id's other versions:
+// one whose title posts (`tc_dmg_p`'s sequence 0) is refused; not where no load reads the subject,
+// nor where the scope finds a query for it.
 #[test]
-fn a_subject_found_in_one_scope_is_asked_for_the_titles_of_its_versions_in_the_other() {
-    use crate::report::db_subject::{CallReads, FormatThrow, HitLoads, LoadsBefore, ThrowRefusal};
+fn a_loaded_subject_is_asked_for_the_titles_of_its_versions() {
+    use crate::report::db_subject::HitLoad;
     let base =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/tchar/tc_dmg_p");
     let db = SeqDb::open(base.to_str().unwrap(), SeqType::Protein).unwrap();
     let subject = genbank_subject("AAA00001", Some(2))
         .in_database(crate::seqdb::DbSequence::of_unrestricted(2));
-    let refusal = |why, found: &[(usize, usize)]| {
-        let call = CallReads {
-            found: found.iter().copied().collect(),
-            ..CallReads::default()
-        };
-        let parsed = |key: usize| (key == 2).then_some(&subject);
-        let loads = HitLoads::of_call(
-            LoadsBefore::none(),
-            FormatThrow::Refused(why),
-            [(true, vec![Some(2)])],
-            parsed,
-            |_, _| 0,
-            (&call, crate::report::db_subject::NO_HOLDER_LINES),
-        );
-        let refused = refuse_found_apart(&db, [(0, 2)], &loads, parsed, "BLASTN");
-        refused.err().map(|error| error.to_string())
+    let refusal = |load, seen_by_scope| {
+        let checked = check_loaded_title(&db, &subject, load, seen_by_scope, "BLASTN");
+        checked.err().map(|error| error.to_string())
     };
     db.note_replaced_title();
-    assert_eq!(refusal(ThrowRefusal::Scopes, &[(0, 2)]), None);
+    assert_eq!(refusal(HitLoad::Loaded, false), None);
     db.note_version_reads(2, vec![0]);
-    let text = refusal(ThrowRefusal::Scopes, &[(0, 2)]).unwrap();
+    let text = refusal(HitLoad::Loaded, false).unwrap();
     assert!(
         text.starts_with("database sequence 0 has a stored title"),
         "{text}"
     );
-    // A subject that no query hides is asked by the checks of the loads themselves, and formats of
-    // one scope load nothing of a found one.
-    assert_eq!(refusal(ThrowRefusal::Scopes, &[]), None);
-    assert_eq!(refusal(ThrowRefusal::Mixed, &[(0, 2)]), None);
+    assert_eq!(refusal(HitLoad::Loaded, true), None);
+    assert_eq!(refusal(HitLoad::Unread, false), None);
 }
 
 // Line RG-X BP-HDR-SERIAL (review R2 F-R2-1): the file-order reads before a batch's checks

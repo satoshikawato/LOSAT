@@ -1318,8 +1318,7 @@ pub(super) fn seq_aligns_of(hitlists: &[KappaResultHitList], gapped: bool) -> us
 /// What the reports `formats` show of the reported database sequences, for LOSAT's refusals of
 /// those with parsed Seq-ids (`common::database::ParsedShown`): the tabular formats (6, 7, 10,
 /// 20) whose fields read the subject (`report::tabular::reads_subject`), outfmt 0, the
-/// structured documents (5, 13 to 16), the formats that join the alignments of following hits
-/// whose Seq-align ids match (0, 5, 13 to 16), those that write the sequences' taxids (13 to 16,
+/// structured documents (5, 13 to 16), the formats that write the sequences' taxids (13 to 16,
 /// the tabular reports of taxonomy fields), and whether the batches of the reports' loads prefetch
 /// the subjects (`format`, `loads_format`), at the run's `PRE_FETCH_SEQS_LIMIT` `limit`
 /// (`RunPrefetch`, which makes both once).
@@ -1331,18 +1330,7 @@ fn parsed_shown(
     let pairwise = formats
         .iter()
         .any(|format| (0..=4).contains(&super::stage_e_report::format_number(format.outfmt)));
-    let tables: Vec<_> = formats
-        .iter()
-        .filter(|format| {
-            matches!(
-                super::stage_e_report::format_number(format.outfmt),
-                6 | 7 | 10 | 20
-            )
-        })
-        .map(|format| super::tabular::tabular_spec(format.outfmt))
-        .collect();
     crate::algorithm::common::database::ParsedShown {
-        holder_tables: shared::HolderTables::of(tables.iter().map(Option::as_ref)),
         tabular: formats.iter().any(|format| {
             matches!(
                 super::stage_e_report::format_number(format.outfmt),
@@ -1358,16 +1346,6 @@ fn parsed_shown(
         structured: formats
             .iter()
             .any(|format| super::stage_e_report::is_structured_xml(format.outfmt)),
-        joined: shared::JoinedHits {
-            by_previous: pairwise,
-            by_first: formats.iter().any(|format| {
-                super::stage_e_report::is_structured_xml(format.outfmt)
-                    || super::tabular::tabular_spec(format.outfmt).is_some_and(|spec| {
-                        spec.needs()
-                            .joins_subjects(crate::blastinput::app::Program::Tblastn)
-                    })
-            }),
-        },
         sam: false,
         taxonomy: formats.iter().any(|format| {
             super::stage_e_report::xml2_kind(format.outfmt).is_some()
@@ -1406,10 +1384,6 @@ fn parsed_shown(
                     ),
                 )
             }),
-            limit,
-        ),
-        scopes_apart: shared::FormatBatches::scopes_apart(
-            formats.iter().map(format_prefetch),
             limit,
         ),
     }
@@ -1786,8 +1760,7 @@ fn check_loads_read(
 /// The lists of `hitlists` whose subjects' bases the reports read through NCBI's data loader, with
 /// whether their query's batch prefetches them (`BatchPrefetch::prefetches`): the lists of the
 /// queries whose batch prefetches and, where a report reads the aligned strings (`strings`), of
-/// every query (`check_loads_read`, and `shared::check_holder_read` of their holders in
-/// `reported_subjects`).
+/// every query (`check_loads_read`).
 fn x_loaded_lists<'h>(
     hitlists: &'h [KappaResultHitList],
     prefetch: &'h shared::BatchPrefetch,

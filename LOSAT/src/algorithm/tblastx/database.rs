@@ -1028,21 +1028,9 @@ pub(crate) fn parsed_shown(
 ) -> ParsedShown {
     let pairwise = formats.iter().any(|format| format.is_pairwise());
     ParsedShown {
-        holder_tables: shared::HolderTables::of(
-            formats
-                .iter()
-                .filter(|format| format.is_tabular())
-                .map(|format| format.tabular_spec()),
-        ),
         tabular: formats.iter().any(|format| format.tabular_reads_subject()),
         pairwise,
         structured: formats.iter().any(|format| format.is_structured_xml()),
-        joined: shared::JoinedHits {
-            by_previous: pairwise,
-            by_first: formats
-                .iter()
-                .any(|format| format.is_structured_xml() || format.tabular_joins_subjects()),
-        },
         sam: formats
             .iter()
             .any(|format| matches!(format, super::report::TblastxOutputFormat::Sam(_))),
@@ -1065,10 +1053,6 @@ pub(crate) fn parsed_shown(
                     ),
                 )
             }),
-            limit,
-        ),
-        scopes_apart: shared::FormatBatches::scopes_apart(
-            formats.iter().map(|format| format.prefetch_format()),
             limit,
         ),
     }

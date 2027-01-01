@@ -84,6 +84,12 @@ room) takes twice its length; a first line of letters without a defline before i
 an input with a CR alone among lines that end in LF or CR LF, or a LF alone among lines that end in CR, every line behind it
 is read into a buffer of its own, which doubles as it grows, beside the letters.
 
+`register` reads one record of up to 2.147 billion letters, the longest that was tried. A run needs memory beside the
+letters, and the module has 4 GiB for both. With one nucleotide subject and a query of 600 letters (serial module, Node,
+2027-01-02), a run of BLASTN and its archive ends for a subject of up to 1.9 billion letters (1.91 billion stop it), TBLASTX for
+1.4 billion (1.5 stop it) and TBLASTN for 1.3 billion (1.4 stop it). In the threaded module only BLASTN with 1.6 billion letters was tried:
+it ends. A run that finds no memory traps, and the instance is lost.
+
 The bytes of an input must be the same at every read of a call: the module may read parts of the text more than once. A
 read that fails because the file changed is a read that the host could not make (`FileReaderSync` in Chromium, and in
 WebKit unless the file's time was put back). Not every host notices a change: Firefox gives the new bytes of a changed

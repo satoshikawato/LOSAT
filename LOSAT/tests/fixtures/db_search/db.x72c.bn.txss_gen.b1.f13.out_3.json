@@ -25,7 +25,8 @@
               "description": [
                 {
                   "id": "Query_3",
-                  "title": "q3 query 3"
+                  "accession": "Query_3",
+                  "title": "found 3"
                 }
               ],
               "len": 300,

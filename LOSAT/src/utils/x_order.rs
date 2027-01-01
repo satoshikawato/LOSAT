@@ -1,5 +1,7 @@
 //! No NCBI counterpart: a stable sort that moves no element into a scratch copy, and the in-place
 //! permutation it applies (also the one of TBLASTX's in-place linking, `tblastx/x_hsp_inplace.rs`).
+//! BLASTN's HSP lists, TBLASTX's hit lists (`tblastx/hit_collector.rs`) and the lists of the best-hit and
+//! culling filters (`core/hspfilter_besthit.rs`, `core/hspfilter_culling.rs`) are sorted by it.
 
 use std::cmp::Ordering;
 
@@ -30,6 +32,7 @@ where
     let order: &mut [usize] = if n <= ORDER_ON_STACK {
         &mut on_stack[..n]
     } else {
+        on_heap.reserve_exact(super::x_mapped::x_mapped_capacity(n, size_of::<usize>()));
         on_heap.resize(n, 0);
         &mut on_heap
     };

@@ -19,11 +19,11 @@ Length=300
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value  N
 
-kco1q holder short                                                    270     2e-76  1
+kco1kc12c own_lcl subject                                             270     2e-76  1
 
 
->kco1 q holder short
-Length=300
+>kco1 kc12c own_lcl subject
+Length=360
 
  Score = 270 bits (583),  Expect = 2e-76
  Identities = 100/100 (100%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
@@ -127,14 +127,14 @@ Length=480
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value  N
 
-kco1q holder short                                                    320     2e-91  1
+kco1kc12c own_lcl subject                                             320     2e-91  1
 
 
->kco1 q holder short
-Length=300
+>kco1 kc12c own_lcl subject
+Length=360
 
  Score = 320 bits (694),  Expect = 2e-91
- Identities = 100/120 (83%), Positives = 100/120 (83%), Gaps = 0/120 (0%)
+ Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
  Frame = +1/+1
 
 Query  1    IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSW  180
@@ -142,34 +142,34 @@ Query  1    IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSW  180
 Sbjct  1    IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSW  180
 
 Query  181  IFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW  360
-            IFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSI                    
-Sbjct  181  IFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSI--------------------  360
+            IFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW
+Sbjct  181  IFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW  360
 
 
  Score = 293 bits (635),  Expect = 3e-83
- Identities = 0/119 (0%), Positives = 0/119 (0%), Gaps = 0/119 (0%)
- Frame = -2/+1
+ Identities = 119/119 (100%), Positives = 119/119 (100%), Gaps = 0/119 (0%)
+ Frame = -2/-2
 
 Query  359  QAILIMIASGCMSAMCIPS*IEERGARRSRFCLTWHRPHGLLRKTFIEYQCFCQITQPKI  180
-                                                                        
-Sbjct  359  ------------------------------------------------------------  180
+            QAILIMIASGCMSAMCIPS*IEERGARRSRFCLTWHRPHGLLRKTFIEYQCFCQITQPKI
+Sbjct  359  QAILIMIASGCMSAMCIPS*IEERGARRSRFCLTWHRPHGLLRKTFIEYQCFCQITQPKI  180
 
 Query  179  QEQIAVKYSQRIS*KPLTALVSAIPVPYQPHRVGPYIEKRVWSSVAIPLEWVWWNGASM  3
-                                                                       
-Sbjct  179  -----------------------------------------------------------  3
+            QEQIAVKYSQRIS*KPLTALVSAIPVPYQPHRVGPYIEKRVWSSVAIPLEWVWWNGASM
+Sbjct  179  QEQIAVKYSQRIS*KPLTALVSAIPVPYQPHRVGPYIEKRVWSSVAIPLEWVWWNGASM  3
 
 
  Score = 290 bits (627),  Expect = 3e-82
- Identities = 0/120 (0%), Positives = 0/120 (0%), Gaps = 0/120 (0%)
+ Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
  Frame = -1/-1
 
 Query  360  PSHFDHDSQRVHVSDVHTFVDRRTRSQTVTFLFNLAQTPRVVTENVHRVPVFLPDNATED  181
-                                                                        
-Sbjct  360  ------------------------------------------------------------  181
+            PSHFDHDSQRVHVSDVHTFVDRRTRSQTVTFLFNLAQTPRVVTENVHRVPVFLPDNATED
+Sbjct  360  PSHFDHDSQRVHVSDVHTFVDRRTRSQTVTFLFNLAQTPRVVTENVHRVPVFLPDNATED  181
 
 Query  180  PRADSGEVFPTHFVETVNSVGVSHTGTVPTAQGRTVHRETGVVFGSDTVRVGVVERSVDD  1
-                                                                        
-Sbjct  180  ------------------------------------------------------------  1
+            PRADSGEVFPTHFVETVNSVGVSHTGTVPTAQGRTVHRETGVVFGSDTVRVGVVERSVDD
+Sbjct  180  PRADSGEVFPTHFVETVNSVGVSHTGTVPTAQGRTVHRETGVVFGSDTVRVGVVERSVDD  1
 
 
  Score = 128 bits (275),  Expect(2) = 5e-60
@@ -182,15 +182,23 @@ Sbjct  157  IPNAFRRNR*QRWCQPYRYRTNRTGSDRT*RNGCGLR*RYR*SGCGGTERR*  2
 
 
  Score = 107 bits (229),  Expect(2) = 5e-60
- Identities = 0/44 (0%), Positives = 0/44 (0%), Gaps = 0/44 (0%)
- Frame = -3
+ Identities = 44/44 (100%), Positives = 44/44 (100%), Gaps = 0/44 (0%)
+ Frame = -3/-3
 
 Query  358  KPF*S**PAGACQRCAYLRR*KNAEPDGHVSV*PGTDPTGCYGK  227
-                                                        
-Sbjct  358  --------------------------------------------  227
+            KPF*S**PAGACQRCAYLRR*KNAEPDGHVSV*PGTDPTGCYGK
+Sbjct  358  KPF*S**PAGACQRCAYLRR*KNAEPDGHVSV*PGTDPTGCYGK  227
 
 
-Sequence with id kco1 no longer exists in database...alignment skipped
+ Score = 118 bits (253),  Expect(2) = 4e-46
+ Identities = 49/49 (100%), Positives = 49/49 (100%), Gaps = 0/49 (0%)
+ Frame = +3/+3
+
+Query  213  VLYERFP*QPVGSVPG*TET*PSGSAFFYLRRYAHR*HAPAGYHDQNGL  359
+            VLYERFP*QPVGSVPG*TET*PSGSAFFYLRRYAHR*HAPAGYHDQNGL
+Sbjct  213  VLYERFP*QPVGSVPG*TET*PSGSAFFYLRRYAHR*HAPAGYHDQNGL  359
+
+
  Score = 71.2 bits (149),  Expect(2) = 4e-46
  Identities = 29/29 (100%), Positives = 29/29 (100%), Gaps = 0/29 (0%)
  Frame = +3/+3
@@ -200,7 +208,19 @@ Query  63   FLYVRSDPVRLVRYRYG*HQRC*RFLRNA  149
 Sbjct  63   FLYVRSDPVRLVRYRYG*HQRC*RFLRNA  149
 
 
-Sequence with id kco1 no longer exists in database...alignment skipped
+ Score = 158 bits (339),  Expect = 2e-42
+ Identities = 99/99 (100%), Positives = 99/99 (100%), Gaps = 0/99 (0%)
+ Frame = +2/+2
+
+Query  62   VSLCTVRPCAVGtvpvwltptlltvstKCVGNTsplsalgssvalsgRNTGTL*TFSVTT  241
+            VSLCTVRPCAVGTVPVWLTPTLLTVSTKCVGNTSPLSALGSSVALSGRNTGTL*TFSVTT
+Sbjct  62   VSLCTVRPCAVGTVPVWLTPTLLTVSTKCVGNTSPLSALGSSVALSGRNTGTL*TFSVTT  241
+
+Query  242  RGVCARLNRNVTVWLRVLLSTKVCTSLTCTRWLS*SKWL  358
+            RGVCARLNRNVTVWLRVLLSTKVCTSLTCTRWLS*SKWL
+Sbjct  242  RGVCARLNRNVTVWLRVLLSTKVCTSLTCTRWLS*SKWL  358
+
+
 
 Lambda      K        H
    0.318    0.134    0.401 

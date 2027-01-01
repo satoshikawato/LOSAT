@@ -15,7 +15,6 @@ import {
   ReactorLetterReader,
   ReactorScanner,
   reopening,
-  sha256Hex,
   toProgramDescription,
   ROLE_SUBJECT,
 } from 'losat';
@@ -26,9 +25,7 @@ import { BLAST_FORMATTER_USAGE_ORDER, MAKEBLASTDB_USAGE_ORDER, MASKING_USAGE_ORD
 import { ABI_VERSION, EngineStoppedError, ReactorAbi, stopMessage, type AbiExports } from '../../../packages/losat/src/infra/reactor/abi';
 import { ABI_EXPORTS, inspectReactor } from '../../../packages/losat/src/infra/reactor/artifact';
 import { EngineDownload } from '../../../packages/losat/src/infra/reactor/download';
-import { DataService } from '../../src/infra/data/data-service';
 import { inflateFile } from '../../src/infra/data/inflate';
-import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { PROGRAMS } from '../../src/domain/programs';
 import {
   AUTO_MANY_THREADS_FROM_BYTES,
@@ -44,6 +41,7 @@ import { inputPieces } from '../../../packages/losat/src/infra/engine-worker/inp
 import { InstanceUse } from '../../../packages/losat/src/infra/engine-worker/instance-use';
 import { EngineRuntime } from '../../../packages/losat/src/infra/engine-worker/runtime';
 import { warmUp, warmUpInputs } from '../../../packages/losat/src/infra/engine-worker/warm-up';
+import { testData } from './support/services';
 import { settle } from './support/wait';
 
 // The runtime's calls of the warm-up are counted; the warm-up itself runs as it is.
@@ -1698,15 +1696,11 @@ describe.skipIf(reactors === undefined)("the serial reactor inflates sources wit
     const reader = { program: 'blastn', role: 'subject', dataLoaders: false, parseDeflines: false } as const;
     const many = Array.from({ length: 30_000 }, (_, i) => `>r${i} title ${i * 7919}\n${'ACGTTGCAAGTC'.repeat(1 + (i % 20))}\n`).join('');
     const read = async (file: File, onePass: boolean) => {
-      let token = 0;
-      const data = new DataService({
-        session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
+      const data = testData({
         scanner: new ReactorScanner(instantiate),
         inflater,
         checker: new ReactorInputChecker(instantiate),
         letters: new ReactorLetterReader(instantiate),
-        digest: sha256Hex,
-        newToken: () => `token-${++token}`,
       });
       const shares: number[] = [];
       try {

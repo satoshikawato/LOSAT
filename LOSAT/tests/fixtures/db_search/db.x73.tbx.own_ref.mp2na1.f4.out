@@ -20,7 +20,7 @@ Length=960
 Sequences producing significant alignments:                          (Bits)  Value   N
 
 kcb1 kc12c own_ref better                                             549     8e-160  1
-NM_912002.1 q own_ref pos2                                            318     3e-90   1
+NM_912002.1 kc12c own_ref subject                                     318     3e-90   1
 
 
 

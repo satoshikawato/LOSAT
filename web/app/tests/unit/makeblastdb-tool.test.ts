@@ -1,7 +1,6 @@
 // The makeblastdb tab (line WW, WW4b2): its options in NCBI's groups, the argv beside Run LOSAT, the run
 // directory, the check, the hand-over of mask data, and the helpers of its results (names, the tar of all files).
 import { describe, expect, it, vi } from 'vitest';
-import { sha256Hex } from 'losat';
 import { parseToolDescription } from 'losat/domain';
 import type { ToolEngine } from 'losat/ports';
 import { Coordinator, madeDatabaseFolder, type EnqueueAllResult, type ToolRequest } from '../../src/application/coordinator';
@@ -25,13 +24,10 @@ import {
   toolRunTitle,
   toolWritesDirectory,
 } from '../../src/domain/tools';
-import { DataService } from '../../src/infra/data/data-service';
-import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine, toolPrintsKind } from '../../src/infra/fake/fake-engine';
-import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import MAKEBLASTDB_XMLHELP_DOC from '../../src/infra/fake/makeblastdb-xmlhelp.json';
 import { makeblastdbFormModel } from '../../src/ui/form-model';
-import { NodeInflater } from './support/node-inflater';
+import { testCoordinator, testData } from './support/services';
 import { shownField } from './support/ssr';
 
 const MK_DESC = parseToolDescription(MAKEBLASTDB_XMLHELP_DOC.xml);
@@ -601,26 +597,9 @@ describe('MakeblastdbDraft', () => {
 
 describe('the results of a makeblastdb run', () => {
   function makeCoordinator(engine: FakeEngine = new FakeEngine()) {
-    let tok = 0;
-    const data = new DataService({
-      session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-      scanner: new FakeScanner(),
-      inflater: new NodeInflater(),
-      checker: new FakeInputChecker(),
-      letters: new FakeLetterReader(),
-      digest: sha256Hex,
-      newToken: () => `t-${++tok}`,
-    });
+    const data = testData();
     const saved: { readonly name: string; readonly blob: Blob }[] = [];
-    let id = 0;
-    const coordinator = new Coordinator({
-      engine,
-      data,
-      downloader: { save: () => undefined, saveBlob: (name, blob) => saved.push({ name, blob }) },
-      now: () => 10_000,
-      newRunId: () => `run-${++id}`,
-      digest: sha256Hex,
-    });
+    const coordinator = testCoordinator({ engine, data, downloader: { save: () => undefined, saveBlob: (name, blob) => saved.push({ name, blob }) }, now: () => 10_000 });
     return { coordinator, saved };
   }
 

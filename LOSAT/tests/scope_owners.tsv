@@ -40,6 +40,7 @@ owner	ScopeIndex	both key indexes (seqid/relation.rs, report/db_subject.rs; desi
 owner	ScopeWalk	the database's scope cache and walk (design 2.1)	-
 owner	HitLoads	the walk's loads of one call (design 2.1)	-
 owner	ScopeLoads	HitLoads' answers in the scope of one report (line DBID-HLB hlb: NCBI's scope is emptied after each query batch, so the record of a subject is per batch scope; report/db_subject.rs)	feature/dbid-hlb
+owner	RunLoads	the walk's loads of one run	-
 owner	CallReads	the prefetched reads of one call	-
 owner	PrefetchQueries	the queries the prefetch asks whether they take a subject	-
 owner	FindsAtPrefetch	the queries of a scope of -parse_deflines ids at a batch's prefetch, which PrefetchQueries asks (seqid/relation.rs)	feature/dbid-pig-rps-range

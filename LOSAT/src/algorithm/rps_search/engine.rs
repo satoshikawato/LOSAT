@@ -1076,17 +1076,36 @@ impl RpsRun<'_> {
             if pool.enabled() && active > 1 {
                 use rayon::prelude::*;
                 let next = std::sync::atomic::AtomicUsize::new(0);
+                let mut order: Vec<usize> = (0..units.len()).collect();
+                if probe("P_ORDER") {
+                    order.sort_by_key(|&unit| {
+                        std::cmp::Reverse(self.queries[units[unit].0].translation_length())
+                    });
+                }
+                let ends = std::sync::Mutex::new(Vec::new());
+                let begin = std::time::Instant::now();
                 pool.install(|| {
                     (0..active).into_par_iter().for_each(|_| {
+                        let start = begin.elapsed().as_micros();
                         workers.with(|scratch| loop {
                             let unit = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             if unit >= units.len() {
                                 break;
                             }
-                            run_unit(scratch, unit);
+                            run_unit(scratch, order[unit]);
                         });
+                        ends.lock().unwrap().push((start, begin.elapsed().as_micros()));
                     });
                 });
+                if probe("P_TIME") {
+                    let wall = begin.elapsed().as_micros();
+                    let ends = ends.into_inner().unwrap();
+                    let n = ends.len() as u128;
+                    let late = ends.iter().map(|e| e.0).sum::<u128>() / n;
+                    let idle = ends.iter().map(|e| wall - e.1).sum::<u128>() / n;
+                    let first = ends.iter().map(|e| wall - e.1).max().unwrap_or(0);
+                    eprintln!("[P] par wall={wall} start_late_avg={late} idle_avg={idle} idle_max={first} workers={n} units={}", units.len());
+                }
                 return take_results(refused, results, self.first_valid(), traceback.set_ups);
             }
         }
@@ -1359,7 +1378,12 @@ impl RpsWorkers {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-83
 #[derive(Default)]
 pub(crate) struct RpsRunState {
+    pub(crate) kept: Option<crate::seqdb::rps::RpsVolumeFiles>,
     pub(crate) setup: Option<super::volumes::RpsVolumeSetup>,
+}
+
+pub(crate) fn probe(name: &str) -> bool {
+    std::env::var_os(name).is_some()
 }
 
 /// The gapped K that the outfmt 0 footer of each query prints: for the first query of a batch,

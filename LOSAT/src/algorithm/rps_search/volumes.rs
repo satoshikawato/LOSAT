@@ -1259,6 +1259,10 @@ impl RpsVolumeSetup {
         Ok(Ok(files))
     }
 
+    pub(crate) fn is_checked(&self, volume: &Volume) -> bool {
+        self.checked.contains_key(&recorded_volume_path(volume.base()))
+    }
+
     /// The matrix and gap costs of the volumes' `.aux` (`search_sets`): those of the first volume
     /// that `check` or `open` set up, else `volume`'s as its files read them
     /// (`RpsVolumeFiles::open_for`, without LOSAT's checks); `None` when its files do not open.

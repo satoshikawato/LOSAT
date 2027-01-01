@@ -1884,8 +1884,10 @@ pub(super) fn assert_hit_records_as_table(
             table.lines().any(|row| {
                 let fields: Vec<&str> = row.split('\t').collect();
                 match program {
-                    // TBLASTX names the record itself (`ParsedSubject::into_own`).
-                    "tblastx" => ["gb|KCW91005.1|KCNAMEE", "gb|KCW91004|"].contains(&fields[1]),
+                    // The record's own name (`shows_own_records`).
+                    "blastx" | "tblastx" => {
+                        ["gb|KCW91005.1|KCNAMEE", "gb|KCW91004|"].contains(&fields[1])
+                    }
                     _ => fields[0] == fields[1],
                 }
             }),
@@ -1963,6 +1965,12 @@ pub(super) fn assert_loads_of_batches_before(program: &str, database: &str, exte
     }
 }
 
+/// Whether `program` shows every hit with the hit's own record and looks no sequence up by its
+/// Seq-id (`report::db_subject::ParsedSubject::into_own`).
+pub(super) fn shows_own_records(program: &str) -> bool {
+    matches!(program, "blastx" | "tblastx")
+}
+
 /// A record that a subject row can show: its Seq-ids as its definition line writes them, its title
 /// and its letters.
 pub(super) struct OwnRecord {
@@ -1996,6 +2004,16 @@ impl OwnRecord {
             "" => stitle == "N/A",
             title => stitle == title || stitle == format!("{} {title}", self.ids),
         }
+    }
+
+    /// The letters that the row of a hit of `program` from `start` to `end` shows: the protein
+    /// record's own in BLASTX, else the translation of the nucleotide record's.
+    fn letters_at(&self, program: &str, start: usize, end: usize) -> Option<String> {
+        if program != "blastx" {
+            return self.translated(start, end);
+        }
+        let letters = self.letters.get(start.checked_sub(1)?..end)?;
+        Some(String::from_utf8_lossy(letters).into_owned())
     }
 
     /// The translation (genetic code 1) of the record's letters from `start` to `end`, of the minus
@@ -2051,15 +2069,20 @@ pub(super) fn fasta_own_records(paths: &[&str]) -> Vec<OwnRecord> {
     records
 }
 
-/// The records of the database `database` (a path under `tests/`) by their ordinal ids, for one
-/// whose input file is no fixture: `blastdbcmd -entry all`, which looks no Seq-id up.
-pub(super) fn database_own_records(database: &str) -> Vec<OwnRecord> {
-    let words = ["-db", database, "-entry", "all", "-outfmt", "%i\t%t\t%s"];
+/// The fields `fields` of each record of the database `database` (a path under `tests/`), a line a
+/// record, by their ordinal ids: `blastdbcmd -entry all`, which looks no Seq-id up.
+pub(super) fn database_fields(database: &str, fields: &str) -> String {
+    let words = ["-db", database, "-entry", "all", "-outfmt", fields];
     let mut output = Vec::new();
     crate::api::run_blastdbcmd(&words, &mut io::empty(), &mut output, &mut Vec::new())
         .unwrap_or_else(|error| panic!("blastdbcmd {database}: {error}"));
-    String::from_utf8(output)
-        .expect("ASCII records")
+    String::from_utf8(output).expect("ASCII records")
+}
+
+/// The records of the database `database` by their ordinal ids, for one whose input file is no
+/// fixture. Their Seq-ids are `blastdbcmd`'s `%i`, which leaves a GI out.
+pub(super) fn database_own_records(database: &str) -> Vec<OwnRecord> {
+    database_fields(database, "%i\t%t\t%s")
         .lines()
         .map(|line| {
             let fields: Vec<&str> = line.split('\t').collect();
@@ -2071,10 +2094,10 @@ pub(super) fn database_own_records(database: &str) -> Vec<OwnRecord> {
         .collect()
 }
 
-/// Each row of the search `argv` of a translated nucleotide database or `-subject` shows one record
-/// of `records`: the id, the title, the length and the letters at `sstart` to `send` are all of that
-/// one record, whatever other record or query has its Seq-id (`report::db_subject::ParsedSubject::
-/// into_own`). The records whose Seq-ids are `reported` have rows.
+/// Each row of the search `argv` of a translated nucleotide database or `-subject`, or of BLASTX,
+/// shows one record of `records`: the id, the title, the length and the letters at `sstart` to `send`
+/// (without the row's gaps) are all of that one record, whatever other record or query has its Seq-id
+/// ([`shows_own_records`]). The records whose Seq-ids are `reported` have rows.
 ///
 /// The `stitle` of every `-subject` row is `N/A`, in NCBI BLAST+ 2.17.0 too (a FASTA subject has no
 /// stored definition lines, row `db.xj.sub.ps.pd.6t`): there outfmt 0 shows the title.
@@ -2102,7 +2125,8 @@ pub(super) fn assert_rows_show_their_records(
                     false => record.has_title(stitle),
                 }
                 && record.letters.len() == number(slen)
-                && record.translated(number(sstart), number(send)).as_deref() == Some(sseq)
+                && record.letters_at(argv[1], number(sstart), number(send))
+                    == Some(sseq.replace('-', ""))
         });
         let record = record.unwrap_or_else(|| panic!("{argv:?}: no record is that of {row}"));
         shown.push(record.ids.as_str());
@@ -2110,4 +2134,161 @@ pub(super) fn assert_rows_show_their_records(
     for ids in reported {
         assert!(shown.contains(ids), "{argv:?}: no row of {ids}: {table}");
     }
+}
+
+/// The description lines of outfmt 0 of the search `argv` hold `line`.
+pub(super) fn assert_pairwise_title(argv: &[&str], line: &str) {
+    let (result, sinks, _) = search_refusing(argv, &[("0", false)]);
+    assert_eq!(result, Ok(()), "{argv:?}");
+    let report = String::from_utf8_lossy(&sinks[0]);
+    assert!(report.contains(line), "{argv:?}: {line:?}: {report}");
+}
+
+/// The query file, padded past the first query batch of BLASTX and TBLASTX, of the calls whose one
+/// format fails alone at a row of the first batch: `idlist/lnq1.fna`, whose hit in `idlist/ln` (BLASTX)
+/// or `idlist/pn` (TBLASTX) has a definition line without a Seq-id, whose `sallacc` LOSAT refuses (rows
+/// `db.il.bx.ln.q1.rej.6` and `db.il.tbx.pn.q1.rej.6`), then a record whose
+/// hyphen and invalid residue the reader posts where the call goes on to the second batch.
+fn failing_first_batch() -> TempFasta {
+    let mut first = fixture_letters("tests/db_search/idlist/lnq1.fna");
+    let mut second = first[..60].to_vec();
+    second.extend_from_slice(b"-1");
+    second.extend_from_slice(&first[60..120]);
+    first.extend(std::iter::repeat_n(b'N', 10_002));
+    TempFasta::new(
+        "failing_first_batch.fna",
+        &[
+            ("q1", &first),
+            ("second a hyphen and an invalid residue", &second),
+        ],
+    )
+}
+
+/// The call of [`failing_first_batch`]'s format in `program`, which takes the hits where `hits`, ends as the
+/// format's run alone, with its refusal, bytes and posts.
+pub(super) fn assert_failing_first_batch_ends_the_run(program: &str, hits: bool) {
+    let file = failing_first_batch();
+    let query = file.0.display().to_string();
+    let database = match program {
+        "blastx" => "tests/db_search/idlist/ln",
+        _ => "tests/db_search/idlist/pn",
+    };
+    let argv = [
+        "losat", program, "-query", &query, "-db", database, "-evalue", "1e-5",
+    ];
+    let outfmt = "6 qseqid sallacc";
+    let error = search_refusing(&argv, &[(outfmt, false)])
+        .0
+        .expect_err("the format's run alone refuses");
+    assert!(
+        error.contains("has a definition line without a Seq-id"),
+        "{error}"
+    );
+    assert_failed_alone_as_alone_with(&argv, outfmt, &[], hits);
+}
+
+/// The outfmt 0 to 4 reports of the search `argv` of the query file `query` are those of the same
+/// search whose query has the id `other` in place of `id`, a subject's: that id apart, byte for
+/// byte. Gives the outfmt 0 report.
+pub(super) fn assert_pairwise_reports_as_of_another_id(
+    argv: &[&str],
+    query: &str,
+    (id, other): (&str, &str),
+) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(query);
+    let records = std::fs::read_to_string(path).expect(query);
+    assert_eq!(id.len(), other.len());
+    let reports = [id, other].map(|shown| {
+        let file = TempFasta(temp_path("another_id.fna"));
+        std::fs::write(&file.0, records.replace(id, shown)).expect("write the query");
+        let mut argv = argv.to_vec();
+        argv.extend(["-parse_deflines", "-query", file.0.to_str().unwrap()]);
+        let formats = ["0", "1", "2", "3", "4"].map(|outfmt| (outfmt, false));
+        let (result, sinks, _) = search_refusing(&argv, &formats);
+        assert_eq!(result, Ok(()), "{argv:?}");
+        (sinks.into_iter())
+            .map(|sink| {
+                String::from_utf8(sink)
+                    .expect("UTF-8 report")
+                    .replace(other, id)
+            })
+            .collect::<Vec<_>>()
+    });
+    for (outfmt, (report, expected)) in reports[0].iter().zip(&reports[1]).enumerate() {
+        assert_eq!(report, expected, "{argv:?}: outfmt {outfmt}");
+    }
+    reports[0][0].clone()
+}
+
+/// The reports `formats` of `program`, BLASTX or TBLASTX, of `ids/ndup_q.fna` against three databases,
+/// listed in this order: `ndup.fna`, `ndupe.fna` (the same letters, another id and no title) and
+/// `ndup.fna` again (BLASTX: `pdup.faa` and `pdupe.faa`), each with its taxid of
+/// `taxids`. The last one's hit is written first, that of the second between the two copies. The
+/// reports are those of the same search in which the last copy has the id `gb|EEN00015.1|` (`gb|EEE00015.1|`), that id
+/// apart, byte for byte.
+pub(super) fn reports_of_copies_around_another_hit(
+    program: &str,
+    taxids: [Option<&str>; 3],
+    formats: &[&str],
+) -> Vec<String> {
+    let folder = temp_path(&format!("copies_around_{program}"));
+    std::fs::create_dir_all(&folder).expect("database folder");
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids");
+    let (files, kind, id, other) = match program {
+        "blastx" => (["pdup.faa", "pdupe.faa"], "prot", "EEE00005", "EEE00015"),
+        _ => (["ndup.fna", "ndupe.fna"], "nucl", "EEN00005", "EEN00015"),
+    };
+    let reports = [id, other].map(|last| {
+        let databases: Vec<String> = [files[0], files[1], files[0]]
+            .iter()
+            .zip(taxids)
+            .enumerate()
+            .map(|(index, (file, taxid))| {
+                let mut records = std::fs::read_to_string(directory.join(file)).expect(file);
+                if index == 2 {
+                    records = records.replace(id, last);
+                }
+                let path = |name: &str| folder.join(name).display().to_string();
+                let (fasta, database) = (path("records.fna"), path(&format!("{last}_{index}")));
+                std::fs::write(&fasta, records).expect("write the records");
+                let title = index.to_string();
+                let mut argv = vec!["-in", &fasta, "-dbtype", kind, "-parse_seqids"];
+                argv.extend(["-title", &title, "-out", &database]);
+                argv.extend(taxid.iter().flat_map(|&taxid| ["-taxid", taxid]));
+                let (mut out, mut err) = (Vec::new(), Vec::new());
+                crate::api::run_makeblastdb(&argv, &mut std::io::empty(), &mut out, &mut err)
+                    .unwrap_or_else(|error| panic!("makeblastdb: {error}"));
+                database
+            })
+            .collect();
+        let databases = databases.join(" ");
+        let argv = [
+            "losat",
+            program,
+            "-query",
+            "tests/db_search/ids/ndup_q.fna",
+            "-db",
+            &databases,
+            "-evalue",
+            "1e-10",
+            "-max_hsps",
+            "1",
+        ];
+        let formats: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, false)).collect();
+        let (result, sinks, _) = search_refusing(&argv, &formats);
+        assert_eq!(result, Ok(()), "{argv:?}");
+        (sinks.into_iter())
+            .map(|sink| {
+                String::from_utf8(sink)
+                    .expect("UTF-8 report")
+                    .replace(other, id)
+            })
+            .collect::<Vec<_>>()
+    });
+    let _ = std::fs::remove_dir_all(&folder);
+    let [reports, expected] = reports;
+    for ((outfmt, report), expected) in formats.iter().zip(&reports).zip(&expected) {
+        assert_eq!(report, expected, "{taxids:?}: outfmt {outfmt}");
+    }
+    reports
 }

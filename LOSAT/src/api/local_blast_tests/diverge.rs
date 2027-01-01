@@ -1375,10 +1375,10 @@ fn formats_beside_one_that_refuses_a_title_alone_have_their_own_title_posts() {
 /// which are refused alone (finding L5 of round 5 of PR #2426's review). NCBI BLAST+ 2.17.0, on the
 /// inputs of the tests below: outfmt 6 with `qseqid evalue bitscore` writes "Error pre-fetching
 /// sequence data" and its rows; 6 and 7 write that line and stop with a null pointer (exit status
-/// 255; LOSAT refuses them); 8 and 11 write no such line. TBLASTX, which shows each hit's own record
-/// and looks no sequence up, has no such line in any format and refuses none.
+/// 255; LOSAT refuses them); 8 and 11 write no such line. BLASTX and TBLASTX, which show each hit's own
+/// record and look no sequence up, have no such line in any format and refuse none.
 fn assert_archive_without_prefetch_lines(argv: &[&str]) {
-    let throws = argv[1] != "tblastx";
+    let throws = !super::support::shows_own_records(argv[1]);
     let served = "6 qseqid evalue bitscore";
     let outfmts = [served, "8", "11"];
     for (outfmt, (result, posts)) in outfmts.iter().zip(alone(argv, &outfmts)) {
@@ -1456,6 +1456,18 @@ fn an_archive_after_refused_formats_has_no_line_of_their_prefetch_blastx() {
         "blastx",
         "tests/db_search/t5/pdo5_same tests/db_search/t5/pds5 tests/db_search/t5/ppig1",
     );
+    assert_dup5_rows(&[
+        "losat",
+        "blastx",
+        "-db",
+        "tests/db_search/t5/pdo5_same tests/db_search/t5/pds5 tests/db_search/t5/ppig1",
+        "-query",
+        "tests/db_search/t5/hd_q10.fna",
+        "-evalue",
+        "1e-5",
+        "-max_target_seqs",
+        "1",
+    ]);
 }
 
 /// [`assert_archive_without_prefetch_lines`] of TBLASTX (row `db.t5d.tblastx.dup5.pig.b2.6e`).
@@ -1483,21 +1495,18 @@ fn an_archive_after_refused_formats_has_no_line_of_their_prefetch_tblastx() {
     ]);
 }
 
-/// The rows of TBLASTX's search `argv` of `ndo5_same nds5 npig1` are the hits' own records: hd0 of
-/// `make_t5.py` as `gb|DUP00005.1|` and hd1 as `gnl|PIG|x001`, whose lookup NCBI's loader throws on.
+/// The rows of TBLASTX's search `argv` of `ndo5_same nds5 npig1`, or of BLASTX's of `pdo5_same pds5
+/// ppig1`, are the hits' own records: hd0 of `make_t5.py` as `gb|DUP00005.1|` and hd1 as
+/// `gnl|PIG|x001`, whose lookup NCBI's loader throws on.
 fn assert_dup5_rows(argv: &[&str]) {
+    let letters = if argv[1] == "blastx" { "faa" } else { "fna" };
     let own = [
-        (
-            "gb|DUP00005.1| subject record",
-            "tests/db_search/t5/hd_q0.fna",
-        ),
-        (
-            "gnl|PIG|x001 throwing record",
-            "tests/db_search/t5/hd_q1.fna",
-        ),
+        ("gb|DUP00005.1| subject record", "hd_q0"),
+        ("gnl|PIG|x001 throwing record", "hd_q1"),
     ]
-    .map(|(defline, letters)| {
-        super::support::OwnRecord::new(defline, &super::support::fixture_letters(letters))
+    .map(|(defline, name)| {
+        let path = format!("tests/db_search/t5/{name}.{letters}");
+        super::support::OwnRecord::new(defline, &super::support::fixture_letters(&path))
     });
     let reported = ["gb|DUP00005.1|", "gnl|PIG|x001"];
     super::support::assert_rows_show_their_records(argv, &own, &reported);

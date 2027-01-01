@@ -1,5 +1,8 @@
 use super::*;
 use crate::algorithm::blastp::hsp::{BlastpHsp, BlastpHspList};
+use crate::algorithm::tblastx::lookup::prepare_matrix_lookup_query_for_word_size;
+use crate::algorithm::tblastx::translation::QueryFrame;
+use crate::config::ScoringMatrix;
 use crate::utils::stop::Stop;
 
 /// A list of one subject whose first Seq-align has the given E-value and bit score.
@@ -216,7 +219,7 @@ fn a_freq_that_is_a_directory_on_the_first_volume_warns_and_drops_the_statistics
 }
 
 /// The blocks that a volume of another matrix gets (`QueryBlocks::of_matrix`) are those that the
-/// queries' set-up makes of that matrix (`rps_contexts`).
+/// queries' set-up makes of that matrix (`x_blocks_contexts`).
 #[test]
 fn a_later_volumes_query_blocks_are_the_set_ups_of_its_matrix() {
     let queries: [Vec<u8>; 4] = [
@@ -243,7 +246,7 @@ fn a_later_volumes_query_blocks_are_the_set_ups_of_its_matrix() {
         let (_, _, contexts) =
             prepare_matrix_lookup_query_for_word_size(&frames, 3, false, matrix, None);
         let letters = queries.iter().map(|query| Some(query.as_slice()));
-        let blocks = QueryBlocks::of_matrix(matrix, letters, &[0, 1, 1, 3]);
+        let blocks = QueryBlocks::of_matrix(matrix, letters, &[0, 1, 1, 3], Stop::NONE);
         for (ctx, block) in contexts.iter().zip(&blocks.queries) {
             let set_up = ctx.is_valid.then_some(&ctx.karlin_params);
             assert_eq!(block.as_ref().map(values), set_up.map(values));

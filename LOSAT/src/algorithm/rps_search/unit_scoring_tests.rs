@@ -56,6 +56,7 @@ fn a_batch_has_the_block_of_its_first_valid_query() {
         ScoringMatrix::Blosum45,
         queries.iter().map(|&query| Some(query)),
         &[0, 1, 1, 3],
+        Stop::NONE,
     );
     assert!(blocks.queries[1].is_none());
     let block = |query: usize| values(&blocks.queries[query].unwrap());

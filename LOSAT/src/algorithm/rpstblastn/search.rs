@@ -526,7 +526,8 @@ impl TranslatedRpsSearch {
             let prelim_lengths = units.prelim_lengths(unit, options.effective_search_space);
             let mut prelim_spaces: Option<Vec<i64>> = prelim_lengths.map(|_| Vec::new());
             for batch in 0..states.len() {
-                // (The first volume's score blocks of every frame are made here.)
+                // (The score blocks of every frame are made here with the first volume, and again with
+                // one of another scoring.)
                 if pool.stop().asked() {
                     return outcome;
                 }

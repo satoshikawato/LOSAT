@@ -480,7 +480,10 @@ pub(super) fn rps_search(
                     (ctx.is_valid && ctx.aa_len > 0).then(|| &ctx.aa_seq[1..ctx.aa_seq.len() - 1])
                 }),
                 &batch_firsts,
+                pool.stop(),
             );
+            // (A query left out after a stop looks like an invalid one.)
+            pool.stop().check()?;
         }
         // The unit's Gumbel block (none with `-searchsp`, at any value, or `OLD_FSC`), from its
         // own length (`RpsUnits::gumbel_length`).

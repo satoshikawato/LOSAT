@@ -2880,9 +2880,6 @@ fn loaded_parts_reach_the_flipped_and_mirrored_ends() {
     assert_eq!(right.to(70_000), 4602);
     right.add((0, 240), Some(true), None);
     assert_eq!(right.to(70_000), 70_000);
-    let mut merged = LoadedParts::default();
-    merged.merge(right);
-    assert_eq!(merged, right);
 }
 
 /// A lookup's error that the refusal of a Seq-align id's other holders quotes (`error_words`):

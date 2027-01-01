@@ -1504,8 +1504,8 @@ fn a_subject_that_the_scope_finds_is_not_held_for_a_later_batch() {
         };
         let second = [own("y0 f", filler), own("Q1 cleanD", aligned)];
         let name = format!("found_first_{program}");
-        let own = matches!(program, "blastn" | "tblastn");
-        let posts = (if own { 1 } else { 2 }, 17, "zeroQ?QZP");
+        let own_records = matches!(program, "blastn" | "tblastn");
+        let posts = (if own_records { 1 } else { 2 }, 17, "zeroQ?QZP");
         check_two_volumes(&name, &case, &second, &["Q1", "Q3"], posts, None);
 
         // The subject is x257 itself: Q1's batch loads it, and Q2's, which reads x1, holds it.
@@ -1518,7 +1518,7 @@ fn a_subject_that_the_scope_finds_is_not_held_for_a_later_batch() {
                 zero.into(),
             ];
             let second = [own("y0 f", filler)];
-            check_two_volumes("found_own", &case, &second, &["Q1", "Q2"], posts(2), None);
+            check_two_volumes("found_own", &case, &second, &["Q1", "Q2"], posts, None);
         }
     }
 }

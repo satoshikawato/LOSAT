@@ -314,9 +314,13 @@ fn blastp_ungapped_length_zero_hsp_at_subject_start_ends_with_ncbi_exception() {
 // or with an interval from the first letter, and its mapper keeps this pair at the searched
 // coordinates, so the HSP of length 0 at the subject's first letter throws nothing (line WUX
 // items D-59-3, D-59-11; review 7 Medium-1). The official NCBI BLAST+ 2.17.0 binary exits 0 with
-// the same 701 rows (fixture `bp.len0.kept.6.out`) with no `-subject_loc`, with `1-134`, and
-// with one letter put before the subject and `2-135`; a subject that the remap moves (`lcl|other`)
-// still throws (exit 255, nothing on stdout).
+// the same 701 rows with no `-subject_loc`, with `1-134`, and with one letter put before the
+// subject and `2-135`; a subject that the remap moves (`lcl|other`) still throws (exit 255, nothing
+// on stdout). NCBI's rows show the query as the subject; LOSAT writes the subject itself, at its
+// own coordinates (PD-LOSAT-NCBI-DEFECTS #2709), so the rows of `2-135` are one letter further.
+// The fixture `bp.len0.kept.6.out` is NCBI's run of 2027-01-02 on a database of that subject
+// (`makeblastdb -parse_seqids`; a database search has no remap) with the id `gb|QCW1|`, and `KCW1`
+// put back in its output: with `-subject` the run with that id throws.
 #[test]
 fn blastp_ungapped_length_zero_hsp_of_a_kept_pair_at_subject_start_throws_nothing() {
     let work = scratch("losat_cli");
@@ -372,14 +376,31 @@ fn blastp_ungapped_length_zero_hsp_of_a_kept_pair_at_subject_start_throws_nothin
             .output()
             .expect("run blastp -ungapped -parse_deflines")
     };
+    // The rows with the subject's start and end (fields 9 and 10) one letter further.
+    let further: String = std::str::from_utf8(&rows)
+        .unwrap()
+        .lines()
+        .map(|row| {
+            let mut cells: Vec<String> = row.split('\t').map(str::to_string).collect();
+            for cell in &mut cells[8..10] {
+                *cell = (cell.parse::<u32>().unwrap() + 1).to_string();
+            }
+            cells.join("\t") + "\n"
+        })
+        .collect();
+    let (rows, further) = (rows.as_slice(), further.as_bytes());
     let outputs = [
-        ("no -subject_loc", run(&kept, None, "1")),
-        ("no -subject_loc, 4 threads", run(&kept, None, "4")),
-        ("1-134", run(&kept, Some("1-134"), "1")),
-        ("2-135 past a letter", run(&kept_m, Some("2-135"), "1")),
+        ("no -subject_loc", rows, run(&kept, None, "1")),
+        ("no -subject_loc, 4 threads", rows, run(&kept, None, "4")),
+        ("1-134", rows, run(&kept, Some("1-134"), "1")),
+        (
+            "2-135 past a letter",
+            further,
+            run(&kept_m, Some("2-135"), "1"),
+        ),
     ];
     let moved = run(&other_m, Some("2-135"), "1");
-    for (case, output) in outputs {
+    for (case, rows, output) in outputs {
         assert_eq!(output.status.code(), Some(0), "{case}: {output:?}");
         assert!(output.stderr.is_empty(), "{case}: {output:?}");
         assert!(output.stdout == rows, "{case}: the rows differ from NCBI's");

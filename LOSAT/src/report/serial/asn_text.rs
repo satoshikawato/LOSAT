@@ -26,7 +26,33 @@ const STRING_WRAP: usize = 78;
 /// The line length from which an OCTET STRING starts a new line (`WrapAt` at 78 with `false`).
 const OCTET_WRAP: usize = 78;
 
-/// The two hexadecimal digits of each byte value (`octets_part`).
+/// The bytes of an OCTET STRING whose digits fill a line from its start.
+const OCTETS_A_LINE: usize = OCTET_WRAP / 2;
+
+/// The bytes that `hex_block` takes: those of a line and a few more, a multiple of 16.
+const HEX_BLOCK: usize = 48;
+
+/// The two hexadecimal digits of each byte of `bytes`. Loops over whole arrays, which the compiler
+/// vectorizes (SSE2, NEON, simd128); over 16 bytes it unrolls them into single bytes instead.
+#[inline(always)]
+fn hex_block(bytes: &[u8; HEX_BLOCK]) -> [u8; 2 * HEX_BLOCK] {
+    let digit = |nibble: u8| nibble + b'0' + u8::from(nibble > 9) * (b'A' - b'0' - 10);
+    let (mut high, mut low) = ([0; HEX_BLOCK], [0; HEX_BLOCK]);
+    for (high, &byte) in high.iter_mut().zip(bytes) {
+        *high = digit(byte >> 4);
+    }
+    for (low, &byte) in low.iter_mut().zip(bytes) {
+        *low = digit(byte & 0xf);
+    }
+    let mut digits = [0; 2 * HEX_BLOCK];
+    for (pair, (high, low)) in digits.chunks_exact_mut(2).zip(high.into_iter().zip(low)) {
+        pair[0] = high;
+        pair[1] = low;
+    }
+    digits
+}
+
+/// The two hexadecimal digits of each byte value (`octet_digits`).
 const HEX_PAIRS: [[u8; 2]; 256] = {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut pairs = [[0; 2]; 256];
@@ -211,6 +237,45 @@ impl<'b> AsnTextEncoder<'b> {
             self.out.push(b'\n');
             self.eols += 1;
             self.line_length = 0;
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:868-895
+    // NCBI reference (598d8ae6): c++/include/util/strbuffer.inl:381-393
+    /// The digits of an OCTET STRING's `bytes`, with their ends of line.
+    ///
+    /// Each byte's wrap test comes before its two digits: after a test the line holds
+    /// `line_length` < `OCTET_WRAP` bytes, and the tests of the next bytes fail until the line
+    /// reaches `OCTET_WRAP`, so the bytes up to there (`(OCTET_WRAP - line_length).div_ceil(2)`)
+    /// are written at once: a whole line from the digits of a block of `HEX_BLOCK` bytes, which the
+    /// compiler makes with vector instructions (a third of the instructions of the table); the
+    /// bytes of a shorter line and the last ones from the table, 8 as one copy of their 16 digits
+    /// (a copy of a length known at compile time is a few stores), the rest one by one.
+    // Not inlined: in its caller the loop has fewer registers and takes 12 instructions more a line.
+    #[inline(never)]
+    fn octet_digits(&mut self, bytes: &[u8]) {
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            self.wrap_at_line_length(OCTET_WRAP);
+            let count = rest.len().min((OCTET_WRAP - self.line_length).div_ceil(2));
+            if let (OCTETS_A_LINE, Some(block)) = (count, rest.first_chunk()) {
+                self.out
+                    .extend_from_slice(&hex_block(block)[..2 * OCTETS_A_LINE]);
+            } else {
+                let mut groups = rest[..count].chunks_exact(8);
+                for group in &mut groups {
+                    let mut digits = [0; 16];
+                    for (pair, &byte) in digits.chunks_exact_mut(2).zip(group) {
+                        pair.copy_from_slice(&HEX_PAIRS[usize::from(byte)]);
+                    }
+                    self.out.extend_from_slice(&digits);
+                }
+                for &byte in groups.remainder() {
+                    self.out.extend_from_slice(&HEX_PAIRS[usize::from(byte)]);
+                }
+            }
+            self.line_length += 2 * count;
+            rest = &rest[count..];
         }
     }
 
@@ -400,36 +465,14 @@ impl Encoder for AsnTextEncoder<'_> {
     /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:868-895
     /// NCBI reference (598d8ae6): c++/include/util/strbuffer.inl:381-393
     ///
-    /// Each byte's wrap test comes before its two digits: after a test the line holds
-    /// `line_length` < `OCTET_WRAP` bytes, and the tests of the next bytes fail until the line
-    /// reaches `OCTET_WRAP`, so the bytes up to there (`(OCTET_WRAP - line_length).div_ceil(2)`)
-    /// are written at once: 8 bytes as one copy of their 16 digits (a copy of a length known at
-    /// compile time is a few stores), the bytes after the last 8 one by one. A part's first test
-    /// reads the column where the part before it ended (`line_length`).
+    /// The bytes of the part are written by `octet_digits`. A part's first test of the line reads the
+    /// column where the part before it ended (`line_length`).
     fn octets_part(&mut self, value: &[u8], at: usize) -> usize {
         if at == 0 {
             self.put(b"'");
         }
         let end = octets_part_end(value.len(), at);
-        let mut rest = &value[at..end];
-        while !rest.is_empty() {
-            self.wrap_at_line_length(OCTET_WRAP);
-            let count = rest.len().min((OCTET_WRAP - self.line_length).div_ceil(2));
-            let (bytes, tail) = rest.split_at(count);
-            let mut groups = bytes.chunks_exact(8);
-            for group in &mut groups {
-                let mut digits = [0; 16];
-                for (pair, &byte) in digits.chunks_exact_mut(2).zip(group) {
-                    pair.copy_from_slice(&HEX_PAIRS[usize::from(byte)]);
-                }
-                self.out.extend_from_slice(&digits);
-            }
-            for &byte in groups.remainder() {
-                self.out.extend_from_slice(&HEX_PAIRS[usize::from(byte)]);
-            }
-            self.line_length += 2 * count;
-            rest = tail;
-        }
+        self.octet_digits(&value[at..end]);
         if end == value.len() {
             self.wrap_at_line_length(OCTET_WRAP);
             self.put(b"'H");

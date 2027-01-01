@@ -921,12 +921,12 @@ def read_manifest() -> list[dict[str, str]]:
 
 def description() -> harness.FixtureSet:
     return harness.FixtureSet(title="BLASTN outputs", script="blastn_regression_fixtures.py", fixtures=FIXTURES,
-                              manifest=MANIFEST, cases=CASES, oracle_argv=ORACLE_ARGV, program="blastn",
-                              prepare=prepare_runtime_inputs, only=True, threads=True)
+                              cases=CASES, oracle_argv=ORACLE_ARGV, program="blastn",
+                              prepare=prepare_runtime_inputs)
 
 
 def main() -> int:
-    return harness.main(description, __doc__, command_generate)
+    return harness.main(description(), __doc__, command_generate)
 
 
 if __name__ == "__main__":

@@ -23,8 +23,8 @@ standard output (`2>&1`).
 
 Usage:
   tblastx_regression_fixtures.py generate
-  tblastx_regression_fixtures.py freeze --oracle /path/to/tblastx
-  tblastx_regression_fixtures.py check --losat BIN [--jobs N] [--out TSV]
+  tblastx_regression_fixtures.py freeze --oracle /path/to/tblastx [--only PREFIX]
+  tblastx_regression_fixtures.py check --losat BIN [--jobs N] [--out TSV] [--threads N] [--only PREFIX]
 """
 from __future__ import annotations
 
@@ -381,11 +381,11 @@ def read_manifest() -> list[dict[str, str]]:
 
 def description() -> harness.FixtureSet:
     return harness.FixtureSet(title="TBLASTX outputs", script="tblastx_regression_fixtures.py", fixtures=FIXTURES,
-                              manifest=MANIFEST, cases=CASES, oracle_argv=ORACLE_ARGV, program="tblastx")
+                              cases=CASES, oracle_argv=ORACLE_ARGV, program="tblastx")
 
 
 def main() -> int:
-    return harness.main(description, __doc__, command_generate)
+    return harness.main(description(), __doc__, command_generate)
 
 
 if __name__ == "__main__":

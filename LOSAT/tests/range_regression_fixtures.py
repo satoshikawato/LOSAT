@@ -19,8 +19,8 @@ with the program as the first word of `argv`.
   stderr and the exit status with the frozen files.
 
 Usage:
-  range_regression_fixtures.py freeze --bin-dir /path/to/ncbi/bin
-  range_regression_fixtures.py check --losat BIN [--jobs N] [--out TSV]
+  range_regression_fixtures.py freeze --bin-dir /path/to/ncbi/bin [--only PREFIX]
+  range_regression_fixtures.py check --losat BIN [--jobs N] [--out TSV] [--threads N] [--only PREFIX]
 """
 from __future__ import annotations
 
@@ -142,11 +142,11 @@ def read_manifest() -> list[dict[str, str]]:
 
 def description() -> harness.FixtureSet:
     return harness.FixtureSet(title="-query_loc/-subject_loc outputs", script="range_regression_fixtures.py",
-                              fixtures=FIXTURES, manifest=MANIFEST, cases=CASES, oracle_option="--bin-dir")
+                              fixtures=FIXTURES, cases=CASES)
 
 
 def main() -> int:
-    return harness.main(description, __doc__)
+    return harness.main(description(), __doc__)
 
 
 if __name__ == "__main__":

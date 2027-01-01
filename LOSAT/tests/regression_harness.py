@@ -2,7 +2,7 @@
 """The shared `freeze` and `check` of the frozen-output fixture sets of NCBI BLAST+ 2.17.0.
 
 blastn_regression_fixtures.py, tblastx_regression_fixtures.py and range_regression_fixtures.py each hold
-their cases and generator and describe the set in a `FixtureSet`; this module runs it.
+their cases (and a generator, except range) and describe the set in a `FixtureSet`; this module runs it.
 
 - freeze runs NCBI (comparison oracle only) from LOSAT/ and writes <case>.out, <case>.err and the hash
   columns of manifest.tsv. Every NCBI run, `-version` included, gets BLAST_USAGE_REPORT=false
@@ -12,8 +12,12 @@ their cases and generator and describe the set in a `FixtureSet`; this module ru
 
 A case may set environment variables (`env`, space-separated KEY=VALUE) for both programs; every other
 variable that changes NCBI's batches or report is unset. `oracle_env` is NCBI's environment for an approved
-exception instead of `env`, and `oracle_argv` NCBI's arguments for one that is an argument. A case id ending
-in `.merged` runs with standard error merged into standard output (`2>&1`).
+exception instead of `env`, and `oracle_argv` NCBI's arguments for one that is an argument. NCBI's runs
+always have BLAST_USAGE_REPORT=false, whatever a case names. A case id ending in `.merged` runs with standard
+error merged into standard output (`2>&1`).
+
+`--only` takes comma-separated case id prefixes; each must match a case (an empty one, as after a trailing
+comma, never does), or the command stops before it runs anything.
 """
 from __future__ import annotations
 
@@ -44,28 +48,27 @@ REPORT_ENV = ("BL2SEQ_LEGACY", "CTOOLKIT_COMPATIBLE", "OLD_FSC", "BATCH_SIZE", "
 @dataclass(frozen=True)
 class FixtureSet:
     """One fixture set. `cases` are (case_id, argv, losat_extra, env, oracle_env) rows. `program` is the one
-    program of a set (argv follows it); empty when argv starts with the program (freeze then takes the
-    programs from a directory, `oracle_option` is --bin-dir). `only` and `threads` are options of the set."""
+    program of a set (argv follows it); empty when argv starts with the program, and freeze then takes the
+    programs from the directory of --bin-dir. `prepare` writes the inputs that the cases need at run time."""
     title: str
     script: str
     fixtures: Path
-    manifest: Path
     cases: list
     oracle_argv: dict = field(default_factory=dict)
     program: str = ""
     prepare: Callable[[], None] | None = None
-    oracle_option: str = "--oracle"
-    only: bool = False
-    threads: bool = False
+
+    @property
+    def manifest(self) -> Path:
+        return self.fixtures / "manifest.tsv"
+
+    @property
+    def oracle_option(self) -> str:
+        return "--oracle" if self.program else "--bin-dir"
 
 
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
-
-
-def expected_losat_bytes(frozen: bytes) -> bytes:
-    """LOSAT's bytes of NCBI's frozen output or message (`losat_wording`, AGENTS.md rule 8)."""
-    return losat_wording.losat_output_bytes(frozen)
 
 
 def clean_env(case_env: str = "") -> dict[str, str]:
@@ -100,9 +103,14 @@ def read_manifest(path: Path) -> list[dict[str, str]]:
         return list(csv.DictReader((line for line in handle if not line.startswith("#")), delimiter="\t"))
 
 
-def selected(case_id: str, only: str | None) -> bool:
-    """Whether `--only` (comma-separated id prefixes) keeps the case."""
-    return not only or case_id.startswith(tuple(only.split(",")))
+def only_prefixes(only: str | None, ids) -> tuple[str, ...]:
+    """The prefixes of `--only` (empty: no `--only`). Each must match one of `ids`: a typo or a trailing comma
+    would otherwise search less, or all, in silence."""
+    prefixes = tuple(only.split(",")) if only else ()
+    for prefix in prefixes:
+        if not prefix or not any(case_id.startswith(prefix) for case_id in ids):
+            raise SystemExit(f"--only: the prefix {prefix!r} matches no case")
+    return prefixes
 
 
 def split_program(fs: FixtureSet, argv: str) -> tuple[str, str]:
@@ -117,6 +125,7 @@ def freeze(fs: FixtureSet, oracle: Path, only: str | None = None) -> int:
     """Runs NCBI for the cases of `fs` (`oracle`: the program, or the directory of the programs when the set
     has none) and writes the frozen files and the manifest. `only` runs again the cases with these id
     prefixes; the other rows and files stay."""
+    prefixes = only_prefixes(only, [case[0] for case in fs.cases])
     if any(key in os.environ for key in REPORT_ENV) or (Path.home() / ".ncbirc").exists():
         raise SystemExit(f"unset {REPORT_ENV} and remove ~/.ncbirc before freezing")
     if fs.prepare:
@@ -127,9 +136,9 @@ def freeze(fs: FixtureSet, oracle: Path, only: str | None = None) -> int:
                              env=ncbi_env(dict(os.environ))).stdout.strip().replace("\n", "; ")
     fs.fixtures.mkdir(parents=True, exist_ok=True)
     rows = []
-    kept = {row["case_id"]: row for row in read_manifest(fs.manifest)} if only else {}
+    kept = {row["case_id"]: row for row in read_manifest(fs.manifest)} if prefixes else {}
     for case_id, argv, extra, case_env, oracle_env in fs.cases:
-        if not selected(case_id, only):
+        if prefixes and not case_id.startswith(prefixes):
             if case_id in kept:
                 rows.append(kept[case_id])
             continue
@@ -172,8 +181,8 @@ def check_one(fs: FixtureSet, losat: str, row: dict[str, str], threads: int | No
     problems = []
     if sha256(expected_out) != row["stdout_sha256"]:
         problems.append("frozen stdout file does not match the manifest")
-    expected_out = expected_losat_bytes(expected_out)
-    expected_err = expected_losat_bytes(expected_err)
+    expected_out = losat_wording.losat_output_bytes(expected_out)
+    expected_err = losat_wording.losat_output_bytes(expected_err)
     if str(result.returncode) != row["exit"]:
         problems.append(f"exit {result.returncode}, expected {row['exit']}")
     if result.stdout != expected_out:
@@ -189,10 +198,12 @@ def check_one(fs: FixtureSet, losat: str, row: dict[str, str], threads: int | No
 def check(fs: FixtureSet, losat: Path, jobs: int, out: str | None = None, only: str | None = None,
           threads: int | None = None) -> int:
     """Runs `losat` on the manifest's cases (those kept by `only`) and prints one line per case."""
+    rows = read_manifest(fs.manifest)
+    prefixes = only_prefixes(only, [row["case_id"] for row in rows])
     if fs.prepare:
         fs.prepare()
     losat = str(Path(losat).resolve())
-    rows = [row for row in read_manifest(fs.manifest) if selected(row["case_id"], only)]
+    rows = [row for row in rows if not prefixes or row["case_id"].startswith(prefixes)]
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         results = list(pool.map(lambda row: check_one(fs, losat, row, threads), rows))
     lines = [f"{case_id}\t{verdict}" for case_id, verdict in results]
@@ -204,28 +215,24 @@ def check(fs: FixtureSet, losat: Path, jobs: int, out: str | None = None, only: 
     return 1 if differing else 0
 
 
-def main(describe: Callable[[], FixtureSet], doc: str | None, generate: Callable | None = None) -> int:
-    """The command line of a set: [generate,] freeze and check (`describe` gives its FixtureSet)."""
-    fs = describe()
+def main(fs: FixtureSet, doc: str | None, generate: Callable | None = None) -> int:
+    """The command line of a set: [generate,] freeze and check."""
     parser = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="action", required=True)
     if generate:
         sub.add_parser("generate")
     freeze_parser = sub.add_parser("freeze")
     freeze_parser.add_argument(fs.oracle_option, required=True)
-    if fs.only:
-        freeze_parser.add_argument("--only", help="run only the cases whose id starts with this prefix (new cases)")
+    freeze_parser.add_argument("--only", help="run only the cases whose id starts with this prefix (new cases)")
     check_parser = sub.add_parser("check")
     check_parser.add_argument("--losat", required=True)
     check_parser.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     check_parser.add_argument("--out")
-    if fs.threads:
-        check_parser.add_argument("--threads", type=int, help="LOSAT's -num_threads for the cases that give none")
-    if fs.only:
-        check_parser.add_argument("--only", help="check only the cases whose id starts with this prefix")
+    check_parser.add_argument("--threads", type=int, help="LOSAT's -num_threads for the cases that give none")
+    check_parser.add_argument("--only", help="check only the cases whose id starts with this prefix")
     args = parser.parse_args()
     if args.action == "generate":
         return generate(args)
     if args.action == "freeze":
-        return freeze(fs, getattr(args, fs.oracle_option.lstrip("-").replace("-", "_")), getattr(args, "only", None))
-    return check(fs, args.losat, args.jobs, args.out, getattr(args, "only", None), getattr(args, "threads", None))
+        return freeze(fs, getattr(args, fs.oracle_option.lstrip("-").replace("-", "_")), args.only)
+    return check(fs, args.losat, args.jobs, args.out, args.only, args.threads)

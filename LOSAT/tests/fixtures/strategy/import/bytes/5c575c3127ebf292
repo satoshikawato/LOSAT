@@ -69,24 +69,13 @@ MVGHGRTASEG"
           id {
             local str "Subject_2"
           },
-          descr {
-            user {
-              type str "CFastaReader",
-              data {
-                {
-                  label str "DefLine",
-                  data str ">Subject_2 a query with a subject\'s name"
-                }
-              }
-            },
-            title "a query with a subject's name"
-          },
           inst {
             repr raw,
             mol aa,
-            length 120,
-            seq-data ncbieaa "MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKV
-LMKYEFSSDIHPCNLWICWIPKEMATPGWWNTDTLHMSEMGLWMHKYPKCMCVMVRPTDQSLRHWKIMHDAN"
+            length 142,
+            seq-data ncbieaa "YWMEHSVLKADQLQLRKVMDDPKIRDGPMAVMKVWESYCFILHSIANM
+SAHVLMKYEFQSGIHPCNQWTCWIPKYMAVPGWCPTDTLHVSEMGLWMHCEPMCHMVRETTHALRHWKINEICNFEKL
+KAFPYQVPMGRAANEG"
           }
         }
       },

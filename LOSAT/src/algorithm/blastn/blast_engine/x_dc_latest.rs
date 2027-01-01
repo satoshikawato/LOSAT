@@ -141,9 +141,9 @@
 //! for a bucket without a free slot, and the buckets doubled when the stash is full and they are
 //! fewer than twice the entries, keeping the live entries (`grow`). The fold brings in the home bucket of the seed `AHEAD` places ahead
 //! (`prefetch`). A slot is free when its level is below the seed's bound (dead, (ii)) or the slot
-//! is empty (level `i32::MIN`). The size is a capacity of the structure (the chains of NCBI's
-//! table double too, `DiagHashTable::insert_inl`), the same code for every input; it chooses no
-//! path.
+//! is empty (level `i32::MIN`). The size is a capacity of the structure (the room of a bucket of
+//! the diagonal hash doubles too, `diag_cells.rs` `give_room`), the same code for every input; it
+//! chooses no path.
 
 use super::super::diag_cells::{eq_mask, lt_mask};
 use super::timing_env;

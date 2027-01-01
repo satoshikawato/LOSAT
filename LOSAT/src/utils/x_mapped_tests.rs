@@ -243,16 +243,17 @@ fn an_exact_buffer_has_its_size_and_is_freed_with_its_elements() {
     assert_eq!(other.capacity(), 0);
 }
 
-// `x_past_ceiling`: a grown vector of `X_MAPPED_FROM` bytes or more ends empty above glibc's ceiling
-// (elsewhere at its size), a smaller one keeps its room.
+// `x_past_ceiling`: a vector of `X_MAPPED_FROM` bytes or more that glibc mapped ends empty above its
+// ceiling; a smaller one, and one on the heap, keeps its room.
 #[test]
 fn a_grown_vector_goes_past_the_ceiling_before_it_is_freed() {
     for n in [100, X_MAPPED_FROM, 3 * X_MAPPED_FROM + 1] {
         let mut v: Vec<u8> = Vec::with_capacity(n);
         v.push(1);
+        let mapped = x_is_mapped(n) && x_at_mapping_start(&v);
         x_past_ceiling(&mut v);
         assert!(v.is_empty());
-        if x_is_mapped(n) {
+        if mapped {
             assert!(v.capacity() >= X_MAPPED_BYTES);
         } else {
             assert_eq!(v.capacity(), n);

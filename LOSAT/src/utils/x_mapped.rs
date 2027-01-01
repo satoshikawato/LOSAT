@@ -109,16 +109,23 @@ pub(crate) fn x_exact_room<T>(n: usize) -> Vec<T> {
 /// not made by `x_mapped_capacity` (one of `x_exact_room`, or one that `push` or `append` grew). The free
 /// of a mapped block of 1 to 32 MiB would raise glibc's mmap threshold to its size, and the next buffers
 /// up to that size would come from the heap and stay there; so such a block is first grown past the
-/// ceiling: in place with `mremap` (address space only, no page is touched), or, where it lies on the
-/// heap because the threshold was above it, copied into a mapping. Where the system refuses the address
-/// space, `v` keeps its block and its free raises the threshold.
+/// ceiling in place (`mremap`: address space only, no page is touched). Where the system refuses the
+/// address space, `v` keeps its block and its free raises the threshold. A block that lies on the heap,
+/// because the threshold was above it, stays as it is: its free raises nothing, and growing it would
+/// copy it into a mapping.
 pub(crate) fn x_past_ceiling<T>(v: &mut Vec<T>) {
     let size = std::mem::size_of::<T>().max(1);
     let bytes = v.capacity().saturating_mul(size);
     v.clear();
-    if x_is_mapped(bytes) && bytes < X_MAPPED_BYTES {
+    if x_is_mapped(bytes) && bytes < X_MAPPED_BYTES && x_at_mapping_start(v) {
         let _ = v.try_reserve_exact(X_MAPPED_BYTES.div_ceil(size));
     }
+}
+
+/// No NCBI counterpart: whether the block of `v` lies where glibc puts one that it maps: 16 bytes (its
+/// header) after the start of a page. Every mapped block does; one on the heap does by chance only.
+fn x_at_mapping_start<T>(v: &[T]) -> bool {
+    v.as_ptr().addr() % 4096 == 16
 }
 
 /// No NCBI counterpart: frees `v` (left empty) without raising glibc's mmap threshold

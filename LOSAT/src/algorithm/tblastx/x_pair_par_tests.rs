@@ -822,11 +822,11 @@ fn random_cases_with_and_without_aliasing() {
     assert!(aliased > 20, "aliased {aliased}");
 }
 
-// No NCBI counterpart: band batches (`x_band`; module doc item 3): a
-// context and the subject longer than the slack, the subject made of stretches copied from the
-// long context so that extensions run past `slack + 3 + (wordsize - 1)` letters, the bound the
-// earlier argument could not exclude. The units' lists are the masked reference's in every
-// case, also with the batched extensions of LOSAT_X_TBXEXTBATCH.
+// No NCBI counterpart: band batches (`x_band`; module doc item 3): a context and the subject longer
+// than the slack, the subject made of stretches copied from the long context so that extensions run
+// past `slack + 3 + (wordsize - 1)` letters, into the subject positions where a later raw diagonal
+// that shares the masked cell may have its first hit. The units' lists are the masked reference's in
+// every case, also with the batched extensions of LOSAT_X_TBXEXTBATCH.
 //
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:519-524,596-599
 #[test]
@@ -919,10 +919,9 @@ fn units_equal_the_masked_reference_in_band_batches() {
             reference,
             "case {case_no}: batched unit lists differ from the masked reference"
         );
-        // A saved extension that ran further right of its seed than the earlier argument's
-        // bound allowed: the reach `s_last_off - s0` is at least `s_end - s_seed - 1`
-        // (`s_end` is one past the best end, which is at most the last letter scanned), and the
-        // earlier argument fails only for a reach above `slack + 3 + 2`.
+        // A saved extension that ran further right of its seed than `slack + 3 + (wordsize - 1)`
+        // letters: the reach `s_last_off - s0` is at least `s_end - s_seed - 1` (`s_end` is one past
+        // the best end, which is at most the last letter scanned).
         if reference
             .iter()
             .flatten()

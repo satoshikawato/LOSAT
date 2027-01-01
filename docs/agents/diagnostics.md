@@ -8338,15 +8338,16 @@ Scheduling (each value computed by one thread with the original function; order 
   with a subject of more than one chunk), for `-window_size 0`, for a lower-case subject under
   `-lcase_masking` and for a masked `-db` (`-db_soft_mask`, `-db_hard_mask`); then ("fallback:
   guard") when `slack` (diagonal table size minus query length) plus twice the longest subject chunk
-  reaches 2^29 (only with `-window_size` near 2^29). Until #2696 `LOSAT_X_TBXBAND=0` also sent
-  the band batches there, those whose longest query context and longest subject chunk are both longer than
-  `slack` (one query of N bases, N in (3/7 2^k, 2^(k-1)] for the table of 2^k cells: 1.76-2.0 kb, 7.0-8.2
-  kb, ..., 0.45-0.52 Mb, 0.90-1.05 Mb, 1.8-2.1 Mb, 3.6-4.2 Mb; multi-query batches whose letters lie just
-  below a power of two), as the unit path did before 2026-10-19; the switch is removed, and the default,
-  the units for these batches too, is as it was. Measured then, units against the frame loop: Sakai 1 Mb x
-  MG1655 1 Mb x0.682 at 1 thread and x0.098 at 16, Sakai 1-3.9 Mb x MG1655 x0.49 and x0.084. Otherwise the units run, at every thread
+  reaches 2^29 (only with `-window_size` near 2^29). Otherwise the units run, at every thread
   count and query length (until #2451 a cost rule, with the switches of PAIRPARGATE and PAIRPARN1,
-  also sent short batches to the reference loop; both are removed).
+  also sent short batches to the reference loop; both are removed). Until #2696 `LOSAT_X_TBXBAND=0`
+  also sent the band batches there, those whose longest query context and longest subject chunk are both
+  longer than `slack` (one query of N bases, N in (3/7 2^k, 2^(k-1)] for the table of 2^k cells, one range
+  at every doubling: ..., 0.88-1.0 kb, 1.76-2.0 kb, 3.5-4.1 kb, ..., 0.90-1.05 Mb, 1.8-2.1 Mb, ...;
+  multi-query batches whose letters lie just below a power of two), as the unit path did before
+  2026-10-19; the switch is removed, and the default, the units for these batches too, is as it was.
+  Measured then, units against the frame loop: Sakai 1 Mb x MG1655 1 Mb x0.682 at 1 thread and x0.098 at
+  16, Sakai 1-3.9 Mb x MG1655 x0.49 and x0.084.
   `LOSAT_X_STATS=1` counts `fallback_guard` / `fallback_gate` and `units` in
   `[X_STATS] PAIRPAR`, which is how the tests tell the frame loop from the units; `LOSAT_TIMING`
   prints one `x_pairpar` line. The shadow (`LOSAT_X_PAIRPARSHADOW=1`: the unit path and the reference

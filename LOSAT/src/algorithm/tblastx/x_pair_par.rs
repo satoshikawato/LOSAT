@@ -182,8 +182,8 @@
 //! both longer than the reference table's slack (`x_band`), where its subject chunk is longer than
 //! that table has cells (`x_unit_mask_for`): a memory rule, for such a unit's unmasked table would
 //! be larger than the table of the reference frame loop, which took these batches before the units
-//! did. For one query of N bases a band batch has N in (3/7 2^k, 2^(k-1)] for the table of 2^k cells
-//! (1.76-2.0 kb, 7.0-8.2 kb, ..., 0.45-0.52 Mb, 0.90-1.05 Mb, 1.8-2.1 Mb, 3.6-4.2 Mb). The `[X_STATS]
+//! did. For one query of N bases a band batch has N in (3/7 2^k, 2^(k-1)] for the table of 2^k cells,
+//! one range at every doubling (..., 1.76-2.0 kb, 3.5-4.1 kb, ..., 0.90-1.05 Mb, ...). The `[X_STATS]
 //! PAIRPAR` line counts these batches (`band`). A unit's hit loop does one more instruction per hit
 //! on a masked table, which is smaller: fewer cache lines and less memory per thread. Measured
 //! (workstation node 1) while every unit still cleared its table (now the default clears it only at
@@ -193,8 +193,7 @@
 //! 16, 143 -> 61 MiB, where NCBI BLAST+ takes 130 MiB), costs 0.8-1.7 % with groups of 100,000
 //! letters or more (Sakai 1-300,000 x MG1655 with `=512`). With fewer threads it gave less: at two
 //! and four threads tables of 1-4 Ki cells gain (x0.895-0.971) and those of 32-64 Ki cells lose
-//! 0.2-0.9 %, and at
-//! one thread, where a unit's table is the only one, Sakai 1-100,000 loses 0.6 %.
+//! 0.2-0.9 %, and at one thread, where a unit's table is the only one, Sakai 1-100,000 loses 0.6 %.
 //! On the tables that are kept (#2451): 2.1 kb against MG1655 takes x0.87 of the CPU time at eight
 //! threads and x0.82 at 16, max RSS 40 and 78 MiB lower, and against the zebrafish cDNA database
 //! x0.98-1.00.
@@ -735,8 +734,8 @@ pub fn print_summary() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:52-63
 // The reference table has diag_array_length cells and masks the diagonal with diag_mask; its slack is
 // the cells left beside the query. No exactness condition (module doc, item 3): the units take these
-// batches as any other, and the test only chooses between two tables of a unit
-// (LOSAT_X_TBXUNITMASK) and keeps such a batch's groups whole (`x_unmasked_fits`).
+// batches as any other. Where the subject chunk is also longer than the table, the test gives the
+// units masked tables (LOSAT_X_TBXUNITMASK) and keeps the batch's groups whole (`x_unmasked_fits`).
 /// A band batch: its longest context and its longest subject chunk are both longer than
 /// `slack = diag_array_size - query_length` (the reference's own table).
 fn x_band(
@@ -2198,7 +2197,7 @@ impl<M: TbxScore> XPairPar<M> {
     // Dispatch point (per batch, after the lookup build): checks the gates and the guard (`decide`)
     // and builds the sub-lookups, or takes the ones PAIRLUT built at the lookup build site
     // (`lut_build`). None means the reference loop runs for every subject of the batch.
-    /// The unit path for this batch, or None (a gate or a guard sends it to the reference
+    /// The unit path for this batch, or None (a gate or the guard sends it to the reference
     /// loop).
     pub(super) fn prepare(b: XBatch<'_, M>) -> Option<Self> {
         let wanted = x_groups_wanted(b.threads, b.subjects);
@@ -2220,7 +2219,7 @@ impl<M: TbxScore> XPairPar<M> {
             }
             XDecision::Units => {}
         }
-        // The unit path runs for the batch (`Units`), or a gate or a guard leaves it with the
+        // The unit path runs for the batch (`Units`), or a gate or the guard leaves it with the
         // reference loop. LOSAT_X_SEEDCOMPACT, LOSAT_X_TBXKMERGE and LOSAT_X_TBXCTXTABLE act in
         // every unit of the path (class `always`: nothing to record); LOSAT_X_STATS shows them.
         let units = decision == XDecision::Units;

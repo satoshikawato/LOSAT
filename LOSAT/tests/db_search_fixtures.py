@@ -186,8 +186,8 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   2.17.0+` line up to the next such line or the final line), and the number of the final line `# BLAST processed N
   queries` lowered by the copies; outfmt 0, each copy's report (its `Query=
   COPY` line up to the next `Query= ` line or, for the last query, up to the final `  Database: ` block); outfmt 5, each
-  copy's `<Iteration>` element, with the numbers of the iterations kept counted again (`<Iteration_iter-num>` and
-  `<Iteration_query-ID>`). The report of a copy that ends a batch changes from run to run: a later freeze keeps the frozen whole output when its cut is the new run's cut. A copy row is a BLASTP row of outfmt 0, 5, 6
+  copy's `<Iteration>` element, with the numbers of the iterations kept counted again (`<Iteration_iter-num>`,
+  `<Iteration_query-ID>` and `<Iteration_message>`). The report of a copy that ends a batch changes from run to run: a later freeze keeps the frozen whole output when its cut is the new run's cut. A copy row is a BLASTP row of outfmt 0, 5, 6
   or 7 with the default fields; the loader refuses any other. A hit list that fills does not limit a copy row
   (`-max_target_seqs`, `-num_descriptions` and `-num_alignments` are allowed): NCBI's composition-based redo takes the
   matches in the order of their queries and ends the remaining ones early (`BlastCompo_EarlyTermination`) only while
@@ -1407,15 +1407,27 @@ def iteration_is_copy(lines: list[bytes]) -> bool:
     return is_copy(names[0])
 
 
-_ITERATION_NUMBERS = re.compile(rb"(  <Iteration_(?:iter-num>|query-ID>Query_))\d+(</Iteration_(?:iter-num|query-ID)>\n)")
+_MESSAGE = b"  <Iteration_message>"
+_ITERATION_NUMBERS = re.compile(rb"(  <Iteration_(?:iter-num>|query-ID>Query_))(\d+)(</Iteration_(?:iter-num|query-ID)>\n)")
 
 
 def numbered_iteration(lines: list[bytes], number: int) -> list[bytes]:
     """An outfmt 5 `<Iteration>` element (its lines) as the iteration `number` of its document: the numbers of its
-    `<Iteration_iter-num>` and of its `<Iteration_query-ID>` (`Query_N`), which must both be there."""
-    changed = [_ITERATION_NUMBERS.sub(rb"\g<1>%d\g<2>" % number, line) for line in lines]
-    if sum(_ITERATION_NUMBERS.fullmatch(line) is not None for line in lines) != 2:
+    `<Iteration_iter-num>` and of its `<Iteration_query-ID>` (`Query_N`), which must both be there and equal, and each
+    `Query_N` of its `<Iteration_message>` (a warning of the query). ValueError where another `Query_M` stands in the
+    message, or `Query_N` in any other line."""
+    found = [match for match in map(_ITERATION_NUMBERS.fullmatch, lines) if match is not None]
+    if len(found) != 2 or found[0].group(2) != found[1].group(2):
         raise ValueError("an outfmt 5 <Iteration> without its number and its query id Query_N")
+    old, changed = found[0].group(2), []
+    for line in lines:
+        if _ITERATION_NUMBERS.fullmatch(line) is not None:
+            line = _ITERATION_NUMBERS.sub(rb"\g<1>%d\g<3>" % number, line)
+        elif old in (ids := re.findall(rb"\bQuery_(\d+)", line)) or ids and line.startswith(_MESSAGE):
+            if not line.startswith(_MESSAGE) or set(ids) != {old}:
+                raise ValueError(f"an outfmt 5 <Iteration> names a query where the cut does not count it: {line[:200]!r}")
+            line = re.sub(rb"\bQuery_\d+", b"Query_%d" % number, line)
+        changed.append(line)
     return changed
 
 

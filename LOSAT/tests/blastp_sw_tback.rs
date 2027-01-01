@@ -223,16 +223,20 @@ fn e_the_endless_redo_is_refused_after_the_batches_before() {
     }
 }
 
-// Cases d and e in the block search (`LOSAT_X_BPQBLOCK`), with `-subject` and with a database
+// Cases d, e and o in the block search (`LOSAT_X_BPQBLOCK`), with `-subject` and with a database
 // of the same subjects (`makeblastdb -parse_seqids`), each query file after `x4/sw_ok.faa` (qok1)
 // so that two blocks are written before the failing one: d, the failed redo of batch 3 of 4
-// (`Traceback failed`, exit 3); e, the endless redo of batch 3 of 3 (LOSAT's refusal, exit 1). Every run
+// (`Traceback failed`, exit 3); e, the endless redo of batch 3 of 3 (LOSAT's refusal, exit 1); o,
+// batches [qok1], [qok1], [tks_W] and [TK-TMK], where in blocks of 100 letters the third block holds
+// the last two batches: its search meets batch 4's refusal first (398 letters, whose search space
+// for this `-dbsize` overflows NCBI's `Int8`; NCBI's run of that batch alone did not end in 60 s),
+// and its search again of batch 3 fails in the redo, which NCBI reached first. Every run
 // writes the status, the report and the standard error of the search of all queries
 // (`LOSAT_X_BPQBLOCK=0`), and searches more query sets than it (`[TIMING] blastp_total` lines: the
 // two blocks before, against the search again of the batches before). No NCBI counterpart: the
 // block search is LOSAT's.
 #[test]
-fn d_e_a_later_blocks_failure_is_written_as_in_one_search() {
+fn d_e_o_a_later_blocks_failure_is_written_as_in_one_search() {
     let dir = scratch("losat-swtback-blocks");
     let ok = std::fs::read_to_string(fasta("x4/sw_ok.faa")).unwrap();
     let after_ok = |name: &str| {
@@ -247,6 +251,13 @@ fn d_e_a_later_blocks_failure_is_written_as_in_one_search() {
         name
     };
     let sw = ["-use_sw_tback", "-searchsp", "1000", "-evalue", "1e4"];
+    let sized = [
+        "-use_sw_tback",
+        "-dbsize",
+        "50000000000000000",
+        "-evalue",
+        "1e30",
+    ];
     // (case, subjects, query, options, BATCH_SIZE, exit status)
     let cases = [
         ("d", "x4/sw_subjects.faa", "x4/sw_fail_mid.faa", &sw, "1", 3),
@@ -258,6 +269,14 @@ fn d_e_a_later_blocks_failure_is_written_as_in_one_search() {
             "1",
             1,
         ),
+        (
+            "o",
+            "x4/sw_subjects.faa",
+            "x4/sw_order.faa",
+            &sized,
+            "80",
+            3,
+        ),
     ];
     // (case, `-db`, outfmt, threads, block letters)
     let runs = [
@@ -266,6 +285,9 @@ fn d_e_a_later_blocks_failure_is_written_as_in_one_search() {
         ("d", true, "7", 1, "1"),
         ("e", false, "7", 4, "1"),
         ("e", true, "6", 1, "1"),
+        ("o", false, "0", 1, "100"),
+        ("o", true, "7", 4, "100"),
+        ("o", false, "6", 1, "1"),
     ];
     for (case, subjects, query, options, batch, code) in cases {
         let query = after_ok(query);

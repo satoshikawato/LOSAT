@@ -279,7 +279,7 @@
       <Statistics_entropy>-1</Statistics_entropy>
     </Statistics>
   </Iteration_stat>
-  <Iteration_message>Query_3 allx 50 X:  Query_3 allx 50 X: Could not calculate ungapped Karlin-Altschul parameters due to an invalid query sequence or its translation. Please verify the query sequence(s) and/or filtering options  No hits found</Iteration_message>
+  <Iteration_message>Query_2 allx 50 X:  Query_2 allx 50 X: Could not calculate ungapped Karlin-Altschul parameters due to an invalid query sequence or its translation. Please verify the query sequence(s) and/or filtering options  No hits found</Iteration_message>
 </Iteration>
 </BlastOutput_iterations>
 </BlastOutput>

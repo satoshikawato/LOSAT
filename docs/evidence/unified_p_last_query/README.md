@@ -38,7 +38,8 @@ no match of the query is ended early. LOSAT with unified P-values ends no match 
   case G was added after it), LOSAT of commit d98e4389d.
 - `results_3.tsv`: @RUN3@
 
-In the first two, LOSAT wrote NCBI's own report of a query with a next query (case C: 783 rows) and refused case F.
+In the first two, LOSAT wrote NCBI's own report of a query with a next query (case C: 783 rows) and refused
+case F without `-searchsp`.
 NCBI's reports differ between the runs only in case A, whose reports change from run to run.
 
 ```sh

@@ -792,12 +792,13 @@ def tabular_block(query: str, rows: list[str]) -> str:
             + "".join(f"{query.split()[0]}\t{row}\n" for row in rows))
 
 
-def xml_iteration(number: int, query: str, hits: list[str]) -> str:
+def xml_iteration(number: int, query: str, hits: list[str], message: str = "") -> str:
     """A query's `<Iteration>` element of NCBI's outfmt 5."""
     return (f"<Iteration>\n  <Iteration_iter-num>{number}</Iteration_iter-num>\n"
             f"  <Iteration_query-ID>Query_{number}</Iteration_query-ID>\n  <Iteration_query-def>{query}</Iteration_query-def>\n"
             "  <Iteration_hits>\n" + "".join(f"<Hit>\n  <Hit_id>{hit}</Hit_id>\n</Hit>\n" for hit in hits)
-            + "  </Iteration_hits>\n</Iteration>\n")
+            + "  </Iteration_hits>\n"
+            + (f"  <Iteration_message>{message}</Iteration_message>\n" if message else "") + "</Iteration>\n")
 
 
 XML_HEAD = "<?xml version=\"1.0\"?>\n<BlastOutput>\n  <BlastOutput_query-def>A a protein</BlastOutput_query-def>\n<BlastOutput_iterations>\n"
@@ -1203,6 +1204,21 @@ class CopyRowTests(unittest.TestCase):
         for wrong, copies in ((whole, 1), (whole, 3), (unnumbered, 2)):
             with self.assertRaises(ValueError):
                 db_fixtures.cut_copies(wrong, "5", copies)
+
+    def test_outfmt_5_numbers_the_warning_of_a_query_again(self):
+        def message(number: int) -> str:
+            return f"Query_{number} B:  Query_{number} B: a warning "
+
+        def whole(text: str, hit: str = "s1") -> bytes:
+            return (XML_HEAD + xml_iteration(1, "A a protein", ["s1"]) + xml_iteration(2, "COPY", ["s1"])
+                    + xml_iteration(3, "B", [hit], text) + xml_iteration(4, "COPY2", [], message(4)) + XML_TAIL).encode()
+
+        kept = XML_HEAD + xml_iteration(1, "A a protein", ["s1"]) + xml_iteration(2, "B", ["s1"], message(2)) + XML_TAIL
+        self.assertEqual(db_fixtures.cut_copies(whole(message(3)), "5", 2), kept.encode())
+        # Another query's number in the message, and the query's number in a line that the cut does not count.
+        for wrong in (whole(message(4)), whole(message(3), "Query_3")):
+            with self.assertRaises(ValueError):
+                db_fixtures.cut_copies(wrong, "5", 2)
 
     def test_other_formats_have_no_rule(self):
         for outfmt in ("11", "10", "6 qseqid sseqid", "17"):

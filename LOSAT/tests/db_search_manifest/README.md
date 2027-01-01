@@ -185,7 +185,8 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   - outfmt 0: each copy's report (its `Query= COPY` line up to the next `Query= ` line or, for the last query, up to
     the final `  Database: ` block) is left out;
   - outfmt 5: each copy's `<Iteration>` element is left out, and the elements kept are numbered from 1 again
-    (`<Iteration_iter-num>` and the `Query_N` of `<Iteration_query-ID>`);
+    (`<Iteration_iter-num>`, and the `Query_N` of `<Iteration_query-ID>` and of `<Iteration_message>`, a warning of the
+    query);
   - any other outfmt, a custom field list, another program or kind: the loader refuses the row.
 
   Those numbers are the only bytes of NCBI's output that the cut rewrites. The report of a copy that ends a batch

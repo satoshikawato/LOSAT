@@ -19,10 +19,13 @@
 //! - `one_long` (generated): the letters of `two_subjects` in one sequence of 200,000 letters. At
 //!   four threads its seeds go through the partitioned stage, whose tables must take the chains
 //!   over as one thread does.
-//!
-//! Several sequences at two threads or more, and one of more than 5,000,000 letters (cut into chunks),
-//! are not tested: each worker's table then starts from its own sequences or chunks, so such a search
-//! can differ from one thread.
+//! - `two_chunks` (generated): the same in one sequence of 5,200,000 letters, which is searched in
+//!   two chunks. The second chunk steps back and reads the cells that the first one left, so the two
+//!   must be searched in order on one table at any thread count.
+//! - `several_subjects` (generated): `two_subjects`' first sequence, made long so that it keeps one
+//!   thread busy, then its second one twelve times. A thread that searched any of those on a table
+//!   without the first one's cells would report other rows. With the masks in order
+//!   (`several_in_order`) the same database is searched in parallel.
 
 use std::path::{Path, PathBuf};
 
@@ -180,15 +183,55 @@ fn one_sequence_out_of_order_in_the_last_volume_moves_every_chunk_to_the_chains(
     );
 }
 
-/// Writes `one_long.fna` and `one_long.asnt` into `dir`: 200,000 letters of a fixed generator with
-/// `two_subjects`' first sequence at 0 and its second at 102,400 (200 x 512: its diagonals keep
-/// their buckets), and masks that leave the ranges 900-1199, 103,400-103,899 and 102,500-102,999
-/// in this order (between two pairs of masks the complement leaves nothing).
-fn write_one_long(dir: &Path) {
-    const LENGTH: usize = 200_000;
-    const SECOND: usize = 102_400;
+/// The two sequences of `two_subjects`.
+fn two_sequences() -> [String; 2] {
+    let text = std::fs::read_to_string(fixture("two_subjects.fna")).unwrap();
+    let mut sequences = text.lines().filter(|line| !line.starts_with('>'));
+    [(); 2].map(|()| sequences.next().unwrap().to_owned())
+}
+
+/// Writes `masks` (from, to and the sequence's number from 1, the masks of a sequence together) as
+/// algorithm 11's into `path`.
+fn write_masks(path: &Path, masks: &[(usize, usize, usize)]) {
+    let sequences: Vec<String> = masks
+        .chunk_by(|a, b| a.2 == b.2)
+        .map(|masks| {
+            let masks: Vec<String> = masks
+                .iter()
+                .map(|(from, to, id)| format!("{{ from {from}, to {to}, id local id {id} }}"))
+                .collect();
+            format!(" packed-int {{\n{}\n }}", masks.join(",\n"))
+        })
+        .collect();
+    std::fs::write(
+        path,
+        format!(
+            "Blast-db-mask-info ::= {{\n algo-id 2,\n algo-program dust,\n algo-options \"step \
+             back\",\n masks {{\n masks {{\n{}\n }},\n more FALSE\n }}\n}}\n",
+            sequences.join(",\n")
+        ),
+    )
+    .unwrap();
+}
+
+/// The masks that leave `ranges` of the first `length` letters of sequence `id` as its scan ranges, in
+/// this order (between two pairs of masks the complement leaves nothing).
+fn masks_around(ranges: &[(usize, usize)], length: usize, id: usize) -> Vec<(usize, usize, usize)> {
+    ranges
+        .iter()
+        .flat_map(|&(from, to)| [(0, from - 1, id), (to + 1, length - 1, id)])
+        .collect()
+}
+
+/// Writes `<case>.fna` and `<case>.asnt` into `dir`: `length` letters of a fixed generator with
+/// `two_subjects`' first sequence at 0 and its second at `second` (a multiple of 512 after the start
+/// of its chunk: its diagonals keep their buckets), and masks that leave the ranges 900-1199, and
+/// 1000-1499 and 100-599 from `second`, in this order. The last letter has no mask: the list of a
+/// chunk's ranges ends at the first one that starts at the chunk's end or after
+/// (`SubjectSplitState::next_chunk`), as one after a mask up to the last letter would.
+fn write_one_sequence(dir: &Path, case: &str, length: usize, second: usize) {
     let mut state = 0x5EED_0006_u64;
-    let mut letters: Vec<u8> = (0..LENGTH)
+    let mut letters: Vec<u8> = (0..length)
         .map(|_| {
             state = state
                 .wrapping_mul(6_364_136_223_846_793_005)
@@ -196,33 +239,20 @@ fn write_one_long(dir: &Path) {
             b"ACGT"[(state >> 62) as usize]
         })
         .collect();
-    let text = std::fs::read_to_string(fixture("two_subjects.fna")).unwrap();
-    let sequences: Vec<&str> = text.lines().filter(|line| !line.starts_with('>')).collect();
-    assert_eq!(sequences.len(), 2);
-    for (at, sequence) in [0, SECOND].into_iter().zip(sequences) {
+    for (at, sequence) in [0, second].into_iter().zip(two_sequences()) {
         letters[at..at + sequence.len()].copy_from_slice(sequence.as_bytes());
     }
     let fasta = format!(">one\n{}\n", String::from_utf8(letters).unwrap());
-    std::fs::write(dir.join("one_long.fna"), fasta).unwrap();
+    std::fs::write(dir.join(format!("{case}.fna")), fasta).unwrap();
     let ranges = [
         (900, 1_199),
-        (SECOND + 1_000, SECOND + 1_499),
-        (SECOND + 100, SECOND + 599),
+        (second + 1_000, second + 1_499),
+        (second + 100, second + 599),
     ];
-    let masks: Vec<String> = ranges
-        .iter()
-        .flat_map(|&(from, to)| [(0, from - 1), (to + 1, LENGTH - 1)])
-        .map(|(from, to)| format!("{{ from {from}, to {to}, id local id 1 }}"))
-        .collect();
-    std::fs::write(
-        dir.join("one_long.asnt"),
-        format!(
-            "Blast-db-mask-info ::= {{\n algo-id 2,\n algo-program dust,\n algo-options \"step \
-             back\",\n masks {{\n masks {{\n packed-int {{\n{}\n }}\n }},\n more FALSE\n }}\n}}\n",
-            masks.join(",\n")
-        ),
-    )
-    .unwrap();
+    write_masks(
+        &dir.join(format!("{case}.asnt")),
+        &masks_around(&ranges, length - 1, 1),
+    );
 }
 
 /// `DB_SOFT_ORDER_DIR=<dir>` keeps the generated inputs there.
@@ -230,7 +260,7 @@ fn write_one_long(dir: &Path) {
 fn the_partitions_keep_the_cells_of_one_long_sequence() {
     let run_dir = RunDir::new("DB_SOFT_ORDER_DIR", "losat-soft-order-one_long");
     let dir: &Path = &run_dir;
-    write_one_long(dir);
+    write_one_sequence(dir, "one_long", 200_000, 102_400);
     let fasta = dir.join("one_long.fna");
     let db = make_db(dir, "one_long", &fasta, &dir.join("one_long.asnt"));
     let query = fixture("two_subjects.q.fna");
@@ -259,5 +289,88 @@ fn the_partitions_keep_the_cells_of_one_long_sequence() {
             threads == "4",
             "{threads} threads: the partitioned stage"
         );
+    }
+}
+
+#[test]
+fn the_chunks_of_a_sequence_that_steps_back_are_searched_in_order() {
+    let run_dir = RunDir::new("DB_SOFT_ORDER_DIR", "losat-soft-order-two_chunks");
+    let dir: &Path = &run_dir;
+    // The second chunk starts at 5,000,000 less the chunks' overlap.
+    write_one_sequence(dir, "two_chunks", 5_200_000, 4_999_900 + 102_400);
+    let db = make_db(
+        dir,
+        "two_chunks",
+        &dir.join("two_chunks.fna"),
+        &dir.join("two_chunks.asnt"),
+    );
+    let query = fixture("two_subjects.q.fna");
+    let expected = std::fs::read(fixture("two_chunks.dc.6.out")).unwrap();
+    for threads in ["1", "2", "4"] {
+        let report = search(&query, &db, &["-task", "dc-megablast"], threads, &[]);
+        assert!(
+            report == expected,
+            "{threads} threads: rows differ from NCBI's:\n{}",
+            String::from_utf8_lossy(&report)
+        );
+    }
+}
+
+/// `several_subjects` at 1, 2 and 4 threads, with the masks out of order and in order: NCBI's rows,
+/// and the sequences searched one after another only where the masks are out of order
+/// (`LOSAT_X_BNDBSTREAM`'s sides: the parallel stage, the one-thread loop).
+#[test]
+fn sequences_that_step_back_are_searched_in_order_and_others_in_parallel() {
+    const FIRST: usize = 2_000_000;
+    const LENGTH: usize = 20_000;
+    let run_dir = RunDir::new("DB_SOFT_ORDER_DIR", "losat-soft-order-several_subjects");
+    let dir: &Path = &run_dir;
+    let [first, second] = two_sequences();
+    let padded =
+        |sequence: &str, length| sequence.to_owned() + &"A".repeat(length - sequence.len());
+    let mut fasta = format!(">p\n{}\n", padded(&first, FIRST));
+    for i in 1..=12 {
+        fasta.push_str(&format!(">t{i}\n{}\n", padded(&second, LENGTH)));
+    }
+    let letters = dir.join("several_subjects.fna");
+    std::fs::write(&letters, fasta).unwrap();
+    let query = fixture("two_subjects.q.fna");
+    let ranges = [(1_000, 1_499), (100, 599)];
+    for (case, in_order) in [("several_subjects", false), ("several_in_order", true)] {
+        let masks: Vec<_> = (2..=13)
+            .flat_map(|id| {
+                if in_order {
+                    vec![(0, 99, id), (600, 999, id), (1_500, LENGTH - 1, id)]
+                } else {
+                    masks_around(&ranges, LENGTH, id)
+                }
+            })
+            .collect();
+        let asnt = dir.join(format!("{case}.asnt"));
+        write_masks(&asnt, &masks);
+        let db = make_db(dir, case, &letters, &asnt);
+        let expected = std::fs::read(fixture(&format!("{case}.dc.6.out"))).unwrap();
+        for threads in ["1", "2", "4"] {
+            let reach = Reach::new("soft-order");
+            let report = search(
+                &query,
+                &db,
+                &["-task", "dc-megablast"],
+                threads,
+                &[reach.var()],
+            );
+            assert!(
+                report == expected,
+                "{case}, {threads} threads: rows differ from NCBI's:\n{}",
+                String::from_utf8_lossy(&report)
+            );
+            if threads != "1" {
+                assert_eq!(
+                    reach.sides("LOSAT_X_BNDBSTREAM"),
+                    (in_order, !in_order),
+                    "{case}, {threads} threads: the schedule of the sequences"
+                );
+            }
+        }
     }
 }

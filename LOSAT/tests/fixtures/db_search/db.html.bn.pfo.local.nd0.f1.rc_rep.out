@@ -25,3 +25,160 @@ Database: multidb na; multidb nnp
 Length=628
 
 
+
+Query_1            1    ACATTTGCTTCTGACACAACTGTGTTCACTAGCAACCTCAAACAGACACCATGGTGCATC  60
+ENST00000335295.4  1    ............................................................  60
+ENST00000292901.8  176  ...C..T.........T...A.......................................  235
+ENST00000396895.3  1    ...........C......G...CAA...............GC.T.G..T..........T  65
+                            \\                             \\   \                   
+                            ||                             ||   |                   
+                            A|                             G|   G
+                             |                              |                       
+                             C                              T
+
+Query_1            61   TGACTCCTGAGGAGAAGTCTGCCGTTACTGCCCTGTGGGGCAAGGTGAACGTGGATGAAG  120
+ENST00000335295.4  61   ............................................................  120
+ENST00000292901.8  236  .................A....T..C.A...............A.............C..  295
+ENST00000396895.3  66   .T...G...........G.......C...AG.......A.....A....T.....A..G.  125
+
+Query_1            121  TTGGTGGTGAGGCCCTGGGCAGGCTGCTGGTGGTCTACCCTTGGACCCAGAGGTTCTTTG  180
+ENST00000335295.4  121  ............................................................  180
+ENST00000292901.8  296  ......................AT.A..................................  355
+ENST00000396895.3  126  C...A.....A...T.......A..C..C..T..T.....C...........A..T....  185
+
+Query_1            181  AGTCCTTTGGGGATCTGTCCACTCCTGATGCTGTTATGGGCAACCCTAAGGTGAAGGCTC  240
+ENST00000335295.4  181  ............................................................  240
+ENST00000292901.8  356  ....................T.......................................  415
+ENST00000396895.3  186  .CAG......AA.C.....GT....CTC...CA.CC..........C.....C.....C.  245
+
+Query_1            241  ATGGCAAGAAAGTGCTCGGTGCCTTTAGTGATGGCCTGGCTCACCTGGACAACCTCAAGG  300
+ENST00000335295.4  241  ............................................................  300
+ENST00000292901.8  416  ..........G.....A...........................................  475
+ENST00000396895.3  246  ..........G.....GAC.T.....G.A....CTA.TAAAA..A..............C  305
+
+Query_1            301  GCACCTTTGCCACACTGAGTGAGCTGCACTGTGACAAGCTGCACGTGGATCCTGAGAACT  360
+ENST00000335295.4  301  ............................................................  360
+ENST00000292901.8  476  ....T...T...G-..............................................  535
+                                  \                                                 
+                                  |                                                 
+                                  T
+ENST00000396895.3  306  C.G.......T.AG.............................T................  365
+
+Query_1            361  TCAGGCTCCTGGGCAACGTGCTGGTCTGTGTGCTGGCCCATCACTTTGGCAAAGAATTCA  420
+ENST00000335295.4  361  ............................................................  420
+ENST00000292901.8  536  .....                                                         540
+ENST00000396895.3  366  ...A.........T......A....GAT.A.T.....TAC............G..G....  425
+
+Query_1            421  CCCCACCAGTGCAGGCTGCCTATCAGAAAGTGGTGGCTGGTGTGGCTAATGCCCTGGCCC  480
+ENST00000335295.4  421  ............................................................  480
+ENST00000396895.3  426  ....TGA..............GG.....GC.....T...C...C..C.T...........  485
+
+Query_1            481  ACAAGTATCACTAAGCTCGCTTTCTTGCTGTCCAATTTCTATTAAAGGTTCCTTTGTTCC  540
+ENST00000335295.4  481  ............................................................  540
+ENST00000396895.3  486  .T.....C....G..T..T...                                        507
+
+Query_1            541  CTAAGTCCAACTACTAAACTGGGGGATATTATGAAGGGCCTTGAGCATCTGGATTCTGCC  600
+ENST00000335295.4  541  ............................................................  600
+
+Query_1            601  TAATAAAAAACATTTATTTTCATTGCAA  628
+ENST00000335295.4  601  ............................  628
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 6901767
+
+
+<b>Query=</b> mix2_u glob1 of multidb/nnp (no accession table)
+
+Length=1043
+
+
+
+Query_2  1     GTAGCTTCGTTTGCTGCGTTTATTTTGTGTCAGTTGTTGTTGCCGCTCGGAAGTCTTTTA  60
+13       1     ............................................................  60
+
+Query_2  61    TAAAGGCCAGTCGGGCTAGAAATTCTATTCAGTTCAAATATTAACGGCGTCGTGTGCAGT  120
+13       61    ............................................................  120
+
+Query_2  121   TGCCTGGCATTTGATATAAACTCCTAAAAGCCATTAAGAGAGGGCCGAACGCTTATAGAG  180
+13       121   ............................................................  180
+
+Query_2  181   AGCTATAGAGTGAAAGCTGAGAAGAACCAAAACGGAGCATAAACATGAACAGCGATGAGG  240
+13       181   ............................................................  240
+
+Query_2  241   TGCAACTGATCAAGAAGACCTGGGAAATCCCCGTGGCAACACCAACAGATTCTGGAGCGG  300
+13       241   ............................................................  300
+
+Query_2  301   CGATACTGACGCAGTTTTTCAACCGCTTTCCGTCCAACTTGGAGAAGTTCCCCTTCCGCG  360
+13       301   ............................................................  360
+
+Query_2  361   ATGTTCCTTTGGAGGAGCTAAGTGGAAATGCTCGCTTCCGAGCACATGCCGGCAGAATCA  420
+13       361   ............................................................  420
+
+Query_2  421   TAAGGGTCTTTGACGAGTCCATCCAGGTCCTGGGCCAGGATGGCGATCTGGAGAAGCTGG  480
+13       421   ............................................................  480
+
+Query_2  481   ACGAGATCTGGACCAAAATTGCCGTTAGTCACATTCCGCGGACCGTTTCCAAGGAGTCTT  540
+13       481   ............................................................  540
+
+Query_2  541   ACAACCAACTGAAAGGAGTTATCCTGGATGTGCTGACAGCTGCCTGCAGTCTGGACGAGA  600
+13       541   ............................................................  600
+
+Query_2  601   GTCAAGCGGCCACGTGGGCCAAGCTGGTGGACCATGTCTACGGAATCATCTTCAAGGCGA  660
+13       601   ............................................................  660
+
+Query_2  661   TCGACGACGACGGCAACGCCAAGTAGATGAGGCAGCTGGAGGTGGAGATGCAACCGAATC  720
+13       661   ............................................................  720
+
+Query_2  721   CGCGGAAGGATGCAACTGATGCCAGCCGGTGGCACTTGCAACACATGCACAGCTTATGTA  780
+13       721   ............................................................  780
+
+Query_2  781   GTTCTAAGTAATTGATAAATGTTAGCTATTCTCGTTTTGTAATAATGAATGCGAATGTCC  840
+13       781   ............................................................  840
+
+Query_2  841   AAAACAAAAATACACACACAGTGAAAACTTATGTCTGCGTAGAGCTACTG<font color="#000000">acacacgcgc</font>  900
+13       841   ............................................................  900
+
+Query_2  901   <font color="#000000">acaccccacacacatacacccgcac</font>TTGCATTGCTCTGTAAAGCTTTAACCCATTGTCAG  960
+13       901   ............................................................  960
+
+Query_2  961   CCTTAAGCACTTGATAGCAAACAATACATGGAATCAGCAAAGGAGAAATAAGAAAGCTTA  1020
+13       961   ............................................................  1020
+
+Query_2  1021  TAAATAAAATCCAGTTTGAAAGC  1043
+13       1021  .......................  1043
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 11545534
+
+
+  Database: multidb na
+    Posted date:  Nov 1, 2026  11:22 AM
+  Number of letters in database: 4,849
+  Number of sequences in database:  8
+
+  Database: multidb nnp
+    Posted date:  Nov 1, 2026  11:22 AM
+  Number of letters in database: 6,665
+  Number of sequences in database:  9
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5
+</PRE>
+</BODY>
+</HTML>

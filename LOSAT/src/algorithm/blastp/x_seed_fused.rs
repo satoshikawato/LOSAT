@@ -215,7 +215,7 @@
 //! cells then go to the cell test in position order. The cells, their order and their hit lists
 //! are the presence-test loop's, so every outcome above is unchanged. blastp's own loop
 //! (`x_scan_two_hit`) takes the same cells ([`x_scan_two_hit_bf`]); blastp-fast's loop on the flat compressed table lists its cells
-//! the same way under LOSAT_X_BPCLUTSCANBF (`x_seed_fused_clut.rs`).
+//! the same way (`x_seed_fused_clut.rs`).
 //!
 //! EXPERIMENT (LOSAT_X_BPHITBF): the per-hit loop (`x_cell_per_hit`: the fused loop without
 //! LOSAT_X_BPDIAG's batches, the default where neither its AVX2 batches nor LOSAT_X_BPCELL128's
@@ -266,8 +266,7 @@
 //! closure of its own type (`x_scan_two_hit_hitbf`), so the loops without it keep their code; the
 //! AVX2 and scalar batches keep their own tests, and so does blastp-fast's loop on the reference
 //! compressed table (`x_seed_fused_compressed.rs`). blastp-fast's loop on the flat compressed table
-//! takes the test, without the read-ahead, wherever the target is not wasm32 and the table takes
-//! the branch-free list (LOSAT_X_BPCLUTSCANBF; LOSAT_X_BPHITBF does not act there).
+//! takes the test, without the read-ahead, on every target (LOSAT_X_BPHITBF does not act there).
 //! `x_scan_two_hit_hitbf` also reads ahead without a bound check per hit (`x_cell_per_hit_bf`).
 //! With `LOSAT_X_STATS` (and the `xstats` feature) `main` prints `[X_STATS] BPHITBF subjects=N` at
 //! exit when N is not zero, N the subjects the loop with the test scanned.

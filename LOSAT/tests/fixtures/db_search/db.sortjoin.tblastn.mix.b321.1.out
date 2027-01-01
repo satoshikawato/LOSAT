@@ -19,7 +19,7 @@ Length=320
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-JHT00001.1 record one                                                 216     2e-72
+JHT00001 record one again                                             216     2e-72
 JHT00002.1 record two                                                 216     2e-72
 JHT00001.1 record one                                                 216     2e-72
 
@@ -35,25 +35,25 @@ Query_1     74   RRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKDQRMQINFKDDMDQCDWFH  1
 JHT00002.1  940  .....                                                         954
 
 Query_1     134  VRIGHMTHVWFWNWRVFKKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCL  193
-JHT00001.1  1                     ........................................K..  129
-JHT00001.1  1                     ........................................K..  129
+JHT00001    1                     ........................................K..  129
 JHT00002.1  1                     ........................................K..  129
+JHT00001.1  1                     ........................................K..  129
 
 Query_1     194  NKSNSFTSPRSMWDKMLFLRPQMGDQQSSKPQLTTKISVCWLWYKYMLSVQDCMRNAYCI  253
-JHT00001.1  130  .R.....M.....N.......W...............N..........PL........LH  309
-JHT00001.1  130  .R.....M.....N.......W...............N..........PL........LH  309
+JHT00001    130  .R.....M.....N.......W...............N..........PL........LH  309
 JHT00002.1  130  .R.....M.....N.......W...............N..........PL........LH  309
+JHT00001.1  130  .R.....M.....N.......W...............N..........PL........LH  309
 
 Query_1     254  VQMANHHIVVNWLTISDLI  272
-JHT00001.1  310  .........F.YY.NGL..  387
-                        \           
-                        |           
-                  GDYCPER
-JHT00001.1  310  .........F.YY.NGL..  387
+JHT00001    310  .........F.YY.NGL..  387
                         \           
                         |           
                   GDYCPER
 JHT00002.1  310  .........F.YY.NGL..  387
+                        \           
+                        |           
+                  GDYCPER
+JHT00001.1  310  .........F.YY.NGL..  387
                         \           
                         |           
                   GDYCPER
@@ -75,7 +75,7 @@ Length=320
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-JHT00001.1 record one                                                 216     2e-72
+JHT00001 record one again                                             216     2e-72
 JHT00002.1 record two                                                 216     2e-72
 JHT00001.1 record one                                                 216     2e-72
 
@@ -91,25 +91,25 @@ Query_2     74   RRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKDQRMQINFKDDMDQCDWFH  1
 JHT00002.1  940  .....                                                         954
 
 Query_2     134  VRIGHMTHVWFWNWRVFKKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCL  193
-JHT00001.1  1                     ........................................K..  129
-JHT00001.1  1                     ........................................K..  129
+JHT00001    1                     ........................................K..  129
 JHT00002.1  1                     ........................................K..  129
+JHT00001.1  1                     ........................................K..  129
 
 Query_2     194  NKSNSFTSPRSMWDKMLFLRPQMGDQQSSKPQLTTKISVCWLWYKYMLSVQDCMRNAYCI  253
-JHT00001.1  130  .R.....M.....N.......W...............N..........PL........LH  309
-JHT00001.1  130  .R.....M.....N.......W...............N..........PL........LH  309
+JHT00001    130  .R.....M.....N.......W...............N..........PL........LH  309
 JHT00002.1  130  .R.....M.....N.......W...............N..........PL........LH  309
+JHT00001.1  130  .R.....M.....N.......W...............N..........PL........LH  309
 
 Query_2     254  VQMANHHIVVNWLTISDLI  272
-JHT00001.1  310  .........F.YY.NGL..  387
-                        \           
-                        |           
-                  GDYCPER
-JHT00001.1  310  .........F.YY.NGL..  387
+JHT00001    310  .........F.YY.NGL..  387
                         \           
                         |           
                   GDYCPER
 JHT00002.1  310  .........F.YY.NGL..  387
+                        \           
+                        |           
+                  GDYCPER
+JHT00001.1  310  .........F.YY.NGL..  387
                         \           
                         |           
                   GDYCPER
@@ -131,7 +131,7 @@ Length=320
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-JHT00001.1 record one                                                 216     2e-72
+JHT00001 record one again                                             216     2e-72
 JHT00002.1 record two                                                 216     2e-72
 JHT00001.1 record one                                                 216     2e-72
 
@@ -147,17 +147,17 @@ Query_3     74   RRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKDQRMQINFKDDMDQCDWFH  1
 JHT00002.1  940  .....                                                         954
 
 Query_3     134  VRIGHMTHVWFWNWRVFKKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCL  193
-JHT00001.1  1                     ........................................K..  129
+JHT00001    1                     ........................................K..  129
 JHT00002.1  1                     ........................................K..  129
 JHT00001.1  1                     ........................................K..  129
 
 Query_3     194  NKSNSFTSPRSMWDKMLFLRPQMGDQQSSKPQLTTKISVCWLWYKYMLSVQDCMRNAYCI  253
-JHT00001.1  130  .R.....M.....N.......W...............N..........PL........LH  309
+JHT00001    130  .R.....M.....N.......W...............N..........PL........LH  309
 JHT00002.1  130  .R.....M.....N.......W...............N..........PL........LH  309
 JHT00001.1  130  .R.....M.....N.......W...............N..........PL........LH  309
 
 Query_3     254  VQMANHHIVVNWLTISDLI  272
-JHT00001.1  310  .........F.YY.NGL..  387
+JHT00001    310  .........F.YY.NGL..  387
                         \           
                         |           
                   GDYCPER

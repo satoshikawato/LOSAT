@@ -1,0 +1,100 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: tbn_tax
+           1 sequences; 993 total letters
+
+
+
+Query= sp1 protein query named as the db nucleotide
+
+Length=331
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+sp1 nucleotide one                                                    672     0.0  
+
+
+>sp1 nucleotide one
+Length=993
+
+ Score = 672 bits (1733),  Expect = 0.0, Method: Compositional matrix adjust.
+ Identities = 331/331 (100%), Positives = 331/331 (100%), Gaps = 0/331 (0%)
+ Frame = +1
+
+Query  1    MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK
+Sbjct  1    MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK  180
+
+Query  61   ALPDAQFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDRLSPLHSVYVDQWDWE  120
+            ALPDAQFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDRLSPLHSVYVDQWDWE
+Sbjct  181  ALPDAQFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDRLSPLHSVYVDQWDWE  360
+
+Query  121  RVMGDGERQFSTLKSTVEAIWAGIKATEAAVSEEFGLAPFLPDQIHFVHSQELLSRYPDL  180
+            RVMGDGERQFSTLKSTVEAIWAGIKATEAAVSEEFGLAPFLPDQIHFVHSQELLSRYPDL
+Sbjct  361  RVMGDGERQFSTLKSTVEAIWAGIKATEAAVSEEFGLAPFLPDQIHFVHSQELLSRYPDL  540
+
+Query  181  DAKGRERAIAKDLGAVFLVGIGGKLSDGHRHDVRAPDYDDWSTPSELGHAGLNGDILVWN  240
+            DAKGRERAIAKDLGAVFLVGIGGKLSDGHRHDVRAPDYDDWSTPSELGHAGLNGDILVWN
+Sbjct  541  DAKGRERAIAKDLGAVFLVGIGGKLSDGHRHDVRAPDYDDWSTPSELGHAGLNGDILVWN  720
+
+Query  241  PVLEDAFELSSMGIRVDADTLKHQLALTGDEDRLELEWHQALLRGEMPQTIGGGIGQSRL  300
+            PVLEDAFELSSMGIRVDADTLKHQLALTGDEDRLELEWHQALLRGEMPQTIGGGIGQSRL
+Sbjct  721  PVLEDAFELSSMGIRVDADTLKHQLALTGDEDRLELEWHQALLRGEMPQTIGGGIGQSRL  900
+
+Query  301  TMLLLQLPHIGQVQAGVWPAACRESVRLHLA  331
+            TMLLLQLPHIGQVQAGVWPAACRESVRLHLA
+Sbjct  901  TMLLLQLPHIGQVQAGVWPAACRESVRLHLA  993
+
+
+ Score = 20.4 bits (41),  Expect = 0.063, Method: Compositional matrix adjust.
+ Identities = 22/106 (21%), Positives = 43/106 (41%), Gaps = 15/106 (14%)
+ Frame = +2
+
+Query  225  SELGHAGLNGDILVWNPVLEDAFELSS----MGIRVDADTLKHQL-ALT-GDEDRLELEW  278
+            S+L    LNG++  W        ++ +    + +R     L+  L  LT G  + L +  
+Sbjct  200  SKLFTLWLNGNVRPWVSTTSLLVKVCTPT*KLCVRTKTVCLRCTLFTLTSGTGNVLWVTV  379
+
+Query  279  HQALLRGEMPQTIGGGIGQSRLTMLLLQLPHIGQVQAGVWPAACRE  324
+            + + L   +P  + G + +         LP +  ++  VW  +CR 
+Sbjct  380  NVSSLP*NLPLKLSGLVSK---------LPKLLFLKNSVWLRSCRT  490
+
+
+ Score = 17.3 bits (33),  Expect = 0.58, Method: Compositional matrix adjust.
+ Identities = 6/12 (50%), Positives = 7/12 (58%), Gaps = 0/12 (0%)
+ Frame = +2
+
+Query  320  AACRESVRLHLA  331
+             +CR SVR  L 
+Sbjct  914  CSCRTSVRFRLV  949
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.135    0.407    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 91809
+
+
+  Database: tbn_tax
+    Posted date:  Dec 7, 2026  4:17 AM
+  Number of letters in database: 993
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

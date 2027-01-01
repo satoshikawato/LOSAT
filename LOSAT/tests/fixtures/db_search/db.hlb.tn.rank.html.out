@@ -27,10 +27,27 @@ Length=80
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-1ABC Unknown                                                          173     9e-62
+<a title="Show report for 1ABC" href="https://www.ncbi.nlm.nih.gov/nucleotide/1ABC?report=genbank&log$=nucltop&blast_rank=1&RID=" >1ABC </a>blank line                                                       <a href=#1ABC>173</a>     9e-62
 
 
-Sequence with id 1ABC no longer exists in database...alignment skipped
+><a title="Show report for 1ABC" href="https://www.ncbi.nlm.nih.gov/nucleotide/1ABC?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >1ABC</a><a name=1ABC></a> blank line
+ <a title="Show report for AAA00001.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00001.1?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >AAA00001.1</a><a name=AAA00001.1></a> second line
+ <a title="Show report for AAA00002.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00002.1?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >AAA00002.1</a><a name=AAA00002.1></a> third line
+Length=510
+
+ Score = 173 bits (439),  Expect = 9e-62, Method: Compositional matrix adjust.
+ Identities = 80/80 (100%), Positives = 80/80 (100%), Gaps = 0/80 (0%)
+ Frame = +1
+
+Query  1    HMDGGLCDCEEDCHDTYRFDQCDMFLEYHHRIYDYTTHHNKNWNRGIVAKNRWQDRDRCA  60
+            HMDGGLCDCEEDCHDTYRFDQCDMFLEYHHRIYDYTTHHNKNWNRGIVAKNRWQDRDRCA
+Sbjct  1    HMDGGLCDCEEDCHDTYRFDQCDMFLEYHHRIYDYTTHHNKNWNRGIVAKNRWQDRDRCA  180
+
+Query  61   NPGFLMSPKCWETPGICDHK  80
+            NPGFLMSPKCWETPGICDHK
+Sbjct  181  NPGFLMSPKCWETPGICDHK  240
+
+
 
 Lambda      K        H        a         alpha
    0.326    0.142    0.540    0.792     4.96 
@@ -48,31 +65,29 @@ Length=220
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-<a title="Show report for AAA00002.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00002.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >AAA00002.1 </a>third line                                                 <a href=#AAA00002.1>298</a>     4e-109
+<a title="Show report for AAA00002" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00002?report=genbank&log$=nucltop&blast_rank=1&RID=" >AAA00002 </a>own title of I                                               <a href=#AAA00002>298</a>     4e-109
 <a title="Show report for 1ABC" href="https://www.ncbi.nlm.nih.gov/nucleotide/1ABC?report=genbank&log$=nucltop&blast_rank=2&RID=" >1ABC </a>blank line                                                       <a href=#1ABC>173</a>     2e-59 
-<a title="Show report for AAA00001.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00001.1?report=genbank&log$=nucltop&blast_rank=3&RID=" >AAA00001.1 </a>second line                                                <a href=#AAA00001.1>151</a>     3e-51 
+<a title="Show report for AAA00001" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00001?report=genbank&log$=nucltop&blast_rank=3&RID=" >AAA00001 </a>own title of A                                               <a href=#AAA00001>151</a>     3e-51 
 
 
-><a title="Show report for 1ABC" href="https://www.ncbi.nlm.nih.gov/nucleotide/1ABC?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >1ABC</a><a name=1ABC></a> blank line
- <a title="Show report for AAA00001.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00001.1?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >AAA00001.1</a><a name=AAA00001.1></a> second line
- <a title="Show report for AAA00002.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00002.1?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >AAA00002.1</a><a name=AAA00002.1></a> third line
-Length=510
+><a title="Show report for AAA00002" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00002?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >AAA00002</a><a name=AAA00002></a> own title of I
+Length=420
 
  Score = 298 bits (763),  Expect = 4e-109, Method: Compositional matrix adjust.
- Identities = 8/140 (6%), Positives = 19/140 (14%), Gaps = 0/140 (0%)
+ Identities = 140/140 (100%), Positives = 140/140 (100%), Gaps = 0/140 (0%)
  Frame = +1
 
 Query  1    KNISYKWFLHTMQMQIDSHDRLCQCNQPQISQGEERCWWGNVNCCDKFACEDRQKETLYV  60
-                               D+     +      +              A    Q      
-Sbjct  1    HMDGGLCDCEEDCHDTYRFDQCDMFLEYHHRIYDYTTHHNKNWNRGIVAKNRWQDRDRCA  180
+            KNISYKWFLHTMQMQIDSHDRLCQCNQPQISQGEERCWWGNVNCCDKFACEDRQKETLYV
+Sbjct  1    KNISYKWFLHTMQMQIDSHDRLCQCNQPQISQGEERCWWGNVNCCDKFACEDRQKETLYV  180
 
 Query  61   DDLKAPYCNRKQVTFTQWTAIYCRAKKEYHSNCIRIIGTMNDQETAPVPIFLHCHPDWPY  120
-            +          +        I      E      +   T+            H +  +  
-Sbjct  181  NPGFLMSPKCWETPGICDHKIPIAPTIENWGGGHKHAWTIAMGFDVNHMYHQHSYWVFVM  360
+            DDLKAPYCNRKQVTFTQWTAIYCRAKKEYHSNCIRIIGTMNDQETAPVPIFLHCHPDWPY
+Sbjct  181  DDLKAPYCNRKQVTFTQWTAIYCRAKKEYHSNCIRIIGTMNDQETAPVPIFLHCHPDWPY  360
 
 Query  121  DSFTWDNHHYYSSRPCVVQC  140
-                  +    S     +  
-Sbjct  361  CYGREMHRVKSSENWRHMMT  420
+            DSFTWDNHHYYSSRPCVVQC
+Sbjct  361  DSFTWDNHHYYSSRPCVVQC  420
 
 
 ><a title="Show report for 1ABC" href="https://www.ncbi.nlm.nih.gov/nucleotide/1ABC?report=genbank&log$=nuclalign&blast_rank=2&RID=0" >1ABC</a><a name=1ABC></a> blank line
@@ -93,22 +108,20 @@ Query  195  FGCCATNPEEPWLQASSPKLATTVPV  220
 Sbjct  433  FGCCATNPEEPWLQASSPKLATTVPV  510
 
 
-><a title="Show report for 1ABC" href="https://www.ncbi.nlm.nih.gov/nucleotide/1ABC?report=genbank&log$=nuclalign&blast_rank=3&RID=0" >1ABC</a><a name=1ABC></a> blank line
- <a title="Show report for AAA00001.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00001.1?report=genbank&log$=nuclalign&blast_rank=3&RID=0" >AAA00001.1</a><a name=AAA00001.1></a> second line
- <a title="Show report for AAA00002.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00002.1?report=genbank&log$=nuclalign&blast_rank=3&RID=0" >AAA00002.1</a><a name=AAA00002.1></a> third line
-Length=510
+><a title="Show report for AAA00001" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00001?report=genbank&log$=nuclalign&blast_rank=3&RID=0" >AAA00001</a><a name=AAA00001></a> own title of A
+Length=420
 
  Score = 151 bits (382),  Expect = 3e-51, Method: Compositional matrix adjust.
- Identities = 5/80 (6%), Positives = 17/80 (21%), Gaps = 0/80 (0%)
+ Identities = 72/80 (90%), Positives = 74/80 (93%), Gaps = 0/80 (0%)
  Frame = +1
 
 Query  141  GGGHKHAWTIAMGFDVNHMYHQHSYWVFVMCYGREMHRVKSSENWRHMMTYQTCFGCCAT  200
-              G   +        +       +  +     G +     +     + M +Q  +     
-Sbjct  181  NPGFLMSPKCWETPGICDHKIPIAPTIENWGGGHKHAWTIAMGFDVNHMYHQHSYWVFVM  360
+            GGGHKHA+TI MGFDV  MYHQHSYW FVMCYG+EMHRVKSSE WRHMMTYQTCFGCCAT
+Sbjct  181  GGGHKHAYTIQMGFDVISMYHQHSYWPFVMCYGQEMHRVKSSEFWRHMMTYQTCFGCCAT  360
 
 Query  201  NPEEPWLQASSPKLATTVPV  220
-                   +  S +    +  
-Sbjct  361  CYGREMHRVKSSENWRHMMT  420
+            N EEPWLQASSPKLATTVPV
+Sbjct  361  NLEEPWLQASSPKLATTVPV  420
 
 
 

@@ -132,7 +132,7 @@ def write_inputs(root: Path) -> None:
         # An alias that leaves every profile of the domain database but its first out of its range:
         # the search reports them all, and rpstblastn looks the ids of those left out up (row
         # rpstblastn-range).
-        "dltr.pal": "TITLE dltr\nDBLIST dlt\nLAST_OID 1\n",
+        "dltr.pal": "TITLE dltr\nDBLIST dlt\nFIRST_OID 1\nLAST_OID 1\n",
         ".ncbirc": "[BLAST]\n",
     }
     (root / "dbs").mkdir()

@@ -2228,7 +2228,7 @@ most 9 in BLOSUM62).
   gapped Lambda moves at the scale 100 (rows `*.mat.b45_19_1.*`, frozen 2026-12-30); LOSAT refuses `rps_ident.aux`, the
   matrix `IDENTITY`, and `rps_b45_late.aux`, `rps_b45.aux` after 5,000 empty lines (rows `db.rps.rej.mat.*`,
   `db.rpstbn.rej.mat.*`). The rows `db.vmat.rps.*` and `db.vmat.rpstbn.*` (line RL4 item
-  rps-volumes-of-different-matrices, frozen 2027-01-01) put these files in place of one or two of `rps_mini3v`'s `.aux`
+  rps-volumes-of-different-matrices, frozen 2027-01-01 and 02) put these files in place of one or two of `rps_mini3v`'s `.aux`
   files (cell `rps-gz:rps_mini3v!NN.aux=FILE`), so that its volumes have different matrices or gap costs; with `@mat2v`
   they search its first two volumes (`mat2v.pal`, below). `rps_mini_cols.wcounts.gz` is `rps_mini.freq` with each column of zeros filled
   with the counts of the nearest later column that has some, or of the last one before it (deltablast refuses a column

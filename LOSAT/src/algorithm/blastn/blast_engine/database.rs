@@ -58,6 +58,7 @@ use crate::sequence::packed_subject::PackedNucleotide;
 use crate::utils::threading::SearchPool;
 
 use super::traceback_subject::TracedLetters;
+use super::x_bnstream::{self, InOrder};
 use super::{BlastnSubjectRef, SubjectPacked};
 
 /// Bytes of the sequence file that one block of the preliminary stage holds at most
@@ -166,6 +167,19 @@ pub(super) trait KeptResult<T>: XWaitingBytes + Sized {
         allow(dead_code)
     )]
     fn end_of_block(scratch: &mut T) -> Option<Self>;
+
+    /// Whether it has work that needs no order, which any thread can do after the hand-over settled
+    /// it (`x_bnstream::InOrder`).
+    #[cfg_attr(
+        not(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        )),
+        allow(dead_code)
+    )]
+    fn has_finish(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]
@@ -559,8 +573,8 @@ where
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1426
 /// Sequence `ordinal` read again, as a block of its own, and given to `search` as the preliminary
 /// stage gave it (`block_subject`): the hand-over in ordinal order searches a sequence again on
-/// the one-thread diagonal table when a worker's search of it made other decisions, and merges the
-/// chunks of a long one (`diag_spec.rs`). `bytes` is the block buffer of the one who searches again, and `extensions`
+/// the one-thread diagonal table, or a chunk of a long one, when a worker's search of it made other
+/// decisions, and the finish of a long one reads its letters (`diag_spec.rs`). `bytes` is the block buffer of the one who searches again, and `extensions`
 /// counts the initial hits that this search saves (`StageBlock::extensions`).
 pub(super) fn search_again<T>(
     database: &BlastnDatabase,
@@ -1987,7 +2001,7 @@ where
     R: Send + KeptResult<T>,
     I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
-    M: FnMut(u32, R) + Send,
+    M: InOrder<u32, R>,
 {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:324-373,684-710
     // A list that includes no OID leaves no block, but NCBI's multithreaded DB-split scan still
@@ -2056,6 +2070,50 @@ fn keep_end_of_block<T, R: KeptResult<T>>(
     }
 }
 
+/// No NCBI counterpart: what a worker of the parallel stage keeps of a block until its hand-over.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+struct KeptBlock<R> {
+    results: Vec<(u32, R)>,
+    end: ScanEnd,
+    /// Whether one of them has a finish (`KeptResult::has_finish`).
+    has_finish: bool,
+}
+
+/// Block `range` searched by `worker` (`search_block`), and what it keeps.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn search_kept<T, R: KeptResult<T>>(
+    database: &BlastnDatabase,
+    range: BlockRange,
+    worker: &mut XWorker<T>,
+    search: &impl Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R>,
+) -> Result<KeptBlock<R>> {
+    let XWorker { scratch, bytes } = worker;
+    let mut results = Vec::new();
+    let end = search_block(
+        database,
+        range,
+        bytes,
+        scratch,
+        search,
+        &mut |ordinal, result| {
+            results.push((ordinal, result));
+        },
+    )?;
+    keep_end_of_block(&mut results, scratch, &range);
+    let has_finish = results.iter().any(|(_, result)| result.has_finish());
+    Ok(KeptBlock {
+        results,
+        end,
+        has_finish,
+    })
+}
+
 // No NCBI counterpart (scheduling only): the rounds of LOSAT's parallel stage; the merges in
 // ordinal order are NCBI's one-thread order (blast_engine.c:1553-1554, cited above
 // `search_blocks`).
@@ -2081,7 +2139,7 @@ where
     R: Send + KeptResult<T>,
     I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
-    M: FnMut(u32, R),
+    M: InOrder<u32, R>,
 {
     let db = &database.db;
     let round_blocks = pool.threads().saturating_mul(blocks_per_thread).max(1);
@@ -2099,41 +2157,22 @@ where
         if round.is_empty() {
             break;
         }
-        let found: Vec<Result<(Vec<(u32, R)>, ScanEnd)>> = pool.install(|| {
+        let found: Vec<Result<KeptBlock<R>>> = pool.install(|| {
             round
                 .par_iter()
                 .map_init(
                     || XWorker::new(new_scratch(ScratchUse::Worker)),
-                    |worker, &range| -> Result<(Vec<(u32, R)>, ScanEnd)> {
-                        let XWorker { scratch, bytes } = worker;
-                        let mut kept = Vec::new();
-                        let block_end = search_block(
-                            database,
-                            range,
-                            bytes,
-                            scratch,
-                            search,
-                            &mut |ordinal, result| {
-                                kept.push((ordinal, result));
-                            },
-                        )?;
-                        keep_end_of_block(&mut kept, scratch, &range);
-                        Ok((kept, block_end))
-                    },
+                    |worker, &range| search_kept(database, range, worker, search),
                 )
                 .collect()
         });
         // The sequences that keep nothing change no hit list, so the order of the
         // merges is the one-thread order.
-        for block_results in found {
-            let (kept, block_end) = block_results?;
-            for (ordinal, result) in kept {
-                merge(ordinal, result);
-            }
-            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-            if end.extend(block_end) {
-                return Ok(end);
-            }
+        let mut blocks = x_db_stream::BlockSteps::new(merge);
+        pool.install(|| x_bnstream::hand_over_all(found, &mut blocks));
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+        if end.extend(blocks.end()?) {
+            return Ok(end);
         }
     }
     Ok(end)
@@ -2157,7 +2196,7 @@ where
     R: Send + KeptResult<T>,
     I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
-    M: FnMut(u32, R) + Send,
+    M: InOrder<u32, R>,
 {
     let db = &database.db;
     #[cfg(all(
@@ -2213,7 +2252,8 @@ where
     let mut end = ScanEnd::default();
     let mut next_ordinal = 0u32;
     while let Some(range) = cut.next_block(db, next_ordinal) {
-        let block_end = search_block(database, range, &mut bytes, &mut scratch, search, merge)?;
+        let mut keep = |ordinal: u32, result: R| merge.hand_over(ordinal, result);
+        let block_end = search_block(database, range, &mut bytes, &mut scratch, search, &mut keep)?;
         if end.extend(block_end) {
             break;
         }

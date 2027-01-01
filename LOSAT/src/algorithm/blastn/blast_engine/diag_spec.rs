@@ -124,14 +124,18 @@
 //! subject's own table, when that table has it. Both hand over the lengths after them
 //! (`HandOver::After`).
 //!
-//! A worker's long sequence, whose chunks the pool searches, is merged at its hand-over (but the
+//! A worker's long sequence, whose chunks the pool searches, is not merged by the worker (but the
 //! first of the pass, whose history is known, and one that a MegaBLAST database index covers, whose
-//! word finder reads no table: the worker merges these as their chunks come). Until then each
-//! chunk's list and what its search hands over stay apart (`DiagHashTable::apart`,
-//! `HandOver::Apart`). The hand-over puts the history at the sequence's start into its table and
-//! merges the chunks in order (`OrdinalCheck::merge_apart`), as a subject whose own table has the
-//! history does: a chunk that does not pass is scanned a second time, and searched again where that
-//! refuses it, alone and before its list is merged. So the threads' timing decides nothing here.
+//! word finder reads no table: the worker merges these as their chunks come): each chunk's list and
+//! what its search hands over stay apart (`DiagHashTable::apart`, `HandOver::Apart`). The hand-over
+//! checks the chunks in order (`OrdinalCheck::passes_apart`). From the first one that does not pass on
+//! it puts the history into its table and goes on there (`search_apart`), as a subject whose own table
+//! has the history does: a chunk that does not pass is scanned a second time, and searched again where
+//! that refuses it, alone. So the threads' timing decides nothing here. The chunks' lists are then the
+//! one-thread ones, and what follows reads this sequence only: any thread merges them in chunk order,
+//! filters, reaps and, with `-ungapped`, finishes the list while the hand-over goes on with the next
+//! sequences (`x_bnstream::InOrder`; `prelim_subject::merge_settled`), and the list is saved in ordinal
+//! order.
 //!
 //! Most sequences pass with any lengths: every reach of their chunks is 0. Such a sequence is never
 //! searched again, so its hand-over can wait, but where its chunks are apart: its chunks' words stay
@@ -143,7 +147,7 @@
 //! for one with thousands of cells or a scan that stepped back); nothing per hit. A record is one
 //! heap block with 36 bytes more (`Packed`). A sequence's entry in the block's list of results is
 //! 56 bytes (32 without the hand-over). A long sequence's chunks keep their lists, before the
-//! sequence's reap, and 48 bytes each. The blocks of a database count all of it within their
+//! sequence's reap, and 64 bytes each. The blocks of a database count all of it within their
 //! bound (`x_waiting_bytes`).
 //!
 //! Buckets the chunk does not touch keep their length. When the one-thread offset reaches a
@@ -766,7 +770,7 @@ pub(super) enum HandOver {
     /// Searched without the history: its chunks, to check.
     Searched(Packed),
     /// A long sequence whose chunks the pool searched without the history: its chunks, to check and
-    /// to merge (`OrdinalCheck::merge_apart`).
+    /// to merge (`OrdinalCheck::passes_apart`).
     Apart(Box<Apart>),
     /// Searched or merged on the one-thread table (`begin_first`): the lengths after it.
     After(Box<ChainLengths>),
@@ -775,6 +779,16 @@ pub(super) enum HandOver {
 /// What the pool found in a chunk of a long subject: its list, and what its search hands over.
 pub(super) type ChunkFound = (Vec<PrelimHit>, HandOver);
 
+/// A chunk of a worker's long sequence before the merge: what the merge reads of it, its list, and what
+/// its search handed over until it is settled.
+#[derive(Debug)]
+pub(super) struct KeptChunk {
+    pub(super) offset: usize,
+    pub(super) overlap: usize,
+    pub(super) hits: Vec<PrelimHit>,
+    pub(super) found: HandOver,
+}
+
 /// A worker's long sequence before its merge (`HandOver::Apart`).
 #[derive(Debug)]
 pub(super) struct Apart {
@@ -782,7 +796,7 @@ pub(super) struct Apart {
     /// (`HandOver::Later`).
     before: Vec<u32>,
     /// Its own chunks, in order.
-    chunks: Vec<ChunkFound>,
+    pub(super) chunks: Vec<KeptChunk>,
 }
 
 /// The heap bytes it holds.
@@ -792,9 +806,8 @@ impl XWaitingBytes for HandOver {
             Self::Nothing | Self::Later | Self::Quiet { .. } => 0,
             Self::Searched(found) => std::mem::size_of_val(&*found.0),
             Self::Apart(apart) => {
-                let of = |(hits, found): &ChunkFound| {
-                    hits.x_waiting_bytes()
-                        .saturating_add(found.x_waiting_bytes())
+                let of = |chunk: &KeptChunk| {
+                    (chunk.hits.x_waiting_bytes()).saturating_add(chunk.found.x_waiting_bytes())
                 };
                 std::mem::size_of::<Apart>()
                     .saturating_add(apart.before.x_waiting_bytes())
@@ -947,7 +960,7 @@ impl OrdinalCheck {
                 return Ok(());
             }
             HandOver::Searched(found) => found,
-            HandOver::Apart(_) => unreachable!("a long sequence is settled by `merge_apart`"),
+            HandOver::Apart(_) => unreachable!("a long sequence is settled by `passes_apart`"),
         };
         let (before, mut chunks) = found.parts();
         self.pass(before);
@@ -978,28 +991,47 @@ impl OrdinalCheck {
         }
     }
 
-    /// The hand-over of the long sequence `apart`: `search`, its search, on the one-thread table at
-    /// its start (the table that `table` gives of `state`), which holds its chunks' results
-    /// (`DiagHashTable::apart`). In place of searching the chunks it checks and merges these in order
-    /// and leaves the one-thread table after them, whose lengths are taken. Returns what `search`
-    /// gives.
-    pub(super) fn merge_apart<S, R, E>(
+    /// The check of the long sequence `apart` in chunk order: `true` when every chunk passes, with the
+    /// lengths after the sequence. Else the lengths are those at the start of the first chunk that does
+    /// not, and `search_apart` goes on from there. The chunks that pass are settled: they hand nothing
+    /// over any more.
+    pub(super) fn passes_apart(&mut self, apart: &mut Apart) -> bool {
+        self.pass(&std::mem::take(&mut apart.before));
+        apart.chunks.iter_mut().all(|chunk| {
+            let found = std::mem::replace(&mut chunk.found, HandOver::Nothing);
+            match self.accepts(found) {
+                Ok(()) => true,
+                Err(found) => {
+                    chunk.found = HandOver::Searched(found);
+                    false
+                }
+            }
+        })
+    }
+
+    /// The chunks of the long sequence `apart` from the first one that does not pass on
+    /// (`passes_apart`): `search`, its search, on the one-thread table at that chunk's start (the table
+    /// that `table` gives of `state`), which holds the chunks (`DiagHashTable::apart`). In place of
+    /// searching them it settles them in order and leaves the one-thread table after them, whose
+    /// lengths are taken. After an error, and after a failed read, whose error the sequence's block
+    /// keeps, `apart` has no chunk.
+    pub(super) fn search_apart<S, E>(
         &mut self,
-        apart: Apart,
+        apart: &mut Apart,
         state: &mut S,
         table: impl Fn(&mut S) -> &mut DiagHashTable,
-        search: impl FnOnce(&mut S) -> Result<R, E>,
-    ) -> Result<R, E> {
-        self.pass(&apart.before);
+        search: impl FnOnce(&mut S) -> Result<(), E>,
+    ) -> Result<(), E> {
         self.begin_again(table(state));
-        table(state).apart = apart.chunks;
-        let found = search(state);
+        table(state).apart = std::mem::take(&mut apart.chunks);
+        let searched = search(state);
         let table = table(state);
-        // (A sequence whose masks cannot be read a second time leaves them: the batch then fails.)
-        table.apart = Vec::new();
+        let chunks = std::mem::take(&mut table.apart);
         self.lengths.take_table(table);
         self.lengths.offset = table.offset;
-        found
+        searched?;
+        apart.chunks = chunks;
+        Ok(())
     }
 
     /// The second scan of the sequence or chunk of `found`, which did not pass (`accepts`), by
@@ -1064,15 +1096,16 @@ pub(super) fn take_back(
 
 impl DiagHashTable {
     /// Keeps what the pool found in the next chunk of a long sequence for the sequence's hand-over
-    /// (`hand_over`), on the table of the worker that searches the sequence. The list keeps no spare
+    /// (`hand_over`), on the table of the worker that searches the sequence; or the chunk settled, on
+    /// the table of the hand-over (`OrdinalCheck::search_apart`). The list keeps no spare
     /// room: it waits.
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
-    pub(super) fn keep_apart(&mut self, (mut hits, found): ChunkFound) {
-        hits.shrink_to_fit();
-        self.apart.push((hits, found));
+    pub(super) fn keep_apart(&mut self, mut chunk: KeptChunk) {
+        chunk.hits.shrink_to_fit();
+        self.apart.push(chunk);
     }
 
     /// The start of a chunk searched without the history: empty chains, cells made at the tails
@@ -1260,7 +1293,7 @@ impl DiagHashTable {
     /// `hand_over` of a database's sequence on a worker's table, `kept` when it has preliminary
     /// HSPs. One whose chunks pass with any lengths waits for the next hand-over (at the latest
     /// `end_of_block`): `HandOver::Later` when it is kept, `None` when there is nothing to keep. A long
-    /// one whose chunks are apart never waits: its list is made at its hand-over.
+    /// one whose chunks are apart never waits: its list is made after it.
     #[inline]
     pub(super) fn hand_over_kept(&mut self, known: bool, kept: bool) -> Option<HandOver> {
         if !known && self.apart.is_empty() {

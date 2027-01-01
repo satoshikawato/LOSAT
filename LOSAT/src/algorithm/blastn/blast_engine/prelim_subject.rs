@@ -50,12 +50,13 @@ use std::sync::atomic::AtomicU64;
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 use super::{
-    diag_spec::{self, ChainLengths, HandOver, OrdinalCheck},
+    diag_spec::{self, ChainLengths, ChunkFound, HandOver, OrdinalCheck},
     x_few_subj, MAX_DBSEQ_LEN,
 };
 use crate::algorithm::blastn::x_ungap_count::{self, SeedBound, SeedThresholds};
 
 use super::database::{StageBlock, StageLetters, StageWindow};
+use super::diag_spec::KeptChunk;
 use super::{
     advance_diag_table_offset, build_subject_seq_ranges_from_masks,
     calculate_blastn_context_statistics, database, diag_hash_insert_window,
@@ -1807,9 +1808,10 @@ fn x_claim_subject_chunks<const UNGAPPED: bool, const HARD: bool, const DEFERRED
 /// subject's list. On a one-hit diagonal hash the merge of a batch also makes each chunk's decisions
 /// those of the one-thread table (`diag_spec.rs`). A worker's table does not have that table's
 /// history: there the lists of the pool's batches are not merged, the list returned is empty, and
-/// what the chunks' searches found stays in the table for the subject's hand-over (`DiagHashTable::apart`), which calls
-/// this function with it and the history: then the chunks are merged, not searched
-/// (`merge_kept_chunks`).
+/// what the chunks' searches found stays in the table for the subject's hand-over
+/// (`DiagHashTable::apart`), after which any thread merges it (`merge_settled`). Where a chunk does not
+/// pass the check, the hand-over calls this function with the chunks and the history: then it settles
+/// them (`settle_kept_chunks`) and returns an empty list too.
 /// `HARD`: the chunks come from the subject's hard ranges (a database sequence of a search with
 /// `-db_hard_mask`, `HardSplitState` in the worker's scratch; series NP, M4a-2b decision H1), else
 /// from `split_state` (`next_subject_chunk`); an instance of its own, so the other subjects' loops
@@ -1864,11 +1866,11 @@ pub(super) fn collect_subject_prelim<
             any(not(target_arch = "wasm32"), feature = "wasm-threads")
         ))]
         {
-            // No NCBI counterpart: at a worker's subject's hand-over its chunks are merged, not
+            // No NCBI counterpart: at a worker's subject's hand-over its chunks are settled, not
             // searched.
             let apart = std::mem::take(&mut subject_scratch.diag_hash.apart);
             if !apart.is_empty() {
-                return merge_kept_chunks::<UNGAPPED, HARD, DEFERRED>(
+                settle_kept_chunks::<UNGAPPED, HARD, DEFERRED>(
                     scan,
                     subject,
                     deferred,
@@ -1877,6 +1879,7 @@ pub(super) fn collect_subject_prelim<
                     subject_scratch,
                     apart,
                 );
+                return Vec::new();
             }
             // What only the pool's chunk batches read (a build without the parallel feature
             // has none of them).
@@ -2217,28 +2220,28 @@ pub(super) fn collect_subject_prelim<
     combined_prelim_hits
 }
 
-/// The merge of a worker's long subject at its hand-over (`OrdinalCheck::merge_apart`):
-/// `collect_subject_prelim`, whose parameters these are, on the one-thread table, with `apart`, what
-/// the search of the subject's chunks found, in chunk order. The same chunks are cut again, and each
-/// one's list is merged as after a chunk batch (`ChunkMerge::chunk`), where a chunk whose decisions
-/// are not the table's is searched again. Returns the subject's list, empty after a refused merge or
-/// a failed read.
+/// A worker's long subject at its hand-over, where a chunk does not pass the check
+/// (`OrdinalCheck::search_apart`): `collect_subject_prelim`, whose parameters these are, on the
+/// one-thread table, with `apart`, what the search of the subject's chunks found, in chunk order. The
+/// same chunks are cut again, and one whose decisions are not the table's is searched again
+/// (`ChunkMerge::chunk`). The chunks stay apart, each with its one-thread list, in the table; after a
+/// failed read there is none.
 ///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-483,500,565,578-593
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-483
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 #[inline(never)]
-fn merge_kept_chunks<const UNGAPPED: bool, const HARD: bool, const DEFERRED: bool>(
+fn settle_kept_chunks<const UNGAPPED: bool, const HARD: bool, const DEFERRED: bool>(
     scan: &ScanBatch<'_>,
     subject: &PrelimSubject<'_>,
     deferred: Option<&StageBlock<'_>>,
     split_state: &mut SubjectSplitState,
     gap_scratch: &mut GapAlignScratch,
     subject_scratch: &mut SubjectScratch,
-    apart: Vec<diag_spec::ChunkFound>,
-) -> Vec<PrelimHit> {
+    apart: Vec<KeptChunk>,
+) {
     let mut chunks = Vec::with_capacity(apart.len());
     loop {
         match next_subject_chunk::<HARD>(
@@ -2254,24 +2257,66 @@ fn merge_kept_chunks<const UNGAPPED: bool, const HARD: bool, const DEFERRED: boo
     }
     assert_eq!(chunks.len(), apart.len(), "every chunk was searched");
     let soft_ranges = split_state.soft_ranges.as_slice();
-    let mut combined = Vec::new();
+    let mut merged = Vec::new();
     let mut merge = ChunkMerge::new(
         scan,
         subject,
         deferred,
-        &mut combined,
+        &mut merged,
         gap_scratch,
         subject_scratch,
     );
-    let every = (chunks.iter().zip(apart)).all(|(chunk, found)| {
-        merge.chunk::<UNGAPPED, DEFERRED>(subject, soft_ranges, chunk, found)
-    });
-    merge.end();
-    if every {
-        combined
-    } else {
-        Vec::new()
+    merge.keeps = true;
+    for (chunk, KeptChunk { hits, found, .. }) in chunks.iter().zip(apart) {
+        if !merge.chunk::<UNGAPPED, DEFERRED>(subject, soft_ranges, chunk, (hits, found)) {
+            break;
+        }
     }
+    merge.end();
+}
+
+/// Merges the list of the chunk at `offset`, the next one in chunk order, into the subject's, then the
+/// subject best-hit filter; an empty list is neither merged nor followed by the filter. `false` after a
+/// refused merge (recorded, `record_batch_chunk_merge_error`), which ends the subject.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:500,565,578-593
+fn merge_chunk_list<const UNGAPPED: bool>(
+    batch: &PrelimBatch<'_>,
+    s_idx: usize,
+    combined: &mut Vec<PrelimHit>,
+    (offset, overlap): (usize, usize),
+    hits: Vec<PrelimHit>,
+) -> bool {
+    if hits.is_empty() {
+        return true;
+    }
+    let split = HspListSplit::Subject { offset };
+    if merge_prelim_hit_lists(combined, hits, split, overlap, !UNGAPPED).is_err() {
+        record_batch_chunk_merge_error(batch, s_idx, offset);
+        return false;
+    }
+    if batch.subject_besthit {
+        prelim_subject_best_hit(combined, batch.query_lengths);
+    }
+    true
+}
+
+/// The list of a worker's long subject whose chunks `chunks` are settled at its hand-over
+/// (`diag_spec.rs`): their lists merged in chunk order, each list's memory freed as it is merged. Empty
+/// after a refused merge. It reads nothing of another subject, so any thread can run it.
+pub(super) fn merge_settled<const UNGAPPED: bool>(
+    batch: &PrelimBatch<'_>,
+    s_idx: usize,
+    chunks: Vec<KeptChunk>,
+) -> Vec<PrelimHit> {
+    let mut combined = Vec::new();
+    for chunk in chunks {
+        let cut = (chunk.offset, chunk.overlap);
+        if !merge_chunk_list::<UNGAPPED>(batch, s_idx, &mut combined, cut, chunk.hits) {
+            return Vec::new();
+        }
+    }
+    combined
 }
 
 /// One job of a batch on the pool (`collect_subject_prelim`, whose parameters these are): the chunks
@@ -2370,7 +2415,7 @@ fn unordered_hash(scan: &ScanBatch<'_>, subject: &PrelimSubject<'_>) -> bool {
 ))]
 /// The merge in chunk order of the lists of a subject's chunks that the pool searched
 /// (`collect_subject_prelim`'s batches, `x_claim_subject_chunks`, where whichever thread holds
-/// the merge runs it, and `merge_kept_chunks`): the subject's list so far and the subject's own
+/// the merge runs it), or their check alone (`settle_kept_chunks`): the subject's list so far and the subject's own
 /// scratches, which no search of a chunk uses meanwhile.
 struct ChunkMerge<'m> {
     scan: &'m ScanBatch<'m>,
@@ -2378,11 +2423,11 @@ struct ChunkMerge<'m> {
     combined: &'m mut Vec<PrelimHit>,
     gap_scratch: &'m mut GapAlignScratch,
     subject_scratch: &'m mut SubjectScratch,
-    /// The one-thread table after the chunks merged so far, as chain lengths; none where the chunks'
-    /// lists are kept, and where no chunk depends on the ones before it (`unordered_hash`).
+    /// The one-thread table after the chunks so far, as chain lengths; none on a worker's table, and where no chunk depends on the ones before it (`unordered_hash`).
     check: Option<OrdinalCheck>,
     /// Whether the chunks' lists are kept apart for the subject's hand-over
-    /// (`DiagHashTable::keep_apart`): the subject's own table does not have the history either.
+    /// (`DiagHashTable::keep_apart`): the subject's own table does not have the history either; or
+    /// for the merge after it (`settle_kept_chunks`).
     keeps: bool,
     /// The bytes of a deferred sequence's chunks that are searched again here: one read serves the
     /// short chunks that follow each other.
@@ -2426,8 +2471,8 @@ impl<'m> ChunkMerge<'m> {
 
     /// Merges what the search of `chunk`, the next one in chunk order, found: its list, or on a one-hit
     /// diagonal hash that of its search again where its decisions are not the one-thread table's
-    /// (`OrdinalCheck::accepts`, `search_again`); on a worker's table it is kept for the subject's
-    /// hand-over instead. `false` ends the subject: after a refused merge (recorded,
+    /// (`OrdinalCheck::accepts`, `search_again`). Where the chunks stay apart (`keeps`) it is kept
+    /// instead. `false` ends the subject: after a refused merge (recorded,
     /// `record_batch_chunk_merge_error`) or a failed read of a deferred sequence's bytes (the block's
     /// error).
     ///
@@ -2437,20 +2482,16 @@ impl<'m> ChunkMerge<'m> {
         subject: &PrelimSubject<'_>,
         soft_ranges: &[(i32, i32)],
         chunk: &SubjectChunk,
-        (mut hits, found): (Vec<PrelimHit>, HandOver),
+        (mut hits, mut found): ChunkFound,
     ) -> bool {
         if DEFERRED && self.deferred.is_some_and(StageBlock::x_failed) {
             // (The block's error is what the subject hands over.)
             self.subject_scratch.diag_hash.apart = Vec::new();
             return false;
         }
-        if self.keeps {
-            self.subject_scratch.diag_hash.keep_apart((hits, found));
-            return true;
-        }
         let batch = self.scan.batch;
         if let Some(check) = self.check.as_mut() {
-            if let Err(found) = check.accepts(found) {
+            if let Err(found) = check.accepts(std::mem::replace(&mut found, HandOver::Nothing)) {
                 let held;
                 let held = if DEFERRED {
                     if self.window.is_none() {
@@ -2461,7 +2502,10 @@ impl<'m> ChunkMerge<'m> {
                             held = HeldLetters::new(subject, letters);
                             &held.subject
                         }
-                        None => return false,
+                        None => {
+                            self.subject_scratch.diag_hash.apart = Vec::new();
+                            return false;
+                        }
                     }
                 } else {
                     subject
@@ -2489,28 +2533,17 @@ impl<'m> ChunkMerge<'m> {
                 hits = again.unwrap_or(hits);
             }
         }
-        // An empty list is neither merged nor followed by the best-hit filter.
-        if hits.is_empty() {
+        let (offset, overlap) = (chunk.offset, chunk.overlap);
+        if self.keeps {
+            self.subject_scratch.diag_hash.keep_apart(KeptChunk {
+                offset,
+                overlap,
+                hits,
+                found,
+            });
             return true;
         }
-        if merge_prelim_hit_lists(
-            self.combined,
-            hits,
-            HspListSplit::Subject {
-                offset: chunk.offset,
-            },
-            chunk.overlap,
-            !UNGAPPED,
-        )
-        .is_err()
-        {
-            record_batch_chunk_merge_error(batch, subject.s_idx, chunk.offset);
-            return false;
-        }
-        if batch.subject_besthit {
-            prelim_subject_best_hit(self.combined, batch.query_lengths);
-        }
-        true
+        merge_chunk_list::<UNGAPPED>(batch, subject.s_idx, self.combined, (offset, overlap), hits)
     }
 
     /// After the last chunk: the next batch and the next subject go on from the one-thread table
@@ -2756,8 +2789,8 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
     let dbseq_chunk_overlap = DBSEQ_CHUNK_OVERLAP;
     let mut split_state = SubjectSplitState::new(s_len_full, soft_ranges);
 
-    // BLASTN debug: Log cutoff scores for this query-subject pair (once: not at the merge of the
-    // chunks of a subject searched before, `merge_kept_chunks`)
+    // BLASTN debug: Log cutoff scores for this query-subject pair (once: not where the
+    // chunks of a subject searched before are settled, `settle_kept_chunks`)
     if blastn_debug && subject_scratch.diag_hash.apart.is_empty() {
         subject_ctx.debug_cutoffs(cutoff_scores);
     }
@@ -2838,6 +2871,18 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
         subject_scratch.db_hard_split.end();
     }
 
+    finish_prelim::<UNGAPPED>(batch, subject, &mut combined_prelim_hits);
+    combined_prelim_hits
+}
+
+/// The end of a subject's preliminary search, after its chunks are merged: the reap of its list and, in
+/// an ungapped search, the finish (`finish_ungapped_prelim`).
+#[inline(always)]
+pub(super) fn finish_prelim<const UNGAPPED: bool>(
+    batch: &PrelimBatch<'_>,
+    subject: BlastnSubjectRef<'_>,
+    combined_prelim_hits: &mut Vec<PrelimHit>,
+) {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:885-900
     // The core reaps the list of every search, gapped or not. An ungapped list's scores are still
     // those of the ungapped extensions here: an HSP that is over the e-value threshold with that
@@ -2845,14 +2890,13 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
     // ambiguity letter of the subject as one of its bases, or it ran over an HSP already found and
     // scores less than its best stretch, that HSP (more often with `-off_diagonal_range`, which
     // saves extensions below the word cutoff too).
-    reap_prelim(batch, &mut combined_prelim_hits);
+    reap_prelim(batch, combined_prelim_hits);
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1480-1541
     // An ungapped (`-ungapped`) search finishes each subject's HSP list here, in the
     // preliminary stage: the traceback only keeps what this leaves.
     if UNGAPPED && !combined_prelim_hits.is_empty() {
-        finish_ungapped_prelim(batch, subject, &mut combined_prelim_hits);
+        finish_ungapped_prelim(batch, subject, combined_prelim_hits);
     }
-    combined_prelim_hits
 }
 
 /// The reap of a subject's list, gapped or ungapped, after its chunks are merged: each HSP's e-value

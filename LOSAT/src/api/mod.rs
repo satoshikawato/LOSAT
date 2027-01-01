@@ -242,6 +242,8 @@
 //! - The results: [`Outcome`], [`Batches`], [`Batch`], [`Report`], [`HspRecord`], [`Id`],
 //!   [`QueryStats`], [`QueryRounds`], [`QueryMessage`], [`MessageSeverity`], [`Strand`],
 //!   [`QueryHits`], [`SubjectHits`], [`TableRow`], [`TableRowText`]
+//! - The columns of `-outfmt 6` that the records do not hold, with [`Batches::with_columns`]:
+//!   [`Columns`], [`Column`], [`ColumnValues`], [`ColumnData`], [`TextColumn`]
 //! - The tools: [`run_makeblastdb`], [`run_blastdbcmd`], [`run_dustmasker`], [`run_segmasker`],
 //!   [`run_windowmasker`], [`run_convert2blastmask`], [`run_makembindex`],
 //!   [`run_makeprofiledb`], [`run_blastdb_aliastool`], [`run_blastdbcheck`],
@@ -251,6 +253,7 @@
 
 pub(crate) mod alone;
 mod batches;
+mod columns;
 mod describe;
 pub(crate) mod error;
 #[cfg(any(test, losat_fuzz))]
@@ -277,6 +280,7 @@ pub use crate::record::FastaRecord;
 pub use crate::report::query_warnings::MessageSeverity;
 pub use crate::report::subject_scores::{TableRow, TableRowText};
 pub use batches::{run_batches, run_batches_written, Batch, Batches};
+pub use columns::{Column, ColumnData, ColumnValues, Columns, TextColumn};
 pub(crate) use describe::parameters as described_parameters;
 pub use describe::{describe, Description, Parameter, ValueKind};
 pub use error::Error;

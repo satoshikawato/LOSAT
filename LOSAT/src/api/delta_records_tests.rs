@@ -57,7 +57,7 @@ fn search(
     let Commands::Deltablast(args) = command.command else {
         unreachable!("deltablast's arguments");
     };
-    let args = args.into_blastp_args().expect("deltablast's arguments");
+    let mut args = args.into_blastp_args().expect("deltablast's arguments");
     let mut writer = CountingWriter::new();
     let mut recorder = RangeRecorder::new(vec![writer.position.clone()], true);
     let mut lists: Vec<Arc<Vec<PairwiseHit>>> = Vec::new();
@@ -94,15 +94,12 @@ fn search(
                 &mut outputs,
             )
         } else {
-            // `run_local_blastp` gives the domain search no application settings until #2713, with
-            // which this helper goes.
-            crate::algorithm::blastp::blast_engine::run_delta_subjects(
-                args,
-                query,
-                end,
-                inputs.subject,
-                &mut outputs,
-            )
+            // The domain search's settings come from the run's start, as `CallStart` gives them.
+            let delta = args.delta.as_mut().expect("deltablast's options");
+            delta.domain_run = delta
+                .domain_run
+                .with_settings(&ApplicationSettings::default());
+            run_local_blastp(args, query, end, inputs.subject, "", "", &mut outputs)
         };
         result.expect("the search");
     }

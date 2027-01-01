@@ -27,6 +27,7 @@ use std::sync::Arc;
 
 use anyhow::{bail, Result};
 
+use super::delta_hooks::Carried;
 use super::{
     blastp_database_name, prefetch_call, report_call, run_resolved_in_pool, search_call,
     write_pairwise_prologs, write_reports_without_queries, BlastpRanges, BlastpReports,
@@ -110,6 +111,11 @@ pub(super) fn search_rounds(
             _ => Ok(()),
         }
     };
+    // What the library's query batches before this search left to it (none for psiblast).
+    let mut carried = match args.delta.as_deref() {
+        Some(delta) => delta.take_carried(),
+        None => Carried::default(),
+    };
     if batches.searched_done == 0 {
         // As `search_after_formatter`: the first batch's stop after the prolog, or the reports of
         // no query.
@@ -158,14 +164,21 @@ pub(super) fn search_rounds(
                                     subject_source,
                                     subject_label,
                                     pool,
-                                    modes: RoundModes::of(args, true),
+                                    modes: RoundModes::of(args, true, carried.mode_reset),
                                     xml2_carries: &xml2_carries,
                                     record_hits: &record_hits,
                                     apart: &[],
                                     pssm_scope,
                                 };
                                 search_stop_batch(
-                                    &run, delta, stop, span, &mut files, &mut None, &mut 0, outputs,
+                                    &run,
+                                    delta,
+                                    stop,
+                                    span,
+                                    &mut files,
+                                    &mut carried.ascii,
+                                    &mut 0,
+                                    outputs,
                                 )
                             },
                         )?;
@@ -247,8 +260,12 @@ pub(super) fn search_rounds(
                 &mut files,
                 stop_set_up,
                 pssm_scope,
+                &mut carried,
             )
         })?;
+        if let Some(delta) = args.delta.as_deref() {
+            delta.leave_carried(carried);
+        }
         // Where every format has failed alone (`formats_all_failed`: at a call, where
         // `run_queries` ended, or at the epilog), each format's run alone ended with its refusal:
         // nothing after it comes, neither the stopping batch's request, messages and error nor
@@ -449,12 +466,15 @@ struct RoundModes {
     pssm: CompositionMode,
     pssm_round: BlastpCompositionMode,
     first_pssm_round: u32,
+    /// deltablast: whether a query batch before this search's set the options to `pssm`
+    /// (`Carried::mode_reset`).
+    reset: bool,
 }
 
 impl RoundModes {
     /// The modes of the rounds of a run whose later rounds search with `later_args` (PHI-BLAST's
-    /// second `SetOptions`, else the run's options); `delta`: deltablast's run.
-    fn of(later_args: &ResolvedBlastpArgs, delta: bool) -> Self {
+    /// second `SetOptions`, else the run's options); `delta`: deltablast's run; `reset`: the field.
+    fn of(later_args: &ResolvedBlastpArgs, delta: bool, reset: bool) -> Self {
         // With `-in_pssm` the options' mode is already the PSSM search's (`check_options`), so a
         // later round warns no more.
         let original = later_args.comp_based_stats.mode;
@@ -470,6 +490,7 @@ impl RoundModes {
             pssm,
             pssm_round,
             first_pssm_round: if delta { 1 } else { 2 },
+            reset,
         }
     }
 }
@@ -579,7 +600,7 @@ fn pssm_round_args(
     // the query's first PSSM round, 1 (or 0) after it.
     let setup_mode = if delta.is_some() {
         // The options object is the run's: its first PSSM search resets the mode.
-        if calls == 0 && round == 1 {
+        if calls == 0 && round == 1 && !modes.reset {
             app_mode(modes.original)
         } else {
             modes.pssm
@@ -3077,6 +3098,7 @@ fn run_queries(
     files: &mut RoundFiles,
     stop: Option<crate::blastinput::query_batch::SetUpStop>,
     pssm_scope: &crate::algorithm::psiblast::pssm::PssmCheckScope,
+    carried: &mut Carried,
 ) -> Result<()> {
     // psiblast `-phi_pattern` (item PS8b): round 1 is PHI-BLAST's search (`args`), the later
     // rounds search with the options of NCBI's second `SetOptions` (`phi_later_round`; its error
@@ -3089,14 +3111,17 @@ fn run_queries(
     // deltablast: the first PSSM search of the run is the one that warns of a mode that PSSM
     // searches reset (`delta_hooks`); its batches are NCBI's (`read_deltablast_query_batches`).
     let delta = args.delta.as_deref();
-    let modes = RoundModes::of(later_args, delta.is_some());
+    let modes = RoundModes::of(later_args, delta.is_some(), carried.mode_reset);
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:127-146
     // deltablast's `m_AncillaryData`: the Karlin-Altschul blocks that the ASCII PSSM of the first
     // query of a batch prints, taken from that PSSM where it is empty, set by each PSSM made from
     // a search's alignments, and emptied after each batch of a run with rounds only: a one-round
     // run prints a later batch's with the first batch's data (or those of the last PSSM that the
-    // batch before saved).
-    let mut carried_ascii: Option<Vec<(&'static str, KarlinBlk)>> = None;
+    // batch before saved). The library's later query batch goes on with that of the batches before.
+    let Carried {
+        mode_reset,
+        ascii: carried_ascii,
+    } = carried;
     // LOSAT_X_PSIARCH: a call whose archives share the reads of its first format at rounds under
     // the rule (`BlastpArgs::archive_share`, `Checked`: after a format that cuts a copy of the
     // lists after the round's PSSM, or after the organism report) keeps the reads of its queries'
@@ -3205,7 +3230,7 @@ fn run_queries(
                     super::write_request_posts(args, &mut *outputs.diagnostics)?;
                 }
                 if plan.num_iterations != 1 {
-                    carried_ascii = None;
+                    *carried_ascii = None;
                 }
                 let run = RoundsRun {
                     args,
@@ -3231,7 +3256,7 @@ fn run_queries(
                     batch_queries.clone(),
                     scope_records,
                     files,
-                    &mut carried_ascii,
+                    carried_ascii,
                     &mut calls,
                     outputs,
                     None,
@@ -3751,7 +3776,7 @@ fn run_queries(
             write_pssm_messages(outputs, &[], true, &messages)?;
             let last = last?;
             if let Some(ancillary) = ancillary {
-                carried_ascii = Some(crate::algorithm::psiblast::pssm::ancillary_blocks(
+                *carried_ascii = Some(crate::algorithm::psiblast::pssm::ancillary_blocks(
                     &ancillary,
                 ));
             }
@@ -3800,6 +3825,7 @@ fn run_queries(
             database.reset_scope();
         }
     }
+    *mode_reset |= calls > 0;
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291-329
     // deltablast's batch that stops the run at its PSSM engine (`stop`, `QueryBatches::
     // stop_set_up`): its reader's messages, its search strategy request and NCBI's posts of the
@@ -3846,7 +3872,7 @@ fn run_queries(
             stop,
             span,
             files,
-            &mut carried_ascii,
+            carried_ascii,
             &mut calls,
             outputs,
         );
@@ -5456,40 +5482,6 @@ impl PssmMaking<'_> {
             })
             .collect()
     }
-}
-
-/// deltablast's search of `-subject` records for the tests of the library's records
-/// (`api::run`): `run_local`'s search, with the application settings that its entry does not give
-/// the domain search until #2713, with which this helper goes.
-#[cfg(test)]
-pub(crate) fn run_delta_subjects(
-    args: crate::algorithm::blastp::args::BlastpArgs,
-    query_records: &[FastaRecord],
-    query_end: &crate::api::QueryEnd,
-    subject_records: &[FastaRecord],
-    outputs: &mut ReportOutputs<'_>,
-) -> Result<()> {
-    outputs.run_records(args, None, None, false, |args, outputs| {
-        let resolved = super::resolve_for_formats(&args, outputs)?;
-        let delta = resolved.delta.as_deref().expect("deltablast's arguments");
-        delta.set_settings(Default::default(), false);
-        let subjects = SubjectSet {
-            records: Cow::Borrowed(subject_records),
-            coded: super::CodedOnce::of_records(args.lcase_masking),
-            placements: seq_range::Placements::default(),
-        };
-        super::search(
-            resolved,
-            query_records,
-            query_end.reading(),
-            &subjects,
-            None,
-            "",
-            outputs,
-            None,
-            &super::pssm_check_scope(&args),
-        )
-    })
 }
 
 #[cfg(test)]

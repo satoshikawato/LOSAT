@@ -274,7 +274,7 @@ impl std::error::Error for DivergedMark {}
 /// (`StrategyExport::later_search`, which keeps LOSAT's refusal of it, raised where the run alone
 /// raises it): the call's strategy file, of the same request, is written by its shared search and,
 /// from where the call's first format ends in its run alone, by that run alone, whose run takes it
-/// where it starts (`strategy::CallStrategy`, `ReportOutputs::run_records`). psiblast's
+/// where it starts (`strategy::CallStrategy`, `ReportOutputs::run_records`). psiblast's and deltablast's
 /// PSSM files (`-out_pssm`, `-out_ascii_pssm`) are the run's of the call's first format: where
 /// `first` (the run alone of the first format of the search that writes the call's files), the
 /// run alone writes them again from their start, numbered anew (`PssmVersions`), as that format's
@@ -293,6 +293,12 @@ pub fn alone_command(command: Commands, first: bool) -> Commands {
                 args.pssm_versions = PssmVersions::default();
             }
             Commands::Psiblast(args)
+        }
+        Commands::Deltablast(mut args) => {
+            if first {
+                args.pssm_versions = PssmVersions::default();
+            }
+            Commands::Deltablast(args)
         }
         Commands::Blastp(mut args) => {
             StrategyExport::later_search(&mut args.strategy);
@@ -2458,8 +2464,8 @@ pub fn archive_end(refused: Option<anyhow::Error>, written: u64) -> ArchiveEnd {
     }
 }
 
-/// The command of the rerun of the archive of a call whose command is `command` (psiblast's, or
-/// blastp's arguments of a psiblast search; any other command is returned as it is): every option
+/// The command of the rerun of the archive of a call whose command is `command` (psiblast's,
+/// deltablast's, or blastp's arguments of a search of theirs; any other command is returned as it is): every option
 /// is kept, as the options of the PSSM files change the archive (`-out_ascii_pssm` the PSSM it
 /// saves, the saves their posts in its messages), but the run keeps none of its PSSM files
 /// (`RunFiles::unkept`) and numbers them in streams of its own (`PssmVersions`). The call's PSSM
@@ -2474,6 +2480,11 @@ pub fn rerun_command(command: Commands) -> Commands {
             args.pssm_run_files = RunFiles::unkept();
             args.pssm_versions = PssmVersions::default();
             Commands::Psiblast(args)
+        }
+        Commands::Deltablast(mut args) => {
+            args.pssm_run_files = RunFiles::unkept();
+            args.pssm_versions = PssmVersions::default();
+            Commands::Deltablast(args)
         }
         Commands::Blastp(mut args) => {
             args.keep_no_pssm_files();

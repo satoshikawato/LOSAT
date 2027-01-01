@@ -8,6 +8,7 @@
 //! `tests/fixtures/syntax_logfile/<program>.err` and `.log` are the standard error and the file of
 //! `-logfile log` of `<program> <its inputs> -logfile log -bogus 1` (NCBI's case
 //! `<program>.log.unk`, frozen on 2026-11-18 by `remaining-gaps-20261112/K/k4i2/syntax_probe.py`;
+//! deltablast's, which has no case here and which `src/api/start_tests.rs` reads, on 2027-01-02;
 //! every `-logfile` case of the fixture has the same standard error, and its posts are the
 //! fixture's), `.version` the standard output of `<program> -version` (every version case of the
 //! fixture prints it, exit status 0, nothing on the standard error).

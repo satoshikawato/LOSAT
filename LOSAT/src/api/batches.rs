@@ -154,7 +154,10 @@ fn batch_sizes(inputs: Inputs<'_>, start: &mut CallStart<'_>) -> anyhow::Result<
         )?),
         // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:468-468
         Commands::Psiblast(_) => BatchSizes::Fixed(1),
-        Commands::Deltablast(_) | Commands::Makedb(_) | Commands::Rpsbproc(_) => {
+        Commands::Deltablast(args) => BatchSizes::Fixed(
+            crate::algorithm::blastp::args::deltablast_query_batch_size(args.num_iterations > 1)?,
+        ),
+        Commands::Makedb(_) | Commands::Rpsbproc(_) => {
             unreachable!("Program::parse admits the search programs only")
         }
     })
@@ -290,8 +293,8 @@ pub struct Batches<'a> {
     start_messages: Vec<u8>,
     /// Whether the call is a dry run: one batch of no query, with the start's messages.
     dry_run: bool,
-    /// The run's numbers of psiblast's `-save_each_pssm` files, which go on over the batches as
-    /// over the command line's (`PsiblastArgs::pssm_versions`).
+    /// The run's numbers of psiblast's and deltablast's `-save_each_pssm` files, which go on over
+    /// the batches as over the command line's (`PsiblastArgs::pssm_versions`).
     pssm_versions: crate::algorithm::psiblast::pssm::PssmVersions,
     /// The columns that the caller asked for (`with_columns`).
     columns: Option<Box<BatchColumns>>,
@@ -608,12 +611,27 @@ fn program_name(search: &Search) -> &'static str {
         Program::Tblastn => "TBLASTN",
         Program::Tblastx => "TBLASTX",
         Program::Psiblast => "PSIBLAST",
+        Program::Deltablast => "DELTABLAST",
         Program::Rpsblast => "RPSBLAST",
         Program::Rpstblastn => "RPSTBLASTN",
     }
 }
 
 impl Batches<'_> {
+    /// The queries whose PSSM files the next batch checks: the command line checks those of all its
+    /// queries once, before its first query batch is searched (`check_psiblast_pssm_files`), so the
+    /// first batch checks the run's, where the command line does.
+    fn pssm_check(&self) -> crate::algorithm::psiblast::pssm::PssmCheckScope {
+        use crate::algorithm::psiblast::pssm::PssmCheckScope;
+        if self.searched_one {
+            PssmCheckScope::Checked
+        } else {
+            PssmCheckScope::Run {
+                queries: self.lengths.len(),
+            }
+        }
+    }
+
     /// How many queries the call searches (the records of the inputs, up to a query of records of
     /// two readings that the call refuses, `run::CallQueries`; or the one sequence of a PSSM or
     /// alignment file, `Inputs::pssm`, `Inputs::msa`): with `Batch::query_indices`, how far the
@@ -850,20 +868,10 @@ impl Batches<'_> {
                 args.batch_scope = batch_scope;
             }
             Commands::Psiblast(args) => {
-                use crate::algorithm::psiblast::pssm::PssmCheckScope;
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
                 args.pssm_versions = self.pssm_versions.clone();
-                // The command line checks the PSSM files of all its queries once, before its first
-                // query batch is searched (`check_psiblast_pssm_files`): the first batch checks the
-                // run's, where the command line does.
-                args.pssm_check = if self.searched_one {
-                    PssmCheckScope::Checked
-                } else {
-                    PssmCheckScope::Run {
-                        queries: self.lengths.len(),
-                    }
-                };
+                args.pssm_check = self.pssm_check();
             }
             // BLASTX's messages show the record's own id; its prefetch's stop asks whether the
             // call comes after others (`common::database::TaxdbRun::note_calls_before`).
@@ -878,8 +886,14 @@ impl Batches<'_> {
             Commands::Rpstblastn(args) => {
                 args.first_query_ordinal = range.start;
             }
-            // deltablast is refused by `Program::parse`.
-            Commands::Deltablast(_) | Commands::Makedb(_) | Commands::Rpsbproc(_) => {}
+            // As psiblast's.
+            Commands::Deltablast(args) => {
+                args.first_query_ordinal = range.start;
+                args.batch_scope = batch_scope;
+                args.pssm_versions = self.pssm_versions.clone();
+                args.pssm_check = self.pssm_check();
+            }
+            Commands::Makedb(_) | Commands::Rpsbproc(_) => {}
         }
         let ordinals = searched_queries(query_range, inputs);
         let mut diagnostics = CountingWriter::new();

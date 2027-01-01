@@ -28,15 +28,15 @@ Length=96
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-XX_000001.1 X copy in Y                                               198     6e-73
+XX_000001.1 X protein                                                 198     6e-73
 
 
 
 Query_1      1   RVRRTWHGTSYGERLFDVCYPRYGYATDCCQQQQQQQQQQQQQQQQHIYARMRWHTILSA  60
-XX_000001.1  1   SKTNFPANSKRYIVAYFRNGMHCWHD.MPDactid.re.fvmyvgcVGTDPPPPPPPPPP  60
+XX_000001.1  1   ............................................................  60
 
 Query_1      61  DRKQVDKMITLADWEPELPDAAHHCSPPQDWHKMDL  96
-XX_000001.1  61  PPPPPPPYQYSSYPVADHKNNPLEKIMNNT.TGAPQ  96
+XX_000001.1  61  ....................................  96
 
 
 Lambda      K        H        a         alpha
@@ -56,17 +56,17 @@ Length=96
 Sequences producing significant alignments:                          (Bits)  Value
 
 YA_000001.1 Y protein                                                 196     5e-72
-XX_000001.1 X copy in Y                                               11.9    3.5  
+XX_000001.1 X protein                                                 11.9    3.5  
 
 
 
 Query_2      1   SKTNFPANSKRYIVAYFRNGMHCWHDTMPDACTIDQREQFVMYVGCVGTDPPPPPPPPPP  60
 YA_000001.1  1   ............................................................  60
-XX_000001.1  62                                      PPPPPP.QYSSYPVADHKNN.LEK  85
+XX_000001.1  62                                      .K.VDKMITLADWE.EL.DAAHHC  85
 
 Query_2      61  PPPPPPPYQYSSYPVADHKNNPLEKIMNNTWTGAPQ  96
 YA_000001.1  61  ....................................  96
-XX_000001.1  86  IMN                                   88
+XX_000001.1  86  S..                                   88
 
 
 Lambda      K        H        a         alpha

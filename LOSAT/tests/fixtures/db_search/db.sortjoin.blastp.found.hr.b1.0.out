@@ -27,23 +27,27 @@ Length=159
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-JHT00001.3 another query                                              194     6e-69
+JHT00001 record one again                                             194     6e-69
+JHT00001.1 record one                                                 130     5e-44
 
 
->JHT00001.3 another query
-Length=159
+>JHT00001 record one again
+Length=160
 
  Score = 194 bits (492),  Expect = 6e-69, Method: Compositional matrix adjust.
- Identities = 8/95 (8%), Positives = 12/95 (13%), Gaps = 0/95 (0%)
+ Identities = 91/95 (96%), Positives = 91/95 (96%), Gaps = 0/95 (0%)
 
 Query  56   GACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKD  115
-                          T       D          P+         H M             
-Sbjct  46   QIPHQWVCDCGACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIM  105
+            G    LGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKD
+Sbjct  46   GLDALLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKD  105
 
 Query  116  QRMQINFKDDMDQCDWFHVRIGHMTHVWFWNWRVF  150
-            +   I    D      F   +            + 
-Sbjct  106  KSRNIKTYKDQRMQINFKDDMDQCDWFHVRIGHMT  140
+            QRMQINFKDDMDQCDWFHVRIGHMTHVWFWNWRVF
+Sbjct  106  QRMQINFKDDMDQCDWFHVRIGHMTHVWFWNWRVF  140
 
+
+>JHT00001.1 record one
+Length=160
 
  Score = 130 bits (328),  Expect = 5e-44, Method: Compositional matrix adjust.
  Identities = 61/63 (97%), Positives = 62/63 (98%), Gaps = 0/63 (0%)
@@ -75,6 +79,7 @@ Length=105
 Sequences producing significant alignments:                          (Bits)  Value
 
 JHT00001.1 record one                                                 130     6e-45
+JHT00001 record one again                                             100     8e-33
 
 
 >JHT00001.1 record one
@@ -92,12 +97,15 @@ Query  61  LGT  63
 Sbjct  81  IMT  83
 
 
+>JHT00001 record one again
+Length=160
+
  Score = 100 bits (248),  Expect = 8e-33, Method: Compositional matrix adjust.
- Identities = 1/50 (2%), Positives = 1/50 (2%), Gaps = 0/50 (0%)
+ Identities = 46/50 (92%), Positives = 46/50 (92%), Gaps = 0/50 (0%)
 
 Query  56   GACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIM  105
-                                                M             
-Sbjct  46   EGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTTIMTMTCYCKPNKGPF  95
+            G    LGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIM
+Sbjct  46   GLDALLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIM  95
 
 
 

@@ -32,8 +32,7 @@ self1 self record                                                     103     2e
 
 
 self1  1    QFAYPPMKGTSASGFWSEAFTFGM--EGIWIRCKMAMGTM--NYPPMLGNYV  48
-self1  192                                          PW..........  203
-self1  155   ...K...S...D...T...K...--H...G...L...S.              191
+self1  155   ...K...S...D...T...K...--H...G...L...S.PW..........  203
 self1  79   ........................GG..............--..........  128
 
 

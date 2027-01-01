@@ -27,15 +27,15 @@ Length=120
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-PIG:x001 other query                                                  254     1e-94
+PIG:x001 throwing record                                              254     1e-94
 
 
 
 qb    1    RCRKHWDWYRQWCAADKKDLNTRPMSGSNSEQSPKYRHDSTIGDIPWWGLKWYEWDEVSW  60
-x001  1    CFNKPDIMGHQNASQQWTCNQRLIYDMMFPYWDRQCFYQAWTSMSRYIFVGNPAVKTCVR  60
+x001  1    RCRKHWDWYRQWCAADKKDLNTRPMSGSNSEQSPKYRHDSTIGDIPWWGLKWYEWDEVSW  60
 
 qb    61   CLAWYFSYGQTGFDFISVFEEVAQYTIRMIHWKTPTANQQENHVHIFGKFAKGALADFCV  120
-x001  61   KVRHFYKVALDRGMIWIRNMTAKSWPLQKGQCMQENRSRSYGRATHGHCDEIENFTTYIL  120
+x001  61   CLAWYFSYGQTGFDFISVFEEVAQYTIRMIHWKTPTANQQENHVHIFGKFAKGALADFCV  120
 
 
 Lambda      K        H        a         alpha

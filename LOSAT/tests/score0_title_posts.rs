@@ -955,6 +955,8 @@ fn a_title_posts_in_each_batch_where_no_load_follows_a_throw() {
 // LOSAT refuses the second read of x1's title where a load that it does not model may read a header
 // of its slot: where x1 has a parsed Seq-id, which the lookup of another subject's may read, and in
 // TBLASTX, which reads every batch's titles before it writes the document (NCBI: 2 posts in each).
+// BLASTP (#2709) looks no subject up, so nothing throws there and its report shows x1: LOSAT
+// refuses the title of a subject that outfmt 15 writes.
 #[test]
 fn a_title_after_a_throw_is_refused_where_a_load_may_take_its_slot() {
     for (name, program, options, sequence) in [
@@ -980,7 +982,10 @@ fn a_title_after_a_throw_is_refused_where_a_load_may_take_its_slot() {
 // again for the third (2 posts, exit status 0; 1 post where the first query does not align x257; its
 // 2.17.0 on 2026-12-27). LOSAT refuses that read, also where the first query is a block of its own
 // (170 letters) and the next block begins with a batch that aligns nothing, which reads no header:
-// that block's reports do not tell what the block before loaded.
+// that block's reports do not tell what the block before loaded. Since #2709 nothing throws in
+// BLASTP, and the third query's report shows x1, whose title LOSAT refuses in outfmt 15; what the
+// block before loaded decides the posts of
+// `a_title_posts_again_after_a_load_of_an_earlier_block_blastp`.
 #[test]
 fn a_title_is_refused_after_a_load_of_the_block_before() {
     let refusal = NOT_MODELLED
@@ -997,6 +1002,45 @@ fn a_title_is_refused_after_a_load_of_the_block_before() {
             "{name}: {stderr}"
         );
         assert_eq!(output.status.code(), Some(1), "{name}");
+    }
+}
+
+// Q1 and the last query meet x1 with score 0 alone, each in a block of its own, and a query that
+// aligns nothing is the block before the last. The load of x257 by Q2's block takes the slot of
+// x1's record, so the title posts again; without Q2 it posts once. NCBI's counts (its 2.17.0 on
+// 2027-01-01), the same with and without a prefetch and in one search of all queries.
+#[test]
+fn a_title_posts_again_after_a_load_of_an_earlier_block_blastp() {
+    let (zero, aligned, none) = ("GGGGAGGGGGGDIV", "HCDWNNHCWKDE", "MMMMMMMMMMM");
+    const ENVIRONMENTS: [(&str, &[(&str, &str)]); 3] = [
+        ("blocks", &[]),
+        ("blocks_0", &[("PRE_FETCH_SEQS_LIMIT", "0")]),
+        ("one_search", &[("LOSAT_X_BPQBLOCK", "0")]),
+    ];
+    for (name, environment) in ENVIRONMENTS {
+        for (load, queries, rows, posts) in [
+            (
+                "loaded",
+                vec![zero, aligned, none, zero],
+                &["Q2 x257"][..],
+                2,
+            ),
+            ("not_loaded", vec![zero, none, zero], &[], 1),
+        ] {
+            Case {
+                program: "blastp",
+                options: PROTEIN,
+                outfmt: "6",
+                environment,
+                subjects: subjects("GG", (ZERO, "GGGGGSGGGGKKIHGLDDDG"), (CLEAN, aligned)),
+                queries: queries.into_iter().map(String::from).collect(),
+            }
+            .check(
+                &format!("earlier_block_{load}_{name}"),
+                rows,
+                x1_posts(posts),
+            );
+        }
     }
 }
 

@@ -153,18 +153,23 @@ def test_the_titles_and_the_taxonomy_of_a_database(taxa, losat, monkeypatch, tmp
     assert "taxdb" in named.diagnostics and "taxdb" not in plain.diagnostics
 
 
-def test_a_search_of_several_batches(monkeypatch, losat):
+def test_a_search_of_several_batches(monkeypatch, losat, tmp_path):
     # Two records of about 200 letters reach the size of a batch.
     monkeypatch.setenv("BATCH_SIZE", "400")
-    text = (FASTA / "outfmt0" / "e2e_many_query.faa").read_bytes() * 3
+    records = (FASTA / "outfmt0" / "e2e_many_query.faa").read_bytes()
+    # Batches without hits stand between the others.
+    none = b"".join(b">none%d\n%s\n" % (at, b"PGWC" * 60) for at in range(4))
+    query, subject = tmp_path / "query.faa", fasta("outfmt0/e2e_many_subject.faa")
+    query.write_bytes(records + none + records)
     search = Search("blastp", evalue=1e-5)
-    inputs = Sequences.from_text(text), Sequences.from_fasta(
-        fasta("outfmt0/e2e_many_subject.faa")
-    )
+    inputs = Sequences.from_fasta(query), Sequences.from_fasta(subject)
+    words = ["-query", str(query), "-subject", subject, "-evalue", "1e-5"]
+    written = losat("blastp", *words, "-outfmt", "6 " + " ".join(FIELDS))
+    check(search.run(*inputs, columns=FIELDS), search.run(*inputs), *written)
     columns = ["qcovs", "stitle", "sseqid", "btop", "evalue"]
     whole = search.run(*inputs, subject_rows=True, columns=columns)
     found = list(search.batches(*inputs, subject_rows=True, columns=columns))
-    assert len(found) > 1
+    assert {len(batch.hsps) > 0 for batch in found} == {True, False}
     assert all(batch.hsps.columns == [*columns, *IDENTITY] for batch in found)
     assert [hsp for batch in found for hsp in batch.hsps] == list(whole.hsps)
     assert [hsp.index for hsp in whole.hsps] == list(range(len(whole.hsps)))
@@ -355,7 +360,8 @@ def test_a_stream_of_other_columns_is_no_table(plain):
     for other in (
         table.drop_columns(["round"]),
         table.append_column("another", texts),
-        table.append_column("staxid", texts),
+        # Text that may be null, which no column is.
+        table.append_column("stitle", texts.cast("large_string")),
         table.rename_columns({"evalue": "stitle"}),
     ):
         with pytest.raises(ValueError, match="does not hold a table"):

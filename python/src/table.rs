@@ -196,7 +196,8 @@ pub fn of_records(
 }
 
 /// Whether `schema` is that of a table of `of_records`: the identity columns, and other columns of
-/// a table, each with its type.
+/// a table, each with its type; a column that the records do not hold has one of the two types of
+/// such columns, whichever its name has.
 fn is_table(schema: &Schema) -> bool {
     let is_column = |field: &Field| match record_column(field.name()) {
         Some(column) => {
@@ -787,7 +788,9 @@ impl Hsp {
     /// The value of the column `name`: `KeyError` for one that the table does not have.
     fn __getitem__<'py>(&self, py: Python<'py>, name: &str) -> PyResult<Option<Bound<'py, PyAny>>> {
         let Some(column) = self.batch.column_by_name(name) else {
-            return Err(PyKeyError::new_err(no_column(name)));
+            return Err(PyKeyError::new_err(format!(
+                "the table has no column '{name}' (`HspTable.columns` names its columns)"
+            )));
         };
         if column.is_null(self.row) {
             return Ok(None);

@@ -205,8 +205,8 @@ class Hsp:
         """The composition-based statistics method, where the program has one."""
     @property
     def query_aligned(self) -> str | None:
-        """`qseq`: the aligned query row, `-` for gaps. Masked letters can be in lower case, where
-        the `qseq` of a report has upper case."""
+        """`qseq`: the aligned query row, `-` for gaps. Masked letters are in lower case, as
+        `-outfmt 0` shows them; the `qseq` of a report has upper case."""
     @property
     def subject_aligned(self) -> str | None:
         """`sseq`: the aligned subject row, as `query_aligned`."""
@@ -226,7 +226,8 @@ class HspTable:
 
     The ids (`qaccver`, `saccver`) are text, with one U+FFFD per maximal ill-formed subpart of
     their bytes, as `bytes.decode("utf-8", "replace")` gives; the exact bytes are those of the
-    HSP's row in a report, `report.bytes[report.spans[hsp.index]]`.
+    HSP's row in a report, `report.bytes[report.spans[hsp.index]]`. The text columns that only
+    `columns=` gives (titles, names, other forms of the ids) follow the same rule.
     """
 
     def __new__(

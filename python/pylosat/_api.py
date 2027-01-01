@@ -868,15 +868,16 @@ class Search:
 
         `columns` names the columns of `Outcome.hsps`; without it the table has its usual 32. A name
         is a field of `-outfmt 6`, `std` (its twelve default fields), or `query_strand`, `sum_n` or
-        `comp_adjust_method`; another raises `ArgumentError` before an input is read. The table has
-        each once, in the order asked, and always ends with `index`, `q_idx`, `s_idx`, `rank`,
-        `round` and `occurrence`.
+        `comp_adjust_method`. The table has each once, in the order asked, and always ends with
+        `index`, `q_idx`, `s_idx`, `rank`, `round` and `occurrence`, which may be named too and
+        keep their place. Any other name raises `ArgumentError` before an input is read.
 
         27 fields come only where they are asked for: `ppos` (not rounded, as `pident`), and 26 of
         the titles, the taxonomy, the coverages, `btop`, `frames` and the other forms of the ids.
         These 26 need a call without `outfmt`, else `ArgumentError`. They hold what the command
         line's `-outfmt "6 std <columns>"` writes: `qgi`, `sgi`, `staxid`, `qcovs`, `qcovhsp` and
         `qcovus` as whole numbers, null for `N/A`, the others as text, with lists joined as there.
+        Bytes that are not UTF-8 are replaced as in the ids (`HspTable`).
         `sscinames` and `scomnames` have an `N/A` for each taxid without a name, as beside `staxids`.
 
         They change no HSP, but the search also gives the messages of that report (`diagnostics`: of

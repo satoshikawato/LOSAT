@@ -352,3 +352,328 @@ fn a_failed_domain_search_ends_with_its_own_exception_after_the_lists_lines() {
     assert_eq!(error.to_string(), "other");
     assert!(diagnostics.is_empty());
 }
+
+const DBS: &str = "tests/db_search/delta/dbs";
+const SUBJECTS: &str = "tests/db_search/delta/subj_serpin.faa";
+const DOMAINS: &str = "tests/db_search/delta/deltatest";
+/// `DOMAINS` under a list, whose lines its first read writes, not its open (an alias with `NSEQ`).
+const LISTED: &str = "tests/db_search/idlist/dt_sqffn";
+/// `DOMAINS` with titles that are UTF8Strings, whose warning comes once a process.
+const UTF8: &str = "tests/db_search/delta/deltatest_utf8";
+const SERPIN: &str = "tests/db_search/delta/q_serpin.faa";
+
+/// What the searches of a run of the library share: the slots of `api::held::HeldDatabases`.
+struct RunOf {
+    db: super::super::HeldBlastp,
+    domain: super::DomainRun,
+}
+
+impl RunOf {
+    /// A run whose application start has the default settings.
+    fn new() -> Self {
+        Self {
+            db: Default::default(),
+            domain: super::DomainRun::default().with_settings(&Default::default()),
+        }
+    }
+}
+
+/// What a search gave: its error, its report and its posts.
+#[derive(Debug, PartialEq)]
+struct Searched {
+    result: Result<(), String>,
+    report: String,
+    posts: String,
+}
+
+/// The posts of a search, which its observer cuts.
+#[derive(Clone, Default)]
+struct Posts(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Posts {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// `api::run_batches`' observer of a later query batch: what it posts before its queries is dropped.
+struct LaterBatch(Posts);
+
+impl crate::api::local_blast::FormatObserver for LaterBatch {
+    fn hsp_begin(&mut self, _format: usize, _hsp: crate::api::local_blast::HspIndex) {}
+    fn hsp_end(&mut self, _format: usize, _hsp: crate::api::local_blast::HspIndex) {}
+    fn queries_begin(&mut self) {
+        self.0 .0.lock().unwrap().clear();
+    }
+}
+
+/// deltablast's arguments of the words `argv`, with the query `SERPIN`.
+fn deltablast(argv: &[&str]) -> crate::algorithm::deltablast::DeltablastArgs {
+    let words = ["losat", "deltablast", "-query", SERPIN];
+    match crate::cli::try_parse_from(words.iter().chain(argv).copied()) {
+        Ok(crate::cli::Cli {
+            command: crate::cli::Commands::Deltablast(args),
+        }) => args,
+        Ok(other) => panic!("not deltablast: {other:?}"),
+        Err(error) => panic!("{error}"),
+    }
+}
+
+/// The records of the FASTA file `path`.
+fn records(path: &std::path::Path) -> Vec<crate::blastinput::fasta_reader::FastaRecord> {
+    let bytes = std::fs::read(path).unwrap();
+    crate::api::read_fasta(
+        crate::api::Program::Psiblast,
+        crate::api::Role::Query,
+        &bytes,
+    )
+    .unwrap()
+}
+
+/// A search of the library in the run `run`, of the words `argv` and the format `outfmt`, for the
+/// records `query`, the first of them the run's query `ordinal` (above 0: a later query batch).
+fn search(
+    run: &mut RunOf,
+    argv: &[&str],
+    outfmt: &str,
+    query: &[crate::blastinput::fasta_reader::FastaRecord],
+    ordinal: usize,
+) -> Searched {
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink, ReportOutputs};
+    let mut args = deltablast(&[argv, &["-outfmt", outfmt]].concat());
+    args.domain_run = run.domain.clone();
+    args.first_query_ordinal = ordinal;
+    let args = args.into_blastp_args().unwrap();
+    let posts = Posts::default();
+    let (mut report, mut stream) = (Vec::new(), posts.clone());
+    let mut later = LaterBatch(posts.clone());
+    let mut outputs = ReportOutputs {
+        formats: vec![FormatOutput {
+            outfmt: outfmt.as_bytes(),
+            sink: OutputSink::Writer(&mut report),
+            refusal: FormatRefusal::FailsCall,
+        }],
+        diagnostics: &mut stream,
+        later_warnings: None,
+        hits: None,
+        observer: match ordinal {
+            0 => None,
+            _ => Some(&mut later),
+        },
+        other_outfmts: &[],
+        html_posts: None,
+    };
+    let end = crate::api::QueryEnd::Input;
+    let subject = args.subject.as_deref().map(records);
+    let result = match subject {
+        Some(subject) => {
+            super::super::run_local(args, query, &end, &subject, "", "", &mut outputs)
+        }
+        None => super::super::run_local_database(
+            args,
+            query,
+            &end,
+            Default::default(),
+            &mut run.db,
+            &mut outputs,
+        ),
+    };
+    drop(outputs);
+    let posts = posts.0.lock().unwrap().clone();
+    Searched {
+        result: result.map_err(|error| format!("{error:#}")),
+        report: String::from_utf8(report).unwrap(),
+        posts: String::from_utf8(posts).unwrap(),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:195-215
+/// The searches of a run (the formats of a library call that need searches of their own) open
+/// `-rpsdb` once, of `-db` and of `-subject`, and each gives what it gives alone.
+#[test]
+fn the_searches_of_a_run_open_the_domain_database_once() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let test = "the_searches_of_a_run_open_the_domain_database_once";
+    if !crate::lib_child_support::in_child(module_path!(), test, &[]) {
+        return;
+    }
+    let openings = || crate::algorithm::common::database::SEARCH_OPENINGS.load(Relaxed);
+    let query = records(SERPIN.as_ref());
+    for rpsdb in [DOMAINS, LISTED, UTF8] {
+        for (subjects, databases) in [(["-db", DBS], 2), (["-subject", SUBJECTS], 1)] {
+            let argv = [&subjects[..], &["-rpsdb", rpsdb]].concat();
+            let mut run = RunOf::new();
+            let mut opened = 0;
+            for outfmt in ["6", "0", "6"] {
+                let label = format!("{argv:?} -outfmt {outfmt}");
+                let before = openings();
+                let alone = search(&mut RunOf::new(), &argv, outfmt, &query, 0);
+                assert_eq!(openings() - before, databases, "{label}: alone");
+                assert_eq!(alone.result, Ok(()), "{label}");
+                assert!(!alone.report.is_empty(), "{label}");
+                let before = openings();
+                let shared = search(&mut run, &argv, outfmt, &query, 0);
+                opened += openings() - before;
+                assert_eq!(shared, alone, "{label}");
+            }
+            assert_eq!(opened, databases, "{argv:?}");
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+// NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
+/// A later query batch of `run_batches`, a search of its own, goes on with the domain database of
+/// the batches before it: the batches write the rows and the posts of one run of their queries,
+/// read one a batch (`BATCH_SIZE=1`), whose lines of an alias file's list and whose warning of a
+/// UTF8String title come once, with `-show_domain_hits` too (`ScopeLines`).
+#[test]
+fn a_later_query_batch_goes_on_with_the_domain_database() {
+    let test = "a_later_query_batch_goes_on_with_the_domain_database";
+    if !crate::lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let serpin = records(SERPIN.as_ref()).remove(0);
+    let other = records("tests/db_search/t5/hd_q1.faa".as_ref()).remove(0);
+    let both = ["-db", "tests/db_search/t5/pdo_none tests/db_search/t5/pds"];
+    for (subjects, rpsdb, queries) in [
+        (["-db", DBS], LISTED, [&serpin, &serpin]),
+        (["-subject", SUBJECTS], LISTED, [&serpin, &serpin]),
+        (["-subject", SUBJECTS], UTF8, [&serpin, &serpin]),
+        (both, UTF8, [&other, &serpin]),
+        (both, UTF8, [&serpin, &other]),
+    ] {
+        for shown in [&[][..], &["-show_domain_hits"]] {
+            let argv = [&subjects[..], &["-rpsdb", rpsdb], shown].concat();
+            let queries = queries.map(Clone::clone);
+            let whole = search(&mut RunOf::new(), &argv, "6", &queries, 0);
+            assert_eq!(whole.result, Ok(()), "{argv:?}");
+            assert!(!whole.posts.is_empty(), "{argv:?}");
+            let mut run = RunOf::new();
+            let first = search(&mut run, &argv, "6", &queries[..1], 0);
+            let later = search(&mut run, &argv, "6", &queries[1..], 1);
+            assert_eq!((&first.result, &later.result), (&Ok(()), &Ok(())), "{argv:?}");
+            assert_eq!(first.report + &later.report, whole.report, "{argv:?}");
+            assert_eq!(first.posts + &later.posts, whole.posts, "{argv:?}");
+        }
+    }
+}
+
+/// A query batch of another run on the held domain database (a session's call after another,
+/// whose first batch opened none) posts what the run's first opening posts.
+#[test]
+fn a_batch_of_another_run_posts_the_opening_again() {
+    let query = records(SERPIN.as_ref());
+    for rpsdb in [LISTED, UTF8] {
+        let argv = ["-subject", SUBJECTS, "-rpsdb", rpsdb];
+        let alone = search(&mut RunOf::new(), &argv, "6", &query, 1);
+        assert!(!alone.posts.is_empty(), "{rpsdb}");
+        let mut run = RunOf::new();
+        search(&mut run, &argv, "6", &query, 0);
+        let same_run = search(&mut run, &argv, "6", &query, 1);
+        assert_ne!(same_run.posts, alone.posts, "{rpsdb}");
+        run.domain.begin_run();
+        let shared = search(&mut run, &argv, "6", &query, 1);
+        assert_eq!(shared, alone, "{rpsdb}");
+    }
+}
+
+/// Puts a new file of `bytes` in the place of `path`, with other times than the old one's (Windows
+/// moves its clock every 16 ms).
+fn replace(path: &std::path::Path, bytes: &[u8]) {
+    std::thread::sleep(std::time::Duration::from_millis(40));
+    let new = path.with_extension("new");
+    std::fs::write(&new, bytes).unwrap();
+    std::fs::rename(&new, path).unwrap();
+}
+
+/// A profile file of `-rpsdb` that changes between two searches is read as it is then: `.freq` is
+/// checked again (`rps_search::volumes::RpsVolumeSetup::open`), `.wcounts` and `.obsr` are each
+/// search's own. A search that fails gives the database back. A changed alias file is one that a
+/// session's next call finds changed (`api::start::HeldStart::begin_call`).
+#[test]
+fn a_changed_file_of_the_domain_database_is_read_again() {
+    use crate::utils::files_read::{self, FilesRead};
+    let dir = crate::utils::test_dir::TempDir::unique("delta-changed-files");
+    for entry in std::fs::read_dir("tests/db_search/delta").unwrap() {
+        let path = entry.unwrap().path();
+        if path.file_stem().is_some_and(|stem| stem == "deltatest") {
+            std::fs::copy(&path, dir.join(path.file_name().unwrap())).unwrap();
+        }
+    }
+    let alias = dir.join("al.pal");
+    std::fs::write(&alias, "TITLE al\nDBLIST deltatest\n").unwrap();
+    let rpsdb = dir.join("al");
+    let argv = ["-db", DBS, "-rpsdb", rpsdb.to_str().unwrap()];
+    let query = records(SERPIN.as_ref());
+    let files: std::sync::Arc<FilesRead> = Default::default();
+    let _files = files_read::enter(Some(files.clone()));
+    let mut run = RunOf::new();
+    let sound = search(&mut run, &argv, "6", &query, 0);
+    assert_eq!(sound.result, Ok(()));
+    for extension in ["freq", "wcounts", "obsr"] {
+        let path = dir.join("deltatest").with_extension(extension);
+        let bytes = std::fs::read(&path).unwrap();
+        let mut damaged = bytes.clone();
+        damaged[..4].fill(0xff);
+        replace(&path, &damaged);
+        let alone = search(&mut RunOf::new(), &argv, "6", &query, 0);
+        assert!(alone.result.is_err(), "{extension}: the magic number");
+        assert_eq!(
+            search(&mut run, &argv, "6", &query, 0),
+            alone,
+            "{extension}"
+        );
+        assert!(
+            run.domain.held().database.holds_database(),
+            "{extension}: given back"
+        );
+        replace(&path, &bytes);
+        assert_eq!(
+            search(&mut run, &argv, "6", &query, 0),
+            sound,
+            "{extension}: sound again"
+        );
+    }
+    files.forget();
+    search(&mut RunOf::new(), &argv, "6", &query, 0);
+    assert!(!files.changed());
+    replace(&alias, b"TITLE another\nDBLIST deltatest\n");
+    assert!(files.changed(), "the alias file");
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:244-259
+/// A search of records opens `-rpsdb` with the settings of its run's start (`DomainRun`), and its
+/// reports are the command line's; one without settings fails, also where `-show_domain_hits` opens
+/// the database before the prolog.
+#[test]
+fn a_subject_search_takes_the_settings_of_its_run() {
+    let dir = crate::utils::test_dir::TempDir::unique("delta-subject-settings");
+    let query = records(SERPIN.as_ref());
+    for shown in [&[][..], &["-show_domain_hits"]] {
+        let argv = [&["-subject", SUBJECTS, "-rpsdb", DOMAINS][..], shown].concat();
+        let mut without = RunOf::new();
+        without.domain = Default::default();
+        let failed = search(&mut without, &argv, "0", &query, 0);
+        assert_eq!(
+            failed.result,
+            Err("LOSAT internal error: deltablast has no application settings".to_string()),
+            "{shown:?}"
+        );
+        for outfmt in ["0", "6"] {
+            let out = dir.join("report");
+            let words = ["-outfmt", outfmt, "-out", out.to_str().unwrap()];
+            let args = deltablast(&[&argv[..], &words].concat());
+            crate::algorithm::deltablast::run(args, Default::default()).unwrap();
+            let found = search(&mut RunOf::new(), &argv, outfmt, &query, 0);
+            assert_eq!(found.result, Ok(()), "{shown:?} -outfmt {outfmt}");
+            let report = std::fs::read_to_string(&out).unwrap();
+            assert_eq!(found.report, report, "{shown:?} -outfmt {outfmt}");
+        }
+    }
+}

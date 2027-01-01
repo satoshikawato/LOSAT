@@ -465,8 +465,6 @@ impl RpsPrelim<'_> {
                 subject_offset: ungapped.s_start,
                 subject_end: ungapped.s_start + ungapped.length,
                 score: ungapped.score,
-                query_frame: 0,
-                query_length: profile_length as i32,
                 query_context_offset: query_start,
                 subject_frame_sign: 0,
             };
@@ -539,8 +537,6 @@ impl RpsPrelim<'_> {
                     subject_offset: hsp.subject_start,
                     subject_end: hsp.subject_end,
                     score: hsp.raw_score,
-                    query_frame: 0,
-                    query_length: profile_length as i32,
                     query_context_offset: query_start,
                     subject_frame_sign: 0,
                 },

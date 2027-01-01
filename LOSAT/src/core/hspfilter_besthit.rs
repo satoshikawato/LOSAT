@@ -32,6 +32,8 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use crate::core::blast_util::ncbi_int4_from_double;
+use crate::utils::x_mapped::x_free_exact;
+use crate::utils::x_order::x_sort_stable_by_order;
 
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/hspfilter_besthit.h:80-91
 /// The defaults of the two options: an option that is not given takes this value when the
@@ -316,10 +318,10 @@ impl<H> BestHitLists<H> {
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_besthit.c:88-186
     fn rebuild(&mut self, query: usize) {
-        let list = std::mem::take(&mut self.lists[query]);
+        let mut list = std::mem::take(&mut self.lists[query]);
         let mut grouped: Vec<Vec<LinkedHspBh>> = Vec::new();
         let mut position: HashMap<u32, usize> = HashMap::new();
-        for entry in list {
+        for entry in list.drain(..) {
             match position.get(&entry.sid) {
                 Some(&at) => grouped[at].push(entry),
                 None => {
@@ -330,9 +332,15 @@ impl<H> BestHitLists<H> {
         }
         // Each insertion goes before the HSPs of the same start: the order of the insertions
         // reversed, then sorted (stably) by start.
-        let mut rebuilt: Vec<LinkedHspBh> = grouped.into_iter().flatten().collect();
+        // No NCBI counterpart: the list's own array takes them, and the arrays grown by `push` are freed
+        // without raising glibc's threshold (`x_free_exact`).
+        let mut rebuilt = list;
+        for hsps in &mut grouped {
+            rebuilt.append(hsps);
+            x_free_exact(hsps);
+        }
         rebuilt.reverse();
-        rebuilt.sort_by_key(|entry| entry.key_begin);
+        x_sort_stable_by_order(&mut rebuilt, |a, b| a.key_begin.cmp(&b.key_begin));
         for entry in &mut rebuilt {
             entry.begin = i64::from(entry.key_begin);
             entry.end = entry.begin + i64::from(entry.len);
@@ -355,13 +363,13 @@ impl<H> BestHitLists<H> {
     ) -> Vec<(usize, BestHitQuery<H>)> {
         let lists = std::mem::take(&mut self.lists);
         let mut out = Vec::new();
-        for (query, list) in lists.into_iter().enumerate() {
+        for (query, mut list) in lists.into_iter().enumerate() {
             if list.is_empty() {
                 continue;
             }
             let mut lists: BestHitQuery<H> = Vec::new();
             let mut position: HashMap<u32, usize> = HashMap::new();
-            for entry in list {
+            for entry in list.drain(..) {
                 let hsp = self.hsps[entry.hsp]
                     .take()
                     .expect("an HSP is in one list once");
@@ -373,11 +381,15 @@ impl<H> BestHitLists<H> {
                     }
                 }
             }
+            // No NCBI counterpart: the lists grown by `push` are freed without raising glibc's
+            // threshold.
+            x_free_exact(&mut list);
             for (_, hsps) in &mut lists {
-                hsps.sort_by(&mut cmp);
+                x_sort_stable_by_order(hsps, &mut cmp);
             }
             out.push((query, lists));
         }
+        x_free_exact(&mut self.hsps);
         out
     }
 }

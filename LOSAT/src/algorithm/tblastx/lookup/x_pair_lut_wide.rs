@@ -1263,8 +1263,8 @@ impl XPairLutQuery {
     // as the backbone holds, and a pool of their own).
     /// `x_build_tables_wide` with stripes of `2^stripe_bits` cells where given, the tasks on `on`,
     /// tables compacted only where `compactable`, the lists in buffers of `buffers` where given
-    /// (`x_wide_buffers`), else in `Vec`s of their own, and the backbones and overflow arrays
-    /// carved from `regions` where given (`utils/x_regions.rs`), else, with `buffers`, the full
+    /// (`x_wide_buffers`), else in `Vec`s of their own, and the backbones, overflow arrays and cell
+    /// maps carved from `regions` where given (`utils/x_regions.rs`), else, with `buffers`, the full
     /// table's from its blocks (`XWideBlocks`), else vectors of their own size.
     fn x_build_tables_wide_with(
         &self,
@@ -1410,8 +1410,9 @@ impl XPairLutQuery {
         // and its parts of the stripes, cells ascending.
         let pv_size = x_pv_words(backbone_size, compute_mask(word_length, charsize));
         // Where the backbones and overflow arrays lie (`utils/x_regions.rs` module doc): a batch's
-        // group tables in its regions; a full table, with the pool, in its blocks (kept from a
-        // dropped table or new, `XWideBlocks`); else vectors of their own size.
+        // group tables in its regions, with their cell maps; a full table, with the pool, in its
+        // blocks (kept from a dropped table or new, `XWideBlocks`); else vectors of their own
+        // size.
         let full_blocks = buffers.filter(|_| regions.is_none()).map(|b| b.blocks);
         let mut built: Vec<XWideTable> = (0..groups)
             .map(|t| {

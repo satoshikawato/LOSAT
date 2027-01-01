@@ -1190,8 +1190,8 @@ fn lut_direct_tables(
     on_pool: bool,
 ) -> Vec<XGroup> {
     let to_group = XGroup::from_direct;
-    // The batch's backbones and overflow arrays, carved from regions of their own and returned
-    // together at the seed release, wherever the thread timing put blocks around them
+    // The batch's backbones, overflow arrays and cell maps, carved from regions of their own and
+    // returned together at the seed release, wherever the thread timing put blocks around them
     // (utils/x_regions.rs).
     let regions = XRegions::new();
     #[cfg(all(

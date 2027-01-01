@@ -4,11 +4,12 @@
 //! NCBI's scan (c++/src/algo/blast/core/blast_aascan.c:48-131, `s_BlastAaScanSubject`, kept as
 //! `blast_aascan.rs` `s_blast_aa_scan_subject`) walks the subject's ranges with
 //! `s_DetermineScanningOffsets` (masksubj.inl:43-58) and tests the presence-vector bit of every
-//! word of a range. Here each range is scanned by tblastn's branch-free loop
-//! (`tblastx/x_aascan_bf.rs` `x_scan_one_range_bf`; its module text gives how
-//! it keeps NCBI's pairs and its stop for room). The ranges are walked as NCBI walks them and the
-//! room left after the earlier ranges of a call is passed on, so every call returns NCBI's pairs
-//! and `s_range`. The offset array must have `X_SCAN_BF_SLACK` entries after `array_size`
+//! word of a range. Here each range of a full table is scanned by tblastn's branch-free loop
+//! (`tblastx/x_aascan_bf.rs` `x_scan_one_range_bf`; its module text gives how it keeps NCBI's pairs
+//! and its stop for room), and each range of a compacted table, as the unit path's are, by
+//! `x_scan_subject_map` (LOSAT_X_TBXCELLMAP, below). The ranges are walked as NCBI walks them and
+//! the room left after the earlier ranges of a call is passed on, so every call returns NCBI's
+//! pairs and `s_range`. The offset array must have `X_SCAN_BF_SLACK` entries after `array_size`
 //! (`x_offset_pairs_len`); the entries past the returned count are not part of the result.
 //!
 //! The branch-free loop gains where the presence bit is set at a hard-to-predict share of the
@@ -21,23 +22,25 @@
 //! 2 and 5 kb (presence density 0.16-0.29 of the cells), 0.81 at 10 kb (0.37), 0.91 at 20 kb
 //! (0.44), 0.98 at 40 kb (0.49), 1.000 at 80 kb (0.51), 1.004-1.007 from 160 kb (0.53).
 //!
-//! A group table of the unit path that this loop scans keeps only its cells with entries
-//! (`x_compact`; `x_pair_par.rs` `XGroup::new`): every group had a backbone of 28,540 cells of 16
-//! bytes, and on short query groups (50 cDNAs against a genome: entries in 8-50 % of the cells)
-//! those were most of the batch's memory. The reference frame loop's table keeps its full backbone.
+//! A group table of the unit path that is scanned without the branch keeps only its cells with
+//! entries (`x_compact`; `x_pair_par.rs` `XGroup::new`): every group had a backbone of 28,540 cells
+//! of 16 bytes, and on short query groups (50 cDNAs against a genome: entries in 8-50 % of the
+//! cells) those were most of the batch's memory. The reference frame loop's table keeps its full
+//! backbone.
 //!
 //! LOSAT_X_TBXCELLMAP (in the strict set; always, wherever a compacted table is scanned): such a
 //! table comes with a map from a word's index to its cell's number (`XCellIndex`), and
 //! `x_scan_subject_map` scans it: the table indexes of a block of `X_BLOCK` words first, in a loop
-//! without memory reads but the letters (the compiler makes vector code of it on every target);
-//! then one map load a word, which is both the candidate test and the cell; then the copy, which
-//! takes up to eight hits of a candidate without a branch, from the cell or from its run in the
-//! overflow array. `=0` keeps the presence vector's rank instead of the map, and
-//! `x_scan_subject_compact` scans: candidates from the presence vector as on a full table, and the
-//! cell of a candidate's index from the rank and a bit count, with a branch on where its hits are.
-//! Both give the pairs, the return value and the `s_range` of NCBI's scan on every call. The map
-//! takes 2 bytes a word of the backbone (64 KiB at `-word_size 3`), 4 where more cells are kept
-//! than 16 bits number (only `-word_size 4` has so many), the rank 4 bytes for 32 words.
+//! without memory reads but the letters (the compiler makes vector code of it on x86-64, aarch64
+//! and wasm32 with simd128); then one map load a word, which is both the candidate test and the
+//! cell; then the copy, which takes up to eight hits of a candidate without a branch, from the cell
+//! or from its run in the overflow array. `=0` keeps the presence vector's rank instead of the map,
+//! and `x_scan_subject_compact` scans: candidates from the presence vector as on a full table, and
+//! the cell of a candidate's index from the rank and a bit count, with a branch on where its hits
+//! are. Both give the pairs, the return value and the `s_range` of NCBI's scan on every call. The
+//! map takes 2 bytes for every index the word's bits can give, 5 bits a letter (64 KiB at
+//! `-word_size 3`), 4 where more cells are kept than 16 bits number (only `-word_size 4` has so
+//! many), the rank 4 bytes for 32 indexes.
 //!
 //! The switch is read once; it is in the strict set (`utils/xswitch.rs`: on by default, `=0`
 //! turns it off). It acts on the scans of the unit path (`x_pair_par.rs`)
@@ -344,10 +347,9 @@ pub fn print_summary() {
 
 // No NCBI counterpart: NCBI's backbone has a cell for every word, at the word's index.
 /// How the scan finds the cell of a word's index in a table's backbone.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum XCellIndex {
     /// A table of the full backbone: cell `i` is the one of index `i`.
-    #[default]
     Full,
     /// A compacted table (`x_compact`) with LOSAT_X_TBXCELLMAP off: the presence-vector rank
     /// (`x_rank`).

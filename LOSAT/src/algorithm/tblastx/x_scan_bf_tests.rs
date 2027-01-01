@@ -411,12 +411,14 @@ fn x_scan_map_equals_ncbi_scan_on_made_tables() {
         }
         let longest = lookup.longest_chain as usize;
         for len in [word, 255 + word - 1, 256 + word - 1, 257 + word - 1, 1_500] {
-            // Words with a cell, the last cell's among them, and letters up to 31 at random.
+            // Words with a cell, the last cell's among them, and letters at random: codes up to 31,
+            // and any byte, whose high bits reach the letters before it in NCBI's index.
             let mut subject: Vec<u8> = Vec::new();
             while subject.len() < len {
-                match rng.below(4) {
+                match rng.below(5) {
                     0 => subject.push(rng.below(32) as u8),
                     1 => subject.extend(vec![31u8; word]),
+                    2 => subject.push(rng.below(256) as u8),
                     _ => {
                         let index = indexes[rng.below(kept)];
                         subject.extend((0..word).rev().map(|j| ((index >> (5 * j)) & 31) as u8));

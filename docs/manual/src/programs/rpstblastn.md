@@ -36,6 +36,7 @@ Writes `-outfmt` `0`–`16`, `18`, and `20` as in [rpsblast](rpsblast.md#output)
 ## Differences from NCBI BLAST+
 
 - Inputs that trigger undefined behavior in NCBI are refused ([decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md)).
+- Every hit shows the profile that was hit—rather than looking it up again by ID as NCBI BLAST+ does—in every output format ([each hit shows the sequence that was hit](../differences.md#each-hit-shows-the-sequence-that-was-hit)).
 
 ## What LOSAT refuses
 

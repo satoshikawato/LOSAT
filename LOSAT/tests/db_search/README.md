@@ -3367,7 +3367,8 @@ refusal; the sequence-reading fields without a subject-block field, such as `sse
 (`pdbchain/q_pdbonly_two.faa`, `-max_target_seqs 1`) write the first query's report before the second query's row
 stops; `db.pdbchain.nonly.tblastn.6sseq_minus` reads the letters of a minus-strand row before its frame, so it stops at
 the same exception), no outfmt 18 row; `-show_gis` prints a GI that NCBI never set in a description line (refused where a line
-of such a subject is printed: row `db.pdbchain.only.blastp.0gs`; `-num_descriptions 0` prints none, `.0g`).
+of such a subject is printed, but not in `blastp`, which writes the line of the sequence itself: row
+`db.pdbchain.only.blastp.0gs`; `-num_descriptions 0` prints none, `.0g`).
 `pdbchain/pdbnorm` (line RG-KB item 12, review 1; rows `db.pdbchain.norm.*`) holds six records whose only Seq-id is a pdb
 one written whole (molecule, chain, release date `rel` as a Date-std, chain-id), each with a taxid of `-taxid_map`
 (9606 or 10090; the organism report rows take `BLASTDB=tests/seqdb/taxdb/good`): `1ab6` (a lower-case molecule)
@@ -5139,7 +5140,8 @@ sections above say what NCBI's own run writes for such a row (another record's t
 joined with the next one, a stop at a database without an accession table, the line `Error pre-fetching sequence data`), or that LOSAT
 refuses the search, the row's frozen bytes are now those of NCBI's run in which each hit is found as itself: parts `ncbi-own:` and
 `ncbi-changed:` of the row's covers cell (`db_search_manifest/README.md`). 718 rows that tested the same thing as a row that is left
-were taken out and 508 were frozen again (six of them as NCBI's own run writes them too), so a BLASTP or RPSBLAST row named above may
+were taken out and 515 were frozen again (six of them as NCBI's own run writes them too); 16
+more are refusals now, since LOSAT goes on where NCBI stopped and meets a database that it refuses. So a BLASTP or RPSBLAST row named above may
 be gone, or have lost its `.reject` ending; the rows of the other programs are as they were.
 
 - `of1/self1_q.fa`, `of1/lo24_q.fa`, `of1/lp17_q.fa`, `of1/lp20_q.fa`, `of1/lp58_q.fa`, `of1/selfseg3_q.fa`, `x7s7/v_lat_q.fa`: copies of

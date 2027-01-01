@@ -43,9 +43,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::library_examples::example_binary;
+use crate::support::{clean, fixture, scratch, test_file, TempPath};
 
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/archive_replaced")
+    test_file("archive_replaced")
 }
 
 /// One row of the table.
@@ -110,10 +111,8 @@ fn runs_here(case: &Case) -> bool {
 /// A directory where the rows run: `in/` of the fixtures with the database under `in/dé/`, the
 /// WindowMasker counts under `in/wé/` and (Unix) `in/w\x01/`, `tests/db_search/paja` under `in/d/`
 /// and (Unix) `in/d\x01/` and the XML PSSM `in/ps9_xml_dl_base.xml`, made for `tag` once per run.
-fn run_directory(tag: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("archive_replaced-{tag}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+fn run_directory(tag: &str) -> TempPath {
+    let dir = scratch(&format!("archive_replaced-{tag}"));
     let input = dir.join("in");
     fs::create_dir_all(&input).unwrap();
     for entry in fs::read_dir(fixtures().join("in")).unwrap() {
@@ -140,14 +139,13 @@ fn run_directory(tag: &str) -> PathBuf {
     }
     // The psiblast rows' database `tests/db_search/paja` under `in/d/` and (Unix) `in/d\x01/`,
     // and their XML PSSM.
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let mut paja = vec!["d"];
     if cfg!(unix) {
         paja.push("d\u{1}");
     }
     for name in paja {
         fs::create_dir_all(input.join(name)).unwrap();
-        for entry in fs::read_dir(tests.join("db_search")).unwrap() {
+        for entry in fs::read_dir(test_file("db_search")).unwrap() {
             let entry = entry.unwrap();
             if entry.file_name().to_string_lossy().starts_with("paja.") {
                 fs::copy(entry.path(), input.join(name).join(entry.file_name())).unwrap();
@@ -155,7 +153,7 @@ fn run_directory(tag: &str) -> PathBuf {
         }
     }
     fs::copy(
-        tests.join("fixtures/pssm/ps9_xml_dl_base.xml"),
+        fixture("pssm/ps9_xml_dl_base.xml"),
         input.join("ps9_xml_dl_base.xml"),
     )
     .unwrap();
@@ -203,26 +201,7 @@ fn run_once(binary: &Path, case: &Case, dir: &Path, one: Option<fs::File>) -> St
         let _ = fs::remove_file(dir.join(file(ext)));
     }
     let mut command = Command::new(binary);
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        // The worker log stays: only a build with the `blastx-worker-probe` feature (the gate's)
-        // reads it, and it selects nothing.
-        if (text.starts_with("LOSAT_") && text != "LOSAT_BLASTX_WORKER_LOG")
-            || text.starts_with("NCBI")
-            || text.starts_with("BLAST")
-            || matches!(
-                text.as_ref(),
-                "ARCHIVE_FORMAT"
-                    | "BATCH_SIZE"
-                    | "DIAG_POST_LEVEL"
-                    | "PRE_FETCH_SEQS_LIMIT"
-                    | "CHUNK_SIZE"
-                    | "OVERLAP_CHUNK_SIZE"
-            )
-        {
-            command.env_remove(&name);
-        }
-    }
+    clean(&mut command);
     command.env("BLAST_USAGE_REPORT", "false");
     for (name, value) in &case.env {
         command.env(name, value);
@@ -387,7 +366,6 @@ fn rows_that_differ(binary: &Path, tag: &str, library: bool) -> Vec<String> {
         }
     }
     assert!(ran > 30, "{ran} rows ran");
-    let _ = fs::remove_dir_all(&dir);
     differ
 }
 

@@ -9,14 +9,6 @@ fn volume_numbers_have_at_least_two_digits() {
 }
 
 #[test]
-fn dir_entry_name_is_the_part_after_the_last_separator() {
-    assert_eq!(dir_entry_name(b"in/pmv.00"), b"pmv.00");
-    assert_eq!(dir_entry_name(b"pmv.00"), b"pmv.00");
-    assert_eq!(dir_entry_name(b"a/b/"), b"");
-    assert_eq!(dir_entry_name(b""), b"");
-}
-
-#[test]
 fn filter_keys_are_ncbis() {
     assert_eq!(FilterType::None.key(), "");
     assert_eq!(FilterType::GiList.key(), "GILIST");

@@ -1,20 +1,11 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 const ALPHABETS: [Alphabet; 3] = [
     Alphabet::Protein,
     Alphabet::NucleotideGaps,
     Alphabet::Nucleotide,
 ];
-
-fn xorshift64() -> impl FnMut() -> u64 {
-    let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
-    move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    }
-}
 
 /// The residue test of each alphabet is its switch's (`actions()[byte] >= RESIDUE_MIN`) for every
 /// byte, and the switch stores a residue as the byte in upper case.
@@ -88,14 +79,14 @@ fn residue_runs_match_the_byte_by_byte_scan() {
                 }
             }
         }
-        let mut next = xorshift64();
+        let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
         const RESIDUES: &[u8] = b"ACGTNacgtnRYKMBDHVWSUEFILPQXZ*-";
         for _ in 0..3000 {
-            let len = (next() % 300) as usize;
+            let len = random.below(300);
             let line: Vec<u8> = (0..len)
-                .map(|_| match next() % 64 {
-                    0 => next() as u8,
-                    _ => RESIDUES[(next() % RESIDUES.len() as u64) as usize],
+                .map(|_| match random.next() % 64 {
+                    0 => random.next() as u8,
+                    _ => random.pick(RESIDUES),
                 })
                 .collect();
             assert_eq!(
@@ -187,14 +178,14 @@ fn data_line_counts_match_the_loop() {
                 }
             }
         }
-        let mut next = xorshift64();
+        let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
         const BYTES: &[u8] = b"ACGTNacgtnRYKMBDHVWSUEFILPQXZ*- ;0912\t";
         for _ in 0..5000 {
-            let len = (next() % 71) as usize;
+            let len = random.below(71);
             let line: Vec<u8> = (0..len)
-                .map(|_| match next() % 16 {
-                    0 => next() as u8,
-                    _ => BYTES[(next() % BYTES.len() as u64) as usize],
+                .map(|_| match random.next() % 16 {
+                    0 => random.next() as u8,
+                    _ => random.pick(BYTES),
                 })
                 .collect();
             assert_eq!(

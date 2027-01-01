@@ -4,20 +4,7 @@ use crate::algorithm::tblastx::lookup::build_ncbi_lookup_for_profile;
 use crate::algorithm::tblastx::translation::QueryFrame;
 use crate::config::ScoringMatrix;
 use crate::stats::lookup_protein_params_ungapped;
-
-struct XorShift(u64);
-
-impl XorShift {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
-}
+use crate::utils::random_tests::Random;
 
 const AMINO: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
 
@@ -219,7 +206,7 @@ fn calls_of<T: XCand>(
 #[test]
 fn x_scan_byte_equals_ncbi_scan_on_random_subjects() {
     RESUMED.with(|r| r.set(0));
-    let mut rng = XorShift(0x2545_f491_4f6c_dd1d);
+    let mut rng = Random::xorshift(0x2545_f491_4f6c_dd1d);
     // (vector, run, step): the plain loops, the vector forms with `list`, those with the chain runs
     // (LOSAT_X_CHAINRUN), and the list by masks (LOSAT_X_LISTSTEP, the default) with and without
     // the runs. Each with every list entry (`ENTRIES`, LOSAT_X_COPYHOLD).
@@ -339,7 +326,7 @@ fn x_scan_byte_equals_ncbi_scan_on_random_subjects() {
 // `x_table_presence` builds the bytes of the tables taken and of no other.
 #[test]
 fn table_takes_follows_the_presence_bytes() {
-    let mut rng = XorShift(0x2545_f491_4f6c_dd1d);
+    let mut rng = Random::xorshift(0x2545_f491_4f6c_dd1d);
     let modes = [
         XScanByte::Off,
         XScanByte::On { vector: false },
@@ -386,7 +373,7 @@ fn table_takes_follows_the_presence_bytes() {
 // presence bytes are the bits of `pv`.
 #[test]
 fn indexes_and_presence_equal_the_rolled_index_and_pv() {
-    let mut rng = XorShift(0x9e37_79b9_7f4a_7c15);
+    let mut rng = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     let letters: Vec<u8> = (0..X_BLOCK + 2).map(|_| rng.next() as u8).collect();
     // Test protein: the first residues of E. coli AsnA (RefSeq NP_418200.1).
     let lookup = lookup_for(&[b"MKTAYIAKQRQISFVKSHFSRQ".to_vec()], 11);
@@ -443,6 +430,24 @@ fn indexes_and_presence_equal_the_rolled_index_and_pv() {
     }
 }
 
+// No NCBI counterpart: which form of LOSAT's scan runs.
+/// The build for WebAssembly takes the vector forms for every table: the other tests run them only
+/// where they are detected, and with the plain loops no report would differ.
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#[test]
+fn wasm_scans_with_the_vector_forms() {
+    assert!(vector_detected());
+    for name in [
+        "LOSAT_X_TBNSCANBYTE",
+        "LOSAT_X_BXSCANBYTE",
+        "LOSAT_X_TBXSCANBYTE",
+    ] {
+        assert_eq!(x_mode(name), XScanByte::On { vector: true }, "{name}");
+    }
+    let tblastx = crate::algorithm::tblastx::x_scan_bf::x_tbx_scan_byte();
+    assert_eq!(tblastx, XScanByte::On { vector: true });
+}
+
 /// `candidates_vector` (listing by masks when `step`) when `vector` (the caller asked
 /// `vector_detected`), else `candidates`, with the list entry `T` of the block that starts
 /// at `block_first`, after checking that every presence byte is 0 or 1 (the list forms'
@@ -462,7 +467,8 @@ fn run_candidates<T: XCand>(
     );
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "aarch64", target_endian = "little")
+        all(target_arch = "aarch64", target_endian = "little"),
+        all(target_arch = "wasm32", target_feature = "simd128")
     ))]
     if vector {
         assert!(vector_detected(), "vector forms on a CPU without them");
@@ -530,7 +536,7 @@ fn listed(
 // eight bytes.
 #[test]
 fn list_forms_equal_the_presence_bytes_at_every_density() {
-    let mut rng = XorShift(0x6a09_e667_f3bc_c908);
+    let mut rng = Random::xorshift(0x6a09_e667_f3bc_c908);
     let forms = list_forms();
     let mut seen = [false; 1 << 8];
     let mut presence = Box::new([0u8; X_MASK + 1]);
@@ -591,7 +597,8 @@ fn list_forms_equal_the_presence_bytes_at_every_density() {
 // its set bits in ascending order (a walk over the bits), then zeros.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "aarch64", target_endian = "little")
+    all(target_arch = "aarch64", target_endian = "little"),
+    all(target_arch = "wasm32", target_feature = "simd128")
 ))]
 #[test]
 fn mask_positions_are_the_set_bits_of_every_mask() {
@@ -620,7 +627,7 @@ fn mask_positions_are_the_set_bits_of_every_mask() {
 // at that word on every call).
 #[test]
 fn the_last_overflow_chain_is_copied_exactly() {
-    let mut rng = XorShift(0x5851_f42d_4c95_7f2d);
+    let mut rng = Random::xorshift(0x5851_f42d_4c95_7f2d);
     let mut tails = 0usize;
     for case in 0..64 {
         let queries: Vec<Vec<u8>> = (0..1 + case % 5)
@@ -761,7 +768,7 @@ fn wide_held<'a>(held: &XScanHeldOf<'a, u16>, block_first: usize) -> XScanHeldOf
 // small cells (`copy_exits`), chains past a run and chains too near the overflow array's end.
 #[test]
 fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
-    let mut rng = XorShift(0x4f1b_bcdc_bfa5_3e0b);
+    let mut rng = Random::xorshift(0x4f1b_bcdc_bfa5_3e0b);
     // (vector, run), each with every list entry (`ENTRIES`, LOSAT_X_COPYHOLD).
     let forms: Vec<(bool, bool)> = if vector_detected() {
         vec![(false, false), (true, false), (true, true)]
@@ -785,12 +792,12 @@ fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
             if rng.below(10) < small_tenths {
                 cell.num_used = 1 + rng.below(AA_HITS_PER_CELL) as i32;
                 for e in &mut cell.entries {
-                    *e = rng.below(100_000) as i32;
+                    *e = rng.below(100_000_i32);
                 }
             } else {
-                cell.num_used = 4 + rng.below(61) as i32;
+                cell.num_used = 4 + rng.below(61_i32);
                 cell.set_cursor(overflow.len());
-                overflow.extend((0..cell.num_used).map(|_| rng.below(100_000) as i32));
+                overflow.extend((0..cell.num_used).map(|_| rng.below(100_000_i32)));
             }
         }
         // In cases 0-3 of every 8 (each share of small cells, with and without the -1 entries
@@ -805,7 +812,7 @@ fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
             {
                 let hits = 4 + rng.below(X_CHAIN_RUN - 4);
                 last.num_used = hits as i32;
-                overflow.resize_with(last.cursor() + hits, || rng.below(100_000) as i32);
+                overflow.resize_with(last.cursor() + hits, || rng.below(100_000_i32));
             }
         }
         if case % 2 == 0 {
@@ -990,7 +997,7 @@ fn presence_bytes_are_rebuilt_for_another_table() {
 // not (0.54), and `XScanByte::Sparse` scans only the sparse one this way.
 #[test]
 fn one_protein_makes_a_sparse_table_and_many_do_not() {
-    let mut rng = XorShift(0x0bad_5eed_1234_5678);
+    let mut rng = Random::xorshift(0x0bad_5eed_1234_5678);
     let mut protein = || -> Vec<u8> { (0..400).map(|_| AMINO[rng.below(AMINO.len())]).collect() };
     let one = Arc::new(lookup_for(&[protein()], 13));
     let many = Arc::new(lookup_for(
@@ -1015,7 +1022,7 @@ fn one_protein_makes_a_sparse_table_and_many_do_not() {
 // (module text), so every form gives the reference scan's pairs and `s_range[1]` on such bytes.
 #[test]
 fn x_scan_byte_equals_ncbi_scan_on_letters_past_the_alphabet() {
-    let mut rng = XorShift(0x0bad_5eed_1234_5678);
+    let mut rng = Random::xorshift(0x0bad_5eed_1234_5678);
     let forms = with_entries(if vector_detected() {
         &[
             (false, false, false),

@@ -183,7 +183,12 @@ impl Search {
         let query = match inputs.query_file {
             Some(file @ QueryFile::Pssm(_)) => (PSSM, file.path().as_os_str()),
             Some(file @ QueryFile::Alignment(_)) => (MSA, file.path().as_os_str()),
-            None if inputs.opening && names_alignment(&self.argv) => some_alignment(),
+            None if inputs.opening
+                && self.program == Program::Psiblast
+                && names_alignment(&self.argv) =>
+            {
+                some_alignment()
+            }
             None => (QUERY, OsStr::new(inputs.query_name)),
         };
         let subject_flag = if inputs.database { DATABASE } else { SUBJECT };
@@ -207,12 +212,12 @@ impl Search {
         parse_for_some_inputs(self.program, &self.argv).expect("validated argv")
     }
 
-    /// The inputs of the search that opens the database `name` for a session (`api::open_session`):
-    /// no query, given as what the argv's options need, as `validate` checks an argv before its
-    /// inputs are known (`parse_for_some_inputs`): query records, or for psiblast's
-    /// `-msa_master_idx` and `-ignore_msa_master` an alignment (`Search::words`), whose file no
-    /// opening reads. `Search::command` leaves out what only some calls refuse
-    /// (`leave_to_the_calls`).
+    /// The inputs of the search that opens the database `name` for a session (`api::open_session`)
+    /// or for its names alone (`api::resolve_database`): no query, given as what the argv's options
+    /// need, as `validate` checks an argv before its inputs are known (`parse_for_some_inputs`):
+    /// query records, or for psiblast's `-msa_master_idx` and `-ignore_msa_master` an alignment
+    /// (`Search::words`), whose file no opening reads. `Search::command` leaves out what only some
+    /// calls refuse (`leave_to_the_calls`).
     pub(super) fn opening<'a>(&self, name: &'a str) -> Inputs<'a> {
         Inputs {
             opening: true,
@@ -353,20 +358,20 @@ const DATABASE: &str = "-db";
 pub(crate) const IN_MEMORY: &[&str] =
     &["query", "subject", "phi_pattern", "import_search_strategy"];
 
-/// The options of the words of a session's opening (`Search::opening`) that name no file and no
-/// records: its queries are those of the calls.
+/// The options of the words of an opening (`Search::opening`) that name no file and no records: a
+/// session's queries are those of its calls, a resolution has none.
 pub(crate) const OPENING_QUERIES: &[&str] = &["query", "in_msa"];
 
-/// The words with which `parse_for_some_inputs` and a session's opening parse the options of an
-/// alignment: a name, whose file nothing reads.
+/// The words with which `parse_for_some_inputs` and an opening (`Search::opening`) parse the
+/// options of an alignment: a name, whose file nothing reads.
 fn some_alignment() -> (&'static str, &'static OsStr) {
     (MSA, OsStr::new("alignment"))
 }
 
 // No NCBI counterpart: NCBI's application knows its query and its format before it opens its
 // database.
-/// Takes from the arguments `commands` of a session's opening (`Search::opening`) what only some
-/// calls refuse, so that the opening refuses what every call refuses and nothing else. Each call
+/// Takes from the arguments `commands` of an opening (`Search::opening`) what only some calls of a
+/// session refuse, so that the opening refuses what every call refuses and nothing else. Each call
 /// checks every option for its own queries and formats.
 ///
 /// What the queries decide before the database is open:
@@ -395,8 +400,8 @@ fn leave_to_the_calls(commands: &mut Commands) {
                 args.xdrop_ungap = None;
             }
         }
-        Commands::Rpsblast(_)
-        | Commands::Deltablast(_)
+        Commands::Rpsblast(args) => args.html = false,
+        Commands::Deltablast(_)
         | Commands::Rpstblastn(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => {
@@ -436,9 +441,14 @@ fn parse_for_some_inputs(program: Program, argv: &[String]) -> Result<Commands, 
         (Program::Psiblast, false) => vec![records, alignment],
         _ => vec![records],
     };
+    // rpsblast's parser knows no `-subject`: its error would hide the argv's own.
+    let subject_flags: &[&str] = match program {
+        Program::Rpsblast => &[DATABASE],
+        _ => &[SUBJECT, DATABASE],
+    };
     let mut first_error = None;
     for query in queries {
-        for subject_flag in [SUBJECT, DATABASE] {
+        for &subject_flag in subject_flags {
             let words = call_words(query, Some([subject_flag, "subject"]), None, argv, &[]);
             match parse(program, argv, words, &DiagTarget::Stderr, None) {
                 Ok(commands) => return Ok(commands),

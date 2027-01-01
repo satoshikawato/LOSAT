@@ -23,51 +23,9 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3447-3449,3525-3529
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::OnceLock;
+use std::path::Path;
 
-mod temp_support;
-use temp_support::{worker_log_if_unset, TempFile};
-
-/// The switches that joined the default set on 2026-10-17 (perf/perfmb-default-bundle), each
-/// `0`, the default before, unless the search sets it: every search here runs as it was written,
-/// with the switches off that it does not name (the default runs in `default_bundle.rs`).
-const PREVIOUS_DEFAULT: &[(&str, &str)] = &[
-    ("LOSAT_X_BPDBCUT", "0"),
-    ("LOSAT_X_BPLKPAHEAD", "0"),
-    ("LOSAT_X_BPREDOLPT", "0"),
-    ("LOSAT_X_BPREDOPAR", "0"),
-    ("LOSAT_X_DIAGLV", "0"),
-    ("LOSAT_X_PAIRPARDISC", "0"),
-    ("LOSAT_X_PAIRPARFOLD", "0"),
-    ("LOSAT_X_QPREPPAR", "0"),
-    ("LOSAT_X_RPTSTREAM", "0"),
-];
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// The first protein of the query fixture, alone in a file.
-fn one_query() -> &'static PathBuf {
-    static FILE: OnceLock<PathBuf> = OnceLock::new();
-    FILE.get_or_init(|| {
-        let text = std::fs::read_to_string(fixture("MeenMJNV.faa")).expect("query fixture");
-        let second = text[1..].find("\n>").map_or(text.len(), |at| at + 2);
-        // One directory per process: nextest runs each test in a process of its own, and a
-        // process that wrote these files again while another one's search read them cut its input.
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join("blastp_redo_par")
-            .join(std::process::id().to_string());
-        std::fs::create_dir_all(&dir).expect("work directory");
-        let file = dir.join("one_query.faa");
-        std::fs::write(&file, &text[..second]).expect("query file");
-        file
-    })
-}
+use crate::support::{fasta, losat, FirstAndAll, LosatCommand, PREVIOUS_DEFAULT};
 
 /// The counts of one `[TIMING] x_bpredopar:` line, or their sums.
 #[derive(Clone, Copy, Debug, Default)]
@@ -118,8 +76,6 @@ impl RedoPar {
 /// search the path ran), the lists the redo freed (`[TIMING] x_bppfree:`, summed), and
 /// standard error.
 struct Run {
-    /// The run\'s worker log, when the test made one: kept until the caller drops the run.
-    _log: Option<TempFile>,
     stdout: Vec<u8>,
     redo_par: Vec<RedoPar>,
     freed_lists: usize,
@@ -130,43 +86,21 @@ struct Run {
 }
 
 /// One blastp run of `query` against the fixture subjects (two related nimavirus proteomes) with
-/// `vars` as its only `LOSAT_*` variables that choose a code path. `LOSAT_BLASTX_WORKER_LOG` stays:
-/// a binary built with the `blastx-worker-probe` feature (`cargo test --all-features`, as in CI)
-/// needs that file name as soon as a search has more than one thread, and it selects nothing;
-/// without the caller's value a file of the tests is named. `BATCH_SIZE` is the test's own (3000:
-/// several query batches of several queries). The run must exit with 0.
+/// `vars` as its only `LOSAT_*` variables that choose a code path. `BATCH_SIZE` is the test's own
+/// (3000: several query batches of several queries). The run must exit with 0.
 fn blastp(query: &Path, threads: u32, vars: &[(&str, &str)], args: &[&str]) -> Run {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || text == "BATCH_SIZE"
-            || text == "CHUNK_SIZE"
-            || text == "OVERLAP_CHUNK_SIZE"
-        {
-            command.env_remove(name);
-        }
-    }
-    let log = worker_log_if_unset(&mut command, "blastp_redo_par_worker");
-    let output = command
+    let run = losat()
         .arg("blastp")
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(fixture("MejoMJNV.faa"))
-        .args(["-num_threads", &threads.to_string()])
+        .query(query)
+        .subject(fasta("MejoMJNV.faa"))
+        .threads(threads)
         .args(args)
         .env("BATCH_SIZE", "3000")
         .env("LOSAT_TIMING", "1")
-        .envs(PREVIOUS_DEFAULT.iter().copied())
-        .envs(vars.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{vars:?} {args:?} threads {threads}: {stderr}"
-    );
+        .vars(PREVIOUS_DEFAULT)
+        .vars(vars)
+        .ok();
+    let stderr = run.stderr;
     let redo_par = stderr
         .lines()
         .filter_map(|line| line.strip_prefix("[TIMING] x_bpredopar: "))
@@ -187,8 +121,7 @@ fn blastp(query: &Path, threads: u32, vars: &[(&str, &str)], args: &[&str]) -> R
         })
         .reduce(|sum, count| sum + count);
     Run {
-        _log: log,
-        stdout: output.stdout,
+        stdout: run.stdout,
         redo_par,
         freed_lists,
         stderr,
@@ -256,14 +189,14 @@ fn assert_lpt_ran(run: &Run, what: &str) {
 // task per block plan.
 #[test]
 fn match_jobs_give_the_rows_of_the_one_thread_redo() {
-    let query = fixture("MeenMJNV.faa");
+    let query = fasta("MeenMJNV.faa");
     let args = ["-task", "blastp", "-evalue", "0.001", "-outfmt", "6"];
     same_rows_at_one_and_four_threads(&query, &[], &args);
 }
 
 #[test]
 fn match_jobs_in_query_blocks_give_the_rows_of_the_one_thread_redo() {
-    let query = fixture("MeenMJNV.faa");
+    let query = fasta("MeenMJNV.faa");
     let blocks = [("LOSAT_X_BPQBLOCK", "1")];
     let args = ["-task", "blastp-fast", "-evalue", "0.001", "-outfmt", "6"];
     let reference = same_rows_at_one_and_four_threads(&query, &blocks, &args);
@@ -282,7 +215,9 @@ fn match_jobs_in_query_blocks_give_the_rows_of_the_one_thread_redo() {
 #[test]
 fn match_jobs_of_one_query_give_its_rows() {
     let args = ["-evalue", "10", "-outfmt", "6"];
-    same_rows_at_one_and_four_threads(one_query(), &[], &args);
+    // The first protein of the query fixture, alone in a file.
+    let queries = FirstAndAll::new("blastp_redo_par", fasta("MeenMJNV.faa"), 1);
+    same_rows_at_one_and_four_threads(&queries.files[0], &[], &args);
 }
 
 /// With `-max_target_seqs 1` the early termination test ends matches of the last query of a
@@ -291,7 +226,7 @@ fn match_jobs_of_one_query_give_its_rows() {
 /// `-max_target_seqs 1` at 2 threads and, with the jobs largest first, at 4; with 5 at 4 threads.
 #[test]
 fn early_termination_ends_the_matches_it_ends_in_the_one_thread_redo() {
-    let query = fixture("MeenMJNV.faa");
+    let query = fasta("MeenMJNV.faa");
     for (max_target_seqs, runs) in [
         ("1", &[(2, false), (4, true)][..]),
         ("5", &[(4, false)][..]),
@@ -336,7 +271,7 @@ fn early_termination_ends_the_matches_it_ends_in_the_one_thread_redo() {
 /// depend on how a window was computed.
 #[test]
 fn released_lists_and_pairwise_reports_are_unchanged() {
-    let query = fixture("MeenMJNV.faa");
+    let query = fasta("MeenMJNV.faa");
     for (vars, args, lpt) in [
         (vec![], ["-evalue", "0.001", "-outfmt", "6"], true),
         (vec![], ["-evalue", "0.001", "-outfmt", "0"], false),
@@ -375,7 +310,7 @@ const RELEASE: [(&str, &str); 0] = [];
 /// and, with the jobs largest first, at 8 (windows of 2 and 8 jobs).
 #[test]
 fn small_windows_split_queries_and_leave_out_the_matches_the_test_ended() {
-    let query = fixture("MeenMJNV.faa");
+    let query = fasta("MeenMJNV.faa");
     let reference = blastp(&query, 1, &RELEASE, &SMALL_WINDOW_ARGS);
     assert!(reference.freed_lists > 0, "{}", reference.stderr);
     let vars: Vec<(&str, &str)> = RELEASE
@@ -423,7 +358,7 @@ fn small_windows_split_queries_and_leave_out_the_matches_the_test_ended() {
 /// one-thread loop at 4 threads. The test above runs the default blocks of queries.
 #[test]
 fn small_windows_in_one_search_of_all_queries_give_the_one_thread_report() {
-    let query = fixture("MeenMJNV.faa");
+    let query = fasta("MeenMJNV.faa");
     let one_search: Vec<(&str, &str)> = RELEASE.iter().copied().chain([ONE_SEARCH]).collect();
     let reference = blastp(&query, 1, &one_search, &SMALL_WINDOW_ARGS);
     let vars: Vec<(&str, &str)> = one_search
@@ -463,7 +398,7 @@ fn expanded_lists(stderr: &str) -> usize {
 /// default windows of the default blocks.
 #[test]
 fn windows_that_expand_the_compact_lists_as_they_reach_them_give_the_one_thread_report() {
-    let query = fixture("MeenMJNV.faa");
+    let query = fasta("MeenMJNV.faa");
     let default_args = ["-evalue", "0.001", "-outfmt", "6"];
     // Small windows at 8 threads (windows of 8 jobs); the default windows at 2 (128 jobs: 5 and 3
     // windows in the two blocks, against 2 and 1 at 8 threads).

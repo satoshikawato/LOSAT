@@ -5,6 +5,7 @@
 //! that the encoder holds afterwards.
 
 use super::*;
+use crate::utils::random_tests::Random;
 
 /// `write_string` as it was before the runs: the loop over the bytes (the body that the
 /// per-byte `match` of `write_string` still has).
@@ -218,13 +219,8 @@ fn random_strings_are_written_as_the_loop_writes_them() {
         b"\xc0\x80",
         b"\xe2\x82\xac",
     ];
-    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
-    let mut next = move |bound: u64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        (state >> 11) % bound
-    };
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
+    let mut next = move |bound: u64| (random.next() >> 11) % bound;
     for _ in 0..20_000 {
         let mut value = Vec::new();
         for _ in 0..=next(6) {

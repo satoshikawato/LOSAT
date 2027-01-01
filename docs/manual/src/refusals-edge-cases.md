@@ -195,6 +195,7 @@ Refusals name the sequence; see [the decision record on database search](https:/
 | `-ungapped -window_size 0`, low `-threshold`, and `-outfmt 1`–`4` | Refused before the first byte of the report (unless an earlier query's report stops with NCBI's exception) when a shown length-0 one-hit alignment starts at the first nucleotide of a frame `+1` codon or is followed on its query row by unaligned letters (unless it is the merge's last segment). `blast_formatter` refuses a BLASTX archive of such a search in the same case, unless the report stops first with NCBI's exception: at an earlier query, or at the same query's description table or at an alignment it shows that NCBI cannot convert. |
 | `-use_sw_tback` | Refused after prior query batches: a query/subject pair whose Smith-Waterman alignment never finishes (reachable only with a large `-evalue` or a small search space: `-searchsp`, `-dbsize`, or a small query and subject); a batch whose last SW alignment fails after the batch's first query kept one (if the first query kept none, the batch ends with `LOSAT engine error: Traceback failed`). |
 | `-db_soft_mask` with masks past the end of a sequence | Refused as in [`blastp`](#blastp). |
+| `-outfmt 5` or `13`–`16` punctuation-only title (e.g. `, ,`) | `blastx` (query title, or title of a `-subject` sequence that is hit) and `rpstblastn` (query title) refuse as [`blastn`](#blastn) does. |
 
 ## tblastn
 

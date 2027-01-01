@@ -9,6 +9,6 @@
   database's string, GI or trace-ID index file (`.nsi`/`.nsd`, `.nni`/`.nnd`, `.nti`/`.ntd`) unless an option or
   alias list asks for that index (such as `-gilist` for the GI index, or `-seqidlist` or `-import_search_strategy` for
   all of them); LOSAT Web refuses every existing file of the run's directory, as before. Where one hit shows several
-  copies of one database record, `tblastn` and `tblastx` write the messages about a damaged taxonomy database only for
-  the copy that the hit names, as NCBI BLAST+ does, but a table with tax IDs or taxonomy names keeps those of each copy
-  ([record](docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2736.md)).
+  copies of one database record, `blastn`, `tblastn` and `tblastx` write the messages about a damaged taxonomy database
+  only for the copy that the hit names, as NCBI BLAST+ does, but a table with tax IDs or taxonomy names keeps those of
+  each copy ([record](docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2736.md)).

@@ -11,7 +11,7 @@
   database made without `-parse_seqids` no longer ends with "the held report keeps 1 Hits where NCBI
   makes 0 with 0 answers" when its last query has a hit: the report is written whole, as NCBI BLAST+
   writes it.
-- blastn, blastp, blastx and psiblast against several databases or volumes: where the
+- blastp, blastx and psiblast against several databases or volumes: where the
   id of a hit is found first on another sequence that holds the id only without its version (such as
   `gb|X|` before `gb|X.2|` in its definition lines) and a query of another batch reports that other
   sequence, the report now shows the hit as NCBI BLAST+ does (`Unknown`, `no longer exists in

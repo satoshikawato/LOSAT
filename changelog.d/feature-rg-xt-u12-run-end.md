@@ -19,15 +19,15 @@
   alias database's ID list or mask), LOSAT still stops with its own error for such a title of a
   sequence shown only by a later query of the same query batch or by hits after the point where the
   report ends; for a later query batch, it writes what NCBI BLAST+ writes.
-- `blastp`, `psiblast`, `blastn` and `blastx`: in the same database-list
+- `blastp`, `psiblast` and `blastx`: in the same database-list
   setting, with prefetch off (`PRE_FETCH_SEQS_LIMIT=0`), where a sequence ID lookup fails and ends
   the run at the first alignment of a report (NCBI BLAST+ writes that report's description lines,
   then the error), LOSAT previously stopped with an error of its own and exit status 1, having
   written nothing or only the first lines of the report, and now writes what NCBI BLAST+ writes and
   exits with status 2 in two cases: in `-outfmt 0` to `4` for `blastp` (also with `BATCH_SIZE=1`),
-  `psiblast`, `blastn` and `blastx`, a title that NCBI BLAST+ makes from the taxonomy
+  `psiblast` and `blastx`, a title that NCBI BLAST+ makes from the taxonomy
   IDs of another copy of the sequence when only a report after the run's end shows it; and in
-  `-outfmt 0` for `blastp`, `blastx` and `blastn`, a description line that
+  `-outfmt 0` for `blastp` and `blastx`, a description line that
   LOSAT refuses (such as one with a description ID longer than 65 bytes) when only a report after
   the run's end describes that sequence. Where NCBI BLAST+'s run reaches the report, LOSAT still
   stops with its own error as before; other searches are unchanged.

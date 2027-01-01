@@ -2353,7 +2353,7 @@ most 9 in BLOSUM62).
   and 5, `l400`, `l1000`, `l2p30`, `l2p31`, `l2p63` and `l2p63p1` `LENGTH` 400, 1000, 2^30, 2^31, 2^63 and 2^63 + 1 (the last
   two 0 and negative as NCBI's `Int8`), `nm300` and `nm562` `NSEQ` -300 and -562, `l400n200`, `l0n600` and `l2p63p1n600`
   `LENGTH` 400, 0 and 2^63 + 1 with `NSEQ` 200, 600 and 600. The rows `db.rps.{1v,2v,3v}.*`, `db.rpstbn.{1v,3v}.*`,
-  `db.rpstbn.fo11.e5.6`, `db.{rps,rpstbn}.{empty,nolet}.*` the row `db.rps.rej.fo22` and the rejection rows `db.rps.rej.{l0,nm300,l2p30,l2p31,over,n5.over,l563n0.oldfsc}`,
+  `db.rpstbn.fo11.e5.6`, `db.{rps,rpstbn}.{empty,nolet}.*`, the row `db.rps.rej.fo22` and the rejection rows `db.rps.rej.{l0,nm300,l2p30,l2p31,over,n5.over,l563n0.oldfsc}`,
   `db.rpstbn.rej.{l0,nm300,fo22,l563n0.oldfsc}` search them (NCBI's search units of item D1a-4: one volume is searched with
   all its keys, its `LENGTH` plus `NSEQ` the concatenated length of the search, several volumes each bare under the
   database's length and count; the queries `tests/fasta/rps/lc403.faa`, `lcm2.faa`, `lc403.fna` and `over.faa` are records

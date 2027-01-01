@@ -19,7 +19,7 @@ Length=960
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value  N
 
-AAQ00001 skipped                                                      17.1    0.91   1
+AAQ00001 subject_title                                                17.1    0.91   1
 
 
 >AAQ00001 subject_title
@@ -129,7 +129,7 @@ Length=960
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value  N
 
-AAQ00001 skipped                                                      12.1    5.2    1
+AAQ00001 subject_title                                                12.1    5.2    1
 
 
 >AAQ00001 subject_title

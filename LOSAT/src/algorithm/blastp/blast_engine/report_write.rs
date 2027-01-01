@@ -50,7 +50,7 @@ use crate::report::defline::SourceTaxname;
 use crate::report::pairwise::{PairwiseDatabase, PairwiseView};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::serial::SerialFormat;
-use crate::report::subject_titles::SubjectTitles;
+use crate::report::subject_titles::{SubjectTitle, SubjectTitles};
 use crate::report::tabular::TabularSpec;
 use crate::report::{
     write_blastp_pairwise_window, BlastpPairwiseQuery, BlastpPairwiseReport, OutputFormat,
@@ -112,7 +112,7 @@ pub(super) struct ReportView<'a> {
     pub(super) shown_subjects: ShownSubjects<'a>,
     pub(super) subject_ids: &'a [crate::algorithm::common::tabular::SubjectId],
     pub(super) subject_accessions: &'a [Option<[Arc<[u8]>; 2]>],
-    pub(super) subject_stitles: &'a [Arc<[u8]>],
+    pub(super) subject_stitles: &'a [SubjectTitle],
     pub(super) hit_lists: &'a [Option<BlastpHitList>],
     /// What the XML2 and JSON reports do at each subject's `Hit`, by rank
     /// (`ListedTitles::hit_loads`, from `report_prep::prefetch_reported_subjects`).
@@ -785,6 +785,7 @@ fn write_xml_of<const PHI: bool>(
         }
         _ => crate::report::blast_xml::XmlSubjects::Records {
             protein: true,
+            joins_ids: true,
             records: subject_records,
             length: &record_length,
             found: crate::report::blast_xml::FoundHits {

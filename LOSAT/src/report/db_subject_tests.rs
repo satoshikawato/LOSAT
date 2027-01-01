@@ -4,6 +4,48 @@ use crate::seqdb::{SeqDb, SeqType};
 use crate::seqid::model::ObjectId;
 use crate::seqid::model::{Dbtag, PdbSeqId};
 
+/// What a run holds of a reported subject until its report is written: the lists of its definition
+/// lines and Seq-ids have no unused room, a lookup that gives the subject itself allocates nothing
+/// (and reads as the default), and the title by rank is the record's own bytes, not a copy.
+#[test]
+fn a_reported_subject_holds_what_the_reports_read() {
+    use crate::report::subject_titles::SubjectTitle;
+    let id = |tag| ParsedSeqId::Local(ObjectId::Id(tag));
+    let line = |title: &str, ids: Vec<ParsedSeqId>| BlastDefline {
+        title: Some(title.as_bytes().to_vec()),
+        ids,
+        ..BlastDefline::default()
+    };
+    let mut set = DeflineSet::from(vec![
+        line("one title", vec![id(1), id(2)]),
+        line("other", vec![id(3)]),
+    ]);
+    set.deflines.reserve(5);
+    set.deflines[0].ids.reserve(5);
+    let subject = ParsedSubject::new(set).unwrap();
+    assert_eq!(subject.set.deflines.capacity(), 2);
+    assert_eq!(subject.set.deflines[0].ids.capacity(), 2);
+
+    let subject = subject.resolved(ScopeResolution::default());
+    assert!(subject.resolution.0.is_none());
+    assert_eq!(*subject.resolution, ScopeResolution::default());
+    assert!(subject.loaded_by_domain().resolution.0.is_none());
+    assert!(subject.thrown_by_domain(None).resolution.0.is_none());
+    let none = subject.clone().resolved(ScopeResolution {
+        found: Some(FoundInstead::Nothing),
+        ..Default::default()
+    });
+    assert_eq!(none.resolution.found, Some(FoundInstead::Nothing));
+    assert_ne!(none, subject);
+    assert_eq!(none.loaded_by_domain(), subject);
+
+    let record = std::sync::Arc::new(subject);
+    let title = SubjectTitle::from(&record);
+    assert_eq!(text(&title), "one title");
+    assert!(std::ptr::eq(title.as_ptr(), record.first_title().as_ptr()));
+    assert!(SubjectTitle::empty().is_empty());
+}
+
 /// The subjects of `tests/db_search/ids/prot_v4` (`make_ids.py`), by the FASTA form of the
 /// first id of their first definition line.
 fn subject(first: &str) -> ParsedSubject {
@@ -547,7 +589,9 @@ fn random_id(kind: usize, odd: usize, below: &mut impl FnMut(usize) -> usize) ->
             ParsedSeqId::Pdb(PdbSeqId {
                 mol: bytes(["1ABC", "1abc", "2ABC", "3ABC"][number]),
                 chain: [None, Some(65), Some(66), None, Some(321), Some(233)][chain],
-                rel: [None, None, None, None, Some(Date::Str(bytes("d")))][member(0..1, 5)].clone(),
+                rel: [None, None, None, None, Some(Date::Str(bytes("d")))][member(0..1, 5)]
+                    .clone()
+                    .map(Box::new),
                 chain_id: [
                     None,
                     Some(&b"A"[..]),
@@ -14394,4 +14438,43 @@ fn a_hits_lists_take_the_place_of_the_positive_list() {
         walk[1],
         crate::report::tax_report::TaxDefline::list_throws()
     );
+}
+
+/// Two `-subject` records of a program that shows every hit as its own sequence are never one hit,
+/// though their ids match (`own_records`); NCBI's join of the same records stays without the mark.
+#[test]
+fn own_records_of_matching_ids_are_two_hits() {
+    let id = |text: &str| {
+        crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {}).unwrap()[0]
+            .clone()
+            .unwrap()
+    };
+    let (one, two) = (
+        believed(vec![id("pdb|1ABC|A")]),
+        believed(vec![id("pdb|1ABC|")]),
+    );
+    let parsed = || {
+        parsed_records(
+            [(Some(&one), &b"one"[..]), (Some(&two), &b"two"[..])].into_iter(),
+            false,
+        )
+    };
+    let of = |records: &[Option<std::sync::Arc<ParsedSubject>>]| {
+        let (a, b) = (
+            records[0].as_deref().unwrap(),
+            records[1].as_deref().unwrap(),
+        );
+        [
+            joins_in_hit(a, b),
+            rejoins_in_hit(a, b),
+            joined_in_tax_report(a, b),
+        ]
+    };
+    assert_eq!(of(&parsed()), [true; 3]);
+    let own = own_records(parsed());
+    assert_eq!(of(&own), [false; 3]);
+    assert!(joins_in_hit(
+        own[0].as_deref().unwrap(),
+        own[0].as_deref().unwrap()
+    ));
 }

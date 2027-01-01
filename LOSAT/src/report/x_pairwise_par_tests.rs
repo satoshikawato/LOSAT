@@ -198,7 +198,13 @@ fn a_piece_marks_the_title_reads_only_where_they_post() {
     };
     let groups: Vec<_> = by_query
         .iter()
-        .map(|query_hits| QueryGroup::new(query_hits, SubjectTitles::Shared(&titles), |_, _| false))
+        .map(|query_hits| {
+            QueryGroup::new(
+                query_hits,
+                SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
+                |_, _| false,
+            )
+        })
         .collect();
     let title_places = |titled: bool| {
         pieces(&marks, 0, &groups, usize::MAX)
@@ -231,7 +237,7 @@ fn pieces_of_any_size_concatenate_to_the_serial_report() {
             &marks,
             0,
             &by_query,
-            SubjectTitles::Shared(&titles),
+            SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
             None,
             None,
         )
@@ -239,7 +245,13 @@ fn pieces_of_any_size_concatenate_to_the_serial_report() {
         let groups: Vec<_> = by_query
             .iter()
             .map(|query_hits| {
-                QueryGroup::new(query_hits, SubjectTitles::Shared(&titles), |_, _| false)
+                QueryGroup::new(
+                    query_hits,
+                    SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(
+                        &titles,
+                    )),
+                    |_, _| false,
+                )
             })
             .collect();
         for piece_bytes in [1, 500, 900, 2_000, 5_000, usize::MAX] {
@@ -310,7 +322,7 @@ fn the_parallel_writer_writes_the_serial_report_in_any_chunks() {
             &marks,
             0,
             &by_query,
-            SubjectTitles::Shared(&titles),
+            SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
             None,
             None,
         )
@@ -387,7 +399,7 @@ fn the_texts_of_the_reads_come_where_the_serial_writer_reads_the_subjects() {
                 &marks,
                 0,
                 &by_query,
-                SubjectTitles::Shared(&titles),
+                SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
                 None,
                 Some(&mut warnings),
             )
@@ -400,7 +412,9 @@ fn the_texts_of_the_reads_come_where_the_serial_writer_reads_the_subjects() {
                         &marks,
                         0,
                         &by_query,
-                        SubjectTitles::Shared(&titles),
+                        SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(
+                            &titles,
+                        )),
                         Some(&mut warnings),
                         pool,
                         budget,
@@ -469,7 +483,7 @@ fn the_posts_of_the_title_reads_come_where_the_serial_writer_reads_the_titles() 
                 &marks,
                 0,
                 &by_query,
-                SubjectTitles::Shared(&titles),
+                SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
                 None,
                 Some(&mut warnings),
             )
@@ -481,7 +495,9 @@ fn the_posts_of_the_title_reads_come_where_the_serial_writer_reads_the_titles() 
                         &marks,
                         0,
                         &by_query,
-                        SubjectTitles::Shared(&titles),
+                        SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(
+                            &titles,
+                        )),
                         Some(&mut warnings),
                         pool,
                         budget,
@@ -540,7 +556,7 @@ fn a_merged_section_is_one_piece_after_the_reads_of_its_subjects() {
             &marks,
             0,
             &by_query,
-            SubjectTitles::Shared(&titles),
+            SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
             None,
             None,
         )
@@ -567,7 +583,7 @@ fn parallel_reports_equal(
                 marks,
                 0,
                 by_query,
-                SubjectTitles::Shared(titles),
+                SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(titles)),
                 None,
                 pool,
                 budget,
@@ -598,7 +614,7 @@ fn a_joined_subject_s_hits_are_those_of_the_subject_before_it() {
     let titles = titles();
     let group = QueryGroup::new(
         &by_query[0],
-        SubjectTitles::Shared(&titles),
+        SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
         |previous, s_idx| (previous, s_idx) == (5, 2),
     )
     .unwrap();
@@ -618,7 +634,7 @@ fn a_joined_subject_s_hits_are_those_of_the_subject_before_it() {
     // Only a subject that follows is asked: 7 follows 2, not 5.
     let group = QueryGroup::new(
         &by_query[0],
-        SubjectTitles::Shared(&titles),
+        SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
         |previous, s_idx| (previous, s_idx) == (5, 7),
     )
     .unwrap();
@@ -626,7 +642,7 @@ fn a_joined_subject_s_hits_are_those_of_the_subject_before_it() {
     // A chain of three.
     let group = QueryGroup::new(
         &by_query[0],
-        SubjectTitles::Shared(&titles),
+        SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
         |previous, s_idx| matches!((previous, s_idx), (5, 2) | (2, 7)),
     )
     .unwrap();
@@ -1133,7 +1149,7 @@ fn windows_of_queries_written_in_turn_write_the_whole_report() {
         &marks,
         0,
         &by_query,
-        SubjectTitles::Shared(&titles),
+        SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
         None,
         None,
     )
@@ -1185,7 +1201,9 @@ fn windows_of_queries_written_in_turn_write_the_whole_report() {
                     &marks,
                     window.start,
                     &window_by_query,
-                    SubjectTitles::Shared(&titles),
+                    SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(
+                        &titles,
+                    )),
                     None,
                     None,
                 )
@@ -1195,7 +1213,9 @@ fn windows_of_queries_written_in_turn_write_the_whole_report() {
                     &marks,
                     window.start,
                     &window_by_query,
-                    SubjectTitles::Shared(&titles),
+                    SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(
+                        &titles,
+                    )),
                     None,
                     pool,
                     budget,
@@ -1234,7 +1254,7 @@ fn a_failed_part_writes_its_bytes_before_the_error_as_the_serial_writer() {
         &marks,
         0,
         &by_query,
-        SubjectTitles::Shared(&titles),
+        SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
         None,
         None
     )
@@ -1247,7 +1267,7 @@ fn a_failed_part_writes_its_bytes_before_the_error_as_the_serial_writer() {
                 &marks,
                 0,
                 &by_query,
-                SubjectTitles::Shared(&titles),
+                SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
                 None,
                 pool,
                 usize::MAX,
@@ -1428,7 +1448,7 @@ fn the_parallel_writer_inserts_into_the_stream_what_the_serial_writer_inserts() 
                 &marks,
                 0,
                 &by_query,
-                SubjectTitles::Shared(&titles),
+                SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
                 None,
                 None,
             )
@@ -1461,7 +1481,7 @@ fn the_parallel_writer_inserts_into_the_stream_what_the_serial_writer_inserts() 
                             &marks,
                             0,
                             &by_query,
-                            SubjectTitles::Shared(&titles),
+                            SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
                             None,
                             pool,
                             budget,
@@ -1881,8 +1901,14 @@ fn continued(ids: &[Option<&str>], starts: &[HeadingStarts], skips: &[bool]) -> 
         })
         .collect();
     let same_ids = |a: HspIndex, b: HspIndex| matches!((&parsed[a], &parsed[b]), (Some(a), Some(b)) if compare(a, b) == Sic::Yes);
-    let group =
-        QueryGroup::new(&query_hits, SubjectTitles::Shared(&titles()), |_, _| false).unwrap();
+    let group = QueryGroup::new(
+        &query_hits,
+        SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(
+            &titles(),
+        )),
+        |_, _| false,
+    )
+    .unwrap();
     let starts_of = |_: HitKey, s: u32| {
         let s = s as usize;
         match ids[s] {

@@ -117,12 +117,14 @@ pub(crate) fn scan_leaf_tax_ids(
     utf8_once: &mut Utf8TagOnce,
 ) -> Result<LeafTaxIds, RawCopyError> {
     let mut leafs = LeafTaxIds::new();
+    // One set for every read, whose buffers are kept.
+    let mut set = DeflineSet::default();
     for ordinal in 0..db.num_seqs() {
-        let read = db.defline_set(ordinal);
-        if read.as_ref().map_or(true, |set| set.utf8) {
+        let read = db.defline_set_in(ordinal, &mut set);
+        if read.is_err() || set.utf8 {
             post_utf8_string(db, ordinal, warn, utf8_once);
         }
-        let set = read?;
+        read?;
         refuse_deflines(db, ordinal, &set)?;
         for defline in &set.deflines {
             let Some(links) = defline.links.as_ref().filter(|links| !links.is_empty()) else {

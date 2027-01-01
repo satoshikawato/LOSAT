@@ -2034,7 +2034,8 @@ Rebuilding less:
   of 1 MiB or more, TBLASTN's and TBLASTX's `-db` reads and frames of 1 MiB or more) may have touched, 0 to 65,536;
   and, apart, of those of BLASTX's bucket fill (`X_BX_ARENAS`), where it also decides
   which arenas return their pages during the fill (`x_bx_pay`); and, each apart, of TBLASTX's linking blocks and index
-  arrays (`utils/x_block.rs`, `X_INDICES`; its lists of final HSPs, `X_HIT_LISTS`, have a fixed bound of 4 MiB). The
+  arrays (`utils/x_block.rs`, `X_INDICES`; those of up to 32 KiB are kept by their thread instead, `utils/x_kept.rs`;
+  its lists of final HSPs, `X_HIT_LISTS`, have a fixed bound of 4 MiB). The
   oldest idle buffers beyond it are freed, and a
   buffer that alone touched more is freed at once. Unset or any other value gives 64, without a message, as the value
   switches of `utils/xswitch.rs` give their built-in value. The output does not depend on it. D. melanogaster blastn

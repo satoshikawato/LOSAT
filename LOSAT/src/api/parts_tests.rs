@@ -25,8 +25,9 @@ fn scores(s_idx: u32, max_score: f64) -> SubjectScores {
     }
 }
 
-/// What a call's report tells of its query, known by the part's `number`.
-fn report(parts: &mut Parts, number: i64) {
+/// What the report of a result against the `-subject` record `subject` tells of its query, known
+/// by the part's `number`: a later record's result has no messages (`PsiRoundIo::later_subject`).
+fn report(parts: &mut Parts, number: i64, subject: usize) {
     parts.query_stats(
         0,
         XmlStats {
@@ -37,18 +38,20 @@ fn report(parts: &mut Parts, number: i64) {
             entropy: 0.3,
         },
     );
-    parts.search_messages(
-        0,
-        vec![SearchMessage {
-            severity: MessageSeverity::Warning,
-            text: format!("part {number}"),
-        }],
-    );
+    let message = SearchMessage {
+        severity: MessageSeverity::Warning,
+        text: format!("part {number}"),
+    };
+    let messages = match subject {
+        0 => vec![message],
+        _ => Vec::new(),
+    };
+    parts.search_messages(0, messages);
 }
 
 // deltablast's `-num_iterations 0` of two queries in a batch against two `-subject` records: round
-// 1's four results begin before the first is reported, then each query has its round 2 against
-// both records.
+// 1's four results begin before the first is reported. deltablast gives later rounds to a batch's
+// first query only: the second query's round 2 is made up, to test the order.
 #[test]
 fn the_records_come_by_query_round_and_subject() {
     let record = |title: &str| FastaRecord::new("id", title.as_bytes(), b"MKV");
@@ -71,7 +74,7 @@ fn the_records_come_by_query_round_and_subject() {
     for (number, &(query, round, subject)) in first.iter().enumerate() {
         parts.round_result(query, round, subject);
         assert_eq!(parts.current(), number);
-        report(&mut parts, number as i64);
+        report(&mut parts, number as i64, subject);
     }
     for (number, query) in [(4, 0), (5, 1)] {
         parts.round_begin(query, 2, 0);
@@ -79,7 +82,7 @@ fn the_records_come_by_query_round_and_subject() {
             scores(0, number as f64),
             scores(1, number as f64 + 0.5),
         ]);
-        report(&mut parts, number);
+        report(&mut parts, number, 0);
     }
     let lists = vec![
         Arc::new(vec![hit(0, 0), hit(0, 1)]),
@@ -152,5 +155,18 @@ fn the_records_come_by_query_round_and_subject() {
             (12, 2.0),
             (13, 5.5)
         ]
+    );
+}
+
+#[test]
+fn a_result_that_did_not_begin_is_an_error() {
+    let mut parts = Parts::new(false);
+    parts.round_begin(0, 1, 0);
+    parts.round_result(1, 1, 0);
+    let inputs = Inputs::new(&[], &[]);
+    let finished = parts.finish_with_rows(Program::Psiblast, inputs, Vec::new(), None, None, 0);
+    assert_eq!(
+        finished.err().as_deref(),
+        Some("the result (1, 1, 0) (query, round, subject) did not begin")
     );
 }

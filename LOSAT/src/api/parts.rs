@@ -104,6 +104,8 @@ pub(super) struct Parts {
     /// The search messages of the queries, in the order of the events: `q_idx` counts the
     /// searched queries until the search ends (`take_messages`).
     messages: Vec<QueryMessage>,
+    /// A result whose events came without its beginning (`round_result`): `finish` fails.
+    fault: Option<String>,
 }
 
 /// The records of a search's parts (`Parts::finish`).
@@ -135,6 +137,7 @@ impl Parts {
             converged: Vec::new(),
             pssm_query: None,
             messages: Vec::new(),
+            fault: None,
         }
     }
 
@@ -149,8 +152,9 @@ impl Parts {
     }
 
     /// `FormatObserver::round_begin`: the next call is round `round` of the searched query
-    /// `query`, its result against the `-subject` records from `subject` on. The first round of
-    /// the search takes the part that no call has filled yet.
+    /// `query`; its hit list numbers the `-subject` records from `subject` on, in a round 1 against
+    /// several records that record alone. The first round of the search takes the part that no
+    /// call has filled yet.
     pub(super) fn round_begin(&mut self, query: usize, round: u32, subject: usize) {
         if self.rounds {
             self.parts.push(Part::new(query, round, subject));
@@ -162,7 +166,7 @@ impl Parts {
     }
 
     /// `FormatObserver::round_result`: the events fill the part of this query, round and subject,
-    /// which began before.
+    /// which began before. One that did not is a fault of the engine (`finish`).
     pub(super) fn round_result(&mut self, query: usize, round: u32, subject: usize) {
         let place = (query, round, subject);
         // A batch's results come in the order in which they began: the part after the current one,
@@ -174,9 +178,13 @@ impl Parts {
                 .iter()
                 .rposition(|part| part.place() == place),
         };
-        debug_assert!(part.is_some(), "the result {place:?} did not begin");
-        if let Some(part) = part {
-            self.current = part;
+        match part {
+            Some(part) => self.current = part,
+            None => {
+                self.fault.get_or_insert_with(|| {
+                    format!("the result {place:?} (query, round, subject) did not begin")
+                });
+            }
         }
     }
 
@@ -197,13 +205,11 @@ impl Parts {
         part.query_stats[q_idx] = QueryStats::of_context(stats);
     }
 
-    /// `FormatObserver::search_messages`. The result of each `-subject` record of a round gives the
-    /// round's messages: those of the first are taken.
+    /// `FormatObserver::search_messages`. In a round 1 against several `-subject` records the first
+    /// record's result has the round's messages, and the later ones have none
+    /// (`PsiRoundIo::later_subject`).
     pub(super) fn search_messages(&mut self, q_idx: usize, messages: Vec<SearchMessage>) {
         let part = self.current_mut();
-        if part.subject > 0 {
-            return;
-        }
         let (q_idx, round) = (part.query + q_idx, part.round);
         self.messages
             .extend(messages.into_iter().map(|message| QueryMessage {
@@ -307,8 +313,8 @@ impl Parts {
     /// (`run::searched_queries`); the query of a PSSM search is the one the search reported
     /// (`pssm_query`). A search that handed over no hit list has no records. The lists end here:
     /// each record takes its hit's aligned rows (`run::records`). The error is a fault
-    /// of the engine: a search of rounds whose hit lists are not one per round, a PSSM search with
-    /// hits that reported no query.
+    /// of the engine: a search of rounds whose hit lists are not one per round, events of a result
+    /// that did not begin, a PSSM search with hits that reported no query.
     #[allow(clippy::too_many_arguments)]
     fn finish(
         mut self,
@@ -319,6 +325,9 @@ impl Parts {
         ordinals: Option<&[usize]>,
         first_index: usize,
     ) -> Result<Finished, String> {
+        if let Some(fault) = self.fault.take() {
+            return Err(fault);
+        }
         if !hits.is_empty() && hits.len() != self.parts.len() {
             return Err(format!(
                 "{} hit lists for {} parts of the search",

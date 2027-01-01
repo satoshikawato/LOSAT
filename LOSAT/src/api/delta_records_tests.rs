@@ -1,10 +1,14 @@
 //! The records of deltablast's rounds (`RangeRecorder`, `Parts`) against the rows of its report.
 //! The library has no entry for deltablast yet, so the driver is `collect_one`'s in small.
 
+use std::collections::BTreeSet;
+
 use super::*;
 use crate::api::local_blast::FormatRefusal;
-use crate::api::read_fasta;
 use crate::api::view::query_hits;
+use crate::api::{read_fasta, read_input_records, validate};
+use crate::blastinput::query_batch::{read_deltablast_query_batches, QueryReading};
+use crate::blastinput::seq_range::QueryInput;
 use crate::report::outfmt6::{format_bitscore_ncbi, format_evalue_ncbi_tabular};
 
 /// The report's columns, those of `row_of`.
@@ -40,11 +44,13 @@ fn row_of(hsp: &HspRecord) -> String {
     )
 }
 
-/// The report of deltablast's search `argv` of `inputs`, and with `recorded` what the library's
-/// records are made of: the recorder and the hit lists.
+/// The report `outfmt`, whose errors go as `refusal` says, of deltablast's search `argv` of
+/// `inputs`, and with `recorded` what the library's records are made of: the recorder and the hit
+/// lists.
 fn search(
     argv: &[&str],
     inputs: Inputs<'_>,
+    (outfmt, refusal): (&str, FormatRefusal),
     recorded: bool,
 ) -> (Vec<u8>, RangeRecorder, Vec<Arc<Vec<PairwiseHit>>>) {
     let command = crate::cli::try_parse_from(argv.iter().copied()).expect("argv");
@@ -61,8 +67,8 @@ fn search(
         let mut outputs = ReportOutputs {
             other_outfmts: &[],
             formats: vec![FormatOutput {
-                outfmt: COLUMNS.as_bytes(),
-                refusal: FormatRefusal::FailsCall,
+                outfmt: outfmt.as_bytes(),
+                refusal,
                 sink: OutputSink::Writer(&mut writer),
             }],
             diagnostics: &mut diagnostics,
@@ -88,7 +94,8 @@ fn search(
                 &mut outputs,
             )
         } else {
-            // `run_local_blastp` gives the domain search no application settings yet.
+            // `run_local_blastp` gives the domain search no application settings until #2713, with
+            // which this helper goes.
             crate::algorithm::blastp::blast_engine::run_delta_subjects(
                 args,
                 query,
@@ -102,6 +109,12 @@ fn search(
     (writer.bytes, recorder, lists)
 }
 
+/// Two query batches.
+const TWO_BATCHES: &str = "q_batch2.faa -db dbs -show_domain_hits";
+
+/// The second of the three records has no hit.
+const SECOND_WITHOUT_HIT: &str = "q_serpin.faa -subject subj_mix.faa -evalue 1e-10";
+
 /// The searches, `<query> <-db or -subject> <its name> [options]`, of the files of
 /// `tests/db_search/delta`, and whether they have hits.
 const CASES: &[(&str, bool)] = &[
@@ -113,16 +126,14 @@ const CASES: &[(&str, bool)] = &[
         "q_three.faa -db dbs -num_iterations 0 -show_domain_hits",
         true,
     ),
-    // Two query batches.
-    ("q_batch2.faa -db dbs -show_domain_hits", true),
+    (TWO_BATCHES, true),
     // A query without domain hits, and one without any hit.
     ("q_rnd.faa -db dbs -show_domain_hits", true),
     ("q_none.faa -db dbs -show_domain_hits", false),
     // One record, a few, twelve. (`-show_domain_hits` takes no `-subject`.)
     ("q_serpin.faa -subject subj_nohit.faa", true),
     ("q_serpin.faa -subject subj_nohit.faa -evalue 1e-100", false),
-    // The second of the three records has no hit.
-    ("q_serpin.faa -subject subj_mix.faa -evalue 1e-10", true),
+    (SECOND_WITHOUT_HIT, true),
     ("q_three.faa -subject subj_win12.faa", true),
     ("q_three.faa -subject subj_mix.faa -num_iterations 0", true),
     (
@@ -158,7 +169,8 @@ fn the_records_are_the_rows_of_every_round_and_no_row_of_a_domain_section() {
             _ => Inputs::database(&queries, &target),
         };
 
-        let (report, mut recorder, lists) = search(&argv, inputs, true);
+        let (report, mut recorder, lists) =
+            search(&argv, inputs, (COLUMNS, FormatRefusal::FailsCall), true);
         assert_eq!(recorder.fault, None, "{case}");
         let (finished, rows) = recorder
             .parts
@@ -166,6 +178,22 @@ fn the_records_are_the_rows_of_every_round_and_no_row_of_a_domain_section() {
             .expect(case);
         let hsps = &finished.hsps;
         assert_eq!(!hsps.is_empty(), has_hits, "{case}");
+        // What two of the cases are there for.
+        match case {
+            TWO_BATCHES => {
+                let input = QueryInput::whole(&queries);
+                let reading = QueryReading::Records;
+                let batches = read_deltablast_query_batches(
+                    &queries, &queries, &input, reading, 10_000, None,
+                );
+                assert_eq!(batches.starts, [(0, 0), (2, 2)], "{case}");
+            }
+            SECOND_WITHOUT_HIT => {
+                let found: BTreeSet<usize> = hsps.iter().map(|hsp| hsp.s_idx).collect();
+                assert_eq!(found, BTreeSet::from([0, 2]), "{case}");
+            }
+            _ => {}
+        }
 
         // Each record has the values of its own row.
         let mut places = Vec::new();
@@ -226,7 +254,7 @@ fn the_records_are_the_rows_of_every_round_and_no_row_of_a_domain_section() {
         assert_eq!(written > hsps.len(), sections, "{case}");
 
         // The records change no byte of the report.
-        let (plain, ..) = search(&argv, inputs, false);
+        let (plain, ..) = search(&argv, inputs, (COLUMNS, FormatRefusal::FailsCall), false);
         assert!(plain == report, "{case}: the report without the records");
     }
     for rounds in [
@@ -237,4 +265,28 @@ fn the_records_are_the_rows_of_every_round_and_no_row_of_a_domain_section() {
     ] {
         assert!(later_rounds.contains(&rounds), "{rounds:?}: a later round");
     }
+}
+
+/// Once every format has failed alone, no further result begins: it would have no hit list.
+#[test]
+fn no_result_begins_after_every_format_has_failed_alone() {
+    let path = |name: &str| format!("tests/db_search/delta/{name}");
+    let (query, target) = (path("q_serpin.faa"), path("subj_serpin.faa"));
+    let rpsdb = path("deltatest");
+    let read = |file: &str| std::fs::read_to_string(file).expect(file);
+    // Outfmt 0 refuses the title of the first of the two records, after that result's hit list.
+    let subjects = read(&target).replace(">s1 serpin variant a", ">lcl|s1 , ,");
+    let options = validate(Program::Psiblast, &["-parse_deflines"]).expect("the options");
+    let records = read_input_records(&options, read(&query).as_bytes(), subjects.as_bytes());
+    let records = records.expect("the records");
+    assert_eq!(records.subject.len(), 2);
+    let mut argv = vec!["losat", "deltablast", "-query", &query, "-subject", &target];
+    argv.extend(["-rpsdb", &rpsdb, "-outfmt", "0", "-parse_deflines"]);
+    let (inputs, format) = (records.inputs(), ("0", FormatRefusal::FailsAlone));
+    let (_, recorder, lists) = search(&argv, inputs, format, true);
+    assert_eq!(recorder.fault, None);
+    assert_eq!(lists.len(), 1);
+    let finished =
+        (recorder.parts).finish_with_rows(Program::Psiblast, inputs, lists, None, None, 0);
+    assert_eq!(finished.map(drop), Ok(()));
 }

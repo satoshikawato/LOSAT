@@ -1955,3 +1955,20 @@ fn the_runs_alone_give_their_rows_in_their_rounds() {
         assert_eq!(rounds.rows, rows, "{context}: each row once, in its round");
     }
 }
+
+/// The observer of formats searched apart (`PlacedObserver`) passes `FormatObserver::round_result`
+/// on: a row goes to its own result, under its format's place in the call.
+#[test]
+fn a_search_apart_gives_its_rows_in_their_results() {
+    let mut rounds = Rounds::default();
+    let mut placed = PlacedObserver {
+        observer: &mut rounds,
+        places: &[1],
+    };
+    placed.round_begin(0, 1, 0);
+    placed.round_begin(1, 1, 0);
+    placed.round_result(0, 1, 0);
+    placed.hsp_begin(0, 0);
+    placed.hsp_end(0, 0);
+    assert_eq!(rounds.rows, [(0, 1, 0)]);
+}

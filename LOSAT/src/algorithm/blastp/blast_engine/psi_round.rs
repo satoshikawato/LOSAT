@@ -2737,10 +2737,17 @@ fn search_delta_batch(
         // own (`DeltaCall::of`).
         let last = (held.len() * results).saturating_sub(1);
         let mut at = 0;
-        for (held_at, (first_call, searched)) in std::mem::take(&mut held).into_iter().enumerate() {
+        'results: for (held_at, (first_call, searched)) in
+            std::mem::take(&mut held).into_iter().enumerate()
+        {
             let (query_shared, round) = (first_call.shared.clone(), first_call.io.shared.clone());
             let mut first_call = Some(first_call);
             for (subject, searched) in subject_results(searched, results).enumerate() {
+                // As psiblast's rounds (`run_queries`): where every format has failed alone, no
+                // further result begins, as its prefetch would hand over no hit list.
+                if super::formats_all_failed(&outputs.formats) {
+                    break 'results;
+                }
                 let call = match first_call.take() {
                     Some(call) => call,
                     None => {
@@ -5456,7 +5463,7 @@ impl PssmMaking<'_> {
 
 /// deltablast's search of `-subject` records for the tests of the library's records
 /// (`api::run`): `run_local`'s search, with the application settings that its entry does not give
-/// the domain search.
+/// the domain search until #2713, with which this helper goes.
 #[cfg(test)]
 pub(crate) fn run_delta_subjects(
     args: crate::algorithm::blastp::args::BlastpArgs,

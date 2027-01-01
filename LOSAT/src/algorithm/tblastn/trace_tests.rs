@@ -270,7 +270,7 @@ impl<'a> Row<'a> {
     }
 
     /// The call number of a `CAND`, `INIT`, `GAPPED_HSP`, `APPEND_OUT_HSP` or `MERGE_*` row, its
-    /// second field. The second field of other rows is something else (the context of a
+    /// second field. That of some other rows is something else (the context of a
     /// `TRACEBACK_CONTEXT`, the index of an `ENDPOINT_IN_HSP`).
     pub(super) fn call(&self) -> usize {
         self.get(1)
@@ -544,8 +544,8 @@ pub(super) struct DefaultParameters {
     pub parameters: LocalSubjectParameters,
 }
 
-/// The parameters of NCBI's first call for query contexts `(length, is the context valid)` against a subject of
-/// `subject_nt_length` bases: BLOSUM62, gap costs 11 and 1, expect value 10, composition-based
+/// The parameters of NCBI's first call for query contexts `(length, is the context valid)`
+/// against a subject of `subject_nt_length` bases: BLOSUM62, gap costs 11 and 1, expect value 10, composition-based
 /// statistics 2 and `min_subject_length` amino acids.
 pub(super) fn default_local_parameters(
     query_contexts: &[(usize, bool)],

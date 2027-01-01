@@ -1452,11 +1452,13 @@ pub fn decode_full_set_in(record: &[u8], set: &mut DeflineSet) -> Result<(), Ber
     Ok(())
 }
 
-/// Room for exactly one value in a list without any, before its first `push`: most records have
-/// one definition line with one Seq-id, and `push` would make room for four.
+/// Room for exactly one more value in a list of none or one that is full, before its next `push`:
+/// nearly all records have one definition line, and a line one or two Seq-ids, where `push` would
+/// first make room for four. A longer list grows as `push` lets it, by doubling
+/// (`DeflineSet::release_unused` cuts it where the set is kept).
 #[inline]
-fn reserve_first<T>(list: &mut Vec<T>) {
-    if list.capacity() == 0 {
+fn reserve_next<T>(list: &mut Vec<T>) {
+    if list.len() == list.capacity() && list.len() < 2 {
         list.reserve_exact(1);
     }
 }
@@ -1471,7 +1473,7 @@ fn read_set<P: PostSink>(
     ber.posts.push_frame(Frame::Root);
     let result = read_container(ber, Frame::SetArray, |ber| {
         if count == deflines.len() {
-            reserve_first(deflines);
+            reserve_next(deflines);
             deflines.push(BlastDefline::default());
         }
         decode_defline(ber, &mut deflines[count])?;
@@ -1664,7 +1666,7 @@ fn decode_defline<P: PostSink>(
                         }
                         None => {
                             let id = decode_seq_id(ber, &mut strings)?;
-                            reserve_first(ids);
+                            reserve_next(ids);
                             ids.push(id);
                         }
                     }

@@ -2004,9 +2004,9 @@ fn utf8_strings_read_with_the_member_of_ncbis_warning() {
     assert_eq!(super::ber::utf8_string_path(&after), None);
 }
 
-/// A record with one line of one Seq-id is read into lists of exactly that room (a report holds the
-/// set of each reported subject), and `release_unused` cuts the longer ones of the 18S sample,
-/// whose lines and Seq-ids stay as they are.
+/// A record with one line of one Seq-id is read into lists of exactly that room, and a line's two
+/// Seq-ids too (a report holds the set of each reported subject), and `release_unused` cuts the
+/// longer lists of the 18S sample, whose lines and Seq-ids stay as they are.
 #[test]
 fn a_kept_set_holds_no_unused_room() {
     let one = decode_full_set(&record_of(REVIEW_RECORD)).unwrap();
@@ -2016,6 +2016,9 @@ fn a_kept_set_holds_no_unused_room() {
     let mut lines = 0;
     for (_, record) in sample_18s() {
         let read = decode_full_set(&record).unwrap();
+        for line in read.deflines.iter().filter(|line| line.ids.len() == 2) {
+            assert_eq!(line.ids.capacity(), 2, "two Seq-ids, before any cut");
+        }
         let mut kept = read.clone();
         kept.deflines.reserve(3);
         for line in &mut kept.deflines {

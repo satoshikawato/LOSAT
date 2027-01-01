@@ -291,7 +291,7 @@ pub(crate) fn current() -> Option<StopSignal> {
 /// look between two steps of the code that follows a search, without its pool. A step that leaves
 /// its own loop early (its doc says so) is followed by one before anything reads what it gave.
 pub(crate) fn check() -> anyhow::Result<()> {
-    Stop::of(&current()).check()
+    CURRENT.with_borrow(|current| Stop::of(current).check())
 }
 
 /// `Stop::note` of the call that this thread runs.

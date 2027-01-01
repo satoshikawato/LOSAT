@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 use crate::utils::test_dir::TempDir;
 
 /// Matches one name with a freshly compiled [`Pattern`].
@@ -295,18 +296,6 @@ mod oracle {
     }
 }
 
-/// A fixed-seed xorshift64 generator, so that every run tests the same corpus.
-struct Rng(u64);
-
-impl Rng {
-    fn below(&mut self, n: usize) -> usize {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        (self.0 % n as u64) as usize
-    }
-}
-
 /// Pieces that patterns and names are built of: metacharacters, ASCII case pairs, non-ASCII case
 /// pairs (with 1-to-1 folding exceptions: U+0130, final sigma, Kelvin sign), astral characters,
 /// and invalid UTF-8 (lone continuation bytes, truncated and overlong sequences, an encoded
@@ -325,7 +314,7 @@ const PIECES: &[&[u8]] = &[
 /// names.
 const NAME_FROM: usize = 8;
 
-fn random_bytes(rng: &mut Rng, max_pieces: usize, from: usize) -> Vec<u8> {
+fn random_bytes(rng: &mut Random, max_pieces: usize, from: usize) -> Vec<u8> {
     let mut out = Vec::new();
     for _ in 0..rng.below(max_pieces + 1) {
         out.extend_from_slice(PIECES[from + rng.below(PIECES.len() - from)]);
@@ -335,7 +324,7 @@ fn random_bytes(rng: &mut Rng, max_pieces: usize, from: usize) -> Vec<u8> {
 
 /// A name the pattern is likely to match: `*` becomes 0-3 pieces, `?` and a class one piece,
 /// a literal itself (each choice sometimes changed, so that near misses are tested too).
-fn name_for(rng: &mut Rng, pattern: &[u8]) -> Vec<u8> {
+fn name_for(rng: &mut Random, pattern: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     for ch in py_chars(pattern) {
         match ch {
@@ -353,7 +342,7 @@ fn name_for(rng: &mut Rng, pattern: &[u8]) -> Vec<u8> {
 
 #[test]
 fn py_chars_and_cmp_py_path_equal_the_atom_decoder() {
-    let mut rng = Rng(0x9a5_0001);
+    let mut rng = Random::xorshift(0x9a5_0001);
     let mut names: Vec<Vec<u8>> = (0..=255u8).map(|b| vec![b]).collect();
     for _ in 0..4000 {
         // raw random bytes as well as pieces, to reach every lead/continuation combination
@@ -392,7 +381,7 @@ const EDGE_PATTERNS: &[&[u8]] = &[
 
 #[test]
 fn compiled_pattern_equals_the_memo_matcher_on_a_generated_corpus() {
-    let mut rng = Rng(0x9a5_0002);
+    let mut rng = Random::xorshift(0x9a5_0002);
     let mut patterns: Vec<Vec<u8>> = EDGE_PATTERNS.iter().map(|p| p.to_vec()).collect();
     for _ in 0..1500 {
         patterns.push(random_bytes(&mut rng, 10, 0));

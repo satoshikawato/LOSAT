@@ -390,6 +390,7 @@ impl DeltablastArgs {
             parse_deflines: false,
             num_threads: 1,
             mt_mode: None,
+            first_query_ordinal: 0,
         };
         let mut blastp = rps.into_blastp_args()?;
         if let Some(rps) = blastp.rps.as_mut() {

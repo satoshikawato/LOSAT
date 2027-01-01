@@ -3,6 +3,7 @@
 
 use super::super::compo_scale::COMPO_SCORE_MIN;
 use super::*;
+use crate::utils::random_tests::Random;
 
 /// A PSSM row source: `rows[query_pos]`.
 fn pssm<'a>(rows: &'a [[i32; BLASTAA_SIZE]]) -> impl Fn(usize) -> &'a [i32; BLASTAA_SIZE] + 'a {
@@ -287,53 +288,37 @@ fn the_find_start_scan_stops_at_the_score() {
     );
 }
 
-/// A small xorshift for the random rows of the reference test.
-struct XorShift(u64);
-
-impl XorShift {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-}
-
 // The rolling row of the kernel gives the whole-matrix recurrence's score and end, with and
 // without forbidden ranges, on random rows with gaps cheap enough to be taken; one scratch serves
 // every case (the rows' marks of their ranges are cleared after each row).
 #[test]
 fn the_score_only_scan_equals_the_whole_matrix_recurrence() {
-    let mut random = XorShift(0x5eed_1234_abcd_0001);
+    let mut random = Random::xorshift(0x5eed_1234_abcd_0001);
     let mut scratch = SwScratch::new();
     for case in 0..400 {
-        let m = random.below(12) as usize;
-        let n = random.below(14) as usize;
+        let m = random.below(12_usize);
+        let n = random.below(14_usize);
         let rows: Vec<[i32; BLASTAA_SIZE]> = (0..m)
             .map(|_| {
                 let mut row = [0; BLASTAA_SIZE];
                 for score in row.iter_mut() {
-                    *score = random.below(15) as i32 - 9;
+                    *score = random.below(15_i32) - 9;
                 }
                 row
             })
             .collect();
-        let subject: Vec<u8> = (0..n).map(|_| random.below(6) as u8 + 1).collect();
-        let (gap_open, gap_extend) = (random.below(4) as i32, random.below(3) as i32 + 1);
+        let subject: Vec<u8> = (0..n).map(|_| random.below(6_u8) + 1).collect();
+        let (gap_open, gap_extend) = (random.below(4_i32), random.below(3_i32) + 1);
         let mut forbidden = ForbiddenRanges::new();
         forbidden.initialize(m);
         for _ in 0..random.below(3) {
             if m == 0 || n == 0 {
                 break;
             }
-            let q0 = random.below(m as u64) as i32;
-            let q1 = q0 + random.below((m as i32 - q0) as u64 + 1) as i32;
-            let s0 = random.below(n as u64) as i32;
-            let s1 = s0 + random.below(3) as i32;
+            let q0 = random.below(m as i32);
+            let q1 = q0 + random.below(m as i32 - q0 + 1);
+            let s0 = random.below(n as i32);
+            let s1 = s0 + random.below(3_i32);
             forbidden.push(q0, q1, s0, s1);
         }
         let is_forbidden = |q: usize, s: usize| {
@@ -649,19 +634,18 @@ const GAP_COSTS: [(i32, i32); 10] = [
 /// `matrix[query[queryPos]]`) or of a random PSSM (`matrix[queryPos]`), each score `scale` times a
 /// value in `low..=high`.
 fn random_rows(
-    random: &mut XorShift,
+    random: &mut Random,
     count: usize,
     square: bool,
     (low, high, scale): (i32, i32, i32),
 ) -> Vec<[i32; BLASTAA_SIZE]> {
-    let score =
-        |random: &mut XorShift| (low + random.below((high - low + 1) as u64) as i32) * scale;
+    let score = |random: &mut Random| (low + random.below(high - low + 1)) * scale;
     if square {
         let matrix: Vec<[i32; BLASTAA_SIZE]> = (0..BLASTAA_SIZE)
             .map(|_| std::array::from_fn(|_| score(random)))
             .collect();
         (0..count)
-            .map(|_| matrix[random.below(BLASTAA_SIZE as u64) as usize])
+            .map(|_| matrix[random.below(BLASTAA_SIZE)])
             .collect()
     } else {
         (0..count)
@@ -672,15 +656,15 @@ fn random_rows(
 
 /// Random forbidden ranges as the round loop pushes them (query positions `[q0, q1)`, subject
 /// positions `[s0, s1]`), some past the subject's ends.
-fn random_ranges(random: &mut XorShift, m: usize, n: usize) -> ForbiddenRanges {
+fn random_ranges(random: &mut Random, m: usize, n: usize) -> ForbiddenRanges {
     let mut forbidden = ForbiddenRanges::new();
     forbidden.initialize(m);
     if m > 0 && n > 0 {
         for _ in 0..random.below(4) {
-            let q0 = random.below(m as u64) as i32;
-            let q1 = q0 + random.below((m as i32 - q0) as u64 + 1) as i32;
-            let s0 = random.below(n as u64 + 2) as i32 - 1;
-            let s1 = s0 + random.below(n as u64 / 2 + 2) as i32;
+            let q0 = random.below(m as i32);
+            let q1 = q0 + random.below(m as i32 - q0 + 1);
+            let s0 = random.below(n as i32 + 2) - 1;
+            let s1 = s0 + random.below(n as i32 / 2 + 2);
             forbidden.push(q0, q1, s0, s1);
         }
     }
@@ -774,11 +758,11 @@ fn assert_same_as_before_k1(
 // scaled matrix's range. One scratch serves every case, as in the round loop.
 #[test]
 fn the_k1_cell_gives_every_value_of_the_cell_before() {
-    let mut random = XorShift(0x6b31_c0de_2026_1120);
+    let mut random = Random::xorshift(0x6b31_c0de_2026_1120);
     let mut scratch = SwScratch::new();
     for case in 0..6000 {
-        let m = random.below(14) as usize;
-        let n = random.below(18) as usize;
+        let m = random.below(14_usize);
+        let n = random.below(18_usize);
         let square = case % 2 == 0;
         // Few distinct scores (ties) in every third case.
         let range = if case % 3 == 0 {
@@ -787,13 +771,11 @@ fn the_k1_cell_gives_every_value_of_the_cell_before() {
             (-9, 7, 1)
         };
         let rows = random_rows(&mut random, m, square, range);
-        let subject: Vec<u8> = (0..n)
-            .map(|_| random.below(BLASTAA_SIZE as u64) as u8)
-            .collect();
+        let subject: Vec<u8> = (0..n).map(|_| random.below(BLASTAA_SIZE as u8)).collect();
         let gaps = if case % 4 == 0 {
             GAP_COSTS[(case / 4) % GAP_COSTS.len()]
         } else {
-            (random.below(6) as i32 - 2, 1 + random.below(4) as i32)
+            (random.below(6_i32) - 2, 1 + random.below(4_i32))
         };
         let forbidden = if case % 5 < 2 {
             ForbiddenRanges::new()
@@ -804,12 +786,10 @@ fn the_k1_cell_gives_every_value_of_the_cell_before() {
         assert_same_as_before_k1(&subject, &rows, gaps, &forbidden, &mut scratch, &label);
     }
     for case in 0..24 {
-        let m = 150 + random.below(400) as usize;
-        let n = 150 + random.below(400) as usize;
+        let m = 150 + random.below(400_usize);
+        let n = 150 + random.below(400_usize);
         let rows = random_rows(&mut random, m, case % 2 == 0, (-4, 11, 32));
-        let mut subject: Vec<u8> = (0..n)
-            .map(|_| random.below(BLASTAA_SIZE as u64) as u8)
-            .collect();
+        let mut subject: Vec<u8> = (0..n).map(|_| random.below(BLASTAA_SIZE as u8)).collect();
         // A stretch that scores well against the rows, so that the best cell is far from the ends.
         let stretch = m.min(n) / 3;
         for (offset, letter) in subject.iter_mut().skip(n / 4).take(stretch).enumerate() {
@@ -985,9 +965,9 @@ fn a_letter_past_ncbistdaa_fails_a_debug_build() {
 /// A window length for the incremental scan's tests: often 0 to 5, otherwise up to `high` (with
 /// up to 260 rows and columns, segments of 1 to 4 rows: a checkpoint every row below 72 rows; one
 /// strip, `tile_shape`).
-fn window_length(random: &mut XorShift, high: u64) -> usize {
+fn window_length(random: &mut Random, high: u64) -> usize {
     if random.below(4) == 0 {
-        random.below(6) as usize
+        random.below(6_usize)
     } else {
         random.below(high + 1) as usize
     }
@@ -996,34 +976,34 @@ fn window_length(random: &mut XorShift, high: u64) -> usize {
 /// Tiles that a test forces on a window of `rows` by `columns` (`ScanRecord::resize_tiles`, which
 /// the window's scans keep while the record fits it): segments of 1 to `rows` rows by strips of 1
 /// to `columns` subject positions, often 1 to 8.
-fn random_tiles(random: &mut XorShift, rows: usize, columns: usize) -> (usize, usize) {
-    let step = 1 + random.below(rows.max(1) as u64) as usize;
+fn random_tiles(random: &mut Random, rows: usize, columns: usize) -> (usize, usize) {
+    let step = 1 + random.below(rows.max(1));
     let widest = if random.below(2) == 0 {
         columns.clamp(1, 8)
     } else {
         columns.max(1)
     };
-    (step, 1 + random.below(widest as u64) as usize)
+    (step, 1 + random.below(widest))
 }
 
 /// A round's push as the round loop makes it after an alignment that ends at `end`
 /// (`ForbiddenRanges::push`: query positions `[q0, q1)`, subject positions `[s0, s1]`), or now
 /// and then a range overlapping, next to or holding no query position of an earlier one.
-fn round_push(random: &mut XorShift, m: usize, n: usize, end: SwEnd, last: (i32, i32)) -> [i32; 4] {
+fn round_push(random: &mut Random, m: usize, n: usize, end: SwEnd, last: (i32, i32)) -> [i32; 4] {
     let (m, n) = (m as i32, n as i32);
     let q1 = (end.query_end as i32 + 1).min(m);
     let s1 = end.match_end as i32;
     let (q0, q1) = match random.below(8) {
         // Next to the earlier range, above or below it.
-        0 => (last.1, (last.1 + 1 + random.below(4) as i32).min(m)),
-        1 => ((last.0 - 1 - random.below(4) as i32).max(0), last.0),
+        0 => (last.1, (last.1 + 1 + random.below(4_i32)).min(m)),
+        1 => ((last.0 - 1 - random.below(4_i32)).max(0), last.0),
         // Within the earlier range again.
         2 => (last.0, last.1),
         // No query position.
         3 => (q1, q1),
-        _ => ((q1 - 1 - random.below(q1 as u64 + 1) as i32).max(0), q1),
+        _ => ((q1 - 1 - random.below(q1 + 1)).max(0), q1),
     };
-    let s0 = (s1 - random.below(n as u64 / 2 + 2) as i32).max(-1);
+    let s0 = (s1 - random.below(n / 2 + 2)).max(-1);
     [q0, q1.max(q0), s0, s1]
 }
 
@@ -1048,7 +1028,7 @@ fn the_incremental_scan_equals_the_full_scan_in_every_round() {
     const SMALL: usize = 1500;
     const WIDE: usize = 8;
     const ESCAPING: usize = 150;
-    let mut random = XorShift(0x5717_1c00_dead_beef);
+    let mut random = Random::xorshift(0x5717_1c00_dead_beef);
     let (mut auto_scratch, mut lanes_scratch, mut full_scratch, mut plain_scratch) = (
         SwScratch::new(),
         SwScratch::new(),
@@ -1062,8 +1042,8 @@ fn the_incremental_scan_equals_the_full_scan_in_every_round() {
         let (wide, escaping) = (window >= SMALL, window >= SMALL + WIDE);
         let (m, n) = if wide && !escaping {
             (
-                300 + random.below(1201) as usize,
-                1000 + random.below(3001) as usize,
+                300 + random.below(1201_usize),
+                1000 + random.below(3001_usize),
             )
         } else {
             (
@@ -1073,16 +1053,14 @@ fn the_incremental_scan_equals_the_full_scan_in_every_round() {
         };
         let (gap_open, gap_extend) = if escaping {
             (
-                70_000 + random.below(30_001) as i32,
-                1 + random.below(1000) as i32,
+                70_000 + random.below(30_001_i32),
+                1 + random.below(1000_i32),
             )
         } else {
             GAP_COSTS[window % 6]
         };
-        let alphabet = 1 + random.below(3) as u8;
-        let subject: Vec<u8> = (0..n)
-            .map(|_| 1 + random.below(alphabet.into()) as u8)
-            .collect();
+        let alphabet = 1 + random.below(3_u8);
+        let subject: Vec<u8> = (0..n).map(|_| 1 + random.below(alphabet)).collect();
         let scores = if escaping {
             (-3, 3, 1000)
         } else if window % 2 == 0 {
@@ -1382,8 +1360,8 @@ impl WindowRounds {
 #[test]
 fn a_wide_window_scans_its_changed_tiles_only() {
     let (m, n) = (40, 70_000);
-    let mut random = XorShift(0x7715_e5c0_0000_0001);
-    let subject: Vec<u8> = (0..n).map(|_| 1 + random.below(4) as u8).collect();
+    let mut random = Random::xorshift(0x7715_e5c0_0000_0001);
+    let subject: Vec<u8> = (0..n).map(|_| 1 + random.below(4_u8)).collect();
     let rows = random_rows(&mut random, m, false, (-3, 2, 1));
     let mut rounds = WindowRounds::new(m);
     let (mut end, cells) = rounds.scan(&subject, &rows, "round 0");
@@ -1397,8 +1375,8 @@ fn a_wide_window_scans_its_changed_tiles_only() {
         assert!(end.score > 0, "round {round}");
         let (q1, s1) = (end.query_end as i32 + 1, end.match_end as i32);
         let (q0, s0) = (
-            (q1 - 1 - random.below(6) as i32).max(0),
-            (s1 - random.below(30) as i32).max(0),
+            (q1 - 1 - random.below(6_i32)).max(0),
+            (s1 - random.below(30_i32)).max(0),
         );
         rounds.push(q0, q1, s0, s1);
         let first_row = q0 as usize / 25 * 25;
@@ -1638,11 +1616,11 @@ fn a_thread_keeps_no_more_than_the_first_form_over_its_windows() {
         &[(1, 1_201_040), (400, 16_384), (400, 1_201_040), (2, 70_000)],
         &[(34_350, 25_000), (2, 175_000)],
     ];
-    let mut random = XorShift(0x0b2b_7e5d_0000_0011);
+    let mut random = Random::xorshift(0x0b2b_7e5d_0000_0011);
     let threads: Vec<Vec<(usize, usize)>> = (0..64)
         .map(|_| {
             (0..2 + random.below(3))
-                .map(|_| (random.below(6_001) as usize, random.below(120_001) as usize))
+                .map(|_| (random.below(6_001_usize), random.below(120_001_usize)))
                 .collect()
         })
         .collect();
@@ -1725,12 +1703,12 @@ impl FirstForm {
 // the first form, and random threads of up to 8 windows.
 #[test]
 fn a_thread_of_one_strip_windows_keeps_the_first_forms_buffers() {
-    let window = |random: &mut XorShift| match random.below(4) {
-        0 => (random.below(2) as usize, random.below(1_201_041) as usize),
-        1 => [(34_350, 20_000), (34_350, 25_000), (100_000, 20_000)][random.below(3) as usize],
-        _ => (random.below(6_001) as usize, random.below(16_385) as usize),
+    let window = |random: &mut Random| match random.below(4) {
+        0 => (random.below(2_usize), random.below(1_201_041_usize)),
+        1 => [(34_350, 20_000), (34_350, 25_000), (100_000, 20_000)][random.below(3_usize)],
+        _ => (random.below(6_001_usize), random.below(16_385_usize)),
     };
-    let mut random = XorShift(0x0b2b_7e5d_0000_0013);
+    let mut random = Random::xorshift(0x0b2b_7e5d_0000_0013);
     let threads: Vec<Vec<(usize, usize)>> = (0..256)
         .map(|_| {
             (0..1 + random.below(8))
@@ -1809,7 +1787,7 @@ fn a_thread_keeps_the_first_forms_capacities_of_words_lists_and_tile_bests() {
         &[(400, 1_201_040)],
         &[(1_000, 40_000), (60_000, 41_000)],
     ];
-    let mut random = XorShift(0x0b2b_7e5d_0000_0014);
+    let mut random = Random::xorshift(0x0b2b_7e5d_0000_0014);
     let mut between = |low: u64, high: u64| (low + random.below(high - low + 1)) as usize;
     let threads: Vec<Vec<(usize, usize)>> = (0..128)
         .map(|_| {
@@ -1854,7 +1832,7 @@ fn a_thread_keeps_the_first_forms_capacities_of_words_lists_and_tile_bests() {
 /// Random columns for the coding's test: scores at random, at `i32`'s ends, or the score before
 /// them plus a step at or past the coding's reach (wrapping); gap scores the score minus a gap at
 /// or past its reach, negative (above the score), or at random.
-fn coding_columns(random: &mut XorShift, n: usize) -> Vec<SwGapInfo> {
+fn coding_columns(random: &mut Random, n: usize) -> Vec<SwGapInfo> {
     const STEPS: [i32; 12] = [
         0,
         1,
@@ -1875,13 +1853,13 @@ fn coding_columns(random: &mut XorShift, n: usize) -> Vec<SwGapInfo> {
         .map(|_| {
             let no_gap = match random.below(4) {
                 0 => random.next() as i32,
-                1 => [0, -1, i32::MAX, i32::MIN][random.below(4) as usize],
-                2 => before.wrapping_add(STEPS[random.below(12) as usize]),
-                _ => before.wrapping_add(random.below(2001) as i32 - 1000),
+                1 => [0, -1, i32::MAX, i32::MIN][random.below(4_usize)],
+                2 => before.wrapping_add(STEPS[random.below(12_usize)]),
+                _ => before.wrapping_add(random.below(2001_i32) - 1000),
             };
             let gap = match random.below(3) {
-                0 => GAPS[random.below(9) as usize],
-                1 => random.below(65_538) as i32,
+                0 => GAPS[random.below(9_usize)],
+                1 => random.below(65_538_i32),
                 _ => random.next() as i32,
             };
             before = no_gap;
@@ -1929,11 +1907,11 @@ fn a_coded_checkpoint_round_trips_and_compares_exactly() {
             assert_eq!(code.column(before), original, "{context}");
         }
     }
-    let mut random = XorShift(0xc0de_0c01_0000_5eed);
+    let mut random = Random::xorshift(0xc0de_0c01_0000_5eed);
     let mut record = ScanRecord::default();
     let (mut coded, mut escaped) = (0, 0);
     for case in 0..3000 {
-        let n = 1 + random.below(40) as usize;
+        let n = 1 + random.below(40_usize);
         // 3 rows: a checkpoint after each of the first two (segments of 1 row, `tile_shape`).
         record.resize(3, n);
         assert_eq!((record.segments, record.strips), (3, 1));
@@ -1951,21 +1929,18 @@ fn a_coded_checkpoint_round_trips_and_compares_exactly() {
         match random.below(5) {
             0 => {}
             1 => {
-                let j = random.below(n as u64) as usize;
+                let j = random.below(n);
                 second[j].gap_exists = second[j].gap_exists.wrapping_add(1);
             }
             2 => {
-                let j = random.below(n as u64) as usize;
+                let j = random.below(n);
                 second[j].no_gap = second[j].no_gap.wrapping_sub(1);
             }
             3 => {
-                second.swap(
-                    random.below(n as u64) as usize,
-                    random.below(n as u64) as usize,
-                );
+                second.swap(random.below(n), random.below(n));
             }
             _ => {
-                let j = random.below(n as u64) as usize;
+                let j = random.below(n);
                 second[j] = coding_columns(&mut random, 1)[0];
             }
         }
@@ -1989,7 +1964,7 @@ fn a_coded_checkpoint_round_trips_and_compares_exactly() {
         // In strips (the first coded from a score of 0, each later one from its first column's
         // score, kept in a word; escaped columns listed strip by strip): the checkpoints come
         // back strip by strip, and `store` compares each strip with its own.
-        let strip = 1 + random.below(n as u64) as usize;
+        let strip = 1 + random.below(n);
         record.resize_tiles(3, n, 1, strip);
         let strips = |columns: &[SwGapInfo]| {
             columns
@@ -2201,7 +2176,7 @@ fn rounds_of_every_row(
 // ends each window's record at its end (no window with a row fits it) and keeps its memory.
 #[test]
 fn a_resumed_first_round_scans_every_row_next() {
-    let mut random = XorShift(0x0e50_0000_7357);
+    let mut random = Random::xorshift(0x0e50_0000_7357);
     let mut rounds = SwRounds::default();
     // Whether a window has recorded its scans: from then on the scratch keeps a record's memory.
     let mut recorded = false;
@@ -2209,21 +2184,19 @@ fn a_resumed_first_round_scans_every_row_next() {
         let m = 1 + window_length(&mut random, 70);
         let n = 1 + window_length(&mut random, 70);
         let costs = GAP_COSTS[4 + window % 2];
-        let alphabet = 1 + random.below(3) as u8;
-        let letters = |random: &mut XorShift| -> Vec<u8> {
-            (0..n)
-                .map(|_| 1 + random.below(alphabet.into()) as u8)
-                .collect()
+        let alphabet = 1 + random.below(3_u8);
+        let letters = |random: &mut Random| -> Vec<u8> {
+            (0..n).map(|_| 1 + random.below(alphabet)).collect()
         };
         let (subject, other_subject) = (letters(&mut random), letters(&mut random));
         // Scores below 0 on average: local alignments, a few rounds each.
         let rows = random_rows(&mut random, m, false, (-3, 2, 1));
         let other_rows = random_rows(&mut random, m, false, (-3, 2, 1));
-        let cutoff = 3 + random.below(6) as i32;
+        let cutoff = 3 + random.below(6_i32);
         let hspcnt = if window % 3 == 0 {
             1
         } else {
-            2 + random.below(6) as usize
+            2 + random.below(6_usize)
         };
         let expected = rounds_of_every_row(&subject, &rows, costs, cutoff, hspcnt);
         let redo = |subject: &[u8],

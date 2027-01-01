@@ -104,6 +104,7 @@ fn text_an_empty_file_and_cut_data_are_errors() {
 /// for the oracle's files, byte for byte.
 mod gzip {
     use super::super::{check_gzip_header, Compression, MAX_HEADER_SIZE};
+    use crate::utils::random_tests::Random;
     use std::io::{Read, Write};
 
     const SMALL: &[u8] = b">q1 test\nACGTACGTACGTTTGACCAGTACGATCGATCGACTAGCTAGCATCGACTGACTAG\n";
@@ -175,15 +176,12 @@ mod gzip {
     /// 300 000 letters in three records of 60-letter lines, as one member (any deflate
     /// encoder: the cases read past the end of its data).
     fn big_plain() -> Vec<u8> {
-        let mut state = 1u64;
+        let mut random = Random::lcg(1);
         let mut text = Vec::new();
         for record in 1..=3 {
             text.extend_from_slice(format!(">big{record} record {record}\n").as_bytes());
             for i in 0..100_000 {
-                state = state
-                    .wrapping_mul(6364136223846793005)
-                    .wrapping_add(1442695040888963407);
-                text.push(b"ACGT"[(state >> 62) as usize]);
+                text.push(b"ACGT"[(random.next() >> 29) as usize]);
                 if i % 60 == 59 || i == 99_999 {
                     text.push(b'\n');
                 }

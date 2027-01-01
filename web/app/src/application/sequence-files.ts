@@ -1,9 +1,11 @@
-// The FASTA files of the letters of hits (design §11.4): NCBI's "FASTA (complete sequence)" and "FASTA (aligned sequences)",
-// and the aligned part with flanks, of the Descriptions' marked subjects and of the subject that the Alignments show. This
-// is their one writer: each file names its HSPs (`HitSource`, from `ResultsBrowser.hitSources`), domain/extraction.ts plans
-// the intervals of their records, and `residues` gives the letters, read by the engine's reader from the run's own input, or
-// for the subjects of a search of a database (`-db`) by blastdbcmd from the database's files. What cannot be written is
-// listed with its reason (`notWritten`), and the rest is written.
+// The files of the "Download" of the Descriptions and the Alignments. The FASTA files of the letters of hits (design §11.4):
+// NCBI's "FASTA (complete sequence)" and "FASTA (aligned sequences)", and the aligned part with flanks, of the Descriptions'
+// marked subjects and of the subject that the Alignments show; and NCBI's "Descriptions Table (CSV)" of the marked subjects
+// (`describe`), whose rows come from `ResultsBrowser.descriptions`. This is their one writer: each FASTA file names its HSPs
+// (`HitSource`, from `ResultsBrowser.hitSources`), domain/extraction.ts plans the intervals of their records, and `residues`
+// gives the letters, read by the engine's reader from the run's own input, or for the subjects of a search of a database
+// (`-db`) by blastdbcmd from the database's files. What cannot be written is listed with its reason (`notWritten`), and the
+// rest is written.
 //
 // Only a completed run has HSPs to write. A file is written as it is read, through the writer of the exports
 // (design §12.1), so that neither a file nor a long record is held whole; one file at a time. The writing itself
@@ -12,6 +14,7 @@
 import { failureText, type ProgramId } from 'losat/domain';
 import { isUnavailable, UnavailableError } from 'losat/ports';
 import type { Interval, SubjectCoordinates } from '../domain/coordinates';
+import type { DescriptionsRow } from '../domain/descriptions-csv';
 import type { ExtractionRegion } from '../domain/extraction';
 import type { ResidueUnit } from '../domain/programs';
 import type { Downloader } from '../ports/download';
@@ -56,6 +59,18 @@ export interface HitSource {
   readonly coordinates: SubjectCoordinates;
 }
 
+/** A subject's description, on one line; or why the results do not show it, as a sentence: its cell is empty. */
+export type DescriptionTitle = { readonly title: string } | { readonly missing: string };
+
+/** The rows of a file of the Descriptions (`ResultsBrowser.descriptions`), in its order. */
+export interface DescriptionsSource {
+  readonly run: HitRun;
+  readonly rows: readonly (DescriptionsRow & {
+    /** The subject's description, read now where it is not on the page yet; rejects where it cannot be read. */
+    readonly title: () => Promise<DescriptionTitle>;
+  })[];
+}
+
 /** HSPs of one result list (a run's, or a PSI-BLAST round's) that a file does not have, and why. */
 export interface NotWritten {
   readonly runNumber: number;
@@ -63,6 +78,14 @@ export interface NotWritten {
   readonly round: number;
   /** The labels `Q.R` of the HSPs (`hspLabel`), in the order given. */
   readonly hsps: readonly string[];
+  /** One sentence. */
+  readonly reason: string;
+}
+
+/** Subjects whose descriptions a file of the Descriptions does not have, as their cells are empty, and why. */
+export interface NoDescriptions {
+  /** The subjects' IDs as the file has them, in its order. */
+  readonly subjects: readonly string[];
   /** One sentence. */
   readonly reason: string;
 }
@@ -93,6 +116,17 @@ export interface SequencesSummary {
   readonly clipped: readonly ClippedSequence[];
 }
 
+/** What `describe` wrote. */
+export interface DescriptionsSummary {
+  readonly fileName: string;
+  /** The rows written: one for each subject. */
+  readonly sequences: number;
+  readonly bytes: number;
+  readonly notWritten: readonly NoDescriptions[];
+}
+
+export type FileSummary = SequencesSummary | DescriptionsSummary;
+
 /**
  * `cancelled`: the user ended it (`cancel`), and no message is shown. `unavailable`: a part of LOSAT could not be loaded or
  * stopped (an UnavailableError; also the code that writes the file, `WRITING_NOT_LOADED`), and the screen gives the remedy
@@ -102,10 +136,16 @@ export type OutputResult<S> =
   | { readonly ok: true; readonly summary: S }
   | { readonly ok: false; readonly message: string; readonly cancelled?: true; readonly unavailable?: true };
 
+/** What a file has of the hits: their letters, or their rows of the Descriptions. */
+export type FileContent = 'sequences' | 'descriptions';
+
 export interface SequenceFilesState {
   /** A file is being written, from when the code that writes it has loaded (`SequenceFiles.write`); another waits until it ends. */
-  readonly busy?: 'sequences';
-  /** How far the file being written is: of the records whose letters it needs, each once (`records`), those that have been read. None until that is known. */
+  readonly busy?: FileContent;
+  /**
+   * How far the file being written is: of the records whose letters (or descriptions) it needs, each once (`records`), those
+   * that have been read. None until that is known.
+   */
   readonly progress?: { readonly read: number; readonly records: number };
 }
 
@@ -115,6 +155,11 @@ export interface ExtractOptions {
   readonly fileName: string;
   /** The HSP's interval, that with flanks, or the whole record. */
   readonly region: ExtractionRegion;
+}
+
+export interface DescribeOptions {
+  readonly source: DescriptionsSource;
+  readonly fileName: string;
 }
 
 export interface SequenceFilesDeps {
@@ -153,7 +198,18 @@ export class SequenceFiles {
    * saves nothing and says why.
    */
   async extract(options: ExtractOptions): Promise<OutputResult<SequencesSummary>> {
-    return this.write(options.sources, ({ writeSequences }, signal, tell) => writeSequences(this.deps, options, signal, tell));
+    const runs = options.sources.map(({ run }) => run);
+    return this.write('sequences', runs, ({ writeSequences }, signal, tell) => writeSequences(this.deps, options, signal, tell));
+  }
+
+  /**
+   * Saves rows of the Descriptions as one CSV file (domain/descriptions-csv.ts), in the order given. A description that the
+   * results do not show is empty in the file, as in its cell (`notWritten` says why); one that cannot be read saves nothing
+   * and says why.
+   */
+  async describe(options: DescribeOptions): Promise<OutputResult<DescriptionsSummary>> {
+    const { rows, run } = options.source;
+    return this.write('descriptions', rows.length === 0 ? [] : [run], ({ writeDescriptions }, signal, tell) => writeDescriptions(this.deps, options, signal, tell));
   }
 
   /** Ends the writing of the file being written, if one is: nothing is saved. */
@@ -168,26 +224,27 @@ export class SequenceFiles {
    * and the engine's queue (ui/fasta-files.ts), so the subjects of a database that wait for a run are told as "Waiting for
    * run N" first, not as "Reading the sequences…" while the code loads.
    */
-  private async write(
-    chosen: readonly HitSource[],
-    write: (code: SequenceWriting, signal: AbortSignal, tell: (read: number, records: number) => void) => Promise<SequencesSummary>,
-  ): Promise<OutputResult<SequencesSummary>> {
+  private async write<S extends FileSummary>(
+    content: FileContent,
+    chosen: readonly HitRun[],
+    write: (code: SequenceWriting, signal: AbortSignal, tell: (read: number, records: number) => void) => Promise<S>,
+  ): Promise<OutputResult<S>> {
     const state = this.state.get();
-    if (state.busy !== undefined || this.writing !== undefined) return this.refuse('Another FASTA file is being written. Wait until it ends.');
+    if (state.busy !== undefined || this.writing !== undefined) return this.refuse('Another file is being written. Wait until it ends.');
     if (chosen.length === 0) return this.refuse('Select one or more sequences.');
-    const refused = this.refusal(chosen);
+    const refused = this.refusal(content, chosen);
     if (refused !== undefined) return this.refuse(refused);
     const { signal } = (this.writing = new AbortController());
     try {
       const code = await writingCode();
       signal.throwIfAborted();
-      this.set({ busy: 'sequences' });
+      this.set({ busy: content });
       const progress = lastOfEach<NonNullable<SequenceFilesState['progress']>>(this.deps.progressMs ?? PROGRESS_MS, (now) => this.set({ progress: now }));
       const summary = await write(code, signal, (read, records) => progress.give({ read, records })).finally(progress.end);
       return { ok: true, summary };
     } catch (error) {
-      if (signal.aborted) return { ok: false, cancelled: true, message: 'The sequences were not written: cancelled.' };
-      const message = `The sequences could not be written: ${failureText(error).message}`;
+      if (signal.aborted) return { ok: false, cancelled: true, message: `The ${content} were not written: cancelled.` };
+      const message = `The ${content} could not be written: ${failureText(error).message}`;
       return { ok: false, message, ...(isUnavailable(error) ? { unavailable: true as const } : {}) };
     } finally {
       this.writing = undefined;
@@ -195,13 +252,13 @@ export class SequenceFiles {
     }
   }
 
-  /** Why HSPs are refused, or undefined when every run of theirs has completed. */
-  private refusal(sources: readonly HitSource[]): string | undefined {
+  /** Why the hits of these runs are refused, or undefined when every one has completed. */
+  private refusal(content: FileContent, chosen: readonly HitRun[]): string | undefined {
     const runs = this.runs();
-    for (const [runId, number] of new Map(sources.map(({ run }) => [run.runId, run.number]))) {
+    for (const [runId, number] of new Map(chosen.map((run) => [run.runId, run.number]))) {
       const run = runs.get(runId);
       if (run?.status === 'completed') continue;
-      return `Only the sequences of completed runs can be written. ${run === undefined ? `Run ${number} is not on this page.` : unavailableMessage(run)}`;
+      return `Only the ${content} of completed runs can be written. ${run === undefined ? `Run ${number} is not on this page.` : unavailableMessage(run)}`;
     }
     return undefined;
   }

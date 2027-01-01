@@ -1,5 +1,6 @@
 use super::ext::*;
 use super::{load, store, V};
+use crate::utils::random_tests::Random;
 
 unsafe fn v(b: [u8; 16]) -> V {
     load(b.as_ptr())
@@ -15,12 +16,10 @@ fn lanes<const N: usize, const W: usize>(b: [u8; 16]) -> [[u8; W]; N] {
 
 #[test]
 fn neon_ext_layer_matches_the_scalar_definitions() {
-    let mut s = 0x9E37_79B9_7F4A_7C15u64;
+    let mut random = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let mut bytes = move || -> [u8; 16] {
         core::array::from_fn(|_| {
-            s ^= s << 13;
-            s ^= s >> 7;
-            s ^= s << 17;
+            let s = random.next();
             match s >> 61 {
                 0 => 0,
                 1 => 0xFF,

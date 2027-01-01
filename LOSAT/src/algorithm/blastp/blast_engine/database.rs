@@ -3142,7 +3142,7 @@ pub(super) struct ParsedSubjects {
 
 impl ParsedSubjects {
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
-    // `db_subject::RunLoads`)
+    // `db_subject::HitLoads::reaches`)
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-288
     /// The error `error` of [`Self::read`] in the reads of a call's titles, which BLASTP makes for
     /// every batch of the call at once (`ListedSubjects::read_titles`): NCBI makes a batch's reads

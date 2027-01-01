@@ -1612,6 +1612,41 @@ fn cdd_delta_and_filtering_db_refuse_what_they_read() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// WQA DECISIONS 163: a search that looks the ids of its hits up (TBLASTN) reads a complete pair of
+// id index files only where the volume's headers hold an id of its kind: `n4` holds GIs, `nogi4`
+// (`ref|NC_..` ids) has `n4`'s GI pair beside it. BLASTN writes a hit from its own record and reads
+// neither.
+#[test]
+fn a_complete_gi_pair_is_refused_only_where_the_headers_hold_gis() {
+    let dir = fresh_dir("d163-gi-pair");
+    let fixtures =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/logfile_id_isam/db");
+    for (form, held) in [("n4", true), ("nogi4", false)] {
+        let to = dir.join(form);
+        std::fs::create_dir_all(&to).unwrap();
+        for ext in ["nhr", "nin", "nsq"] {
+            let name = format!("db.{ext}");
+            std::fs::copy(fixtures.join(form).join(&name), to.join(&name)).unwrap();
+        }
+        for name in ["db.nni", "db.nnd"] {
+            std::fs::copy(fixtures.join("n4").join(name), to.join(name)).unwrap();
+        }
+        let words = db_words(&to.join("db"), &["-query", "q.fa"]);
+        for name in ["db.nni", "db.nnd"] {
+            assert_eq!(
+                refused("tblastn", &words, &to.join(name)),
+                held,
+                "tblastn {form} {name}"
+            );
+            assert!(
+                !refused("blastn", &words, &to.join(name)),
+                "blastn {form} {name}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // Line WQA D26 review r2 (M4): the database that a search strategy names, and those of the
 // objects of blast_formatter's archive, are read by the run: the run's own import of the strategy
 // and reading of the archive give their names.
@@ -1636,6 +1671,7 @@ fn strategy_and_archive_databases_are_refused() {
         "-import_search_strategy".into(),
         strategy_path.clone().into_os_string(),
     ];
+    // `s.nni`: the strategy may hold an id list.
     for name in ["s.nin", "s.nsq", "s.nni"] {
         assert!(refused("blastn", &imported, &dir.join(name)), "{name}");
     }

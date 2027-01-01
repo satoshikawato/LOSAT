@@ -4029,7 +4029,9 @@ fn nonasc_alias_range_past_end_exception_parity() {
 /// Rows `pf_r15_*` to `pf_r18_*` and `pf_r22_*` (rounds 15-18 and 22 of the same item): tblastn
 /// report identities, `blastn -ungapped`, `blast_formatter` on archives, PSI-TBLASTN `-in_pssm`,
 /// holders (duplicate Seq-ids) and alignments on the minus strand on the databases above, each
-/// frozen from NCBI's two equal runs. A row whose label has `_refuse_` has no NCBI results: NCBI
+/// frozen from NCBI's two equal runs. BLASTN and TBLASTX show a hit's own letters, not a holder's:
+/// their rows on `dm/ab` are NCBI's results where the two sequences' ids do not meet (the README
+/// of the fixtures). A row whose label has `_refuse_` has no NCBI results: NCBI
 /// reads past its ambiguity data there, and the test asks only that LOSAT refuses with the text of
 /// `<label>.refusal`.
 #[test]

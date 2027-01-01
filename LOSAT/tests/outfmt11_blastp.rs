@@ -385,7 +385,7 @@ fn query_blocks_do_not_change_the_archives() {
 /// NCBI BLAST+ 2.17.0 writes the archive frozen in `tests/fixtures/outfmt11/na_<name>.out` (its
 /// `-num_threads 1` run from `LOSAT/` with `env`; standard error empty).
 /// `UNSURE_FIND`: the `-subject` record `pir|AB12|` after the record `lcl|AB12|gb||AB12` in the
-/// searches other than blastp and tblastx, whose archives list every record as itself.
+/// searches other than blastn, blastp and tblastx, whose archives list every record as itself.
 struct Kept {
     name: &'static str,
     program: &'static str,
@@ -451,14 +451,6 @@ const KEPT_REFUSALS: &[Kept] = &[
         "tblastn",
         &[],
         "na_q.faa",
-        "na_ns1.fna",
-        UNSURE_FIND,
-    ),
-    kept(
-        "bn_nq_ns1",
-        "blastn",
-        &[],
-        "na_nq.fna",
         "na_ns1.fna",
         UNSURE_FIND,
     ),
@@ -548,15 +540,19 @@ fn blastp_writes_the_record_that_was_hit_where_a_query_has_its_id() {
     }
 }
 
-/// TBLASTX lists each hit's own record: `lcl|AB12|gb||AB12`, then `pir|AB12|`, whose Seq-ids match.
-/// NCBI BLAST+ 2.17.0's archive (`na_tx_nq_ns1.out`) lists the first record in both places; where
+/// BLASTN and TBLASTX list each hit's own record: `lcl|AB12|gb||AB12`, then `pir|AB12|`, whose
+/// Seq-ids match. NCBI BLAST+ 2.17.0's archive (`na_bn_nq_ns1.out`, `na_tx_nq_ns1.out`) lists the
+/// first record in both places; where
 /// the second one has the name `ZZ12`, which matches no other, NCBI lists it after the first as
 /// `tests/fasta/outfmt11/na_ns1.fna` holds it (2026-12-31), and nothing else of the archive differs.
 #[test]
-fn tblastx_lists_a_name_alone_record_as_itself() {
-    let ncbi = std::fs::read(engine().join("tests/fixtures/outfmt11/na_tx_nq_ns1.out")).unwrap();
-    let mut want = String::from_utf8(crate::outfmt11_blastx::expected_losat_bytes(ncbi)).unwrap();
-    for (found, own) in [
+fn blastn_and_tblastx_list_a_name_alone_record_as_itself() {
+    for (program, frozen) in [("blastn", "na_bn_nq_ns1"), ("tblastx", "na_tx_nq_ns1")] {
+        let ncbi =
+            std::fs::read(engine().join(format!("tests/fixtures/outfmt11/{frozen}.out"))).unwrap();
+        let mut want =
+            String::from_utf8(crate::outfmt11_blastx::expected_losat_bytes(ncbi)).unwrap();
+        for (found, own) in [
         (
             "            local str \"AB12\",\n            genbank {\n              name \"AB12\"\n",
             "            pir {\n              accession \"AB12\"\n",
@@ -568,26 +564,27 @@ fn tblastx_lists_a_name_alone_record_as_itself() {
         let second = want.rfind(found).unwrap();
         want.replace_range(second..second + found.len(), own);
     }
-    let query = input("na_nq.fna");
-    let subject = input("na_ns1.fna");
-    let args = [
-        "-query",
-        &query,
-        "-subject",
-        &subject,
-        "-parse_deflines",
-        "-outfmt",
-        "11",
-    ];
-    for threads in ["1", "4"] {
-        let output = run_program("tblastx", &[], &args, threads);
-        assert_eq!(output.status.code(), Some(0), "threads {threads}");
-        assert_eq!(
-            String::from_utf8_lossy(&output.stdout),
-            want,
-            "threads {threads}"
-        );
-        assert!(output.stderr.is_empty(), "threads {threads}");
+        let query = input("na_nq.fna");
+        let subject = input("na_ns1.fna");
+        let args = [
+            "-query",
+            &query,
+            "-subject",
+            &subject,
+            "-parse_deflines",
+            "-outfmt",
+            "11",
+        ];
+        for threads in ["1", "4"] {
+            let output = run_program(program, &[], &args, threads);
+            assert_eq!(output.status.code(), Some(0), "{program} threads {threads}");
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                want,
+                "{program} threads {threads}"
+            );
+            assert!(output.stderr.is_empty(), "{program} threads {threads}");
+        }
     }
 }
 

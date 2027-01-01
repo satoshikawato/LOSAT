@@ -6,16 +6,16 @@
 //! (`multidb/lda`). NCBI posts the batch's Seq-align title first, then stops with "DB contains no
 //! accession info." (exit status 2), in every format that prefetches (0, 3, 5, 6, 7, 10, 15, 18;
 //! frozen on ws in `rgxt76dev_lr/s1/*.nerr`); outfmt 8 does not prefetch and posts the title
-//! alone (exit status 0). LOSAT dropped the post in TBLASTN and wrote it twice in BLASTN (its
-//! Seq-align post and the post of the prefetch's own load, which NCBI does not reach). BLASTP
-//! (#2709) and TBLASTX (#2579) show each hit as the record that it is aligned to, look no id up
-//! and have no such stop: they refuse the title, which their reports read. PSIBLAST,
+//! alone (exit status 0). LOSAT dropped the post in TBLASTN. BLASTN, BLASTP and TBLASTX show each
+//! hit as the record that it is aligned to, look no id up and have no such stop: they refuse the
+//! title, which their reports read. PSIBLAST,
 //! which prunes its batch after the traceback, refuses the batch: LOSAT does not know which of
 //! its traceback's titles NCBI's Seq-aligns read before the stop. With a taxonomy database that
 //! writes a text at a load that looks a taxid up (`tests/seqdb/taxdb/bad_magic`, `-outfmt` 0 and 6;
 //! NCBI 2.17.0 on ws, `rgxt76dev_lr/p4`), NCBI writes the same: the stop comes before the batch's
-//! loads; BLASTN, TBLASTN and TBLASTX refused, their check of the loads' title posts asking loads
-//! after the stop (TBLASTX, without a stop, still does).
+//! loads; TBLASTN refused, its check of the loads' title posts asking loads
+//! after the stop (BLASTN and TBLASTX, without a stop, refuse there; BLASTN posts the title first,
+//! as NCBI does before a taxonomy text where no prefetch stops: ws 2027-01-01).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -175,50 +175,57 @@ fn blastp_has_no_stop_and_refuses_the_title_that_posts() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-#[test]
-fn blastn_posts_the_stopping_batch_seq_align_title_once_before_the_stop() {
-    let dir = temp_dir("blastn");
-    let query = query(&dir, "q.fna", &["multidb/mix2_q.fna", "tchar/tc_qv5.fna"]);
-    check("blastn", (&query, &[]), &list("n"), &dir);
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// TBLASTX goes on where NCBI's lookup of an id ends its run, and refuses the title in the formats
+/// BLASTN and TBLASTX go on where NCBI's lookup of an id ends its run, and refuse the title in the formats
 /// that read it (0, 5, 6 and 18), as in a list without such a lookup; outfmt 8 posts it alone, as
-/// NCBI does.
+/// NCBI does. Where a load writes a taxonomy text, BLASTN's refusal comes after the post of the
+/// batch's Seq-aligns, the first message of NCBI's run without a stop.
 #[test]
-fn tblastx_has_no_stop_and_refuses_the_title_that_posts() {
-    let dir = temp_dir("tblastx");
-    let query = query(&dir, "q.fna", &["multidb/mix2_q.fna", "tchar/tc_qv5.fna"]);
-    let bad_magic = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/bad_magic");
-    let bad_magic = Some(bad_magic.as_path());
-    let (db, input) = (list("n"), (query.as_path(), &["-max_hsps", "1"][..]));
-    let refusal = "Error: database sequence 3 has a stored title with a byte outside ' ' to '~' \
+fn blastn_and_tblastx_have_no_stop_and_refuse_the_title_that_posts() {
+    for (name, extra) in [("blastn", &[][..]), ("tblastx", &["-max_hsps", "1"])] {
+        let dir = temp_dir(name);
+        let query = query(&dir, "q.fna", &["multidb/mix2_q.fna", "tchar/tc_qv5.fna"]);
+        let bad_magic = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/bad_magic");
+        let bad_magic = Some(bad_magic.as_path());
+        let (db, input) = (list("n"), (query.as_path(), extra));
+        let refusal =
+            "Error: database sequence 3 has a stored title with a byte outside ' ' to '~' \
                    (NCBI BLAST+ shows it as '#' and writes an error message each time it reads the \
                    definition line)";
-    let program = "; this is not supported by LOSAT's TBLASTX\n";
-    let load = ", in a query batch whose prefetch LOSAT does not model: a load of the batch's \
+        let program = format!(
+            "; this is not supported by LOSAT's {}\n",
+            name.to_uppercase()
+        );
+        let load = ", in a query batch whose prefetch LOSAT does not model: a load of the batch's \
                 prefetch writes a text of the run's taxonomy database";
-    for (outfmt, taxdb, start) in [
-        ("0", None, format!("{refusal}{program}")),
-        ("5", None, format!("{refusal}{program}")),
-        ("6", None, format!("{refusal}{program}")),
-        ("18", None, format!("{refusal}{program}")),
-        ("0", bad_magic, format!("{refusal}{load}")),
-        ("6", bad_magic, format!("{refusal}{load}")),
-    ] {
-        let output = run(&dir, "tblastx", input, (&db, taxdb), outfmt);
-        let cell = format!("-outfmt {outfmt} BLASTDB {taxdb:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.starts_with(&start), "{cell}: {stderr}");
-        assert!(stderr.ends_with(program), "{cell}: {stderr}");
-        assert_eq!(stderr.lines().count(), 1, "{cell}: {stderr}");
-        assert_eq!(output.status.code(), Some(1), "{cell}");
+        // BLASTN has posted the batch's Seq-align title when it asks its loads.
+        let posted = match name {
+            "blastn" => post(name),
+            _ => Vec::new(),
+        };
+        for (outfmt, taxdb, start) in [
+            ("0", None, format!("{refusal}{program}")),
+            ("5", None, format!("{refusal}{program}")),
+            ("6", None, format!("{refusal}{program}")),
+            ("18", None, format!("{refusal}{program}")),
+            ("0", bad_magic, format!("{refusal}{load}")),
+            ("6", bad_magic, format!("{refusal}{load}")),
+        ] {
+            let output = run(&dir, name, input, (&db, taxdb), outfmt);
+            let cell = format!("{name} -outfmt {outfmt} BLASTDB {taxdb:?}");
+            let before = if taxdb.is_some() { &posted[..] } else { b"" };
+            let stderr = output.stderr.strip_prefix(before);
+            let stderr = stderr.unwrap_or_else(|| panic!("{cell}: {output:?}"));
+            let stderr = String::from_utf8_lossy(stderr);
+            assert!(stderr.starts_with(&start), "{cell}: {stderr}");
+            assert!(stderr.ends_with(&program), "{cell}: {stderr}");
+            assert_eq!(stderr.lines().count(), 1, "{cell}: {stderr}");
+            assert_eq!(output.status.code(), Some(1), "{cell}");
+        }
+        let output = run(&dir, name, input, (&db, None), "8");
+        assert_eq!(output.stderr, post(name), "{name}");
+        assert_eq!(output.status.code(), Some(0), "{name}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
-    let output = run(&dir, "tblastx", input, (&db, None), "8");
-    assert_eq!(output.stderr, post("tblastx"));
-    assert_eq!(output.status.code(), Some(0));
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

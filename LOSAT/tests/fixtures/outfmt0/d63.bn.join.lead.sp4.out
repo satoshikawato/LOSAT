@@ -19,28 +19,12 @@ Length=870
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-LOCUSY y                                                              654     0.0  
+LOCUSY x                                                              654     0.0  
+LOCUSY y                                                              278     1e-78
 
 
->LOCUSY y
-Length=150
-
- Score = 278 bits (150),  Expect = 1e-78
- Identities = 150/150 (100%), Gaps = 0/150 (0%)
- Strand=Plus/Plus
-
-Query  721  GAATGGGACTTCTGGACCTACCTGGCTACCGACTGCCCGATGCCGCACCCGTGGTGGCTG  780
-            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  1    GAATGGGACTTCTGGACCTACCTGGCTACCGACTGCCCGATGCCGCACCCGTGGTGGCTG  60
-
-Query  781  CTGGAAGCTGACATCTGGCTGCGTCTGTTCCTGTGGTCTTCTCCGGGTAACGTTCGTGAA  840
-            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  61   CTGGAAGCTGACATCTGGCTGCGTCTGTTCCTGTGGTCTTCTCCGGGTAACGTTCGTGAA  120
-
-Query  841  ATGGACACCAAAGACTGGATCTACCCGTGC  870
-            ||||||||||||||||||||||||||||||
-Sbjct  121  ATGGACACCAAAGACTGGATCTACCCGTGC  150
-
+>LOCUSY x
+Length=486
 
  Score = 654 bits (354),  Expect = 0.0
  Identities = 416/447 (93%), Gaps = 0/447 (0%)
@@ -77,6 +61,26 @@ Sbjct  397  TCTTACATGCAGTACTGGATGGACTTCCTGATCGGTCGTGCTACCCACTCTTGGAACCAC  456
 Query  421  GACCAGATGGCTCCGCGTCACTACGGT  447
             |||||||||||||||||||||||||||
 Sbjct  457  GACCAGATGGCTCCGCGTCACTACGGT  483
+
+
+>LOCUSY y
+Length=150
+
+ Score = 278 bits (150),  Expect = 1e-78
+ Identities = 150/150 (100%), Gaps = 0/150 (0%)
+ Strand=Plus/Plus
+
+Query  721  GAATGGGACTTCTGGACCTACCTGGCTACCGACTGCCCGATGCCGCACCCGTGGTGGCTG  780
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    GAATGGGACTTCTGGACCTACCTGGCTACCGACTGCCCGATGCCGCACCCGTGGTGGCTG  60
+
+Query  781  CTGGAAGCTGACATCTGGCTGCGTCTGTTCCTGTGGTCTTCTCCGGGTAACGTTCGTGAA  840
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   CTGGAAGCTGACATCTGGCTGCGTCTGTTCCTGTGGTCTTCTCCGGGTAACGTTCGTGAA  120
+
+Query  841  ATGGACACCAAAGACTGGATCTACCCGTGC  870
+            ||||||||||||||||||||||||||||||
+Sbjct  121  ATGGACACCAAAGACTGGATCTACCCGTGC  150
 
 
 

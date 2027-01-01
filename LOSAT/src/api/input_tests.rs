@@ -158,7 +158,7 @@ fn call_marks(
 }
 
 // PD-LOSAT-NCBI-DEFECTS, line RG-ID: the programs whose hits are their own records
-// (`input::hits_are_own_records`: BLASTP, RPSBLAST, TBLASTX) refuse no query for a subject record
+// (`input::hits_are_own_records`: BLASTN, BLASTP, RPSBLAST, TBLASTX) refuse no query for a subject record
 // that has its Seq-id with other letters, in `read_inputs` and in a search of the records of two
 // readings (`run::check_inputs`). The tests below take PSIBLAST, which still refuses it.
 #[test]
@@ -172,8 +172,11 @@ fn a_program_whose_hits_are_own_records_refuses_no_query_for_a_subject_with_its_
         b">lcl|k1 s\nACGTTGCAACGGTTCCAAGTACGTTGCAACGGTTCC\n",
         b">lcl|k1 q\nACGTTGCAACGGTTCCAAGTACGTTGCAACGGTTCCAAGT\n>lcl|k2 q\nACGTTGCAACGGTTCCAAGT\n",
     ];
-    for (program, [subject, query]) in [(Program::Blastp, protein), (Program::Tblastx, nucleotide)]
-    {
+    for (program, [subject, query]) in [
+        (Program::Blastn, nucleotide),
+        (Program::Blastp, protein),
+        (Program::Tblastx, nucleotide),
+    ] {
         let search = crate::api::validate(program, &["-parse_deflines"]).unwrap();
         let records = read_input_records(&search, query, subject).unwrap();
         assert_eq!(records.query_end, QueryEnd::Input, "{program}");
@@ -352,7 +355,8 @@ fn records_without_their_ids_are_the_calls_own_refusal_under_parse_deflines() {
 // makes one raw Bioseq of both: one reading runs them (before: `read_inputs` refused the query, as
 // its reader marked the gap apart from its run), so do two readings, and its scope finds no other
 // record. A gap of another length is another record, refused by both in one text (two readings:
-// the end of the call's query records at that query, `call_refusal`).
+// the end of the call's query records at that query, `call_refusal`) but in a program whose hits are
+// their own records (BLASTN), which searches it.
 #[test]
 fn a_gap_and_its_run_are_one_record() {
     use crate::blastinput::app::output_format::TABULAR;
@@ -389,6 +393,11 @@ fn a_gap_and_its_run_are_one_record() {
             );
             assert!(read_inputs(&search, query, subject).is_ok(), "{context}");
             assert_eq!(two(query, subject), Ok(()), "{context}");
+        }
+        if program == Program::Blastn {
+            assert!(read_inputs(&search, gapped, other).is_ok(), "{program}");
+            assert_eq!(two(gapped, other), Ok(()), "{program}");
+            continue;
         }
         let one = read_inputs(&search, gapped, other).map(|_| ());
         let one = one.map_err(|error| (error.to_string(), Some(0)));

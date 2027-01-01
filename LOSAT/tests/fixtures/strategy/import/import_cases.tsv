@@ -32,7 +32,9 @@
 # blastn.sub_tab_pd.ss, NCBI's exports without and with -parse_deflines of in/q_tab_n.fna and in/s_tab_n.fna,
 # whose subject's first word a tab ends and whose title repeats it, so that both subject Bioseqs hold the same
 # DefLine and title and only the second the Seq-hist alignment, which the archive of each import writes as the
-# strategy holds it, official build, frozen 2026-12-24). A row with {out}, a new file that -out names (O.*.out*,
+# strategy holds it, official build, frozen 2026-12-24; the row D.blastn.subown.found.pd, whose query has the id of
+# the strategy's second subject: BLASTN lists that subject as itself (PD-LOSAT-NCBI-DEFECTS exception #2700), the bytes
+# are NCBI's for the query with the id Subject_9, put back as Subject_2, 2027-01-01). A row with {out}, a new file that -out names (O.*.out*,
 # E.*.out): the out column is that file, "absent" where the run makes none, and the standard output is empty. A
 # row with {log}, a new file that -logfile names (E.*.log): the err column is that file, and the standard error
 # is empty. The rows O.*.only.* give no input besides the strategy file, so tests/library_strategy.rs runs them
@@ -1063,7 +1065,7 @@ D.tblastn.subown.pd	tblastn	-import_search_strategy {ss}/tblastn.subown.ss -outf
 D.tblastx.sub.pd	tblastx	-import_search_strategy {ss}/tblastx.sub.ss -outfmt 11 -parse_deflines	0	23e2c239d4327e03	d6dbca01209bf9a6
 D.tblastx.subown	tblastx	-import_search_strategy {ss}/tblastx.subown.ss -outfmt 11	0	43bdffb2c0d23b3f	d6dbca01209bf9a6
 D.tblastx.subown.pd	tblastx	-import_search_strategy {ss}/tblastx.subown.ss -outfmt 11 -parse_deflines	0	cf4026fc5e13b845	d6dbca01209bf9a6
-D.blastn.subown.found.pd	blastn	-import_search_strategy {ss}/blastn.subown.ss -query tests/fixtures/strategy/import/in/q_subject2.fna -outfmt 11 -parse_deflines	0	6a643ccee00a5b44	5fb617f6dbc5f542
+D.blastn.subown.found.pd	blastn	-import_search_strategy {ss}/blastn.subown.ss -query tests/fixtures/strategy/import/in/q_subject2.fna -outfmt 11 -parse_deflines	0	2cfb24fdedee9de0	5fb617f6dbc5f542
 D.blastp.subown.found.pd	blastp	-import_search_strategy {ss}/blastp.subown.ss -query tests/fixtures/strategy/import/in/q_subject2.faa -outfmt 11 -parse_deflines	0	5c575c3127ebf292	e5bce639ec191b67
 E.blastn.trunc_half.f11	blastn	-import_search_strategy {ss}/craft/blastn.trunc_half -outfmt 11	1	c994855b1cccf991	4b99724f194e543c
 E.blastn.badservice.f11	blastn	-import_search_strategy {ss}/craft/blastn.badservice -outfmt 11	3	149957b1269fe99d	a11af125f2e4f727

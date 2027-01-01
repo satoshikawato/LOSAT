@@ -62,9 +62,9 @@ fn an_id_index_is_opened_only_where_the_other_file_of_its_pair_is_there() {
     let v5 = id_reads(search, true, &complete);
     assert_eq!(reads(&v5, UnlessUnheld), ["ni", "nd"]);
     assert_eq!(reads(&id_reads(search, true, &["nd"]), IfHeld), ["ni"]);
-    // blastp, rpsblast and tblastx write each hit from its own record and look none up (#2709);
-    // an id list asks the files of its kind, as in every search.
-    for program in ["blastp", "rpsblast", "tblastx"] {
+    // blastn, blastp, rpsblast and tblastx write each hit from its own record and look none up
+    // (#2579, #2700, #2709): no index, whole or half, but those of an id list, as in every search.
+    for program in ["blastn", "blastp", "rpsblast", "tblastx"] {
         for version5 in [false, true] {
             for has in [&complete[..], &["sd", "ni", "td"]] {
                 let none = id_reads(use_of(program, &[]), version5, has);
@@ -74,6 +74,11 @@ fn an_id_index_is_opened_only_where_the_other_file_of_its_pair_is_there() {
         let listed = use_of(program, &[("seqidlist", Some("l.txt"))]);
         let listed = id_reads(listed, false, &complete);
         assert_eq!(reads(&listed, Yes), complete, "{program}");
+        let mut listed = use_of(program, &[]);
+        listed.note_list(IdListKind::Gi);
+        let rows = id_reads(listed, false, &complete);
+        assert_eq!(reads(&rows, Yes), ["ni", "nd"], "{program}");
+        assert_eq!(reads(&rows, No), ["si", "sd", "ti", "td"], "{program}");
     }
     // blastdbcheck and blast_formatter look up what the sequences hold, as a search does.
     for program in ["blastdbcheck", "blast_formatter"] {
@@ -375,8 +380,8 @@ fn a_search_that_ends_at_the_xinclude_error_reads_only_its_opening() {
                 assert_eq!(db_use.reads_extension("hr", seqtype), !ends, "{what}");
                 assert_eq!(db_use.reads_extension("sq", seqtype), !ends, "{what}");
             }
-            // blastp, rpsblast and tblastx look no hit up by its id (#2709).
-            let looks_up = !matches!(program, "blastp" | "rpsblast" | "tblastx");
+            // blastn, blastp, rpsblast and tblastx look no hit up by its id.
+            let looks_up = !matches!(program, "blastn" | "blastp" | "rpsblast" | "tblastx");
             let held = if looks_up && !ends { UnlessUnheld } else { No };
             let rows = id_reads(db_use, false, &complete);
             assert_eq!(reads(&rows, held), complete, "{what}");

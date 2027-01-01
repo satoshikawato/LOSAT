@@ -28,9 +28,9 @@
 <Hit>
   <Hit_num>1</Hit_num>
   <Hit_id>kco1</Hit_id>
-  <Hit_def>q short tail</Hit_def>
+  <Hit_def>kc12c own_lcl subject</Hit_def>
   <Hit_accession>kco1</Hit_accession>
-  <Hit_len>300</Hit_len>
+  <Hit_len>360</Hit_len>
   <Hit_hsps>
     <Hsp>
       <Hsp_num>1</Hsp_num>
@@ -43,13 +43,13 @@
       <Hsp_hit-to>360</Hsp_hit-to>
       <Hsp_query-frame>1</Hsp_query-frame>
       <Hsp_hit-frame>1</Hsp_hit-frame>
-      <Hsp_identity>74</Hsp_identity>
-      <Hsp_positive>74</Hsp_positive>
+      <Hsp_identity>300</Hsp_identity>
+      <Hsp_positive>300</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>300</Hsp_align-len>
       <Hsp_qseq>CGTTTCTCTATGTACGGTCCGACCCTGTGCGGTTGGTACGGTACCGGTATGGCTGACACCAACGCTGTTAACGGTTTCTACGAAATGCGTTGGGAATACTTCACCGCTATCTGCTCTTGGATCTTCGGTTGCGTTATCTGGCAGAAACACTGGTACTCTATGAACGTTTTCCGTAACAACCCGTGGGGTCTGTGCCAGGTTAAACAGAAACGTGACCGTCTGGCTCCGCGTTCTTCTATCTACGAAGGTATGCACATCGCTGACATGCACCCGCTGGCTATCATGATCAAAATGGCTTGG</Hsp_qseq>
-      <Hsp_hseq>AACGCTGTTAACGGTTTCTACGAAATGCGTTGGGAATACTTCACCGCTATCTGCTCTTGGATCTTCGGTTGCGTTATCTGGCAGAAACACTGGTACTCTATGAACGTTTTCCGTAACAACCCGTGGGGTCTGTGCCAGGTTAAACAGAAACGTGACCGTCTGGCTCCGCGTTCTTCTATCTACGAAGGTATGCACATCGCTGACATGCACCCGCTGGCTATCATGATCAAAATGGCTTGG------------------------------------------------------------</Hsp_hseq>
-      <Hsp_midline>        ||               || |  |    |||   |||| |||          | |   | |  || | |||   | |  |  ||| | |   | | || | || |          |  |||             |  |  |  |  ||  | ||           |   | |      ||| ||  |   | | |   | | |       | |              ||                                                               </Hsp_midline>
+      <Hsp_hseq>CGTTTCTCTATGTACGGTCCGACCCTGTGCGGTTGGTACGGTACCGGTATGGCTGACACCAACGCTGTTAACGGTTTCTACGAAATGCGTTGGGAATACTTCACCGCTATCTGCTCTTGGATCTTCGGTTGCGTTATCTGGCAGAAACACTGGTACTCTATGAACGTTTTCCGTAACAACCCGTGGGGTCTGTGCCAGGTTAAACAGAAACGTGACCGTCTGGCTCCGCGTTCTTCTATCTACGAAGGTATGCACATCGCTGACATGCACCCGCTGGCTATCATGATCAAAATGGCTTGG</Hsp_hseq>
+      <Hsp_midline>||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||</Hsp_midline>
     </Hsp>
   </Hit_hsps>
 </Hit>

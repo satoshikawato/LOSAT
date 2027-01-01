@@ -2283,7 +2283,7 @@ impl StoredTitle {
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
-    // `db_subject::RunLoads`)
+    // `db_subject::HitLoads::reaches`)
     /// LOSAT's refusals of the reported database sequence `ordinal` of `db` with this stored
     /// title, in reports that show `shown`, as NCBI's run reads it (`read`, [`RankReads`], asked
     /// only where a refusal may come): its title where it holds a byte outside ' ' ..= '~'
@@ -4146,7 +4146,7 @@ impl BatchPrefetch {
     /// before the scope's finds ([`BatchPrefetch::prefetch_fails_in`] with none): the gate of
     /// [`BatchPrefetch::may_warn_among`] and of deltablast's `psi_round::may_fail_prefetch`, and the
     /// `fails` of [`BatchPrefetch::of`] of TBLASTN,
-    /// which passes no finds (`PrefetchQueries::found`): a found subject whose lookup throws is
+    /// which passes no finds (`PrefetchQueries::finding`): a found subject whose lookup throws is
     /// refused before a report that would read its load (`FoundWriters::reads_found_loads`, X7-3
     /// PR-D).
     /// Open case (reviews 1 S2 and 2 S4 of line DBID item dlz-thr-f0): the prefetch itself does
@@ -4241,10 +4241,9 @@ impl BatchPrefetch {
 /// outfmt 6, which NCBI writes in place of the prefetch, outfmt 6 after an archive, psiblast's
 /// outfmt 8, 9 and 11 below `PRE_FETCH_SEQS_LIMIT=2147483647`), the one other answer of
 /// `s_PreFetchSeqs`. The one owner of a later format's batches for the refusal of the records that
-/// NCBI's scope finds one for the other (`report::db_subject::refuse_weak_batches`, of blastn,
-/// tblastn and tblastx; blastp's, psiblast's and deltablast's `FormatReads`). Line DBID item
-/// s7wk-a11, review 3 of the s7dl merge, S1: the archive's batches had taken outfmt 6's prefetch
-/// and were refused.
+/// NCBI's scope finds one for the other (`report::db_subject::refuse_weak_batches`, of tblastn;
+/// blastp's, psiblast's and deltablast's `FormatReads`). Line DBID item s7wk-a11, review 3 of the
+/// s7dl merge, S1: the archive's batches had taken outfmt 6's prefetch and were refused.
 #[derive(Debug, Default)]
 pub(crate) struct FormatBatches {
     /// The batches of the formats that read by the other answer.
@@ -8269,7 +8268,7 @@ fn unsure_header_refusal(
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
-// `db_subject::RunLoads`)
+// `db_subject::HitLoads::reaches`)
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqdb.cpp:67-70 (cited at
 // `TitleReads`)
 /// What NCBI's run reads of a reported subject, for LOSAT's refusals of it ([`RunReads`]; line
@@ -10152,16 +10151,14 @@ impl TaxdbRun {
     /// exception ([`batch_prefetch`]; every producer of `FoundInstead::Failed` with NCBI's message,
     /// `HeaderReader::found_instead`), the one gate of what the run keeps for such a stop (its
     /// record of loads, `TaxdbRun::note_loaded`; the scopes of the batches before in outfmt 5,
-    /// BLASTX's `BatchScopes` and BLASTN's `QueryScope` of its batch loop): the lookup of `db`
-    /// cannot be opened, or one of its LMDB files has no accession table
-    /// (`SeqidLookup::lacks_an_accession_table`), or an ISAM of a version 4 volume may fail to open
+    /// BLASTX's `BatchScopes`): the lookup of `db` cannot be opened, or one of its LMDB files has no
+    /// accession table (`SeqidLookup::lacks_an_accession_table`), or an ISAM of a version 4 volume may fail to open
     /// (`SeqDb::isams_may_fail_to_open`: the lookup's own open of a string or PIG ISAM, which
     /// fails with NCBI's `Error: Could not open input file` where both files are regular files
     /// and one does not open; review 3 of line DBID loadord, M1, and review 4, H1). Asked once, at
     /// the first record of the run's loads (`note_loaded`, before it makes its subjects, review
-    /// 4, M1), of psiblast's PSSM's reads, or of BLASTN's first batch read in outfmt 5 (its
-    /// `QueryScope`): the files are opened, never read, and a database whose lookups cannot stop
-    /// keeps nothing for the rest of the run.
+    /// 4, M1), or of psiblast's PSSM's reads: the files are opened, never read, and a database whose
+    /// lookups cannot stop keeps nothing for the rest of the run.
     pub(crate) fn prefetch_can_stop(&self, db: &SeqDb) -> bool {
         *self.can_stop.get_or_init(|| {
             db.seqid_lookup()
@@ -12610,13 +12607,6 @@ impl<'a> PrefetchQueries<'a> {
         }
     }
 
-    /// The query Bioseqs that the scopes of the run's queries find for reported subjects
-    /// ([`PrefetchQueries::finding`]), in the numbering of the batch's queries there: the run's
-    /// record of the batches before asks it ([`LoadedBefore::subjects`]'s callers).
-    pub(crate) fn found(&self) -> crate::report::query_bioseq::FoundFrom<'a> {
-        self.found
-    }
-
     /// Whether the batch's scope finds the subject `ordinal` as a query
     /// (`FoundFrom::finds_in_batch` of the batch's searched queries; of a generated id, a query that the
     /// scope holds at the prefetch, not a later batch's of outfmt 5:
@@ -12662,7 +12652,7 @@ pub(crate) struct PrefetchSubject<'s> {
     /// strand, whose length NCBI's prefetch asks for.
     pub(crate) flipped: bool,
     /// What the batch's prefetch gives for its Seq-align id in the run's one walk
-    /// (`report::db_subject::HitLoads::prefetched`, `RunLoads::prefetched`), which the caller
+    /// (`report::db_subject::HitLoads::prefetched`), which the caller
     /// sets where it is flipped or the lookup alone leaves its handle empty
     /// ([`PrefetchSubject::given`]; `None`: the lookup's sequence, or the subject's own blob, as
     /// for a subject without parsed Seq-ids).
@@ -12758,40 +12748,12 @@ pub(crate) struct XmlCuts<'a> {
 }
 
 impl<'a> XmlCuts<'a> {
-    /// No report is cut: the first format is not outfmt 5, or the record is of batches whose
-    /// reports no outfmt 5 writes (TBLASTX's report stream, which never writes it,
-    /// `report_stream`).
-    pub(crate) const NONE: XmlCuts<'static> = XmlCuts { cut: None };
-
     /// The cuts where outfmt 5 is the first format (`xml_first`): `cut(query)` by query of the
     /// call (the predicate of the query's record); else none.
     pub(crate) fn of(xml_first: bool, cut: &'a dyn Fn(usize) -> bool) -> Self {
         Self {
             cut: xml_first.then_some(cut),
         }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:372-375 (cited at
-    // `report::query_warnings::ReadCursor::cut`)
-    /// Whether NCBI's XML stream cuts the outfmt 5 `Iteration` of `query` before its first `Hit`,
-    /// looking up the shown record in `records` via `scopes` (`query_batch::xml_shown_of`).
-    pub(crate) fn record_cut(
-        records: &[crate::blastinput::fasta_reader::FastaRecord],
-        scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
-        query: usize,
-    ) -> bool {
-        let shown = crate::blastinput::query_batch::xml_shown_of(scopes, query);
-        records.get(shown).is_some_and(|record| {
-            crate::report::blast_xml::names::iteration_cut_before_hits(
-                record.local_id.as_bytes(),
-                record.warning_id(),
-                record.believed(),
-                record.seq_loc_believed(),
-                &record.title,
-                false,
-                None,
-            )
-        })
     }
 
     /// Whether NCBI's XML stream cuts the report of query `query` before its first `Hit`.
@@ -13240,46 +13202,6 @@ pub(crate) fn batch_prefetch<'s, 'b>(
         posts.lines(&prefetch_warning_of(run.prefix(program).as_deref()));
     }
     Ok(posts)
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277-318
-/// The subjects `subjects` of a query batch's prefetch (BLASTN's and TBLASTX's, whose
-/// Seq-aligns can flip, [`PrefetchSubject::flipped`]) with what the prefetch gives for each
-/// Seq-align id in the run's one walk (`run`, `RunLoads::prefetched` after the run's record on
-/// `taxdb`, [`TaxdbRun::loads_before`]), for [`batch_prefetch`]. The walk is of the batch's own
-/// scope (`queries`' batch: its first query in the call, as the record names it,
-/// `TaxdbRun::note_loaded`): NCBI's batch loop resets the scope after each batch, so the
-/// prefetch never finds the batch before's places (only outfmt 5's run keeps one scope), and the
-/// walk's order of the batch's loads is the one that the record of the batch takes (line DBID
-/// ord-hold, `report::db_subject::WalkIds`).
-pub(crate) fn walk_prefetch<'s>(
-    taxdb: &TaxdbRun,
-    run: &crate::report::db_subject::RunLoads,
-    subjects: &[PrefetchSubject<'s>],
-    queries: &PrefetchQueries<'_>,
-) -> Vec<PrefetchSubject<'s>> {
-    // Each sequence once (TBLASTX gives one for each HSP); not one that the batch's scope finds
-    // as a query, which the prefetch does not load (`PrefetchQueries::finds`).
-    let set: std::collections::BTreeMap<usize, &crate::report::db_subject::ParsedSubject> =
-        subjects
-            .iter()
-            .filter(|subject| !queries.finds(subject.ordinal))
-            .filter_map(|subject| Some((subject.ordinal as usize, subject.parsed?)))
-            .collect();
-    let answers = run.prefetched(
-        taxdb.loads_before(
-            crate::report::db_subject::FormatAnswers::FIRST,
-            Some(queries.error_query),
-        ),
-        set,
-    );
-    subjects
-        .iter()
-        .map(|&subject| PrefetchSubject {
-            load: answers.get(&(subject.ordinal as usize)).copied(),
-            ..subject
-        })
-        .collect()
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3280-3299 (cited at

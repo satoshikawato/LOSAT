@@ -1712,6 +1712,43 @@ fn the_command_of_a_run_alone_writes_the_pssm_files_of_the_first_format_only() {
     );
 }
 
+// deltablast's PSSM files too: a run alone of the first format numbers them anew, the archive's rerun
+// keeps none and numbers them in streams of its own.
+#[test]
+fn the_commands_of_deltablast_write_no_pssm_file_twice() {
+    use crate::algorithm::psiblast::pssm::PssmVersions;
+    use crate::report::run_files::RunFiles;
+    let mut argv = vec!["losat", "deltablast", "-query", "q.faa", "-db", "d"];
+    argv.extend([
+        "-num_iterations",
+        "2",
+        "-out_pssm",
+        "p.asn",
+        "-save_each_pssm",
+    ]);
+    let call = match crate::cli::try_parse_from(argv).expect("argv").command {
+        Commands::Deltablast(args) => args,
+        other => panic!("{other:?}"),
+    };
+    let options = |args: &crate::algorithm::deltablast::DeltablastArgs| {
+        let args = args.clone().into_blastp_args().expect("the arguments");
+        args.psiblast_pssm.expect("the PSSM options")
+    };
+    take_next_file(&options(&call));
+    assert!(call.pssm_versions != PssmVersions::default());
+    let of = |command| match command {
+        Commands::Deltablast(args) => args,
+        other => panic!("{other:?}"),
+    };
+    let first = of(alone_command(Commands::Deltablast(call.clone()), true));
+    assert!(first.pssm_versions == PssmVersions::default());
+    assert!(matches!(options(&first).run_files, RunFiles::Disk));
+    let rerun = of(rerun_command(Commands::Deltablast(call.clone())));
+    assert!(rerun.pssm_versions == PssmVersions::default());
+    assert!(matches!(call.pssm_run_files, RunFiles::Disk));
+    assert!(!matches!(options(&rerun).run_files, RunFiles::Disk));
+}
+
 /// An observer that keeps the queries whose statistics (`FormatObserver::query_stats`), whose
 /// pattern positions (`FormatObserver::phi_pattern_positions`) and whose messages
 /// (`FormatObserver::search_messages`, with their number) it is given, and whether a list

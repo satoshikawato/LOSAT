@@ -2766,6 +2766,10 @@ mod tests;
 #[path = "delta_records_tests.rs"]
 mod delta_records_tests;
 
+#[cfg(test)]
+#[path = "deltablast_tests.rs"]
+mod deltablast_tests;
+
 // The room for a call's files before its threads start (`with_run_pool`), on Linux.
 #[cfg(all(test, target_os = "linux", feature = "parallel"))]
 #[path = "run_files_tests.rs"]

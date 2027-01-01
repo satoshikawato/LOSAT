@@ -79,12 +79,17 @@ fn run_on(
     (result.unwrap(), streams)
 }
 
-/// The result of `run` of a `-db` search `words` on the program's query fixture (`SEARCHES`,
+/// The result of `run` of a `-db` search `words` on the program's query fixture (`SEARCHES`, PSIBLAST
+/// on BLASTP's,
 /// subject handle 0), and the bytes emitted on each stream.
 fn run_db_of(words: &[&str]) -> (Result<(), String>, BTreeMap<u32, Vec<u8>>) {
+    let of = match words[0] {
+        "psiblast" => "blastp",
+        program => program,
+    };
     let (_, query, _) = SEARCHES
         .iter()
-        .find(|(program, _, _)| *program == words[0])
+        .find(|(program, _, _)| *program == of)
         .unwrap();
     let program = Program::parse(words[0]).unwrap();
     let (query, _) = crate::store::register(words[0], 0, true, false, &input(query)).unwrap();
@@ -1831,15 +1836,20 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
         std::fs::remove_file(tmp_dir.join(name)).unwrap();
     }
     // The same pairs beside a volume whose headers hold string ids and GIs (the database n4 of
-    // LOSAT/tests/fixtures/logfile_id_isam: makeblastdb -parse_seqids, GIs 1001..) are opened for
-    // the lookups of those ids by TBLASTN, so their names are refused as on the command line; the
-    // absent trace-id pair stays allowed. BLASTN opens none of them.
-    let held = format!(
-        "{}/../../LOSAT/tests/fixtures/logfile_id_isam/db/n4/db",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    for ext in ["nhr", "nin", "nsq", "nsi", "nsd", "nni", "nnd"] {
-        std::fs::copy(format!("{held}.{ext}"), tmp_dir.join(format!("g.{ext}"))).unwrap();
+    // LOSAT/tests/fixtures/logfile_id_isam: makeblastdb -parse_seqids, GIs 1001..) are opened by
+    // BLASTN and TBLASTN no more than these. Those of the protein database p4 beside it are opened
+    // for the lookups of its ids by PSIBLAST, so their names are refused there as on the command
+    // line. The absent trace-id pairs stay allowed.
+    let parts = ["hr", "in", "sq", "si", "sd", "ni", "nd"];
+    for (db, kind) in [("n4", 'n'), ("p4", 'p')] {
+        let held = format!(
+            "{}/../../LOSAT/tests/fixtures/logfile_id_isam/db/{db}/db",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        for part in parts {
+            let to = tmp_dir.join(format!("g.{kind}{part}"));
+            std::fs::copy(format!("{held}.{kind}{part}"), to).unwrap();
+        }
     }
     let g = tmp_dir.join("g");
     let g = g.to_str().unwrap();
@@ -1849,29 +1859,37 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
             .map(|word| if word == db { g.to_string() } else { word })
             .collect()
     };
-    for name in ["g.nsi", "g.nsd", "g.nni", "g.nnd"] {
-        let path = tmp_dir.join(name);
-        let path = path.to_str().unwrap();
-        let owned = words_g(path);
-        let words: Vec<&str> = owned.iter().map(String::as_str).collect();
-        validate(&words).unwrap_or_else(|error| panic!("{name} with blastn: {error}"));
-        let owned = for_tblastn(words_g(path));
-        let words: Vec<&str> = owned.iter().map(String::as_str).collect();
-        let want = want(path).replace("LOSAT's BLASTN", "LOSAT's TBLASTN");
-        assert_eq!(validate(&words).unwrap_err(), want, "{name}: validate");
-        assert_eq!(run_db_of(&words).0.unwrap_err(), want, "{name}: run");
-    }
-    for name in ["g.ntd", "g.nti"] {
-        let path = tmp_dir.join(name);
+    let for_psiblast = |mut words: Vec<String>| -> Vec<String> {
+        words.splice(..3, ["psiblast".to_string()]);
+        words
+    };
+    for part in ["si", "sd", "ni", "nd", "td", "ti"] {
+        let path = tmp_dir.join(format!("g.n{part}"));
         let path = path.to_str().unwrap();
         for owned in [words_g(path), for_tblastn(words_g(path))] {
             let words: Vec<&str> = owned.iter().map(String::as_str).collect();
-            validate(&words)
-                .unwrap_or_else(|error| panic!("{} {name} without the pair: {error}", words[0]));
+            validate(&words).unwrap_or_else(|error| panic!("{} g.n{part}: {error}", words[0]));
         }
     }
-    for ext in ["nhr", "nin", "nsq", "nsi", "nsd", "nni", "nnd"] {
-        std::fs::remove_file(tmp_dir.join(format!("g.{ext}"))).unwrap();
+    for part in ["si", "sd", "ni", "nd"] {
+        let path = tmp_dir.join(format!("g.p{part}"));
+        let path = path.to_str().unwrap();
+        let owned = for_psiblast(words_g(path));
+        let words: Vec<&str> = owned.iter().map(String::as_str).collect();
+        let want = want(path).replace("LOSAT's BLASTN", "LOSAT's PSIBLAST");
+        assert_eq!(validate(&words).unwrap_err(), want, "g.p{part}: validate");
+        assert_eq!(run_db_of(&words).0.unwrap_err(), want, "g.p{part}: run");
+    }
+    for part in ["td", "ti"] {
+        let path = tmp_dir.join(format!("g.p{part}"));
+        let owned = for_psiblast(words_g(path.to_str().unwrap()));
+        let words: Vec<&str> = owned.iter().map(String::as_str).collect();
+        validate(&words).unwrap_or_else(|error| panic!("g.p{part} without the pair: {error}"));
+    }
+    for part in parts {
+        for kind in ['n', 'p'] {
+            std::fs::remove_file(tmp_dir.join(format!("g.{kind}{part}"))).unwrap();
+        }
     }
     let plain_validate = |path: &str, name: &str| {
         let owned = words(path);
@@ -3213,17 +3231,13 @@ fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
         let subject = format!(">NP_000001 x\n{letters}\n>NP_000001.1\n{letters}\n");
         let (query, subject) = (query.as_bytes(), subject.as_bytes());
         let refusal = untitled_pair_refusal(program);
-        let own_names = match program {
-            "blastn" => Some(BLASTN_NAMES),
-            "tblastx" => Some(TBLASTX_NAMES),
-            _ => None,
-        };
         let words = [program, "-query", "q", "-subject", "s", "-parse_deflines"];
         let of = |outfmt: &str| {
             registered_streams(&[&words[..], &["-outfmt", outfmt]].concat(), query, subject)
         };
         let (table, own_11) = (of("6"), of("11"));
         let own_names = match program {
+            "blastn" => Some(BLASTN_NAMES),
             "tblastn" => Some(TBLASTN_NAMES),
             "tblastx" => Some(TBLASTX_NAMES),
             _ => None,

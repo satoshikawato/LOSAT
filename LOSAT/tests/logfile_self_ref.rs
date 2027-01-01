@@ -923,7 +923,8 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
     }
     // blastn, tblastn and tblastx write each hit with its own record and look no id up, so the GI index of a
     // database that has one is the run's log too: the report is the one without `-logfile`, and the
-    // run's message stands behind the index's bytes as in a log of its own.
+    // index's bytes stay, with the run's message behind them in tblastx as in a log of its own (the
+    // messages of a tblastn run go to standard error, with `-logfile` too).
     fs::write(dir.join("gd.faa"), b">p1\nMRTXLASXLASXLASXLASX\n").unwrap();
     for (program, query) in [("tblastn", "gd.faa"), ("tblastx", "in.fa")] {
         let run = |log: Option<&str>| {
@@ -935,7 +936,8 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
             let out = run_in(&dir, &args, &[]);
             let stderr = String::from_utf8_lossy(&out.stderr);
             assert_eq!(out.status.code(), Some(0), "{program} {log:?}: {stderr}");
-            assert_eq!(out.stderr.is_empty(), log.is_some(), "{program}: {stderr}");
+            let logged = program == "tblastx" && log.is_some();
+            assert_eq!(out.stderr.is_empty(), logged, "{program} {log:?}: {stderr}");
             out.stdout
         };
         let plain = run(None);
@@ -944,7 +946,7 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
         let own_log = format!("{program}.log");
         assert!(run(Some(&own_log)) == plain, "{program} -logfile {own_log}");
         let message = fs::read(dir.join(&own_log)).unwrap();
-        assert!(!message.is_empty(), "{program}");
+        assert_eq!(message.is_empty(), program == "tblastn", "{program}");
         let before = fs::read(dir.join("gd.nnd")).unwrap();
         assert!(run(Some("gd.nnd")) == plain, "{program} -logfile gd.nnd");
         let after = fs::read(dir.join("gd.nnd")).unwrap();

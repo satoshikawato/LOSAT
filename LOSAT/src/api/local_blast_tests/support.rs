@@ -2076,12 +2076,7 @@ pub(super) fn assert_rows_show_their_records(
             panic!("{argv:?}: the fields of {row}");
         };
         let number = |field: &str| field.parse::<usize>().expect("a number");
-        // BLASTN's rows can hold gaps; the translated rows of the fixtures hold none.
-        let letters = if translated {
-            sseq.to_owned()
-        } else {
-            sseq.replace('-', "")
-        };
+        let letters = sseq.replace('-', "");
         let record = records.iter().find(|record| {
             record.has_id(sseqid)
                 && match fasta_subject {

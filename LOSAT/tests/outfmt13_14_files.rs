@@ -1514,6 +1514,69 @@ fn blastx_with_free_side_files_writes_them_all_and_nothing_else() {
     }
 }
 
+/// `-export_search_strategy /dev/stderr`: the third query's warning comes before the request of its own batch and
+/// after those of the batches before, as in NCBI BLAST+ 2.17.0 (probe of line OWN-BX, 2027-01-01, standard error as a
+/// pipe), also with a `-subject` title that LOSAT refuses where it has a hit (until then such a run held its files,
+/// and the warning came after every request).
+/// Linux only: the path of standard error.
+#[cfg(target_os = "linux")]
+#[test]
+fn blastx_warns_between_the_strategy_requests_as_ncbi() {
+    let warned = format!("{}ACGTJJACGT{}", "ACGT".repeat(2400), "ACGT".repeat(100));
+    for format in ["13", "14"] {
+        let work = temp_dir("requests");
+        let (query, subject) = write_three_batches(&work, &warned);
+        let records = fs::read_to_string(&subject).unwrap();
+        fs::write(
+            &subject,
+            format!("{records}>, ,\nWWWWCCCCHHHHWWWWCCCCHHHH\n"),
+        )
+        .unwrap();
+        let output = run_in(
+            &work,
+            &[
+                "blastx",
+                "-query",
+                query.to_str().unwrap(),
+                "-subject",
+                subject.to_str().unwrap(),
+                "-evalue",
+                "1e-5",
+                "-num_threads",
+                "1",
+                "-outfmt",
+                format,
+                "-out",
+                work.join("o.out").to_str().unwrap(),
+                "-export_search_strategy",
+                "/dev/stderr",
+            ],
+            &[],
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{format}: {stderr}");
+        let order: Vec<&str> = stderr
+            .lines()
+            .filter_map(|line| {
+                ["Blast4-request", "Ignoring invalid residues"]
+                    .into_iter()
+                    .find(|text| line.contains(text))
+            })
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "Blast4-request",
+                "Blast4-request",
+                "Ignoring invalid residues",
+                "Blast4-request"
+            ],
+            "{format}"
+        );
+        fs::remove_dir_all(work).ok();
+    }
+}
+
 /// A write to a side file that fails after it was opened (the file is a link to `/dev/full`) posts NCBI 2.17.0's
 /// errors in all five programs (line RG item T6a, survey T6 D8; PD exception 7
 /// withdrawn): a document that NCBI's file buffer writes before its end fails there, the buffer's write fault

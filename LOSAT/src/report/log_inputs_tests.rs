@@ -1608,7 +1608,7 @@ fn cdd_delta_and_filtering_db_refuse_what_they_read() {
 
 // WQA DECISIONS 163: a search that looks the ids of its hits up (TBLASTN) reads a complete pair of
 // id index files only where the volume's headers hold an id of its kind: `n4` holds GIs, `nogi4`
-// (`gnl|x|..` ids) has `n4`'s GI pair beside it. BLASTN writes a hit from its own record and reads
+// (`ref|NC_..` ids) has `n4`'s GI pair beside it. BLASTN writes a hit from its own record and reads
 // neither.
 #[test]
 fn a_complete_gi_pair_is_refused_only_where_the_headers_hold_gis() {

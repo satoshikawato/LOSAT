@@ -17,7 +17,7 @@ other run gives NCBI's bytes.
   row's fresh run directory `<RUN>`. No network.
 - Databases (`db/`): the 2 KB databases of the probe of I-D41a/b (2026-11-30, `makeblastdb -parse_seqids` of three
   nucleotide or protein records, `-blastdb_version 4` or `5`): `n4` (nucleotide, v4, with GIs `1001`..), `n5` (nucleotide,
-  v5, LMDB), `p4` (protein, v4), `nogi4` (nucleotide, v4, no GI in any header: `gnl|x|...`), each with the query `q.fa` and
+  v5, LMDB), `p4` (protein, v4), `nogi4` (nucleotide, v4, no GI in any header: `ref|NC_...`), each with the query `q.fa` and
   (n4, n5, p4) the BLAST archive `arch.asn` of a search of that database; `ti/h.nni`, `ti/h.nnd` are the GI ISAM of a
   helper database whose key 5001 is OID 2: `makeblastdb` 2.17.0 writes no TI ISAM, so a TI pair is made by copying
   them as `db.nti`/`db.ntd`. `batch/gi-miss` is an `-entry_batch` file with the bare number `99999`, which is no GI of

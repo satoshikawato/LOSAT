@@ -667,7 +667,7 @@ fn the_headers_of_a_half_id_index_pair_are_read_only_for_a_logfile_that_names_it
 // `blastdbcheck` run where the volume's headers hold no id of its kind (the log of an earlier run completed
 // the pair); every other file of the pair, and the pair for a `-logfile` that names another file
 // or none (LOSAT Web staging), stays counted. `n4` holds GIs, `nogi4` does not (its ids are
-// `gnl|x|..`), both with a string pair; the GI pair of `nogi4` is the one that `n4` has.
+// `ref|NC_..`), both with a string pair; the GI pair of `nogi4` is the one that `n4` has.
 #[test]
 fn a_complete_id_index_pair_is_no_input_for_a_logfile_that_names_a_kind_the_headers_lack() {
     use super::database_lookup_files;

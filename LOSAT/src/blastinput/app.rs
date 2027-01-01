@@ -639,6 +639,15 @@ impl ReportFormat {
         )
     }
 
+    /// Whether the report is a table of fields (outfmt 6, 7, 10 and 20), a row for each HSP.
+    pub fn is_table(self) -> bool {
+        use ReportFormat::*;
+        matches!(
+            self,
+            Tabular | TabularWithComments | CommaSeparatedValues | CommaSeparatedValuesWithHeader
+        )
+    }
+
     /// Whether NCBI's report writer joins adjacent hits whose Seq-align ids match into one `Hit`
     /// (`Xml`, `Xml2`, `Json`, `Xml2S`, `JsonS`), reading only the first copy's subject Bioseq.
     ///
@@ -647,12 +656,6 @@ impl ReportFormat {
     pub fn joins_adjacent_copies(self) -> bool {
         use ReportFormat::*;
         matches!(self, Xml | Xml2 | Json | Xml2S | JsonS)
-    }
-
-    /// Whether BLASTX's and TBLASTX's report writer gives the copies of one record that follow each
-    /// other one hit, which it reads once: `joins_adjacent_copies`, and the organism report.
-    pub fn reads_joined_copies_once(self) -> bool {
-        self.joins_adjacent_copies() || self == ReportFormat::TaxFormat
     }
 }
 

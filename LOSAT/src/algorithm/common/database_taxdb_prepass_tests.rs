@@ -4069,10 +4069,32 @@ fn one_by_one_query_reads_reads_each_own_record_once_as_its_first_copy() {
     assert_eq!(loaded(&[&[1, 0, 2]]), [0, 1, 2]);
     assert!(!is_later_copy(1, Some(&subjects[1])) && is_later_copy(2, Some(&subjects[2])));
     assert!(!is_later_copy(2, None));
+    // How the first format reads the copies, by its number and, for a table, its fields; a table's
+    // read comes at the first of the hit's rows, the other reports ask for it by the copy read.
     use crate::blastinput::app::ReportFormat;
-    for (number, once) in [(5, true), (15, true), (18, true), (0, false), (6, false)] {
-        let format = ReportFormat::from_number(number).unwrap();
-        assert_eq!(format.reads_joined_copies_once(), once, "{number}");
+    use crate::report::archive::options::RequestKind;
+    use crate::report::tabular::TabularSpec;
+    let of_query = |outfmt: &str| {
+        let choice = crate::blastinput::app::parse_formatting_string(outfmt).unwrap();
+        let format = ReportFormat::from_number(choice.number).unwrap();
+        let fields = TabularSpec::of_app(format, &choice, RequestKind::Blastx);
+        CopyReads::of_first_format(Some(format), fields.as_ref())
+            .of_query([3, 1, 2, 0], |rank| Some(&subjects[rank]))
+    };
+    for hits in ["0", "3", "5", "8", "12", "15", "18"] {
+        assert_eq!(of_query(hits), [(1, 1), (0, 0)], "{hits}");
+    }
+    for table in ["6", "7", "10", "20", "6 nident", "7 sseqid stitle"] {
+        assert_eq!(of_query(table), [(3, 1), (0, 0)], "{table}");
+    }
+    for table in [
+        "6 staxid",
+        "7 staxids",
+        "10 ssciname",
+        "20 sseqid sskingdoms",
+    ] {
+        let each = [(3, 3), (1, 1), (2, 2), (0, 0)];
+        assert_eq!(of_query(table), each, "{table}");
     }
 }
 

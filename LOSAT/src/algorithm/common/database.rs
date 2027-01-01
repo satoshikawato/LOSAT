@@ -11887,8 +11887,8 @@ pub(crate) fn subject_read_texts<'s>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:877-890
 /// Filters a single query's one-by-one report subject keys (`ranks`, in hit-list order) to match
 /// the `Hit` reads NCBI actually makes:
-/// - When `joins_copies` is true (BLAST XML, XML2, JSON; the organism report of BLASTX and
-///   TBLASTX), a `Hit` is read once: the keys that join its first (`joins_in_hit`, as
+/// - When `joins_copies` is true (BLAST XML, XML2, JSON; in BLASTX and TBLASTX as [`CopyReads`]
+///   says), a `Hit` is read once: the keys that join its first (`joins_in_hit`, as
 ///   `blast_xml::hit_ranges`) are dropped. In a program that shows every hit as its own sequence
 ///   (`ParsedSubject::own_record`) the read is that of the copy of the lowest ordinal id, which
 ///   NCBI's lookup loads, and by which the writers name the `Hit`.
@@ -11909,7 +11909,22 @@ pub(crate) fn one_by_one_query_reads<P>(
 where
     P: std::ops::Deref<Target = crate::report::db_subject::ParsedSubject>,
 {
-    let mut out = Vec::new();
+    let reads = hit_reads(ranks, parsed, loads, joins_copies, ends_on_throw);
+    reads.into_iter().map(|(_, read)| read).collect()
+}
+
+/// [`one_by_one_query_reads`], each read after the key of its `Hit`'s first subject.
+fn hit_reads<P>(
+    ranks: impl IntoIterator<Item = usize>,
+    parsed: impl Fn(usize) -> Option<P>,
+    loads: crate::report::db_subject::ScopeLoads<'_>,
+    joins_copies: bool,
+    ends_on_throw: bool,
+) -> Vec<(usize, usize)>
+where
+    P: std::ops::Deref<Target = crate::report::db_subject::ParsedSubject>,
+{
+    let mut out: Vec<(usize, usize)> = Vec::new();
     // The first subject of the last `Hit`.
     let mut first: Option<usize> = None;
     for rank in ranks {
@@ -11926,7 +11941,7 @@ where
                 // Every `Hit` of a subject that is its own record is read, so the last read is
                 // this `Hit`'s.
                 if parsed(rank).is_some_and(|subject| subject.own_record().is_some()) {
-                    if let Some(read) = out.last_mut() {
+                    if let Some((_, read)) = out.last_mut() {
                         *read = rank.min(*read);
                     }
                 }
@@ -11937,7 +11952,7 @@ where
         if !loads.loads().reached(rank) {
             continue;
         }
-        out.push(rank);
+        out.push((rank, rank));
         if ends_on_throw && loads.stops_report(rank) {
             break;
         }
@@ -11974,6 +11989,60 @@ pub(crate) fn is_later_copy(
     parsed
         .and_then(crate::report::db_subject::ParsedSubject::own_record)
         .is_some_and(|record| record != ordinal)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-699 (cited at `batch_map`)
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:819-838 (cited above)
+/// How the first format of BLASTX or TBLASTX, which write every hit as its own sequence, reads the
+/// copies of one record that follow each other in a hit list, for the texts about the taxonomy
+/// database. NCBI loads the copy of the lowest ordinal id alone, which names the hit that the
+/// copies make. LOSAT reads each copy only where the report shows each one's own taxonomy entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CopyReads {
+    /// The copies are one hit: its one read is that of the copy that names it, by which the writer
+    /// asks for it. The reports of hits, and those that load nothing but in the prefetch.
+    AtHit,
+    /// Each copy has a row that shows nothing of its taxonomy entry: one read as [`Self::AtHit`]'s,
+    /// at the first of these rows.
+    AtFirstRow,
+    /// Each copy has a row with its own tax id or a name of it: each is read.
+    Each,
+}
+
+impl CopyReads {
+    /// The reads of the first format `first`, a table of the fields `fields` (`None`: the default
+    /// ones, or no table).
+    pub(crate) fn of_first_format(
+        first: Option<crate::blastinput::app::ReportFormat>,
+        fields: Option<&crate::report::tabular::TabularSpec>,
+    ) -> Self {
+        if !first.is_some_and(crate::blastinput::app::ReportFormat::is_table) {
+            CopyReads::AtHit
+        } else if fields.is_some_and(|fields| fields.needs().taxonomy) {
+            CopyReads::Each
+        } else {
+            CopyReads::AtFirstRow
+        }
+    }
+
+    /// The reads of a query's report whose subjects are `ranks`, in its order
+    /// ([`one_by_one_query_reads`]): each the key by which the writer asks for it, and the subject
+    /// that is read.
+    pub(crate) fn of_query<'p>(
+        self,
+        ranks: impl IntoIterator<Item = usize>,
+        parsed: impl Fn(usize) -> Option<&'p crate::report::db_subject::ParsedSubject>,
+    ) -> Vec<(usize, usize)> {
+        let loads = crate::report::db_subject::HitLoads::default();
+        let joins = self != CopyReads::Each;
+        hit_reads(ranks, parsed, loads.merged(), joins, false)
+            .into_iter()
+            .map(|(first, read)| match self {
+                CopyReads::AtHit => (read, read),
+                CopyReads::AtFirstRow | CopyReads::Each => (first, read),
+            })
+            .collect()
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:819-838 (cited above)

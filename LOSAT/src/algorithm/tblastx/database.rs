@@ -673,10 +673,10 @@ pub(crate) fn prefetch_messages<'h>(
 
 /// [`prefetch_messages`] by subject (`shared::subject_read_texts`): the text of the first read
 /// of each subject that writes one, with its ordinal id, where a query's report reads its
-/// subjects one by one, the subjects `ordinals` in the order of its reads ([`read_ordinals`]).
+/// subjects one by one, `ordinals`, those of [`read_ordinals`].
 pub(crate) fn subject_read_texts(
     database: &TblastxDatabase,
-    ordinals: Vec<u32>,
+    ordinals: Vec<(u32, u32)>,
     titles: &DatabaseTitles,
     rows: shared::RowLookups,
 ) -> Result<crate::report::query_warnings::QueryReads> {
@@ -686,7 +686,7 @@ pub(crate) fn subject_read_texts(
     };
     let subjects = ordinals
         .into_iter()
-        .map(|ordinal| (ordinal, ordinal, parsed(ordinal)));
+        .map(|(key, ordinal)| (key, ordinal, parsed(ordinal)));
     shared::subject_read_texts(
         &database.db,
         &database.taxdb,
@@ -700,16 +700,16 @@ pub(crate) fn subject_read_texts(
 /// `ordered` (in report order, by query and ordinal id) loads for the first format, where its hits
 /// join copies of one record: the copy that names each hit, as the reports' reads one by one
 /// ([`read_ordinals`], whose arguments these are; `pairwise` of a hit that the report does not show
-/// too). `None`: every reported subject (a format that shows each copy as its own row, a batch
+/// too). `None`: every reported subject (a table that shows each copy's own taxonomy entry, a batch
 /// without copies).
 pub(crate) fn prefetched_ordinals(
     ordered: &[TblastxHsp],
     titles: &DatabaseTitles,
     pairwise: Option<crate::report::pairwise::PairwiseReading>,
-    joins_copies: bool,
+    copies: shared::CopyReads,
 ) -> Option<BTreeSet<usize>> {
     let parsed = |ordinal: usize| titled_parsed(titles, ordinal);
-    if (pairwise.is_none() && !joins_copies)
+    if copies == shared::CopyReads::Each
         || !subject_hsps(ordered).any(|hsps| {
             let ordinal = hsps[0].hit.s_idx;
             shared::is_later_copy(ordinal, parsed(ordinal as usize))
@@ -774,33 +774,27 @@ pub(crate) fn open_for_rows<'h>(
 /// order), or for the pairwise report (`pairwise`: how it reads them) those that it shows of the
 /// query's hits `ordered` in the order that it reads them (`pairwise_read_order`,
 /// `PairwiseReads::named_subjects`), but those that no report reaches (`HitLoads::reached`: a load that
-/// throws has read the candidates' headers, `common::database::load_read_texts`).
+/// throws has read the candidates' headers, `common::database::load_read_texts`). Each is the key by
+/// which the writer asks for the read, and the subject read (`copies`, `shared::CopyReads::of_query`).
 pub(crate) fn read_ordinals(
     shown: &[&TblastxHsp],
     ordered: &[TblastxHsp],
     titles: &DatabaseTitles,
     pairwise: Option<crate::report::pairwise::PairwiseReading>,
-    joins_copies: bool,
-) -> Vec<u32> {
-    match pairwise {
-        Some(reading) => {
-            pairwise_read_order(ordered, |ordinal| titled_parsed(titles, ordinal), reading)
-                .named_subjects()
-                .into_iter()
-                .map(|ordinal| ordinal as u32)
-                .collect()
-        }
-        None => shared::one_by_one_query_reads(
-            shown.iter().map(|hsp| hsp.hit.s_idx as usize),
-            |ordinal| titled_parsed(titles, ordinal),
-            HitLoads::default().merged(),
-            joins_copies,
-            false,
-        )
-        .into_iter()
-        .map(|ordinal| ordinal as u32)
-        .collect(),
-    }
+    copies: shared::CopyReads,
+) -> Vec<(u32, u32)> {
+    let parsed = |ordinal: usize| titled_parsed(titles, ordinal);
+    let reads = match pairwise {
+        Some(reading) => pairwise_read_order(ordered, parsed, reading)
+            .named_subjects()
+            .into_iter()
+            .map(|ordinal| (ordinal, ordinal))
+            .collect(),
+        None => copies.of_query(shown.iter().map(|hsp| hsp.hit.s_idx as usize), parsed),
+    };
+    (reads.into_iter())
+        .map(|(key, ordinal)| (key as u32, ordinal as u32))
+        .collect()
 }
 
 /// What one query's pairwise report (outfmt 0 to 4) of the hits `ordered` (in report order, by

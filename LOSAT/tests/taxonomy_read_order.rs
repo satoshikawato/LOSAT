@@ -30,6 +30,7 @@
 
 use crate::support::reports::short_btd::{expected_short_btd, short_btd_warnings, SHORT_BTD};
 use crate::support::reports::{in_losat_words, merged_in_file};
+use crate::support::rps::{inflate_database, inflated};
 use crate::support::temp::empty_home;
 use crate::support::{crate_dir, fixture, losat, scratch, test_file, unique_dir};
 
@@ -619,6 +620,62 @@ const CASES: &[(&str, &str, &str, &str, &str, &[&str], &str)] = &[
         &["-num_alignments", "0"],
         "0",
     ),
+    // A table without a field of the taxonomy entry reads the copies once too, at the first of
+    // their rows (the second copy's).
+    (
+        "blastx.cp6u",
+        "bad_magic",
+        "blastx",
+        "pdup_tu",
+        "ndup_q.fna",
+        &[],
+        "6",
+    ),
+    (
+        "blastx.cp6n",
+        "bad_magic",
+        "blastx",
+        "pdupe_at",
+        "ndup_q.fna",
+        &[],
+        "6",
+    ),
+    (
+        "blastx.cp7u",
+        "bad_magic",
+        "blastx",
+        "pdup_tu",
+        "ndup_q.fna",
+        &[],
+        "7 sseqid stitle",
+    ),
+    (
+        "blastx.cp10u",
+        "bad_magic",
+        "blastx",
+        "pdup_tu",
+        "ndup_q.fna",
+        &[],
+        "10 nident",
+    ),
+    (
+        "tblastx.cp6n",
+        "bad_magic",
+        "tblastx",
+        "ndup_at",
+        "ndup_q.fna",
+        &["-max_hsps", "1"],
+        "6",
+    ),
+    (
+        "tblastx.cp20n",
+        "bad_magic",
+        "tblastx",
+        "ndup_at",
+        "ndup_q.fna",
+        &["-max_hsps", "1"],
+        "20 qseqid sseqid",
+    ),
 ];
 
 /// Cases with the prefetch on, in the form of [`CASES`]: of the two copies of one record that one
@@ -698,6 +755,84 @@ const PREFETCHED: &[(&str, &str, &str, &str, &str, &[&str], &str)] = &[
         &["-max_hsps", "1"],
         "18",
     ),
+    // The tables that show nothing of a copy's taxonomy entry.
+    (
+        "blastx.pf6",
+        "bad_magic",
+        "blastx",
+        "pdupe_at",
+        "ndup_q.fna",
+        &[],
+        "6",
+    ),
+    (
+        "blastx.pf7",
+        "bad_magic",
+        "blastx",
+        "pdupe_at",
+        "ndup_q.fna",
+        &[],
+        "7",
+    ),
+    (
+        "blastx.pf10",
+        "bad_magic",
+        "blastx",
+        "pdupe_at",
+        "ndup_q.fna",
+        &[],
+        "10 qseqid evalue",
+    ),
+    (
+        "tblastx.pf6",
+        "bad_magic",
+        "tblastx",
+        "ndup_at",
+        "ndup_q.fna",
+        &["-max_hsps", "1"],
+        "6",
+    ),
+    (
+        "tblastx.pf20",
+        "bad_magic",
+        "tblastx",
+        "ndup_at",
+        "ndup_q.fna",
+        &["-max_hsps", "1"],
+        "20 sseqid stitle",
+    ),
+];
+
+/// Cases of the Seq-annots in the form of [`PREFETCHED`]: the prefetch reads for them where
+/// `PRE_FETCH_SEQS_LIMIT` is 2147483647.
+const SEQ_ANNOTS: &[(&str, &str, &str, &str, &str, &[&str], &str)] = &[
+    (
+        "blastx.pf8",
+        "bad_magic",
+        "blastx",
+        "pdupe_at",
+        "ndup_q.fna",
+        &[],
+        "8",
+    ),
+    (
+        "blastx.pf12",
+        "bad_magic",
+        "blastx",
+        "pdupe_at",
+        "ndup_q.fna",
+        &[],
+        "12",
+    ),
+    (
+        "tblastx.pf8",
+        "bad_magic",
+        "tblastx",
+        "ndup_at",
+        "ndup_q.fna",
+        &["-max_hsps", "1"],
+        "8",
+    ),
 ];
 
 /// Runs a case at `threads` threads, with `PRE_FETCH_SEQS_LIMIT` set to `limit`, with standard
@@ -736,7 +871,8 @@ fn merged(
 fn the_texts_of_the_reports_reads_come_where_ncbi_reads_the_subjects() {
     let off = CASES.iter().map(|case| (case, Some("0")));
     let on = PREFETCHED.iter().map(|case| (case, None));
-    for (case, limit) in off.chain(on) {
+    let annots = SEQ_ANNOTS.iter().map(|case| (case, Some("2147483647")));
+    for (case, limit) in off.chain(on).chain(annots) {
         // NCBI's frozen bytes in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
         let expected = expected_taxonomy_fixture(&format!("{}.txt", case.0));
         for threads in ["1", "4"] {
@@ -747,6 +883,96 @@ fn the_texts_of_the_reports_reads_come_where_ncbi_reads_the_subjects() {
                 case.0,
                 String::from_utf8_lossy(&merged)
             );
+        }
+    }
+}
+
+// RPSTBLASTN's cases: two volumes, `a` and `b`, each with the same profile; in `u` only the first
+// volume's has a taxid (9606), in `n` only the second's, which NCBI loads nowhere.
+#[test]
+fn rpstblastn_reads_a_joined_profile_as_its_first_copy() {
+    for (name, first_has_taxid, limit, outfmt) in [
+        ("rpstblastn.pf6", false, None, "6"),
+        ("rpstblastn.pf5", false, None, "5"),
+        ("rpstblastn.cp6n", false, Some("0"), "6"),
+        ("rpstblastn.cp6u", true, Some("0"), "6"),
+    ] {
+        let dir = scratch(&format!("losat-taxonomy-read-order-{name}"));
+        for (volume, has_taxid) in [("a", first_has_taxid), ("b", !first_has_taxid)] {
+            let volume = dir.join(volume);
+            std::fs::create_dir_all(&volume).unwrap();
+            inflate_database("rps_mini3v", &volume);
+            if has_taxid {
+                for extension in ["phr", "pin", "pot", "ptf"] {
+                    let file = volume.join(format!("rps_mini3v.02.{extension}"));
+                    std::fs::write(file, inflated(&format!("tx3v02.{extension}"))).unwrap();
+                }
+            }
+        }
+        let expected = expected_taxonomy_fixture(&format!("{name}.txt"));
+        for threads in ["1", "4"] {
+            let mut command = losat();
+            command
+                .current_dir(&dir)
+                .args(["rpstblastn", "-db", "a/rps_mini3v.02 b/rps_mini3v.02"])
+                .arg("-query")
+                .arg(test_file("fasta/rps/n103.fna"))
+                .args(["-evalue", "1e-5", "-outfmt", outfmt])
+                .args(["-num_threads", threads])
+                .env("BLASTDB", test_file("seqdb/taxdb/bad_magic"));
+            if let Some(limit) = limit {
+                command.env("PRE_FETCH_SEQS_LIMIT", limit);
+            }
+            empty_home(&mut command, &dir);
+            let (status, merged) = merged_in_file(&mut command, &dir.join("merged"));
+            assert_eq!(status, Some(0), "{name}");
+            assert!(
+                merged == expected,
+                "{name} at {threads} threads:\n{}",
+                String::from_utf8_lossy(&merged)
+            );
+        }
+    }
+}
+
+// A table with a tax id or a name shows each copy's own, so each copy is read: LOSAT writes the
+// damaged file's text for the second copy's tax id, which its row shows (NCBI's rows show the first
+// copy's record twice and write none, `PD-LOSAT-NCBI-DEFECTS #2707`).
+#[test]
+fn a_table_with_the_copies_own_tax_ids_reads_each_copy() {
+    for (program, db) in [("blastx", "pdupe_at"), ("tblastx", "ndup_at")] {
+        for limit in [None, Some("0")] {
+            for (outfmt, rows, texts) in [
+                ("6 sseqid", 2, 0),
+                ("6 staxid", 2, 1),
+                ("6 staxids", 2, 1),
+                ("6 ssciname", 2, 1),
+            ] {
+                let name = format!("{program}.own{}", limit.unwrap_or_default());
+                let options: &[&str] = &["-max_hsps", "1"];
+                let case = (
+                    name.as_str(),
+                    "bad_magic",
+                    program,
+                    db,
+                    "ndup_q.fna",
+                    options,
+                    outfmt,
+                );
+                let merged = merged(&case, "1", limit);
+                let merged = String::from_utf8(merged).unwrap();
+                let posted = (merged.lines())
+                    .filter(|line| line.contains("Tax database file has wrong magic number."))
+                    .count();
+                assert_eq!(
+                    (merged.lines().count() - posted, posted),
+                    (rows, texts),
+                    "{program} {outfmt} {limit:?}: {merged}"
+                );
+                if outfmt == "6 staxid" {
+                    assert!(merged.lines().any(|line| line == "9606"), "{merged}");
+                }
+            }
         }
     }
 }

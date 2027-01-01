@@ -35,7 +35,7 @@ use crate::algorithm::common::database::{self as shared, PreliminaryReadError};
 use crate::algorithm::common::held_database::{HeldDatabase, SearchDatabase};
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::report::blast_xml::HitTaxonomy;
-use crate::report::db_subject::{HitLoads, ParsedSubject};
+use crate::report::db_subject::ParsedSubject;
 use crate::report::pairwise::PairwiseDatabase;
 use crate::report::tabular::SubjectFetch;
 use crate::seqdb::{SeqDb, SeqType};
@@ -1249,38 +1249,35 @@ impl ReportedSubjects {
     /// The ranks of the sequences that the prefetch of the query batch whose hit lists are
     /// `batches` loads for the first format, where its hits join copies of one record: the copy
     /// that names each hit, as the reports' reads one by one (`fetch_by_query`, whose arguments
-    /// these are), and of every list, also past the formatter's `cut`. `None`: every reported
-    /// sequence (a format that shows each copy as its own row, a batch without copies).
+    /// these are), and of every list, also past the formatter's cut. `None`: every reported
+    /// sequence (a table that shows each copy's own taxonomy entry, a batch without copies).
     pub(crate) fn prefetched_ranks(
         &self,
         batches: &[BatchResults],
         gapped: bool,
         pairwise: Option<crate::report::pairwise::PairwiseReading>,
-        (cut, every_list, joins_copies): (usize, bool, bool),
+        copies: shared::CopyReads,
     ) -> Result<Option<BTreeSet<usize>>> {
-        if (pairwise.is_none() && !joins_copies) || !self.holds_later_copies() {
+        if copies == shared::CopyReads::Each || !self.holds_later_copies() {
             return Ok(None);
         }
         let queries = (batches.iter())
             .flat_map(|batch| (0..batch.queries.len()).map(move |index| (batch, index)));
         let mut loaded = BTreeSet::new();
         for (batch, index) in queries {
-            let every = batch.queries[index].as_slice();
-            // A hit that the cut ends before its first copy is named by another.
-            for lists in [every, batch.read_lists(index, cut, every_list)] {
-                match pairwise {
-                    Some(reading) => loaded.extend(
-                        pairwise_read_order(
-                            lists,
-                            batch.prepared.original_lengths[index],
-                            gapped,
-                            |rank| self.parsed_subject(rank as usize),
-                            reading,
-                        )?
-                        .every_named_subject(),
-                    ),
-                    None => loaded.extend(self.named_ranks([lists], gapped)),
-                }
+            let lists = batch.queries[index].as_slice();
+            match pairwise {
+                Some(reading) => loaded.extend(
+                    pairwise_read_order(
+                        lists,
+                        batch.prepared.original_lengths[index],
+                        gapped,
+                        |rank| self.parsed_subject(rank as usize),
+                        reading,
+                    )?
+                    .every_named_subject(),
+                ),
+                None => loaded.extend(self.named_ranks([lists], gapped)),
             }
         }
         Ok(Some(loaded))
@@ -1340,7 +1337,8 @@ impl ReportedSubjects {
     /// look a taxid up (`shared::subject_read_texts`). The subjects are read in the order of the hit
     /// lists, or, for the pairwise report (`pairwise`: how it reads them), those that it shows in
     /// the order that it reads them (`pairwise_read_order`, `PairwiseReads::named_subjects`). `cut`,
-    /// `every_list`: the lists that the format reads (`BatchResults::read_lists`).
+    /// `every_list`: the lists that the format reads (`BatchResults::read_lists`). `copies`: how it
+    /// reads the copies of one record (not asked for the pairwise report, whose hits say it).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn fetch_by_query(
         &mut self,
@@ -1351,7 +1349,8 @@ impl ReportedSubjects {
         places: bool,
         row_lookups: shared::RowLookups,
         pairwise: Option<crate::report::pairwise::PairwiseReading>,
-        (cut, every_list, joins_copies, ends_on_throw): (usize, bool, bool, bool),
+        (cut, every_list): (usize, bool),
+        copies: shared::CopyReads,
     ) -> Result<()> {
         if rows == SubjectFetch::Never && shared::prefetch_always_off(format) {
             return Ok(());
@@ -1359,7 +1358,7 @@ impl ReportedSubjects {
         for batch in batches {
             for index in 0..batch.queries.len() {
                 let lists = batch.read_lists(index, cut, every_list);
-                let ranks: Vec<usize> = match pairwise {
+                let ranks: Vec<(usize, usize)> = match pairwise {
                     Some(reading) => pairwise_read_order(
                         lists,
                         batch.prepared.original_lengths[index],
@@ -1369,21 +1368,19 @@ impl ReportedSubjects {
                     )?
                     .named_subjects()
                     .into_iter()
+                    .map(|rank| (rank, rank))
                     .collect(),
-                    None => shared::one_by_one_query_reads(
+                    None => copies.of_query(
                         lists
                             .iter()
                             .filter(|list| super::report::reads_list(list, gapped, rows))
                             .map(|list| list.oid),
                         |rank| self.parsed_subject(rank),
-                        HitLoads::default().merged(),
-                        joins_copies,
-                        ends_on_throw,
                     ),
                 };
-                let subjects = ranks
-                    .into_iter()
-                    .map(|rank| (rank as u32, self.ordinals[rank], self.parsed_subject(rank)));
+                let subjects = ranks.into_iter().map(|(key, rank)| {
+                    (key as u32, self.ordinals[rank], self.parsed_subject(rank))
+                });
                 let reads = shared::subject_read_texts(
                     &database.db,
                     &database.taxdb,

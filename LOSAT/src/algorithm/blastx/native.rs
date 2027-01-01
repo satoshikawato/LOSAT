@@ -1580,15 +1580,13 @@ pub(super) fn reported_batch(
     // The pairwise report (outfmt 0 to 4) reads the subjects that it shows as its writer reads
     // them; a hit of copies of one record is read once, as the copy that names it.
     let pairwise = options.pairwise_reading();
-    let joins_copies = first_report.is_some_and(ReportFormat::reads_joined_copies_once);
+    let copies = crate::algorithm::common::database::CopyReads::of_first_format(
+        first_report,
+        options.tabular,
+    );
     let (cut, every_list) = (options.shown_lists(), options.outfmt == 18);
     if prefetches && !unfetched {
-        let loaded = reported.prefetched_ranks(
-            results,
-            options.gapped,
-            pairwise,
-            (cut, every_list, joins_copies),
-        )?;
+        let loaded = reported.prefetched_ranks(results, options.gapped, pairwise, copies)?;
         let messages = reported
             .batch_prefetch(
                 database,
@@ -1640,7 +1638,8 @@ pub(super) fn reported_batch(
                 places,
                 row_lookups,
                 pairwise,
-                (cut, every_list, joins_copies, false),
+                (cut, every_list),
+                copies,
             )?;
             if options.outfmt == 5 {
                 prefetch_posts.write_all(&reported.take_query_fetches())?;

@@ -1772,6 +1772,11 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
         .map(str::to_string)
         .to_vec()
     };
+    // The same words for TBLASTN, without BLASTN's `-task blastn`.
+    let for_tblastn = |mut words: Vec<String>| -> Vec<String> {
+        words.splice(..3, ["tblastn".to_string()]);
+        words
+    };
     let want = |path: &str| {
         format!(
             "a -logfile file '{path}' that is a file of the run's directory (LOSAT Web reads the \
@@ -1787,12 +1792,14 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
     for name in id_indexes {
         let path = tmp_dir.join(name);
         let path = path.to_str().unwrap();
-        let owned = words(path);
-        let words: Vec<&str> = owned.iter().map(String::as_str).collect();
-        validate(&words).unwrap_or_else(|error| panic!("{name} without the index: {error}"));
-        run_db_of(&words)
-            .0
-            .unwrap_or_else(|error| panic!("{name} without the index: run: {error}"));
+        for owned in [words(path), for_tblastn(words(path))] {
+            let words: Vec<&str> = owned.iter().map(String::as_str).collect();
+            let what = format!("{} {name} without the index", words[0]);
+            validate(&words).unwrap_or_else(|error| panic!("{what}: {error}"));
+            run_db_of(&words)
+                .0
+                .unwrap_or_else(|error| panic!("{what}: run: {error}"));
+        }
     }
     // With a string and a GI index beside v (both pairs complete), these names stay allowed as
     // the run's log: v's headers hold only `gnl|BL_ORD_ID|n` ids (makeblastdb without
@@ -1809,12 +1816,14 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
     for name in placeholders.into_iter().chain(["v.ntd", "v.nti"]) {
         let path = tmp_dir.join(name);
         let path = path.to_str().unwrap();
-        let owned = words(path);
-        let words: Vec<&str> = owned.iter().map(String::as_str).collect();
-        validate(&words).unwrap_or_else(|error| panic!("{name} beside BL_ORD_ID ids: {error}"));
-        run_db_of(&words)
-            .0
-            .unwrap_or_else(|error| panic!("{name} beside BL_ORD_ID ids: run: {error}"));
+        for owned in [words(path), for_tblastn(words(path))] {
+            let words: Vec<&str> = owned.iter().map(String::as_str).collect();
+            let what = format!("{} {name} beside BL_ORD_ID ids", words[0]);
+            validate(&words).unwrap_or_else(|error| panic!("{what}: {error}"));
+            run_db_of(&words)
+                .0
+                .unwrap_or_else(|error| panic!("{what}: run: {error}"));
+        }
     }
     for name in placeholders {
         std::fs::remove_file(tmp_dir.join(name)).unwrap();
@@ -1838,19 +1847,13 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
             .map(|word| if word == db { g.to_string() } else { word })
             .collect()
     };
-    // The same words for TBLASTN, without BLASTN's `-task blastn`.
-    let tblastn_words_g = |log: &str| -> Vec<String> {
-        let mut owned = words_g(log);
-        owned.splice(..3, ["tblastn".to_string()]);
-        owned
-    };
     for name in ["g.nsi", "g.nsd", "g.nni", "g.nnd"] {
         let path = tmp_dir.join(name);
         let path = path.to_str().unwrap();
         let owned = words_g(path);
         let words: Vec<&str> = owned.iter().map(String::as_str).collect();
         validate(&words).unwrap_or_else(|error| panic!("{name} with blastn: {error}"));
-        let owned = tblastn_words_g(path);
+        let owned = for_tblastn(words_g(path));
         let words: Vec<&str> = owned.iter().map(String::as_str).collect();
         let want = want(path).replace("LOSAT's BLASTN", "LOSAT's TBLASTN");
         assert_eq!(validate(&words).unwrap_err(), want, "{name}: validate");
@@ -1859,9 +1862,11 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
     for name in ["g.ntd", "g.nti"] {
         let path = tmp_dir.join(name);
         let path = path.to_str().unwrap();
-        let owned = words_g(path);
-        let words: Vec<&str> = owned.iter().map(String::as_str).collect();
-        validate(&words).unwrap_or_else(|error| panic!("{name} without the pair: {error}"));
+        for owned in [words_g(path), for_tblastn(words_g(path))] {
+            let words: Vec<&str> = owned.iter().map(String::as_str).collect();
+            validate(&words)
+                .unwrap_or_else(|error| panic!("{} {name} without the pair: {error}", words[0]));
+        }
     }
     for ext in ["nhr", "nin", "nsq", "nsi", "nsd", "nni", "nnd"] {
         std::fs::remove_file(tmp_dir.join(format!("g.{ext}"))).unwrap();

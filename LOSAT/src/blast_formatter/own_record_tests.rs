@@ -624,7 +624,10 @@ fn a_location_is_proved_by_the_letters_that_the_lower_case_left() {
     for (whole, changed) in [
         ("value int 49", "value int 47"),
         ("service \"delta_blast\"", "service \"plain\""),
-        ("accession \"AAA00001\",\n                    version 1", "accession \"AAA00003\",\n                    version 1"),
+        (
+            "accession \"AAA00001\",\n                    version 1",
+            "accession \"AAA00003\",\n                    version 1",
+        ),
     ] {
         let changed = text.replacen(whole, changed, 1);
         assert_ne!(changed, text);

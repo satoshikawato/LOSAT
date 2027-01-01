@@ -674,7 +674,9 @@ fn masked_letters(
     let MaskRanges::Ranges(ranges) = db.mask_ranges_at(at, algorithm).ok()? else {
         return None;
     };
-    let ranges = ranges.iter().map(|&(start, end)| (start.into(), end.into()));
+    let ranges = ranges
+        .iter()
+        .map(|&(start, end)| (start.into(), end.into()));
     let letter = if protein { b'X' } else { b'N' };
     Some(written_over((held, from), ranges, letter))
 }

@@ -19,10 +19,10 @@
 //! directory names. `resolve_one_name` takes the path of one database as it
 //! is and looks nowhere else (`losat makeblastdb`).
 
-use std::collections::VecDeque;
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf, MAIN_SEPARATOR};
+use std::path::{Path, PathBuf};
 
+use crate::blastinput::ncbi_environment::PathRules;
 use crate::utils::os_bytes::{os_str_bytes, path_bytes, path_from_bytes, path_of_bytes};
 use crate::utils::same_file::{folder_identity, FolderIdentity};
 use crate::writedb::build_db::{LMDB_EXTENSIONS, VOLUME_EXTENSIONS};
@@ -247,7 +247,7 @@ pub(crate) fn exists(path: &Path) -> bool {
 
 /// The path separator of the host (`CDirEntry::GetPathSeparator`) as a byte: NCBI's paths are
 /// the bytes of a `std::string`.
-const SEPARATOR: u8 = MAIN_SEPARATOR as u8;
+const SEPARATOR: u8 = PathRules::HOST.separator();
 
 fn dir_name(path: &[u8]) -> &[u8] {
     path.iter()
@@ -365,22 +365,9 @@ fn is_rooted(two: &[u8]) -> bool {
             && two[2] == b'\\')
 }
 
-// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:465-472
-// `DIR_SEPARATORS` is "/" on Unix and "/\\" on Windows (ncbifile.cpp:110, 114).
-fn delete_trailing_path_separator(path: &[u8]) -> &[u8] {
-    let separator = |byte: &u8| *byte == b'/' || (cfg!(windows) && *byte == b'\\');
-    let end = path
-        .iter()
-        .rposition(|byte| !separator(byte))
-        .map_or(0, |at| at + 1);
-    &path[..end]
-}
-
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:820-972
-// `DIR_SEPARATOR` is '/' on Unix and '\\' on Windows, where `DISK_SEPARATOR`
-// is ':' (ncbifile.cpp:102-116). `NStr::Split` without flags keeps empty
-// pieces. NCBI applies the function to a whole value such as `BLASTDB`, the
-// separators of a list included, so `/a/x:/../b` becomes `/a/b`.
+// NCBI applies the function to a whole value such as `BLASTDB`, the separators of a list
+// included, so `/a/x:/../b` becomes `/a/b`.
 //
 // The symbolic links are read as NCBI reads them, one path component at a
 // time and only outside Windows; a relative path is read relative to the
@@ -398,30 +385,17 @@ fn normalize_path(path: &[u8]) -> Vec<u8> {
 /// link under the same leading path, and a `.` or `..` is left only where a second pass leaves it
 /// too, so a second pass reads the same components and keeps them all.
 fn normalize_path_settled(path: &[u8]) -> (Vec<u8>, bool) {
-    let windows = cfg!(windows);
-    if path.is_empty() {
-        return (Vec::new(), !windows);
-    }
-    let sep = SEPARATOR;
-    let disk_separator = b':';
-    let has_disk = |piece: &[u8]| piece.contains(&disk_separator);
+    let (normal, followed) = PathRules::HOST.normalize_to_link_limit(path, Some(&link_target));
+    (normal, followed && !cfg!(windows))
+}
 
-    let mut current = if windows && has_disk(path) {
-        path.to_vec()
-    } else {
-        delete_trailing_path_separator(path).to_vec()
-    };
-    if current.is_empty() {
-        return (vec![sep], !windows);
-    }
-    if windows {
-        for byte in &mut current {
-            if *byte == b'/' {
-                *byte = b'\\';
-            }
-        }
-    }
-    follow_pieces(Vec::new(), VecDeque::new(), current)
+/// The target of the symbolic link `link` (NCBI's `readlink`), noted as read
+/// (`utils::files_read`).
+fn link_target(link: &[u8]) -> Option<Vec<u8>> {
+    let link = path_of_bytes(link);
+    let target = std::fs::read_link(&link);
+    crate::utils::files_read::note_link(&link, &target);
+    Some(path_bytes(&target.ok()?).into_owned())
 }
 
 /// [`normalize_path`] of `settled`, a settled result that is neither `.` nor the root, followed by
@@ -429,14 +403,8 @@ fn normalize_path_settled(path: &[u8]) -> (Vec<u8>, bool) {
 /// `settled` are taken as they are: a first pass over them would read each as no link and keep
 /// it, with no link followed, so only those of `rest` are read.
 fn normalize_path_under(settled: &[u8], rest: &[u8]) -> (Vec<u8>, bool) {
-    let split = |path: &[u8]| -> Vec<Vec<u8>> {
-        path.split(|&byte| byte == SEPARATOR)
-            .map(<[u8]>::to_vec)
-            .collect()
-    };
-    let head = split(settled);
-    let tail = split(delete_trailing_path_separator(rest)).into();
-    follow_pieces(head, tail, Vec::new())
+    let (normal, followed) = PathRules::HOST.normalize_under(settled, rest, Some(&link_target));
+    (normal, followed && !cfg!(windows))
 }
 
 /// [`normalize_path_settled`] of `dir` where it is `settled`, a settled result that is neither
@@ -452,127 +420,6 @@ fn normalize_path_from(settled: &[u8], dir: &[u8]) -> Option<(Vec<u8>, bool)> {
     }
     let rest = dir.strip_prefix(settled)?.strip_prefix(&[SEPARATOR])?;
     Some(normalize_path_under(settled, rest))
-}
-
-/// The steps of [`normalize_path_settled`] from the components `head` already taken, the
-/// components `tail` still to take and the path `current` to split before them.
-fn follow_pieces(
-    mut head: Vec<Vec<u8>>,
-    mut tail: VecDeque<Vec<u8>>,
-    mut current: Vec<u8>,
-) -> (Vec<u8>, bool) {
-    let windows = cfg!(windows);
-    let sep = SEPARATOR;
-    let disk_separator = b':';
-    let has_disk = |piece: &[u8]| piece.contains(&disk_separator);
-    let mut link_depth = 0;
-    let mut follow_links = true;
-
-    while !current.is_empty() || !tail.is_empty() {
-        if !current.is_empty() {
-            let mut pretail: VecDeque<Vec<u8>> = current
-                .split(|&byte| byte == sep)
-                .map(<[u8]>::to_vec)
-                .collect();
-            current.clear();
-            let absolute = pretail
-                .front()
-                .is_some_and(|front| front.is_empty() || (windows && has_disk(front)));
-            if absolute {
-                head.clear();
-                if windows {
-                    const UNC: [&[u8]; 4] = [b"", b"", b"?", b"UNC"];
-                    let mut matched = 0;
-                    while matched < 4
-                        && pretail
-                            .front()
-                            .is_some_and(|front| front.eq_ignore_ascii_case(UNC[matched]))
-                    {
-                        pretail.pop_front();
-                        matched += 1;
-                    }
-                    match matched {
-                        2 | 4 => {
-                            head.push(Vec::new());
-                            head.push(Vec::new());
-                        }
-                        1 => head.push(Vec::new()),
-                        _ => {}
-                    }
-                }
-            }
-            while let Some(piece) = pretail.pop_back() {
-                tail.push_front(piece);
-            }
-        }
-
-        let next = tail.pop_front().unwrap_or_default();
-        if let Some(last) = head.last_mut() {
-            if last.as_slice() == b"." {
-                if !next.is_empty() {
-                    head.pop();
-                }
-            } else if windows && last.last() == Some(&disk_separator) {
-                // Allow almost anything right after a volume specification
-            } else if next.as_slice() == b"." || next.is_empty() {
-                continue;
-            } else if next.as_slice() == b".." {
-                if last.is_empty() {
-                    continue;
-                } else if windows && has_disk(last) {
-                    // `pos` receives the result of the comparison, 1, so
-                    // erasing `last` from the byte after `pos` keeps the first two bytes.
-                    last.truncate(2);
-                } else if last.as_slice() != b".." {
-                    head.pop();
-                    continue;
-                }
-            }
-        }
-        if follow_links && !windows {
-            let link = if head.is_empty() {
-                next.clone()
-            } else {
-                let mut link = head.join(&sep);
-                link.push(sep);
-                link.extend_from_slice(&next);
-                link
-            };
-            let link = path_of_bytes(&link);
-            let target = std::fs::read_link(&link);
-            crate::utils::files_read::note_link(&link, &target);
-            if let Ok(target) = target {
-                let target = path_bytes(&target).into_owned();
-                if !target.is_empty() {
-                    current = target;
-                    link_depth += 1;
-                    if link_depth >= 1024 {
-                        follow_links = false;
-                    }
-                    continue;
-                }
-            }
-        }
-        head.push(next);
-    }
-
-    let settled = !windows && follow_links;
-    if head.is_empty() || (head.len() == 2 && head[0].as_slice() == b"." && head[1].is_empty()) {
-        return (b".".to_vec(), settled);
-    }
-    if head.len() == 1 && head[0].is_empty() {
-        return (vec![sep], settled);
-    }
-    if windows
-        && has_disk(&head[0])
-        && ((head.len() == 2 && head[1].as_slice() == b".")
-            || (head.len() == 3 && head[1].as_slice() == b"." && head[2].is_empty()))
-    {
-        let mut root = head[0].clone();
-        root.push(sep);
-        return (root, settled);
-    }
-    (head.join(&sep), settled)
 }
 
 /// The separator of the directories of a search path: `s_GetPathSplitter`
@@ -2432,13 +2279,7 @@ pub(crate) fn database_lookup_files(
         pending,
     } = database_files(dbname, seqtype, blastdb, db_use);
     looked_up.extend(found);
-    let last_component = |path: &[u8]| -> Vec<u8> {
-        let path = fix_delimiters(path);
-        match path.iter().rposition(|&byte| byte == SEPARATOR) {
-            Some(at) => path[at + 1..].to_vec(),
-            None => path,
-        }
-    };
+    let last_component = |path: &[u8]| base_name(&fix_delimiters(path)).to_vec();
     if let Some(log) = log {
         let cwd = fix_delimiters(SearchPath::from_environment(blastdb).cwd_bytes());
         let full = |path: &[u8]| normalize_path(&combine_path(&cwd, &fix_delimiters(path)));
@@ -2500,7 +2341,7 @@ fn volumes_in_order(root: AliasNode) -> AliasTree {
 
 /// The order of the volumes `a` and `b` (paths without extension) in a database
 /// (`volumes_in_order`).
-pub(super) fn volume_order(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
+pub(crate) fn volume_order(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
     path_base_name(a)
         .cmp(path_base_name(b))
         .then_with(|| a.cmp(b))
@@ -5348,11 +5189,7 @@ pub(super) fn info_volumes(
         vols.extend(node.vol_names.iter().cloned());
         vols.extend(node.subnodes.iter().filter_map(|sub| sub.this_name.clone()));
     }
-    vols.sort_by(|a, b| {
-        path_base_name(a)
-            .cmp(path_base_name(b))
-            .then_with(|| a.cmp(b))
-    });
+    vols.sort_by(|a, b| volume_order(a, b));
     vols.dedup();
     Ok(vols)
 }

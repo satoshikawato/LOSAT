@@ -5,50 +5,36 @@
 //! docs/evidence/losat_web_e1a/capture_outputs.py.) The entry's own contract (its observer, its
 //! refusals, its errors) is checked in the crate, `LOSAT/src/api/local_blast_tests/blastp.rs`.
 
-mod run_local_support;
-
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
+use crate::support::run_local::{cli_out_path, read_records, Files, TempFasta, Written};
+use crate::support::{fasta, first_records, losat, scratch, LosatCommand, TempPath};
 use losat::api::{Error, Outcome, Program};
-use run_local_support::{cli_out_path, read_records, temp_path, Files, TempFasta, Written};
 
 const CUSTOM: &str =
     "6 qseqid sseqid pident length qstart qend sstart send evalue bitscore qseq sseq btop";
 const FORMATS: [&str; 11] = ["0", "6", "7", CUSTOM, "8", "9", "12", "5", "15", "16", "11"];
 
-/// A temporary FASTA file holding the first `count` records of a fixture, byte for byte.
-fn fixture_prefix(name: &str, count: usize) -> PathBuf {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name);
-    let text = std::fs::read_to_string(source).expect("fixture FASTA");
-    let mut records = 0;
-    let mut kept = String::new();
-    for line in text.split_inclusive('\n') {
-        if line.starts_with('>') {
-            records += 1;
-            if records > count {
-                break;
-            }
-        }
-        kept.push_str(line);
-    }
-    let path = temp_path(&format!("{count}_{name}"));
-    std::fs::write(&path, kept).expect("write fixture prefix");
-    path
-}
-
 struct Inputs {
     query: PathBuf,
     subject: PathBuf,
+    _dir: TempPath,
 }
 
 impl Inputs {
     fn new(records: usize) -> Self {
+        // The first `records` records of a fixture, byte for byte.
+        let dir = scratch("blastp-run-local");
+        let prefix = |name: &str| {
+            let path = dir.join(format!("{records}_{name}"));
+            std::fs::write(&path, first_records(&fasta(name), records))
+                .expect("write fixture prefix");
+            path
+        };
         Self {
-            query: fixture_prefix("SicyWSV.faa", records),
-            subject: fixture_prefix("PajaWSV.faa", records),
+            query: prefix("SicyWSV.faa"),
+            subject: prefix("PajaWSV.faa"),
+            _dir: dir,
         }
     }
 
@@ -67,31 +53,19 @@ impl Inputs {
     /// The CLI output file and standard error of one single-format run.
     fn cli(&self, outfmt: &str, extra: &[&str]) -> (Vec<u8>, Vec<u8>) {
         let out = cli_out_path(&self.query, outfmt);
-        let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+        let run = losat()
             .arg("blastp")
-            .arg("-query")
-            .arg(&self.query)
-            .arg("-subject")
-            .arg(&self.subject)
+            .query(&self.query)
+            .subject(&self.subject)
             .args(extra)
             .arg("-outfmt")
             .arg(outfmt)
             .arg("-out")
             .arg(&out)
-            .env_remove("LOSAT_TIMING")
-            .output()
-            .expect("run LOSAT CLI");
-        assert!(output.status.success(), "CLI failed: {output:?}");
+            .ok();
         let bytes = std::fs::read(&out).expect("CLI output");
         let _ = std::fs::remove_file(&out);
-        (bytes, output.stderr)
-    }
-}
-
-impl Drop for Inputs {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.query);
-        let _ = std::fs::remove_file(&self.subject);
+        (bytes, run.stderr.into_bytes())
     }
 }
 
@@ -170,10 +144,7 @@ fn custom_tabular_formats_of_one_search_match_the_cli_run_of_that_format() {
 
 /// The first `count` protein sequences of a fixture, from `start` residues on.
 fn protein_sequences(name: &str, count: usize) -> Vec<Vec<u8>> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name);
-    read_records(&path)
+    read_records(&fasta(name))
         .into_iter()
         .take(count)
         .map(|record| record.seq().to_vec())
@@ -187,25 +158,14 @@ fn cli_run(
     extra: &[&str],
     env: &[(&str, &str)],
 ) -> (Option<i32>, Vec<u8>, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    command
+    let run = losat()
         .arg("blastp")
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(subject)
+        .query(query)
+        .subject(subject)
         .args(extra)
-        .env_remove("LOSAT_TIMING")
-        .env_remove("BATCH_SIZE");
-    for (variable, value) in env {
-        command.env(variable, value);
-    }
-    let output = command.output().expect("run LOSAT CLI");
-    (
-        output.status.code(),
-        output.stdout,
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-    )
+        .vars(env)
+        .run();
+    (run.code, run.stdout, run.stderr)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:632-640
@@ -297,7 +257,7 @@ fn subjects_without_residues_only_give_reports_without_hits() {
 // reports write nothing).
 #[test]
 fn subjects_of_less_than_one_letter_on_average_stop_the_search_without_the_gumbel_block() {
-    let query = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/psiblast/tk.faa");
+    let query = fasta("psiblast/tk.faa");
     let subject = TempFasta::new(
         "blastp_avg_short_subject.faa",
         &[
@@ -323,29 +283,20 @@ fn subjects_of_less_than_one_letter_on_average_stop_the_search_without_the_gumbe
             (&["-outfmt", "0"][..], Some(("OLD_FSC", "1"))),
             (&["-searchsp", "1000", "-outfmt", "7"][..], None),
         ] {
-            let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+            let mut command = losat();
             command
                 .arg(program)
-                .arg("-query")
-                .arg(&query)
-                .arg("-subject")
-                .arg(&subject.0)
-                .args(args)
-                .env_remove("LOSAT_TIMING")
-                .env_remove("BATCH_SIZE")
-                .env_remove("OLD_FSC");
+                .query(&query)
+                .subject(&subject.0)
+                .args(args);
             if let Some((name, value)) = env {
                 command.env(name, value);
             }
-            let output = command.output().expect("run LOSAT CLI");
-            let stdout = String::from_utf8_lossy(&output.stdout);
+            let run = command.run();
+            let stdout = run.text();
+            assert_eq!(run.code, Some(3), "{program} {args:?}: {stdout}");
             assert_eq!(
-                output.status.code(),
-                Some(3),
-                "{program} {args:?}: {stdout}"
-            );
-            assert_eq!(
-                String::from_utf8_lossy(&output.stderr),
+                run.stderr,
                 format!(
                     "Warning: [{program}] Subject_2 s2 empty: Subject sequence contains no data\n\
                      Warning: [{program}] Subject_3 s3 empty: Subject sequence contains no data\n\
@@ -372,28 +323,23 @@ fn subjects_of_less_than_one_letter_on_average_stop_the_search_without_the_gumbe
 // 3; line PS DECISIONS 28).
 #[test]
 fn an_unsearched_first_batch_is_reported_before_the_next_batchs_engine_error() {
-    let query = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/psiblast/ps5c_qx_tk.faa");
+    let query = fasta("psiblast/ps5c_qx_tk.faa");
     let subject = TempFasta::new(
         "blastp_unsearched_first_subject.faa",
         &[("s1 two", b"MK"), ("s2 empty", b""), ("s3 empty", b"")],
     );
     for outfmt in ["0", "7"] {
-        let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+        let run = losat()
             .arg("blastp")
-            .arg("-query")
-            .arg(&query)
-            .arg("-subject")
-            .arg(&subject.0)
+            .query(&query)
+            .subject(&subject.0)
             .args(["-searchsp", "1000", "-outfmt", outfmt])
-            .env_remove("LOSAT_TIMING")
-            .env_remove("OLD_FSC")
             .env("BATCH_SIZE", "1")
-            .output()
-            .expect("run LOSAT CLI");
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert_eq!(output.status.code(), Some(3), "outfmt {outfmt}: {stdout}");
+            .run();
+        let stdout = run.text();
+        assert_eq!(run.code, Some(3), "outfmt {outfmt}: {stdout}");
         assert_eq!(
-            String::from_utf8_lossy(&output.stderr),
+            run.stderr,
             "Warning: [blastp] Subject_2 s2 empty: Subject sequence contains no data\n\
              Warning: [blastp] Subject_3 s3 empty: Subject sequence contains no data\n\
              Warning: [blastp] Query_1 qx all X: Could not calculate ungapped Karlin-Altschul \

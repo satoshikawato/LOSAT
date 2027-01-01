@@ -21,10 +21,10 @@
 //! file (`-subject`) and a database (`-db`), at one and four threads.
 //! That those bytes equal NCBI's is the business of the fixture suites.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-mod reach_support;
+use crate::support::nucl::lc874_9800;
+use crate::support::{fasta, letters, losat, makeblastdb, scratch, LosatCommand, Reach};
 
 const SWITCH: &str = "LOSAT_X_BNCSR";
 const SWITCH_OFF: (&str, &str) = ("LOSAT_X_BNCSR", "0");
@@ -35,71 +35,8 @@ const PACK_OFF: (&str, &str) = ("LOSAT_X_BNCSRPACK", "0");
 const POPCNT_OFF: (&str, &str) = ("LOSAT_X_BNPOPCNT", "0");
 const TIMING: (&str, &str) = ("LOSAT_TIMING", "1");
 
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// A directory of its own per test and process (the tests of this binary run in parallel).
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new(test: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("losat-bncsr-{test}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("make the test directory");
-        TestDir(dir)
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        if !std::thread::panicking() {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-}
-
-/// The letters of the first record of a FASTA file.
-fn letters(path: &Path) -> String {
-    let text = std::fs::read_to_string(path).expect("read the FASTA file");
-    text.lines()
-        .skip_while(|line| !line.starts_with('>'))
-        .skip(1)
-        .take_while(|line| !line.starts_with('>'))
-        .map(str::trim)
-        .collect()
-}
-
-/// A database of `subject` made with `losat makeblastdb` in `dir`.
-fn database(dir: &TestDir, subject: &Path, name: &str) -> PathBuf {
-    let db = dir.path(name);
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(subject)
-        .args(["-dbtype", "nucl"])
-        .arg("-out")
-        .arg(&db)
-        .output()
-        .expect("run LOSAT makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    db
-}
-
 /// One search of `query` against `subjects` (`-subject` or `-db`, `-outfmt 6` on standard output)
-/// with `extra` arguments and the given variables as its only `LOSAT_*` variables.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature (`cargo
-/// test --all-features`, as in CI) needs that file name as soon as a search has more than one
-/// thread, and it selects nothing. Returns the report and the standard error.
+/// with `extra` arguments and the given variables. Returns the report and the standard error.
 fn search(
     query: &Path,
     subjects: (&str, &Path),
@@ -107,31 +44,17 @@ fn search(
     threads: u32,
     vars: &[(&str, &str)],
 ) -> (Vec<u8>, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    let output = command
+    let run = losat()
         .arg("blastn")
-        .arg("-query")
-        .arg(query)
+        .query(query)
         .arg(subjects.0)
         .arg(subjects.1)
         .args(extra)
         .args(["-outfmt", "6"])
-        .args(["-num_threads", &threads.to_string()])
-        .envs(vars.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{extra:?} {} {vars:?} threads {threads}: {stderr}",
-        subjects.0
-    );
-    (output.stdout, stderr)
+        .threads(threads)
+        .vars(vars)
+        .ok();
+    (run.stdout, run.stderr)
 }
 
 /// `(builds, parallel)` of `[TIMING] x_bn_csr: builds=<n> parallel=<n> words=<n> popcnt=<0|1>` in
@@ -184,14 +107,15 @@ fn popcnt_cpu() -> bool {
 /// packed head's when `packed` (a newest-first table) or its reference side
 /// (the reading-order table), builds every CSR table on the pool at four threads and on the search
 /// thread at one, and writes nothing else.
-fn check(dir: &TestDir, query: &Path, subject: &Path, extra: &[&str], packed: bool) {
-    let db = database(dir, subject, "subject_db");
+fn check(dir: &Path, query: &Path, subject: &Path, extra: &[&str], packed: bool) {
+    let db = dir.join("subject_db");
+    makeblastdb(subject, "nucl", &db, &[]);
     for subjects in [("-subject", subject), ("-db", db.as_path())] {
         let what = format!("{extra:?} {}", subjects.0);
         let (expected, expected_stderr) = search(query, subjects, extra, 1, &[SWITCH_OFF]);
         assert!(!expected.is_empty(), "{what}: no hits");
         for threads in [1, 4] {
-            let reach = reach_support::Reach::new("bncsr");
+            let reach = Reach::new("bncsr");
             let (report, stderr) = search(query, subjects, extra, threads, &[reach.var()]);
             assert!(
                 report == expected,
@@ -264,15 +188,15 @@ fn check(dir: &TestDir, query: &Path, subject: &Path, extra: &[&str], packed: bo
 // AP027132.
 #[test]
 fn blastn_word_11_large_query_batch() {
-    let dir = TestDir::new("w11");
-    let query = dir.path("ap131_ap133.fna");
+    let dir = scratch("losat-bncsr-w11");
+    let query = dir.join("ap131_ap133.fna");
     let text = format!(
         ">ap131_ap133\n{}{}\n",
         letters(&fasta("AP027131.fasta")),
         letters(&fasta("AP027133.fasta"))
     );
     std::fs::write(&query, text).expect("write the query");
-    let subject = dir.path("ap132_60k.fna");
+    let subject = dir.join("ap132_60k.fna");
     let genome = letters(&fasta("AP027132.fasta"));
     std::fs::write(
         &subject,
@@ -287,14 +211,8 @@ fn blastn_word_11_large_query_batch() {
 // entries where NCBI's choice moves to a megablast-type table, against LC738868.
 #[test]
 fn blastn_word_9_reading_order_table() {
-    let dir = TestDir::new("w9");
-    let query = dir.path("lc874_9800.fna");
-    let genome = letters(&fasta("LC738874.fasta"));
-    std::fs::write(
-        &query,
-        format!(">lc874_9800\n{}\n", &genome[20_000..29_800]),
-    )
-    .expect("write the query");
+    let dir = scratch("losat-bncsr-w9");
+    let query = lc874_9800(&dir);
     check(
         &dir,
         &query,

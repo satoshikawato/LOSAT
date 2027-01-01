@@ -12,8 +12,8 @@
 //! before LOSAT has loaded the `-db` Hits of a held JSON or XML2 report, neither that report nor the
 //! section that makes it is written.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::support::{crate_dir, losat, scratch, LosatCommand};
+use std::path::Path;
 
 /// The domain database of the rows `db.ps15b5.dsf.*` but `db.ps15b5.dsf.tx.*`, and of the rows
 /// `db.ps15b5.pfx.*`.
@@ -72,18 +72,15 @@ struct Run<'a> {
 /// The run `run` from `root`: its standard output and exit status.
 fn deltablast(root: &Path, run: &Run<'_>) -> (Vec<u8>, Option<i32>) {
     let (db, query, rpsdb) = run.inputs;
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    command
-        .current_dir(root)
-        .env_remove("BLASTDB")
-        .env_remove("PRE_FETCH_SEQS_LIMIT");
+    let mut command = losat();
+    command.current_dir(root);
     if let Some(limit) = run.prefetch_limit {
         command.env("PRE_FETCH_SEQS_LIMIT", limit);
     }
     if let Some(blastdb) = run.blastdb {
         command.env("BLASTDB", blastdb);
     }
-    let output = command
+    let run = command
         .args([
             "deltablast",
             "-db",
@@ -95,9 +92,8 @@ fn deltablast(root: &Path, run: &Run<'_>) -> (Vec<u8>, Option<i32>) {
             "-show_domain_hits",
         ])
         .args(run.args)
-        .output()
-        .expect("runs losat");
-    (output.stdout, output.status.code())
+        .run();
+    (run.stdout, run.code)
 }
 
 /// NCBI's frozen standard output of the row `row` (`tests/fixtures/db_search`), its first `cut`
@@ -126,7 +122,7 @@ fn assert_row(root: &Path, (row, cut): (&str, Option<usize>), run: &Run<'_>, sta
 #[test]
 fn the_domain_section_comes_before_the_failed_round() {
     // mix2_u's round 1 prefetch fails: NCBI has written its domain section (no hit) before.
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = crate_dir();
     let run = Run {
         inputs: MIX2,
         prefetch_limit: None,
@@ -140,7 +136,7 @@ fn the_domain_section_comes_before_the_failed_round() {
 fn the_next_query_s_domain_section_and_the_held_report_come_before_its_failed_round() {
     // With -evalue 1e-50 mix2_u's rounds are written; P69905.2's round 1 prefetch fails after its
     // domain section, whose arrival makes mix2_u's held JSON report first (outfmt 16).
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = crate_dir();
     for (row, outfmt) in [
         ("db.ps15b5.dsf.e50.it2.7s", "7 qseqid sseqid slen evalue"),
         ("db.ps15b5.dsf.e50.it2.16", "16"),
@@ -167,7 +163,7 @@ fn the_domain_sections_come_before_ncbi_s_read_of_the_prefetch_limit() {
     // NCBI reads PRE_FETCH_SEQS_LIMIT first at round 1's prefetch, after the batch's domain
     // sections: qserp's with two rounds (outfmt 7 and 0), both queries' of mix2_q.faa's one batch
     // with -num_iterations 0.
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = crate_dir();
     for (row, inputs, iterations, outfmt) in [
         ("db.ps15b5.pfx.it2.7s", SERPIN, "2", "7 qseqid slen evalue"),
         ("db.ps15b5.pfx.it2.0", SERPIN, "2", "0"),
@@ -190,7 +186,7 @@ fn the_sections_before_ncbi_s_crash_on_an_empty_taxonomy_database_come_before_th
     // taxid 9606 up: in lcl|zz8's section with staxid, after lcl|zzq's (the first 186 bytes of its
     // run without a taxonomy database), else at round 1's prefetch, after both sections (326
     // bytes). LOSAT writes those sections, then refuses (exit status 1).
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = crate_dir();
     for (row, cut, outfmt) in [
         (
             "db.ps15b5.dsf.tx.it0.7t",
@@ -209,26 +205,6 @@ fn the_sections_before_ncbi_s_crash_on_an_empty_taxonomy_database_come_before_th
     }
 }
 
-/// A temporary directory of this test, removed when it is dropped (also when an assertion fails).
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "losat-deltablast-round-failure-{tag}-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).expect("a temporary directory");
-        TempDir(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 #[test]
 fn a_held_report_whose_hits_are_not_loaded_is_not_written_before_the_error() {
     // Two random sequences, a database of both and a query of each. The second query's hit,
@@ -244,10 +220,10 @@ fn a_held_report_whose_hits_are_not_loaded_is_not_written_before_the_error() {
     const B: &str =
         "LFWHWHKHVFCERCCCYGGERITERCNYPRKMWTINWQMHCMTRYIELHHKWNWDVWEHDRRDSDRTYFDGARKFNTCIHPQ\
                      YLCYCCCL";
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let dir = TempDir::new("held");
+    let root = crate_dir();
+    let dir = scratch("losat-deltablast-round-failure-held");
     let write = |name: &str, bytes: &[u8]| {
-        std::fs::write(dir.0.join(name), bytes).expect("writes an input");
+        std::fs::write(dir.join(name), bytes).expect("writes an input");
     };
     write(
         "main.faa",
@@ -269,17 +245,11 @@ fn a_held_report_whose_hits_are_not_loaded_is_not_written_before_the_error() {
             write(name.expect("a fixture's name"), &bytes);
         }
     }
-    let made = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .current_dir(&dir.0)
+    losat()
+        .current_dir(&*dir)
         .args(["makeblastdb", "-in", "main.faa", "-dbtype", "prot"])
         .args(["-parse_seqids", "-out", "main"])
-        .output()
-        .expect("runs losat makeblastdb");
-    assert!(
-        made.status.success(),
-        "{}",
-        String::from_utf8_lossy(&made.stderr)
-    );
+        .ok();
     let run = Run {
         inputs: ("main", "q.faa", "dg2"),
         prefetch_limit: None,
@@ -294,7 +264,7 @@ fn a_held_report_whose_hits_are_not_loaded_is_not_written_before_the_error() {
             "15",
         ],
     };
-    let (stdout, code) = deltablast(&dir.0, &run);
+    let (stdout, code) = deltablast(&dir, &run);
     assert_eq!(String::from_utf8_lossy(&stdout), "{\n\"BlastOutput2\": [\n");
     assert_eq!(code, EXCEPTION);
 }

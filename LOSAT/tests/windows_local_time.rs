@@ -22,9 +22,11 @@
 
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::support::{losat, scratch, LosatCommand};
 
 /// UCRT's zones and local times with `TZ` set, from `ucrtbase.dll` (scripts/ucrt_tz_vectors.py);
 /// the unit tests of `windows_zone.rs` compare LOSAT's port with the same file.
@@ -245,16 +247,6 @@ fn ucrt_of_this_binary_gives_the_vectors() {
     );
 }
 
-fn work_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "losat-windows-local-time-{tag}-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
 fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -267,8 +259,7 @@ fn now() -> i64 {
 fn build(dir: &Path, tz: Option<&[u16]>) -> (String, String, Vec<i64>) {
     // Test protein: the first residues of E. coli AsnA (RefSeq NP_418200.1).
     std::fs::write(dir.join("in.fa"), ">p1\nMKTAYIAKQRQISFVKSHFSRQ\n").unwrap();
-    let losat = env!("CARGO_BIN_EXE_losat");
-    let mut command = Command::new(losat);
+    let mut command = losat();
     command.current_dir(dir).args([
         "makeblastdb",
         "-in",
@@ -283,29 +274,18 @@ fn build(dir: &Path, tz: Option<&[u16]>) -> (String, String, Vec<i64>) {
         None => command.env_remove("TZ"),
     };
     let start = now();
-    let out = command.output().unwrap();
+    let out = command.ok();
     let end = now();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
     let stdout = String::from_utf8(out.stdout).unwrap();
     let log = stdout
         .lines()
         .find_map(|l| l.strip_prefix("Building a new DB, current time: "))
         .unwrap_or_else(|| panic!("no current time in {stdout:?}"))
         .to_string();
-    let info = Command::new(losat)
+    let info = losat()
         .current_dir(dir)
         .args(["blastdbcmd", "-db", "db", "-dbtype", "prot", "-info"])
-        .output()
-        .unwrap();
-    assert!(
-        info.status.success(),
-        "{}",
-        String::from_utf8_lossy(&info.stderr)
-    );
+        .ok();
     let info = String::from_utf8(info.stdout).unwrap();
     let date = info
         .lines()
@@ -331,7 +311,7 @@ fn makeblastdb_writes_the_c_runtimes_local_time() {
     ];
     for (i, tz) in values.into_iter().enumerate() {
         let units: Option<Vec<u16>> = tz.map(|v| v.encode_utf16().collect());
-        let dir = work_dir(&i.to_string());
+        let dir = scratch(&format!("losat-windows-local-time-{i}"));
         let (log, date, seconds) = build(&dir, units.as_deref());
         let child = in_child(units.as_deref(), &seconds);
         let forms: Vec<(&str, &str)> = child
@@ -355,6 +335,5 @@ fn makeblastdb_writes_the_c_runtimes_local_time() {
             "{tz:?}: date {date:?}, UCRT {forms:?}\n{}",
             child.raw
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

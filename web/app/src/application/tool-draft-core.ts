@@ -18,6 +18,7 @@ import type { ToolFileOrigin } from '../domain/run';
 import { isSeqdbList, listNameRefusal, seqdbNameList, type ListOption } from '../domain/list-flags';
 import { fileListNames, maskOutfmtDefault, namesOption, runFileNames, toolCommandWords, toolValidationSummary } from '../domain/tool-argv';
 import { TOOL_FILE_LIST_FLAGS, type ToolId } from '../domain/tools';
+import { untilAborted } from '../domain/until-aborted';
 import { ArgvAnswers } from './argv-answer';
 import { answered, formQuestions, unavailableOf, type FormAvailability, type Question } from './availability';
 import type { EnqueueAllResult, ToolDirectoryFile, ToolRequest } from './coordinator';
@@ -68,7 +69,8 @@ export interface ToolDraftCoreDeps {
   readonly engine: Pick<ToolEngine, 'describeTool' | 'validateTool'> & Pick<EngineGateway, 'start'>;
   /** The engine's answers of the start of an argv, which the page's forms share (one ask per argv); the draft's own without. */
   readonly answers?: ArgvAnswers;
-  readonly enqueueToolAll: (requests: readonly ToolRequest[]) => Promise<EnqueueAllResult>;
+  /** `Coordinator.enqueueToolAll`; `signal` is that of `cancelSubmit`. */
+  readonly enqueueToolAll: (requests: readonly ToolRequest[], signal: AbortSignal) => Promise<EnqueueAllResult>;
   /** The holders of inflated session files, for a tool whose inputs are inflated into OPFS. */
   readonly sessionFiles?: SessionFiles;
   /** True while the Engine worker is running another job (so `validateTool` would wait behind it). */
@@ -101,6 +103,12 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
   /** The checks that run or wait for their turn. */
   private validationsOpen = 0;
   private validatedKey: string | undefined;
+  /** The check that the engine makes: the files of the form that it opens (`openedFiles`), and what ends the wait for it. */
+  private checking: { readonly files: readonly string[]; readonly stop: AbortController } | undefined;
+  /** Whether a Cancel ended the form's check (`cancelSubmit`): the next press asks it again. */
+  private checkEnded = false;
+  /** Ends the start of a run (`cancelSubmit`). */
+  private starting: AbortController | undefined;
   private readonly asking = new Set<Promise<unknown>>();
   /** The engine's start of each argv, asked once (`printsOf`). */
   private readonly answers: ArgvAnswers;
@@ -139,8 +147,11 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
   /** The run's inputs that the run directory holds besides the files of the run; at the check, `file` may be a stand-in. */
   protected validationInputs?(state: S): readonly DirectoryFile[];
 
-  /** The runs to queue for `state`; throws the message to show when the inputs are not ready. */
-  protected abstract buildRequests(state: S, extra: readonly string[]): Promise<readonly ToolRequest[]>;
+  /**
+   * The runs to queue for `state`; throws the message to show when the inputs are not ready. `signal`: a press that was
+   * cancelled reads no further file.
+   */
+  protected abstract buildRequests(state: S, extra: readonly string[], signal: AbortSignal): Promise<readonly ToolRequest[]>;
 
   /** The argv shown beside Run LOSAT. */
   abstract previewArgv(state?: S): readonly string[];
@@ -153,6 +164,9 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
 
   /** The inflated session files that the draft's inputs hold (held while a submit builds its runs). */
   protected heldTokens?(state: S): readonly string[];
+
+  /** The keys of the inputs that the check of `state` opens, besides the files of the run. */
+  protected checkedInputs?(state: S): readonly string[];
 
   /** What the reading of the inputs asks LOSAT: those that the run of `state` reads. */
   protected inputQuestions?(state: S): readonly Question[];
@@ -315,6 +329,7 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
    */
   runValidationNow(): Promise<void> {
     const generation = ++this.validationGeneration;
+    this.checkEnded = false;
     const stale = () => generation !== this.validationGeneration;
     const waits = this.validationsOpen++ > 0;
     const failedWith = (error: unknown): UnavailableError | undefined => {
@@ -348,11 +363,16 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
         return undefined;
       }
       this.patch({ validation: { state: 'checking' } });
+      const stop = new AbortController();
+      this.checking = { files: this.openedFiles(state), stop };
       let verdict: ToolValidation;
       try {
-        verdict = await this.core.engine.validateTool(check.argv, { directory: check.directory });
+        const { signal } = stop;
+        verdict = await untilAborted(this.core.engine.validateTool(check.argv, { directory: check.directory, signal }), signal);
       } catch (error) {
-        return failedWith(error);
+        return stop.signal.aborted ? undefined : failedWith(error);
+      } finally {
+        this.checking = undefined;
       }
       if (stale()) return undefined;
       this.validatedKey = checkKey(check);
@@ -366,89 +386,99 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
     return next.then(() => undefined);
   }
 
-  /** Queues the form's runs on the shared Coordinator queue, after the check of the current form. */
+  /**
+   * Queues the form's runs on the shared Coordinator queue, after the check of the current form. No time limit ends what it
+   * waits for (an engine file, a file on a disk that does not answer): `cancelSubmit` does. The press holds its inflated
+   * session files until it ends, however it ends.
+   */
   async submit(): Promise<SubmitResult> {
     if (this.state.get().submitting) return { ok: false, message: 'A submission is already in progress.' };
+    const { signal } = (this.starting = new AbortController());
+    const holder = this.holder('submit', String(this.nextKey++));
     this.patch({ submitting: true, message: undefined });
     try {
-      const busy = this.core.isBusy?.() === true;
-      // What a part of LOSAT that could not be loaded left unanswered is asked again first, as Search does: it may load now.
-      // All at once with what the words print, so that one press waits for one download that fails, and then says so.
-      const prints = this.askPrints(this.state.get());
-      await Promise.allSettled([prints, ...this.askUnavailable(!busy)]);
-      await prints;
-      if (!busy) {
-        await this.settleValidation();
-        const { validation } = this.state.get();
-        if (validation.state === 'unavailable') throw new UnavailableError(validation.message);
-      }
-      // The form is read once the engine has answered what its words print (the runs and the check's key read it), with no wait
-      // after that before the press decides: a file read or an option changed meanwhile counts, and what it says is true.
-      let state = this.state.get();
-      while (!this.printsAnswered(state)) {
-        await this.askPrints(state);
-        state = this.state.get();
-      }
-      // Hold every inflated session file before any await of buildRequests, so that Remove during the
-      // submit cannot drop an OPFS session file out from under it.
-      const holder = this.holder('submit', String(this.nextKey++));
-      const stateTokens = this.heldTokens?.(state) ?? [];
-      if (stateTokens.length > 0) this.core.sessionFiles?.set(holder, stateTokens);
-      try {
-        let extra: readonly string[];
-        try {
-          extra = this.parseExtra(state);
-        } catch (error) {
-          const message = failureText(error).message;
-          this.reportError(message);
-          return { ok: false, message };
-        }
-        const validated = state.validation;
-        // While the engine is busy the check may not have answered for this form: its refusal counts only when it was for it.
-        if (validated.state === 'invalid' && (!busy || this.validatedKey === this.currentKey(state))) {
-          const text = toolValidationSummary(validated.message);
-          this.reportError(text);
-          return { ok: false, message: text };
-        }
-        const reading = this.inputsReading?.(state);
-        if (reading !== undefined) {
-          this.reportError(reading);
-          return { ok: false, message: reading };
-        }
-        const requests = (await this.buildRequests(state, extra)).map((request) => this.recordMaskOutfmt(request));
-        const requestTokens = requests.flatMap((request) => request.sessionTokens ?? []);
-        if (requestTokens.length > 0) this.core.sessionFiles?.set(holder, new Set([...stateTokens, ...requestTokens]));
-        const result = await this.core.enqueueToolAll(requests);
-        if (!result.ok) {
-          // Neither is a verdict on the options: kept as the check's refusal, it refused every later press unasked.
-          if (result.reason === 'unavailable') throw new UnavailableError(result.problem);
-          if (result.reason === 'counts') {
-            this.reportError(result.message);
-            return { ok: false, message: result.message };
-          }
-          const text = toolValidationSummary(result.message);
-          this.patch({
-            validation: { state: 'invalid', message: result.message },
-            message: { kind: 'error', text },
-          });
-          return { ok: false, message: text };
-        }
-        return result;
-      } finally {
-        this.core.sessionFiles?.release(holder);
-      }
+      return await untilAborted(this.prepareAndEnqueue(holder, signal), signal);
     } catch (error) {
+      if (signal.aborted) return { ok: false, message: 'The start of the run was cancelled.' };
       if (isUnavailable(error)) {
         const press = unansweredPress(this.state.get(), error);
         this.patch(press);
         return { ok: false, message: press.message.text };
       }
-      const { message } = failureText(error);
-      this.reportError(message);
-      return { ok: false, message };
+      return this.refusePress(failureText(error).message);
     } finally {
+      this.starting = undefined;
+      this.core.sessionFiles?.release(holder);
       this.patch({ submitting: false });
     }
+  }
+
+  /**
+   * Cancel at "Starting…": no run is made, and the form is as it was. What still reads a file is waited for by nobody. A check
+   * that has not answered ends too, since its file can be the one that does not answer; the next press or change asks it again.
+   */
+  cancelSubmit(): void {
+    if (this.starting === undefined) return;
+    this.starting.abort();
+    if (this.validationsOpen === 0) return;
+    this.validationGeneration++;
+    this.checkEnded = true;
+    this.checking?.stop.abort();
+    this.patch({ validation: { state: 'idle' } });
+  }
+
+  /** The press of `submit`. It looks at `signal` before it takes, says or queues anything: a cancelled one changes nothing when an answer comes late. */
+  private async prepareAndEnqueue(holder: string, signal: AbortSignal): Promise<SubmitResult> {
+    const busy = this.core.isBusy?.() === true;
+    // What a part of LOSAT that could not be loaded left unanswered is asked again first, as Search does: it may load now.
+    // All at once with what the words print, so that one press waits for one download that fails, and then says so.
+    const prints = this.askPrints(this.state.get());
+    await Promise.allSettled([prints, ...this.askUnavailable(!busy)]);
+    await prints;
+    if (!busy) {
+      await this.settleValidation(signal);
+      const { validation } = this.state.get();
+      if (validation.state === 'unavailable') throw new UnavailableError(validation.message);
+    }
+    // The form is read once the engine has answered what its words print (the runs and the check's key read it), with no wait
+    // after that before the press decides: a file read or an option changed meanwhile counts, and what it says is true.
+    let state = this.state.get();
+    while (!this.printsAnswered(state)) {
+      await this.askPrints(state);
+      state = this.state.get();
+    }
+    signal.throwIfAborted();
+    // Hold every inflated session file before any await of buildRequests, so that Remove during the
+    // submit cannot drop an OPFS session file out from under it.
+    const stateTokens = this.heldTokens?.(state) ?? [];
+    if (stateTokens.length > 0) this.core.sessionFiles?.set(holder, stateTokens);
+    // Words that cannot be read throw their message.
+    const extra = this.parseExtra(state);
+    const validated = state.validation;
+    // While the engine is busy the check may not have answered for this form: its refusal counts only when it was for it.
+    if (validated.state === 'invalid' && (!busy || this.validatedKey === this.currentKey(state))) {
+      return this.refusePress(toolValidationSummary(validated.message));
+    }
+    const reading = this.inputsReading?.(state);
+    if (reading !== undefined) return this.refusePress(reading);
+    const requests = (await this.buildRequests(state, extra, signal)).map((request) => this.recordMaskOutfmt(request));
+    signal.throwIfAborted();
+    const requestTokens = requests.flatMap((request) => request.sessionTokens ?? []);
+    if (requestTokens.length > 0) this.core.sessionFiles?.set(holder, new Set([...stateTokens, ...requestTokens]));
+    const result = await this.core.enqueueToolAll(requests, signal);
+    if (result.ok) return result;
+    // Neither is a verdict on the options: kept as the check's refusal, it refused every later press unasked.
+    if (result.reason === 'unavailable') throw new UnavailableError(result.problem);
+    if (result.reason === 'counts') return this.refusePress(result.message);
+    const text = toolValidationSummary(result.message);
+    this.patch({ validation: { state: 'invalid', message: result.message }, message: { kind: 'error', text } });
+    return { ok: false, message: text };
+  }
+
+  /** What a press that starts no run says. */
+  private refusePress(message: string): SubmitResult {
+    this.reportError(message);
+    return { ok: false, message };
   }
 
   // --- for the tools ------------------------------------------------------------------------
@@ -492,6 +522,7 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
   }
 
   protected scheduleValidation(): void {
+    this.endCheckOfGoneFile();
     if (this.validationTimer !== undefined) clearTimeout(this.validationTimer);
     const delay = this.core.debounceMs ?? 150;
     this.validationTimer = setTimeout(() => {
@@ -627,18 +658,36 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
     }
   }
 
-  /** Waits until no check is scheduled or running (a check scheduled meanwhile runs now). */
-  private async settleValidation(): Promise<void> {
+  /** The keys of the form's files that the check of `state` opens. */
+  private openedFiles(state: S): readonly string[] {
+    return [...state.runFiles.map((entry) => entry.key), ...(this.checkedInputs?.(state) ?? [])];
+  }
+
+  /**
+   * Ends the check that opens a file which the form has let go: on a disk that does not answer it never ends, and it would keep
+   * the engine and every later check waiting.
+   */
+  private endCheckOfGoneFile(): void {
+    if (this.checking === undefined) return;
+    const files = new Set(this.openedFiles(this.state.get()));
+    if (this.checking.files.some((file) => !files.has(file))) this.checking.stop.abort();
+  }
+
+  /** Waits until no check is scheduled or running (a check scheduled meanwhile, or ended by a Cancel, runs now), or `signal` is given. */
+  private async settleValidation(signal: AbortSignal): Promise<void> {
+    let settled: Promise<unknown> | undefined;
     for (;;) {
-      if (this.validationTimer !== undefined) {
+      signal.throwIfAborted();
+      if (this.validationTimer !== undefined || this.checkEnded) {
         clearTimeout(this.validationTimer);
         this.validationTimer = undefined;
         await this.runValidationNow();
-        continue;
+      } else if (this.validationTurn === settled) {
+        return;
+      } else {
+        settled = this.validationTurn;
+        await settled;
       }
-      const turn = this.validationTurn;
-      await turn;
-      if (this.validationTimer === undefined && this.validationTurn === turn) return;
     }
   }
 

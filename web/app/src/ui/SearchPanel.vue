@@ -37,6 +37,7 @@ import { useKeepFocus } from './useKeepFocus';
 import { useStore } from './useStore';
 import EngineWait from './EngineWait.vue';
 import ExampleLine from './ExampleLine.vue';
+import FileWait from './FileWait.vue';
 import HelpTip from './HelpTip.vue';
 import { focusSubjectDatabase } from './focus';
 import InputPanel from './InputPanel.vue';
@@ -44,6 +45,7 @@ import LosatLoader from './LosatLoader.vue';
 import ParameterField from './ParameterField.vue';
 import ParameterForm from './ParameterForm.vue';
 import SettingsMessage from './SettingsMessage.vue';
+import StartCancel from './StartCancel.vue';
 
 const props = defineProps<{
   draft: SearchDraft;
@@ -164,6 +166,9 @@ watch(
 );
 /** Where the latest search was asked for: its message is shown next to that button, while it is shown. */
 const submittedFrom = ref<'top' | 'bottom'>('top');
+/** The two buttons, which get the focus of the Cancel beside them as it goes. */
+const runTop = ref<HTMLButtonElement>();
+const runBottom = ref<HTMLButtonElement>();
 const messageBelow = computed(() => submittedFrom.value === 'bottom' && open.value);
 
 /**
@@ -186,8 +191,10 @@ announceMessages(() => state.value.message);
 // --- "Save settings", "Load settings…" and "Edit Search" ----------------------------------
 
 const settingsInput = ref<HTMLInputElement>();
-/** Settings are on their way into the form, or its search is starting: neither may change under the other. */
-const settingsBusy = computed(() => settingsState.value.busy || state.value.submitting);
+/** Gets the focus of the Cancel under it as that goes. */
+const settingsLoad = ref<HTMLButtonElement>();
+/** Settings are on their way into the form, also those of an "Edit Search" that still reads, or its search is starting: none may change under another. */
+const settingsBusy = computed(() => settingsState.value.busy || settingsState.value.asking === true || state.value.submitting);
 const settingsMessage = (from: SettingsMessageText['from']): SettingsMessageText | undefined => {
   const message = settingsState.value.message;
   return message?.from === from ? message : undefined;
@@ -339,6 +346,7 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
 
     <div class="blast-row">
       <button
+        ref="runTop"
         class="primary-action"
         data-testid="run-losat"
         :aria-disabled="state.submitting || undefined"
@@ -346,6 +354,7 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
       >
         <LosatLoader v-if="state.submitting" />{{ buttonLabel }}
       </button>
+      <StartCancel :starting="state.submitting && !messageBelow" @cancel="draft.cancelSubmit()" @focus-lost="runTop?.focus()" />
       <p class="search-summary-line" data-testid="search-summary-line">
         <template v-for="(part, index) in summaryParts" :key="index"><strong v-if="part.strong">{{ part.text }}</strong><template v-else>{{ part.text }}</template></template>
       </p>
@@ -420,7 +429,7 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
           <div class="parameters-actions">
             <button type="button" data-testid="restore-defaults" @click="restoreDefaults">Restore default search parameters</button>
             <button type="button" data-testid="settings-save" :aria-disabled="settingsBusy || undefined" @click="settingsBusy || settings.save()">Save settings</button>
-            <button type="button" data-testid="settings-load" :aria-disabled="settingsBusy || undefined" @click="settingsBusy || settingsInput?.click()">
+            <button ref="settingsLoad" type="button" data-testid="settings-load" :aria-disabled="settingsBusy || undefined" @click="settingsBusy || settingsInput?.click()">
               Load settings…
             </button>
             <!-- Opened by the button: out of the accessibility tree, as the inputs' file field (WA2-AX-13). -->
@@ -437,10 +446,12 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
             />
           </div>
         </div>
+        <FileWait :reading="settingsState.reading === true" says="Loading settings…" testid="settings" @cancel="settings.cancelLoad()" @focus-lost="settingsLoad?.focus()" />
         <SettingsMessage v-if="settingsMessage('file')" :message="settingsMessage('file')!" />
         <ParameterForm :model="formModel" />
         <div class="blast-row">
           <button
+            ref="runBottom"
             class="primary-action"
             data-testid="run-losat-bottom"
             :aria-disabled="state.submitting || undefined"
@@ -448,6 +459,7 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
           >
             <LosatLoader v-if="state.submitting" />{{ buttonLabel }}
           </button>
+          <StartCancel :starting="state.submitting && messageBelow" @cancel="draft.cancelSubmit()" @focus-lost="runBottom?.focus()" />
           <p class="search-summary-line">
             <template v-for="(part, index) in summaryParts" :key="index"><strong v-if="part.strong">{{ part.text }}</strong><template v-else>{{ part.text }}</template></template>
           </p>

@@ -9,29 +9,18 @@
 
 use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use crate::library_examples::example_binary;
-
-mod temp_support;
-use temp_support::{empty_home, TempFile};
+use crate::support::temp::empty_home;
 #[cfg(unix)]
-use temp_support::{registry_value, SYSTEM_WIDE_REGISTRY};
+use crate::support::temp::{expected_losat_text, registry_value, SYSTEM_WIDE_REGISTRY};
+#[cfg(unix)]
+use crate::support::test_file;
+use crate::support::{clean, fasta, scratch};
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
-const INPUTS: &str = "tests/fasta/outfmt11";
-
-/// A directory of the test's own, made empty (tests of one binary run in parallel).
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "losat_ncbi_lookup_paths_{name}_{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 /// `program args` from `dir` with `envs` and nothing else of NCBI's or LOSAT's environment,
 /// `HOME` a directory without files, and `stdin` on a pipe.
@@ -43,26 +32,11 @@ fn run_in(
     stdin: &[u8],
 ) -> Output {
     let mut command = Command::new(program);
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || text.starts_with("NCBI")
-            || matches!(
-                text.as_ref(),
-                "BLASTMAT" | "BLASTDB" | "BLAST_USAGE_REPORT" | "BATCH_SIZE" | "CHUNK_SIZE"
-            )
-        {
-            command.env_remove(&name);
-        }
-    }
+    clean(&mut command);
     let home = dir.join("home");
     fs::create_dir_all(&home).unwrap();
-    // The worker log of this run (one thread: the probe writes none): removed with the run, kept
-    // when the test panics.
-    let log = TempFile::keep_on_failure("losat_ncbi_lookup_paths_worker", "worker.log");
     empty_home(&mut command, &home);
     command
-        .env("LOSAT_BLASTX_WORKER_LOG", &log)
         .envs(envs.iter().copied())
         .current_dir(dir)
         .args(args)
@@ -75,11 +49,7 @@ fn run_in(
 }
 
 fn input(name: &str) -> String {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(INPUTS)
-        .join(name)
-        .display()
-        .to_string()
+    fasta("outfmt11").join(name).display().to_string()
 }
 
 /// The two programs that take a `-matrix` without a table, with their query and subject.
@@ -117,7 +87,7 @@ fn matrix_runs() -> [(&'static str, Vec<String>); 2] {
 // (rc 0). blastx `-ungapped -comp_based_stats 0` does the same.
 #[test]
 fn a_matrix_file_that_ncbi_reads_is_refused() {
-    let dir = scratch("matrix");
+    let dir = scratch("losat_ncbi_lookup_paths_matrix");
     for sub in ["bm/nt", "dp", "data", "cwd/data"] {
         fs::create_dir_all(dir.join(sub)).unwrap();
     }
@@ -260,7 +230,6 @@ fn a_matrix_file_that_ncbi_reads_is_refused() {
             check_library(&with_db, &at, &envs, &output, program);
         }
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// The library API's search of the same words (`examples/library_command_line`, line RG item
@@ -304,13 +273,12 @@ fn check_library(args: &[&str], dir: &Path, envs: &[(&str, &str)], cli: &Output,
 #[test]
 fn a_matrix_file_that_ncbi_cannot_open_gives_ncbis_error() {
     use std::os::unix::fs::PermissionsExt;
-    let dir = scratch("unreadable");
+    let dir = scratch("losat_ncbi_lookup_paths_unreadable");
     let file = dir.join("MYMAT");
     fs::write(&file, "# any text\n").unwrap();
     fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
     if fs::File::open(&file).is_ok() {
         // The superuser opens it all the same, as NCBI would then.
-        let _ = fs::remove_dir_all(&dir);
         return;
     }
     let blastmat = dir.display().to_string();
@@ -331,7 +299,6 @@ fn a_matrix_file_that_ncbi_cannot_open_gives_ncbis_error() {
         );
     }
     let _ = fs::set_permissions(&file, fs::Permissions::from_mode(0o644));
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/metareg.cpp:331-396 (cited at
@@ -343,7 +310,7 @@ fn a_matrix_file_that_ncbi_cannot_open_gives_ncbis_error() {
 #[cfg(unix)]
 #[test]
 fn registry_files_are_looked_for_where_ncbi_looks() {
-    let dir = scratch("registry");
+    let dir = scratch("losat_ncbi_lookup_paths_registry");
     let shim = dir.join("shim");
     fs::create_dir_all(&shim).unwrap();
     std::os::unix::fs::symlink(BIN, shim.join("blastn")).unwrap();
@@ -409,7 +376,6 @@ fn registry_files_are_looked_for_where_ncbi_looks() {
     );
     assert_eq!(none.status.code(), Some(0), "{none:?}");
     assert!(none.stderr.is_empty(), "{none:?}");
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// The build tree that the official Linux x64 release of NCBI BLAST+ 2.17.0 names in its `T0`
@@ -422,7 +388,7 @@ const NCBI_BUILD_ROOT: &str = "/home/coremake/release_build/build/PrepareRelease
 /// (NCBI's text through `losat::wording`, AGENTS.md rule 8).
 #[cfg(unix)]
 fn critical(line: usize) -> String {
-    temp_support::expected_losat_text(format!(
+    expected_losat_text(format!(
         "Critical: (110.6) CNcbiRegistry: Syntax error in system-wide configuration file: NCBI C++ Exception:\n    T0 \"{NCBI_BUILD_ROOT}/src/corelib/ncbireg.cpp\", line 722: Error: (CRegistryException::eEntry) ncbi::IRWRegistry::x_Read() - Invalid registry entry format: 'garbage' (m_Pos = {line})\n\n"
     ))
 }
@@ -431,7 +397,7 @@ fn critical(line: usize) -> String {
 /// words (NCBI's text through `losat::wording`, AGENTS.md rule 8).
 #[cfg(unix)]
 fn ini_report() -> String {
-    temp_support::expected_losat_text("Error: (CRegistryException::eEntry) Invalid registry entry format: 'garbage' (m_Pos = 1)\nError: (106.15) Application's initialization failed (CRegistryException::eEntry) Invalid registry entry format: 'garbage' (m_Pos = 1)\n".to_string())
+    expected_losat_text("Error: (CRegistryException::eEntry) Invalid registry entry format: 'garbage' (m_Pos = 1)\nError: (106.15) Application's initialization failed (CRegistryException::eEntry) Invalid registry entry format: 'garbage' (m_Pos = 1)\n".to_string())
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:1650-1663 and
@@ -444,11 +410,8 @@ fn ini_report() -> String {
 #[cfg(unix)]
 #[test]
 fn a_malformed_registry_file_is_reported_as_ncbi_reports_it() {
-    let dir = scratch("syntax");
-    let databases = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/db_search")
-        .display()
-        .to_string();
+    let dir = scratch("losat_ncbi_lookup_paths_syntax");
+    let databases = test_file("db_search").display().to_string();
     let query = input("arch_q.fna");
     let args = [
         "blastn",
@@ -517,7 +480,6 @@ fn a_malformed_registry_file_is_reported_as_ncbi_reports_it() {
     let failed = run_in(losat, &args, &dir, &[("BLAST_USAGE_REPORT", "false")], b"");
     assert_eq!(failed.status.code(), Some(2));
     assert_eq!(text(&failed.stderr), ini_report().repeat(2));
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:844-871 (`-logfile` is read and the
@@ -529,11 +491,8 @@ fn a_malformed_registry_file_is_reported_as_ncbi_reports_it() {
 #[cfg(unix)]
 #[test]
 fn the_registry_messages_go_to_the_log_of_blastdbcmd_and_makeblastdb() {
-    let dir = scratch("logfile");
-    let databases = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/db_search")
-        .display()
-        .to_string();
+    let dir = scratch("losat_ncbi_lookup_paths_logfile");
+    let databases = test_file("db_search").display().to_string();
     let losat = Path::new(BIN);
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     let log = dir.join("log.txt");
@@ -579,7 +538,7 @@ fn the_registry_messages_go_to_the_log_of_blastdbcmd_and_makeblastdb() {
     let ini = dir.join("blastdbcmd.ini");
     fs::write(&ini, "[x\n").unwrap();
     // NCBI's text in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
-    let section = temp_support::expected_losat_text("Error: (CRegistryException::eSection) Invalid registry section (']' is missing): `[x' (m_Pos = 1)\nError: (106.15) Application's initialization failed (CRegistryException::eSection) Invalid registry section (']' is missing): `[x' (m_Pos = 1)\n".to_string());
+    let section = expected_losat_text("Error: (CRegistryException::eSection) Invalid registry section (']' is missing): `[x' (m_Pos = 1)\nError: (106.15) Application's initialization failed (CRegistryException::eSection) Invalid registry section (']' is missing): `[x' (m_Pos = 1)\n".to_string());
     let failed = run_in(losat, &with_log, &dir, &[], b"");
     assert_eq!(failed.status.code(), Some(2), "{failed:?}");
     assert!(failed.stdout.is_empty());
@@ -664,7 +623,6 @@ fn the_registry_messages_go_to_the_log_of_blastdbcmd_and_makeblastdb() {
     )));
     assert!(log.is_file());
     assert_eq!(logged(), "");
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1181-1187 (cited at
@@ -675,7 +633,7 @@ fn the_registry_messages_go_to_the_log_of_blastdbcmd_and_makeblastdb() {
 #[cfg(unix)]
 #[test]
 fn a_malformed_ini_with_a_logfile_is_replayed_where_ncbi_replays_it() {
-    let dir = scratch("replay");
+    let dir = scratch("losat_ncbi_lookup_paths_replay");
     let losat = Path::new(BIN);
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     let log = dir.join("log.txt");
@@ -685,7 +643,7 @@ fn a_malformed_ini_with_a_logfile_is_replayed_where_ncbi_replays_it() {
         content
     };
     // NCBI's text in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
-    let section = temp_support::expected_losat_text("Error: (CRegistryException::eSection) Invalid registry section (']' is missing): `[x' (m_Pos = 1)\nError: (106.15) Application's initialization failed (CRegistryException::eSection) Invalid registry section (']' is missing): `[x' (m_Pos = 1)\n".to_string());
+    let section = expected_losat_text("Error: (CRegistryException::eSection) Invalid registry section (']' is missing): `[x' (m_Pos = 1)\nError: (106.15) Application's initialization failed (CRegistryException::eSection) Invalid registry section (']' is missing): `[x' (m_Pos = 1)\n".to_string());
     fs::write(dir.join(SYSTEM_WIDE_REGISTRY), "garbage\n").unwrap();
     for program in [
         "blastn", "blastp", "blastx", "tblastn", "psiblast", "tblastx",
@@ -733,7 +691,6 @@ fn a_malformed_ini_with_a_logfile_is_replayed_where_ncbi_replays_it() {
         assert_eq!(text(&plain.stderr), section.repeat(2), "{program}");
         fs::remove_file(&ini).unwrap();
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:926-1022 (cited at
@@ -744,7 +701,7 @@ fn a_malformed_ini_with_a_logfile_is_replayed_where_ncbi_replays_it() {
 #[cfg(unix)]
 #[test]
 fn the_words_before_the_arguments_are_read_as_ncbi_reads_them() {
-    let dir = scratch("prescan");
+    let dir = scratch("losat_ncbi_lookup_paths_prescan");
     let losat = Path::new(BIN);
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     fs::write(dir.join("blastn.ini"), "[x\n").unwrap();
@@ -787,5 +744,4 @@ fn the_words_before_the_arguments_are_read_as_ncbi_reads_them() {
         fs::read_to_string(dir.join("-version")).unwrap(),
         critical(1)
     );
-    let _ = fs::remove_dir_all(&dir);
 }

@@ -10,37 +10,23 @@
 //! which runs s_BlastEvenGapLinkHSPs (link_hsps.c:414-1091). The tests compare with them the output
 //! of the default kernel and of the literal port (`LOSAT_LINKING_LEGACY`).
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/tblastx_link_fast")
-        .join(name)
-}
+use crate::support::{
+    fasta, fixture, letters, losat, scratch, write_fasta, LosatCommand, ShortHsp,
+};
 
-/// One TBLASTX run (`-outfmt 6` on standard output) with only the given
-/// `LOSAT_*` variables set. Returns the report and the standard error.
+/// One TBLASTX run (`-outfmt 6` on standard output) with the variables
+/// `switches`. Returns the report and the standard error.
 fn tblastx(query: &Path, subject: &Path, switches: &[(&str, &str)]) -> (Vec<u8>, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") {
-            command.env_remove(name);
-        }
-    }
-    let output = command
+    let run = losat()
         .arg("tblastx")
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(subject)
+        .query(query)
+        .subject(subject)
         .args(["-outfmt", "6"])
-        .envs(switches.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(output.status.success(), "{switches:?}: {stderr}");
-    (output.stdout, stderr)
+        .vars(switches)
+        .ok();
+    (run.stdout, run.stderr)
 }
 
 /// Sum of one counter over the `[LINK_INCR_STATS]` lines (one per group).
@@ -85,9 +71,9 @@ const LITERAL_PORT: [(&str, &str); 1] = [("LOSAT_LINKING_LEGACY", "1")];
 // (`fixtures/tblastx_link_fast/make_short_hsp.py`). NCBI does not link the two.
 #[test]
 fn a_short_hsp_followed_by_its_tree_answer_matches_ncbi() {
-    let query = fixture("short_hsp.query.fna");
-    let subject = fixture("short_hsp.subject.fna");
-    let expected = std::fs::read(fixture("short_hsp.ncbi_2.17.0.fmt6.out")).expect("NCBI output");
+    let query = ShortHsp::query();
+    let subject = ShortHsp::subject();
+    let expected = ShortHsp::ncbi_report();
     let report = String::from_utf8(expected.clone()).expect("outfmt 6");
     // The two HSPs of the construction, each with an E-value of its own.
     assert!(
@@ -114,31 +100,6 @@ fn a_short_hsp_followed_by_its_tree_answer_matches_ncbi() {
     assert!(counter(&stderr, "verified_passes") >= 1, "{stderr}");
 }
 
-fn fasta_sequence(path: &Path) -> String {
-    std::fs::read_to_string(path)
-        .expect("FASTA")
-        .lines()
-        .filter(|line| !line.starts_with('>'))
-        .collect()
-}
-
-struct TempFasta(PathBuf);
-
-impl TempFasta {
-    fn new(stem: &str, name: &str, sequence: &str) -> Self {
-        let path =
-            std::env::temp_dir().join(format!("losat_link_fast_{}_{stem}.fna", std::process::id()));
-        std::fs::write(&path, format!(">{name}\n{sequence}\n")).expect("write FASTA");
-        Self(path)
-    }
-}
-
-impl Drop for TempFasta {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:781-795
 // NCBI keeps a choice at index 1 when the HSP it selected kept its own; the incremental kernel
 // computes again, at both indexes, only the HSPs whose choice a removal can change, and the
@@ -150,20 +111,26 @@ impl Drop for TempFasta {
 // to the next under both ordering methods.
 #[test]
 fn choices_kept_between_passes_match_ncbi() {
-    let genome =
-        fasta_sequence(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/LC738884.fasta"));
-    let query = TempFasta::new("kept_query", "kept_query", &genome[0..9_000]);
-    let subject = TempFasta::new("kept_subject", "kept_subject", &genome[600..9_600]);
-    let expected =
-        std::fs::read(fixture("kept_choices.ncbi_2.17.0.fmt6.out")).expect("NCBI output");
+    let genome = letters(&fasta("LC738884.fasta"));
+    let dir = scratch("losat_link_fast");
+    let window = |stem: &str, sequence: &str| {
+        let path = dir.join(format!("{stem}.fna"));
+        write_fasta(path, &[(stem, sequence)], sequence.len())
+    };
+    let query = window("kept_query", &genome[0..9_000]);
+    let subject = window("kept_subject", &genome[600..9_600]);
+    let expected = std::fs::read(fixture(
+        "tblastx_link_fast/kept_choices.ncbi_2.17.0.fmt6.out",
+    ))
+    .expect("NCBI output");
 
-    let (literal_port, _) = tblastx(&query.0, &subject.0, &LITERAL_PORT);
+    let (literal_port, _) = tblastx(&query, &subject, &LITERAL_PORT);
     assert_eq!(literal_port, expected, "literal port");
 
-    let (default_kernel, _) = tblastx(&query.0, &subject.0, &[]);
+    let (default_kernel, _) = tblastx(&query, &subject, &[]);
     assert_eq!(default_kernel, expected, "default kernel");
 
-    let (checked, stderr) = tblastx(&query.0, &subject.0, &CHECKED);
+    let (checked, stderr) = tblastx(&query, &subject, &CHECKED);
     assert_eq!(checked, expected, "default kernel, checked");
     for name in [
         "searched0",

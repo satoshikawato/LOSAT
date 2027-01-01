@@ -592,6 +592,7 @@ class LineageTests(unittest.TestCase):
             ("LOSAT/fuzz/Cargo.lock", "ABCDEFGHJ"),
             ("THIRD_PARTY_NOTICES", ""),
             ("packaging/bioconda/meta.yaml.template", "ABDEFGJ"),
+            ("packaging/pypi/README.md", "ABCDEFGHJ"),
             ("web/package-lock.json", "ABCDEFGHJ"),
             ("a_new_folder/file.txt", ""),
             (".github/workflows/nightly.yml", "ABCDEGHJ"),

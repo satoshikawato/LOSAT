@@ -299,6 +299,8 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
         .collect::<Result<Vec<_>>>()?;
     let subject_length =
         |s_idx: usize| subject_placements.length(s_idx, run.subject_letters.length(s_idx));
+    // Every subject is loaded as itself.
+    let loads = crate::report::db_subject::HitLoads::default();
     let subjects = match &run.database {
         Some(database) => XmlSubjects::Database {
             ordinals: &database.reported.ordinals,
@@ -310,27 +312,15 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
             length: &subject_length,
             parsed: &database.reported.parsed,
             parsed_taxonomy: &taxa.parsed_taxonomy,
-            loads: &database.reported.loads,
-            // outfmt 5 reads the run's scope's finds, XML2 and JSON one batch's
-            // (`StructuredXml::reads_run_scope`; decision KB-65-PERFMT).
-            found: crate::report::blast_xml::FoundHits {
-                query_bioseqs: run.seen.in_scope(
-                    crate::blastinput::query_batch::QueryScopeSpan::of(
-                        false,
-                        document.reads_run_scope(),
-                    ),
-                ),
-                protein: false,
-            },
+            loads: &loads,
+            found: Default::default(),
         },
         None => XmlSubjects::Records {
             records: run.subjects,
             length: &subject_length,
             protein: false,
-            found: crate::report::blast_xml::FoundHits {
-                query_bioseqs: run.seen,
-                protein: false,
-            },
+            joins_ids: false,
+            found: Default::default(),
         },
     };
     let mut cache = SubjectNameCache::new(&subjects);
@@ -442,13 +432,18 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                     }
                     end += 1;
                 }
+                // The names are those of the copy that NCBI's lookup gives first.
+                let named = (query_hits[first..end].iter())
+                    .map(|hsp| hsp.hit.s_idx)
+                    .min()
+                    .unwrap_or(s_idx);
                 let (subject, subject_record_length) =
-                    cache.hit(Some(q_idx), s_idx as usize, program)?;
+                    cache.hit(Some(q_idx), named as usize, program)?;
                 let hit = XmlHit::of(subject, subject_record_length);
                 // NCBI's messages about the taxonomy database: opening and the volume's lookup
                 // at the first `Hit` that needs them, the lookup of the `Hit` every time
                 // (nothing for the other formats).
-                posts.hit(sink.position(), &hit, s_idx, titles, |texts| {
+                posts.hit(sink.position(), &hit, named, titles, |texts| {
                     if posting {
                         taxdb_printer.at_names(subject, texts)
                     } else {
@@ -458,17 +453,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                 sink.hit(&hit, |hsps| {
                     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:142-165
                     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
-                    // Each HSP's rows are read by its own Seq-align's ids. The rows of a sequence
-                    // whose Bioseq the scope finds as a query read that query's letters
-                    // (`XmlSubjects::found`), asked again where the `Hit` goes on with another
-                    // subject's HSPs (`XmlSubjects::joins`).
-                    let mut own = s_idx;
-                    let mut found = subjects.found(q_idx, own as usize);
                     for (index, hsp) in (first..end).zip(&query_hits[first..end]) {
-                        if hsp.hit.s_idx != own {
-                            own = hsp.hit.s_idx;
-                            found = subjects.found(q_idx, own as usize);
-                        }
                         let identities = read_num_ident(
                             identities.map_or(hsp.hit.num_ident as i64, |identities| {
                                 i64::from(identities[query_start + index])
@@ -483,26 +468,15 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                         )])? {
                             continue;
                         }
-                        match found {
-                            Some(found) => super::report::found_rows_into(
-                                hsp,
-                                query.seq(),
-                                found.letters(),
-                                &query_code,
-                                &db_code,
-                                &mut query_row,
-                                &mut subject_row,
-                            ),
-                            None => run.subject_letters.rows_into(
-                                hsp,
-                                query.seq(),
-                                &query_code,
-                                &db_code,
-                                &mut window,
-                                &mut query_row,
-                                &mut subject_row,
-                            ),
-                        }
+                        run.subject_letters.rows_into(
+                            hsp,
+                            query.seq(),
+                            &query_code,
+                            &db_code,
+                            &mut window,
+                            &mut query_row,
+                            &mut subject_row,
+                        );
                         let hit = &hsp.hit;
                         // The Seq-align's endpoints, lower first: the tabular order of a
                         // minus frame is not the XML's.
@@ -517,14 +491,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                         let plus = hit.query_frame > 0;
                         // The HSP's frame is read in its own record: a later record of a
                         // joined `Hit` keeps its length (the `Hit`'s is the first record's).
-                        // A sequence that the scope finds as a query is read in that query's
-                        // Bioseq, whose rows these are (`found`): NCBI's frame of a minus
-                        // strand counts from that Bioseq's end, as the tables'
-                        // (`query_bioseq::ncbi_frame`).
-                        let own_record_length = match found {
-                            Some(found) => SubjectPos::try_from(found.length())?,
-                            None => subjects.length(hit.s_idx as usize),
-                        };
+                        let own_record_length = subjects.length(hit.s_idx as usize);
                         hsps.hsp(&XmlHsp {
                             score: hit.raw_score,
                             bit_score: hit.bit_score,

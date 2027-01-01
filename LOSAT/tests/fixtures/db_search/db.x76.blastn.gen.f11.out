@@ -42,11 +42,10 @@ Blast4-archive ::= {
               data {
                 {
                   label str "DefLine",
-                  data str ">Subject_1 a"
+                  data str ">"
                 }
               }
-            },
-            title "a"
+            }
           },
           inst {
             repr raw,

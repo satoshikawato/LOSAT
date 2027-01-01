@@ -56,10 +56,10 @@ const MUTED = '#5b6475';
 /** The halo of the selected HSP, as the dot plot draws it. */
 const HALO = 'rgba(255, 196, 0, 0.75)';
 
-const figure = ref<HTMLElement>();
-const scroller = ref<HTMLElement>();
-const canvas = ref<HTMLCanvasElement>();
-const popover = ref<HTMLElement>();
+const figure = ref<HTMLElement | null>(null);
+const scroller = ref<HTMLElement | null>(null);
+const canvas = ref<HTMLCanvasElement | null>(null);
+const popover = ref<HTMLElement | null>(null);
 const legendTitle = useId();
 const areaWidth = ref(600);
 const scrollTop = ref(0);
@@ -226,7 +226,7 @@ function render(): void {
   draw();
   // The frames drawn, for the measurements (tests/e2e/results-measure.spec.ts): set here, not
   // through Vue, so that it is in the page in the frame that drew it.
-  if (canvas.value !== undefined) canvas.value.dataset['drawn'] = String(++drawn);
+  if (canvas.value !== null) canvas.value.dataset['drawn'] = String(++drawn);
   placePopover();
   // The outfmt 0 headings (the descriptions of the popover) of the rows in view.
   const [first, last] = rowsInView();
@@ -240,7 +240,7 @@ function render(): void {
 
 function draw(): void {
   const element = canvas.value;
-  if (element === undefined) return;
+  if (element === null) return;
   const [W, H] = [canvasWidth.value, canvasHeight.value];
   const ratio = window.devicePixelRatio || 1;
   if (element.width !== Math.round(W * ratio)) element.width = Math.round(W * ratio);
@@ -370,7 +370,7 @@ function hoverPointed(): void {
   const [x, y] = pointer === undefined || rect === undefined ? [-1, -1] : [pointer.x - rect.left, pointer.y - rect.top];
   const k = rect === undefined || x < 0 || y < 0 || x > rect.width || y > rect.height ? -1 : hit(x, y);
   if (k !== hovered.value) hovered.value = k;
-  if (canvas.value !== undefined) canvas.value.style.cursor = k >= 0 ? 'pointer' : '';
+  if (canvas.value !== null) canvas.value.style.cursor = k >= 0 ? 'pointer' : '';
 }
 function onPointerMove(event: PointerEvent): void {
   pointer = { x: event.clientX, y: event.clientY };
@@ -488,7 +488,7 @@ async function showAllSubjects(): Promise<void> {
 /** Scrolls the rows so that row `r` is in view. */
 function reveal(r: number): void {
   const element = scroller.value;
-  if (element === undefined) return;
+  if (element === null) return;
   const view = canvasHeight.value - HEADER_PX;
   const top = r * ROW_PX;
   if (top < element.scrollTop) element.scrollTop = top;
@@ -549,7 +549,7 @@ const spoken = computed(() => {
 function placePopover(): void {
   const element = popover.value;
   const k = shown.value;
-  if (element === undefined || k < 0 || k >= layout.value.count) return;
+  if (element === null || k < 0 || k >= layout.value.count) return;
   const [, x1] = barX(k);
   const y = Math.max(HEADER_PX, Math.min(canvasHeight.value, rowY(layout.value.rowOf[k]!)));
   const next = placeBox({ x: x1, y }, { width: element.offsetWidth, height: element.offsetHeight }, { width: canvasWidth.value, height: canvasHeight.value }, 8);
@@ -569,7 +569,7 @@ onMounted(() => {
     const next = Math.floor(entries[0]?.contentRect.width ?? areaWidth.value);
     if (next > 0 && next !== areaWidth.value) areaWidth.value = next;
   });
-  if (scroller.value !== undefined) {
+  if (scroller.value !== null) {
     areaWidth.value = Math.max(160, Math.floor(scroller.value.clientWidth));
     observer.observe(scroller.value);
   }
@@ -586,7 +586,7 @@ onMounted(() => {
     },
     { rootMargin: '0px 0px 1000px 0px' },
   );
-  if (figure.value !== undefined) viewObserver.observe(figure.value);
+  if (figure.value !== null) viewObserver.observe(figure.value);
   schedule();
 });
 onUnmounted(() => {
@@ -603,7 +603,7 @@ watch(
     showAll.value = false;
     cursor.value = -1;
     hovered.value = -1;
-    if (scroller.value !== undefined) scroller.value.scrollTop = 0;
+    if (scroller.value !== null) scroller.value.scrollTop = 0;
     schedule();
   },
 );

@@ -36,8 +36,8 @@ const props = defineProps<{
   listIn?: HTMLElement | null | undefined;
 }>();
 const id = useId();
-const button = ref<HTMLButtonElement>();
-const list = ref<HTMLElement>();
+const button = ref<HTMLButtonElement | null>(null);
+const list = ref<HTMLElement | null>(null);
 const open = useOpenList(button, list);
 /** One file at a time: while one is written, the button is aria-disabled. */
 const downloadable = computed(() => props.sIdxs.length > 0 && props.files.state.value.busy === undefined);

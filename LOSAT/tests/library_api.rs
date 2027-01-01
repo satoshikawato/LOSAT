@@ -2574,7 +2574,7 @@ fn every_structured_format_is_the_command_lines() {
 }
 
 /// The file of `outfmt` and the side files next to it, by name, removed.
-fn take_files(directory: &Path) -> Vec<(String, Vec<u8>)> {
+pub(crate) fn take_files(directory: &Path) -> Vec<(String, Vec<u8>)> {
     let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(directory)
         .unwrap()
         .map(|entry| {

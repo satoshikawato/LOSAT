@@ -19,7 +19,7 @@ use crate::library_api::{check_columns, check_statistics, command, failure_rule,
 use crate::support;
 
 /// Every output format number, and tables whose writer counts on the rows.
-const FORMATS: &[&str] = &[
+pub(crate) const FORMATS: &[&str] = &[
     "0",
     "1",
     "2",
@@ -46,7 +46,7 @@ const FORMATS: &[&str] = &[
 
 /// The command line with the variables of this process but LOSAT's own: the library's calls read
 /// them here (`BATCH_SIZE` in `the_batches_child`), so that both see the same environment.
-fn losat_as_here() -> Command {
+pub(crate) fn losat_as_here() -> Command {
     let mut command = support::losat();
     command.envs(
         std::env::vars_os().filter(|(name, _)| !name.to_string_lossy().starts_with("LOSAT_")),
@@ -54,8 +54,8 @@ fn losat_as_here() -> Command {
     command
 }
 
-/// Set in the child process of `the_batches_are_the_whole_search`.
-const BATCHES_CHILD: &str = "LOSAT_TEST_LIBRARY_RPS_BATCHES";
+/// Set in the child process of [`run_batches_child`].
+pub(crate) const BATCHES_CHILD: &str = "LOSAT_TEST_LIBRARY_RPS_BATCHES";
 
 /// A directory of the inflated files of `tests/db_search/rps`, removed at the end of its test.
 struct Databases(PathBuf);
@@ -110,16 +110,18 @@ impl Drop for Databases {
 }
 
 /// A path under `tests/`.
-fn tests(path: &str) -> String {
+pub(crate) fn tests(path: &str) -> String {
     format!("{}/tests/{path}", env!("CARGO_MANIFEST_DIR"))
 }
 
-/// One search: a program, its query file under `tests/fasta/rps`, a `-db` value and options.
-struct Case<'a> {
-    program: Program,
-    query: &'a str,
-    db: String,
-    options: &'a [&'a str],
+/// One search: a program, its query file (under `tests/fasta/rps`, or an absolute path), the value
+/// `db` of `-db` or `-subject` (`against` says which) and options.
+pub(crate) struct Case<'a> {
+    pub(crate) program: Program,
+    pub(crate) query: &'a str,
+    pub(crate) against: &'a str,
+    pub(crate) db: String,
+    pub(crate) options: &'a [&'a str],
 }
 
 impl<'a> Case<'a> {
@@ -131,35 +133,49 @@ impl<'a> Case<'a> {
                 false => Program::Rpsblast,
             },
             query,
+            against: "-db",
             db,
             options,
         }
     }
 
-    fn context(&self) -> String {
+    pub(crate) fn context(&self) -> String {
         format!(
-            "{} {} {} {:?}",
-            self.program, self.query, self.db, self.options
+            "{} {} {} {} {:?}",
+            self.program, self.query, self.against, self.db, self.options
         )
     }
 
-    fn query_path(&self) -> String {
-        tests(&format!("fasta/rps/{}", self.query))
+    pub(crate) fn query_path(&self) -> String {
+        let path = Path::new(&tests("fasta/rps")).join(self.query);
+        path.to_str().unwrap().to_string()
     }
 
-    fn read(&self) -> (InputRecords, Search) {
+    pub(crate) fn read(&self) -> (InputRecords, Search) {
         let search = validate(self.program, self.options)
             .unwrap_or_else(|error| panic!("{}: {error}", self.context()));
         let query = std::fs::read(self.query_path()).unwrap();
-        let records = read_input_records(&search, &query, b"").unwrap();
+        let subject = match self.against {
+            "-subject" => std::fs::read(&self.db).unwrap(),
+            _ => Vec::new(),
+        };
+        let records = read_input_records(&search, &query, &subject).unwrap();
         (records, search)
     }
 
+    /// The inputs of a call with the records of `read` and the query file's name `query`.
+    pub(crate) fn inputs<'r>(&'r self, records: &'r InputRecords, query: &'r str) -> Inputs<'r> {
+        match self.against {
+            "-subject" => records.inputs().named(query, &self.db),
+            _ => records.database(&self.db).named(query, "ignored"),
+        }
+    }
+
     /// The command line's run with `-outfmt outfmt` and the options `extra`.
-    fn cli(&self, outfmt: &str, extra: &[&str]) -> Output {
+    pub(crate) fn cli(&self, outfmt: &str, extra: &[&str]) -> Output {
         losat_as_here()
             .arg(self.program.name())
-            .args(["-query", &self.query_path(), "-db", &self.db])
+            .args(["-query", &self.query_path(), self.against, &self.db])
             .args(self.options)
             .args(extra)
             .args(["-outfmt", outfmt])
@@ -168,10 +184,10 @@ impl<'a> Case<'a> {
     }
 
     /// The records of a call of `formats`, whose reports are the command line's.
-    fn records(&self, formats: &[&str]) -> Vec<HspRecord> {
+    pub(crate) fn records(&self, formats: &[&str]) -> Vec<HspRecord> {
         let (records, search) = self.read();
         let query = self.query_path();
-        let inputs = records.database(&self.db).named(&query, "ignored");
+        let inputs = self.inputs(&records, &query);
         let outcome = run_collect(&search, inputs, formats)
             .unwrap_or_else(|error| panic!("{} {formats:?}: {error}", self.context()));
         for (report, outfmt) in outcome.reports.iter().zip(formats) {
@@ -186,11 +202,11 @@ impl<'a> Case<'a> {
 
     /// Each format alone, bytes, diagnostics and error, against the command line; then the
     /// formats that do not fail, if any, in one call, in both orders.
-    fn check_formats(&self, formats: &[&str]) {
+    pub(crate) fn check_formats(&self, formats: &[&str]) {
         let context = self.context();
         let (records, search) = self.read();
         let query = self.query_path();
-        let inputs = records.database(&self.db).named(&query, "ignored");
+        let inputs = self.inputs(&records, &query);
         let mut passed = Vec::new();
         for outfmt in formats {
             let cli = self.cli(outfmt, &[]);
@@ -254,7 +270,7 @@ impl<'a> Case<'a> {
         }
     }
 
-    fn session(&self) -> Session {
+    pub(crate) fn session(&self) -> Session {
         let mut diagnostics = Vec::new();
         let session = open_session(&self.read().1, &self.db, &mut diagnostics)
             .unwrap_or_else(|error| panic!("{}: {error}", self.context()));
@@ -268,11 +284,11 @@ impl<'a> Case<'a> {
     }
 
     /// The call of `formats` of `session` is the one-shot call; its diagnostics.
-    fn check_session(&self, session: &mut Session, formats: &[&str]) -> String {
+    pub(crate) fn check_session(&self, session: &mut Session, formats: &[&str]) -> String {
         let context = format!("{} {formats:?}", self.context());
         let (records, search) = self.read();
         let name = self.query_path();
-        let inputs = records.database(&self.db).named(&name, "ignored");
+        let inputs = self.inputs(&records, &name);
         let alone = run_collect(&search, inputs, formats).unwrap();
         let called = session
             .run_collect(records.queries().named(&name), formats)
@@ -295,7 +311,7 @@ impl<'a> Case<'a> {
     }
 
     /// The batches of `session` are those of `run_batches`.
-    fn check_session_batches(&self, session: &mut Session) {
+    pub(crate) fn check_session_batches(&self, session: &mut Session) {
         let (records, search) = self.read();
         let alone: Vec<_> = run_batches(&search, records.database(&self.db))
             .unwrap()
@@ -315,11 +331,11 @@ impl<'a> Case<'a> {
     }
 
     /// The call of one format, which fails as the command line does.
-    fn check_failure(&self, outfmt: &str) -> Error {
+    pub(crate) fn check_failure(&self, outfmt: &str) -> Error {
         let context = self.context();
         let (records, search) = self.read();
         let query = self.query_path();
-        let inputs = records.database(&self.db).named(&query, "ignored");
+        let inputs = self.inputs(&records, &query);
         let cli = self.cli(outfmt, &[]);
         assert!(!cli.status.success(), "{context}: the command line runs");
         let failed = run_collect_written(&search, inputs, &[outfmt])
@@ -530,7 +546,7 @@ fn the_records_and_statistics_are_the_reports() {
             let context = case.context();
             let (records, search) = case.read();
             let query = case.query_path();
-            let inputs = records.database(&case.db).named(&query, "ignored");
+            let inputs = case.inputs(&records, &query);
             let outcome = run_collect(&search, inputs, &[COLUMNS, "5"]).unwrap();
             let table = &outcome.reports[0].bytes;
             assert!(*table == case.cli(COLUMNS, &[]).stdout, "{context}");
@@ -653,15 +669,14 @@ fn the_calls_share_nothing() {
 /// in a child process, whose environment it is.
 #[test]
 fn the_batches_are_the_whole_search() {
+    run_batches_child("library_rps::the_batches_child");
+}
+
+/// Runs the test `test` of this binary alone in a child process with `BATCH_SIZE=1`.
+pub(crate) fn run_batches_child(test: &str) {
     let child = command(std::env::current_exe().unwrap().to_str().unwrap())
         .envs([("BATCH_SIZE", "1"), (BATCHES_CHILD, "1")])
-        .args([
-            "library_rps::the_batches_child",
-            "--exact",
-            "--nocapture",
-            "--test-threads",
-            "1",
-        ])
+        .args([test, "--exact", "--nocapture", "--test-threads", "1"])
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&child.stdout);
@@ -729,7 +744,7 @@ fn check_later_failure(case: &Case) {
     let error = case.check_failure("6");
     let (records, search) = case.read();
     let query = case.query_path();
-    let inputs = records.database(&case.db).named(&query, "ignored");
+    let inputs = case.inputs(&records, &query);
     let whole = run_collect_written(&search, inputs, &["6"]).err().unwrap();
     let mut batches = run_batches(&search, inputs).unwrap();
     let (mut searched, mut diagnostics) = (0, Vec::new());
@@ -750,11 +765,11 @@ fn check_later_failure(case: &Case) {
 }
 
 /// The batches of `run_batches`, one after the other, are the whole search.
-fn check_batches(case: &Case) {
+pub(crate) fn check_batches(case: &Case) {
     let context = case.context();
     let (records, search) = case.read();
     let name = case.query_path();
-    let inputs = records.database(&case.db).named(&name, "ignored");
+    let inputs = case.inputs(&records, &name);
     let whole = run_collect(&search, inputs, &["6"]).unwrap();
     let mut report = Vec::new();
     let mut diagnostics = Vec::new();
@@ -793,10 +808,10 @@ fn the_side_files_are_the_command_lines() {
 }
 
 /// The files of `run_to_file` and of the command line's `-out` in the directory `directory`.
-fn check_side_files(case: &Case, directory: &Path) {
+pub(crate) fn check_side_files(case: &Case, directory: &Path) {
     let (records, search) = case.read();
     let query = case.query_path();
-    let inputs = records.database(&case.db).named(&query, "ignored");
+    let inputs = case.inputs(&records, &query);
     let out = directory.join("report");
     let written = |write: &dyn Fn()| {
         std::fs::create_dir_all(directory).unwrap();
@@ -900,7 +915,7 @@ fn the_messages_follow_the_logfile() {
         assert!(cli_log.contains(expected), "{query} {db}: {cli_log}");
         let (records, search) = case.read();
         let query = case.query_path();
-        let inputs = records.database(&case.db).named(&query, "ignored");
+        let inputs = case.inputs(&records, &query);
         let (report, diagnostics) = match run_collect_written(&search, inputs, &["6"]) {
             Ok(mut outcome) => (outcome.reports.remove(0).bytes, outcome.diagnostics),
             Err(mut failed) => {
@@ -952,9 +967,9 @@ fn the_calls_of_a_session_are_one_shot_calls() {
     let mut session = mini.session();
     mini.check_session(&mut session, &["6", "8"]);
     // An error leaves the session usable.
-    check_session_without(&volumes, &databases, "rps_mini3v.01.rps");
-    check_session_without(&translated_volumes, &databases, "rps_mini3v.01.rps");
-    check_session_without(&translated, &databases, "rps_mini.freq");
+    check_session_without(&volumes, &databases.0.join("rps_mini3v.01.rps"));
+    check_session_without(&translated_volumes, &databases.0.join("rps_mini3v.01.rps"));
+    check_session_without(&translated, &databases.0.join("rps_mini.freq"));
     databases.remove("rps_mini.freq");
     for _ in 0..2 {
         let warning = mini.check_session(&mut session, &["6", "8"]);
@@ -976,13 +991,12 @@ fn the_calls_of_a_session_are_one_shot_calls() {
     }
 }
 
-/// The calls of a session of `case` while the file `file` of its database is away fail as the
+/// The calls of a session of `case` while the file `file` of a database is away fail as the
 /// one-shot call does, and the call after its return runs.
-fn check_session_without(case: &Case, databases: &Databases, file: &str) {
+pub(crate) fn check_session_without(case: &Case, file: &Path) {
     let mut session = case.session();
-    let file = databases.0.join(file);
-    let bytes = std::fs::read(&file).unwrap();
-    std::fs::remove_file(&file).unwrap();
+    let bytes = std::fs::read(file).unwrap();
+    std::fs::remove_file(file).unwrap();
     for _ in 0..2 {
         let (records, search) = case.read();
         let inputs = records.database(&case.db);
@@ -993,7 +1007,7 @@ fn check_session_without(case: &Case, databases: &Databases, file: &str) {
         assert_eq!(failed.diagnostics, alone.diagnostics);
         assert!(failed.reports[0].bytes == alone.reports[0].bytes);
     }
-    std::fs::write(&file, bytes).unwrap();
+    std::fs::write(file, bytes).unwrap();
     case.check_session(&mut session, &["6"]);
 }
 

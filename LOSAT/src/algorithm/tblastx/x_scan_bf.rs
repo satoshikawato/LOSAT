@@ -34,8 +34,8 @@
 //! predict. `x_copy_block` copies a block's hits in two steps without it: the four integers of
 //! every candidate's cell, then the runs of those with more than `AA_HITS_PER_CELL` hits.
 //!
-//! The switch is read once; it is in the strict set (`utils/xswitch.rs`: on by default, `=0`
-//! turns it off). It acts on the scans of the unit path (`x_pair_par.rs`)
+//! LOSAT_X_TBXSCANBF is read once; it is in the strict set (`utils/xswitch.rs`: on by default,
+//! `=0` turns it off). It acts on the scans of the unit path (`x_pair_par.rs`)
 //! and of the reference frame loop (`blast_engine/word_finder.rs`).
 
 use super::blast_aascan::{

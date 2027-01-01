@@ -1064,20 +1064,53 @@ unsafe fn x_copy_hits(
 ) {
     unsafe {
         let (hits, cursor) = ((*cell).num_used as usize, (*cell).cursor());
-        let src = std::hint::select_unpredictable(
-            hits <= AA_HITS_PER_CELL,
-            cell.cast::<i32>().wrapping_add(1),
-            overflow.wrapping_add(cursor),
-        );
+        let run = overflow.wrapping_add(cursor);
+        // A cell's own entries come from one load of the whole cell; a cell with its own entries
+        // reads itself in the run's place, and what that writes is written over.
+        let src =
+            std::hint::select_unpredictable(hits <= AA_HITS_PER_CELL, cell.cast::<i32>(), run);
         let second = hits.clamp(4, 8) - 4;
-        x_put4(d, src, s_off);
         x_put4(d.add(second), src.add(second), s_off);
+        x_put_first(d, cell, src, s_off);
         let mut i = 8;
         while i < hits {
             let from = i.min(hits - 4);
             x_put4(d.add(from), src.add(from), s_off);
             i += 4;
         }
+    }
+}
+
+/// PROBE: the first four pairs: the cell's three entries, or the run's first four.
+#[inline(always)]
+unsafe fn x_put_first(
+    d: *mut BlastOffsetPair,
+    cell: *const BackboneCell,
+    src: *const i32,
+    s_off: u32,
+) {
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        use std::arch::x86_64::*;
+        let c = _mm_loadu_si128(cell.cast());
+        let own = _mm_cmplt_epi32(_mm_shuffle_epi32::<0>(c), _mm_set1_epi32(4));
+        let q = _mm_or_si128(
+            _mm_and_si128(own, _mm_shuffle_epi32::<0b11_11_10_01>(c)),
+            _mm_andnot_si128(own, _mm_loadu_si128(src.cast())),
+        );
+        let s = _mm_set1_epi32(s_off as i32);
+        _mm_storeu_si128(d.cast(), _mm_unpacklo_epi32(q, s));
+        _mm_storeu_si128(d.add(2).cast(), _mm_unpackhi_epi32(q, s));
+    }
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        use std::arch::aarch64::*;
+        let c = vld1q_s32(cell.cast());
+        let own = vcltq_s32(vdupq_laneq_s32::<0>(c), vdupq_n_s32(4));
+        let q = vbslq_s32(own, vextq_s32::<1>(c, c), vld1q_s32(src));
+        let s = vdupq_n_s32(s_off as i32);
+        vst1q_s32(d.cast(), vzip1q_s32(q, s));
+        vst1q_s32(d.add(2).cast(), vzip2q_s32(q, s));
     }
 }
 

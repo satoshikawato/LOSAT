@@ -344,7 +344,7 @@ pub(crate) fn vector_detected() -> bool {
 
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): whether `x_scan_one_range_byte` can scan this table (word
 /// size 3, 5-bit letters, a 15-bit mask).
-pub(super) fn fits(lookup: &BlastAaLookupTable) -> bool {
+pub(crate) fn fits(lookup: &BlastAaLookupTable) -> bool {
     lookup.word_length == 3 && lookup.charsize == 5 && lookup.mask as usize == X_MASK
 }
 
@@ -502,6 +502,22 @@ pub(crate) fn x_table_takes(mode: XScanByte, lookup: &BlastAaLookupTable) -> boo
 // computes.
 /// EXPERIMENT (LOSAT_X_TBXSCANBYTE): the presence bytes of a table that `fits` (`build_presence`),
 /// for a caller that decided with `x_table_takes`.
+/// PROBE ARM-14: the presence bytes of a compacted table.
+pub(crate) fn x_build_presence_compact(lookup: &BlastAaLookupTable) -> XPresence {
+    let bytes: Arc<[u8]> = (0..=X_MASK)
+        .map(|ix| {
+            lookup
+                .pv
+                .get(ix >> PV_ARRAY_BTS)
+                .map_or(0, |word| ((word >> (ix & PV_ARRAY_MASK)) & 1) as u8)
+        })
+        .collect();
+    XPresence {
+        bytes: bytes.try_into().expect("one byte per index"),
+        cells: lookup.backbone.len(),
+    }
+}
+
 pub(crate) fn x_build_presence(lookup: &BlastAaLookupTable) -> XPresence {
     debug_assert!(fits(lookup), "presence bytes of a table that does not fit");
     build_presence(lookup)

@@ -1389,6 +1389,14 @@ impl XGroup {
                 &self.lookup,
             ));
         }
+        use crate::algorithm::tblastx::x_scan_byte as sb;
+        if !self.rank.is_empty()
+            && sb::vector::probe() & 4 != 0
+            && sb::vector_detected()
+            && sb::fits(&self.lookup)
+        {
+            self.presence = Some(sb::x_build_presence_compact(&self.lookup));
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:504-505
@@ -1408,7 +1416,19 @@ impl XGroup {
         scan_range: &mut [i32; 3],
         base: u32,
     ) -> i32 {
-        if let Some(presence) = &self.presence {
+        if let (Some(presence), false) = (&self.presence, self.rank.is_empty()) {
+            crate::algorithm::tblastx::x_scan_bf::x_scan_subject_compact_byte(
+                &self.lookup,
+                &self.rank,
+                presence,
+                subject,
+                seq_ranges,
+                offset_pairs,
+                array_size,
+                scan_range,
+                base,
+            )
+        } else if let Some(presence) = &self.presence {
             crate::algorithm::tblastx::x_scan_bf::x_scan_subject_byte(
                 &self.lookup,
                 presence,

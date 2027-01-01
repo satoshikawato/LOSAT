@@ -133,6 +133,25 @@ impl VectorCand for XOff {
         // SAFETY: `XOff` is `repr(transparent)` over `u32`: the same list, read as `u32`.
         let cand =
             &*(cand as *const [MaybeUninit<XOff>; X_BLOCK]).cast::<[MaybeUninit<u32>; X_BLOCK]>();
+        let form = probe() & 3;
+        if form != 0 {
+            let f = match form {
+                1 => copy_two_full::<1>,
+                2 => copy_two_full::<2>,
+                _ => copy_two_full::<3>,
+            };
+            return f(
+                table,
+                dest,
+                index,
+                cand,
+                n,
+                first,
+                block_first,
+                totalhits,
+                array_size,
+            );
+        }
         if RUN {
             return copy_hold_run(
                 table,
@@ -666,4 +685,183 @@ pub(super) unsafe fn write_chain_vector<const RUN: bool>(
         };
         j += 1;
     }
+}
+
+/// PROBE ARM-14 (SPDARM14): bits 0-1 the long step of the two-step copy (0 = the copy before), bit 2
+/// the compacted tables' candidates from presence bytes, bit 3 the vector forms for tblastx's full
+/// tables on aarch64.
+pub(crate) fn probe() -> usize {
+    static ON: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("SPDARM14")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    })
+}
+
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+unsafe fn copy_two_full<const LONG: usize>(
+    table: &Table,
+    dest: *mut BlastOffsetPair,
+    index: &[MaybeUninit<u16>; X_BLOCK],
+    cand: &[MaybeUninit<u32>; X_BLOCK],
+    n: usize,
+    first: usize,
+    block_first: usize,
+    totalhits: i32,
+    array_size: i32,
+) -> (i32, Option<u32>) {
+    let backbone = table.backbone;
+    copy_two::<LONG>(
+        |ix| unsafe { backbone.add(ix) },
+        table.overflow,
+        dest,
+        index,
+        cand,
+        n,
+        first,
+        block_first,
+        totalhits,
+        array_size,
+    )
+}
+
+/// The two-step copy: every candidate's cell as four pairs (its entries, then its count), then the
+/// runs of the cells with more hits than they hold, each written exactly (no pair past it).
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+unsafe fn copy_two<const LONG: usize>(
+    cell_of: impl Fn(usize) -> *const BackboneCell,
+    overflow: *const i32,
+    dest: *mut BlastOffsetPair,
+    index: &[MaybeUninit<u16>; X_BLOCK],
+    cand: &[MaybeUninit<u32>; X_BLOCK],
+    n: usize,
+    first: usize,
+    block_first: usize,
+    totalhits: i32,
+    array_size: i32,
+) -> (i32, Option<u32>) {
+    let mut long = [MaybeUninit::<*mut BlastOffsetPair>::uninit(); X_BLOCK];
+    let long_first = long.as_mut_ptr().cast::<*mut BlastOffsetPair>();
+    let mut l = long_first;
+    let at_s = at_s(index, block_first);
+    let cand = cand.as_ptr().cast::<u32>();
+    let end = cand.add(n);
+    let mut c = cand.add(first);
+    let mut d = dest.add(totalhits as usize);
+    let lim = dest.add(array_size as usize);
+    let mut stop = None;
+    while c != end {
+        let cell = cell_of(*at_s.wrapping_add(*c as usize) as usize);
+        let numhits = (*cell).num_used as usize;
+        let next = d.wrapping_add(numhits);
+        if next > lim {
+            stop = Some(*c);
+            break;
+        }
+        write_cell_hold(d, cell, c);
+        l.write(d);
+        l = opaque_entry(l.add(usize::from(numhits > AA_HITS_PER_CELL)));
+        d = opaque_entry(next);
+        c = c.add(1);
+    }
+    let mut at = long_first.cast_const();
+    while at != l.cast_const() {
+        let d = *at;
+        at = at.add(1);
+        let s_off = (*d).s_off;
+        let numhits = (*d.add(AA_HITS_PER_CELL)).q_off as usize;
+        let cursor = BackboneCell::x_cursor_from((*d).q_off, (*d.add(1)).q_off);
+        let src = overflow.add(cursor);
+        let high = chain_offsets(s_off);
+        put_four(d, src, high);
+        let last = numhits - 4;
+        // The fours written whatever the count: 8, 24 or 16 hits.
+        let fixed = match LONG {
+            1 => 8,
+            2 => 24,
+            _ => 16,
+        };
+        let mut i = 4;
+        while i < fixed {
+            let from = i.min(last);
+            put_four(d.add(from), src.add(from), high);
+            i += 4;
+        }
+        while i < numhits {
+            let from = i.min(last);
+            put_four(d.add(from), src.add(from), high);
+            i += 4;
+        }
+    }
+    (d.offset_from_unsigned(dest) as i32, stop)
+}
+
+/// The scan of one range of a compacted table with the candidates from presence bytes.
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,popcnt"))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn scan_compact(
+    lookup: &BlastAaLookupTable,
+    rank: &[u32],
+    presence: &XPresence,
+    subject: &[u8],
+    offset_pairs: &mut [BlastOffsetPair],
+    array_size: i32,
+    s_range: &mut [i32; 3],
+    base: u32,
+) -> i32 {
+    if s_range[1] > s_range[2] {
+        return 0;
+    }
+    assert!(array_size >= 0 && offset_pairs.len() >= array_size as usize + X_SCAN_BYTE_SLACK);
+    assert_eq!(rank.len(), lookup.pv.len());
+    let (s_first, s_last) = assert_scan_range_bounds(subject.len(), 3, s_range);
+    let pv = lookup.pv.as_ptr();
+    let rank = rank.as_ptr();
+    let cells = lookup.backbone.as_ptr();
+    let cell_of = |ix: usize| unsafe {
+        let word = ix >> PV_ARRAY_BTS;
+        let below = *pv.add(word) & ((1u32 << (ix & PV_ARRAY_MASK)) - 1);
+        cells.add(*rank.add(word) as usize + below.count_ones() as usize)
+    };
+    let mut index = [MaybeUninit::<u16>::uninit(); X_BLOCK];
+    let mut cand = [MaybeUninit::<XOff>::uninit(); X_BLOCK];
+    let dest = offset_pairs.as_mut_ptr();
+    let mut total = 0;
+    let mut block_first = s_first;
+    while block_first <= s_last {
+        let block_last = s_last.min(block_first + X_BLOCK - 1);
+        let named = block_first + base as usize;
+        let n = candidates_vector::<XOff, true>(
+            &subject[block_first..block_last + 3],
+            presence,
+            &mut index,
+            &mut cand,
+            named,
+        );
+        let (t, stop) = copy_two::<1>(
+            cell_of,
+            lookup.overflow.as_ptr(),
+            dest,
+            &index,
+            &*(&cand as *const [MaybeUninit<XOff>; X_BLOCK]).cast::<[MaybeUninit<u32>; X_BLOCK]>(),
+            n,
+            0,
+            named,
+            total,
+            array_size,
+        );
+        total = t;
+        if let Some(s_off) = stop {
+            s_range[1] = (s_off - base) as i32;
+            return total;
+        }
+        block_first = block_last + 1;
+    }
+    s_range[1] = (s_last + 1) as i32;
+    total
 }

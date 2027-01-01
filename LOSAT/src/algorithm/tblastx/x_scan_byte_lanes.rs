@@ -125,7 +125,7 @@ mod imp {
     #[target_feature(enable = "avx2")]
     #[inline]
     pub unsafe fn put_cell(d: *mut BlastOffsetPair, cell: *const BackboneCell, s: Offsets) {
-        let order = _mm256_setr_epi32(1, 0, 2, 0, 3, 0, 3, 0);
+        let order = _mm256_setr_epi32(1, 0, 2, 0, 3, 0, 0, 0);
         let c = _mm256_broadcastsi128_si256(_mm_loadu_si128(cell as *const __m128i));
         let v = _mm256_blend_epi32::<0xAA>(_mm256_permutevar8x32_epi32(c, order), s);
         _mm256_storeu_si256(d as *mut __m256i, v);
@@ -372,7 +372,7 @@ mod imp {
         let c = v128_load(cell.cast());
         let d = d.cast::<v128>();
         v128_store(d, u32x4_shuffle::<1, 4, 2, 5>(c, s));
-        v128_store(d.add(1), u32x4_shuffle::<3, 6, 3, 7>(c, s));
+        v128_store(d.add(1), u32x4_shuffle::<3, 6, 0, 7>(c, s));
     }
     /// `s_off` for `put_four`.
     #[inline(always)]

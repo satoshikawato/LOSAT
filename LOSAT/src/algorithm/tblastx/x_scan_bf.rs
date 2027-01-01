@@ -104,7 +104,12 @@ pub(crate) fn x_tbx_scan_byte() -> crate::algorithm::tblastx::x_scan_byte::XScan
     use crate::algorithm::tblastx::x_scan_byte::{x_mode, XScanByte};
     static MODE: std::sync::OnceLock<XScanByte> = std::sync::OnceLock::new();
     *MODE.get_or_init(|| match x_mode("LOSAT_X_TBXSCANBYTE") {
-        XScanByte::On { vector: true } if cfg!(target_arch = "aarch64") => XScanByte::Sparse,
+        XScanByte::On { vector: true }
+            if cfg!(target_arch = "aarch64")
+                && crate::algorithm::tblastx::x_scan_byte::vector::probe() & 8 == 0 =>
+        {
+            XScanByte::Sparse
+        }
         mode => mode,
     })
 }
@@ -174,6 +179,41 @@ pub(crate) fn x_scan_subject_byte(
             s_range,
             base,
         );
+        if s_range[1] <= s_last {
+            return totalhits;
+        }
+    }
+    totalhits
+}
+
+/// PROBE ARM-14: `x_scan_subject_compact` with the candidates from presence bytes.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn x_scan_subject_compact_byte(
+    lookup: &BlastAaLookupTable,
+    rank: &[u32],
+    presence: &crate::algorithm::tblastx::x_scan_byte::XPresence,
+    subject: &[u8],
+    seq_ranges: &[(i32, i32)],
+    offset_pairs: &mut [BlastOffsetPair],
+    array_size: i32,
+    s_range: &mut [i32; 3],
+    base: u32,
+) -> i32 {
+    let mut totalhits: i32 = 0;
+    while determine_scanning_offsets(seq_ranges, 3, 3, s_range) {
+        let s_last = s_range[2];
+        totalhits += unsafe {
+            crate::algorithm::tblastx::x_scan_byte::vector::scan_compact(
+                lookup,
+                rank,
+                presence,
+                subject,
+                &mut offset_pairs[totalhits as usize..],
+                array_size - totalhits,
+                s_range,
+                base,
+            )
+        };
         if s_range[1] <= s_last {
             return totalhits;
         }

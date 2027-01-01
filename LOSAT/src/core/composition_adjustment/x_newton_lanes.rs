@@ -27,8 +27,8 @@
 //! operations per value gave no gain; Wasm is not measured); the unit tests run
 //! the eight-lane body on every target.
 //!
-//! No NCBI counterpart: batching of independent problems, the result store
-//! and its lookup by bitwise-equal input. NCBI solves one problem per call;
+//! No NCBI counterpart: batching of independent problems, the kept results
+//! and their lookup by bitwise-equal input. NCBI solves one problem per call;
 //! a result is used only for a call whose input (q, row and column
 //! probabilities, relative entropy) has the same bits, so it does not change
 //! any value NCBI computes.
@@ -41,7 +41,6 @@ use super::x_newton_exact::{
 };
 use std::borrow::BorrowMut;
 use std::cell::RefCell;
-use std::collections::VecDeque;
 use std::ops::{Index, IndexMut};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -51,10 +50,9 @@ const N: usize = COMPO_NUM_TRUE_AA;
 const NN: usize = N * N;
 const M: usize = 2 * N;
 // No NCBI counterpart: batching constants (problems per vector, smallest batch for the vector
-// kernel, results kept per thread); they do not change any value NCBI computes.
+// kernel); they do not change any value NCBI computes.
 const LANES: usize = 4;
 const MIN_LANE_BATCH: usize = 3;
-const STORE_CAPACITY: usize = 512;
 const NO_PROBLEM: usize = usize::MAX;
 // No NCBI counterpart: the eight-lane width (aarch64), the smallest batch that uses
 // it, and the number of lanes with a problem at or below which an eight-lane batch whose queue is
@@ -84,7 +82,6 @@ static BATCHES8: AtomicU64 = AtomicU64::new(0);
 static ROUNDS8: AtomicU64 = AtomicU64::new(0);
 static TAIL_ROUNDS: AtomicU64 = AtomicU64::new(0);
 static DROPPED: AtomicU64 = AtomicU64::new(0);
-static KEPT: AtomicU64 = AtomicU64::new(0);
 
 // No NCBI counterpart: prints the counters at exit; it does not change any value NCBI computes.
 pub(crate) fn print_stats() {
@@ -105,10 +102,6 @@ pub(crate) fn print_stats() {
             crate::report::ostream::diag_line!(
                 "[X_STATS] NEWTONDROP dropped={}",
                 DROPPED.load(Ordering::Relaxed)
-            );
-            crate::report::ostream::diag_line!(
-                "[X_STATS] NEWTONBATCH kept={}",
-                KEPT.load(Ordering::Relaxed)
             );
         }
         if eight_lanes() {
@@ -1191,23 +1184,9 @@ fn solve_batch8<O: BorrowMut<NewtonOutput>>(
     });
 }
 
-// No NCBI counterpart: one solved problem kept for a later call with the same input; it does not
-// change any value NCBI computes.
-struct StoredResult {
-    input: NewtonInput,
-    x: [f64; NN],
-    status: i32,
-}
-
-// No NCBI counterpart: per-thread store of results computed ahead (bounded; the oldest entry is
-// dropped first); it does not change any value NCBI computes.
-thread_local! {
-    static STORE: RefCell<VecDeque<Box<StoredResult>>> = const { RefCell::new(VecDeque::new()) };
-}
-
-// No NCBI counterpart: the results of this thread's last prefetch as it solved them
-// (LOSAT_X_NEWTONBATCH), one box each; a result taken is freed at once (`None`), `next` is the first
-// one not taken and `left` counts the ones not taken. It does not change any value NCBI computes.
+// No NCBI counterpart: the results of this thread's last prefetch as it solved them, one box each; a
+// result taken is freed at once (`None`), `next` is the first one not taken and `left` counts the
+// ones not taken. It does not change any value NCBI computes.
 /// One box per result, not one vector for the batch: each prefetch made a new block of n x 3,208
 /// bytes (n = 33 to 64 for TBLASTN), which seldom fitted the free space the thread's earlier
 /// blocks left and so pushed the top of its glibc arena (line EB s26 C26 / C28: the largest top
@@ -1220,47 +1199,28 @@ struct KeptBatch {
     left: usize,
 }
 
-// No NCBI counterpart: per-thread batch computed ahead (LOSAT_X_NEWTONBATCH; the next prefetch drops
-// it, and it goes when its last result is taken); it does not change any value NCBI computes.
+// No NCBI counterpart: per-thread batch computed ahead (the next prefetch drops it, and it goes when
+// its last result is taken); it does not change any value NCBI computes.
 thread_local! {
     static BATCH: RefCell<Option<KeptBatch>> = const { RefCell::new(None) };
 }
 
 // No NCBI counterpart: solves a batch of inputs gathered ahead of their calls and keeps the results
 // for `take`; it does not change any value NCBI computes.
-/// Solves `inputs` and keeps the results for this thread's calls.
-pub(crate) fn prefetch(inputs: Vec<NewtonInput>) {
-    // Dispatch point (LOSAT_X_NEWTONDROP, in the strict set; `=0` keeps the results not taken;
-    // LOSAT_X_NEWTONBATCH, in the strict set; `=0` stores the results one by one).
-    x_prefetch(inputs, x_newton_drop(), x_newton_batch());
-}
-
-// No NCBI counterpart: `prefetch`, with `drop` for LOSAT_X_NEWTONDROP and `batch` for
-// LOSAT_X_NEWTONBATCH; it does not change any value NCBI computes.
+/// Solves `inputs` and keeps the results for this thread's calls, in the boxes they were solved in
+/// (one batch a thread).
+///
 /// A call comes after the windows (TBLASTN) or the matches (BLASTP: the next matches of a query, or
 /// a job's matches in the windowed redo) of this thread's earlier calls were walked, so their
-/// results not taken are not asked for again; with `drop` they are dropped before this batch is
-/// solved, without it they stay until the store holds `STORE_CAPACITY` results. A dropped result
-/// asked for after all would be solved by the caller with the same bits (`take` returns `None`).
-/// With `drop` and `batch` the results stay in the boxes they were solved in (one batch a
-/// thread) instead of being copied into the store: no copy, so the caller's inputs, the outputs
-/// and the store's boxes are never held at once; each box is freed when its result is taken. The
-/// batch keeps every result of a prefetch; the store keeps the last `STORE_CAPACITY` of one that
-/// solves more (then more of them are taken from the batch, with the same bits).
-#[inline]
-fn x_prefetch(inputs: Vec<NewtonInput>, drop: bool, batch: bool) {
-    if drop {
-        STORE.with(|store| {
-            let mut store = store.borrow_mut();
-            DROPPED.fetch_add(store.len() as u64, Ordering::Relaxed);
-            store.clear();
-        });
-        BATCH.with(|kept| {
-            if let Some(old) = kept.borrow_mut().take() {
-                DROPPED.fetch_add(old.left as u64, Ordering::Relaxed);
-            }
-        });
-    }
+/// results not taken are not asked for again and are dropped before this batch is solved. A dropped
+/// result asked for after all would be solved by the caller with the same bits (`take` returns
+/// `None`).
+pub(crate) fn prefetch(inputs: Vec<NewtonInput>) {
+    BATCH.with(|kept| {
+        if let Some(old) = kept.borrow_mut().take() {
+            DROPPED.fetch_add(old.left as u64, Ordering::Relaxed);
+        }
+    });
     if inputs.is_empty() {
         return;
     }
@@ -1269,56 +1229,22 @@ fn x_prefetch(inputs: Vec<NewtonInput>, drop: bool, batch: bool) {
         .collect();
     solve_batch(&inputs, &mut outputs);
     PREFETCHED.fetch_add(inputs.len() as u64, Ordering::Relaxed);
-    if drop && batch {
-        KEPT.fetch_add(1, Ordering::Relaxed);
-        let n = inputs.len();
-        BATCH.with(|kept| {
-            *kept.borrow_mut() = Some(KeptBatch {
-                inputs,
-                outputs: outputs.into_iter().map(Some).collect(),
-                next: 0,
-                left: n,
-            });
+    let n = inputs.len();
+    BATCH.with(|kept| {
+        *kept.borrow_mut() = Some(KeptBatch {
+            inputs,
+            outputs: outputs.into_iter().map(Some).collect(),
+            next: 0,
+            left: n,
         });
-        return;
-    }
-    STORE.with(|store| {
-        let mut store = store.borrow_mut();
-        for (input, output) in inputs.into_iter().zip(outputs) {
-            if store.len() >= STORE_CAPACITY {
-                store.pop_front();
-            }
-            store.push_back(Box::new(StoredResult {
-                input,
-                x: output.x,
-                status: output.status,
-            }));
-        }
     });
 }
 
-// No NCBI counterpart (memory only; the results kept are the ones `prefetch` solved):
-// LOSAT_X_NEWTONDROP, in the strict set (on unless `LOSAT_X_NEWTONDROP=0`).
-/// Whether `prefetch` drops the results of this thread's earlier calls that were not taken.
-fn x_newton_drop() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_NEWTONDROP"))
-}
-
-// No NCBI counterpart (memory only; the results kept are the ones `prefetch` solved):
-// LOSAT_X_NEWTONBATCH, in the strict set (on unless `LOSAT_X_NEWTONBATCH=0`).
-/// Whether `prefetch` keeps its batch as the vectors it was solved in (with LOSAT_X_NEWTONDROP; the
-/// batch holds one prefetch).
-fn x_newton_batch() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_NEWTONBATCH"))
-}
-
-// No NCBI counterpart: the result of this thread's kept batch for this input (LOSAT_X_NEWTONBATCH):
-// the first one not taken, from `next` on, whose input equals this one by bits; the batch goes when
-// its last result is taken. It does not change any value NCBI computes.
+// No NCBI counterpart: the result of this thread's kept batch for this input: the first one not
+// taken, from `next` on, whose input equals this one by bits; the batch goes when its last result is
+// taken. It does not change any value NCBI computes.
 // Not inlined: inlined into `take`'s caller (`composition_matrix_adjust`) it changed that function's
-// code on every path (one-thread instructions x1.001 with the switch off).
+// code on every path (one-thread instructions x1.001 where no batch was kept).
 #[inline(never)]
 fn x_take_batch(
     x: &mut [f64],
@@ -1356,7 +1282,7 @@ fn x_take_batch(
 // No NCBI counterpart: whether `input` is this input by bits (relative entropy, column and row
 // probabilities, q); it does not change any value NCBI computes.
 // Not inlined: inlined into the search of the kept batch, the loop over `q` kept its index on the
-// stack (twice the instructions of the store's search, whose closure is a function of its own).
+// stack (twice the instructions of the search).
 #[inline(never)]
 fn x_same_input(
     input: &NewtonInput,
@@ -1381,8 +1307,7 @@ fn same_bits(a: &[f64], b: &[f64]) -> bool {
 // No NCBI counterpart: looks up a result computed ahead for exactly this input (relative entropy,
 // column and row probabilities, q compared by bits); on a hit `x` receives the stored final iterate
 // and the stored status is returned. It does not change any value NCBI computes.
-/// The stored result for this input, if any (each result is given once): this thread's kept batch
-/// (LOSAT_X_NEWTONBATCH) first, then its store (empty while a batch is kept).
+/// The kept result for this input, if any (each result is given once).
 pub(crate) fn take(
     x: &mut [f64],
     q: &[f64],
@@ -1390,31 +1315,10 @@ pub(crate) fn take(
     col: &[f64; N],
     relative_entropy: f64,
 ) -> Option<i32> {
-    if let Some(status) = x_take_batch(x, q, row, col, relative_entropy) {
-        HITS.fetch_add(1, Ordering::Relaxed);
-        return Some(status);
-    }
-    STORE.with(|store| {
-        let mut store = store.borrow_mut();
-        let position = store.iter().position(|entry| {
-            entry.input.relative_entropy.to_bits() == relative_entropy.to_bits()
-                && same_bits(&entry.input.col, col)
-                && same_bits(&entry.input.row, row)
-                && same_bits(&entry.input.q[..], q)
-        });
-        match position {
-            Some(position) => {
-                let entry = store.remove(position).expect("stored entry");
-                x.copy_from_slice(&entry.x);
-                HITS.fetch_add(1, Ordering::Relaxed);
-                Some(entry.status)
-            }
-            None => {
-                MISSES.fetch_add(1, Ordering::Relaxed);
-                None
-            }
-        }
-    })
+    let status = x_take_batch(x, q, row, col, relative_entropy);
+    let counter = if status.is_some() { &HITS } else { &MISSES };
+    counter.fetch_add(1, Ordering::Relaxed);
+    status
 }
 
 #[cfg(test)]

@@ -75,10 +75,14 @@ these are the steps around them.
    `bioconda:osx-arm64` and `bioconda:osx-64` alone, with `2 failures` each (the output
    `score.blastp.mat.chain.BLOSUM62.6` at 1 and 4 threads): v0.2.0 has frozen files whose names
    differ only in the case of letters, which macOS cannot keep apart.
-6. PyPI, then crates.io ("Publish" below).
-7. The same day, after both uploads of step 6 have passed (a fix that the PyPI upload needs goes
-   into `main` before this step: its tag may differ from `vX.Y.Z` in `.github/` only), one pull
-   request into `main` writes the publication into the texts of the table: the status line
+6. PyPI (`losat` and `pylosat`), then crates.io ("Publish" below). Publishing the GitHub release
+   starts the workflow `Command-line wheels` (`.github/workflows/losat-wheels.yml`) by itself; it
+   packs the release's five executables, installs and checks each on its platform, and waits for
+   the maintainer's approval in the environment `pypi`. `pylosat` and crates.io are started by hand
+   on the tag.
+7. The same day, after all three uploads of step 6 have passed (a fix that the `pylosat` upload
+   needs goes into `main` before this step: its tag may differ from `vX.Y.Z` in `.github/` only),
+   one pull request into `main` writes the publication into the texts of the table: the status line
    (`published on GitHub on <date>`, the tag, the commit of `main`, which is the tag's parent), the
    date in `CHANGELOG.md`, and the version in `SECURITY.md`. Then `main` is merged into `dev`
    (`CONTRIBUTING.md`, "Changes that go to `main` first").
@@ -95,7 +99,7 @@ Dates are the maintainer's, in Japan time.
 | `docs/release/vX.Y.Z.md`, line `Status:` | at the tag, the line of step 3; then published, date, tag, commit of `main` | release session, steps 3 and 7 |
 | `CHANGELOG.md` | the section `## [vX.Y.Z] - <date>` | `scripts/changelog_fragments.py collect`, step 3; the date again in step 7 |
 | `docs/manual/src/refusals.md` | "Not part of vX.Y.Z", "Status in vX.Y.Z" | documentation, step 1 |
-| `README.md`, `LOSAT/README.md` (the page on crates.io), the rest of `docs/manual/src/`, `python/README.md`, `web/packages/losat/README.md` | archive names, version lines, "LOSAT vX.Y.Z is published" and links to the tag's files | documentation, step 3 |
+| `README.md`, `LOSAT/README.md` (the page on crates.io), the rest of `docs/manual/src/`, `packaging/pypi/README.md` (the `losat` page on PyPI), `python/README.md`, `web/packages/losat/README.md` | archive names, version lines, "LOSAT vX.Y.Z is published" and links to the tag's files | documentation, step 3 |
 | `SECURITY.md` | the published version and the supported minor version | release session, step 7 |
 
 ## v0.2.0
@@ -241,7 +245,9 @@ git push origin "$source:refs/heads/release-source/v<version>"
 
 The commit's id depends only on its parent and on the script as it is there, so anyone can make it
 again: `python3 scripts/release_source.py verify v<version>`, run on the tag, fails when the tag's
-commit is anything but its parent without those comments. The uploads below check the same.
+commit is anything but its parent without those comments. The `pylosat` and crates.io uploads below
+check the same; `losat-wheels.yml` instead checks the release's archives against `SHA256SUMS` and
+their attestations.
 
 ## Publish
 
@@ -253,21 +259,23 @@ git push origin release/v0.1.0
 git push origin v0.1.0
 ```
 
-From v0.2.0 the release is also published on PyPI (`pylosat`, the Python package, under LOSAT's
-version number) and on crates.io (`losat`). Both uploads are the maintainer's act, started by hand
-after the GitHub release exists, on the tag `v<version>` ("Run workflow", "Use workflow from", tab
-"Tags"; or `gh workflow run <file> --ref v<version>`), in this order (the environments `pypi` and
-`crates-io` accept runs on `main` and on tags `v*`). A run publishes the commit it was started on,
-and an upload requires that commit to be the source of the tag: the same tree, `.github/` aside
-(`.github/scripts/release_tag_source.sh`). The crate run also compares its package byte for byte
-with the `.crate` file of the GitHub release, whose `.cargo_vcs_info.json` names the tagged commit,
-so it passes only on that commit; a run started on the tag packages that commit whatever merges into
-`main` later. `main` is frozen from the promotion's merge until the tag: nothing merges into `main`
-then but pull requests that change no runtime input (the paths the release's contract lists as
-runtime inputs; the release's test plan, "Commits"), such as pull requests for the
-release documents or figures, so that the release-candidate workflow builds the release source of
-`main`'s head after the last of them and the tag goes on that release source, with the certified
-runtime inputs unchanged.
+From v0.2.0 the release is also published on PyPI (`losat` for the command line and `pylosat` for
+the Python library, both under LOSAT's version number) and on crates.io (`losat`). All three
+uploads are the maintainer's act after the GitHub release exists (the environments `pypi` and
+`crates-io` accept runs on `main` and on tags `v*`). Publishing the GitHub release starts the
+`losat` wheels workflow by itself; `pylosat` and crates.io are started by hand on the tag
+`v<version>` ("Run workflow", "Use workflow from", tab "Tags"; or
+`gh workflow run <file> --ref v<version>`), in the order below. Each of those two tag runs
+publishes the commit it was started on, and an upload requires that commit to be the source of the
+tag: the same tree, `.github/` aside (`.github/scripts/release_tag_source.sh`). The crate run also
+compares its package byte for byte with the `.crate` file of the GitHub release, whose
+`.cargo_vcs_info.json` names the tagged commit, so it passes only on that commit; a run started on
+the tag packages that commit whatever merges into `main` later. `main` is frozen from the
+promotion's merge until the tag: nothing merges into `main` then but pull requests that change no
+runtime input (the paths the release's contract lists as runtime inputs; the release's test plan,
+"Commits"), such as pull requests for the release documents or figures, so that the
+release-candidate workflow builds the release source of `main`'s head after the last of them and the
+tag goes on that release source, with the certified runtime inputs unchanged.
 `.github/workflows/auto-merge.yml` arms auto-merge on every pull request into `main`
 from a branch of this repository that is not a draft, except Dependabot's and, on automatic runs,
 one that changes `.github/` or has 3,000 or more changed files, so during that time disable
@@ -282,16 +290,36 @@ then needs a change of the byte comparison (for example leaving `.cargo_vcs_info
 which is the maintainer's decision. A defect in `python-wheels.yml` can be fixed by a pull request
 into `main` that changes `.github/` only: make the release source of `main`'s new head, tag it
 `v<version>-<n>` (`scripts/check_release_texts.py --new-tag` checks it before the push), and start
-the PyPI run on that tag. It passes while that source outside `.github/`
-is still that of the tag `v<version>`.
+the `pylosat` PyPI run on that tag. It passes while that source outside `.github/`
+is still that of the tag `v<version>`. A defect in `losat-wheels.yml` or `packaging/pypi/` needs
+no second tag: merge the fix into `main` and start `losat-wheels.yml` by hand on `main`. A fix in
+`losat-wheels.yml` alone may go into `main` at once; one in `packaging/pypi/` waits until the
+`pylosat` upload has passed (so that a second tag for `pylosat` still sees the tree of `v<version>`
+outside `.github/`), and the maintainer names it for `main` (`CONTRIBUTING.md`, "Changes that go to
+`main` first").
 
-1. PyPI: workflow `Python wheels` (`.github/workflows/python-wheels.yml`) with `publish` = `pypi`
+1. PyPI (`losat`, the command line): publishing the GitHub release (not a prerelease such as
+   `web-engine`) starts the workflow `Command-line wheels` (`.github/workflows/losat-wheels.yml`)
+   by itself for PyPI. Nothing is compiled: after checking each archive's SHA-256 against the
+   release's `SHA256SUMS` and its build provenance attestation of this repository, it packs the
+   release's five executables byte for byte into wheels (no source distribution), installs and
+   checks each on its platform (and the Linux wheels on the oldest glibc their tag names), and
+   waits for the maintainer's approval in the environment `pypi` (Trusted Publishing; no token is
+   stored). By hand (using `packaging/pypi/` from `main` and the executables of the tag; `testpypi`
+   rehearses on TestPyPI and `nowhere` checks without uploading):
+
+   ```bash
+   gh workflow run losat-wheels.yml --ref main -f tag=vX.Y.Z -f publish=pypi
+   ```
+
+2. PyPI (`pylosat`, the Python library): workflow `Python wheels`
+   (`.github/workflows/python-wheels.yml`), started on the tag `v<version>` with `publish` = `pypi`
    (`testpypi` rehearses the same upload on TestPyPI from any commit). It builds the five wheels and
    the sdist, runs the frozen search through each, and uploads them from the environment `pypi` by
    Trusted Publishing: no token is stored. PyPI never takes a file name twice, so a wrong upload
    cannot be replaced, only yanked. While every version on PyPI is yanked, the step that upgrades
    from the published version finds none and fails; it then needs a change of `.github/` as above.
-2. crates.io, last: workflow `Publish crate` (`.github/workflows/publish-crate.yml`). With `publish`
+3. crates.io, last: workflow `Publish crate` (`.github/workflows/publish-crate.yml`). With `publish`
    off it packages the crate, holds it to the 10 MiB limit, compares it byte for byte with the GitHub
    release's `losat-<version>.crate` and runs `cargo publish --dry-run`; with `publish` on it then
    uploads by Trusted Publishing from the environment `crates-io`: no token is stored. This needs one

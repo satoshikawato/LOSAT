@@ -386,17 +386,14 @@ FOUND_QUERY_PROGRAMS = ("blastn", "blastp", "blastx", "tblastn", "tblastx", "psi
 # native CLI makes them (line WUX X7, 2026-12-16, at #2072 with #2098): where the CLI refuses outfmt 0 and writes 6 and
 # 7, the search's own -outfmt is 6 and stream 0 fails alone beside them (`FOUND_QUERY_OWN_6`); where it refuses all
 # three, the search fails as the CLI's run of outfmt 0 fails (`FOUND_QUERY_FAILS`). Every other search writes outfmt 0,
-# its own; TBLASTX, which writes each hit with its own record, has no search in either set. v_abi.js stops at a search whose CLI run of its own -outfmt fails or succeeds otherwise ("native ...
+# its own; BLASTX and TBLASTX, which write each hit with its own record, have no search in either set. v_abi.js stops at a search whose CLI run of its own -outfmt fails or succeeds otherwise ("native ...
 # failed"), which names the search to move when LOSAT's refusals change.
 FOUND_QUERY_OWN_6 = {
-    "blastn.disp_several", "blastp.disp_several", "blastx.disp.p1", "blastx.disp.p2", "blastx.qloc_nohit",
-    "blastx.qloc_skip", "blastx.weak_pir.p2.num_descriptions.2.num_alignments.1", "tblastn.disp.p1", "tblastn.disp.p2",
-    "tblastn.qloc_nohit", "tblastn.weak_pir.p2.num_descriptions.2.num_alignments.1",
+    "blastn.disp_several", "blastp.disp_several", "tblastn.disp.p1", "tblastn.disp.p2", "tblastn.qloc_nohit",
+    "tblastn.weak_pir.p2.num_descriptions.2.num_alignments.1",
 }
 FOUND_QUERY_FAILS = {
-    "blastp.qloc", "blastp.several", "blastp.weak_superset", "blastx.order.p1", "blastx.own_lcl.p1",
-    "blastx.own_nonbest.p1", "blastx.qloc", "blastx.skip_lcl.p1", "blastx.weak_pir.p1", "blastx.weak_pir.p2",
-    "blastx.weak_pir.p2.num_descriptions.1", "blastx.weak_unver.p2", "psiblast.hid_later", "psiblast.phi",
+    "blastp.qloc", "blastp.several", "blastp.weak_superset", "psiblast.hid_later", "psiblast.phi",
     "tblastn.own_lcl.p1", "tblastn.own_nonbest.p1", "tblastn.own_ref.p1", "tblastn.qloc", "tblastn.weak_pir.p1",
     "tblastn.weak_pir.p2", "tblastn.weak_pir.p2.num_descriptions.1",
 }

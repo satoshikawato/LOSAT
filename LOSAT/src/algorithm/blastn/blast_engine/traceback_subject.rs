@@ -515,21 +515,25 @@ pub(super) fn trace_record<const UNGAPPED: bool, R>(
     let fenced = fenced.into_inner();
     if database::x_tb_range_log() {
         let ranges: Vec<(usize, usize)> = record.pieces.iter().collect();
-        let (again, held) = (fenced.then_some([(0, length)]), record.letters.len());
-        let again = again.as_ref().map(|whole| whole.as_slice());
-        database::x_tb_range_count(length, &ranges, again, [held, length], fenced);
+        let whole = [(0, length)];
+        let (again, held_again) = match fenced {
+            true => (Some(whole.as_slice()), length),
+            false => (None, 0),
+        };
+        let held = [record.letters.len(), held_again];
+        database::x_tb_range_count(length, &ranges, again, held, fenced);
     }
     if !fenced {
         return traced;
     }
-    // The whole letters take the room of the pieces' buffer.
-    drop(record);
+    // The whole letters take the room of the pieces' buffer, and the second list that of the first.
+    drop((traced, record));
     trace(subject)
 }
 
 /// EXPERIMENT (LOSAT_X_BNTBRANGE): the letters of a subject set's record around spans of it
 /// (`BasePieces::around`, `x_record_blastna_pieces`), in a buffer with room for the whole record,
-/// allocated where the whole letters are and written only as far as the pieces need. With a buffer
+/// of the size of the whole letters and written only as far as the pieces need. With a buffer
 /// of the pieces' own size, new for every query batch, max RSS rose by 4 MB (all fruit fly cDNAs
 /// against one chromosome arm, one thread).
 pub(super) struct RecordLetters {

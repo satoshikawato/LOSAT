@@ -2220,7 +2220,8 @@ Rebuilding less:
   meet fences; `LOSAT_X_BNTBRANGELOG=1` prints one line at exit: `sequences in ranges`, those `traced again` after a
   fence, the `bases` of the first, the bases `in ranges` and those the buffers `held`, the `bases traced again` (the lengths of
   the second), those `in retrace ranges` and `held again`, and the sequences `traced again whole`: those whose second trace did not stand, traced once more
-  on the whole sequence, or list by list, where only the first fenced list and the later ones are. Tests: the unit tests of `database.rs` (NCBI's
+  on the whole sequence, or list by list, where only the first fenced list and the later ones are (a `-subject` record:
+  `in ranges` is what its buffer held, and the trace on the whole record is its second one, counted in both). Tests: the unit tests of `database.rs` (NCBI's
   ranges; the decode in ranges against the whole decode on the `nucl_mv` fixture; a fenced sequence traced again on its
   reads; several lists in turn) and `traceback_hsp.rs` (the span holds every window), `purge_endpoints.rs` (an extension that a fence stops),
   `tests/blastn_db_search.rs` (four tasks on EDL933 with `LOSAT_X_BNTBRANGEPAD=16` against `LOSAT_X_BNTBRANGE=0`, and
@@ -2255,7 +2256,7 @@ Rebuilding less:
   Before, every query batch decoded the whole record again for its traceback, and an `-ungapped` search once more for the
   re-evaluation of its HSPs (`prelim_subject.rs` `finish_ungapped_prelim`; both now decode the HSPs with the pad). The
   letters come from the packed subject (`LOSAT_X_BNSTORE`) or from the record's letters (`-subject_loc`, `-outfmt 11`),
-  in parts of 128 Ki bases, each written once by one thread of the search pool (`x_subject_store.rs`
+  in parts of 128 Ki bases, each touched first by the thread of the search pool that decodes it (`x_subject_store.rs`
   `x_record_blastna_pieces`). The buffer is an ordinary allocation with room for the whole record, written only as far as
   the pieces need, and the list of the pieces is joined as it is made (`BasePieces::around`). Measured before with other
   forms (all cDNAs against 3R): a mapped buffer +3 MB and one of the pieces' own size for every batch +4 MB max RSS

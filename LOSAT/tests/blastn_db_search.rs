@@ -691,13 +691,19 @@ fn an_extension_past_the_ranges_gives_the_row_of_the_whole_decode() {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        let search = |subject: [&str; 2], vars: &[(&str, &str)]| -> (String, String) {
+        let search = |subject: [&str; 2], threads, vars: &[(&str, &str)]| -> (String, String) {
             let output = losat()
                 .arg("blastn")
                 .arg("-query")
                 .arg(&query_path)
                 .args(subject)
-                .args(["-task", "megablast", "-lcase_masking"])
+                .args([
+                    "-task",
+                    "megablast",
+                    "-lcase_masking",
+                    "-num_threads",
+                    threads,
+                ])
                 .args(["-outfmt", "6 qseqid sseqid qstart qend sstart send score"])
                 .envs(vars.iter().copied())
                 .output()
@@ -707,16 +713,18 @@ fn an_extension_past_the_ranges_gives_the_row_of_the_whole_decode() {
             (String::from_utf8(output.stdout).unwrap(), stderr)
         };
         let row = "q\ts\t1\t40000\t600001\t646000\t25000\n";
-        for (subject, again) in [
-            (["-db", &db], 1),
-            (["-subject", set.to_str().unwrap()], whole_again),
+        let record = ["-subject", set.to_str().unwrap()];
+        for (subject, threads, again) in [
+            (["-db", &db], "1", 1),
+            (record, "1", whole_again),
+            (record, "4", whole_again),
         ] {
-            let name = format!("{name} {}", subject[0]);
-            let whole = search(subject, &[("LOSAT_X_BNTBRANGE", "0")]).0;
+            let name = format!("{name} {}, {threads} threads", subject[0]);
+            let whole = search(subject, threads, &[("LOSAT_X_BNTBRANGE", "0")]).0;
             assert_eq!(whole, row, "{name}");
             let mut vars = vec![("LOSAT_X_BNTBRANGELOG", "1")];
             vars.extend(pad.map(|pad| ("LOSAT_X_BNTBRANGEPAD", pad)));
-            let (ranged, stderr) = search(subject, &vars);
+            let (ranged, stderr) = search(subject, threads, &vars);
             assert_eq!(ranged, row, "{name}: {stderr}");
             let counts = stderr
                 .lines()

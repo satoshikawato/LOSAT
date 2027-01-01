@@ -13,9 +13,9 @@
 //! partial fetch and sets no `fence_hit`; LOSAT counts that stop and drops the count where NCBI has
 //! the same fence.
 //!
-//! After a fence the sequence is traced again on second ranges. The alignments meet no fence
-//! there; only the extension over identical letters can leave them, and then the sequence is
-//! decoded whole.
+//! After a fence a database's sequence is traced again on second ranges. The alignments meet no
+//! fence there; only the extension over identical letters can leave them, and then the sequence is
+//! decoded whole. A subject set's record is traced on the second ranges at once.
 //! NCBI traces the query lists of a sequence in turn, those before the first fenced one on its
 //! partial fetch alone: with several lists, an extension on the second ranges over an end of that
 //! fetch's ranges (`x_walk_crosses`) counts as a fence too.

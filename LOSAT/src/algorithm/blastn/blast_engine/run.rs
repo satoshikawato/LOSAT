@@ -9602,8 +9602,8 @@ struct BlastnSubjectRef<'a> {
     /// EXPERIMENT (LOSAT_X_BNTBRANGE): with `blastna` decoded in ranges only, set when a
     /// traceback alignment met a fence (`alignment::x_fence`): the traceback stops, and
     /// `database::traceback_listed` traces the sequence again on the ranges of all that the
-    /// alignments of its HSPs can read (a subject set's record: `traceback_subject::trace_record`).
-    /// `None` otherwise.
+    /// alignments of its HSPs can read (`traceback_subject::trace_record` a subject set's record,
+    /// which was decoded so at first, on its whole letters). `None` otherwise.
     x_fenced: Option<&'a std::sync::atomic::AtomicBool>,
     /// EXPERIMENT (LOSAT_X_BNTBRANGE): `x_fenced` again where a fence that stops the
     /// re-evaluation's extension over identical letters counts too

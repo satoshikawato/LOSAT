@@ -3303,8 +3303,9 @@ impl BasePieces {
 
     /// The pieces that hold each of `spans` (`[from, to)`, in any order) and `pad` bases on both
     /// sides of it, within a sequence of `length` bases. Pieces at most `JOIN` bases apart are one,
-    /// so the tables of the pieces never take more than the bases that they leave out. The spans are
-    /// joined as they come: the memory is in proportion to the pieces, not to the spans.
+    /// so the tables of the finished pieces take no more than the bases that they leave out. The spans
+    /// are joined as they come: the list made here has room for 1,024 or for a few times the most
+    /// pieces that there are at one time, not for all the spans.
     pub fn around(
         spans: impl IntoIterator<Item = (usize, usize)>,
         pad: usize,

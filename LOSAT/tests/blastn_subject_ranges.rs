@@ -36,7 +36,8 @@ fn queries(genome: &str, count: usize, step: usize, length: usize) -> TempFile {
 }
 
 /// The report of a search, and how often it decoded the record in ranges (once in each query batch
-/// with hits) and how many of these it traced again after a fence.
+/// with hits) and how many of these it traced again after a fence. Without such a one, no letters
+/// are counted for a second trace.
 fn search(
     query: &Path,
     subject: &str,
@@ -61,6 +62,9 @@ fn search(
         .split(|letter: char| !letter.is_ascii_digit())
         .filter_map(|number| number.parse().ok())
         .collect();
+    if numbers[1] == 0 {
+        assert_eq!(numbers[5..], [0; 4], "{args:?} {vars:?}: {line}");
+    }
     (run.stdout, [numbers[0], numbers[1]])
 }
 

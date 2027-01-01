@@ -69,8 +69,6 @@ fn make_tree_hsp(
         subject_offset,
         subject_end,
         score,
-        query_frame: 1,
-        query_length: 1000,
         query_context_offset: 0,
         subject_frame_sign,
     }
@@ -174,8 +172,6 @@ fn x_side_indexes_agree_with_tree_walk_on_random_hsps() {
                         subject_offset,
                         subject_end: (subject_offset + length + skew).max(subject_offset),
                         score: length + rng.below(30) as i32,
-                        query_frame: 1,
-                        query_length: q_len,
                         query_context_offset: context_offset,
                         subject_frame_sign: if rng.below(8) == 0 { -1 } else { 1 },
                     },
@@ -195,8 +191,8 @@ fn x_side_indexes_agree_with_tree_walk_on_random_hsps() {
             queries += 1;
             contained += a as usize;
             if !a || rng.below(4) == 0 {
-                walk.add_hsp(hsp, context_offset, IndexMethod::QueryAndSubject);
-                indexed.add_hsp(hsp, context_offset, IndexMethod::QueryAndSubject);
+                walk.add_hsp(hsp, context_offset);
+                indexed.add_hsp(hsp, context_offset);
                 added.push((hsp, context_offset));
             }
         }
@@ -263,7 +259,6 @@ fn a_querys_replayed_tree_answers_as_the_tree_of_all_queries() {
                 length + rng.below(30),
                 1,
             );
-            hsp.query_length = q_len;
             hsp.query_context_offset = context_offset;
             return hsp;
         }
@@ -307,7 +302,7 @@ fn a_querys_replayed_tree_answers_as_the_tree_of_all_queries() {
             let hsp = next_hsp(&mut rng, &hsps, q_len, s_len, shortest);
             let inside = full.contains_hsp(&hsp, hsp.query_context_offset, separation);
             if !inside {
-                full.add_hsp(hsp, hsp.query_context_offset, IndexMethod::QueryAndSubject);
+                full.add_hsp(hsp, hsp.query_context_offset);
             }
             hsps.push(hsp);
             held.push(inside);
@@ -338,9 +333,9 @@ fn a_querys_replayed_tree_answers_as_the_tree_of_all_queries() {
                         }
                     }
                     if !held[i] {
-                        task.add_hsp(hsp, offset, IndexMethod::QueryAndSubject);
+                        task.add_hsp(hsp, offset);
                         if i >= cut {
-                            bare.add_hsp(hsp, offset, IndexMethod::QueryAndSubject);
+                            bare.add_hsp(hsp, offset);
                         }
                     }
                 }
@@ -385,7 +380,7 @@ fn try_add_hsp_refuses_only_the_endless_split() {
             let (q0, s0) = (next(q_max), next(s_max));
             let (q1, s1) = (q0 + next(q_max - q0 + 1), s0 + next(s_max - s0 + 1));
             let hsp = make_tree_hsp(q0, q1, s0, s1, 1 + next(50), 1);
-            plain.add_hsp(hsp, 0, IndexMethod::QueryAndSubject);
+            plain.add_hsp(hsp, 0);
             assert!(tried.try_add_hsp(hsp, 0), "round {round}");
         }
         assert_eq!(plain.node_count(), tried.node_count(), "round {round}");
@@ -469,13 +464,7 @@ fn ncbi_insertion_capped(
             root = child as usize;
             continue;
         }
-        root = t.split_and_insert(
-            root,
-            child as usize,
-            dir,
-            subject,
-            IndexMethod::QueryAndSubject,
-        );
+        root = t.split_and_insert(root, child as usize, dir, subject);
     }
     (NcbiInsertion::Endless, checked)
 }
@@ -706,12 +695,10 @@ fn test_interval_tree_basic() {
         subject_offset: 500,
         subject_end: 600,
         score: 100,
-        query_frame: 1,
-        query_length: 1000,
         query_context_offset: 0,
         subject_frame_sign: 1,
     };
-    tree.add_hsp(hsp1, 0, IndexMethod::QueryAndSubject);
+    tree.add_hsp(hsp1, 0);
 
     // Check containment of a smaller HSP within the first
     let hsp2 = TreeHsp {
@@ -720,8 +707,6 @@ fn test_interval_tree_basic() {
         subject_offset: 520,
         subject_end: 580,
         score: 50,
-        query_frame: 1,
-        query_length: 1000,
         query_context_offset: 0,
         subject_frame_sign: 1,
     };
@@ -740,12 +725,10 @@ fn test_interval_tree_not_contained() {
         subject_offset: 500,
         subject_end: 600,
         score: 100,
-        query_frame: 1,
-        query_length: 1000,
         query_context_offset: 0,
         subject_frame_sign: 1,
     };
-    tree.add_hsp(hsp1, 0, IndexMethod::QueryAndSubject);
+    tree.add_hsp(hsp1, 0);
 
     // HSP with higher score should not be contained
     let hsp2 = TreeHsp {
@@ -754,8 +737,6 @@ fn test_interval_tree_not_contained() {
         subject_offset: 520,
         subject_end: 580,
         score: 150, // Higher score
-        query_frame: 1,
-        query_length: 1000,
         query_context_offset: 0,
         subject_frame_sign: 1,
     };
@@ -773,12 +754,10 @@ fn test_interval_tree_different_strand() {
         subject_offset: 500,
         subject_end: 600,
         score: 100,
-        query_frame: 1,
-        query_length: 1000,
         query_context_offset: 0,
         subject_frame_sign: 1, // Forward strand
     };
-    tree.add_hsp(hsp1, 0, IndexMethod::QueryAndSubject);
+    tree.add_hsp(hsp1, 0);
 
     // HSP on different strand should not be contained
     let hsp2 = TreeHsp {
@@ -787,8 +766,6 @@ fn test_interval_tree_different_strand() {
         subject_offset: 520,
         subject_end: 580,
         score: 50,
-        query_frame: 1,
-        query_length: 1000,
         query_context_offset: 0,
         subject_frame_sign: -1, // Reverse strand
     };
@@ -813,8 +790,8 @@ fn test_interval_tree_common_endpoint_prefers_shorter_equal_score_hsp() {
     let shorter_hsp = make_tree_hsp(100, 180, 500, 580, 100, 1);
     let long_only_candidate = make_tree_hsp(181, 190, 581, 590, 50, 1);
 
-    tree.add_hsp(longer_hsp, 0, IndexMethod::QueryAndSubject);
-    tree.add_hsp(shorter_hsp, 0, IndexMethod::QueryAndSubject);
+    tree.add_hsp(longer_hsp, 0);
+    tree.add_hsp(shorter_hsp, 0);
 
     assert!(!tree.contains_hsp(&long_only_candidate, 0, 0));
 }
@@ -826,7 +803,7 @@ fn test_interval_tree_containment_uses_subject_frame_sign() {
     let tree_hsp = make_tree_hsp(100, 200, 500, 600, 100, 3);
     let contained_hsp = make_tree_hsp(120, 180, 520, 580, 50, 1);
 
-    tree.add_hsp(tree_hsp, 0, IndexMethod::QueryAndSubject);
+    tree.add_hsp(tree_hsp, 0);
 
     assert!(tree.contains_hsp(&contained_hsp, 0, 0));
 }
@@ -836,7 +813,7 @@ fn test_interval_tree_containment_uses_subject_frame_sign() {
 fn test_containing_hsp_reports_ncbi_score_and_endpoint_semantics() {
     let mut tree = BlastIntervalTree::new(0, 1000, 0, 2000);
     let tree_hsp = make_tree_hsp(100, 200, 500, 600, 100, 1);
-    tree.add_hsp(tree_hsp, 0, IndexMethod::QueryAndSubject);
+    tree.add_hsp(tree_hsp, 0);
 
     let lower_score_inside = make_tree_hsp(120, 180, 520, 580, 50, 1);
     let equal_score_inside = make_tree_hsp(125, 175, 525, 575, 100, 1);
@@ -861,7 +838,7 @@ fn test_containment_respects_query_context_and_diag_separation() {
     let mut tree = BlastIntervalTree::new(0, 3000, 0, 2000);
     let mut tree_hsp = make_tree_hsp(100, 200, 500, 600, 100, 1);
     tree_hsp.query_context_offset = 1001;
-    tree.add_hsp(tree_hsp, 1001, IndexMethod::QueryAndSubject);
+    tree.add_hsp(tree_hsp, 1001);
 
     let same_context_far_diag = make_tree_hsp(150, 160, 500, 510, 50, 1);
     let same_context_close_diag = make_tree_hsp(149, 159, 500, 510, 50, 1);
@@ -883,8 +860,8 @@ fn test_contains_hsp_with_negative_subject_start_is_false() {
     let mut walk = BlastIntervalTree::new(0, 1001, 0, 5001);
     walk.x.usable = false;
     let saved = make_tree_hsp(0, 500, 0, 500, 200, 1);
-    indexed.add_hsp(saved, 0, IndexMethod::QueryAndSubject);
-    walk.add_hsp(saved, 0, IndexMethod::QueryAndSubject);
+    indexed.add_hsp(saved, 0);
+    walk.add_hsp(saved, 0);
 
     for (s_off, s_end) in [(-4, 7), (-5, 6), (-1, 10), (-30, -19), (-1, -1)] {
         let candidate = make_tree_hsp(10, 21, s_off, s_end, 50, 1);

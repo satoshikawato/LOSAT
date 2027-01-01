@@ -25,11 +25,7 @@ fn hsp(frame: i32, query: (i32, i32), subject: (i32, i32), score: i32) -> Blastp
 #[test]
 fn containment_reads_the_sign_of_the_subject_frame_only() {
     let mut tree = BlastIntervalTree::new(0, 101, 0, 101);
-    tree.add_hsp(
-        tree_hsp(&hsp(1, (10, 60), (10, 60), 500)),
-        0,
-        IndexMethod::QueryAndSubject,
-    );
+    tree.add_hsp(tree_hsp(&hsp(1, (10, 60), (10, 60), 500)), 0);
     assert!(tree.contains_hsp(&tree_hsp(&hsp(2, (20, 40), (20, 40), 100)), 0, 0));
     assert!(!tree.contains_hsp(&tree_hsp(&hsp(-1, (20, 40), (20, 40), 100)), 0, 0));
     assert!(!tree.contains_hsp(&tree_hsp(&hsp(1, (5, 40), (20, 40), 100)), 0, 0));

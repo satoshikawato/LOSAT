@@ -363,6 +363,7 @@ fn seed_stage_on_strips_equals_one_scan() {
             score_matrix: &score_matrix,
             nucl_score_table: &nucl_score_table,
             exact_ungapped: word_length < 11,
+            int4_seeds: word_length < 11,
             diag_offset,
             diag_hash_window: diag_hash_insert_window(0, 0, word_length),
             use_array_indexing: false,

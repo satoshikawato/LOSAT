@@ -55,6 +55,7 @@ use super::{
     UngappedHit, COMPRESSION_RATIO, OFFSET_ARRAY_SIZE,
 };
 use crate::algorithm::blastn::lookup::TwoStageLookup;
+use crate::algorithm::blastn::x_ungap_count::extend_hit_ungapped_exact_counted;
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -115,6 +116,8 @@ pub(super) struct Inputs<'a> {
     pub(super) nucl_score_table: &'a [i32; 256],
     /// `ScanBatch::exact_ungapped` (matrix-only scoring or a word shorter than 11 letters).
     pub(super) exact_ungapped: bool,
+    /// `ScanBatch::int4_seeds` (no hit's score can pass `Int4`).
+    pub(super) int4_seeds: bool,
     pub(super) diag_offset: isize,
     pub(super) diag_hash_window: i32,
     pub(super) use_array_indexing: bool,
@@ -1188,7 +1191,17 @@ fn fold_t<const PT: bool, const TRACK: bool>(
         } else {
             None
         };
-        let ungapped = if exact_ungapped {
+        let ungapped = if x.int4_seeds {
+            extend_hit_ungapped_exact_counted(
+                x.encoded_query_concat_blastna,
+                search_seq_packed,
+                q_off,
+                s_off,
+                s_len,
+                x_dropoff,
+                x.score_matrix,
+            )
+        } else if exact_ungapped {
             extend_hit_ungapped_exact_ncbi(
                 x.encoded_query_concat_blastna,
                 search_seq_packed,

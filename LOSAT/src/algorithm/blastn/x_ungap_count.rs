@@ -8,12 +8,13 @@
 //! pass that follows `extend_hit_ungapped_approx_ncbi` when its score reaches the reduced cutoff)
 //! runs `walk` from two kinds of callers. The word finders of a table that is not two-stage
 //! (`na_scan::scan_na_lookup` and the PAIRPARNA fold `x_pair_seed_na::fold_na_t`) call
-//! `extend_counted_seed` (from their `extend_seed`), with the seeds' bound (LOSAT_X_BNSEEDBOUND,
+//! `extend_counted_seed` (from their `extend_seed`; `extend_checked_seed` under a reward so large
+//! that a score can pass `Int4`), with the seeds' bound (LOSAT_X_BNSEEDBOUND,
 //! below; none with the switch off), which gives the walk the seed's word. Every other caller (the
 //! other word finders, `pair_extend`, `x_pair_seed`, `x_pair_seed_disc` and `neg_window`, the word
 //! finder of a window below 0, and the exact pass of `extend_hit_ungapped_approx_ncbi`) goes
-//! through `extension::extend_hit_ungapped_exact_ncbi`, which calls
-//! `extend_hit_ungapped_exact_counted`, the walk without a word. The loop-for-loop port
+//! through `extend_hit_ungapped_exact_counted`, the walk without a word, directly where no score can
+//! pass `Int4` (`ScanBatch::int4_seeds`), else from `extension::extend_hit_ungapped_exact_ncbi`. The loop-for-loop port
 //! (`extend_hit_ungapped_exact_ported`, `cfg(test)`) is the reference of the unit test below.
 //!
 //! Why the result is the same. The pair `(s, base)` is subject position `p = 4 * s + 3 - base`

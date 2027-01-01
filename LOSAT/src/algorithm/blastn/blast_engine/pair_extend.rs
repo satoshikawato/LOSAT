@@ -40,6 +40,7 @@ use super::{
     DiagStruct, OffsetPair, SmallNaWord, SubjectChunk, UngappedHit, COMPRESSION_RATIO, X_HIT_AHEAD,
 };
 use crate::algorithm::blastn::lookup::TwoStageLookup;
+use crate::algorithm::blastn::x_ungap_count::extend_hit_ungapped_exact_counted;
 
 /// What the steps of the offset pairs of one subject chunk read that is the same for every pair,
 /// besides the batch's word finder (`prelim_subject::ScanBatch` or `special_subject`'s copy, passed
@@ -246,6 +247,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
         score_matrix,
         nucl_score_table,
         exact_ungapped,
+        int4_seeds,
         blastn_trace_enabled,
         debug_mode,
         min_ungapped_score,
@@ -757,7 +759,17 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
         } else {
             None
         };
-        let ungapped = if exact_ungapped {
+        let ungapped = if int4_seeds {
+            extend_hit_ungapped_exact_counted(
+                encoded_query_concat_blastna,
+                search_seq_packed,
+                q_off,
+                s_off,
+                s_len,
+                x_dropoff,
+                score_matrix,
+            )
+        } else if exact_ungapped {
             extend_hit_ungapped_exact_ncbi(
                 encoded_query_concat_blastna,
                 search_seq_packed,

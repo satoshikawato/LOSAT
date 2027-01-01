@@ -41,6 +41,7 @@ use super::{
     x_push_ungapped, GapAlignScratch, OffsetPair, PrelimHit, QueryContext, SubjectChunk,
     SubjectScratch, UngappedHit,
 };
+use crate::algorithm::blastn::x_ungap_count::extend_hit_ungapped_exact_counted;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:164,173
 const OFFSET_RESET: i64 = (i32::MAX / 4) as i64;
@@ -296,7 +297,17 @@ fn extend_and_store(
     (s_off_pos, s_end_pos): (i64, i64),
 ) {
     let x_dropoff = scan.x_dropoff_scores[context_idx];
-    let ungapped = if scan.exact_ungapped {
+    let ungapped = if scan.int4_seeds {
+        extend_hit_ungapped_exact_counted(
+            scan.encoded_query_concat_blastna,
+            search_seq_packed,
+            q_off,
+            s_off,
+            s_len,
+            x_dropoff,
+            scan.score_matrix,
+        )
+    } else if scan.exact_ungapped {
         extend_hit_ungapped_exact_ncbi(
             scan.encoded_query_concat_blastna,
             search_seq_packed,

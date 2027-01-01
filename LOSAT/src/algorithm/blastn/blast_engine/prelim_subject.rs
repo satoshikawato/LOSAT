@@ -254,10 +254,11 @@ pub(super) struct ScanBatch<'a> {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:740-742 (the same at
     /// 910-912)
     pub(super) exact_ungapped: bool,
-    /// Whether the exact extension of a seed is the walk alone, as NCBI's: no hit in a chunk can have
-    /// a score past `Int4` (`score_limit::int4_holds`; a reward of up to 429). Else
-    /// `x_ungap_count::extend_checked_seed` scores a long hit again. One value of the batch, so that
-    /// an ordinary search asks nothing for a hit.
+    /// Whether the extension is the exact one and no hit in a chunk can have a score past `Int4`
+    /// (`score_limit::int4_holds`; a reward of up to 429): the word finders then take the walk
+    /// alone, as NCBI does. With a larger reward they take the form that scores a long hit again
+    /// (`x_ungap_count::with_exact_score`); so does the exact pass after the approximate extension,
+    /// and the finders of discontiguous words, for every reward.
     pub(super) int4_seeds: bool,
     /// LOSAT_X_BNSEEDBOUND (`x_ungap_count::SeedBound`): the bound of the seeds of a table that is
     /// not two-stage (the key is the whole word, `safe_k` letters) under the exact extension,
@@ -474,7 +475,11 @@ impl<'a> ScanBatch<'a> {
             score_matrix: batch.score_matrix,
             nucl_score_table: batch.nucl_score_table,
             exact_ungapped,
-            int4_seeds: exact_ungapped && int4_holds(MAX_DBSEQ_LEN, batch.score_matrix[0]),
+            int4_seeds: exact_ungapped
+                && int4_holds(
+                    crate::core::subject_split::MAX_DBSEQ_LEN,
+                    batch.score_matrix[0],
+                ),
             seed_bound,
             seed_batch: Self::seed_batch_of(
                 seed_bound,
@@ -867,6 +872,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     score_matrix: scan.score_matrix,
                     nucl_score_table: scan.nucl_score_table,
                     exact_ungapped: scan.exact_ungapped,
+                    int4_seeds: scan.int4_seeds,
                     diag_offset,
                     diag_hash_window: diag_hash_insert_window(
                         scan.window_size,
@@ -1376,7 +1382,8 @@ fn merge_chunk_list<const UNGAPPED: bool>(
     hits: Vec<PrelimHit>,
 ) -> Option<Vec<PrelimHit>> {
     // An ungapped walk past two of the query's sentinels (`x_ungap_count`, a raw X-drop past `Int4`)
-    // can wrap to the mark's value: the letters of a score past the limit can reach it.
+    // can wrap to the mark's value: only a hit whose letters times the reward pass
+    // `Int4` can hold a true mark.
     let reward = batch.score_matrix[0];
     let past = |hit: &PrelimHit| !UNGAPPED || !int4_holds(hit.prelim_se - hit.prelim_ss, reward);
     let mut marked = hits.iter().take_while(|hit| past_limit(hit.prelim_score));

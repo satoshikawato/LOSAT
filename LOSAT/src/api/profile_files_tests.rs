@@ -127,9 +127,13 @@ fn queries() -> Vec<FastaRecord> {
     query
 }
 
-/// The HSPs of the query `query` among `hsps`.
-fn of_query(hsps: &[HspRecord], query: usize) -> Vec<&HspRecord> {
-    hsps.iter().filter(|hsp| hsp.q_idx == query).collect()
+/// The HSPs of the query `query` among `hsps`, without their place among those of all queries
+/// (another scoring may give the query before it another number of HSPs).
+fn of_query(hsps: &[HspRecord], query: usize) -> Vec<HspRecord> {
+    let mut hsps = hsps.to_vec();
+    hsps.retain(|hsp| hsp.q_idx == query);
+    hsps.iter_mut().for_each(|hsp| hsp.index = 0);
+    hsps
 }
 
 /// The batches of a call begin the checks of a volume once; after a file is replaced between two

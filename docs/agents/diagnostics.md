@@ -7691,8 +7691,9 @@ Scheduling (each value computed by one thread with the original function; order 
   0.97 on x86-64, 16 proteins against E. coli EDL933 x0.76 to 0.79 and x0.86 to 0.87; `-word_size 2`, one protein against EDL933
   x0.95 to 0.97 and x0.95. blastx against a protein database, `-word_size 4`: 1,500 bases x0.82 to 0.83 and x0.78 to 0.80,
   300 bases x0.97 to 0.98 and x0.93 to 0.95, five queries of 1,500 bases x0.91 and x1.00 to 1.01 (the fused loop takes them
-  on x86-64); `-word_size 2`, 300 bases x0.93 and x0.88 to 0.89. Ten tblastx searches of short queries, whose scan did not
-  change, x0.99 to 1.02 (a second dev arm the same). Max RSS x0.992 to 1.010.
+  on x86-64); `-word_size 2`, 300 bases x0.93 and x0.88 to 0.89. Ten tblastx searches (queries of 300 to
+  10,000 bases; Neoverse N2 and V3, EPYC 9V74, Xeon 6975P-C and Platinum 8573C), whose scan did not change, x0.99 to 1.02
+  (a second dev arm x0.99 to 1.01). Max RSS x0.992 to 1.010.
 - `LOSAT_X_TBXSCANBYTE=1` TBLASTX (speed; in the strict set from the pull request that added it,
   2026-11-16, on by default; `=0` turns it off; `tblastx/x_scan_bf.rs` `x_scan_subject_byte`): the
   unit path's group tables of the full backbone, those `LOSAT_X_TBXSCANBF` leaves to NCBI's loop

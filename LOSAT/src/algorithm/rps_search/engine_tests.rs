@@ -1041,6 +1041,69 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+// blast_traceback.c:1210-1235: without composition-based statistics each list whose rescaled PSSM
+// exists writes its profile's K, and the stream gives the lists by ordinal id (blast_hspstream.c:196-203),
+// so the K of the highest profile stays (`batch_gapped_k`), also where threads share the lists.
+// The query holds the letters of rps_mini's three profiles, the highest profile's first.
+#[test]
+#[cfg_attr(
+    not(feature = "parallel"),
+    ignore = "needs threads: a build without the parallel feature has none"
+)]
+fn the_marked_profile_is_that_of_the_last_list_at_every_thread_count() {
+    use crate::algorithm::rps_search::volumes::{ProfileLetters, RpsVolumeSet, RpsVolumeSetup};
+    let proteins = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/rps/q40.faa"),
+    )
+    .unwrap();
+    let sequences: Vec<String> = proteins
+        .split('>')
+        .filter(|record| !record.is_empty())
+        .map(|record| record.lines().skip(1).collect())
+        .collect();
+    let letters: String = [(4, 1100, 1290), (32, 0, 190), (18, 300, 480)]
+        .iter()
+        .map(|&(record, start, end): &(usize, usize, usize)| &sequences[record][start..end])
+        .collect();
+    let letters = encoded(&letters);
+    let options = RpsSearch::default();
+    let gumbel = crate::stats::spouge::lookup_protein_gumbel_params(
+        &crate::config::ProteinScoringSpec::default(),
+        1_000_000,
+    )
+    .unwrap();
+    let run = RpsRun {
+        queries: vec![cutoff_query(&letters, 20_000_000)],
+        batches: &[1],
+        cutoff_subject_length: 180,
+        ..x_drop_run(&gumbel, &options, 15.0, 25.0)
+    };
+    let (dir, db) = rps_mini("mark");
+    let volumes = RpsVolumeSet::of(&db);
+    let volume = &volumes.volumes[0];
+    let mut setup = RpsVolumeSetup::new("RPSBLAST");
+    assert!(setup.check(volume, false).unwrap().is_ok());
+    let Ok((files, _)) = setup.reopen(volume, false).unwrap() else {
+        panic!("rps_mini opens");
+    };
+    let consensus = ProfileLetters::new(&setup, volume, 0);
+    for threads in [1, 4] {
+        crate::utils::threading::with_search_pool(threads, "RPSBLAST", |pool| {
+            let workers = RpsWorkers::new(threads);
+            let results = run.search_volume(&files, &consensus, pool, &workers);
+            let traced = results.all()?.remove(0);
+            let hit_list = traced.hit_list.expect("the query has hits");
+            let mut oids: Vec<u32> = hit_list.hsplist_array.iter().map(|list| list.oid).collect();
+            oids.sort_unstable();
+            assert_eq!(oids, [0, 1, 2], "{threads} threads");
+            assert_eq!(traced.k_mark, Some(2), "{threads} threads");
+            Ok(())
+        })
+        .unwrap();
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 // S1 and N1 of the review of PS12s: a batch's refusal of a query's cutoffs comes before the
 // search errors of the batch's earlier queries (NCBI sets the cutoffs of the whole batch before
 // its scan, blast_engine.c:1372-1374, cited at `search_volume`). Query 0 has hits, so its traceback reads the
@@ -1206,7 +1269,7 @@ fn a_volumes_hit_lists_leave_exact_and_the_worker_keeps_the_array() {
         )
     };
     let kept = || {
-        let free = workers.free.lock().unwrap();
+        let free = workers.ranges.0.lock().unwrap();
         assert_eq!(free.len(), 1);
         let lists = &free[0].trace.lists;
         assert!(lists.is_empty());

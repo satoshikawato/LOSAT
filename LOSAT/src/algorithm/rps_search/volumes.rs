@@ -505,7 +505,8 @@ impl RpsUnit {
     /// of it, such as `LENGTH` 2^31 - 4 with `NSEQ` 3) overflows NCBI's `Int4` addition, and the
     /// widened sum here is above 2^30. A bare volume of several meets them only with its own
     /// rows, one volume also through an alias file's `LENGTH` and `NSEQ`; an `Lc` below the rows,
-    /// also 0 or negative, is searched as NCBI searches it (`RpsRun::concat_length`).
+    /// also 0 or negative, is searched as NCBI searches it (`RpsRun::concat_length`), but for a
+    /// window above 2^30, whose sum with a query's offsets leaves the entries of the diagonal table.
     pub(crate) fn check_engine_length(&self, window: i32, program: &str) -> Result<()> {
         if self.engine_size > i128::from(i32::MAX) {
             bail!(
@@ -517,6 +518,12 @@ impl RpsUnit {
         if i64::from(concatenated) + i64::from(window) > 1 << 30 {
             bail!(
                 "an RPS-BLAST volume of {concatenated} concatenated positions (its length and number of profiles, or an alias file's LENGTH and NSEQ over one volume), whose diagonal table NCBI BLAST+ 2.17.0 never stops growing (above 2^30 entries with the window), is not supported by LOSAT's {program}"
+            );
+        }
+        // Reached with a negative `Lc` only.
+        if window > 1 << 30 {
+            bail!(
+                "a -window_size of {window} (above 2^30, where the offsets in the diagonal table of NCBI BLAST+ 2.17.0 overflow) is not supported by LOSAT's {program}"
             );
         }
         Ok(())
@@ -1040,6 +1047,8 @@ pub(crate) struct ProfileLetters<'a> {
     first_oid: u32,
     /// The volume's letters, and whether one of them is 28 or more (`profile::has_wide`).
     block: std::sync::OnceLock<(crate::seqdb::SequenceBlock, bool)>,
+    /// Held while the letters are read.
+    reading: std::sync::Mutex<()>,
     /// What the run has checked of the volume (`RpsVolumeSetup::checked`).
     checked: Option<&'a CheckedVolume>,
 }
@@ -1052,6 +1061,7 @@ impl<'a> ProfileLetters<'a> {
             volume,
             first_oid,
             block: std::sync::OnceLock::new(),
+            reading: std::sync::Mutex::new(()),
             checked: setup.checked.get(&recorded_volume_path(volume.base())),
         }
     }
@@ -1098,9 +1108,14 @@ impl<'a> ProfileLetters<'a> {
         Ok(self.block()?.0.protein(oid as usize))
     }
 
-    /// The volume's letters, read once (threads that ask together may each read them; one copy
-    /// stays), with whether one of them is 28 or more.
+    /// The volume's letters, with whether one of them is 28 or more, read once: the threads that
+    /// share out a query's profiles ask for them together, and those that come later wait for the
+    /// first one's read. After a failed read the next one tries again and gets its own error.
     fn block(&self) -> Result<&(crate::seqdb::SequenceBlock, bool)> {
+        if let Some(block) = self.block.get() {
+            return Ok(block);
+        }
+        let _reading = (self.reading.lock()).unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(block) = self.block.get() {
             return Ok(block);
         }

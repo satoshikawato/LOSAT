@@ -1702,6 +1702,18 @@ fn archive_text(
     requests: &requests::RunRequests<'_>,
     queries: &[FastaRecord],
 ) -> String {
+    let mut sink = Vec::new();
+    write_batch(handle, requests, queries, &mut sink);
+    String::from_utf8(sink).unwrap()
+}
+
+/// The archive of `archive_text` written to `sink`.
+fn write_batch(
+    handle: &ArchiveHandle,
+    requests: &requests::RunRequests<'_>,
+    queries: &[FastaRecord],
+    sink: &mut dyn crate::report::ostream::ReportWrite,
+) {
     struct NoAligns;
     impl AlignSource for NoAligns {
         fn write<E: crate::report::serial::encoder::Encoder>(
@@ -1722,10 +1734,115 @@ fn archive_text(
             searched_space: None,
             round: None,
         };
-        let (mut sink, mut diagnostics) = (Vec::new(), Vec::new());
-        write_archive(handle, &batch, &mut NoAligns, &mut sink, &mut diagnostics).unwrap();
-        String::from_utf8(sink).unwrap()
+        write_archive(handle, &batch, &mut NoAligns, sink, &mut Vec::new()).unwrap();
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+/// Where the device fails inside the `Seq-data` of a long subject or query, it has got the
+/// insertions before that write as in a run that does not fail, and the second encoding that
+/// decides NCBI's end (`archive_pass`) gives all of them and the archive's bytes, holding little:
+/// in each encoding.
+#[test]
+fn a_write_that_fails_inside_a_long_subject_or_query_comes_after_the_same_insertions() {
+    use crate::blastinput::fasta_reader::FastaRecord;
+    use crate::report::archive::requests::{RequestPolicy, RunRequests};
+    use crate::report::ostream::{FailedDevice, ObjectPieces, ReportWrite};
+
+    /// A device that takes insertions until one goes past `room` bytes, and fails from there on.
+    #[derive(Default)]
+    struct Device {
+        room: usize,
+        bytes: Vec<u8>,
+        insertions: Vec<usize>,
+        failed: FailedDevice,
+    }
+    impl Write for Device {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.bytes.len() + buf.len() > self.room {
+                return self.failed.write(buf);
+            }
+            self.bytes.extend_from_slice(buf);
+            self.insertions.push(buf.len());
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl ReportWrite for Device {
+        fn resolve_object(&mut self, object: &mut dyn ObjectPieces) -> std::io::Result<()> {
+            self.failed.resolve_object(object)
+        }
+    }
+
+    let policy = RequestPolicy {
+        query_protein: false,
+        subject_protein: false,
+        lcase: None,
+    };
+    let mut letters = b"ACGTTGCA".repeat(100_000);
+    letters[5] = b'N';
+    let subjects = [
+        FastaRecord::new("Subject_1", b"long", &letters),
+        FastaRecord::new("Subject_2", b"short", b"ACGT"),
+    ];
+    let queries = [FastaRecord::new("Query_1", b"query", b"ACGT")];
+    let (long_first, short) = (&subjects[..], &queries[..]);
+    for (encoding, queries, subjects) in [
+        ArchiveEncoding::Text,
+        ArchiveEncoding::Binary,
+        ArchiveEncoding::Xml,
+    ]
+    .into_iter()
+    .flat_map(|encoding| {
+        [
+            (encoding, short, long_first),
+            (encoding, &long_first[..1], short),
+        ]
+    }) {
+        let requests = RunRequests::new(policy, Some(subjects));
+        let handle = ArchiveHandle::new(
+            encoding,
+            ArchiveRequest {
+                program: "blastn",
+                application: "blastn",
+                service: "megablast",
+                algorithm: Vec::new(),
+                database: None,
+                subjects: None,
+                step_number: None,
+            },
+            OptionsHandle::default(),
+        );
+        let written = |room| {
+            let mut device = Device {
+                room,
+                ..Device::default()
+            };
+            write_batch(&handle, &requests, queries, &mut device);
+            device
+        };
+        let whole = written(usize::MAX);
+        assert!(whole.failed.passes.is_empty(), "{encoding:?}");
+        assert!(whole.bytes.len() > 400_000, "{encoding:?}");
+        for room in [100_000, whole.bytes.len() / 2, whole.bytes.len() - 5000] {
+            let failed = written(room);
+            let took = failed.insertions.len();
+            assert_eq!(failed.insertions, whole.insertions[..took], "{encoding:?}");
+            assert!(
+                failed.bytes.len() + whole.insertions[took] > room,
+                "{encoding:?}: {room}"
+            );
+            let [pass] = &failed.failed.passes[..] else {
+                panic!("{encoding:?}: {} passes", failed.failed.passes.len());
+            };
+            let pieces: Vec<usize> = pass.pieces.iter().map(|piece| piece.size).collect();
+            assert_eq!(pieces, whole.insertions, "{encoding:?}");
+            assert!(pass.bytes == whole.bytes, "{encoding:?}: the bytes differ");
+            assert!(pass.most <= 80_000, "{encoding:?}: held {}", pass.most);
+        }
+    }
 }
 
 /// The archive of a `-subject` search writes the Bioseq of every subject record in its slot, and

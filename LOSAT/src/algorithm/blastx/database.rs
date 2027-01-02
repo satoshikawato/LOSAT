@@ -38,6 +38,7 @@ use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::report::blast_xml::HitTaxonomy;
 use crate::report::db_subject::ParsedSubject;
 use crate::report::pairwise::PairwiseDatabase;
+use crate::report::subject_titles::SubjectTitle;
 use crate::report::tabular::SubjectFetch;
 use crate::seqdb::{SeqDb, SeqType};
 
@@ -602,13 +603,12 @@ pub(super) fn too_long(what: impl std::fmt::Display, length: usize, app: &str) -
 }
 
 /// The reported sequences of one query batch, by rank (their order of ordinal ids): the
-/// records the report writers index (`gnl|BL_ORD_ID|n`, the stored title, the letters of
-/// the stored bytes), the stored titles, and the tabular ids when a tabular format is
-/// written.
+/// records the report writers index (`gnl|BL_ORD_ID|n`, the letters of the stored bytes, no
+/// title), the stored titles, and the tabular ids when a tabular format is written.
 #[derive(Default)]
 pub(crate) struct ReportedSubjects {
     records: Vec<FastaRecord>,
-    titles: Vec<Arc<[u8]>>,
+    titles: Vec<SubjectTitle>,
     /// `None` where the lookup fails (`common::tabular::SubjectId`).
     tabular_ids: Vec<Option<String>>,
     /// The ordinal id of each rank, ascending.
@@ -679,7 +679,7 @@ struct ReportedTabular {
 /// id: `None` for a listed sequence that no report shows; the sequences with parsed Seq-ids; the
 /// sources from which NCBI makes the others' empty stored titles (only those not `Unnamed`).
 pub(crate) struct BatchTitles {
-    listed: BTreeMap<usize, Option<Arc<[u8]>>>,
+    listed: BTreeMap<usize, Option<SubjectTitle>>,
     parsed: BTreeMap<usize, Arc<ParsedSubject>>,
     sources: BTreeMap<usize, crate::report::defline::SourceTaxname>,
     /// The batch's distinct subjects with a Seq-align, in the order of their first reads (as
@@ -842,7 +842,7 @@ impl ReportedSubjects {
     ) -> Result<BatchTitles> {
         // Every listed subject gets a record (the tabular writer looks its list's subject
         // up before it filters the HSPs); only the reported ones have their titles kept.
-        let mut listed: BTreeMap<usize, Option<Arc<[u8]>>> = BTreeMap::new();
+        let mut listed: BTreeMap<usize, Option<SubjectTitle>> = BTreeMap::new();
         let mut parsed: BTreeMap<usize, Arc<ParsedSubject>> = BTreeMap::new();
         // The sources of the empty stored titles that NCBI makes from them.
         let mut sources: BTreeMap<usize, crate::report::defline::SourceTaxname> = BTreeMap::new();
@@ -922,7 +922,7 @@ impl ReportedSubjects {
                             if stored.source != crate::report::defline::SourceTaxname::Unnamed {
                                 sources.insert(list.oid, stored.source);
                             }
-                            listed.insert(list.oid, Some(Arc::from(stored.title)));
+                            listed.insert(list.oid, Some(stored.title.into()));
                         }
                         shared::ReportedHeader::Parsed(subject) => {
                             match shared::check_reported_title(
@@ -944,7 +944,7 @@ impl ReportedSubjects {
                                 }
                                 Ok(()) => {}
                             }
-                            listed.insert(list.oid, Some(Arc::from(subject.first_title())));
+                            listed.insert(list.oid, Some(SubjectTitle::from(&subject)));
                             parsed.insert(list.oid, subject);
                         }
                     }
@@ -1046,7 +1046,7 @@ impl ReportedSubjects {
             // Whether a report reads the subject: the checks of the reports' reads are its alone;
             // NCBI's prefetch loads the others too.
             let read_here = !past_cut.contains(&oid);
-            let title = title.clone().unwrap_or_else(|| Arc::from(&b""[..]));
+            let title = title.clone().unwrap_or_else(SubjectTitle::empty);
             let source = sources.remove(&oid).unwrap_or_default();
             if read_here && shown && !parsed.contains_key(&oid) && pairwise {
                 shared::check_shown_protein_title(
@@ -1168,7 +1168,8 @@ impl ReportedSubjects {
             let db_oid = database.db.oid(ordinal);
             reported.records.push(FastaRecord {
                 internal_id: db_oid.fasta_id(),
-                title: title.to_vec(),
+                // Every writer reads a database sequence's title in `titles` (`stored_titles`).
+                title: Vec::new(),
                 sequence: encoded
                     .iter()
                     .map(|&residue| NCBISTDAA_TO_AMINOACID[usize::from(residue)])
@@ -1717,7 +1718,7 @@ impl ReportedSubjects {
     }
 
     /// The stored titles by rank (the outfmt 0 alignment headings).
-    pub(crate) fn stored_titles(&self) -> &[Arc<[u8]>] {
+    pub(crate) fn stored_titles(&self) -> &[SubjectTitle] {
         &self.titles
     }
 

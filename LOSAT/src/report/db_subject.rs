@@ -89,7 +89,7 @@ pub struct ParsedSubject {
     /// (`found`, refused by `fetched`), the sequence that it gives first where that is another
     /// one, the header with a UTF8String that it reads (`scope_utf8_read`), and in an API call
     /// after the first the holders listed from the database ([`ScopeResolution`]).
-    resolution: ScopeResolution,
+    resolution: HeldResolution,
     /// Whether NCBI's data loader does not serve this sequence for its Seq-align id although
     /// its lookup gives it (`scope_finds_none`).
     scope_finds_none: bool,
@@ -120,8 +120,8 @@ pub struct ParsedSubject {
     listed_by: ListedBy,
     /// `tabular_saccver`, kept for the reports of later query batches.
     saccver: std::sync::OnceLock<Option<std::sync::Arc<[u8]>>>,
-    /// `reported_keys`, made at the first report that asks.
-    reported_keys: std::sync::OnceLock<crate::seqid::relation::ReportedKeys>,
+    /// `reported_keys`, made at the first report that asks (boxed: most runs ask none).
+    reported_keys: std::sync::OnceLock<Box<crate::seqid::relation::ReportedKeys>>,
     /// `skipped_id`, made at the first line that asks.
     skipped_id: std::sync::OnceLock<Vec<u8>>,
     /// The titles that NCBI generates of a Bioseq of the request from the whole Bioseq (its own
@@ -148,9 +148,9 @@ const _: () = assert!(
             == 2 * std::mem::size_of::<usize>()
 );
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 712);
+const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 344);
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 424);
+const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 200);
 
 /// A `-subject` record ([`ParsedSubject::of_record`]), in one field of its subject.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -411,13 +411,62 @@ pub struct ScopeResolution {
     /// (`FoundInstead::Sequence`: its blob registers its own lines, `ParsedSubject::shown_keys`).
     pub gives_keys: Option<std::sync::Arc<BlobKeys>>,
     /// Whether NCBI's data loader keeps the sequence that the lookup gives where its record
-    /// differs and what it builds of it (`FoundInstead::Sequence`; [`GivenBuild`]). One field, so a subject keeps no more
-    /// bytes than before line DBID hr-2a's review 3 M2 (max RSS with the prefetch off, 200,000
-    /// subjects).
+    /// differs and what it builds of it (`FoundInstead::Sequence`; [`GivenBuild`]).
     pub gives_build: GivenBuild,
     pub utf8: Option<crate::seqdb::VolumeRecord>,
     pub unrecorded: ScopeHolders,
 }
+
+impl ScopeResolution {
+    /// The lookup gives the subject itself, and reads no header with a UTF8String.
+    const ITSELF: Self = Self {
+        found: None,
+        gives: None,
+        gives_keys: None,
+        gives_build: GivenBuild::Unread,
+        utf8: None,
+        unrecorded: ScopeHolders {
+            loader: Holders::Listed(Vec::new()),
+            scope: Holders::Listed(Vec::new()),
+        },
+    };
+}
+
+/// A subject's [`ScopeResolution`], allocated only where the lookup gives something to keep:
+/// nearly every reported subject is the sequence that its lookup gives, and a run holds one record
+/// for each until its report is written.
+#[derive(Clone, Debug, Default)]
+struct HeldResolution(Option<Box<ScopeResolution>>);
+
+impl From<ScopeResolution> for HeldResolution {
+    fn from(resolution: ScopeResolution) -> Self {
+        Self((resolution != ScopeResolution::ITSELF).then(|| Box::new(resolution)))
+    }
+}
+
+impl std::ops::Deref for HeldResolution {
+    type Target = ScopeResolution;
+
+    #[inline]
+    fn deref(&self) -> &ScopeResolution {
+        static ITSELF: ScopeResolution = ScopeResolution::ITSELF;
+        self.0.as_deref().unwrap_or(&ITSELF)
+    }
+}
+
+impl std::ops::DerefMut for HeldResolution {
+    fn deref_mut(&mut self) -> &mut ScopeResolution {
+        self.0.get_or_insert_default()
+    }
+}
+
+impl PartialEq for HeldResolution {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
+impl Eq for HeldResolution {}
 
 /// LOSAT's words for a sequence whose blob the data loader holds for a Seq-align id, and whose
 /// Bioseq the scope does not find by it.
@@ -5713,7 +5762,8 @@ impl ParsedSubject {
     /// (`None`: the Seq-align id that NCBI's search programs give it, `DeflineSet::alignment_id`):
     /// blast_formatter's loads by the ids that an archive holds, a Seq-align's subject id or a
     /// query location's id, which can be another line's.
-    pub fn of_seq_align_id(set: DeflineSet, id: Option<&ParsedSeqId>) -> Result<Self, String> {
+    pub fn of_seq_align_id(mut set: DeflineSet, id: Option<&ParsedSeqId>) -> Result<Self, String> {
+        set.release_unused();
         if set
             .deflines
             .iter()
@@ -5751,7 +5801,7 @@ impl ParsedSubject {
             described_id: None,
             molecule: None,
             unfetchable,
-            resolution: ScopeResolution::default(),
+            resolution: HeldResolution::default(),
             scope_finds_none: lookup == Some(HandleLookup::NoBioseq),
             own_build: OwnBuild::throwing(lookup == Some(HandleLookup::Throws)),
             sequence: None,
@@ -5801,7 +5851,7 @@ impl ParsedSubject {
             described_id: None,
             molecule: holder.molecule,
             unfetchable: false,
-            resolution: ScopeResolution::default(),
+            resolution: HeldResolution::default(),
             scope_finds_none: false,
             own_build: OwnBuild::Built,
             sequence: holder.sequence,
@@ -5976,7 +6026,7 @@ impl ParsedSubject {
             described_id: None,
             molecule: None,
             unfetchable: false,
-            resolution: ScopeResolution::default(),
+            resolution: HeldResolution::default(),
             scope_finds_none: false,
             own_build: OwnBuild::Built,
             sequence: None,
@@ -6034,7 +6084,7 @@ impl ParsedSubject {
             described_id: None,
             molecule: None,
             unfetchable: false,
-            resolution: ScopeResolution::default(),
+            resolution: HeldResolution::default(),
             scope_finds_none: true,
             own_build: OwnBuild::Built,
             sequence: None,
@@ -6120,7 +6170,7 @@ impl ParsedSubject {
     /// The subject with `resolution`, what NCBI's lookup of the Seq-align id gives
     /// ([`ScopeResolution`]; `common::database::HeaderReader::resolution`).
     pub fn resolved(mut self, resolution: ScopeResolution) -> Self {
-        self.resolution = resolution;
+        self.resolution = resolution.into();
         self
     }
 
@@ -6598,7 +6648,7 @@ impl ParsedSubject {
     /// (`common::database::batch_prefetch`).
     pub fn loaded_as_itself(&self) -> Self {
         Self {
-            resolution: ScopeResolution::default(),
+            resolution: HeldResolution::default(),
             ..self.clone()
         }
     }
@@ -6616,7 +6666,8 @@ impl ParsedSubject {
                 gives: Some(holder),
                 gives_build: GivenBuild::Registered(length),
                 ..ScopeResolution::default()
-            },
+            }
+            .into(),
             ..self.clone()
         }
     }
@@ -6821,8 +6872,10 @@ impl ParsedSubject {
     pub fn loaded_by_domain(&self) -> Self {
         let mut subject = self.clone();
         subject.own_build = OwnBuild::Built;
-        subject.resolution.found = None;
-        subject.resolution.gives_build = GivenBuild::default();
+        if let Some(held) = subject.resolution.0.as_deref_mut() {
+            held.found = None;
+            held.gives_build = GivenBuild::default();
+        }
         subject
     }
 
@@ -6833,7 +6886,9 @@ impl ParsedSubject {
     pub fn thrown_by_domain(&self, found: Option<FoundInstead>) -> Self {
         let mut subject = self.loaded_by_domain();
         subject.own_build = OwnBuild::throwing(found.is_none());
-        subject.resolution.found = found;
+        if found.is_some() {
+            subject.resolution.found = found;
+        }
         subject
     }
 
@@ -7899,7 +7954,10 @@ impl ParsedSubject {
     /// (`seqid::relation::ReportedKeys` of the Seq-align id and the display id), made once.
     pub(crate) fn reported_keys(&self) -> &crate::seqid::relation::ReportedKeys {
         self.reported_keys.get_or_init(|| {
-            crate::seqid::relation::ReportedKeys::of(&self.alignment_id, self.display_id())
+            Box::new(crate::seqid::relation::ReportedKeys::of(
+                &self.alignment_id,
+                self.display_id(),
+            ))
         })
     }
 

@@ -7362,7 +7362,14 @@ Scheduling (each value computed by one thread with the original function; order 
   `the_last_overflow_chain_is_copied_exactly`; `tests/scan_byte_copy_hold.rs`: tblastn, tblastx and blastx reports of `=0`
   at one and two threads; `tests/tblastn_scan_byte.rs` `the_two_step_copy_changes_no_report`, and `twos=` in the `[X_STATS]
   TBNSCANBYTE` line counts the scan calls that took it). Where: the vector forms (platform); no rule on size or threads.
-  @MEASURED@
+  Measured 2027-01-02, one thread, GitHub's runners (arm64: Neoverse N2 and V3; x86-64: AMD EPYC 7763 and 9V74, Intel Xeon
+  6973P-C, 6975P-C and 8573C), paired rounds against dev edff333742, every output the same bytes, wall time: proteins
+  against the fly genome, tblastn `-db`: 4 x0.96 on arm64 and x0.90 to 0.92 on x86-64, 16 x0.85 to 0.86 and x0.81 to 0.82,
+  64 x0.95 and x0.94 to 0.95, one x1.00 and x0.99 to 1.00; 40 proteins against E. coli EDL933 x0.98 and x0.97 to 0.99, one
+  x0.99 to 1.00 on both. blastx against a protein database: 1,500 bases x0.91 and x0.83 to 0.85; five such queries x0.98 and
+  x1.00, 10,000 bases x0.99 and x1.00, 50,000 bases x0.99 and x1.00; 300 bases x1.01 on Neoverse N2 (65 ms; 2.3 % more
+  instructions) and x0.98 on x86-64. tblastx on x86-64 (arm64 keeps NCBI's loop): AP027131 x AP027133 and 50,000 bases
+  against EDL933 x0.98 to 0.99. Max RSS x0.992 to 1.013: 128 KB more of the program file's pages, with `=0` too.
 - `LOSAT_X_LISTSTEP=1` tblastn, tblastx, blastx (speed; in the strict set from the pull request that added it, 2026-11-23;
   `=0` turns it off; `tblastx/x_scan_byte_vector.rs` `list_mask`, `X_MASK_POS`, `opaque_entry`, `opaque_bits`,
   `X_LIST_STEP`; `x_scan_byte_lanes.rs` `put_lanes16`, `bits_set`): the vector candidate stage of the scan on presence

@@ -1693,10 +1693,17 @@ fn build_mb_lookup(
     };
     let mut next_pos = if x_csr_layout {
         Vec::new()
-    } else if x_h24 {
-        vec![0u32; x_mb_narrow::words_for(max_query_offset + 1)]
     } else {
-        vec![0u32; max_query_offset + 1]
+        let x_next_words = if x_h24 {
+            x_mb_narrow::words_for(max_query_offset + 1)
+        } else {
+            max_query_offset + 1
+        };
+        x_mb_lut_keep::chains(
+            x_next_words,
+            x_resident,
+            x_mb_lookup_par::pool_threads().is_some(),
+        )
     };
     let mut pv_array = vec![0u32; pv_size];
     const K_COMPRESSION_FACTOR: usize = 2048;
@@ -2238,11 +2245,12 @@ pub(crate) fn build_disc_mb_lookup_kept(
     // EXPERIMENT (LOSAT_X_MBLUTKEEP): a one-template table's heads from the batch loop's keep (its
     // first `hashsize` cells, every one 0; `Keep::take`), given back when the table drops.
     let x_keep = x_keep.filter(|_| !two_templates);
-    let mut hashtable = match x_keep {
-        Some(keep) => keep.take(hashsize, x_disc_lookup_par::parts().is_some()).0,
-        None => vec![0u32; hashsize],
+    let x_on_pool = x_disc_lookup_par::parts().is_some();
+    let (mut hashtable, x_resident) = match x_keep {
+        Some(keep) => keep.take(hashsize, x_on_pool),
+        None => (vec![0u32; hashsize], false),
     };
-    let mut next_pos = vec![0u32; query_length + 1];
+    let mut next_pos = x_mb_lut_keep::chains(query_length + 1, x_resident, x_on_pool);
     let mut helper_array = vec![0u32; hashsize / K_COMPRESSION_FACTOR];
     let (mut hashtable2, mut next_pos2, mut helper_array2) = if two_templates {
         (

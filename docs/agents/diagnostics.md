@@ -4740,7 +4740,11 @@ Scheduling (each value computed by one thread with the original function; order 
   which a packed CSR of `LOSAT_X_BNCSRPACK` leaves unwritten (a fill that read such a page first mapped the zero page
   and copied it on its write, one TLB flush of every CPU of the search per page). The fill finds every cell of its
   table at 0, as in a fresh one, and every reader takes cells below the table's size, so every array and every report
-  is what it is without the switch; `next_pos`, `pv_array` and the counters are allocated as before. Where: only the
+  is what it is without the switch; `next_pos`, `pv_array` and the counters are allocated per batch, zeroed. Since
+  perf/spd-dc-keepchain the pool writes the zeros of `next_pos` (one element per query position) for every build on a
+  kept table that runs on a pool of two threads or more, where the array is below glibc's largest mmap threshold (32
+  MiB; `x_mb_lut_keep::chains`): glibc serves it from its heap after the first batches, and `calloc` cleared it on one
+  thread while the pool waited. A longer array is a new mapping, whose pages are zero already. Where: only the
   batch loop of `run_in_pool`, for the batches it searches itself and the query chunks of a split batch. Not the
   discontiguous tables of two templates, the PAIRPAR sub-lookups or the tests. It has no rule of its own (every build of
   the loop goes through the keep, a longer one by the growth above), so it is not recorded (`LOSAT_X_REACH`; class

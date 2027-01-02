@@ -66,12 +66,16 @@
 //! cell's head) and relies on `calloc`'s zeros; on a kept table every cell of the build's table is
 //! 0 before the fill starts (its cells that earlier builds wrote are set to 0, and no build writes
 //! past its own cells), so the fill sees what it sees in a fresh table and writes the same cells
-//! (the other arrays, `next_pos`, `pv_array` and the counters of `longest_chain`, are allocated as
-//! before). Every reader takes cells by a word's index, below `1 << 2 * lut_word_length` (the
+//! (the other arrays, `next_pos`, `pv_array` and the counters of `longest_chain`, are allocated
+//! per batch, zeroed). Every reader takes cells by a word's index, below `1 << 2 * lut_word_length` (the
 //! table's cells), and the table given out ends there. A CSR build writes 0 to the elements of its
 //! `offsets` before it counts the positions into them and reads no element it has not written
 //! (`x_dc_csr::build`), so a kept buffer gives the CSR of a fresh one. No floating-point operation
 //! is involved.
+//!
+//! The chains (`next_pos`, one element per query position) are allocated and freed per batch, as
+//! NCBI does, so no batch's traceback holds them. Their zeros are written by the pool where the
+//! allocator would write them on one thread (`chains`).
 //!
 //! The prefault round. On a kept table the round of LOSAT_X_MBLUTPREFAULT does not run: it exists
 //! to map the pages of a fresh table by writing them before the fill reads them (its module
@@ -188,6 +192,8 @@
 use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+
+use crate::utils::x_mapped::X_MAPPED_BYTES;
 
 /// No NCBI counterpart: LOSAT_X_MBLUTKEEP (read once).
 fn on() -> bool {
@@ -403,6 +409,22 @@ pub(super) fn qs_buffer(kept: Option<Vec<u32>>, len: usize) -> Vec<u32> {
     QS_FRESH.fetch_add(1, Ordering::Relaxed);
     drop(qs);
     Vec::with_capacity(len)
+}
+
+/// The `next_pos` of a table of chains: `len` zeros, as NCBI's `calloc` gives them. A later build of
+/// the loop (`later`: its heads are the kept table) whose array glibc serves from its heap gets
+/// memory that the batch before left, which `calloc` clears on the calling thread while the pool
+/// waits: there the pool's threads write the zeros (`on_pool`). The first build's array, and one
+/// past glibc's largest mmap threshold, is a new mapping, whose pages are zero and stay untouched
+/// until a link is written: those come from `calloc`.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:685,979
+pub(super) fn chains(len: usize, later: bool, on_pool: bool) -> Vec<u32> {
+    if later && on_pool && std::mem::size_of::<u32>() * len < X_MAPPED_BYTES {
+        zeroed(Vec::with_capacity(len), len, true)
+    } else {
+        vec![0; len]
+    }
 }
 
 /// `table` as one of `cells` elements, each 0, in its room (`cells` at most), written with the pool's

@@ -496,3 +496,90 @@ fn a_later_batch_saves_the_pssm_of_its_first_query() {
     batches_of_the_whole(&search, records.inputs(), "the PSSM");
     assert!(pssm() == whole, "another query's PSSM");
 }
+
+/// A later batch writes each hit as the record that it is aligned to, as the one search of all
+/// queries does, in psiblast and deltablast, with rounds and without: a sequence of the database with
+/// the id that the run makes for its third query (`lcl|Query_3`; the batch of the second and the
+/// third query, and the third one's own, number their queries from 1), and two sequences of one id
+/// in two databases, whose loads by the batches before a batch does not see.
+#[test]
+fn a_later_batch_writes_each_hit_as_its_own_record() {
+    let test = "a_later_batch_writes_each_hit_as_its_own_record";
+    if !in_child(module_path!(), test, &[("BATCH_SIZE", "150")]) {
+        return;
+    }
+    let directory = TempDir::new("own_records_of_batches");
+    let subjects = read("subj_serpin.faa");
+    let letters: Vec<String> = subjects
+        .split('>')
+        .skip(1)
+        .map(|record| record.split('\n').skip(1).collect())
+        .collect();
+    let made = |name: &str, records: &[(&str, usize)]| {
+        let fasta: String = (records.iter())
+            .map(|(defline, number)| format!(">{defline}\n{}\n", letters[*number]))
+            .collect();
+        let path = directory.join(name).to_string_lossy().into_owned();
+        let argv = [
+            "-in",
+            "-",
+            "-dbtype",
+            "prot",
+            "-parse_seqids",
+            "-title",
+            "t",
+        ];
+        crate::api::run_makeblastdb(
+            &[&argv[..], &["-out", &path]].concat(),
+            &mut fasta.as_bytes(),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .expect(name);
+        path
+    };
+    let generated = made("generated", &[("lcl|Query_3 a", 0), ("lcl|Query_2 b", 1)]);
+    let first = made("first", &[("gb|DUP00009.1| a", 0)]);
+    let pair = format!("{first} {}", made("second", &[("gb|DUP00009.1| b", 1)]));
+    let serpin = read("q_serpin.faa");
+    let (_, serpin) = serpin.split_once('\n').expect("a title");
+    let query = format!(">q1\n{serpin}>q2\n{}\n>q3\n{serpin}", &serpin[..120]);
+    let query = read_fasta(Program::Deltablast, Role::Query, query.as_bytes()).expect("queries");
+    for rounds in ["1", "2"] {
+        let options = ["-num_iterations", rounds];
+        let psiblast = validate(Program::Psiblast, &options).expect("the options");
+        for (program, search, count) in [
+            ("psiblast", psiblast, 3),
+            (
+                "deltablast",
+                search(&options),
+                if rounds == "1" { 2 } else { 3 },
+            ),
+        ] {
+            for (database, ids) in [
+                (&generated, ["Query_3", "Query_2"]),
+                (&pair, ["DUP00009.1"; 2]),
+            ] {
+                let case = format!("{program}, {rounds} rounds, {database}");
+                let batches =
+                    batches_of_the_whole(&search, Inputs::database(&query, database), &case);
+                assert_eq!(batches.len(), count, "{case}");
+                // The third query has each sequence, its id and its letters.
+                for (id, letters) in ids.into_iter().zip(&letters) {
+                    let of_sequence = |hsp: &&HspRecord| {
+                        let row = hsp.subject_aligned.as_deref().expect("the letters");
+                        hsp.q_idx == 2
+                            && letters.contains(&row.replace('-', "").to_ascii_uppercase())
+                    };
+                    let hsps = batches.iter().flat_map(|batch| &batch.hsps);
+                    let own: Vec<_> = hsps.filter(of_sequence).collect();
+                    assert!(!own.is_empty(), "{case}: {id}");
+                    for hsp in own {
+                        assert_eq!(hsp.subject_id.to_string_lossy(), id, "{case}");
+                        assert_eq!(hsp.subject_length, letters.len(), "{case}");
+                    }
+                }
+            }
+        }
+    }
+}

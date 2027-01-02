@@ -19,7 +19,8 @@
 //! deltablast writes no archive after another format's search: the library searches for it apart
 //! from every other format (`api::run::call_groups`), and its command line writes one format. Its
 //! archive alone, whose posts its run of two rounds makes at the prefetch where the prefetch's limit
-//! is `INT_MAX`, is checked on the command line (`deltablast_archive_posts_where_ncbi_does`).
+//! is `INT_MAX`, is checked on the command line
+//! (`deltablast_archive_posts_where_its_hits_are_read`).
 
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -268,22 +269,24 @@ const DELTABLAST_RPSDB: &str = "tests/db_search/delta/deltatest";
 /// `-num_iterations`, `PRE_FETCH_SEQS_LIMIT` (unset, or `INT_MAX`), the number of archives the
 /// output holds and the indices of the archives that hold the warning, as NCBI BLAST+ 2.17.0
 /// writes them. One round writes one archive, which holds the warning of its reads. Two rounds
-/// write an archive of each query's each round (q0's two, then q1's two): with the limit unset
-/// the archive alone does not prefetch, and the read of q1's Seq-aligns posts the warning in
-/// q1's first archive; at `INT_MAX` q0's prefetch posts it in q0's first archive.
+/// write an archive of each query's each round (q0's two, then q1's two), and the read of q1's hit,
+/// OID 0, posts the warning in q1's first archive, whether the archive alone prefetches (`INT_MAX`)
+/// or not: q0's prefetch reads q0's own hit, OID 1. NCBI's prefetch looks that hit up by its id,
+/// which OID 0 has too, and posts OID 0's warning in q0's first archive; with another id for OID 1
+/// it posts where LOSAT does (probe `t1/ncbi.sh` of line RG-ID, 2027-01-03).
 const DELTABLAST_RUNS: [(&str, Option<&str>, usize, &[usize]); 4] = [
     ("1", None, 1, &[0]),
     ("1", Some("2147483647"), 1, &[0]),
     ("2", None, 4, &[2]),
-    ("2", Some("2147483647"), 4, &[0]),
+    ("2", Some("2147483647"), 4, &[2]),
 ];
 
-/// deltablast's archive on the command line (`DELTABLAST_RUNS`): the warning in the archive where
-/// NCBI's run puts it, once, and once on the diagnostics. The blastp engine writes deltablast's
+/// deltablast's archive on the command line (`DELTABLAST_RUNS`): the warning in the archive of the
+/// query whose hit's own header makes it, once, and once on the diagnostics. The blastp engine writes deltablast's
 /// posts as it makes them (`posts_as_made`), and the archive saves a prefetch's posts only where
 /// a run of the archive alone prefetches too (`ResolvedBlastpArgs::archive_prefetches`).
 #[test]
-fn deltablast_archive_posts_where_ncbi_does() {
+fn deltablast_archive_posts_where_its_hits_are_read() {
     let (_, database, queries) = PROGRAMS[0];
     let query: Vec<u8> = queries
         .iter()

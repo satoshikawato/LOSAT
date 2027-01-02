@@ -231,8 +231,7 @@ pub fn read_input_file(role: Role, path: &std::path::Path) -> Result<Vec<u8>, Er
 /// and `-subject` files: the records that `read_fasta` gives, and with `-parse_deflines` in the
 /// search's argv the ids of their deflines. The subjects come first, in one scope of ids with the
 /// queries, as NCBI reads them: a query and a subject with one id are one sequence to the reports
-/// (not in `blastn`, `blastp`, `blastx` and `tblastx`, which show each hit as the subject that was
-/// hit).
+/// in `tblastn` alone: the other programs show each hit as the subject that was hit.
 ///
 /// A search with `-parse_deflines` takes its records from here; a search of a database gives no
 /// subject bytes. Returns `(query, subject)`: every query record, or the reader's error
@@ -355,9 +354,9 @@ impl InputRecords {
     /// searched against several subject sets. Each side keeps the options of its reading, which
     /// the search checks. The ids of the readings stay behind, as with [`Inputs::new`]: under
     /// `-parse_deflines` the search reads the records as one reading of both reads them (a query
-    /// that a subject record finds with other contents is refused where the search meets it, but in
-    /// `blastn`, `blastp`, `blastx` and `tblastx`; a query of a subject record's defline and letters
-    /// is one record with it). The records of one reading are searched with
+    /// that a subject record finds with other contents is refused where the search meets it, in
+    /// `tblastn` alone; a query of a subject record's defline and letters is one record with it).
+    /// The records of one reading are searched with
     /// [`inputs`](InputRecords::inputs).
     pub fn against<'a>(&'a self, subject: &'a InputRecords) -> Inputs<'a> {
         Inputs {
@@ -883,18 +882,10 @@ fn refuse_subject_finds(
 // No NCBI counterpart: NCBI's reports read the record that its scope finds by the hit's id.
 /// Whether the reports of `program` show each hit as the record that it is aligned to, whatever
 /// other record has its id (PD-LOSAT-NCBI-DEFECTS, line RG-ID): a query's id on a `-subject` record
-/// then decides nothing, and no query is refused for it. A program joins as its engine takes that
-/// form; the function goes with the last one.
+/// then decides nothing, and no query is refused for it. Every program but TBLASTN; the function
+/// goes when its engine takes that form.
 fn hits_are_own_records(program: Program) -> bool {
-    matches!(
-        program,
-        Program::Blastn
-            | Program::Blastp
-            | Program::Blastx
-            | Program::Rpsblast
-            | Program::Rpstblastn
-            | Program::Tblastx
-    )
+    !matches!(program, Program::Tblastn)
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at

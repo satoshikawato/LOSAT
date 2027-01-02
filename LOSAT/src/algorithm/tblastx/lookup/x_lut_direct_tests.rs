@@ -269,6 +269,18 @@ fn tblastx_and_tblastn_tables_of_other_matrices_and_word_lengths_equal_the_chain
                     x_tbx_build_lookup(&queries, threshold, &params, true, matrix, word_length);
                 x_assert_same_table_as(&format!("TBLASTX {label}:"), &got, &reference);
                 x_assert_same_contexts(&contexts, &ref_contexts);
+                // The builders without chains decline none of TBLASTN's tables.
+                assert!(
+                    x_table_without_chains(
+                        x_bp_prepared_query(&queries, TableWords::All, false, matrix, word_length),
+                        threshold,
+                        matrix,
+                        word_length,
+                        None
+                    )
+                    .is_ok(),
+                    "TBLASTN {label}: declined"
+                );
                 let reference = build_ncbi_lookup_for_profile(
                     &queries,
                     threshold,

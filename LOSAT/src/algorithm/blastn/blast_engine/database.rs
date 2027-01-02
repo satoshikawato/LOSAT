@@ -629,8 +629,7 @@ fn x_done_listed(stored: XListedLetters<'_>) {
     }
 }
 
-/// With LOSAT_X_BNMAPPED, gives letters of `x_blastna_whole` or of the `-ungapped` re-evaluation
-/// (`run::x_letters_room`) back to `utils::x_mapped::X_BYTES`.
+/// With LOSAT_X_BNMAPPED, gives letters of `x_blastna_whole` back to `utils::x_mapped::X_BYTES`.
 pub(super) fn x_done_bytes(mut bytes: Vec<u8>) {
     if super::x_bn_mapped() {
         super::x_bn_mapped_reach(bytes.len());
@@ -2496,22 +2495,24 @@ fn x_blastna_whole(
 /// extension met a fence, or passed an end of the first ranges where NCBI traces several lists in
 /// turn. Those are traced once more, all at once on the whole sequence or list by list, on the
 /// first ranges until one meets a fence, that one and the later ones on the whole sequence
-/// (`x_tb_range_print_summary`). Counted only where LOSAT_X_BNTBRANGELOG is `1`
-/// (`x_tb_range_log`).
+/// (`x_tb_range_print_summary`). Of a subject set's record (`traceback_subject::trace_record`) the
+/// ranges are what its buffer holds, and its second trace is the one on the whole record. Counted
+/// only where LOSAT_X_BNTBRANGELOG is `1` (`x_tb_range_log`).
 static X_TB_RANGE_COUNTS: [std::sync::atomic::AtomicU64; 9] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 9];
 
 /// No NCBI counterpart: whether LOSAT_X_BNTBRANGELOG is `1` (read once): only then are the
 /// sequences of LOSAT_X_BNTBRANGE counted and their line printed.
-fn x_tb_range_log() -> bool {
+pub(super) fn x_tb_range_log() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("LOSAT_X_BNTBRANGELOG").is_some_and(|v| v == "1"))
 }
 
 /// Counts a sequence of `length` bases traced on `ranges`, after a fence on `again` (`held`: the
 /// bases that the buffer of each held), and where that trace did not stand on the whole sequence
-/// (`whole`; with several lists perhaps only the later ones).
-fn x_tb_range_count(
+/// (`whole`; with several lists perhaps only the later ones; of a subject set's record `again` is the
+/// whole record, and `whole` is set with it).
+pub(super) fn x_tb_range_count(
     length: usize,
     ranges: &[(usize, usize)],
     again: Option<&[(usize, usize)]>,
@@ -2756,7 +2757,10 @@ pub(super) fn read_titles(
             }
             let title = shared::read_own_header(
                 &headers,
-                (titles, records),
+                (
+                    &|first| shared::titled_parsed(titles, first as usize),
+                    records,
+                ),
                 hsp_list.oid,
                 query,
                 database.program,

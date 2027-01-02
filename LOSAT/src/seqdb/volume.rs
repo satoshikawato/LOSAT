@@ -872,18 +872,12 @@ impl Volume {
     }
 
     /// EXPERIMENT (LOSAT_X_BNDBSMALL): `block_end` for a list of consecutive blocks
-    /// (`SeqDb::x_next_blocks`): the sequence offsets from `first` on are read `entries` at a time
+    /// (`SeqDb::x_next_blocks`, `BlockLister`): the sequence offsets from `first` on are read `entries` at a time
     /// into `window` and kept for the blocks after it, where `x_read_block_end` reads two entries
     /// and a window of its own for every block. A block that passes the end of a window that
     /// starts at `first` is cut by `x_read_block_end`. The end is the one `block_end` gives
-    /// (the same comparisons on the same entries); a read error leaves `window` empty.
-    #[cfg(any(
-        test,
-        all(
-            feature = "parallel",
-            any(not(target_arch = "wasm32"), feature = "wasm-threads")
-        )
-    ))]
+    /// (the same comparisons on the same entries) where the entries can be read; a read error
+    /// leaves `window` empty.
     pub(super) fn x_listed_block_end(
         &self,
         first: u32,
@@ -2938,31 +2932,30 @@ impl Volume {
 }
 
 /// EXPERIMENT (LOSAT_X_BNDBSMALL): sequence offsets of one volume from `first` on, kept by
-/// `SeqDb::x_next_blocks` for `Volume::x_listed_block_end`.
+/// `BlockLister` for `Volume::x_listed_block_end`.
 #[derive(Debug, Default)]
-#[cfg(any(
-    test,
-    all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    )
-))]
 pub(super) struct XOffsetWindow {
     first: u32,
     offsets: Vec<u32>,
 }
 
-#[cfg(any(
-    test,
-    all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    )
-))]
 impl XOffsetWindow {
     /// Whether the window holds the offset of `oid`.
-    fn holds(&self, oid: u32) -> bool {
+    pub(super) fn holds(&self, oid: u32) -> bool {
         oid >= self.first && ((oid - self.first) as usize) < self.offsets.len()
+    }
+
+    /// The offsets of `first..=end` when the window holds them all.
+    #[cfg(any(
+        test,
+        all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        )
+    ))]
+    pub(super) fn held(&self, first: u32, end: u32) -> Option<&[u32]> {
+        (self.holds(first) && self.holds(end))
+            .then(|| &self.offsets[(first - self.first) as usize..=(end - self.first) as usize])
     }
 }
 
@@ -3280,17 +3273,27 @@ pub(crate) struct XStoredLetters<'a> {
     packed: XPacked<'a>,
     length: usize,
     runs: std::borrow::Cow<'a, [AmbiguityRun]>,
+    /// Whether the runs are in order (`runs_in_order`) and no offset is negative as NCBI's `Int4`:
+    /// then a run writes only its own bases, and the runs over a range are found by binary search.
+    ordered: bool,
 }
 
 impl<'a> XStoredLetters<'a> {
+    fn new(packed: XPacked<'a>, length: usize, runs: std::borrow::Cow<'a, [AmbiguityRun]>) -> Self {
+        let last = runs.last().map_or(0, |run| run.offset);
+        let ordered = i32::try_from(last).is_ok() && runs_in_order(&runs);
+        Self {
+            packed,
+            length,
+            runs,
+            ordered,
+        }
+    }
+
     /// A sequence of `length` bases held as `packed` (four bases per byte from the high bits) with
     /// its ambiguity `runs` in stored order.
     pub(crate) fn held(packed: &'a [u8], length: usize, runs: &'a [AmbiguityRun]) -> Self {
-        Self {
-            packed: XPacked::Held(packed),
-            length,
-            runs: runs.into(),
-        }
+        Self::new(XPacked::Held(packed), length, runs.into())
     }
 
     /// The number of bases.
@@ -3304,6 +3307,8 @@ impl<'a> XStoredLetters<'a> {
     /// of the whole sequence with its region tests (`x_overlay_runs_in_ranges` without slices), so
     /// the bytes are the whole decode's (`SequenceBlock::nucleotide_blastna`) without its
     /// sentinels, and no fence stands beside them. It fails only where a read of the file does.
+    /// Of runs in order only those over the range are walked (a reader of many short ranges would
+    /// walk all of them for each).
     pub(crate) fn blastna_into(
         &self,
         from: usize,
@@ -3314,7 +3319,12 @@ impl<'a> XStoredLetters<'a> {
         if from == to {
             return Ok(());
         }
-        let (length, runs, ranges) = (self.length, &*self.runs, [(from, to)]);
+        let (length, mut runs, ranges) = (self.length, &*self.runs, [(from, to)]);
+        if self.ordered {
+            let end = |run: &AmbiguityRun| run.offset as usize + run.length as usize;
+            runs = &runs[runs.partition_point(|run| end(run) <= from)..];
+            runs = &runs[..runs.partition_point(|run| (run.offset as usize) < to)];
+        }
         let place = |at: usize| at - from;
         match self.packed {
             XPacked::InFile(packed) => {
@@ -3358,6 +3368,84 @@ impl BasePieces {
             }
         }
         Self { pieces }
+    }
+
+    /// The pieces that hold each of `spans` (`[from, to)`, in any order) and `pad` bases on both
+    /// sides of it, within a sequence of `length` bases: the runs of the blocks of 128 bases that
+    /// these have a base in. The spans are marked in a map of one bit a block, not listed and sorted:
+    /// one thread makes the pieces for every query batch, and of a long sequence there can be
+    /// thousands of spans. Two pieces are a block apart at least, so the tables of the finished
+    /// pieces take no more than the bases that they leave out.
+    pub fn around(
+        spans: impl IntoIterator<Item = (usize, usize)>,
+        pad: usize,
+        length: usize,
+    ) -> Self {
+        const BLOCK: usize = 128;
+        /// The first block from `at` on that is marked in `held` (`marked`) or is not; the end of
+        /// the map where there is none.
+        fn next(held: &[u64], at: usize, marked: bool) -> usize {
+            let mut from = !0u64 << (at % 64);
+            for (word, &bits) in held.iter().enumerate().skip(at / 64) {
+                let found = (if marked { bits } else { !bits }) & from;
+                if found != 0 {
+                    return word * 64 + found.trailing_zeros() as usize;
+                }
+                from = !0;
+            }
+            held.len() * 64
+        }
+        let mut held = vec![0u64; length.div_ceil(64 * BLOCK)];
+        for (from, to) in spans {
+            let (from, to) = (from.saturating_sub(pad), (to + pad).min(length));
+            if from >= to {
+                continue;
+            }
+            let (first, last) = (from / BLOCK, (to - 1) / BLOCK);
+            let (low, high) = (!0u64 << (first % 64), !0u64 >> (63 - last % 64));
+            if first / 64 == last / 64 {
+                held[first / 64] |= low & high;
+            } else {
+                held[first / 64] |= low;
+                held[first / 64 + 1..last / 64].fill(!0);
+                held[last / 64] |= high;
+            }
+        }
+        let mut before = 0;
+        let count = held.iter().map(|&bits| {
+            let starts = bits & !(bits << 1 | before);
+            before = bits >> 63;
+            starts.count_ones() as usize
+        });
+        let mut pieces = Vec::with_capacity(count.sum());
+        let (mut block, mut place) = (next(&held, 0, true), 0);
+        while block < held.len() * 64 {
+            let end = next(&held, block, false);
+            let (from, to) = (block * BLOCK, (end * BLOCK).min(length));
+            pieces.push((from, to, place));
+            place += to - from;
+            block = next(&held, end, true);
+        }
+        Self { pieces }
+    }
+
+    /// The pieces that have a letter at the places `[from, to)` of the buffer: the bases
+    /// `[from, to)` of each and the place of its first one, in order.
+    pub fn at_places(
+        &self,
+        from: usize,
+        to: usize,
+    ) -> impl Iterator<Item = (usize, usize, usize)> + '_ {
+        let first = self
+            .pieces
+            .partition_point(|piece| piece.2 + (piece.1 - piece.0) <= from);
+        let pieces = self.pieces[first..].iter().copied();
+        pieces.take_while(move |piece| piece.2 < to)
+    }
+
+    /// The bases `[from, to)` of each piece, in order.
+    pub fn iter(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.pieces.iter().map(|&(from, to, _)| (from, to))
     }
 
     /// The whole of a sequence of `length` bases.
@@ -3541,9 +3629,7 @@ impl NucleotideAmbiguity {
         runs: Vec<AmbiguityRun>,
         reach: Option<AmbiguityReach>,
     ) -> Self {
-        let ordered = runs.windows(2).all(|pair| {
-            u64::from(pair[0].offset) + u64::from(pair[0].length) <= u64::from(pair[1].offset)
-        });
+        let ordered = runs_in_order(&runs);
         let descend = !ordered && na8_runs_descend(&runs);
         Self {
             length,
@@ -3606,6 +3692,13 @@ impl NucleotideAmbiguity {
         let letter = &NCBI4NA_TO_IUPAC;
         x_overlay_runs_in_ranges(&self.runs, &slices, letters, place, end, letter, true);
     }
+}
+
+/// Whether `runs` are in increasing order of offset and do not overlap, as NCBI writes them.
+fn runs_in_order(runs: &[AmbiguityRun]) -> bool {
+    runs.windows(2).all(|pair| {
+        u64::from(pair[0].offset) + u64::from(pair[0].length) <= u64::from(pair[1].offset)
+    })
 }
 
 /// Writes the IUPAC letters of `runs` over `letters` (the bases `[from, to)`), a later run over
@@ -3812,10 +3905,19 @@ fn x_blastna_from_file(
 ) -> Result<(), SeqDbError> {
     // On the stack: a heap buffer of this size makes glibc merge its small free blocks
     // (`malloc_consolidate`).
-    let mut buffer = [0u8; X_PIECE];
+    let mut buffer = [std::mem::MaybeUninit::<u8>::uninit(); X_PIECE];
+    let mut set = 0;
     for (from, to, held) in x_packed_pieces(ranges, X_PIECE) {
         debug_assert!(to <= packed.stored);
+        // Only what the reads fill is set first, once: most runs of HSPs are short.
+        if set < to - from {
+            buffer[set..to - from].fill(std::mem::MaybeUninit::new(0));
+            set = to - from;
+        }
         let bytes = &mut buffer[..to - from];
+        // SAFETY: the first `set` bytes of `buffer` are written, `bytes` are among them, and
+        // `MaybeUninit<u8>` has the layout of `u8`.
+        let bytes = unsafe { &mut *(bytes as *mut [std::mem::MaybeUninit<u8>] as *mut [u8]) };
         packed
             .file
             .read_exact_at(bytes, packed.start + from as u64)?;
@@ -4584,11 +4686,7 @@ impl SequenceBlock {
         packed: XPacked<'a>,
     ) -> Result<XStoredLetters<'a>, SeqDbError> {
         let (length, runs) = self.nucleotide_stored(i)?;
-        Ok(XStoredLetters {
-            packed,
-            length,
-            runs: runs.into(),
-        })
+        Ok(XStoredLetters::new(packed, length, runs.into()))
     }
 
     // No NCBI counterpart: the formatter's letters of a database sequence (`CSeqVector`) as

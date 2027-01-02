@@ -193,8 +193,8 @@ impl LvSeeds {
     /// Tests only: the decisions of `s_BlastnDiagHashExtendInitialHit` that read the retrieve
     /// (module comment, (ii)), as the four callers take them from `last_hit` and `hit_saved` (`0`
     /// and `false` with no cell) before the seed is extended: rejected (`s_off_pos < last_hit`),
-    /// and if not, whether the two-hit branch runs (`two_hits && (hit_saved || s_end_pos >
-    /// last_hit + window_size)`, `s_end_pos = s_off_pos + word_length`).
+    /// and if not, whether the two-hit branch runs (`two_hits && (hit_saved || s_end_pos -
+    /// window_size > last_hit)`, `s_end_pos = s_off_pos + word_length`).
     #[cfg(test)]
     pub(super) fn decisions(
         &self,
@@ -204,8 +204,8 @@ impl LvSeeds {
         let (last_hit, _hit_len, hit_saved) = found.unwrap_or((0, 0, false));
         let rejected = (s_off_pos as i32) < last_hit;
         let s_end_pos_i32 = (s_off_pos + self.word_length) as i32;
-        let window_end = last_hit.wrapping_add(self.window_size as i32);
-        let branch = self.two_hits && (hit_saved || s_end_pos_i32 > window_end);
+        let branch =
+            self.two_hits && (hit_saved || s_end_pos_i32 - self.window_size as i32 > last_hit);
         (rejected, !rejected && branch)
     }
 }

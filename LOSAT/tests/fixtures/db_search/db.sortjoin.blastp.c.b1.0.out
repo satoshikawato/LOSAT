@@ -64,10 +64,28 @@ Length=187
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-1ABC Unknown                                                          209     9e-75
+1ABC title 0 line 0                                                   209     9e-75
 
 
-Sequence with id 1ABC no longer exists in database...alignment skipped
+>1ABC title 0 line 0
+Length=155
+
+ Score = 209 bits (532),  Expect = 9e-75, Method: Compositional matrix adjust.
+ Identities = 105/124 (85%), Positives = 106/124 (85%), Gaps = 7/124 (6%)
+
+Query  11   IYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTTLGTSYREDCTASARRPFDPYRP  70
+            IYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTTLGTSYREDCTASARRPFDPYRP
+Sbjct  23   IYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTTLGTSYREDCTASARRPFDPYRP  82
+
+Query  71   DHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKDQRMQINFKDDMDQCDWFHVRIGHMTHV  130
+            DHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKDQRMQI        C WF+  I     V
+Sbjct  83   DHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKDQRMQIG-------CVWFYPTIDWCLKV  135
+
+Query  131  WFWN  134
+             F N
+Sbjct  136  GFCN  139
+
+
 
 Lambda      K        H        a         alpha
    0.323    0.136    0.499    0.792     4.96 

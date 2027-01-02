@@ -250,8 +250,10 @@ pub(crate) struct CodedOnce {
     keep_case: bool,
     /// The tabular ids of the records, made at the first use (`FastaSubjects::tabular_ids`).
     ids: OnceLock<Vec<crate::algorithm::common::tabular::SubjectId>>,
-    /// The records as `-parse_deflines` reads them, by `-show_gis` (`FastaSubjects::parsed`).
-    parsed: [ParsedOnce; 2],
+    /// The records as `-parse_deflines` reads them (`FastaSubjects::parsed`), and in a program
+    /// that shows every hit as its own sequence (`FastaSubjects::own_parsed`), by that and by
+    /// `-show_gis`: a run reads one of the four, so it holds one table of records.
+    parsed: [[ParsedOnce; 2]; 2],
 }
 
 /// The records of a set parsed as `-parse_deflines` reads them (`db_subject::parsed_records`), and
@@ -420,34 +422,46 @@ impl<'a> FastaSubjects<'a> {
     /// for the whole set once for all that read them: a parsed record is a function of its record
     /// and of `show_gis` only.
     pub(crate) fn parsed(self, show_gis: bool) -> &'a [Option<Arc<ParsedSubject>>] {
-        let all = self.parsed_set(show_gis);
+        let all = self.parsed_set(show_gis, false);
         &all[self.first..self.first + self.count]
     }
 
-    fn parsed_set(self, show_gis: bool) -> &'a [Option<Arc<ParsedSubject>>] {
-        self.coded.parsed[usize::from(show_gis)]
+    /// [`FastaSubjects::parsed`] for a program that shows every hit as its own sequence
+    /// (`db_subject::own_records`).
+    pub(crate) fn own_parsed(self, show_gis: bool) -> &'a [Option<Arc<ParsedSubject>>] {
+        let all = self.parsed_set(show_gis, true);
+        &all[self.first..self.first + self.count]
+    }
+
+    fn parsed_set(self, show_gis: bool, own: bool) -> &'a [Option<Arc<ParsedSubject>>] {
+        self.coded.parsed[usize::from(own)][usize::from(show_gis)]
             .records
             .get_or_init(|| {
-                crate::report::db_subject::parsed_records(
+                let records = crate::report::db_subject::parsed_records(
                     self.set
                         .iter()
                         .map(|record| (record.believed(), record.title.as_slice())),
                     show_gis,
-                )
+                );
+                match own {
+                    true => crate::report::db_subject::own_records(records),
+                    false => records,
+                }
             })
     }
 
     /// The tabular ids of the `parsed` subjects (`make` of the whole set's records and parsed
-    /// records, made once for all that read them: an id is a function of its record only, and
-    /// a refusal is noted for its record, whose call refuses).
+    /// records, those of `parsed` or `own_parsed` by `own`, made once for all that read them: an
+    /// id is a function of its record only, and a refusal is noted for its record, whose call
+    /// refuses).
     pub(crate) fn parsed_ids(
         self,
-        show_gis: bool,
+        (show_gis, own): (bool, bool),
         make: impl FnOnce(&'a [FastaRecord], &'a [Option<Arc<ParsedSubject>>]) -> ParsedIds,
     ) -> ParsedIdsOf<'a> {
-        let table = self.coded.parsed[usize::from(show_gis)]
+        let table = self.coded.parsed[usize::from(own)][usize::from(show_gis)]
             .ids
-            .get_or_init(|| make(self.set, self.parsed_set(show_gis)));
+            .get_or_init(|| make(self.set, self.parsed_set(show_gis, own)));
         let range = self.first..self.first + self.count;
         ParsedIdsOf {
             ids: &table.ids[range.clone()],

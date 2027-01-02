@@ -39,7 +39,7 @@ FFF00004.1 key 4, taxid 99990                                         226     2e
 FFF00002.1 key 2, taxid 99990                                         225     8e-82
 FFF00001.1 key 1, taxid 99990                                         221     3e-80
 FFF00050.1 extra, taxid 99990                                         191     2e-68
-Unknown                                                               180     4e-64
+fails (worst hit)                                                     180     4e-64
 
 
 >FFF00090.1 best hit, taxid 150
@@ -222,7 +222,21 @@ Query  61   AYCLIKMRYKIADYMESVTSLGQIKEEMCYLCWDGCVIWDKPLCSCKKWFPPLDVLRWCQ  120
 Sbjct  61   AACLDKMRYRIALYMESVTSLGDIKEESCQLCWDGCVIWKKHLCSCYWWYMPLDVLRWCQ  120
 
 
-Sequence with id BL_ORD_ID:x050 no longer exists in database...alignment skipped
+>fails (worst hit)
+Length=120
+
+ Score = 180 bits (457),  Expect = 4e-64, Method: Compositional matrix adjust.
+ Identities = 95/120 (79%), Positives = 96/120 (80%), Gaps = 0/120 (0%)
+
+Query  1    MCWKLVFGLPIKDGRCGHCWSFACRTWVKSCTCSITGPKFKQTFRILTTEKEFMDSGWDD  60
+            MCWKLVFGLPIK+GRCGH WSFA RT VKS T  ITGPKFKQTFRILTT  E M SGWDD
+Sbjct  1    MCWKLVFGLPIKEGRCGHYWSFAGRTPVKSSTHVITGPKFKQTFRILTTPTEIMPSGWDD  60
+
+Query  61   AYCLIKMRYKIADYMESVTSLGQIKEEMCYLCWDGCVIWDKPLCSCKKWFPPLDVLRWCQ  120
+            AYC IKMR  IADYME  T  GQIKEEM Y CW  CVI DKPLCSCKKWF PLDVLR CQ
+Sbjct  61   AYCRIKMRMLIADYMERHTDAGQIKEEMQYCCWWDCVIMDKPLCSCKKWFWPLDVLRHCQ  120
+
+
 
 Lambda      K        H        a         alpha
    0.329    0.142    0.551    0.792     4.96 

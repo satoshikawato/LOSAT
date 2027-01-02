@@ -833,6 +833,16 @@ impl XmlSubjects<'_> {
             }
         }
     }
+
+    /// The subject whose names and length the `Hit` of the subjects `hit` shows (in the hit's order,
+    /// at least one; `db_subject::named_in_hit`): the first record's of `-subject`.
+    pub fn naming_subject(&self, hit: impl IntoIterator<Item = usize>) -> usize {
+        let parsed: &[_] = match self {
+            XmlSubjects::Records { .. } => &[],
+            XmlSubjects::Database { parsed, .. } => parsed,
+        };
+        crate::report::db_subject::named_in_hit(parsed, hit).unwrap_or(0)
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:465-487

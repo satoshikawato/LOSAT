@@ -13,6 +13,7 @@ use crate::report::serial::asn_types::read::read_document;
 use crate::report::serial::asn_types::table::named;
 use crate::report::serial::asn_types::Value;
 use crate::report::serial::seqalign::write_document;
+use crate::seqid::defline_set::{compare, Sic};
 
 #[path = "../../tests/windows_text_mode_support/mod.rs"]
 mod windows_text_mode_support;
@@ -1320,16 +1321,17 @@ fn the_pruning_keeps_the_first_seq_aligns_and_hands_their_subject_ids() {
         vec![PrunedId(None), PrunedId(Some(&ids[5]))],
         Vec::new(),
     ];
+    let told = HitIds::default();
     for (n, set) in sets.iter().enumerate() {
         for number in [0, 1, 2, 3, 4, 100, u32::MAX] {
             let mut handed = Vec::new();
-            let kept = prune_seqalign_len(set, number, |id, new_subject| {
+            let kept = prune_seqalign_len(set, number, &told, |id, new_subject| {
                 handed.push((id, new_subject));
             })
             .unwrap();
             assert_eq!(kept, old(set, number), "set {n}, number {number}");
             assert_eq!(
-                prune_seqalign(set, number).unwrap().len(),
+                prune_seqalign(set, number, &told).unwrap().len(),
                 kept,
                 "set {n}, number {number}"
             );
@@ -1902,105 +1904,66 @@ fn the_classes_after_a_pssm_s_object_follow_the_options_and_the_results() {
     }
 }
 
-// Probes of line RG-F3 item WKFL3-17k10 (NCBI BLAST+ 2.17.0, 2026-12-27): cells `empty1`,
-// `empty2`, `k2len`, `k2lenr`, `len_after`, `touch3` and `k2lenOG`.
+// NCBI reads each from the first record that shares its best id, and stops (cells `empty1`, `k2len`
+// of line RG-F3 item WKFL3-17k10).
 #[test]
-fn the_setup_reads_a_subject_from_the_first_added_that_holds_its_best_id() {
-    let setup = |bioseqs: &[(&str, &str, &str)]| {
-        let values = bioseqs.iter().map(|(ids, title, letters)| {
+fn the_setup_reads_each_subject_from_itself() {
+    const G: &str = "genbank { accession \"AB000021\", version 1 }";
+    const Q: &str = "genbank { accession \"AB700002\", version 1 }";
+    let list = |bioseqs: &[(&str, &str, &str, &str)]| -> Vec<Value> {
+        let values = bioseqs.iter().map(|(id, title, mol, letters)| {
+            let coding = if *mol == "aa" { "ncbieaa" } else { "iupacna" };
             let text = format!(
-                "Bioseq ::= {{ id {{ {ids} }}, descr {{ title \"{title}\" }}, inst {{ repr raw, \
-                 mol aa, length {}, seq-data ncbieaa \"{letters}\" }} }}",
+                "Bioseq ::= {{ id {{ {id} }}, descr {{ title \"{title}\" }}, inst {{ repr raw, \
+                 mol {mol}, length {}, seq-data {coding} \"{letters}\" }} }}",
                 letters.len()
             );
             let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
             assert!(posts.is_empty(), "{posts:?}");
             value.expect("a Bioseq")
         });
-        let subject = Subject::Sequences(values.collect());
-        let (warnings, end) = setup_subjects(&subject, EProgram::Blastp, true).expect("no refusal");
+        values.collect()
+    };
+    let whole = |id: &str| {
+        let text = format!("Seq-loc ::= whole {id}");
+        let (value, posts) = read_document(text.as_bytes(), named::SEQ_LOC, Names::TEST);
+        assert!(posts.is_empty(), "{posts:?}");
+        Queries::SeqLocList(vec![value.expect("a location")])
+    };
+    let setup = |bioseqs: &[(&str, &str, &str, &str)], program| {
+        let subject = Subject::Sequences(list(bioseqs));
+        let (warnings, end) = setup_subjects(&subject, &whole(Q), program).expect("no refusal");
         (String::from_utf8(warnings).unwrap(), end.map(native))
     };
-    let warning =
-        |title: &str| format!("Warning: AB000021 {title}: Subject sequence contains no data\n");
-    let ends_at = |end: Option<(i32, String)>, at: usize| {
-        let (exit, text) = end.expect("the engine error");
-        assert_eq!(exit, 3, "{text}");
-        let place = format!("cannot locate segment at {at}\n");
-        assert!(text.contains(&place), "{text}");
-    };
-    const G: &str = "genbank { accession \"AB000021\", version 1 }";
-    const P: &str = "genbank { accession \"AB700001\", version 1 }";
-    const Q: &str = "genbank { accession \"AB700002\", version 1 }";
-    let (pg, qg) = (format!("{P}, {G}"), format!("{Q}, {G}"));
-
-    // The found one has 0 letters: the one of 0 letters warns, the next is read from it.
-    let (warnings, end) = setup(&[(G, "one", ""), (G, "two", "MKV")]);
-    assert_eq!(warnings, warning("one"));
-    ends_at(end, 0);
-    // One of 0 letters after it: the warning has the title of the found one.
+    let none = (String::new(), None);
+    let of_one_id = [(G, "one", "aa", "MK"), (G, "two", "aa", "MKV")];
+    assert_eq!(setup(&of_one_id, EProgram::Blastp), none);
+    let warning = "Warning: AB000021 two: Subject sequence contains no data\n";
     assert_eq!(
-        setup(&[(G, "one", "MKV"), (G, "two", "")]),
-        (warning("one"), None)
+        setup(
+            &[(G, "one", "aa", "MKV"), (G, "two", "aa", "")],
+            EProgram::Blastp
+        ),
+        (warning.to_string(), None)
     );
-    // The found one is shorter, whatever comes before the two; or longer.
-    ends_at(setup(&[(G, "one", "MK"), (G, "two", "MKV")]).1, 2);
-    ends_at(
-        setup(&[(P, "p", "M"), (G, "one", "MK"), (G, "two", "MKV")]).1,
-        2,
-    );
-    // One handle, no letter case in the molecule of a PDB id (NCBI: exit status 3).
-    let pdb = |mol: &str| format!("pdb {{ mol \"{mol}\", chain 65 }}");
-    let (upper, lower) = (pdb("1ABC"), pdb("1abc"));
-    ends_at(setup(&[(&upper, "one", "MK"), (&lower, "two", "MKV")]).1, 2);
-    let none = || (String::new(), None);
+    // A query's record in a subject's place is not read; another of the other molecule ends the run.
     assert_eq!(
-        setup(&[(P, "one", "MKV"), (pg.as_str(), "two", "MK")]),
-        none()
-    );
-    // An earlier one with the best id in a later place is found; one that shares another id of
-    // the subject than its best is not.
-    ends_at(
-        setup(&[(P, "p", "MK"), (pg.as_str(), "pg", "MK"), (G, "g", "MKV")]).1,
-        2,
+        setup(
+            &[(G, "s", "aa", "MKV"), (Q, "q", "na", "ACGT")],
+            EProgram::Blastx
+        ),
+        none
     );
     assert_eq!(
-        setup(&[(pg.as_str(), "one", "MK"), (qg.as_str(), "two", "MKV")]),
-        none()
+        setup(
+            &[(Q, "q", "aa", "MKV"), (G, "s", "dna", "ACGT")],
+            EProgram::Tblastn
+        ),
+        none
     );
-}
-
-// `handles_repeat` tells ids by their handles, whatever keys it asks first.
-#[test]
-fn ids_of_one_handle_repeat() {
-    use crate::seqid::accguide::parse_flags;
-    use crate::seqid::mask_handle::mask_handle_key;
-    use crate::seqid::parse::seq_id_from_text;
-    let texts = "lcl|a lcl|A lcl|5 lcl|05 gi|5 bbs|5 gnl|DB|a gnl|db|A gnl|DB|5 gb|AB000001.1| \
-                 emb|AB000001.1| dbj|ab000001.1| gb|AB000001| gb|AB000001.1|NAME gb|ab000001.1|name \
-                 gb||NAME gb||name ref|NP_000001.1| ref|np_000001.1| sp|P12345|A_B sp|p12345|a_b \
-                 pir||NAME prf||name pdb|1ABC|A pdb|1abc|A pdb|1aBc|A pdb|1ABC|a pdb|1ABC|AA \
-                 pat|US|RE33188|1 pat|us|re33188|1 pgp|EP|0238993|7 tpg|AB000001.1| gpp|GPC_1.1| \
-                 gpp|gpc_1.1|";
-    let ids: Vec<ParsedSeqId> = texts
-        .split_whitespace()
-        .map(|text| {
-            seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect(text)
-        })
-        .collect();
-    let mut same = 0;
-    for (at, one) in ids.iter().enumerate() {
-        for other in &ids[at + 1..] {
-            let one_handle = mask_handle_key(one).unwrap() == mask_handle_key(other).unwrap();
-            same += usize::from(one_handle);
-            assert_eq!(
-                handles_repeat([one, other].into_iter()),
-                one_handle,
-                "{one:?} {other:?}"
-            );
-        }
-    }
-    assert!(same >= 10, "{same}");
+    let (exit, text) = (setup(&[(G, "s", "dna", "ACGT")], EProgram::Blastx).1).expect("an error");
+    assert_eq!(exit, 3, "{text}");
+    assert!(text.contains("Incompatible sequence codings"), "{text}");
 }
 
 // Rows `subjsetup_qid2_6` and `subjsetup_sid2_5` (NCBI BLAST+ 2.17.0, 2026-12-29).

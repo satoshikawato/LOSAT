@@ -1614,6 +1614,7 @@ fn a_psiblast_batch_holds_one_query() {
             records,
             &input,
             QueryReading::Records,
+            1,
             None,
             super::PsiblastPhi::None,
         )
@@ -1676,6 +1677,7 @@ fn a_stopped_psiblast_batch_views_its_repeats() {
         &records,
         &input,
         QueryReading::Records,
+        1,
         Some(QueryScopes::new(super::QueryScopeSpan::Run, "PSIBLAST")),
         super::PsiblastPhi::None,
     );
@@ -1716,6 +1718,7 @@ fn a_phi_batch_holds_the_queries_without_letters_before_the_next() {
             records,
             &input,
             QueryReading::Records,
+            1,
             None,
             super::PsiblastPhi::Local,
         )
@@ -2902,8 +2905,11 @@ fn a_prefetch_finds_the_queries_of_its_batch_and_of_the_batches_before() {
         first_length: 2,
     };
     for span in [QueryScopeSpan::Run, QueryScopeSpan::Batch] {
-        let mut views = QueryScopes::new(span, "BLASTX")
-            .with_batch_scope(Some(BatchScope::Repeats(vec![(0, repeat)])));
+        let mut views =
+            QueryScopes::new(span, "BLASTX").with_batch_scope(Some(BatchScope::Repeats {
+                repeats: vec![(0, repeat)],
+                first_letters: Vec::new(),
+            }));
         let records = parsed_records(batches[1]);
         views.add_batch(&records, &[false], 0).unwrap();
         assert!(views.at_prefetch(0).is_none(), "{span:?}");

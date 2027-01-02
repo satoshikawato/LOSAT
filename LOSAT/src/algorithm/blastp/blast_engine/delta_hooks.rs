@@ -32,7 +32,7 @@ use crate::blastinput::seq_range;
 use crate::common::GapEditOp;
 use crate::config::ScoringMatrix;
 use crate::core::blast_hits::has_seqalign;
-use crate::core::psi::{create_pssm_from_cdd, validate_cd_msa};
+use crate::core::psi::{create_pssm_from_cdd, validate_cd_msa, KarlinBlk};
 use crate::report::pairwise::PairwiseDatabase;
 use crate::seqdb::rps::CdProfileFiles;
 use crate::seqid::model::{Dbtag, ObjectId, ParsedSeqId};
@@ -85,6 +85,24 @@ struct HeldDomain {
     opened_in_run: bool,
     /// `-show_domain_hits`: what the run opened for its report (`DeltaRun::open_shown_database`).
     shown: Option<ShownDomain>,
+    /// What the run's query batches so far left to the next one.
+    carried: Carried,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:127-146
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:196-205
+/// What NCBI's application and its options keep from one query batch to the next: the command
+/// line's run searches all its batches in one search, each of the library's query batches is
+/// one (`DeltaRun::take_carried`). psiblast keeps neither: it resets both after each query
+/// (psiblast_app.cpp:530-532).
+#[derive(Default)]
+pub(super) struct Carried {
+    /// Whether a PSSM search reset composition-based statistics 2 or 3 in the run's options to 1,
+    /// with its warning.
+    pub(super) mode_reset: bool,
+    /// The Karlin-Altschul blocks that the next ASCII PSSM of a batch's first query prints
+    /// (`m_AncillaryData`; `None`: that PSSM's own).
+    pub(super) ascii: Option<Vec<(&'static str, KarlinBlk)>>,
 }
 
 /// `-show_domain_hits`: the domain database as the run's formatter shows it
@@ -125,6 +143,7 @@ impl DomainRun {
         let mut held = self.held();
         held.opened_in_run = false;
         held.shown = None;
+        held.carried = Carried::default();
     }
 
     /// The run's state. A search that panics drops the database that it reads and starts the run
@@ -515,6 +534,22 @@ impl DeltaRun {
     /// Whether the run reports each query's domain search (`-show_domain_hits`).
     pub(super) fn show_domain_hits(&self) -> bool {
         self.options.show_domain_hits
+    }
+
+    /// What the query batches before this search left to it: nothing in a run's first search, which
+    /// is no later query batch. (A batch in which `-query_loc` leaves no query is the run's last: a
+    /// record left out adds nothing to the size of its batch, `seq_range::next_ranged_batch`.)
+    pub(super) fn take_carried(&self) -> Carried {
+        let carried = std::mem::take(&mut self.options.domain_run.held().carried);
+        match self.first_query_ordinal {
+            0 => Carried::default(),
+            _ => carried,
+        }
+    }
+
+    /// Leaves `carried` to the run's next query batch.
+    pub(super) fn leave_carried(&self, carried: Carried) {
+        self.options.domain_run.held().carried = carried;
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256

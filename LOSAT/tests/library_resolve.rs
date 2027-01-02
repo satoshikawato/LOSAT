@@ -344,7 +344,7 @@ fn the_values_of_names_on_the_search_path_are_blastdbcmds() {
 /// The FASTA text of one valid query of `program`.
 fn query(program: Program) -> String {
     let letters = match program {
-        Program::Blastp | Program::Psiblast | Program::Tblastn => PROTEIN,
+        Program::Blastp | Program::Psiblast | Program::Deltablast | Program::Tblastn => PROTEIN,
         _ => CODING,
     };
     format!(">q\n{letters}\n")
@@ -457,7 +457,7 @@ fn a_failure_is_the_searchs_and_the_command_lines() {
     for &program in &programs {
         let protein = matches!(
             program,
-            Program::Blastp | Program::Blastx | Program::Psiblast
+            Program::Blastp | Program::Blastx | Program::Psiblast | Program::Deltablast
         );
         let (letter, kind, id, letters) = match protein {
             true => ("p", "prot", "ref|NP_000001.1|", PROTEIN),
@@ -466,7 +466,8 @@ fn a_failure_is_the_searchs_and_the_command_lines() {
         let fasta = directory.write("in.fasta", &format!(">{id} a title\n{letters}\n"));
         let queries = directory.write("query.fasta", &query(program));
         for (at, (change, options, text)) in CASES.iter().enumerate() {
-            if program == Program::Psiblast && options.contains(&"-db_soft_mask") {
+            let rounds = matches!(program, Program::Psiblast | Program::Deltablast);
+            if rounds && options.contains(&"-db_soft_mask") {
                 continue;
             }
             let database = directory.path(&format!("{program}{at}"));
@@ -499,10 +500,18 @@ fn a_failure_is_the_searchs_and_the_command_lines() {
                 deleted = format!("{program}{at}.{letter}{ending}");
                 std::fs::remove_file(directory.path(&deleted)).unwrap();
             }
-            let options: Vec<&str> = options
+            let mut options: Vec<&str> = options
                 .iter()
                 .map(|word| if *word == "{L}" { &*list } else { *word })
                 .collect();
+            if program == Program::Deltablast {
+                // The domain database of its default, `cdd_delta`, is not the tests'.
+                let domains = concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/db_search/delta/deltatest"
+                );
+                options.extend(["-rpsdb", domains]);
+            }
             let search = validate(program, &options).unwrap();
             let mut diagnostics = Vec::new();
             let inputs = Inputs::database(&[], &database);

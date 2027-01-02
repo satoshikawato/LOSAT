@@ -1027,7 +1027,7 @@ fn request_mark_flushes_report_only_when_writing_diagnostics() {
     }];
     let req = RequestInputs {
         queries: RequestQueries::Bioseqs(&query),
-        subjects: &[],
+        subjects: None,
         listed_subjects: crate::report::db_subject::ArchiveListing::own(),
         found_subjects: &[],
         required: None,

@@ -138,8 +138,6 @@ pub(crate) use delta_hooks::{section_in_archive, DeltaRun, DomainFormatter, Doma
 // psiblast's rounds of FASTA queries (series PS, item PS5a): the round driver, reached from
 // `search_after_formatter`, and the round's outcome hook of `run_call`.
 mod psi_round;
-#[cfg(test)]
-pub(crate) use psi_round::run_delta_subjects;
 // The reads of the PSSMs at the boundaries between rounds, which decide whether psiblast's archive
 // goes on sharing another format's search (`LOSAT_X_PSIARCH`).
 pub(crate) mod archive_reads;
@@ -7538,9 +7536,9 @@ fn blastp_query_scopes(
             .with_xml_matrix_failure(blastp_xml_matrix_failure(args, outputs, database.is_some()))
             .with_batch_starts(database.is_some())
             // A held XML2 or JSON report made after NCBI drops its query asks its maker's batch
-            // scope alone, also where BLAST XML gives the call the run's scope (a psiblast library
-            // call), and so do the description lines beside outfmt 5 of
-            // a database search (`common::database::DisplayIdScope`): the batches keep their keys
+            // scope alone, also where BLAST XML gives the call the run's scope (a library call of
+            // psiblast or deltablast), and so do the description lines beside outfmt 5 of a
+            // database search (`common::database::DisplayIdScope`): the batches keep their keys
             // only in such calls.
             .with_batch_keys(
                 made_after_drop
@@ -7848,6 +7846,7 @@ fn search_after_formatter(
                 &searched_queries,
                 &query_input,
                 reading,
+                batch_size,
                 query_scopes,
                 // PHI-BLAST's one round (`phi_hooks::PhiBatch`), or its rounds against `-subject`.
                 args.psiblast_phi(database.is_some()),
@@ -9689,7 +9688,7 @@ fn x_has_repeat_counts(
     has_views
         || matches!(
             batch_scope,
-            Some(crate::blastinput::query_batch::BatchScope::Repeats(_))
+            Some(crate::blastinput::query_batch::BatchScope::Repeats { .. })
         )
 }
 

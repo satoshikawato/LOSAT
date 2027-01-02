@@ -87,3 +87,6 @@ Line RG-XT (2026-12-30) adds `subj_slc.faa` for the rows `db.slc.dl.*` (`-subjec
 `subj_serpin.faa` six times, with the lower-case letters of `../../fasta/psiblast/slc_tk.faa` (README.md there);
 `subj_slc_up.faa` holds its `slc_upper`, `slc_all` and `slc_head` in this order: deltablast makes the PSSM of a second round only
 where the first record has a hit.
+
+Line LIB-DOMAIN part C1b (2027-01-02) adds `subj_empty.faa` and `subj_empty2.faa`: one and two subject records without
+letters, where NCBI's search space stays 0 and no subject is hit (rows `db.dl.sempty*`; LOSAT panicked before).

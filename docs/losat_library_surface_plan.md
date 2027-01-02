@@ -156,7 +156,7 @@ ABI v2 §7 を基にするが、入力の渡し方が違う。
 | crate 名 | **`losat`（小文字）に改名**（保守者委任、§7 Q1）。bioconda / PyPI / npm と同じ綴りになる。crates.io は大文字小文字を区別せずに名前を予約するので、`LOSAT` で publish しても `losat` は使えないし逆も同じ。`[[bin]] name = "losat"` は今のまま。`LOSAT::` の path を使うファイルは 49（`src` 1、`tests` 43、`web/adapter` 5）で、機械的な置換（Sonnet の仕事） |
 | メタデータ | `rust-version` あり。`readme = "../README.md"` は `cargo package` が `README.md` として入れることを確認済み。死んだ `exclude` の `"/matrix"` を消す。`[package.metadata.docs.rs]`（既定 feature、Linux）を足す |
 | feature | 今の 6 つはそのまま。進捗バーは §3.4 |
-| gate | `cargo publish --dry-run --locked`（`release-readiness.yml` に足す）、`cargo doc --no-deps` が `api` だけを示す、tarball の大きさ（`cargo package` の出力） |
+| gate | `cargo publish --dry-run --locked`（`publish-crate.yml`）、`cargo doc --no-deps` が `api` だけを示す、tarball の大きさ（`cargo package` の出力） |
 | publish | 保守者が行う（外向きの操作）。最初の版は cut 後の dev の checkpoint から |
 | 版 | CLI と同じ（`0.2.x` の patch か `0.3.0`。どちらかは保守者、§7 Q4） |
 
@@ -183,7 +183,7 @@ ABI v2 §7 を基にするが、入力の渡し方が違う。
 - 置き場は `python/`（独自の Cargo root）で、`web/` と同じ境界規則を当てる（[`PD-LOSAT-PYTHON-BINDING-BOUNDARY`](product_decisions/PD-LOSAT-PYTHON-BINDING-BOUNDARY.md)、[`python/AGENTS.md`](../python/AGENTS.md)）。その PR は保守者が merge する。NCBI にない要素（Arrow など）はそこに置き、`LOSAT/` には入れない。
 - `panic = "unwind"` はその crate の profile で設定する。LOSAT の既定の `abort` のままだと、panic が Python の process ごと落とす。
 - 段階 3 は path 依存のまま動かし、Python 版の gbdraw で確かめる。関門は gbdraw が subprocess なしで動くこと。
-- 配布は wheel のマトリクス（manylinux x86_64 / aarch64、macOS arm64 / x86_64、Windows x64）。release のバイナリと同じ build（`release-readiness.yml` / release workflow）から作る。詳細は LIB-5。
+- 配布は wheel のマトリクス（manylinux x86_64 / aarch64、macOS arm64 / x86_64、Windows x64）。release のバイナリと同じ build（`release-candidate.yml`）から作る。詳細は LIB-5。
 
 ## 5. 実装の段（cut 後、PR はすべて `dev` へ）
 
@@ -196,7 +196,7 @@ ABI v2 §7 を基にするが、入力の渡し方が違う。
 | LIB-1b | ~~blastx の入口~~ 不要（Web の線の SX で入った、§9） | — | — |
 | LIB-1c | `-db` の入口: 各 program の `run_local` が `-db` を断る（§9.2）。ネイティブのホストに database の subject を開く入口を足す（`Subject::Db`、§3.1）。動作は CLI の `-db` と同じ | `LOSAT/src/algorithm/*/`、`LOSAT/src/api/` | `-db` の parity gate（既存の database fixtures） |
 | LIB-2 | adapter を `api` の上に載せ替え: program 非依存の部分（`run.rs` の parse / validate / `search_groups` / HSP の収集、`describe.rs`）を `LOSAT/src/api` へ移し、adapter は WASI の export、store（名前 → `Inputs`）、scan、emit だけにする | `web/adapter/`、`LOSAT/src/api/` | V-ABI full（定義は `docs/losat_web_gui_plan.md` と `web/adapter/tools/v_abi_cases.py`）、同一性の検査（TD-6） |
-| LIB-3 | crate 名、メタデータ、`cargo publish --dry-run` の gate、README の文、changelog | `LOSAT/Cargo.toml`、49 ファイルの path、`.github/workflows/release-readiness.yml`、`README.md` | `cargo publish --dry-run --locked`、CI 全緑 |
+| LIB-3 | crate 名、メタデータ、`cargo publish --dry-run` の gate、README の文、changelog | `LOSAT/Cargo.toml`、49 ファイルの path、`.github/workflows/publish-crate.yml`、`README.md` | `cargo publish --dry-run --locked`、CI 全緑 |
 | LIB-4 | npm package | `web/`（切り出し方は LIB-4 で決める）、`.github/workflows/web.yml` | V-ABI quick を package の build 物で、`npm pack` の内容の確認 |
 | LIB-5 | PyPI の `pylosat`（pyo3、§4.3）。先行版は段階 3 | `LOSAT/` の外の crate、release workflow | gbdraw が subprocess なしで動く（段階 3）、wheel で fixture 1 件 |
 
@@ -691,6 +691,7 @@ API は決まっていない。測った数字を保守者に示し、足すか�
 | `rpsbproc` | `run_rpsbproc`。形は `run_blast_formatter` と同じ。ドメインのデータファイルはディスクから読む | `rpsbproc` | `rpsbproc_main.cpp:1870`（RpsbProc 0.5.1）の `main` | 標準出力、標準エラー、`-o` の file、失敗の文が、同じ commit のコマンドラインと一致する |
 | `rpsblast` | `Program::Rpsblast`。検索の入口（`run`、`run_collect`、`run_batches`、`run_to_file`、セッション、`describe`、`validate`）は他のプログラムと同じ。`Program::ALL` は配列をやめてスライスにする | `Search("rpsblast")` | `rpsblast_app.cpp:324` の `main` | 各 `-outfmt` の出力、標準エラー、失敗の文が、同じ commit のコマンドラインと一致する。HSP の値は表の列と一致する |
 | `rpstblastn` | `Program::Rpstblastn`。検索の入口は `rpsblast` と同じ。クエリーは塩基配列で、6 つの読み枠を検索する | `Search("rpstblastn")` | `rpstblastn_app.cpp:319` の `main` | `rpsblast` と同じ |
+| `deltablast` | `Program::Deltablast`。検索の入口は `psiblast` と同じ。ドメインの DB（`-rpsdb`）は 1 回の呼び出しで 1 度だけ開き、セッションでは開いたままにする。ドメイン検索のヒットは出力だけにあり、HSP の値には入らない | `Search("deltablast")` | `deltablast_app.cpp:599` の `main` | `rpsblast` と同じ |
 
 LOSAT Web には足さない。
 

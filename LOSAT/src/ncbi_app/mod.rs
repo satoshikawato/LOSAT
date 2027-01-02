@@ -265,6 +265,11 @@ impl Diag<'_> {
         !self.closed
     }
 
+    /// The program's name in LOSAT's refusals (`Tool::refusal_name`).
+    pub(crate) fn refusal_name(&self) -> &'static str {
+        self.tool.refusal_name
+    }
+
     /// Whether a write to the standard error failed (NCBI's bad `cerr`, whose tie no longer
     /// writes standard output first).
     pub(crate) fn cerr_failed(&self) -> bool {

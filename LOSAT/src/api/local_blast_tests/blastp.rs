@@ -2482,8 +2482,7 @@ fn a_pssm_over_two_databases_of_one_id_writes_every_format() {
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:319-321
 // The PSSM of the last round that psiblast saves: the lines of its reads (the warning of a
 // `taxdb.btd` shorter than `taxdb.bti` says) are each format's own too, and no run reads a subject
-// that it does not find. (deltablast's run has one format and no receiver: `api::Program::parse`
-// does not admit it.)
+// that it does not find.
 #[test]
 fn a_formats_receiver_holds_the_lines_of_the_saved_last_pssm() {
     let test = "a_formats_receiver_holds_the_lines_of_the_saved_last_pssm";

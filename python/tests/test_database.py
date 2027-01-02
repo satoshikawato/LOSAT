@@ -20,6 +20,10 @@ ENGINE_TESTS = FASTA.parent
 PROTEIN = "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQ"
 FASTA_TEXT = f">one a protein\n{PROTEIN}\n>two the same protein\n{PROTEIN}A\n"
 
+# deltablast's database of conserved domains: three serpin domains.
+DOMAINS = str(ENGINE_TESTS / "db_search/delta/deltatest")
+WITH_DOMAINS = ({"rpsdb": DOMAINS}, ["-rpsdb", DOMAINS])
+
 # (program, query, database, options, the same options as words), the first two under LOSAT/tests.
 DATABASES = [
     ("blastn", "seqdb/nucl.fna", "seqdb/db/nucl_v5", {"task": "blastn"}, ["-task", "blastn"]),
@@ -28,6 +32,7 @@ DATABASES = [
     ("tblastn", "db_search/tslice_q.faa", "db_search/tslice", {}, []),
     ("tblastx", "db_search/xslice_q.fna", "db_search/xslice", {}, []),
     ("psiblast", "fasta/psiblast/tk.faa", "db_search/paja", {}, []),
+    ("deltablast", "db_search/delta/q_serpin.faa", "db_search/delta/dbs", *WITH_DOMAINS),
 ]
 
 
@@ -109,6 +114,67 @@ def test_a_profile_search_takes_no_subject_sequences(program, queries, losat_fai
         pylosat.Search(program).run(records, records, outfmt="6")
     stderr = losat_fails(program, "-query", query, "-subject", query, "-outfmt", "6")
     assert str(failure.value) == stderr.decode().rstrip("\n")
+
+
+def test_deltablasts_rounds_and_domain_hits_are_the_command_lines(losat):
+    query, database = engine_file("db_search/delta/multi.faa"), engine_file("db_search/delta/dbs")
+    # The archive (outfmt 11) is a search of its own beside the other formats.
+    formats = ["0", "6", "11"]
+    search = pylosat.Search("deltablast", rpsdb=DOMAINS, num_iterations=2, show_domain_hits=True)
+    records, subjects = pylosat.Sequences.from_fasta(query), pylosat.Database(database)
+    outcome = search.run(records, subjects, outfmt=formats)
+    with search.open_session(subjects) as session:
+        for _ in range(2):
+            assert session.run(records, outfmt=formats) == outcome
+    words = [*WITH_DOMAINS[1], "-num_iterations", "2", "-show_domain_hits"]
+    for report, outfmt in zip(outcome.reports, formats, strict=True):
+        stdout, stderr = losat(
+            "deltablast", "-query", query, "-db", database, *words, "-outfmt", outfmt
+        )
+        assert report.bytes == stdout
+        assert outcome.diagnostics_bytes == stderr
+    # The records are the rounds' hits; the rows of the domain hits are in the report alone.
+    table = outcome.reports[1]
+    rows = [line for line in table.text.splitlines() if line.count("\t") == 11]
+    assert 0 < len(outcome.hsps) < len(rows)
+    assert {hsp.round for hsp in outcome.hsps} == {1, 2}
+    for hsp in outcome.hsps:
+        span = table.spans[hsp.index]
+        assert span is not None
+        fields = table.bytes[span].split(b"\t")
+        assert fields[:2] == [hsp.query_id.encode(), hsp.subject_id.encode()]
+        assert int(fields[9]) == hsp.s_end
+    assert [len(rounds.stats) for rounds in outcome.rounds] == [
+        len(view.rounds()) for view in outcome.queries()
+    ]
+
+
+def test_deltablast_searches_records_and_writes_its_pssm(losat, tmp_path):
+    query = engine_file("db_search/delta/q_serpin.faa")
+    subject = engine_file("db_search/delta/subj_serpin.faa")
+    cli, here = tmp_path / "cli.pssm", tmp_path / "here.pssm"
+    words = [*WITH_DOMAINS[1], "-save_pssm_after_last_round", "-out_ascii_pssm", str(cli)]
+    stdout, stderr = losat(
+        "deltablast", "-query", query, "-subject", subject, *words, "-outfmt", "6"
+    )
+    outcome = pylosat.Search(
+        "deltablast", rpsdb=DOMAINS, save_pssm_after_last_round=True, out_ascii_pssm=str(here)
+    ).run(pylosat.Sequences.from_fasta(query), pylosat.Sequences.from_fasta(subject), outfmt="6")
+    assert outcome.reports[0].bytes == stdout
+    assert outcome.diagnostics_bytes == stderr
+    assert {hsp.s_idx for hsp in outcome.hsps} == {0, 1}
+    assert here.read_bytes() == cli.read_bytes() != b""
+
+
+def test_deltablast_without_its_domain_database_fails_as_the_command_line(losat_fails):
+    query, database = engine_file("db_search/delta/q_serpin.faa"), DATABASES[-1][2]
+    words = ["-rpsdb", "no_such_domains"]
+    with pytest.raises(pylosat.LosatError) as failure:
+        pylosat.Search("deltablast", rpsdb="no_such_domains").run(
+            pylosat.Sequences.from_fasta(query), pylosat.Database(engine_file(database))
+        )
+    stderr = losat_fails("deltablast", "-query", query, "-db", engine_file(database), *words)
+    assert failure.value.diagnostics_bytes + failure.value.message_bytes == stderr
 
 
 # Series Q item Q6b: a PSSM query (`-in_pssm` of psiblast and tblastn), against a database and

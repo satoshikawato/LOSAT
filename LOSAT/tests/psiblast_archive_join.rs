@@ -154,10 +154,9 @@ const SHARED: Rounds = Rounds {
     pssm_files: &[],
 };
 
-/// The database and the query whose PSSM the archive's own run makes of other reads (`f1_*`): the
-/// sequence at OID 6 falls beyond the cut of `-max_target_seqs 1`, and the PSSM reads it by its own
-/// id with the prefetch of outfmt 6 (NCBI's default; its archive does not prefetch) and as a weak
-/// match of OID 7's without it.
+/// A database and a query for which the check says "may differ" (`f1_*`): the sequence at OID 6,
+/// beyond the cut of `-max_target_seqs 1`, has an id that is a weak match of OID 7's. The PSSM is
+/// made of the letters of the sequences that were hit, so the archive's own run makes the same one.
 const WEAK: Rounds = Rounds {
     database: Some("tests/db_search/ids/pweak_r_v5"),
     query: &["tests/db_search/ids/pweak_r_q3.faa"],
@@ -213,7 +212,7 @@ const UTF8_LATER: Rounds = Rounds {
 /// A list of two databases whose sequences 4 and 16 both hold the Seq-align id `sp|P00000|NM0_X`,
 /// and its query, at two rounds (`tests/db_search/psiblast_held_reads/sp`): a pairwise report searched
 /// first, then the organism report and the archive in one search, which stops the archive at
-/// round 1's boundary, and the archive alone again.
+/// round 1's boundary (two sequences hold one id: "may differ"), and the archive alone again.
 const HELD_ID: Rounds = Rounds {
     database: Some("tests/db_search/psiblast_held_reads/sp/aH2"),
     query: &["tests/db_search/psiblast_held_reads/sp/d5_qS.faa"],
@@ -251,14 +250,15 @@ const HELD_PRF: Rounds = Rounds {
 };
 
 /// Two databases, the second of which holds an id of the first's (`gb|SSS00001.1|`), and three
-/// queries (`tests/db_search/psiblast_line_apart`): the prefetch of the first format reads the
-/// first query's subject, over the inclusion threshold, that holds the id which the second query's
-/// next PSSM reads; the archive's own run prefetches nothing and reads that id's own sequence.
+/// queries (`tests/db_search/psiblast_line_apart`): the first query's subject, over the inclusion
+/// threshold, holds the id of a sequence that the second query's next PSSM is made of. Each PSSM
+/// is made of the sequences that were hit, whatever the first format's prefetch read, so the
+/// archive stays in the shared search.
 const APART: Rounds = Rounds {
     database: Some("tests/db_search/psiblast_line_apart/w0 tests/db_search/psiblast_line_apart/w1"),
     query: &["tests/db_search/psiblast_line_apart/w_q.faa"],
     options: &["-num_iterations", "2", "-inclusion_ethresh", "1e-60"],
-    reach: (true, true),
+    reach: (true, false),
     own_shares: true,
     ..SHARED
 };
@@ -298,13 +298,13 @@ const FOUND_QUERY: Rounds = Rounds {
     ..SHARED
 };
 
-/// The cases of the rounds after the first: the archive's own run differs from the shared search
-/// at round 1's boundary (`f1_*`, `WEAK`); `-subject` searches, whose archive fails in round 2 (no
+/// The cases of the rounds after the first: the check says "may differ" at round 1's boundary
+/// (`f1_*`, `WEAK`); `-subject` searches, whose archive fails in round 2 (no
 /// read to check) or is whole where round 1 finds nothing; a search that fails after the archive
 /// ended (`*_then_search_fails`); posts after the last round that are not the archive's
 /// (`*epilog_posts`); the forms of databases that stay one search (parsed ids without and with
 /// taxids, the taxonomy database present or absent, a seqid list); the inputs that run the archive
-/// again though it may not differ (another holder of an id, a load that posts); a post once per
+/// again though it may not differ (`HELD_ID`, a load that posts); a post once per
 /// run that the first format's reads must not take from the archive (`UTF8_LATER`); and
 /// PHI-BLAST, which the rule leaves to the archive's own search.
 static ROUNDS: [Rounds; 74] = [
@@ -510,14 +510,13 @@ static ROUNDS: [Rounds; 74] = [
         ],
         ..TAXIDS
     },
-    // A database list whose volumes hold the same id (another holder: the lookup gives another
-    // sequence first).
+    // A database list whose volumes hold the same id: each PSSM reads the sequence that was hit.
     Rounds {
         name: "two_databases",
         database: Some("tests/db_search/hr2/aH2 tests/db_search/multidb/pP"),
         query: &["tests/db_search/hr2/d5_qS.faa"],
         options: &["-evalue", "10", "-num_iterations", "2"],
-        reach: (true, true),
+        reach: (true, false),
         ..SHARED
     },
     // A load that posts a text: a taxonomy database whose lookup of its last taxid writes the
@@ -561,9 +560,9 @@ static ROUNDS: [Rounds; 74] = [
     },
     // The archive after the organism report (outfmt 18), whose search it shares at any setting: at
     // rounds it stops where its own run may differ, as after a format that cuts a copy of the
-    // lists after the PSSM (`=0` writes it of the report's reads). Round 2's
-    // PSSM reads OID 6 with the report's prefetch (`WEAK`), and the report's reads of the taxonomy
-    // database take its message from the archive (`organisms_count_larger`).
+    // lists after the PSSM (`=0` writes it of the report's reads): at `WEAK`'s ids, and where the
+    // report's reads of the taxonomy database take its message from the archive
+    // (`organisms_count_larger`).
     Rounds {
         name: "organisms_weak",
         formats: &["18", "11"],
@@ -594,8 +593,7 @@ static ROUNDS: [Rounds; 74] = [
     },
     // Each format after the archive as its call alone: the organism report rides the archive's
     // search, and outfmt 6 has a search of its own; their runs prefetch (pf1000, plain) where the
-    // archive's does not (`WEAK`), so their round 2 may search another PSSM than the archive's
-    // (psiblast [11,18], line PSIR).
+    // archive's does not (psiblast [11,18], line PSIR).
     Rounds {
         name: "organisms_after_archive",
         formats: &["11", "18"],
@@ -659,8 +657,8 @@ static ROUNDS: [Rounds; 74] = [
         ..SHARED
     },
     // A PSSM file at rounds: the report and the archive are one search, which writes the call's
-    // PSSM file (that of a call of the report alone); the archive's run alone writes none, here
-    // where its own PSSMs differ from the report's (`WEAK`), so the file is written once.
+    // PSSM file (that of a call of the report alone); the archive's run alone writes none, so the
+    // file is written once.
     Rounds {
         name: "organisms_weak_out_pssm",
         formats: &["18", "11"],
@@ -835,10 +833,8 @@ static ROUNDS: [Rounds; 74] = [
         pssm_files: &["-out_pssm", "-out_ascii_pssm"],
         ..WEAK
     },
-    // The archive's own run makes a next PSSM of other reads than the first format's, so its later
-    // rounds would be apart (`APART`): it stops at that boundary, before the first format's PSSM
-    // messages and files, whose posts are not its own, and runs alone. Where it went on it took
-    // them, and a later stop then cut it at the wrong byte.
+    // `APART`: the archive goes on in the first format's search, whose PSSMs are its own run's, and
+    // takes none of that format's PSSM messages and files.
     Rounds {
         name: "apart_6_11",
         formats: &["6", "11"],
@@ -882,6 +878,7 @@ static ROUNDS: [Rounds; 74] = [
             "-save_pssm_after_last_round",
         ],
         formats: &["18", "11"],
+        reach: (true, true),
         ..APART_POSTS
     },
     // One round that saves its PSSM, made of the organism report's reads: the archive runs alone
@@ -1500,9 +1497,8 @@ fn the_archive_joining_a_search_changes_no_output() {
 // round's boundary says "may differ" (`ArchiveReads::boundary`); `=0` records nothing.
 // The databases of which the check says "same" (without parsed Seq-ids, `-parse_seqids` with and
 // without taxids, the taxonomy database present and absent, a list of seqids) are searched once,
-// and so are the `-subject` searches, whose archive fails alone or is whole after one round;
-// `WEAK` and the cases of another holder and of a load that posts take the archive's own search
-// besides; PHI-BLAST takes its own search only.
+// and so are the `-subject` searches, whose archive fails alone or is whole after one round, and
+// `APART`; `WEAK`, `HELD_ID` and the cases of a load that posts take the archive's own search besides; PHI-BLAST takes its own search only.
 // Their reports are those of `=0` (`the_archive_joining_a_search_changes_no_output`, whose cases
 // make these calls, and `the_archive_of_rounds_writes_the_bytes_of_its_own_run`).
 #[test]
@@ -1529,6 +1525,8 @@ fn the_join_runs_where_the_rule_holds() {
             ));
         }
     }
+    // Gathered before the test fails, so that one run shows every case.
+    let mut wrong = Vec::new();
     for (call, sides, label, vars, entry) in &calls {
         for switch in [None, Some("0")] {
             let reach = Reach::new(&format!("psiarch-{call}{entry}"));
@@ -1540,24 +1538,27 @@ fn the_join_runs_where_the_rule_holds() {
                 (REACH_ENTRY, entry),
             ]);
             Child::run(&format!("reach_{call}{entry}"), "child_reach", switch, &env);
-            assert_eq!(
-                reach.sides(SWITCH),
-                if switch.is_some() {
-                    (false, false)
-                } else {
-                    *sides
-                },
-                "{call} ({entry}), LOSAT_X_PSIARCH={switch:?}"
-            );
+            let expected = if switch.is_some() {
+                (false, false)
+            } else {
+                *sides
+            };
+            let found = reach.sides(SWITCH);
+            if found != expected {
+                wrong.push(format!(
+                    "{call} ({entry}), LOSAT_X_PSIARCH={switch:?}: {found:?}, not {expected:?}"
+                ));
+            }
         }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 // The archive of a search of rounds shares the search of the format before it and writes the bytes
 // of its own run (Q-PSIARCH-ROUNDS=A): every report, the diagnostics, the hit records, the rounds
 // and the statistics are those of `LOSAT_X_PSIARCH=0` (which writes each of these calls too),
-// where the archive's own run differs from the shared search (`WEAK`), where it may (the other
-// cases that run it again) and where it fails on its own (the `-subject` searches: the call's
+// where the archive runs again (`WEAK` and the other cases that the check says "may differ" of),
+// where it does not, and where it fails on its own (the `-subject` searches: the call's
 // error is the archive's, where `=0` runs the archive's own search, after the formats searched
 // before it are whole, and the archive ends with the error archive of its own run).
 #[test]
@@ -1630,7 +1631,7 @@ fn the_archive_of_rounds_writes_the_bytes_of_its_own_run() {
             }
             // The call's PSSM files, through `run` and `run_collect`, are those of a call of its
             // first format alone at both settings: its search writes them once, and the archive's
-            // run alone writes none (where its own run writes other files, as here).
+            // run alone writes none.
             if !case.pssm_files.is_empty() {
                 assert!(case.own_shares, "{context}: each format alone");
                 let files =
@@ -1647,13 +1648,12 @@ fn the_archive_of_rounds_writes_the_bytes_of_its_own_run() {
                         );
                     }
                 }
-                // Where the archive runs alone again, its own PSSM files are of its own reads, so a
-                // run of it that wrote them after the search would change the call's files.
+                // Each PSSM is made of the sequences that were hit, in the archive's own run too, so
+                // its files are those of the first format's run.
                 let archive = files(&joined, "alone");
                 assert!(!archive.is_empty(), "{context}: the archive's PSSM files");
-                assert_eq!(
-                    archive != files(&joined, "alone0"),
-                    case.reach.1,
+                assert!(
+                    archive == files(&joined, "alone0"),
                     "{context}: the archive's own run writes other PSSM files"
                 );
             }
@@ -1813,10 +1813,10 @@ fn each_archive_of_a_search_ends_as_its_own_run() {
     }
 }
 
-// A PSSM file that cannot be written ends the call before its later searches: the archive that left
-// the shared search at a round's boundary keeps the first bytes of its own run, though the error of
-// an ASCII PSSM file comes after the other reports, which are whole. The same call
-// with a file that can be written has the whole archive (`files_apart_6_11`).
+// A PSSM file that cannot be written ends the call: the archive that shares the search keeps the first
+// bytes of its own run, though the error of an ASCII PSSM file comes after the other reports, which
+// are whole. The same call with a file that can be written has the whole archive
+// (`files_apart_6_11`).
 #[cfg(target_os = "linux")]
 #[test]
 fn a_pssm_file_that_cannot_be_written_ends_the_call_before_the_archives_run_alone() {

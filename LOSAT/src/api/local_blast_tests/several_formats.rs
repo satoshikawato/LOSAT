@@ -210,8 +210,8 @@ fn multidb(names: &[&str]) -> String {
 /// The calls whose first format, outfmt 8, reads no sequence, and whose later table stops at its
 /// own prefetch of a sequence whose lookup NCBI ends with an error: the call's one search ends
 /// there (`common::database::later_stop_refusal`), the library writes outfmt 8 by its run alone,
-/// and the table ends with the error of its own. The tables of BLASTN, BLASTP, BLASTX and TBLASTX
-/// look no sequence up and are written ([`assert_mix2_rows`]).
+/// and the table ends with the error of its own. The tables of every program but TBLASTN look no
+/// sequence up and are written ([`assert_mix2_rows`]).
 #[test]
 fn a_later_table_ends_at_the_stop_of_its_own_prefetch() {
     let nucleotide = multidb(&["na", "nnp"]);

@@ -1,13 +1,13 @@
-//! Where psiblast writes the warnings of its PSSM's reads (line DBID pssmread, review 2 H4): NCBI
-//! makes each query's PSSM after the query's report, inside the query loop, and writes the epilog
-//! after the loop, so the last query's `Failed to retrieve sequence` warnings come before outfmt 7's
-//! `# BLAST processed N queries` and before outfmt 0's database statistics. NCBI's diagnostics go
-//! to `cerr`, which flushes `cout` first: the order shows where both streams go to one file (a
-//! terminal, `2>&1`). `tests/db_search/ids/prd_mb.pal` holds Y (`gb|BBB00001.1|`, 100 letters) and
-//! A (`gb|AAA00001.1|`, the best hit), B (`gb|BBB00001|`, whose Seq-align id the lookup gives back as
-//! Y, too short for B's HSP) and C: with `-max_target_seqs 1` no report reads B, and every PSSM of
-//! `prd_q3.faa`'s three queries warns once for it (`tests/db_search/README.md`, review 2 of
-//! pssmread; NCBI 2.17.0's merged stream of the same runs is byte-identical to LOSAT's).
+//! Where psiblast writes the messages of its PSSMs: NCBI makes each query's PSSM and its files after
+//! the query's report, inside the query loop, and writes the epilog after the loop, so the last
+//! query's messages come before outfmt 7's `# BLAST processed N queries` and before outfmt 0's
+//! database statistics. NCBI's diagnostics go to `cerr`, which flushes `cout` first: the order shows
+//! where both streams go to one file (a terminal, `2>&1`). The message here is that of a byte of the
+//! query's title that `-out_pssm` replaces (NCBI BLAST+ 2.17.0's merged stream of the same runs has
+//! it at the same places, 2027-01-03). `tests/db_search/ids/prd_mb.pal` holds Y (`gb|BBB00001.1|`, 100
+//! letters), A (`gb|AAA00001.1|`, the best hit), B (`gb|BBB00001|`) and C: with `-max_target_seqs 1` no
+//! report reads B. NCBI's lookup of B's id gives Y, too short for B's HSP, so NCBI's PSSMs warn
+//! `Failed to retrieve sequence gb|BBB00001|` and leave B out; LOSAT's read B itself (line RG-ID E6).
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:304-309 and 562
 
@@ -15,22 +15,31 @@ use crate::support::temp::empty_home;
 use crate::support::{crate_dir, losat, scratch};
 use std::process::Stdio;
 
-/// `losat psiblast -db tests/db_search/ids/prd_mb -query tests/db_search/ids/prd_q3.faa` with one
-/// round, its ASCII PSSM, `-max_target_seqs 1` and `-outfmt outfmt`, standard output and standard
+/// `losat psiblast -db tests/db_search/ids/prd_mb` with the queries of
+/// `tests/db_search/ids/prd_q3.faa` under titles with the byte 0xE9, one round, its PSSM,
+/// `-max_target_seqs 1` and `-outfmt outfmt`, standard output and standard
 /// error into one file
 /// (`name` in a fresh temporary directory); returns that file's bytes.
 fn merged(name: &str, outfmt: &str) -> String {
     let dir = scratch(&format!("losat-pssm-read-order-{name}"));
     let path = dir.join("merged");
     let file = std::fs::File::create(&path).unwrap();
+    let records = std::fs::read(crate_dir().join("tests/db_search/ids/prd_q3.faa")).unwrap();
+    let query = dir.join("q3.faa");
+    let titled = records.split(|&byte| byte == b'\n').map(|line| match line {
+        [b'>', ..] => b">q bad \xE9 title",
+        _ => line,
+    });
+    std::fs::write(&query, titled.collect::<Vec<_>>().join(&b'\n')).unwrap();
     let mut command = losat();
     command
         .current_dir(crate_dir())
         .arg("psiblast")
         .args(["-db", "tests/db_search/ids/prd_mb"])
-        .args(["-query", "tests/db_search/ids/prd_q3.faa"])
+        .arg("-query")
+        .arg(&query)
         .args(["-num_iterations", "1", "-save_pssm_after_last_round"])
-        .arg("-out_ascii_pssm")
+        .arg("-out_pssm")
         .arg(dir.join("pssm"))
         .args([
             "-max_target_seqs",
@@ -44,8 +53,10 @@ fn merged(name: &str, outfmt: &str) -> String {
         .stderr(Stdio::from(file));
     empty_home(&mut command, &dir);
     let status = command.status().expect("run LOSAT CLI");
-    let text = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
+    // The message quotes the title, with its byte.
+    let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
     assert!(status.success(), "{text}");
+    assert!(!text.contains("Failed to retrieve sequence"), "{text}");
     text
 }
 
@@ -62,7 +73,7 @@ fn lines_at(text: &str, prefix: &str) -> Vec<usize> {
     at
 }
 
-const WARNING: &str = "Warning: [psiblast] Failed to retrieve sequence gb|BBB00001|";
+const WARNING: &str = "Bad char [0xE9] in string at line 12";
 
 #[test]
 fn the_last_query_s_pssm_warning_comes_before_outfmt_7_s_count() {
@@ -100,7 +111,7 @@ fn the_last_query_s_pssm_warning_comes_before_outfmt_0_s_database_statistics() {
     assert!(footers[2] < warnings[2] && warnings[2] < epilog, "{text}");
     // Its two blank lines come after the warning (blast_format.cpp:2249).
     assert!(
-        text[warnings[2]..epilog].starts_with(&format!("{WARNING}\n\n\n")),
+        text[warnings[2]..epilog].starts_with(&format!("{WARNING}\nq bad \u{FFFD} title\n\n\n")),
         "{text}"
     );
 }

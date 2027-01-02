@@ -466,126 +466,29 @@ fn the_pssm_borrows_a_stored_subjects_residues() {
     assert_eq!(&*letters, &ncbistdaa_letters(b"ACD")[..]);
 }
 
-// Line RG-XT item X7-2d (probe cells `mdb3_6`, `msb3_6`, `gdb3_6` of h/lead99/x7-2d): the next or
-// saved PSSM reads a subject that NCBI's scope finds as a query (`FoundReads::Letters`) from that
-// query's Bioseq, its record's letters in upper case, not the subject's own; a subject that the
-// scope does not find keeps its own letters; the keys alone (`FoundReads::Keys`) read nothing of
-// the find; a find whose letters LOSAT does not hold as NCBI's Bioseq (`FoundReads::Refused`) is
-// refused.
+// NCBI's PSSM reads the letters by the Seq-align id, so a subject with a query's id gives the
+// query's (psi_pssm_input.cpp:440-447, cited at `pssm::input_msa`). LOSAT's reads are of the
+// subject itself, and a `-subject` record is the record of its index.
 #[test]
-fn the_pssm_reads_a_found_querys_letters_in_the_subjects_place() {
-    let reads = super::super::database::PssmReads::default();
-    let query = FastaRecord::new("q1", b"q found", b"acdefg");
-    let mut seen = crate::report::query_bioseq::FoundShown::default();
-    seen.note_generated(
-        (0, 0),
-        Some(crate::report::query_bioseq::QueryRecordRef::of(&query)),
-        true,
-    );
-    let found = seen.numbered_from(0);
-    let keys = |found| SubjectKeys {
-        listed_ordinals: None,
-        parsed: &[],
-        records: &[],
-        reads: &reads,
-        held: None,
-        found,
-    };
-    let records = [
-        FastaRecord::new("s1", b"subject one", b"KLMNPQ"),
-        FastaRecord::new("s2", b"subject two", b"RSTV"),
-    ];
-    let subjects = ShownSubjects::Records(&records);
-    let read = |found, s_idx| {
-        keys(found)
-            .letters(subjects, 0, s_idx)
-            .map(|letters| letters.map(Cow::into_owned))
-    };
-    assert_eq!(
-        read(FoundReads::Letters(found), 0).unwrap(),
-        Some(ncbistdaa_letters(b"ACDEFG"))
-    );
-    assert_eq!(
-        read(FoundReads::Letters(found), 1).unwrap(),
-        Some(ncbistdaa_letters(b"RSTV"))
-    );
-    assert_eq!(
-        read(FoundReads::Keys, 0).unwrap(),
-        Some(ncbistdaa_letters(b"KLMNPQ"))
-    );
-    assert!(read(FoundReads::Refused(found), 0)
-        .unwrap_err()
-        .to_string()
-        .contains("is not supported by LOSAT's PSIBLAST"));
-    assert_eq!(
-        read(FoundReads::Refused(found), 1).unwrap(),
-        Some(ncbistdaa_letters(b"RSTV"))
-    );
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:310-320 (cited at
-// `pssm::input_msa`): a `-subject` record's key is the id of its Seq-loc, which `-parse_deflines`
-// read, so records of one accession with and without its version share a PSSM row.
-#[test]
-fn a_subject_records_key_is_its_seq_align_id() {
-    use crate::blastinput::fasta_reader::{FastaInputSource, ReaderConfig};
-    let config = ReaderConfig::subject("PSIBLAST", true, false).with_parse_deflines(true);
-    let fasta = b">sp|P00042| a\nKLMNPQ\n>sp|P00042.1| b\nKLMNPQ\n>no_bar c\nKLMNPQ\n";
-    let mut source = FastaInputSource::from_bytes(fasta, config);
-    let records: Vec<FastaRecord> = (0..3)
-        .map(|_| source.next_sequence(&mut |_| Ok(())).expect("a record"))
-        .collect();
-    let reads = super::super::database::PssmReads::default();
-    let keys = |records| SubjectKeys {
-        listed_ordinals: None,
-        parsed: &[],
-        records,
-        reads: &reads,
-        held: None,
-        found: FoundReads::Keys,
-    };
-    let by_id = keys(&records);
-    assert_ne!(by_id.key(0), by_id.key(1));
-    assert!(by_id.key(0).matches(&by_id.key(1)));
-    assert!(!by_id.key(1).matches(&by_id.key(2)));
-    let by_index = keys(&[]);
-    assert_eq!(by_index.key(1), SetKey::Index(1));
-    assert!(!by_index.key(0).matches(&by_index.key(1)));
-}
-
-// Line RG-XT item X7-2d (sweep cells `ps.msb.qs1.*`, `de.sb.two_b.sv.*`; rows `db.x7d.ps.sb.short.*`,
-// `db.x7d.dl.sb.short.it3.f6`, `db.x7d.ps.sb.gen.short.it2.f6`): a `-subject` record that NCBI's
-// scope finds as a query whose letters end before the Seq-align's range is not read, and NCBI
-// warns with the record's Seq-align id, the best id that `-parse_deflines` read of it, else its
-// generated `lcl|Subject_N` (psi_pssm_input.cpp:445-450, cited at `unread_warnings`).
-#[test]
-fn an_unread_subject_record_is_named_by_its_seq_align_id() {
-    use crate::blastinput::fasta_reader::{FastaInputSource, ReaderConfig};
+fn the_pssm_reads_the_subjects_own_letters() {
     let reads = super::super::database::PssmReads::default();
     let keys = SubjectKeys {
         listed_ordinals: None,
         parsed: &[],
-        records: &[],
         reads: &reads,
-        held: None,
-        found: FoundReads::Keys,
     };
-    let config = ReaderConfig::subject("PSIBLAST", true, false).with_parse_deflines(true);
-    let mut source = FastaInputSource::from_bytes(b">lcl|kcs1 s shift\nKLMNPQ\n", config);
-    let parsed = source.next_sequence(&mut |_| Ok(())).expect("a record");
-    let records = [parsed, FastaRecord::new("Subject_2", b"", b"RSTV")];
-    let mut out = crate::algorithm::psiblast::pssm::PssmReadMessages::default();
-    keys.unread_warnings(
-        "psiblast",
-        &[0, 1, 2],
-        ShownSubjects::Records(&records),
-        &mut out,
-    );
-    assert_eq!(
-        String::from_utf8(out.bytes()).unwrap(),
-        "Warning: [psiblast] Failed to retrieve sequence lcl|kcs1\n\
-         Warning: [psiblast] Failed to retrieve sequence lcl|Subject_2\n"
-    );
+    let records = [
+        FastaRecord::new("q1", b"a query's id", b"KLMNPQ"),
+        FastaRecord::new("q1", b"the same id", b"RSTV"),
+    ];
+    let read = |s_idx| {
+        keys.letters(ShownSubjects::Records(&records), s_idx)
+            .unwrap()
+            .map(Cow::into_owned)
+    };
+    assert_eq!(read(0), Some(ncbistdaa_letters(b"KLMNPQ")));
+    assert_eq!(read(1), Some(ncbistdaa_letters(b"RSTV")));
+    assert_eq!((keys.record(0), keys.record(1)), (0, 1));
 }
 
 // PS15b-5 (rows `k6.AB.q12.it0.*`, `k5.*.q12.it0.*.pd.*`): deltablast's batch [q1, q2] with rounds.

@@ -194,7 +194,7 @@ fn the_msa_has_a_row_per_qualifying_subject_in_seq_align_order() {
         &query,
         &alignments,
         &subject,
-        &SetKey::Index,
+        &|s_idx| s_idx,
         0.002,
         &mut Vec::new(),
         BlastpApp::Psiblast,
@@ -216,24 +216,21 @@ fn the_msa_has_a_row_per_qualifying_subject_in_seq_align_order() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:344-354 and 440-450
-// (cited at `input_msa`): a Seq-align whose letters cannot be read (no sequence, or a range
-// that ends beyond the letters read by its id) makes its row the query's letters, also over the
+// (cited at `input_msa`): a Seq-align whose letters cannot be read (the load throws) makes its row the query's letters, also over the
 // cells that an earlier Seq-align of the row filled, and its subject is named for the warning.
 #[test]
 fn an_unread_seq_align_makes_its_row_the_query() {
     let query = [1, 2, 3, 4, 5, 6];
-    // Subject 0 reads its own letters; subject 1 (the same row: its key is 0's) reads another
-    // sequence one letter short of its range; subject 2 reads none; subject 3 a longer one.
+    // Subject 1 is a copy of subject 0 (the same row); the loads of 1 and 2 throw.
     let letters = |s_idx: u32| {
         Ok(match s_idx {
             0 => Some(vec![10, 11, 12, 13]),
-            1 => Some(vec![20, 21]),
-            2 => None,
+            1 | 2 => None,
             _ => Some(vec![30, 31, 32, 33, 34, 35, 36]),
         }
         .map(Cow::Owned))
     };
-    let key = |s_idx: u32| SetKey::Index(if s_idx == 1 { 0 } else { s_idx });
+    let key = |s_idx: u32| if s_idx == 1 { 0 } else { s_idx };
     // Two query letters over three subject letters: the range is 0..3.
     let gapped = [GapEditOp::Sub(1), GapEditOp::Del(1), GapEditOp::Sub(1)];
     let alignments = [
@@ -280,7 +277,7 @@ fn an_alignment_past_the_last_row_is_refused() {
         &query,
         &alignments,
         &subject,
-        &SetKey::Index,
+        &|s_idx| s_idx,
         0.002,
         &mut Vec::new(),
         BlastpApp::Psiblast,
@@ -289,7 +286,7 @@ fn an_alignment_past_the_last_row_is_refused() {
     assert!(error.downcast_ref::<crate::cli::NativeError>().is_none());
     assert_eq!(
         error.to_string(),
-        "an alignment past the last row of the PSSM's multiple alignment (a subject included by -inclusion_ethresh after one that is not, or a copy of a record after another subject, where NCBI BLAST+'s psiblast writes out of bounds) is not supported by LOSAT's PSIBLAST"
+        "a subject included by -inclusion_ethresh after one that is not, before any other included one, where NCBI BLAST+'s psiblast writes past the last row of the PSSM's multiple alignment, is not supported by LOSAT's PSIBLAST"
     );
     // A counted subject first keeps every later counted subject in its row.
     let alignments = [
@@ -301,7 +298,7 @@ fn an_alignment_past_the_last_row_is_refused() {
         &query,
         &alignments,
         &subject,
-        &SetKey::Index,
+        &|s_idx| s_idx,
         0.002,
         &mut Vec::new(),
         BlastpApp::Psiblast,
@@ -311,25 +308,12 @@ fn an_alignment_past_the_last_row_is_refused() {
     assert_eq!(row_letters(&msa.rows[2]), vec![Some(4), Some(5), Some(6)]);
 }
 
-fn key_of(ids: &'static [&'static str]) -> impl Fn(u32) -> SetKey {
-    use crate::seqid::accguide::parse_flags::{ANY_LOCAL, PARTIAL_OK, RAW_TEXT};
-    move |s_idx: u32| {
-        let ids = crate::seqid::parse::parse_ids(
-            ids[s_idx as usize].as_bytes(),
-            PARTIAL_OK | ANY_LOCAL | RAW_TEXT,
-            &mut |_| {},
-        )
-        .unwrap();
-        SetKey::of_id(ids.into_iter().next().unwrap().unwrap())
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:178-184 and 310-320
-// (cited at `input_msa`): the rows are the handles of the counted Seq-align ids, and a
-// Seq-align whose id `Match`es the previous one's takes its row (review 2 of line DBID
-// weakbatch, H1 and P2-P3; weakbatch DECISIONS 43 (4)).
+// (cited at `input_msa`): NCBI tells the rows by the Seq-align ids, LOSAT by the records: copies
+// of one record that follow each other share a row, and every other subject has its own, whatever
+// its id.
 #[test]
-fn following_seq_aligns_whose_ids_match_share_a_row() {
+fn each_record_has_a_row_of_the_pssm() {
     let query = [1, 2, 3, 4];
     let subjects: [&[u8]; 4] = [
         &[5, 6, 7, 8],
@@ -338,103 +322,53 @@ fn following_seq_aligns_whose_ids_match_share_a_row() {
         &[13, 14, 15, 16],
     ];
     let subject = |s_idx: u32| Ok(Some(Cow::Owned(subjects[s_idx as usize].to_vec())));
-    // Copies of one record (subjects 0 and 1): one handle, one row; the copy fills only the
-    // cells that the first left unaligned.
-    let key = key_of(&[
-        "gb|AAA00001.1|",
-        "gb|AAA00001.1|",
-        "gb|BBB00002.1|",
-        "gb|BBB00002|",
-    ]);
-    let alignments = [
-        alignment(0, 1e-10, 0, 0, 2, None),
-        alignment(1, 1e-9, 1, 1, 3, None),
-        alignment(2, 1e-8, 0, 0, 4, None),
-    ];
-    let msa = input_msa(
-        &query,
-        &alignments,
-        &subject,
-        &key,
-        0.002,
-        &mut Vec::new(),
-        BlastpApp::Psiblast,
-    )
-    .unwrap();
-    assert_eq!(msa.rows.len(), 3);
+    // Subject 1 is a copy of subject 0; 2 and 3 are two sequences (of one id, which is not asked).
+    let rows = |alignments: &[PssmAlignment<'_>]| -> Vec<Vec<Option<u8>>> {
+        let msa = input_msa(
+            &query,
+            alignments,
+            &subject,
+            &|s_idx| if s_idx == 1 { 0 } else { s_idx },
+            0.002,
+            &mut Vec::new(),
+            BlastpApp::Psiblast,
+        )
+        .unwrap();
+        msa.rows[1..].iter().map(|row| row_letters(row)).collect()
+    };
+    let whole = |s_idx: usize| {
+        subjects[s_idx]
+            .iter()
+            .copied()
+            .map(Some)
+            .collect::<Vec<_>>()
+    };
+    // The copy fills only the cells that the first left unaligned.
     assert_eq!(
-        row_letters(&msa.rows[1]),
-        vec![Some(5), Some(6), Some(7), Some(8)]
+        rows(&[
+            alignment(0, 1e-10, 0, 0, 2, None),
+            alignment(1, 1e-9, 1, 1, 3, None),
+            alignment(2, 1e-8, 0, 0, 4, None),
+        ]),
+        [whole(0), whole(2)]
     );
+    // Two sequences of one id: NCBI gives both one row, which the first fills.
     assert_eq!(
-        row_letters(&msa.rows[2]),
-        vec![Some(9), Some(10), Some(11), Some(12)]
+        rows(&[
+            alignment(2, 1e-10, 0, 0, 4, None),
+            alignment(3, 1e-9, 0, 0, 4, None),
+        ]),
+        [whole(2), whole(3)]
     );
-    // `gb|BBB00002.1|` and `gb|BBB00002|` `Match` but are two handles: two rows, the second
-    // one left empty.
-    let alignments = [
-        alignment(2, 1e-10, 0, 0, 2, None),
-        alignment(3, 1e-9, 2, 2, 2, None),
-    ];
-    let msa = input_msa(
-        &query,
-        &alignments,
-        &subject,
-        &key,
-        0.002,
-        &mut Vec::new(),
-        BlastpApp::Psiblast,
-    )
-    .unwrap();
-    assert_eq!(msa.rows.len(), 3);
+    // x, y, x: past NCBI's last row where the two x have one id. A copy apart has its own row.
     assert_eq!(
-        row_letters(&msa.rows[1]),
-        vec![Some(9), Some(10), Some(15), Some(16)]
-    );
-    assert_eq!(row_letters(&msa.rows[2]), vec![None; 4]);
-    // Such ids with another subject between them take two rows of their own.
-    let alignments = [
-        alignment(2, 1e-10, 0, 0, 2, None),
-        alignment(0, 1e-9, 0, 0, 4, None),
-        alignment(3, 1e-8, 2, 2, 2, None),
-    ];
-    let msa = input_msa(
-        &query,
-        &alignments,
-        &subject,
-        &key,
-        0.002,
-        &mut Vec::new(),
-        BlastpApp::Psiblast,
-    )
-    .unwrap();
-    assert_eq!(msa.rows.len(), 4);
-    assert_eq!(
-        row_letters(&msa.rows[3]),
-        vec![None, None, Some(15), Some(16)]
-    );
-    // A copy after another subject: one handle for two rows, past the last row (NCBI BLAST+
-    // 2.17.0 crashes, review 2 P3).
-    let alignments = [
-        alignment(0, 1e-10, 0, 0, 4, None),
-        alignment(2, 1e-9, 0, 0, 4, None),
-        alignment(1, 1e-8, 0, 0, 4, None),
-    ];
-    let error = input_msa(
-        &query,
-        &alignments,
-        &subject,
-        &key,
-        0.002,
-        &mut Vec::new(),
-        BlastpApp::Psiblast,
-    )
-    .unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .starts_with("an alignment past the last row of the PSSM's multiple alignment"),
-        "{error}"
+        rows(&[
+            alignment(2, 1e-10, 0, 0, 4, None),
+            alignment(0, 1e-9, 0, 0, 4, None),
+            alignment(3, 1e-8, 0, 0, 4, None),
+            alignment(1, 1e-7, 0, 0, 4, None),
+        ]),
+        [whole(2), whole(0), whole(3), whole(0)]
     );
 }
 
@@ -458,7 +392,7 @@ fn an_e_value_from_10_on_counts_as_10() {
             &query,
             &[alignment(0, e_value, 0, 0, 2, None)],
             &subject,
-            &SetKey::Index,
+            &|s_idx| s_idx,
             threshold,
             &mut Vec::new(),
             BlastpApp::Psiblast,
@@ -679,7 +613,7 @@ fn run_query_pssm_of(
         },
         alignments,
         subject,
-        &SetKey::Index,
+        &|s_idx| s_idx,
         ANCILLARY,
         &mut Vec::new(),
         false,
@@ -777,7 +711,7 @@ fn an_o_in_the_query_prints_as_x() {
         query,
         &alignments,
         &subject,
-        &SetKey::Index,
+        &|s_idx| s_idx,
         0.002,
         &mut Vec::new(),
         BlastpApp::Psiblast,
@@ -1667,7 +1601,7 @@ fn the_kept_seq_aligns_make_the_msa_of_all_of_them() {
                 &query,
                 alignments,
                 &subject,
-                &SetKey::Index,
+                &|s_idx| s_idx,
                 0.002,
                 &mut Vec::new(),
                 BlastpApp::Psiblast,

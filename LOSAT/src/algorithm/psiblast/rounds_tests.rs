@@ -1,7 +1,11 @@
 use super::*;
 
 fn set(keys: &[u32]) -> InclusionSet {
-    keys.iter().map(|&key| SetKey::Index(key)).collect()
+    let mut set = InclusionSet::default();
+    for &key in keys {
+        set.insert(key, None);
+    }
+    set
 }
 
 // psiblast_iteration.cpp:68-96 (cited at `IterationState`): no convergence before two
@@ -86,8 +90,7 @@ fn a_set_after_which_no_round_follows_joins_no_union() {
 
 // psiblast_iteration.cpp:68-131 (cited at `IterationState`): whether a round follows the
 // `Advance` of a set, read on the state before it, is `go` of the state that `advance` makes, for
-// plans of 0 to 3 rounds, 0 to 2 rounds done and sets that converge or not; a copy of the state
-// shares the union of the sets until either grows it.
+// plans of 0 to 3 rounds, 0 to 2 rounds done and sets that converge or not.
 #[test]
 fn goes_after_is_go_of_the_advanced_state() {
     let sets = [set(&[]), set(&[1]), set(&[1, 2]), set(&[3])];
@@ -123,12 +126,6 @@ fn goes_after_is_go_of_the_advanced_state() {
         }
     }
     assert!(checked > 0);
-    let mut state = IterationState::new(0);
-    state.advance(set(&[1, 2]));
-    let copy = state.clone();
-    state.advance(set(&[2, 3]));
-    assert_eq!(copy.ever_found(), &set(&[1, 2]));
-    assert_eq!(state.ever_found(), &set(&[1, 2, 3]));
 }
 
 // The round io of a plan of `total` rounds (0: until convergence) with `done` rounds done; the one
@@ -189,117 +186,52 @@ fn a_round_may_make_a_pssm_only_where_a_round_follows_or_the_last_is_saved() {
     );
 }
 
-fn id(text: &str) -> SetKey {
-    use crate::seqid::accguide::parse_flags::{ANY_LOCAL, PARTIAL_OK, RAW_TEXT};
-    use crate::seqid::parse::parse_ids;
-    let ids = parse_ids(
-        text.as_bytes(),
-        PARTIAL_OK | ANY_LOCAL | RAW_TEXT,
-        &mut |_| {},
-    )
-    .unwrap();
-    assert_eq!(ids.len(), 1, "{text}");
-    SetKey::of_id(ids.into_iter().next().unwrap().unwrap())
-}
-
+// NCBI keeps the Seq-ids of a round's included subjects (`set<CSeq_id_Handle>`,
+// psiblast_iteration.hpp:89), LOSAT the sequences: a later round, a call of its own that can read
+// another copy of a record first, knows the record again, and a sequence whose id an earlier one
+// has is new.
 #[test]
-fn keys_of_records_and_ids_differ() {
-    let ids: InclusionSet = [SetKey::Index(3), id("gb|X1.1|")].into_iter().collect();
-    assert!(ids.contains(&SetKey::Index(3)));
-    assert!(ids.contains(&id("gb|X1.1|")));
-    assert!(!ids.contains(&id("gb|X1|")));
-    assert!(!ids.contains(&id("lcl|3")));
-}
-
-// Line DBID pssmrows (weakbatch DECISIONS 43 (4)): the keys of a database's subjects are their
-// Seq-align ids as `ParsedSubject` reads them; psiblast's PSSM puts following hits whose ids
-// `Match` in one row and counts its rows by their handles (psi_pssm_input.cpp
-// x_CountAndSelectQualifyingAlignments and x_ExtractAlignmentData, cited at
-// `pssm::input_msa`).
-#[test]
-fn a_pssm_row_joins_following_hits_whose_seq_align_ids_match() {
+fn a_later_round_knows_a_copy_of_a_record_and_no_other_sequence_of_its_id() {
+    use crate::algorithm::common::database::EarlierRecords;
     use crate::seqdb::{SeqDb, SeqType};
-    // tests/db_search/ids/pweak_v5: 7 `gb|FFF00043|`, 8 `gb|FFF00043.1|`, 4 `gb|FFF00041.1|`.
-    let base =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids/pweak_v5");
-    let db = SeqDb::open(base.to_str().unwrap(), SeqType::Protein).unwrap();
-    let key = |ordinal: u32| {
-        let subject =
-            crate::report::db_subject::ParsedSubject::new(db.defline_set(ordinal).unwrap())
-                .unwrap();
-        SetKey::of_id(subject.alignment_id().clone())
+    // tests/db_search/ids/pweak_v5: 7 `gb|FFF00043|`, 8 `gb|FFF00043.1|`, 4 `gb|FFF00041.1|`; with a
+    // second database of the same records after it.
+    let ids = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids");
+    let copy = std::env::temp_dir().join(format!("losat_psi_copies_{}", std::process::id()));
+    std::fs::create_dir_all(&copy).unwrap();
+    for file in std::fs::read_dir(&ids).unwrap() {
+        let file = file.unwrap();
+        if file.file_name().to_string_lossy().starts_with("pweak_v5.") {
+            std::fs::copy(file.path(), copy.join(file.file_name())).unwrap();
+        }
+    }
+    let base = ids.join("pweak_v5");
+    let one = SeqDb::open(base.to_str().unwrap(), SeqType::Protein).unwrap();
+    let names = format!("{} {}", base.display(), copy.join("pweak_v5").display());
+    let db = SeqDb::open(&names, SeqType::Protein).unwrap();
+    let second = one.num_oids();
+    let subject =
+        |ordinal: u32| Arc::new(ParsedSubject::new(db.defline_set(ordinal).unwrap()).unwrap());
+    let mut first_round = InclusionSet::default();
+    for ordinal in [4, 7] {
+        first_round.insert(ordinal, Some(subject(ordinal)));
+    }
+    let mut records = EarlierRecords::new(&db, first_round.parsed(), "PSIBLAST").unwrap();
+    let mut record = |ordinal: u32| records.record_of(ordinal, &subject(ordinal)).unwrap();
+    assert_eq!(record(4), 4);
+    assert_eq!(record(second + 4), 4, "a copy read first in this round");
+    assert_eq!(record(second + 7), 7);
+    assert_eq!(record(8), 8, "another sequence whose id matches 7's");
+    assert_eq!(record(second + 8), 8, "its copy in the same round");
+    let converges = |second_round: [u32; 2]| {
+        let mut state = IterationState::new(0);
+        state.advance(first_round.clone());
+        state.advance(set(&second_round));
+        state.has_converged()
     };
-    // Two handles whose ids `Match`: two keys, one row where they follow each other.
-    assert_ne!(key(8), key(7));
-    assert!(key(8).matches(&key(7)) && key(7).matches(&key(8)));
-    assert!(!key(8).matches(&key(4)));
-    SetKey::check_handles(&[key(8), key(7), key(4)], BlastpApp::Psiblast).unwrap();
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:310-320 (cited at
-// `pssm::input_msa`): following Seq-aligns whose ids `Match` share a row.
-#[test]
-fn keys_match_as_their_seq_align_ids() {
-    assert!(id("gb|X1|").matches(&id("gb|X1.1|")));
-    assert!(id("gb|X1.1|").matches(&id("emb|x1.1|")));
-    assert!(!id("gb|X1.1|").matches(&id("gb|X1.2|")));
-    assert!(id("sp||NAMEY").matches(&id("sp|P00042.1|NAMEY")));
-    assert!(SetKey::Index(5).matches(&SetKey::Index(5)));
-    assert!(!SetKey::Index(5).matches(&SetKey::Index(6)));
-    assert!(SetKey::Index(5).matches(&id("gnl|BL_ORD_ID|5")));
-    assert!(!id("gnl|BL_ORD_ID|5").matches(&SetKey::Index(6)));
-}
-
-// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1095 and 1161-1185 (cited at
-// `seqid::mask_handle`): an accession that packs is one handle under gb, emb and dbj, without
-// case; a name alone, and an accession that does not pack, are one handle in one alternative only.
-#[test]
-fn keys_are_equal_where_ncbis_handles_are_one() {
-    for (a, b) in [
-        ("gb|ABC00001.1|", "gb|abc00001.1|"),
-        ("gb|ABC00001.1|", "emb|ABC00001.1|"),
-        ("gb|ABC00001.1|", "dbj|abc00001.1|"),
-        ("gb||NAMEY", "gb||namey"),
-        ("lcl|seqA", "lcl|SEQA"),
-        ("gnl|MyDb|tagX", "gnl|MYDB|TAGX"),
-    ] {
-        assert_eq!(id(a), id(b), "{a} {b}");
-        assert_eq!(InclusionSet::from([id(a), id(b)]).len(), 1, "{a} {b}");
-    }
-    for (a, b) in [
-        ("emb||NAMEY", "gb||NAMEY"),
-        ("gb|ABC00001|", "gb|ABC00001.1|"),
-        ("sp|P00042.1|", "gb|P00042.1|"),
-        ("sp|P00042.1|NAMEY", "sp|P00042.1|"),
-        ("pdb|1ABC|A", "pdb|1ABC|a"),
-        ("pdb|1ABC|A", "pdb|1ABC|B"),
-    ] {
-        assert_ne!(id(a), id(b), "{a} {b}");
-        assert_eq!(InclusionSet::from([id(a), id(b)]).len(), 2, "{a} {b}");
-    }
-    assert_eq!(SetKey::Index(5), id("gnl|BL_ORD_ID|5"));
-    assert_eq!(SetKey::Index(5), id("gnl|bl_ord_id|5"));
-}
-
-// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:2926-2938 and 1187-1198 (cited at
-// `SetKey::check_handles`): a giim id and a text id without accession and name are never one
-// handle with an equal one.
-#[test]
-fn a_key_whose_id_has_no_lasting_handle_is_refused() {
-    use crate::seqid::model::TextseqId;
-    let app = BlastpApp::Psiblast;
-    SetKey::check_handles(&[id("gb|X1.1|"), SetKey::Index(3), id("sp||NAMEY")], app).unwrap();
-    let error = SetKey::check_handles(&[id("gb|X1.1|"), id("gim|123")], app).unwrap_err();
-    assert!(error.to_string().contains("gim|123"), "{error}");
-    assert!(error.to_string().contains("a giim id"), "{error}");
-    let empty = SetKey::of_id(ParsedSeqId::Genbank(TextseqId::default()));
-    let error = SetKey::check_handles(&[empty], app).unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("a text id without accession and name"),
-        "{error}"
-    );
+    assert!(converges([4, 7]));
+    assert!(!converges([4, 8]));
+    std::fs::remove_dir_all(&copy).unwrap();
 }
 
 // deltablast.cpp:150-166 and psiblast_impl.cpp:114-119,172-181 (cited at `searched_letters`): a

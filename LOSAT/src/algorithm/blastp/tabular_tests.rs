@@ -270,7 +270,6 @@ fn a_domain_sections_messages_name_deltablast() {
                 taxonomy: &taxonomy,
                 loads: &loads,
                 caught: &caught,
-                pssm_read: None,
                 before: crate::report::query_bioseq::PrefetchBefore::None,
                 domain_loads: None,
                 seen: Default::default(),
@@ -564,7 +563,6 @@ fn the_slen_of_a_subject_whose_load_throws_reads_the_domain_database_first() {
             taxonomy: &[],
             loads,
             caught: &caught,
-            pssm_read: None,
             before: crate::report::query_bioseq::PrefetchBefore::None,
             domain_loads: None,
             seen: Default::default(),
@@ -678,7 +676,6 @@ fn the_slen_of_a_loaded_subject_reads_the_domain_database_where_nothing_holds_it
                    pssm_read: &[bool]| {
         let domain_db = domain.map(pdbchain);
         let caught = CaughtLength::of(domain_db.as_ref());
-        let sets = earlier_sets(pssm_read, parsed, &[0]);
         let subjects = TabularSubjects::Database {
             ids: &ids,
             accessions: &[],
@@ -691,7 +688,6 @@ fn the_slen_of_a_loaded_subject_reads_the_domain_database_where_nothing_holds_it
             taxonomy: &[],
             loads,
             caught: &caught,
-            pssm_read: Some(&sets),
             before: crate::report::query_bioseq::PrefetchBefore::None,
             domain_loads: None,
             seen: Default::default(),
@@ -858,7 +854,6 @@ fn a_domain_section_subject_whose_db_load_throws_writes_the_catch_of_the_load() 
             taxonomy: &[],
             loads,
             caught: &caught,
-            pssm_read: None,
             before: crate::report::query_bioseq::PrefetchBefore::None,
             domain_loads: None,
             seen: Default::default(),
@@ -906,25 +901,6 @@ fn a_domain_section_subject_whose_db_load_throws_writes_the_catch_of_the_load() 
     // The key follows the walk's renaming, as the other answers' do.
     let renamed = section.renamed(|old| Some(old + 1));
     assert!(renamed.section_thrown(0).is_none() && renamed.section_thrown(1).is_some());
-}
-
-// The union of the earlier rounds' sets (`TabularSubjects::Database`'s `pssm_read`) that holds
-// the subjects of an unrestricted database `parsed` at the subject indices where `read` is true,
-// by their keys (`SetKey::of_database`; `ordinals`: the subjects' OIDs).
-fn earlier_sets(
-    read: &[bool],
-    parsed: &[Option<Arc<ParsedSubject>>],
-    ordinals: &[u32],
-) -> InclusionSet {
-    (read.iter().enumerate())
-        .filter(|&(_, &taken)| taken)
-        .map(|(at, _)| {
-            SetKey::of_database(
-                parsed[at].as_deref().map(|subject| subject.alignment_id()),
-                || ordinals[at],
-            )
-        })
-        .collect()
 }
 
 // What the scope of a report's batch holds of a sequence whose load does not throw when a row
@@ -1073,7 +1049,6 @@ fn the_slen_of_a_subject_without_parsed_ids_reads_the_domain_database_by_its_oid
         let caught = CaughtLength::of(domain.then_some(&deltatest));
         let length = move |_: usize| own;
         let ordinals = [ordinal];
-        let sets = earlier_sets(pssm_read, &parsed, &ordinals);
         let subjects = TabularSubjects::Database {
             ids: &ids,
             accessions: &[],
@@ -1086,7 +1061,6 @@ fn the_slen_of_a_subject_without_parsed_ids_reads_the_domain_database_by_its_oid
             taxonomy: &[],
             loads,
             caught: &caught,
-            pssm_read: Some(&sets),
             before: PrefetchBefore::None,
             domain_loads: None,
             seen: Default::default(),
@@ -1188,7 +1162,6 @@ fn the_slen_of_a_domain_sections_light_row_reads_the_domain_database_first() {
             taxonomy: &[],
             loads,
             caught: &caught,
-            pssm_read: None,
             before,
             domain_loads: None,
             seen: Default::default(),
@@ -1302,7 +1275,6 @@ fn a_db_reports_light_row_takes_what_the_domain_prefetch_loaded() {
             taxonomy: &[],
             loads: &loads,
             caught: &caught,
-            pssm_read: None,
             before: PrefetchBefore::None,
             domain_loads: Some(&domain),
             seen: Default::default(),
@@ -1418,7 +1390,6 @@ fn the_organism_report_finds_each_pairs_batch_holder() {
         taxonomy: &[],
         loads: &hit_loads,
         caught: &caught,
-        pssm_read: None,
         before: crate::report::query_bioseq::PrefetchBefore::None,
         domain_loads: None,
         seen: Default::default(),
@@ -1564,7 +1535,6 @@ fn an_occurrence_reads_the_throws_of_its_own_query() {
         taxonomy: &[],
         loads: &loads,
         caught: &crate::report::query_bioseq::CaughtLength::of(None),
-        pssm_read: None,
         before: crate::report::query_bioseq::PrefetchBefore::None,
         domain_loads: None,
         seen: seen.numbered_from(0),

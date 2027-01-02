@@ -22,9 +22,7 @@ use super::{displayed_letter, query_nomask_sequence, ShownLetters, ShownQueries,
 use crate::algorithm::blastp::encoding::{ncbistdaa_to_ascii, EncodedProtein};
 use crate::algorithm::tblastx::lookup::QueryContext;
 use crate::blastinput::seq_range::Placements;
-use crate::report::query_anchored::{
-    database_label, record_label, Mask, ReportSequences,
-};
+use crate::report::query_anchored::{database_label, record_label, Mask, ReportSequences};
 use crate::report::record::SubjectNames;
 
 /// What the sections of a BLASTP report read (module doc).

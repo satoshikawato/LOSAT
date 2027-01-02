@@ -1755,12 +1755,7 @@ fn report_sections_first(
                 outputs,
                 run.pool,
                 &call.ranges(run.query_records),
-                &call.reports(
-                    run.batches,
-                    run.searched_queries,
-                    scope_records,
-                    &[],
-                ),
+                &call.reports(run.batches, run.searched_queries, scope_records, &[]),
             )
         });
         if let Err(error) = reported {
@@ -1829,9 +1824,7 @@ fn phase_error(
         FailedCall::Section => {
             domain_call_error(error, domain.expect("the domain sections' calls"), outputs)
         }
-        FailedCall::Round => {
-            round_call_error(error, run.args, 1, &[], run.subject_source, outputs)
-        }
+        FailedCall::Round => round_call_error(error, run.args, 1, &[], run.subject_source, outputs),
     }
 }
 
@@ -2445,12 +2438,7 @@ fn search_delta_batch(
                             (database, xml),
                             (
                                 &call.ranges(query_records),
-                                &call.reports(
-                                    batches,
-                                    searched_queries,
-                                    scope_records,
-                                    &[],
-                                ),
+                                &call.reports(batches, searched_queries, scope_records, &[]),
                             ),
                             (None, at > 0),
                         )?;
@@ -2502,20 +2490,19 @@ fn search_delta_batch(
         // The share of the batch's one prefetch: its failure is the round's (`phase_error`):
         // the reader's errors of `call_share`'s asks (`common::database::database_error`), NCBI's
         // own of that prefetch after the batch's sections, or LOSAT's refusals.
-        let (pass_call, pass, others) =
-            match batch_pass(run, scope_records, &mut held, xml) {
-                Ok(pass) => pass,
-                Err(error) => {
-                    return Err(phase_error(
-                        error,
-                        std::mem::take(&mut domain_prefetched),
-                        FailedCall::Round,
-                        (run, domain_reports.as_ref()),
-                        scope_records,
-                        outputs,
-                    )?)
-                }
-            };
+        let (pass_call, pass, others) = match batch_pass(run, scope_records, &mut held, xml) {
+            Ok(pass) => pass,
+            Err(error) => {
+                return Err(phase_error(
+                    error,
+                    std::mem::take(&mut domain_prefetched),
+                    FailedCall::Round,
+                    (run, domain_reports.as_ref()),
+                    scope_records,
+                    outputs,
+                )?)
+            }
+        };
         // The results are made one query at a time, as each is prefetched, so that the calls that
         // are not prefetched yet are not held (`subject_results`): each query's `results`
         // results, in order, the first with the query's call and the others with a call of their

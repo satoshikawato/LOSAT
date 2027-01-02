@@ -226,9 +226,7 @@ fn write_documents<W: StructuredXml>(
         xml.queries.records[..reports]
             .iter()
             .enumerate()
-            .map(|(q_idx, record)| {
-                dropped_text(record, &xml.messages[q_idx], has_hits(q_idx))
-            })
+            .map(|(q_idx, record)| dropped_text(record, &xml.messages[q_idx], has_hits(q_idx)))
             .collect()
     } else {
         names::query_texts_with_warning_title(

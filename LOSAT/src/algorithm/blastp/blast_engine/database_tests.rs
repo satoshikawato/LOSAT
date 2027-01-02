@@ -2522,8 +2522,7 @@ fn lean_titles_are_the_records_titles_and_letters() {
         lean.tabular_subject_ids(&hit_lists, true, &[]).unwrap(),
         records.tabular_subject_ids(&hit_lists, true, &[]).unwrap()
     );
-    lean.check_shown_titles(&database, [0usize, 1])
-        .unwrap();
+    lean.check_shown_titles(&database, [0usize, 1]).unwrap();
     lean.check_reported_titles(
         &database,
         &hit_lists,

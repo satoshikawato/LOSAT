@@ -857,9 +857,7 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
     /// the exception of a lookup is kept for the `Hit`, `SubjectNames::lookup_throws`).
     pub fn get(&mut self, s_idx: usize, program: &str) -> Result<&HitNames> {
         if self.names.get(s_idx).is_none_or(Option::is_none) {
-            let made = self
-                .subjects
-                .hit_names(s_idx, program)?;
+            let made = self.subjects.hit_names(s_idx, program)?;
             *self
                 .names
                 .get_mut(s_idx)

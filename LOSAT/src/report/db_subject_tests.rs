@@ -8250,10 +8250,7 @@ fn a_lookup_that_gives_a_sequence_whose_bioseq_build_throws_stops_the_prefetch()
         pdb_id("1AB1", Some(65), None),
     ]]);
     assert!(own.bioseq_load_throws());
-    assert_eq!(
-        (own.given_length(), own.thrown_length(200)),
-        (None, 200)
-    );
+    assert_eq!((own.given_length(), own.thrown_length(200)), (None, 200));
     let failed = lines(vec![vec![pdb_id("1AB1", Some(65), Some("A"))]]).resolved(ScopeResolution {
         found: Some(FoundInstead::Failed(LookupFailure::ncbi(no_target))),
         ..ScopeResolution::default()

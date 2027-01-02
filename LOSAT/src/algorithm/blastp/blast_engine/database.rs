@@ -2455,8 +2455,7 @@ pub(super) struct ShownRecords {
     pub(super) scoped: Vec<(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)>,
 }
 
-impl ShownRecords {
-}
+impl ShownRecords {}
 
 /// The stored titles and letters of the listed subjects as the reports read them, by rank
 /// (`ListedSubjects::read_titles`).
@@ -3109,7 +3108,13 @@ impl ListedTitles<'_> {
         {
             if let Some(subject) = self.parsed.get(rank).and_then(Option::as_deref) {
                 let finds = seen.hides_ordinal([query], self.listed.ordinals[rank]);
-                shared::check_loaded_title(db, subject, crate::report::db_subject::HitLoad::Loaded, finds, self.program)?;
+                shared::check_loaded_title(
+                    db,
+                    subject,
+                    crate::report::db_subject::HitLoad::Loaded,
+                    finds,
+                    self.program,
+                )?;
             }
         }
         Ok(())
@@ -4336,10 +4341,15 @@ impl ListedTitles<'_> {
                             })
                     };
                     let finds = seen.scope_finds(listing(), ordinal);
-                    let refused =
-                        |why: &str| shared::parsed_refusal(self.oids.oid(ordinal), why, self.program);
+                    let refused = |why: &str| {
+                        shared::parsed_refusal(self.oids.oid(ordinal), why, self.program)
+                    };
                     subject
-                        .fetched_with_scope(reads, crate::report::db_subject::HitLoad::Loaded, finds.every)
+                        .fetched_with_scope(
+                            reads,
+                            crate::report::db_subject::HitLoad::Loaded,
+                            finds.every,
+                        )
                         .map_err(|reason| refused(&reason))?;
                     subject
                         .check_printed_word(true, words)

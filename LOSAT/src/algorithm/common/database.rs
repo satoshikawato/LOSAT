@@ -3333,7 +3333,6 @@ impl<'r> PrefetchLookups<'r> {
         Self { run, slots: None }
     }
 
-
     /// The lookups that `run` recorded so far, for a check made before the batch's prefetch.
     pub(crate) fn now(run: &'r TaxdbRun) -> Self {
         Self {

@@ -930,7 +930,13 @@ fn assert_the_domain_database_changes_no_hit(names: &[&str], row: &str, length: 
     for domains in ["pdbdualdom", "pdbdualdoms", "pdbdualdomn", "pdbdualdomok"] {
         let domains = path(domains);
         let words = [
-            "deltablast", "-query", &query, "-db", &database, "-rpsdb", &domains,
+            "deltablast",
+            "-query",
+            &query,
+            "-db",
+            &database,
+            "-rpsdb",
+            &domains,
         ];
         let shown = [&words[..], &["-show_domain_hits"]].concat();
         for (fields, line) in [

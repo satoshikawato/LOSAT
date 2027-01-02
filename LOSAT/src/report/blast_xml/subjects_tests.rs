@@ -115,8 +115,7 @@ fn the_hit_of_a_subject_whose_lookup_throws_has_the_catch_names_and_the_exceptio
         utf8: false,
     })
     .unwrap();
-    let dual_names =
-        SubjectNames::of_thrown(&dual, dual.lookup_throws().unwrap());
+    let dual_names = SubjectNames::of_thrown(&dual, dual.lookup_throws().unwrap());
     assert!(dual_names.unloaded);
     assert!(dual_names.lookup_throws.is_none());
     assert_eq!(dual_names.id, b"pdb|1AB1|A");

@@ -1169,7 +1169,8 @@ impl ReportedPrefetch {
     /// stays, which writes nothing), and by set, the answer whose records and walk the set
     /// reads. A call of one throw answer has one set.
     pub(super) fn record_sets(&self, stays: impl Fn(usize) -> bool) -> (Vec<usize>, Vec<usize>) {
-        let same = |reader: usize, answer: usize| self.records_of(reader) == self.records_of(answer);
+        let same =
+            |reader: usize, answer: usize| self.records_of(reader) == self.records_of(answer);
         record_sets_of(
             (self.answers.answers().len(), self.first_set_answer()),
             stays,
@@ -1507,45 +1508,44 @@ pub(super) fn prefetch_reported_subjects(
     // write every hit with its own record, where no load throws and the copies of one record that
     // make a hit are read once, as the copy that names it (`CopyReads::report_reads`,
     // `PairwiseReads::named_subjects`).
-    let report_reads = |query: usize,
-                        (format, rows): ReadsAs|
-     -> (Vec<usize>, Vec<(usize, usize)>) {
-        let Some(titles) = listed_titles.as_ref() else {
-            return (Vec::new(), Vec::new());
+    let report_reads =
+        |query: usize, (format, rows): ReadsAs| -> (Vec<usize>, Vec<(usize, usize)>) {
+            let Some(titles) = listed_titles.as_ref() else {
+                return (Vec::new(), Vec::new());
+            };
+            // In the order of the lookups (PHI-BLAST's: by pattern occurrence,
+            // `PhiCall::lookup_results`).
+            let shown = super::phi_hooks::PhiCall::lookup_results(phi, hit_lists, query);
+            // Each result is the query's (keyed so: none of PHI-BLAST's counts is read,
+            // `EngineCounts`).
+            let fetched = shown.iter().flat_map(|result| {
+                database::ListedTitles::fetched_ranks(
+                    (std::slice::from_ref(result), query),
+                    rows,
+                    engine_counts,
+                )
+            });
+            let parsed = |rank| titles.parsed_subject(rank);
+            let report = prep.report_at(format);
+            let pairwise = prep.pairwise_reading_of(report).map(|reading| {
+                pairwise_read_order(
+                    &titles.parsed,
+                    shown,
+                    query,
+                    engine_counts,
+                    reading,
+                    found_before,
+                )
+            });
+            let reads = match pairwise {
+                Some(reads) => {
+                    let named = reads.named_subjects().into_iter();
+                    named.map(|rank| (rank, rank)).collect()
+                }
+                None => prep.copy_reads(format).report_reads(fetched, parsed),
+            };
+            (reads.iter().map(|&(_, read)| read).collect(), reads)
         };
-        // In the order of the lookups (PHI-BLAST's: by pattern occurrence,
-        // `PhiCall::lookup_results`).
-        let shown = super::phi_hooks::PhiCall::lookup_results(phi, hit_lists, query);
-        // Each result is the query's (keyed so: none of PHI-BLAST's counts is read,
-        // `EngineCounts`).
-        let fetched = shown.iter().flat_map(|result| {
-            database::ListedTitles::fetched_ranks(
-                (std::slice::from_ref(result), query),
-                rows,
-                engine_counts,
-            )
-        });
-        let parsed = |rank| titles.parsed_subject(rank);
-        let report = prep.report_at(format);
-        let pairwise = prep.pairwise_reading_of(report).map(|reading| {
-            pairwise_read_order(
-                &titles.parsed,
-                shown,
-                query,
-                engine_counts,
-                reading,
-                found_before,
-            )
-        });
-        let reads = match pairwise {
-            Some(reads) => {
-                let named = reads.named_subjects().into_iter();
-                named.map(|rank| (rank, rank)).collect()
-            }
-            None => prep.copy_reads(format).report_reads(fetched, parsed),
-        };
-        (reads.iter().map(|&(_, read)| read).collect(), reads)
-    };
     // The Seq-aligns of the batch of the searched queries `span`, which `PRE_FETCH_SEQS_LIMIT`
     // counts (`shared::prefetch_off`; as `batch_prefetch` counts them): one for each HSP of its
     // results, one for each subject of an `-ungapped` search (`blastp_seq_aligns`); psiblast's
@@ -1864,11 +1864,7 @@ pub(super) fn prefetch_reported_subjects(
                                     }
                                 }
                                 if prefetch_taxids {
-                                    titles.open_for_rows(
-                                        database,
-                                        row_lookups,
-                                        query_ranks,
-                                    )?;
+                                    titles.open_for_rows(database, row_lookups, query_ranks)?;
                                 }
                             }
                             // The query's PSSM reads after its report (psiblast_app.cpp:283-308):
@@ -2481,8 +2477,7 @@ type ReadsAs = (usize, crate::report::tabular::SubjectFetch);
 /// `prefetch_reported_subjects`'s `report_reads`: the subjects that a format's report of a query
 /// reads one by one, in a walk, those that its rows read and those that its writer reads, each
 /// with the rank by which the writer asks for it before it.
-type ReportReads<'r> = dyn Fn(usize, ReadsAs) -> (Vec<usize>, Vec<(usize, usize)>)
-    + 'r;
+type ReportReads<'r> = dyn Fn(usize, ReadsAs) -> (Vec<usize>, Vec<(usize, usize)>) + 'r;
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-288
@@ -2558,13 +2553,9 @@ fn other_answer_prefetch_posts(
         }
         crate::algorithm::common::database::Utf8Read::reach(titles.utf8.as_ref(), &span, db);
         if own.format.runs_at(limit, batch_seq_aligns(span.clone())) {
-            if let Some(messages) = other_batch_prefetch_posts(
-                prep,
-                (titles, database),
-                &span,
-                copies,
-                unchanged,
-            )? {
+            if let Some(messages) =
+                other_batch_prefetch_posts(prep, (titles, database), &span, copies, unchanged)?
+            {
                 posts.push((span.start, messages));
             }
         }
@@ -2577,10 +2568,8 @@ fn other_answer_prefetch_posts(
                 if reads_as.1 == crate::report::tabular::SubjectFetch::Every
                     || !rows_read.is_empty()
                 {
-                    let texts = titles.prefetch_messages(
-                        database,
-                        read.into_iter().map(|(_, rank)| rank),
-                    )?;
+                    let texts = titles
+                        .prefetch_messages(database, read.into_iter().map(|(_, rank)| rank))?;
                     if !texts.is_empty() {
                         let mut reads = crate::report::diag_log::Posts::new();
                         reads.reads_after_results(&crate::report::diag_log::Posts::of_lines(texts));
@@ -2599,10 +2588,7 @@ fn other_answer_prefetch_posts(
 /// The texts of the loads of the PSSM that psiblast makes after query `query`'s report, in the run
 /// whose reports load as `walk` does (`ListedTitles::pssm_load_texts`, in the run's state of the
 /// lookups); none where the run ends before it or no load writes a text.
-fn query_pssm_texts(
-    prep: &ReportPrep<'_, '_>,
-    query: usize,
-) -> Result<Vec<(u32, Vec<u8>)>> {
+fn query_pssm_texts(prep: &ReportPrep<'_, '_>, query: usize) -> Result<Vec<(u32, Vec<u8>)>> {
     let (Some(titles), Some(database)) = (prep.listed_titles.as_ref(), prep.database) else {
         return Ok(Vec::new());
     };
@@ -2701,12 +2687,9 @@ fn file_read_messages(
         }
         let texts = (pssm_texts.iter()).find(|(of, _)| *of == answer);
         let texts = texts.map_or(&[][..], |(_, texts)| texts);
-        let messages = prep.pssm_making.file_messages(
-            prep.args,
-            prep.database,
-            prep.pssm_reads,
-            texts,
-        );
+        let messages =
+            prep.pssm_making
+                .file_messages(prep.args, prep.database, prep.pssm_reads, texts);
         if let Some(messages) = posts_or_refusals(refusals, formats_of(answer), messages)? {
             by_answer.push((answer, messages));
         }
@@ -3013,9 +2996,7 @@ fn check_call_reports<'r>(
             let records = check_answer_reports(prep, plans, lists, batches)?;
             match stop_error_of(answer) {
                 Some(error) => Err(error),
-                None => {
-                    Ok(vec![(answer, records)])
-                }
+                None => Ok(vec![(answer, records)]),
             }
         },
     )?;
@@ -3117,7 +3098,6 @@ impl AnswerRecords {
         let first = entries.iter().find_map(|checked| checked.records.as_ref());
         first.cloned().unwrap_or_default()
     }
-
 }
 
 /// What the reports of the `-outfmt` values `read_outfmts` (the call's, or those of some of its
@@ -3204,8 +3184,8 @@ fn check_answer_reports(
     // `-max_target_seqs` before `PruneSeqalign`: refuse any replaced title read before the cut
     // in the batches before the prefetch's stop too, so no round silently reads a bad title into
     // NCBI's header cache.
-    for rank in (traceback_titles.iter().take(reported_lists.len()))
-        .filter_map(|titles| titles.replaced)
+    for rank in
+        (traceback_titles.iter().take(reported_lists.len())).filter_map(|titles| titles.replaced)
     {
         titles.check_rank_title(db, rank, title_reads)?;
     }
@@ -3329,10 +3309,7 @@ pub(super) fn reads_records_by_rank(format_plans: &[BlastpReport]) -> bool {
 /// The call's PSSMs (`psi_round::PssmMaking`), made after its walk of the loads `hit_loads`
 /// told whose reports NCBI's run passes (`HitLoads::passes`), where alone it makes a query's PSSM:
 /// `-out_pssm`'s into `files`.
-fn make_pssms(
-    prep: &ReportPrep<'_, '_>,
-    files: &mut Option<PssmFiles>,
-) -> Result<()> {
+fn make_pssms(prep: &ReportPrep<'_, '_>, files: &mut Option<PssmFiles>) -> Result<()> {
     prep.pssm_making.make(
         prep.args,
         (prep.contexts, prep.gapped_params, prep.database),
@@ -3678,22 +3655,14 @@ pub(super) struct BioseqReads<'r> {
 
 impl<'r> BioseqReads<'r> {
     /// Of the subjects `held` (rank, the holder's ordinal id), in any order.
-    pub(super) fn new(
-        own: &'r [u32],
-        held: impl Iterator<Item = (usize, u32)>,
-    ) -> Self {
-        let mut held: Vec<(u32, BioseqKey)> = held
-            .map(|(rank, ordinal)| (rank as u32, ordinal))
-            .collect();
+    pub(super) fn new(own: &'r [u32], held: impl Iterator<Item = (usize, u32)>) -> Self {
+        let mut held: Vec<(u32, BioseqKey)> =
+            held.map(|(rank, ordinal)| (rank as u32, ordinal)).collect();
         held.sort_unstable();
         let mut bioseqs: Vec<BioseqKey> = held.iter().map(|&(_, bioseq)| bioseq).collect();
         bioseqs.sort_unstable();
         bioseqs.dedup();
-        Self {
-            own,
-            held,
-            bioseqs,
-        }
+        Self { own, held, bioseqs }
     }
 
     /// The end of the positions that the rows and the recounts of `lists` read of each held
@@ -3905,8 +3874,7 @@ impl HeldLetters {
             found_records.sort_by_key(|&(pair, _)| pair);
             found_records.dedup_by_key(|&mut (pair, _)| pair);
         }
-        let database =
-            database.filter(|_| !shown_records.is_empty() || !scoped.0.is_empty());
+        let database = database.filter(|_| !shown_records.is_empty() || !scoped.0.is_empty());
         let shown: Vec<(usize, u32)> = shown_records
             .iter()
             .map(|(rank, bioseq)| (*rank, bioseq.ordinal()))
@@ -3936,12 +3904,7 @@ impl HeldLetters {
             None => (&mut [][..], &[][..]),
         };
         let lists = std::iter::once(&*hit_lists).chain(occurrences.iter().map(Vec::as_slice));
-        let held = Self::holders(
-            database,
-            &shown,
-            &reads.ends(lists),
-            program,
-        )?;
+        let held = Self::holders(database, &shown, &reads.ends(lists), program)?;
         let held = Self {
             held,
             found,

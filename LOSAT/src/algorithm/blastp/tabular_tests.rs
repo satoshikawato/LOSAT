@@ -797,12 +797,7 @@ fn an_occurrence_reads_the_throws_of_its_own_query() {
     };
     let throws = |subjects: &TabularSubjects<'_>, row: usize| {
         let values = subjects
-            .values_for(
-                row,
-                0,
-                &spec,
-                BlastpApp::Psiblast.name(),
-            )
+            .values_for(row, 0, &spec, BlastpApp::Psiblast.name())
             .unwrap();
         let stopped = format!("{:?}", subjects.stopped_subject(row, 0, false));
         (

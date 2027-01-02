@@ -445,13 +445,7 @@ impl<'a> TabularSubjects<'a> {
             PairRecord::Holder(length, record) => Some((length, record)),
             PairRecord::Own => None,
         };
-        self.values(
-            self.call_query(q_idx),
-            s_idx,
-            holder,
-            spec,
-            program,
-        )
+        self.values(self.call_query(q_idx), s_idx, holder, spec, program)
     }
 
     /// The call's query of the rows' query `q_idx` (`rows_query`): the scope's finds are by the
@@ -1282,12 +1276,8 @@ fn write_tabular_rows<const RPS: bool>(
         for (q_idx, hit_list) in hit_lists.iter().enumerate() {
             for hsp_list in hit_list.iter().flat_map(reported) {
                 if let Some(first) = hsp_list.hsps.first() {
-                    tab.subjects.values_for(
-                        q_idx,
-                        first.s_idx as usize,
-                        spec,
-                        tab.program,
-                    )?;
+                    tab.subjects
+                        .values_for(q_idx, first.s_idx as usize, spec, tab.program)?;
                 }
             }
         }
@@ -1401,9 +1391,7 @@ fn write_tabular_rows<const RPS: bool>(
                 continue;
             };
             let s_idx = first.s_idx as usize;
-            let values =
-                tab.subjects
-                    .values_for(q_idx, s_idx, spec, tab.program)?;
+            let values = tab.subjects.values_for(q_idx, s_idx, spec, tab.program)?;
             let qcovs = match coverage.get(list_index) {
                 Some(crate::report::tabular::SubjectCoverage::Group(range)) => {
                     query_ranges.clear();
@@ -1426,12 +1414,9 @@ fn write_tabular_rows<const RPS: bool>(
             // A subject whose lookups fail shows what the last found subject set
             // (`TabularRows::last_found`), made again from its index.
             let kept_values = match table_rows.last_found() {
-                Some(kept) if table.fails(&subject) => Some(tab.subjects.values_for(
-                    q_idx,
-                    kept,
-                    spec,
-                    tab.program,
-                )?),
+                Some(kept) if table.fails(&subject) => {
+                    Some(tab.subjects.values_for(q_idx, kept, spec, tab.program)?)
+                }
                 _ => None,
             };
             let kept = kept_values

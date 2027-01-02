@@ -11465,8 +11465,6 @@ struct PrefetchRecord {
 }
 
 impl PrefetchRecord {
-
-
     /// The record's key of the subject `key`, an ordinal id or its rank among a call's subjects
     /// (`HitLoads::renamed`).
     fn key(key: usize) -> u32 {
@@ -11636,8 +11634,6 @@ struct CallScopes {
 }
 
 impl CallScopes {
-
-
     /// The scope of the report `report`.
     fn scope_of(&self, report: usize) -> u32 {
         let at = self
@@ -11949,8 +11945,6 @@ struct ReadRun {
 }
 
 impl ReportReads {
-
-
     /// The reads of the walk's `reports`. A report that reads as the one before it costs one
     /// comparison: a call has a report for each of its queries.
     fn of(reports: &[(ReportRead, ReportKeys)]) -> Self {
@@ -12310,7 +12304,6 @@ fn held_hits<'p>(
 }
 
 impl HitLoads {
-
     /// The loads of the query reports `reports`, in the order of the reports: whether the
     /// query's batch has its prefetch off, so that its report loads each subject where it reaches
     /// it (`one_by_one`, `common::database::BatchPrefetch::loads_one_by_one`), and the subject key
@@ -12492,7 +12485,8 @@ impl HitLoads {
         }
         // Kept only when the caller notes the batch (`of_noted`): moves `last` and `answers` out
         // of the walk in place without copying or sorting, consumed by `note_with`.
-        let ids = (keep_ids && walk.other.is_none() && !unordered).then(|| WalkIds::from_walk(walk));
+        let ids =
+            (keep_ids && walk.other.is_none() && !unordered).then(|| WalkIds::from_walk(walk));
         (loads, ids)
     }
 

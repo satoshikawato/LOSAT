@@ -2626,10 +2626,7 @@ fn phi_tax_batches(phi: &PhiPairwise<'_>) -> Vec<tabular::PhiTaxBatch> {
 /// How the end of the run at a row of the call's query `q_idx` where NCBI has no result names
 /// its subject `s_idx` (`report::tabular::row_stop_end`, `report::tabular::StoppedSubject`), with
 /// its throw in that query's report (`HitLoads::thrown_in`).
-fn stopped_subject(
-    view: &ReportView<'_>,
-    s_idx: usize,
-) -> crate::report::tabular::StoppedSubject {
+fn stopped_subject(view: &ReportView<'_>, s_idx: usize) -> crate::report::tabular::StoppedSubject {
     match view.listed_titles {
         Some(titles) => crate::report::tabular::StoppedSubject::database(
             titles.oid(s_idx),

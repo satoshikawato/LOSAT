@@ -1103,12 +1103,9 @@ fn name_subjects(
                 ShownSubjects::Database { reported, .. } => reported.parsed_subject(list.oid),
                 ShownSubjects::Fasta { .. } => None,
             };
-            slot.insert(HitNames::of(
-                loads,
-                list.oid,
-                parsed,
-                || subject_names(shown, &subjects[list.oid], list.oid, options.app.name()),
-            )?);
+            slot.insert(HitNames::of(loads, list.oid, parsed, || {
+                subject_names(shown, &subjects[list.oid], list.oid, options.app.name())
+            })?);
         }
     }
     Ok(())

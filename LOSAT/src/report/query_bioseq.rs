@@ -614,12 +614,10 @@ impl FoundShown {
         protein: bool,
     ) -> Result<(), NotNoted> {
         let first = span.start;
-        let (holder, weak) = self.span_holder(
-            span,
-            known.clone(),
-            (&record, skipped),
-            |holders| (holders.found(keys), reported),
-        )?;
+        let (holder, weak) =
+            self.span_holder(span, known.clone(), (&record, skipped), |holders| {
+                (holders.found(keys), reported)
+            })?;
         if expected_weak.is_some_and(|scope_weak| scope_weak != weak) {
             return Err(NotNoted::NoHolder);
         }
@@ -1773,28 +1771,6 @@ impl FoundWriters<'_> {
 }
 
 impl<'s> FoundWriters<'s> {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313
-    /// The span of the scope that NCBI's formatter of the report at `format` (its position in
-    /// the call's format list) keeps, as that format's command line alone: the run's with
-    /// `-subject` (`subject`) and in BLAST XML (outfmt 5), else one batch's
-    /// (`query_batch::QueryScopeSpan::of`; line RG item X7-2h, lead answers L15 and L17).
-    pub(crate) fn span_of(
-        &self,
-        format: usize,
-        subject: bool,
-    ) -> crate::blastinput::query_batch::QueryScopeSpan {
-        crate::blastinput::query_batch::QueryScopeSpan::of(
-            subject,
-            matches!(self.writers.get(format), Some(FoundWriter::Xml)),
-        )
-    }
-
-    /// Whether the report at `format` of a database search keeps the scope of one batch
-    /// (`span_of`).
-    fn keeps_one_batch(&self, format: usize) -> bool {
-        self.span_of(format, false) == crate::blastinput::query_batch::QueryScopeSpan::Batch
-    }
-
     /// The call's reports `keep` names by their position in the call's format list (the writers
     /// are built 1:1 from it in every program), for the walks of [`per_format`]: a copy of the
     /// small writer list, made on the cold path only.
@@ -1812,15 +1788,6 @@ impl<'s> FoundWriters<'s> {
             finds: self.finds,
             alone: self.alone,
             split: self.split,
-        }
-    }
-
-    /// [`Self::view`] of the report at `format` alone, walked as its command line alone past
-    /// LOSAT's interim refusals ([`Self::alone`]; [`per_format`] where the call fails).
-    fn alone_view(&self, format: usize) -> FoundWriters<'s> {
-        FoundWriters {
-            alone: true,
-            ..self.view(|other| other == format)
         }
     }
 }
@@ -1977,29 +1944,20 @@ pub(crate) fn apply_alone(
 /// format) and that has not failed alone, in the order of the list, makes that format's refusals
 /// in the order of its command line alone and is given to its `FormatRefusal::check`. A format
 /// refuses only where its command line alone refuses, the call's error (`FailsCall`) is the first
-/// refused format's alone error (lead answer Q1; a refusal that the format's command line alone
-/// does not make, [`is_interim`], only where no format's refuses so: review RV2H-2 N3), and a
-/// format that fails alone (`FailsAlone`, LOSAT Web's) leaves the others to write.
+/// refused format's alone error (lead answer Q1), and a format that fails alone (`FailsAlone`,
+/// LOSAT Web's) leaves the others to write.
 pub(crate) fn refuse_pairwise_formats(
     formats: &mut [crate::api::local_blast::FormatOutput<'_>],
     views: impl IntoIterator<Item = Option<crate::report::pairwise::PairwiseView>>,
     mut refuse: impl FnMut(crate::report::pairwise::PairwiseView) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
-    let mut interim = None;
     for (format, view) in formats.iter_mut().zip(views) {
         let Some(view) = view.filter(|_| !format.refusal.refused()) else {
             continue;
         };
-        match format.refusal.check(refuse(view)) {
-            Err(error) if is_interim(&error) => {
-                interim.get_or_insert(error);
-            }
-            checked => {
-                checked?;
-            }
-        }
+        format.refusal.check(refuse(view))?;
     }
-    interim.map_or(Ok(()), Err)
+    Ok(())
 }
 
 /// A refusal that the call makes once and that each format it concerns fails with, as its command
@@ -2080,31 +2038,17 @@ pub(crate) enum FormatWalk {
 /// 2. Else each live format is walked alone (the union's error stands for the one live format of
 ///    a call with one): `FormatRefusal::check` of its error, which fails the call
 ///    (`FailsCall`: the error of that format's command line alone) or the format only
-///    (`FailsAlone`: dropped from now on). Where the call fails, a refusal that the format's
-///    command line alone does not make ([`is_interim`]) is the call's error only where no format's
-///    walk refuses alone: the format is walked again as its command line alone
-///    ([`FoundWriters::alone_view`]), and the first format whose walk refuses so gives the error
-///    (lead answer Q1, review RV2H-2 N3). Only this batch's walk goes on so: a refusal of the
-///    format's command line alone in a later report of the batch or in a later batch is not
-///    reached, as the call ends here. Where the union refuses a find that the run's scope
-///    (outfmt 5) and one batch's take apart (`common::database::run_scope_refusal`: of several
-///    queries, item b5-2 of line RG-KB) and the live formats keep both scopes, the walks from
-///    here note each scope's finds apart (`FoundWriters::split`, [`FoundShown::run_notes`];
-///    decision KB-65-PERFMT): each format writes or fails as its command line alone, outfmt 5
-///    with the run's scope's find and the other formats with their batch's.
+///    (`FailsAlone`: dropped from now on).
 /// 3. `walk` of the formats that stay is returned, its notes being the ones their reports read;
 ///    where none stays (every format failed alone, here or before this walk), nothing is walked
 ///    and `T::default()` is returned: the call writes no report, so a refusal that no format's
-///    writers change (one that each format alone met) does not fail it either (a database
-///    sequence's check of a later batch; BLASTX's and TBLASTN's `-subject` finds, whose refusal
-///    of no writer is the run's, go through [`per_format_or_run_wide`]). A union that fails
+///    writers change (one that each format alone met) does not fail it either. A union that fails
 ///    where every live format alone passes is an error of the call (a refusal, never other
-///    bytes), but in walks that note each scope apart, whose walk of the formats that stay checks
-///    each scope's formats apart (`check`) and whose own error is then the call's.
+///    bytes).
 ///
 /// The walks only add finds to what the caller notes (the pairs of a query and a sequence), and a
 /// failed walk adds only what the formats that pass add too, so the walks of one call can share
-/// the caller's notes, each scope's apart where the walks note them so (`FoundShown::notes_to`).
+/// the caller's notes.
 /// Which queries a scope holds is read per walk: a walk that reads the call's batches again from
 /// its first (BLASTP's call of several batches) starts the scopes'
 /// reading over; a walk of one batch reads
@@ -2143,24 +2087,15 @@ pub(crate) fn per_format_of<T: Default, R: FormatRefusals + ?Sized>(
     let live: Vec<usize> = (0..formats)
         .filter(|&format| !refusals.refused(format))
         .collect();
-    // The union's refusal of a find that the run's scope (outfmt 5) and one batch's take apart
-    // (`common::database::run_scope_refusal`), where the live formats keep both: the walks after
-    // it note each scope's finds apart (`FoundWriters::split`, decision KB-65-PERFMT).
-    let keeps_run = |format: &usize| !writers.keeps_one_batch(*format);
-    let split = is_run_scope(&union) && live.iter().any(keeps_run) && !live.iter().all(keeps_run);
     let mut union = Some(union);
     let mut stays = vec![false; formats];
-    let mut interim = None;
     let mut any_failed = false;
     for &format in &live {
         let alone = if live.len() == 1 {
             Err(union.take().expect("the union's error is kept"))
         } else {
             walk(
-                &FoundWriters {
-                    split,
-                    ..writers.view(|other| other == format)
-                },
+                &writers.view(|other| other == format),
                 FormatWalk::Alone(format),
                 &|other| other == format,
             )
@@ -2170,49 +2105,18 @@ pub(crate) fn per_format_of<T: Default, R: FormatRefusals + ?Sized>(
             Ok(()) => stays[format] = true,
             Err(error) => {
                 any_failed = true;
-                match refusals.check(format, Err(error)) {
-                    Ok(_) => {}
-                    // Not the format's alone refusal: its walk goes on as its command line alone.
-                    Err(error) if is_interim(&error) => {
-                        match walk(
-                            &FoundWriters {
-                                split,
-                                ..writers.alone_view(format)
-                            },
-                            FormatWalk::Alone(format),
-                            &|other| other == format,
-                        ) {
-                            Err(alone) if !is_interim(&alone) => return Err(alone),
-                            _ => {}
-                        }
-                        interim.get_or_insert(error);
-                    }
-                    Err(error) => return Err(error),
-                }
+                refusals.check(format, Err(error))?;
             }
         }
     }
-    if let Some(error) = interim {
-        return Err(error);
-    }
     match union {
-        // Every format passes alone and the union does not: an error of the call, but where the
-        // walks note each scope apart (`split`: the Passing walk then checks each scope's formats
-        // apart, and its own error is the call's). Where every format failed alone before (no
-        // live format), the walk of no writer is none.
-        Some(error) if !any_failed && !live.is_empty() && !split => Err(error),
+        // Every format passes alone and the union does not: an error of the call. Where every
+        // format failed alone before (no live format), the walk of no writer is none.
+        Some(error) if !any_failed && !live.is_empty() => Err(error),
         _ if !stays.contains(&true) => Ok(T::default()),
         _ => {
             let passing = |format: usize| stays[format];
-            let kept = |run: bool| live.iter().any(|f| stays[*f] && keeps_run(f) == run);
-            walk(
-                &FoundWriters {
-                    split: split && kept(true) && kept(false),
-                    ..writers.view(passing)
-                },
-                FormatWalk::Passing,
-                &passing,
-            )
+            walk(&writers.view(passing), FormatWalk::Passing, &passing)
         }
     }
 }
@@ -2368,8 +2272,7 @@ pub(crate) fn tabular_shows(
     let reads_letters = spec.has_any(&[SubjectSeq, Positives, PercentPositives, Btop])
         || match program {
             Program::Blastn => {
-                spec.has(QuerySeq)
-                    && spec.has_any(&[Mismatches, PercentIdentical, NumIdentical])
+                spec.has(QuerySeq) && spec.has_any(&[Mismatches, PercentIdentical, NumIdentical])
             }
             _ => {
                 spec.has_any(&[Mismatches, PercentIdentical, NumIdentical])
@@ -2610,10 +2513,7 @@ pub(crate) fn check(
     if several_later(found, true) {
         return Err(refusal());
     }
-    let (span, batch) = (
-        scopes.span_of(query),
-        scopes.batch_of_find(query, found),
-    );
+    let (span, batch) = (scopes.span_of(query), scopes.batch_of_find(query, found));
     // The first lookup of the sequence in the run (`FirstReports`, by that Seq-align id): noted at
     // every report whose scope finds a query by its Seq-align id, read where it finds several
     // (`several_span`).
@@ -2687,26 +2587,6 @@ pub(crate) fn found_load_effect(
         .scope_utf8_read()
         .is_some()
         .then_some("loads nothing of it where LOSAT posts the warning of its header")
-}
-
-/// Whether `error` is LOSAT's refusal of a find of several queries of the run's scope beside a
-/// report whose scope holds one batch (`common::database::run_scope_refusal`): the call's later
-/// walks note each scope's finds apart ([`per_format`], `FoundWriters::split`).
-fn is_run_scope(error: &anyhow::Error) -> bool {
-    error
-        .downcast_ref::<crate::algorithm::common::database::ParsedRefusal>()
-        .is_some_and(crate::algorithm::common::database::ParsedRefusal::of_run_scope)
-}
-
-/// Whether `error` is LOSAT's refusal of a find of one query of an earlier batch beside outfmt 5
-/// ([`earlier_batch_refusal`], `common::database::interim_refusal`): the format's command line
-/// alone shows the sequence itself there, so where the call fails (`FailsCall`) its error is that
-/// of the first format whose command line alone refuses, this refusal only where none does
-/// ([`per_format`], [`refuse_pairwise_formats`]; lead answer Q1, review RV2H-2 N3).
-pub(crate) fn is_interim(error: &anyhow::Error) -> bool {
-    error
-        .downcast_ref::<crate::algorithm::common::database::ParsedRefusal>()
-        .is_some_and(crate::algorithm::common::database::ParsedRefusal::interim)
 }
 
 #[cfg(test)]

@@ -797,8 +797,8 @@ What runs per target:
   the codons of packed subjects 64 at a time (`LOSAT_X_TBNXLATE128`; 16 on wasm32);
   the vector forms of the scan on presence bytes, as with AVX2: for every table of tblastn's units and of
   blastx's direct loop (`LOSAT_X_TBNSCANBYTE`, `LOSAT_X_BXSCANBYTE`, with `LOSAT_X_LISTSTEP`, `LOSAT_X_COPYHOLD` and
-  `LOSAT_X_COPYTWO`; little-endian only), and for tblastx's compacted tables, those of short queries, but not for its
-  tables of the full backbone, which keep NCBI's loop (`LOSAT_X_TBXSCANBYTE`);
+  `LOSAT_X_COPYTWO`; little-endian only), but not for tblastx's tables of
+  the full backbone, which keep NCBI's loop (`LOSAT_X_TBXSCANBYTE`);
   the block scan of tblastn's and blastx's compressed tables of word sizes 5 to 7 (`LOSAT_X_CLUTBLOCK`; little-endian only),
   as with AVX2;
   the Dekker product is
@@ -7527,18 +7527,16 @@ Scheduling (each value computed by one thread with the original function; order 
 - `LOSAT_X_TBXSCANBF=1` TBLASTX (speed; in the strict set since 2026-10-17, on by default; `=0` turns
   it off; `tblastx/x_scan_bf.rs`): the lookup scans of the unit path
   (`x_pair_par.rs`) and of the reference frame loop (`blast_engine/word_finder.rs`) walk the subject
-  ranges as NCBI's `s_BlastAaScanSubject` (`blast_aascan.c:48-131`) does and scan each range of a sparse table with
+  ranges as NCBI's `s_BlastAaScanSubject` (`blast_aascan.c:48-131`) does and scan each range with
   the branch-free loop of tblastn (TBNSCANBF, graduated; `tblastx/x_aascan_bf.rs` `x_scan_one_range_bf`), passing
   on the room the earlier ranges of the call left, so every call returns NCBI's pairs and scan range
   (test `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects` against `s_blast_aa_scan_subject`:
   TBLASTX tables, subjects of one or many ranges, offset arrays down to the longest chain). The
-  offset arrays get three entries more while the switch is on. Only a table whose presence bits are set in fewer than
-  half of its backbone cells is sparse (`x_scan_bf_for`, decided once per unit group and once per reference batch).
-  The unit path keeps only such a table's cells with entries, and since 2027-01-02 scans it at word size 3 on presence
-  bytes where the CPU has the vector forms (`LOSAT_X_TBXSCANBYTE`). Other tables keep NCBI's loop under this switch:
-  the table of a translated query of more than about 60 kb holds every word of the 25 common letters, its bit is set
-  at nearly every subject word, the branch is predicted, and the list only adds work (0.4-0.8 % slower on those
-  tables). Timed on the
+  offset arrays get three entries more while the switch is on. Only a table whose presence bits
+  are set in fewer than half of its backbone cells is scanned this way (`x_scan_bf_for`, decided once
+  per unit group and once per reference batch): the table of a translated query of more than about
+  60 kb holds every word of the 25 common letters, its bit is set at nearly every subject word, the
+  branch is predicted, and the list only adds work (0.4-0.8 % slower on those tables). Timed on the
   workstation (perf-si-20261012 session SCANBF-1, node 1, one binary, without and with the variable
   in turn, one output hash per case; time with / without): the first L kb of MelaMJNV against
   PemoMJNVA at one thread 0.72-0.73 at 2 and 5 kb (presence density 0.16-0.29), 0.81 at 10 kb
@@ -7555,12 +7553,11 @@ Scheduling (each value computed by one thread with the original function; order 
   the branch-free scans of blastp / blastx / tblastx join the set once each shows no loss).
 - `LOSAT_X_TBXCELLCOPY=1` TBLASTX, TBLASTN, BLASTX (speed; in the strict set from the pull request that added it,
   2027-01-01, on by default; `=0` turns it off; `tblastx/x_scan_bf.rs` `x_copy_block`): wherever a compacted group table of
-  TBLASTX's unit path (the tables of short queries) takes the branch-free scan (`-word_size 2` and `4`, and 3 on CPUs
-  without the vector forms of `LOSAT_X_TBXSCANBYTE`), and, since 2027-01-02, in the branch-free scan of a table of the
-  full backbone (`tblastx/x_aascan_bf.rs` `x_scan_one_range_bf`: TBLASTN's units and BLASTX's direct loop where the
-  scan on presence bytes does not run, that is at `-word_size 2` and `4`, and at 3 for tables that are not sparse on
-  CPUs without its vector forms (for BLASTX on x86-64 and wasm32 only the tables `LOSAT_X_BXDIAG`'s fused loop does
-  not take, those of short queries); TBLASTX's reference frame loop), on every target. The scans branched, for
+  TBLASTX's unit path is scanned (the tables of short queries), and, since 2027-01-02, in the branch-free scan of a table of
+  the full backbone (`tblastx/x_aascan_bf.rs` `x_scan_one_range_bf`: TBLASTN's units and BLASTX's direct loop
+  where the scan on presence bytes does not run, that is at `-word_size 2` and `4`, and at 3 for tables that are not
+  sparse on CPUs without its vector forms (for BLASTX on x86-64 and wasm32 only the tables `LOSAT_X_BXDIAG`'s fused loop
+  does not take, those of short queries); TBLASTX's reference frame loop), on every target. The scans branched, for
   every candidate word, on whether the cell's hits are its own entries or a run of the overflow array, a branch that is
   hard to predict. Now the hits of a block of 256 words are copied in two steps: the four integers of every
   candidate's cell (its entries
@@ -7593,33 +7590,19 @@ Scheduling (each value computed by one thread with the original function; order 
   (a second dev arm x0.99 to 1.01). Max RSS x0.992 to 1.010.
 - `LOSAT_X_TBXSCANBYTE=1` TBLASTX (speed; in the strict set from the pull request that added it,
   2026-11-16, on by default; `=0` turns it off; `tblastx/x_scan_bf.rs` `x_scan_subject_byte`): the
-  unit path's group tables of word size 3 are scanned with tblastn's
-  scan on presence bytes (`LOSAT_X_TBNSCANBYTE`, `tblastx/x_scan_byte.rs` `x_scan_one_range_byte_at`,
+  unit path's group tables of the full backbone, those `LOSAT_X_TBXSCANBF` leaves to NCBI's loop
+  (presence bits in half or more of the backbone cells, `x_scan_bf_for`), are scanned with tblastn's
+  scan on presence bytes (`LOSAT_X_TBNSCANBYTE`, `tblastx/x_scan_byte.rs` `x_scan_one_range_byte`,
   exactness argument in its header): the table indexes of a block of 256 words made 16 at a time from
   the letters, candidates listed from a presence vector of one byte per index (32 KB per group table,
   made once the query batch's tables are built and freed with the table), and each candidate copied
   once, NCBI's room test kept where the block could fill the offset array and from a block's first overflow chain on
   (`LOSAT_X_COPYTWO`). NCBI's range walk (`s_BlastAaScanSubject`, `blast_aascan.c:48-131`) is kept around
   it, so every call returns NCBI's pairs and scan range (test
-  `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects`, byte arms, against
+  `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects`, byte arm, against
   `s_blast_aa_scan_subject`). The offset arrays get `X_SCAN_BYTE_SLACK` (20) entries more while the
-  switch is on. Until 2027-01-02 only the tables of the full backbone were (those `LOSAT_X_TBXSCANBF` leaves to NCBI's
-  loop, presence bits in half or more of the backbone cells, `x_scan_bf_for`). The compacted tables of shorter queries
-  were scanned by the branch-free loop, which rolls each word's index from the one before, tests its bit in the presence
-  vector and adds to the list word by word. They now take the same code: only the copy stage reads cells, and it finds a
-  compacted table's by the rank of the presence bit, kept with the bytes (8 KB more; `XLayout`; tests
-  `x_scan_byte_equals_ncbi_scan_on_random_subjects`, every form on both layouts,
-  `x_scan_compact_equals_ncbi_scan_on_made_tables`, and `tests/scan_byte_copy_hold.rs` for whole searches). It runs on
-  CPUs with AVX2 and POPCNT, on little-endian aarch64 (the compacted tables only) and on wasm32 (since
-  perf/spd-tbn-kwasm, 2026-12-31; `x_scan_bf::x_tbx_scan_byte`); elsewhere, and for word sizes 2 and 4, the scan
-  before. The compacted tables, one thread, GitHub's runners (arm64: Neoverse N2; x86-64: Intel Xeon 6975P-C and
-  Platinum 8573C; 2027-01-02), paired rounds against the tree before, every output the same bytes, wall time against
-  E. coli EDL933 and the fly genome: a query of 300 bases x0.87 to 0.95 on arm64 and x0.80 to 0.84 on x86-64, 1,500 bases
-  x0.99 to 1.00 and x0.91 to 0.92, five of 1,500 bases x0.98 to 0.99 and x0.91 to 0.93, 50 of 1,000 bases x1.00 and
-  x0.99; searches whose tables are of the full backbone (one query of 10,000 or 30,000 bases, 200 of 300) x0.99 to 1.01.
-  Max RSS x0.98 to 1.01. On WebAssembly (Node; a query of 300 or 1,500 bases, and five) the change is within the spread of
-  a second run of the same build.
-  For the tables of the full backbone aarch64 has the vector forms but keeps NCBI's loop here: on Linux
+  switch is on. CPUs with AVX2 and POPCNT, and wasm32 since perf/spd-tbn-kwasm, 2026-12-31 (`x_scan_bf::x_tbx_scan_byte`):
+  elsewhere, and for the tables the branch-free scan takes, the scan before. aarch64 has the vector forms but keeps NCBI's loop here: on Linux
   arm64 runners (Neoverse-N2, one core, 2026-12-31, same output) searches with the vector forms took x1.02-1.03 of the
   time with it on AP027131 x AP027133, x1.02 with gencode 4 and x1.01-1.02 on AP027131 x EDL933. On WebAssembly
   (2026-12-31 and 2027-01-01; the build and the way of `LOSAT_X_TBNSCANBYTE`'s entry, `-evalue 1e-5`, same output) wall

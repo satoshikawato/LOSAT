@@ -6,23 +6,20 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127
 //! The switches are in the strict set (on unless they are `0`) and act in the vector forms of the
 //! scan, on x86-64 CPUs with AVX2 and POPCNT, on little-endian aarch64 and on wasm32 (tblastn's
-//! units, blastx's direct seed loop, tblastx's compacted group tables, those of short queries, and
-//! but for aarch64 its group tables of the full backbone). Their copies give the pairs, the return
-//! value and `s_range` of `=0` on every call (the lib tests
+//! units, blastx's direct seed loop, tblastx's group tables). Their copies give the pairs, the
+//! return value and `s_range` of `=0` on every call (the lib tests
 //! `the_copy_stage_equals_ncbis_statements_at_every_exit` and
 //! `x_scan_byte_equals_ncbi_scan_on_random_subjects`), so the property under test is that the
 //! report and the messages do not depend on it: tblastn, tblastx (a long query with the standard
 //! code and gencode 4, and a short one; also without the scan on presence bytes,
 //! `LOSAT_X_TBXSCANBYTE=0`) and blastx (a short query, which the direct loop scans by default, and
 //! a long one with `LOSAT_X_BXDIAG=0`, which makes the direct loop scan every subject), at 1 and 2
-//! threads. Where the CPU has the vector forms, the blastx runs, tblastx's run of the short query
-//! (whose table must be compacted, `LOSAT_X_TBXSCANBF`'s side) and on x86-64 those of the long one
-//! must have scanned on presence bytes (`LOSAT_X_REACH`), so the two-step copy ran (on aarch64
-//! tblastx's runs of the long query must not); tblastn takes the scan on presence bytes for every
-//! table there (`tests/tblastn_scan_byte.rs` `the_two_step_copy_changes_no_report` counts its
-//! calls). On other CPUs every arm runs the copy before. That reports equal NCBI's is the business
-//! of the programs' fixtures. A build without the `parallel` feature runs the one-thread cases
-//! only.
+//! threads. Where the CPU has the vector forms, the blastx and tblastx runs must have scanned every
+//! table on presence bytes (`LOSAT_X_REACH`), so the two-step copy ran; tblastn takes the scan on
+//! presence bytes for every table there (`tests/tblastn_scan_byte.rs`
+//! `the_two_step_copy_changes_no_report` counts its calls). On other CPUs every arm runs the copy
+//! before. That reports equal NCBI's is the business of the programs' fixtures. A build without the
+//! `parallel` feature runs the one-thread cases only.
 //!
 //! The proteins are the first 30 of AP027131 (tblastn's queries) and its first 150 (blastx's
 //! subjects); the nucleotide sequences are the first 60,000 bases of AP027133 (tblastn's
@@ -198,17 +195,9 @@ fn reports_do_not_depend_on_the_held_copy() {
             assert_eq!(on.code, Some(0), "{case}: {}", on.stderr);
             assert!(!on.stdout.is_empty(), "{case}: no hits");
             if let Some(switch) = switch.filter(|_| vector_forms()) {
-                // tblastx's tables of the full backbone keep NCBI's loop on aarch64.
-                let long = *program == "tblastx" && case_args.contains(&&*tblastx_query);
-                let taken = !long || cfg!(target_arch = "x86_64");
-                let (compacted, _) = on_reach.sides("LOSAT_X_TBXSCANBF");
-                assert_eq!(
-                    compacted,
-                    *program == "tblastx" && !long,
-                    "{case}: a compacted table"
-                );
-                let (reached, _) = on_reach.sides(switch);
-                assert_eq!(reached, taken, "{case}: the scan on presence bytes ran");
+                let (taken, left) = on_reach.sides(switch);
+                assert!(taken, "{case}: no scan on presence bytes");
+                assert!(!left || *program != "tblastx", "{case}: a table without");
             }
             let before = (*program == "tblastx").then_some(TBLASTX_OFF);
             for off in OFF.into_iter().chain(before) {

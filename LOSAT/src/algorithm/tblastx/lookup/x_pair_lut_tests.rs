@@ -99,7 +99,7 @@ fn check(
             let rank = crate::algorithm::tblastx::x_scan_bf::x_compact(&mut reference.table);
             assert_eq!(direct.rank, rank, "group {g}: rank differs");
         } else {
-            assert!(!crate::algorithm::tblastx::x_scan_bf::x_scan_bf_choice(
+            assert!(!crate::algorithm::tblastx::x_scan_bf::x_scan_bf_for(
                 &reference.table
             ));
         }

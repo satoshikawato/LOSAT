@@ -38,8 +38,8 @@ pub(super) trait VectorCand: Copy {
     /// # Safety
     /// As `copy_block`; the CPU has the vector forms.
     #[allow(clippy::too_many_arguments)]
-    unsafe fn copy_of<const TWO: bool, L: XLayout>(
-        table: &Table<L>,
+    unsafe fn copy_of<const TWO: bool>(
+        table: &Table,
         dest: *mut BlastOffsetPair,
         index: &[MaybeUninit<u16>; X_BLOCK],
         cand: &[MaybeUninit<Self>; X_BLOCK],
@@ -66,8 +66,8 @@ impl VectorCand for u16 {
         put_lanes16(out, lanes, at)
     }
     #[inline(always)]
-    unsafe fn copy_of<const TWO: bool, L: XLayout>(
-        table: &Table<L>,
+    unsafe fn copy_of<const TWO: bool>(
+        table: &Table,
         dest: *mut BlastOffsetPair,
         index: &[MaybeUninit<u16>; X_BLOCK],
         cand: &[MaybeUninit<u16>; X_BLOCK],
@@ -106,8 +106,8 @@ impl VectorCand for XOff {
         put_lanes32(out.cast::<u32>(), lanes, at)
     }
     #[inline(always)]
-    unsafe fn copy_of<const TWO: bool, L: XLayout>(
-        table: &Table<L>,
+    unsafe fn copy_of<const TWO: bool>(
+        table: &Table,
         dest: *mut BlastOffsetPair,
         index: &[MaybeUninit<u16>; X_BLOCK],
         cand: &[MaybeUninit<XOff>; X_BLOCK],
@@ -354,11 +354,11 @@ unsafe fn list_mask<T: XCand>(
 ///
 /// # Safety
 /// As `copy`; the CPU has the vector forms.
-#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,popcnt"))]
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-unsafe fn copy_vector<L: XLayout>(
-    table: &Table<L>,
+unsafe fn copy_vector(
+    table: &Table,
     dest: *mut BlastOffsetPair,
     index: &[MaybeUninit<u16>; X_BLOCK],
     cand: &[MaybeUninit<u16>; X_BLOCK],
@@ -368,7 +368,7 @@ unsafe fn copy_vector<L: XLayout>(
     totalhits: i32,
     array_size: i32,
 ) -> (i32, Option<u32>) {
-    copy_block::<u16, L, true>(
+    copy_block::<u16, true>(
         table,
         dest,
         index,
@@ -386,11 +386,11 @@ unsafe fn copy_vector<L: XLayout>(
 ///
 /// # Safety
 /// As `copy`; the CPU has the vector forms.
-#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,popcnt"))]
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-unsafe fn copy_hold<L: XLayout>(
-    table: &Table<L>,
+unsafe fn copy_hold(
+    table: &Table,
     dest: *mut BlastOffsetPair,
     index: &[MaybeUninit<u16>; X_BLOCK],
     cand: &[MaybeUninit<u32>; X_BLOCK],
@@ -454,8 +454,8 @@ fn at_s(index: &[MaybeUninit<u16>; X_BLOCK], block_first: usize) -> *const u16 {
 /// As `copy_block` with `VECTOR`.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-unsafe fn copy_block_hold<L: XLayout>(
-    table: &Table<L>,
+unsafe fn copy_block_hold(
+    table: &Table,
     dest: *mut BlastOffsetPair,
     index: &[MaybeUninit<u16>; X_BLOCK],
     cand: &[MaybeUninit<u32>; X_BLOCK],
@@ -480,7 +480,7 @@ unsafe fn copy_block_hold<L: XLayout>(
             // As `copy_block`: the cells of up to `AA_HITS_PER_CELL` hits, up to the next larger
             // cell (`c != end` here), which leaves the loop with its cell and hit count.
             let (cell, numhits) = loop {
-                let cell = table.cell(*at_s.wrapping_add(*c as usize) as usize);
+                let cell = table.backbone.add(*at_s.wrapping_add(*c as usize) as usize);
                 let numhits = (*cell).num_used;
                 if numhits as usize > AA_HITS_PER_CELL {
                     break (cell, numhits);
@@ -497,18 +497,20 @@ unsafe fn copy_block_hold<L: XLayout>(
             if numhits > lim.offset_from_unsigned(d) as i32 {
                 return (d.offset_from_unsigned(dest) as i32, Some(s_off));
             }
-            write_chain::<L, true>(table, d, cell, numhits as usize, s_off);
+            write_chain::<true>(table, d, cell, numhits as usize, s_off);
             d = opaque_entry(d.add(numhits as usize));
         } else {
             let s_off = *c;
-            let cell = table.cell(*at_s.wrapping_add(s_off as usize) as usize);
+            let cell = table
+                .backbone
+                .add(*at_s.wrapping_add(s_off as usize) as usize);
             let numhits = (*cell).num_used;
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:96,118-123
             // (cited above)
             if numhits > lim.offset_from_unsigned(d) as i32 {
                 return (d.offset_from_unsigned(dest) as i32, Some(s_off));
             }
-            write::<L, true>(table, d, cell, numhits as usize, s_off);
+            write::<true>(table, d, cell, numhits as usize, s_off);
             d = d.add(numhits as usize);
         }
         c = c.add(1);
@@ -536,11 +538,11 @@ unsafe fn copy_block_hold<L: XLayout>(
 /// # Safety
 /// As `copy_block` with `VECTOR`; the chain of a cell of more than `AA_HITS_PER_CELL` hits lies in
 /// the overflow array of `table`.
-#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,popcnt"))]
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-unsafe fn copy_two<L: XLayout>(
-    table: &Table<L>,
+unsafe fn copy_two(
+    table: &Table,
     dest: *mut BlastOffsetPair,
     index: &[MaybeUninit<u16>; X_BLOCK],
     cand: &[MaybeUninit<u32>; X_BLOCK],
@@ -564,7 +566,7 @@ unsafe fn copy_two<L: XLayout>(
             if c == end {
                 return (d.offset_from_unsigned(dest) as i32, None);
             }
-            let cell = table.cell(*at_s.wrapping_add(*c as usize) as usize);
+            let cell = table.backbone.add(*at_s.wrapping_add(*c as usize) as usize);
             let numhits = (*cell).num_used as usize;
             if numhits > AA_HITS_PER_CELL {
                 break;
@@ -580,7 +582,7 @@ unsafe fn copy_two<L: XLayout>(
     let mut l = long;
     let mut stop = None;
     while c != end {
-        let cell = table.cell(*at_s.wrapping_add(*c as usize) as usize);
+        let cell = table.backbone.add(*at_s.wrapping_add(*c as usize) as usize);
         let numhits = (*cell).num_used as usize;
         debug_assert!(d <= lim && numhits > 0);
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:96,118-123
@@ -668,8 +670,8 @@ pub(super) unsafe fn write_cell_vector(
 /// As `write_chain`; the CPU has the vector forms.
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
 #[inline]
-pub(super) unsafe fn write_chain_vector<L: XLayout>(
-    table: &Table<L>,
+pub(super) unsafe fn write_chain_vector(
+    table: &Table,
     d: *mut BlastOffsetPair,
     cell: *const BackboneCell,
     numhits: usize,

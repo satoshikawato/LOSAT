@@ -135,11 +135,14 @@ fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
         let rank = x_compact(&mut compact);
         assert!(compact.backbone.len() < lookup.backbone.len());
         // LOSAT_X_TBXSCANBYTE: the scan on presence bytes, on any table that `fits`, in the forms
-        // `x_tbx_scan_byte` asks for: on aarch64 the plain loops for the full backbone
-        // (`x_scan_byte_tests.rs` runs the vector forms there).
-        let on = x_tbx_scan_byte(true).on();
-        let presence = on.then(|| x_tbx_presence(&lookup, false));
-        let compact_presence = on.then(|| x_tbx_presence(&compact, true));
+        // `x_tbx_scan_byte` asks for (the plain loops on a CPU without the vector forms).
+        let mode = match x_tbx_scan_byte() {
+            crate::algorithm::tblastx::x_scan_byte::XScanByte::Sparse => {
+                crate::algorithm::tblastx::x_scan_byte::XScanByte::On { vector: false }
+            }
+            mode => mode,
+        };
+        let presence = crate::algorithm::tblastx::x_scan_byte::x_table_presence(mode, &lookup);
         let longest = lookup.longest_chain.max(1) as usize;
         // A translated frame in ncbistdaa: residues 1..=25 (X = 21, stop = 25 included),
         // sentinel 0 after the last one.
@@ -189,15 +192,6 @@ fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
                         "byte: case {case} ranges {ranges:?} array_size {array_size}"
                     );
                 }
-                if let Some(presence) = &compact_presence {
-                    let byte_got = calls(wl, ranges, array_size, &mut |p, a, r| {
-                        x_scan_subject_byte(&compact, presence, &subject, ranges, p, a, r, 0)
-                    });
-                    assert_eq!(
-                        byte_got, want,
-                        "compact, byte: case {case} ranges {ranges:?} array_size {array_size}"
-                    );
-                }
                 // The compacted table (`x_compact`).
                 for (form, scan) in COMPACT_SCANS {
                     let got = calls(wl, ranges, array_size, &mut |p, a, r| {
@@ -234,11 +228,6 @@ fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
                     if let Some(presence) = &presence {
                         check("byte", &mut |p, a, r| {
                             x_scan_subject_byte(&lookup, presence, &subject, ranges, p, a, r, base)
-                        });
-                    }
-                    if let Some(presence) = &compact_presence {
-                        check("compact, byte", &mut |p, a, r| {
-                            x_scan_subject_byte(&compact, presence, &subject, ranges, p, a, r, base)
                         });
                     }
                     for (form, scan) in COMPACT_SCANS {
@@ -358,8 +347,7 @@ fn table_of(word: usize, cells_of: &[(usize, usize)]) -> BlastAaLookupTable {
 // loop, `x_candidates`): cells of 1 to 3, 4 to 8 and more hits, the last cell of the table (the
 // word of letters 31) with its hits in the cell or in the last run of the overflow array; ranges of
 // one word, a block and a word more or less, and several; arrays that the longest chain fills, so
-// that calls stop for room and resume. So does the scan on presence bytes of the compacted tables of
-// 3 letters (LOSAT_X_TBXSCANBYTE). No entry past `array_size` plus the scan's slack is written.
+// that calls stop for room and resume. No entry past `array_size + X_SCAN_BF_SLACK` is written.
 #[test]
 fn x_scan_compact_equals_ncbi_scan_on_made_tables() {
     let mut rng = Random::xorshift(0x6a09_e667_f3bc_c908);
@@ -417,8 +405,6 @@ fn x_scan_compact_equals_ncbi_scan_on_made_tables() {
         let mut compact = table_of(word, &cells_of);
         let rank = x_compact(&mut compact);
         assert_eq!(compact.backbone.len(), kept);
-        let presence =
-            (word == 3 && x_tbx_scan_byte(true).on()).then(|| x_tbx_presence(&compact, true));
         let longest = lookup.longest_chain as usize;
         for len in [word, 255 + word - 1, 256 + word - 1, 257 + word - 1, 1_500] {
             // Words with a cell, the last cell's among them, and letters at random: codes up to 31,
@@ -455,12 +441,11 @@ fn x_scan_compact_equals_ncbi_scan_on_made_tables() {
                     });
                     pairs_seen += want.iter().map(|(pairs, _)| pairs.len()).sum::<usize>();
                     stops += want.len() - 1;
-                    let mut forms: Vec<(&str, usize, Box<ScanCall<'_>>)> = Vec::new();
+                    let mut forms: Vec<(&str, Box<ScanCall<'_>>)> = Vec::new();
                     for (form, scan) in FULL_SCANS {
                         let (lookup, subject) = (&lookup, &subject);
                         forms.push((
                             form,
-                            X_SCAN_BF_SLACK,
                             Box::new(move |p, a, r| scan(lookup, subject, ranges, p, a, r)),
                         ));
                     }
@@ -468,25 +453,14 @@ fn x_scan_compact_equals_ncbi_scan_on_made_tables() {
                         let (compact, rank, subject) = (&compact, &rank, &subject);
                         forms.push((
                             form,
-                            X_SCAN_BF_SLACK,
                             Box::new(move |p, a, r| {
                                 scan(compact, rank, subject, ranges, p, a, r, 0)
                             }),
                         ));
                     }
-                    if let Some(presence) = &presence {
-                        let (compact, subject) = (&compact, &subject);
-                        forms.push((
-                            "byte",
-                            x_scan_byte::X_SCAN_BYTE_SLACK,
-                            Box::new(move |p, a, r| {
-                                x_scan_subject_byte(compact, presence, subject, ranges, p, a, r, 0)
-                            }),
-                        ));
-                    }
-                    for (form, slack, mut scan) in forms {
+                    for (form, mut scan) in forms {
                         let got = calls(wl, ranges, array_size, &mut |p, a, r| {
-                            let room = a as usize + slack;
+                            let room = a as usize + X_SCAN_BF_SLACK;
                             p[room..].fill(GUARD);
                             let pairs = &mut p[..room];
                             let hits = scan(pairs, a, r);

@@ -2,7 +2,7 @@
 //! words made at once and their presence read from one byte per index, and the hits of a block
 //! copied after them.
 //!
-//! The module lives in tblastx, the lowest program that scans with it (tblastx's unit-group
+//! The module lives in tblastx, the lowest program that scans with it (tblastx's dense unit-group
 //! tables, LOSAT_X_TBXSCANBYTE; tblastn's units; blastx's direct loop), so that every caller reaches
 //! it down the layering of `tests/check_program_edges.py`; it reads only tblastx's lookup table.
 //!
@@ -172,12 +172,6 @@
 //! standard table (word size 3, 5-bit letters: every one `fits`) with `x_scan_one_range_byte` too,
 //! under its own switch of the same values and CPU policy (`x_mode`). Its presence bytes are built
 //! once per table and kept with it (`x_table_presence`; blastx's `Lookup`).
-//!
-//! LOSAT_X_TBXSCANBYTE: tblastx's unit path scans its group tables of word size 3 with
-//! `x_scan_one_range_byte_at`. The table of a short query is compacted (`x_scan_bf.rs` `x_compact`:
-//! only the cells with hits, in index order); the scan is the same code with the cell of an index
-//! found by the rank of its presence bit (`XLayout`: `XRank`, else `XFull`). Only the copy stage
-//! reads cells, so the candidate stage and its bytes do not depend on the layout.
 
 use crate::algorithm::tblastx::blast_aascan::{
     assert_scan_range_bounds, BlastOffsetPair, XNoBase, XScanBase,
@@ -322,8 +316,7 @@ pub(crate) fn x_scan_byte() -> XScanByte {
 // computes.
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE, LOSAT_X_BXSCANBYTE, LOSAT_X_TBXSCANBYTE): the scan that the
 /// strict-set switch `name` (one of these three) asks for on this CPU, read now (the callers keep
-/// it): `x_scan_byte`'s values (on aarch64 tblastx's tables of the full backbone do without the
-/// vector forms, `x_tbx_scan_byte`).
+/// it): `x_scan_byte`'s values.
 pub(crate) fn x_mode(name: &str) -> XScanByte {
     let value = crate::utils::xswitch::value(name, 1..=3, 1);
     let vector = !matches!(value, Some(2 | 3)) && vector_detected();
@@ -362,31 +355,15 @@ pub(super) fn fits(lookup: &BlastAaLookupTable) -> bool {
 }
 
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): the presence bytes of a table (`build_presence`), one byte
-/// per index of the 15-bit space, each 0 or 1, and the number of its cells. Only `build_presence`
-/// makes them, so the scan may move its list of candidates on by a word's byte without a test
-/// (`list`), and reads the cell of a candidate unchecked in a table with these cells
-/// (`XByteTable::new` and `compact` check that once, and an `XScanHeldOf` scans that one checked
-/// pair for its life): of a table of the full backbone the bytes at and past `cells` are 0, and of
-/// a compacted one a byte of 1 has a rank below `cells` (`rank`).
+/// per index of the 15-bit space, each 0 or 1, and the backbone length of that table: the bytes
+/// at and past it are 0. Only `build_presence` makes them, so the scan may move its list of
+/// candidates on by a word's byte without a test (`list`), and reads the cell of a candidate
+/// unchecked in a table of at least `cells` cells (`XByteTable::new` checks that once, and an
+/// `XScanHeldOf` scans that one checked pair for its life).
 #[derive(Clone)]
 pub(crate) struct XPresence {
     bytes: Arc<[u8; X_MASK + 1]>,
     cells: usize,
-    /// Of a compacted table (`x_scan_bf.rs` `x_compact`): where the cell of a byte of 1 is, made
-    /// from the same presence vector as `bytes`. `None` for a table of the full backbone.
-    rank: Option<Arc<XRankWords>>,
-}
-
-/// The presence vector of a compacted table by words: the bits, and the number of bits set in the
-/// words before (`x_scan_bf.rs` `x_rank`), side by side because a cell's place needs both.
-type XRankWords = [[u32; 2]; (X_MASK + 1) >> PV_ARRAY_BTS];
-
-impl XPresence {
-    /// Whether these are a compacted table's.
-    #[inline(always)]
-    pub(crate) fn compact(&self) -> bool {
-        self.rank.is_some()
-    }
 }
 
 impl std::ops::Deref for XPresence {
@@ -401,45 +378,24 @@ impl std::ops::Deref for XPresence {
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): the presence vector of `lookup` with one byte per index of
 /// the 15-bit space: 1 where `pv` has the bit and the backbone has the cell, 0 elsewhere (a bit is
 /// set only for a cell with hits, so this is `pv`; the second test keeps every candidate's cell
-/// inside the backbone whatever `pv` holds). Of a compacted table (`compact`; `x_scan_bf.rs`
-/// `x_compact`) 1 where `pv` has the bit: its backbone has a cell for every set bit.
-fn build_presence(lookup: &BlastAaLookupTable, compact: bool) -> XPresence {
-    let (pv, end) = if compact {
-        (&lookup.pv[..], X_MASK + 1)
-    } else {
-        (lookup.x_backbone_pv(), lookup.backbone.len())
-    };
+/// inside the backbone whatever `pv` holds).
+fn build_presence(lookup: &BlastAaLookupTable) -> XPresence {
+    let pv = lookup.x_backbone_pv();
     let bytes: Arc<[u8]> = (0..=X_MASK)
         .map(|ix| {
             let bit = pv
                 .get(ix >> PV_ARRAY_BTS)
                 .map_or(0, |word| ((word >> (ix & PV_ARRAY_MASK)) & 1) as u8);
-            if ix < end {
+            if ix < lookup.backbone.len() {
                 bit
             } else {
                 0
             }
         })
         .collect();
-    let rank = compact.then(|| {
-        let mut words: XRankWords = [[0; 2]; (X_MASK + 1) >> PV_ARRAY_BTS];
-        let mut before = 0;
-        for (w, word) in words.iter_mut().enumerate() {
-            let bits = pv.get(w).copied().unwrap_or(0);
-            *word = [bits, before];
-            before += bits.count_ones();
-        }
-        assert_eq!(
-            before as usize,
-            lookup.backbone.len(),
-            "a compacted table has a cell for every presence bit"
-        );
-        Arc::new(words)
-    });
     XPresence {
         bytes: bytes.try_into().expect("one byte per index"),
         cells: lookup.backbone.len(),
-        rank,
     }
 }
 
@@ -542,28 +498,19 @@ fn presence_ones(lookup: &BlastAaLookupTable) -> usize {
 // No NCBI counterpart: chooses LOSAT's scan; it does not change any value NCBI computes.
 /// Whether `mode` scans `lookup` on presence bytes (it is on, the table `fits`, and it is sparse if
 /// `mode` asks), decided from `pv`, so that no bytes are built for a table that keeps the scan
-/// before. tblastx's unit-group tables of the full backbone (LOSAT_X_TBXSCANBYTE) ask here, the
-/// compacted ones `x_compact_table_takes`; the bytes are built once the query batch's tables are
-/// made (`x_build_presence`).
+/// before. tblastx's unit-group tables (LOSAT_X_TBXSCANBYTE) ask here and build the bytes once
+/// the query batch's tables are made (`x_build_presence`).
 pub(crate) fn x_table_takes(mode: XScanByte, lookup: &BlastAaLookupTable) -> bool {
     mode.on() && fits(lookup) && (mode != XScanByte::Sparse || sparse(lookup))
-}
-
-// No NCBI counterpart: chooses LOSAT's scan; it does not change any value NCBI computes.
-/// LOSAT_X_TBXSCANBYTE: `x_table_takes` for a compacted table: `mode` scans every table and this one
-/// `fits`. Without the vector forms (`Sparse`) such a table keeps the branch-free scan, which finds
-/// the same cells.
-pub(crate) fn x_compact_table_takes(mode: XScanByte, lookup: &BlastAaLookupTable) -> bool {
-    matches!(mode, XScanByte::On { .. }) && fits(lookup)
 }
 
 // No NCBI counterpart: the presence vector in another layout; it does not change any value NCBI
 // computes.
 /// EXPERIMENT (LOSAT_X_TBXSCANBYTE): the presence bytes of a table that `fits` (`build_presence`),
-/// compacted or not, for a caller that decided with `x_table_takes` or `x_compact_table_takes`.
-pub(crate) fn x_build_presence(lookup: &BlastAaLookupTable, compact: bool) -> XPresence {
+/// for a caller that decided with `x_table_takes`.
+pub(crate) fn x_build_presence(lookup: &BlastAaLookupTable) -> XPresence {
     debug_assert!(fits(lookup), "presence bytes of a table that does not fit");
-    build_presence(lookup, compact)
+    build_presence(lookup)
 }
 
 // No NCBI counterpart: chooses LOSAT's scan; it does not change any value NCBI computes.
@@ -583,7 +530,7 @@ pub(crate) fn x_presence(mode: XScanByte, lookup: &Arc<BlastAaLookupTable>) -> O
 /// scans it on them (`x_table_takes`), else `None` (the scan before; no bytes are built), for a
 /// caller that keeps them with the table (blastx's `Lookup`).
 pub(crate) fn x_table_presence(mode: XScanByte, lookup: &BlastAaLookupTable) -> Option<XPresence> {
-    x_table_takes(mode, lookup).then(|| build_presence(lookup, false))
+    x_table_takes(mode, lookup).then(|| build_presence(lookup))
 }
 
 // No NCBI counterpart: LOSAT_X_STATS counters; they do not change any value NCBI computes.
@@ -656,7 +603,8 @@ pub(crate) fn x_scan_one_range_byte(
 ) -> i32 {
     x_scan_one_range_byte_at(
         mode,
-        XByteTable::new(lookup, presence),
+        lookup,
+        presence,
         subject,
         offset_pairs,
         array_size,
@@ -666,27 +614,28 @@ pub(crate) fn x_scan_one_range_byte(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127 (cited at `scan`).
-/// `x_scan_one_range_byte` on a checked `table` of either layout (`XLayout`), with `base` added to
-/// every subject offset it writes (`XScanBase`; the scans of TBLASTX's unit path, `x_scan_bf.rs`
-/// `x_scan_subject_byte`).
+/// `x_scan_one_range_byte` with `base` added to every subject offset it writes (`XScanBase`; the
+/// scans of TBLASTX's unit path, `x_scan_bf.rs` `x_scan_subject_byte`).
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-pub(crate) fn x_scan_one_range_byte_at<B: XScanBase, L: XLayout>(
+pub(crate) fn x_scan_one_range_byte_at<B: XScanBase>(
     mode: XScanByte,
-    table: XByteTable<'_, L>,
+    lookup: &BlastAaLookupTable,
+    presence: &XPresence,
     subject: &[u8],
     offset_pairs: &mut [BlastOffsetPair],
     array_size: i32,
     s_range: &mut [i32; 3],
     base: B,
 ) -> i32 {
+    let table = XByteTable::new(lookup, presence);
     let mut positions;
     let mut offsets;
     let held = &mut if x_list_offsets(mode) {
-        offsets = XScanHeldOf::<XOff, L>::new(table);
+        offsets = XScanHeldOf::<XOff>::new(table);
         XScanHeldRef::Offsets(&mut offsets)
     } else {
-        positions = XScanHeldOf::<u16, L>::new(table);
+        positions = XScanHeldOf::<u16>::new(table);
         XScanHeldRef::Positions(&mut positions)
     };
     x_scan_one_range_held_at(mode, subject, offset_pairs, array_size, s_range, held, base)
@@ -727,19 +676,19 @@ pub(crate) fn x_scan_one_range_held(
 /// from call to call is scanned with one base (`XNoBase`; `x_scan_one_range_byte_at` makes a new
 /// one for each call).
 #[inline(never)]
-fn x_scan_one_range_held_at<B: XScanBase, L: XLayout>(
+fn x_scan_one_range_held_at<B: XScanBase>(
     mode: XScanByte,
     subject: &[u8],
     offset_pairs: &mut [BlastOffsetPair],
     array_size: i32,
     s_range: &mut [i32; 3],
-    held: &mut XScanHeldRef<'_, '_, L>,
+    held: &mut XScanHeldRef<'_, '_>,
     base: B,
 ) -> i32 {
     let vector = mode == XScanByte::On { vector: true };
     match (mode, held) {
         (XScanByte::Off, _) => unreachable!("x_scan_one_range_byte with the switch off"),
-        (_, XScanHeldRef::Positions(held)) => scan::<u16, B, L>(
+        (_, XScanHeldRef::Positions(held)) => scan::<u16, B>(
             vector,
             x_copy_two(),
             x_list_step(),
@@ -750,7 +699,7 @@ fn x_scan_one_range_held_at<B: XScanBase, L: XLayout>(
             held,
             base,
         ),
-        (_, XScanHeldRef::Offsets(held)) => scan::<XOff, B, L>(
+        (_, XScanHeldRef::Offsets(held)) => scan::<XOff, B>(
             vector,
             x_copy_two(),
             x_list_step(),
@@ -761,72 +710,22 @@ fn x_scan_one_range_held_at<B: XScanBase, L: XLayout>(
             held,
             base,
         ),
-    }
-}
-
-// No NCBI counterpart: NCBI's backbone has a cell for every index.
-/// Where a table keeps the cell of an index: in the full backbone at the index itself (`XFull`), in
-/// a compacted one (`x_scan_bf.rs` `x_compact`) at the rank of its presence bit (`XRank`). The scan
-/// on presence bytes is one code for both; only the copy stage asks (`Table::cell`).
-pub(crate) trait XLayout: Copy {
-    /// The cell of index `ix` in the backbone that starts at `backbone`.
-    ///
-    /// # Safety
-    /// `backbone` is the backbone of this layout's table, which has a cell for `ix`.
-    unsafe fn cell(self, backbone: *const BackboneCell, ix: usize) -> *const BackboneCell;
-}
-
-/// The layout of NCBI's table: a cell for every index.
-#[derive(Clone, Copy)]
-pub(crate) struct XFull;
-
-impl XLayout for XFull {
-    #[inline(always)]
-    unsafe fn cell(self, backbone: *const BackboneCell, ix: usize) -> *const BackboneCell {
-        // SAFETY: (caller) `ix` is below the backbone's length.
-        unsafe { backbone.add(ix) }
-    }
-}
-
-/// The layout of a compacted table: a cell for every set presence bit, in index order.
-#[derive(Clone, Copy)]
-pub(crate) struct XRank<'a> {
-    words: &'a XRankWords,
-    /// The number of bits set in `words`.
-    cells: usize,
-}
-
-impl XLayout for XRank<'_> {
-    #[inline(always)]
-    unsafe fn cell(self, backbone: *const BackboneCell, ix: usize) -> *const BackboneCell {
-        // SAFETY: (caller) `ix` has a cell, so it is at most `X_MASK`, and `words` has a word for
-        // every index up to that.
-        let [bits, before] = unsafe { *self.words.get_unchecked(ix >> PV_ARRAY_BTS) };
-        let below = bits & ((1u32 << (ix & PV_ARRAY_MASK)) - 1);
-        // The vector copies, where this runs by default, are compiled with POPCNT on x86-64.
-        let at = before as usize + below.count_ones() as usize;
-        debug_assert!(at < self.cells, "rank {at} past the {} cells", self.cells);
-        // SAFETY: (caller) the bit of `ix` is set in `words`, so its rank is below the number of
-        // set bits, the number of cells of the backbone (`XByteTable::compact`).
-        unsafe { backbone.add(at) }
     }
 }
 
 // No NCBI counterpart: LOSAT's check that presence bytes belong to the table scanned; NCBI's
 // presence vector is part of its table.
-/// EXPERIMENT (LOSAT_X_TBNSCANBYTE): a table that `fits` and presence bytes that name only cells it
-/// has, checked once (`new` for a table of the full backbone, `compact` for a compacted one, the
-/// only ways to make one): every byte of 1 has its cell inside this table's backbone
-/// (`XPresence`), so `scan` reads the cell of a candidate unchecked. Whether the bytes are those
-/// of this very table is the caller's part: another table's give wrong hits, not a read outside. An
-/// `XScanHeldOf` keeps one for its life (`XScanHeldOf::new`), so the candidates of a held block are
-/// always those of the table and bytes it scans. It keeps the bytes themselves, so a scan reads
-/// their address once (`scan`), not through the `XPresence` in every block.
+/// EXPERIMENT (LOSAT_X_TBNSCANBYTE): a table that `fits` and presence bytes made from a table of
+/// at most its backbone length, checked once (`new`, the only way to make one): every byte of 1
+/// is then the index of a cell of this table's backbone (`build_presence`), so `scan` reads the
+/// cell of a candidate unchecked. An `XScanHeldOf` keeps one for its life (`XScanHeldOf::new`), so
+/// the candidates of a held block are always those of the table and bytes it scans. It keeps the
+/// bytes themselves, so a scan reads their address once (`scan`), not through the `XPresence`
+/// in every block.
 #[derive(Clone, Copy)]
-pub(crate) struct XByteTable<'a, L = XFull> {
+pub(crate) struct XByteTable<'a> {
     lookup: &'a BlastAaLookupTable,
     presence: &'a [u8; X_MASK + 1],
-    layout: L,
 }
 
 impl<'a> XByteTable<'a> {
@@ -842,7 +741,7 @@ impl<'a> XByteTable<'a> {
         // The presence bytes are 0 from the backbone length of the table they were made from, so
         // every candidate's cell is in this table's backbone.
         assert!(
-            !presence.compact() && presence.cells <= lookup.backbone.len(),
+            presence.cells <= lookup.backbone.len(),
             "LOSAT_X_TBNSCANBYTE: presence bytes of a table of {} cells for a table of {}",
             presence.cells,
             lookup.backbone.len()
@@ -850,40 +749,6 @@ impl<'a> XByteTable<'a> {
         XByteTable {
             lookup,
             presence: &presence.bytes,
-            layout: XFull,
-        }
-    }
-}
-
-impl<'a> XByteTable<'a, XRank<'a>> {
-    /// LOSAT_X_TBXSCANBYTE: a compacted table (`x_scan_bf.rs` `x_compact`) and its `presence`, after
-    /// the checks.
-    #[inline(always)]
-    pub(crate) fn compact(lookup: &'a BlastAaLookupTable, presence: &'a XPresence) -> Self {
-        assert!(
-            fits(lookup),
-            "LOSAT_X_TBXSCANBYTE: table of word size {}",
-            lookup.word_length
-        );
-        // A byte of 1 has a rank below `presence.cells`.
-        let Some(words) = presence
-            .rank
-            .as_deref()
-            .filter(|_| presence.cells == lookup.backbone.len())
-        else {
-            panic!(
-                "LOSAT_X_TBXSCANBYTE: presence bytes of a table of {} cells for a compacted table of {}",
-                presence.cells,
-                lookup.backbone.len()
-            );
-        };
-        XByteTable {
-            lookup,
-            presence: &presence.bytes,
-            layout: XRank {
-                words,
-                cells: presence.cells,
-            },
         }
     }
 }
@@ -896,9 +761,9 @@ impl<'a> XByteTable<'a, XRank<'a>> {
 /// candidates), so a new one leaves them unwritten: the scan of `x_scan_one_range_byte`, which
 /// makes one per call, writes no 512 bytes of zeros first. `repr(C)` keeps the indexes at its
 /// address (the table last), so the scan's block loop has one pointer for both. `T` is the list
-/// entry (`XCand`: `u16`, or `XOff` with LOSAT_X_COPYHOLD), `L` the table's layout.
+/// entry (`XCand`: `u16`, or `XOff` with LOSAT_X_COPYHOLD).
 #[repr(C)]
-pub(crate) struct XScanHeldOf<'a, T, L = XFull> {
+pub(crate) struct XScanHeldOf<'a, T> {
     /// The index of each word of the block (`index[k]` for word `k`), written for its words.
     index: [MaybeUninit<u16>; X_BLOCK],
     cand: [MaybeUninit<T>; X_BLOCK],
@@ -912,7 +777,7 @@ pub(crate) struct XScanHeldOf<'a, T, L = XFull> {
     /// (`held_at`).
     at: (usize, usize, i32, i32),
     /// The table and presence bytes of every call with this one.
-    table: XByteTable<'a, L>,
+    table: XByteTable<'a>,
 }
 
 /// EXPERIMENT (LOSAT_X_COPYHOLD): a held block of a scan (`XScanHeldOf`), by reference, with its
@@ -922,12 +787,12 @@ pub(crate) struct XScanHeldOf<'a, T, L = XFull> {
 /// place (`XScanHeldOf::new`), so choosing the entry moves no block (an enum of the blocks
 /// themselves was made in a temporary and copied where it was kept: 1,568 bytes per tblastn unit,
 /// a cost on `-db` searches of many short subjects).
-pub(crate) enum XScanHeldRef<'h, 'a, L = XFull> {
+pub(crate) enum XScanHeldRef<'h, 'a> {
     /// The list of the plain loops, and of the vector forms with `LOSAT_X_COPYHOLD=0`.
-    Positions(&'h mut XScanHeldOf<'a, u16, L>),
+    Positions(&'h mut XScanHeldOf<'a, u16>),
     /// The list of the vector forms with LOSAT_X_COPYHOLD (the copies of `copy_two` and
     /// `copy_block_hold`).
-    Offsets(&'h mut XScanHeldOf<'a, XOff, L>),
+    Offsets(&'h mut XScanHeldOf<'a, XOff>),
 }
 
 // No NCBI counterpart: chooses LOSAT's list entry; it does not change any value NCBI computes.
@@ -939,11 +804,11 @@ pub(crate) fn x_list_offsets(mode: XScanByte) -> bool {
     mode == (XScanByte::On { vector: true }) && x_copy_hold()
 }
 
-impl<'a, T: Copy, L> XScanHeldOf<'a, T, L> {
+impl<'a, T: Copy> XScanHeldOf<'a, T> {
     /// One that holds nothing, for the scans of `table`. Inlined, so that a variable made with it
     /// is written in place (its arrays are left unwritten).
     #[inline(always)]
-    pub(crate) fn new(table: XByteTable<'a, L>) -> Self {
+    pub(crate) fn new(table: XByteTable<'a>) -> Self {
         XScanHeldOf {
             index: [MaybeUninit::uninit(); X_BLOCK],
             cand: [MaybeUninit::uninit(); X_BLOCK],
@@ -998,7 +863,7 @@ fn x_copy_hold() -> bool {
 /// LOSAT_X_COPYHOLD). `base` is added once a block to the subject offset of its first word, from
 /// which both stages name the block's words, so no candidate and no hit pays for it.
 #[allow(clippy::too_many_arguments)]
-fn scan<T: XCand, B: XScanBase, L: XLayout>(
+fn scan<T: XCand, B: XScanBase>(
     vector: bool,
     two: bool,
     step: bool,
@@ -1006,7 +871,7 @@ fn scan<T: XCand, B: XScanBase, L: XLayout>(
     offset_pairs: &mut [BlastOffsetPair],
     array_size: i32,
     s_range: &mut [i32; 3],
-    held: &mut XScanHeldOf<'_, T, L>,
+    held: &mut XScanHeldOf<'_, T>,
     base: B,
 ) -> i32 {
     if s_range[1] > s_range[2] {
@@ -1024,19 +889,14 @@ fn scan<T: XCand, B: XScanBase, L: XLayout>(
     // NCBI's loop reads `subject[s + 2]` for every `s <= s_last`. The callers keep every word in
     // `subject`: TBLASTN's `x_scan_unit` does not scan a raised first-range word past it
     // (aa_ungapped.c:499-500), and BLASTX pads its subject (`x_scan_bytes`). The check is that
-    // of every amino-acid scan (word size 3: `XByteTable` checked that the table `fits`).
+    // of every amino-acid scan (word size 3: `XByteTable::new` checked that the table `fits`).
     let (s_first, s_last) = assert_scan_range_bounds(subject.len(), 3, s_range);
-    // The table and presence bytes of every call with `held`, checked once (`XByteTable`).
-    let XByteTable {
-        lookup,
-        presence,
-        layout,
-    } = held.table;
+    // The table and presence bytes of every call with `held`, checked once (`XByteTable::new`).
+    let XByteTable { lookup, presence } = held.table;
     let table = Table {
         backbone: lookup.backbone.as_ptr(),
         overflow: lookup.overflow.as_ptr(),
         overflow_len: lookup.overflow.len(),
-        layout,
     };
     let dest = offset_pairs.as_mut_ptr();
     let mut totalhits: i32 = 0;
@@ -1071,10 +931,9 @@ fn scan<T: XCand, B: XScanBase, L: XLayout>(
         // `held`); the candidate stage of its block (this call's, or the resumed call's) wrote
         // `held.cand[..held.n]` and the indexes of the block's words. Presence bytes are 1 only
         // below the backbone length of the table they were made from (`build_presence`),
-        // `cells`, at most this table's (`XByteTable::new`), or at the set bits of the words that
-        // rank them, as many as this table has cells (`XByteTable::compact`), so every candidate
-        // has its cell in the backbone; `dest` has `array_size + X_SCAN_BYTE_SLACK` entries; the
-        // vector forms only when the caller detected them.
+        // `cells`, at most this table's (`XByteTable::new`), so every candidate's cell is inside
+        // the backbone; `dest` has `array_size + X_SCAN_BYTE_SLACK` entries; the vector forms
+        // only when the caller detected them.
         let (total, stop) = unsafe {
             copy_any(
                 vector,
@@ -1167,12 +1026,12 @@ fn candidates_any<T: XCand>(
 /// As `copy_block`; the CPU has the vector forms when `vector`.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-unsafe fn copy_any<T: XCand, L: XLayout>(
+unsafe fn copy_any<T: XCand>(
     vector: bool,
     two: bool,
-    table: &Table<L>,
+    table: &Table,
     dest: *mut BlastOffsetPair,
-    held: &XScanHeldOf<'_, T, L>,
+    held: &XScanHeldOf<'_, T>,
     first: usize,
     block_first: usize,
     totalhits: i32,
@@ -1184,7 +1043,7 @@ unsafe fn copy_any<T: XCand, L: XLayout>(
         all(target_arch = "wasm32", target_feature = "simd128")
     ))]
     if vector && two {
-        return T::copy_of::<true, L>(
+        return T::copy_of::<true>(
             table,
             dest,
             &held.index,
@@ -1202,7 +1061,7 @@ unsafe fn copy_any<T: XCand, L: XLayout>(
         all(target_arch = "wasm32", target_feature = "simd128")
     ))]
     if vector {
-        return T::copy_of::<false, L>(
+        return T::copy_of::<false>(
             table,
             dest,
             &held.index,
@@ -1229,23 +1088,10 @@ unsafe fn copy_any<T: XCand, L: XLayout>(
 }
 
 /// The lookup table's backbone and overflow, for the copy stage.
-struct Table<L> {
+struct Table {
     backbone: *const BackboneCell,
     overflow: *const i32,
     overflow_len: usize,
-    layout: L,
-}
-
-impl<L: XLayout> Table<L> {
-    /// The cell of index `ix`.
-    ///
-    /// # Safety
-    /// The table has a cell for `ix`.
-    #[inline(always)]
-    unsafe fn cell(&self, ix: usize) -> *const BackboneCell {
-        // SAFETY: (caller) as `XLayout::cell`; `backbone` and `layout` are of one table.
-        unsafe { self.layout.cell(self.backbone, ix) }
-    }
 }
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:96-107,121-127,55-57
@@ -1279,7 +1125,7 @@ fn candidates<T: XCand>(
     }
     // SAFETY: every entry of `index` was written above, masked with `mask`, which is `X_MASK`.
     // Every presence byte is 0 or 1: the scan's presence bytes are an `XPresence`'s (`XByteTable`,
-    // made only by its `new` and `compact`), and the unit tests check theirs (`run_candidates`).
+    // made only by `XByteTable::new`), and the unit tests check theirs (`run_candidates`).
     unsafe { list(written(index), presence, cand, block_first) }
 }
 
@@ -1351,8 +1197,8 @@ fn room_for_rest(totalhits: i32, left: usize, array_size: i32) -> bool {
 /// As `copy_block`.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-unsafe fn copy<T: XCand, L: XLayout>(
-    table: &Table<L>,
+unsafe fn copy<T: XCand>(
+    table: &Table,
     dest: *mut BlastOffsetPair,
     index: &[MaybeUninit<u16>; X_BLOCK],
     cand: &[MaybeUninit<T>; X_BLOCK],
@@ -1362,7 +1208,7 @@ unsafe fn copy<T: XCand, L: XLayout>(
     totalhits: i32,
     array_size: i32,
 ) -> (i32, Option<u32>) {
-    copy_block::<T, L, false>(
+    copy_block::<T, false>(
         table,
         dest,
         index,
@@ -1387,12 +1233,12 @@ unsafe fn copy<T: XCand, L: XLayout>(
 ///
 /// # Safety
 /// `cand[..n]` and the indexes of the words they name are written (the candidate stage), and
-/// `table` has a cell for each of those indexes; `dest` has `array_size +
+/// those indexes are those of backbone cells of `table`; `dest` has `array_size +
 /// X_SCAN_BYTE_SLACK` entries; the CPU has the vector forms when `VECTOR`.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-unsafe fn copy_block<T: XCand, L: XLayout, const VECTOR: bool>(
-    table: &Table<L>,
+unsafe fn copy_block<T: XCand, const VECTOR: bool>(
+    table: &Table,
     dest: *mut BlastOffsetPair,
     index: &[MaybeUninit<u16>; X_BLOCK],
     cand: &[MaybeUninit<T>; X_BLOCK],
@@ -1415,7 +1261,7 @@ unsafe fn copy_block<T: XCand, L: XLayout, const VECTOR: bool>(
             // test the hit count again.
             let (e, cell, numhits) = loop {
                 let e = *cand.add(i);
-                let cell = table.cell(*index.add(e.word(block_first)) as usize);
+                let cell = table.backbone.add(*index.add(e.word(block_first)) as usize);
                 let numhits = (*cell).num_used;
                 if numhits as usize > AA_HITS_PER_CELL {
                     break (e, cell, numhits);
@@ -1433,11 +1279,11 @@ unsafe fn copy_block<T: XCand, L: XLayout, const VECTOR: bool>(
                 return (totalhits, Some(s_off));
             }
             let d = dest.add(totalhits as usize);
-            write_chain::<L, VECTOR>(table, d, cell, numhits as usize, s_off);
+            write_chain::<VECTOR>(table, d, cell, numhits as usize, s_off);
             totalhits += numhits;
         } else {
             let e = *cand.add(i);
-            let cell = table.cell(*index.add(e.word(block_first)) as usize);
+            let cell = table.backbone.add(*index.add(e.word(block_first)) as usize);
             let numhits = (*cell).num_used;
             let s_off = e.s_off(block_first);
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:96,118-123
@@ -1446,7 +1292,7 @@ unsafe fn copy_block<T: XCand, L: XLayout, const VECTOR: bool>(
                 return (totalhits, Some(s_off));
             }
             let d = dest.add(totalhits as usize);
-            write::<L, VECTOR>(table, d, cell, numhits as usize, s_off);
+            write::<VECTOR>(table, d, cell, numhits as usize, s_off);
             totalhits += numhits;
         }
         i += 1;
@@ -1472,8 +1318,8 @@ fn pair_bits(q_off: u32, s_off: u32) -> u64 {
 /// # Safety
 /// As `write_chain` for a larger cell, as `write_cell` for the others.
 #[inline(always)]
-unsafe fn write<L: XLayout, const VECTOR: bool>(
-    table: &Table<L>,
+unsafe fn write<const VECTOR: bool>(
+    table: &Table,
     d: *mut BlastOffsetPair,
     cell: *const BackboneCell,
     numhits: usize,
@@ -1482,7 +1328,7 @@ unsafe fn write<L: XLayout, const VECTOR: bool>(
     if numhits <= AA_HITS_PER_CELL {
         write_cell::<VECTOR>(d, cell, s_off);
     } else {
-        write_chain::<L, VECTOR>(table, d, cell, numhits, s_off);
+        write_chain::<VECTOR>(table, d, cell, numhits, s_off);
     }
 }
 
@@ -1527,8 +1373,8 @@ unsafe fn write_cell<const VECTOR: bool>(
 /// `cell` is a backbone cell of `table` of `numhits > AA_HITS_PER_CELL` hits; `d` has room for
 /// them and `X_SCAN_BYTE_SLACK` entries more; the CPU has the vector forms when `VECTOR`.
 #[inline(always)]
-unsafe fn write_chain<L: XLayout, const VECTOR: bool>(
-    table: &Table<L>,
+unsafe fn write_chain<const VECTOR: bool>(
+    table: &Table,
     d: *mut BlastOffsetPair,
     cell: *const BackboneCell,
     numhits: usize,
@@ -1576,7 +1422,7 @@ fn chain_fours(dst: &mut [u8], src: &[i32], s_off: u32) {
 /// them, rounded up to four, when those query offsets are inside the overflow array, else the
 /// whole fours.
 #[inline(always)]
-fn chain_whole<L>(table: &Table<L>, cursor: usize, numhits: usize) -> usize {
+fn chain_whole(table: &Table, cursor: usize, numhits: usize) -> usize {
     if cursor + numhits.next_multiple_of(4) <= table.overflow_len {
         numhits.next_multiple_of(4)
     } else {

@@ -1313,10 +1313,10 @@ struct XGroup {
     scan_bf: bool,
     /// The presence-vector rank of a compacted table, empty for a table of the full backbone.
     rank: Vec<u32>,
-    /// EXPERIMENT (LOSAT_X_TBXSCANBYTE): the presence bytes of a table, compacted or not, that the
-    /// scan on presence bytes takes (`x_scan_bf::x_tbx_scans_byte`), `None` for the others.
-    /// `XPairPar::prepare` makes them (`x_make_presence`) when every table of the batch is built;
-    /// they are freed with the table.
+    /// EXPERIMENT (LOSAT_X_TBXSCANBYTE): the presence bytes of a table, always of the full backbone,
+    /// that the scan on presence bytes takes (`x_scan_bf::x_tbx_scans_byte`), `None` for the
+    /// others. `XPairPar::prepare` makes them (`x_make_presence`) when every table of
+    /// the batch is built; they are freed with the table.
     ///
     /// Bytes made where each table was built (#1228: 32 KiB a table) sat between the group tables,
     /// which a batch builds one after the other on one thread, in that thread's heap. On Sakai x
@@ -1334,8 +1334,9 @@ impl XGroup {
     // No NCBI counterpart: the layout of a group table (`x_scan_bf::x_compact`); its cells,
     // entries and presence bits are those of `lookup`.
     /// The group of `lookup`. A table the branch-free scan takes (`x_scan_bf_for`: fewer than
-    /// half of its cells have entries) keeps only the cells with entries. The presence bytes of
-    /// LOSAT_X_TBXSCANBYTE come later (`x_make_presence`).
+    /// half of its cells have entries, and it is not scanned on presence bytes) keeps only the
+    /// cells with entries; the tables LOSAT_X_TBXSCANBYTE scans get their presence bytes later
+    /// (`x_make_presence`).
     fn new(mut lookup: BlastAaLookupTable, q_min: u32, q_max: u32) -> Self {
         let scan_bf = crate::algorithm::tblastx::x_scan_bf::x_scan_bf_for(&lookup);
         let rank = if scan_bf {
@@ -1343,6 +1344,9 @@ impl XGroup {
         } else {
             Vec::new()
         };
+        if scan_bf {
+            crate::algorithm::tblastx::x_scan_bf::x_reach_scan_byte_not_taken();
+        }
         Self {
             lookup,
             q_min,
@@ -1363,6 +1367,9 @@ impl XGroup {
             crate::algorithm::tblastx::x_scan_bf::x_reach_scan_bf(true);
             true
         };
+        if scan_bf {
+            crate::algorithm::tblastx::x_scan_bf::x_reach_scan_byte_not_taken();
+        }
         Self {
             lookup: g.table,
             q_min: g.q_min,
@@ -1375,19 +1382,19 @@ impl XGroup {
 
     // No NCBI counterpart: the presence vector in another layout, made once per table.
     /// EXPERIMENT (LOSAT_X_TBXSCANBYTE): makes the presence bytes of this table when the scan on
-    /// presence bytes takes it (`x_tbx_scans_byte`); called once per table by `XPairPar::prepare`
-    /// after the batch's tables are built.
+    /// presence bytes takes it (a table of the full backbone, `x_tbx_scans_byte`); called once per
+    /// table by `XPairPar::prepare` after the batch's tables are built.
     fn x_make_presence(&mut self) {
-        use crate::algorithm::tblastx::x_scan_bf::{x_tbx_presence, x_tbx_scans_byte};
-        let compact = !self.rank.is_empty();
-        if x_tbx_scans_byte(&self.lookup, compact) {
-            self.presence = Some(x_tbx_presence(&self.lookup, compact));
+        if !self.scan_bf && crate::algorithm::tblastx::x_scan_bf::x_tbx_scans_byte(&self.lookup) {
+            self.presence = Some(crate::algorithm::tblastx::x_scan_bf::x_tbx_presence(
+                &self.lookup,
+            ));
         }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:504-505
     /// One scan call of this group's table: `x_scan_subject_byte` on a table with presence bytes
-    /// (LOSAT_X_TBXSCANBYTE), else `x_scan_subject` (LOSAT_X_TBXSCANBF's choice), or
+    /// (LOSAT_X_TBXSCANBYTE), `x_scan_subject` (LOSAT_X_TBXSCANBF's choice), or
     /// `x_scan_subject_compact` on a compacted table. The offset array holds
     /// `x_offset_pairs_len(array_size)` entries. Every subject offset is written plus `base`, the
     /// unit's bias (`XHitCtx::bias`): a scan adds it once a range, a block of words or a word, not

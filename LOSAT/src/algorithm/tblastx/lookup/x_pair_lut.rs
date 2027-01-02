@@ -378,8 +378,11 @@ impl XPairLutQuery {
             // with entries in index order, cell w at `slot[w]`; the entries, the overflow array and
             // the presence vector are those of the full layout.
             let used = counts.iter().filter(|&&count| count > 0).count();
-            let compact =
-                crate::algorithm::tblastx::x_scan_bf::x_scan_bf_takes(used, backbone_size);
+            let compact = crate::algorithm::tblastx::x_scan_bf::x_scan_bf_takes(
+                word_length as i32,
+                used,
+                backbone_size,
+            );
             let backbone_len = if compact { used } else { backbone_size };
             let mut backbone_block = XStore::<BackboneCell>::x_zeroed(regions, backbone_len);
             let mut slot_block = if compact {

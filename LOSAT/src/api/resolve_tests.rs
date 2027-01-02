@@ -44,6 +44,7 @@ fn protein(program: Program) -> bool {
         Program::Blastp
             | Program::Blastx
             | Program::Psiblast
+            | Program::Deltablast
             | Program::Rpsblast
             | Program::Rpstblastn
     )
@@ -59,12 +60,20 @@ fn sequence_programs() -> impl Iterator<Item = Program> {
 /// profiles (`the_resolution_of_a_profile_database_does_not_read_the_profile_files`).
 const PROFILE_PROGRAMS: [Program; 2] = [Program::Rpsblast, Program::Rpstblastn];
 
+/// A domain database of deltablast's `-rpsdb`.
+const DOMAINS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/db_search/delta/deltatest"
+);
+
 /// One valid query of `program`.
 fn query(program: Program) -> Vec<FastaRecord> {
     let letters = match program {
-        Program::Blastp | Program::Psiblast | Program::Rpsblast | Program::Tblastn => {
-            PROTEIN.to_string()
-        }
+        Program::Blastp
+        | Program::Psiblast
+        | Program::Deltablast
+        | Program::Rpsblast
+        | Program::Tblastn => PROTEIN.to_string(),
         _ => coding(),
     };
     read_fasta(program, Role::Query, format!(">q\n{letters}\n").as_bytes()).unwrap()
@@ -167,7 +176,12 @@ fn resolved(
 
 /// The search of one valid query against `database`: its end, and what it wrote.
 fn searched(program: Program, options: &[&str], database: &str) -> (Result<(), Error>, String) {
-    let search = validate(program, options).unwrap();
+    let mut options = options.to_vec();
+    if program == Program::Deltablast {
+        // The domain database of its default, `cdd_delta`, is not the tests'.
+        options.extend(["-rpsdb", DOMAINS]);
+    }
+    let search = validate(program, &options).unwrap();
     let records = query(program);
     let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
     let inputs = Inputs::database(&records, database);
@@ -313,7 +327,9 @@ fn the_errors_and_warnings_are_the_searchs() {
             for options in options {
                 let has = |text: &str| options.iter().any(|word| word.contains(text));
                 // The options that the program does not have.
-                if program == Program::Psiblast && has("mask") || !protein && has("ipglist") {
+                let delta = program == Program::Deltablast;
+                let rounds = delta || program == Program::Psiblast;
+                if rounds && has("mask") || (delta || !protein) && has("ipglist") {
                     continue;
                 }
                 let resolution = resolved(program, options, database);

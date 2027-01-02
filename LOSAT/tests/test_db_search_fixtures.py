@@ -455,6 +455,20 @@ class ShortBtdTest(unittest.TestCase):
             self.assertEqual(rule(ncbi, losat), (ncbi, losat))
 
 
+class ExpectedTextTests(unittest.TestCase):
+    """The text of a refusal: the library's message of LOSAT's own refusal has no `Error: `."""
+
+    def test_the_library_has_the_refusal_without_its_error_word(self):
+        text = db_search_fixtures.expected_text
+        row = {"row_id": "r", "covers": "why | expect: Error: database sequence 1 | ncbi-near: x"}
+        self.assertEqual(text(row), "Error: database sequence 1")
+        self.assertEqual(text(row, library=True), "database sequence 1")
+        both = {"row_id": "r", "covers": "expect: Error: a | library-expect: Error: b"}
+        self.assertEqual((text(both), text(both, library=True)), ("Error: a", "b"))
+        plain = {"row_id": "r", "covers": "expect: a"}
+        self.assertEqual((text(plain), text(plain, library=True)), ("a", "a"))
+
+
 class CountedRowTests(unittest.TestCase):
     """The judge of the `ncbi-pident` rows (`counted_row`): NCBI's run with `pident` stands for its 0 of `nident` alone."""
 

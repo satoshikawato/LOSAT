@@ -136,20 +136,18 @@ pub(super) struct PsiKarlin {
 /// `ResolvedBlastpArgs::old_fsc`), and the Smith-Waterman redo (`-use_sw_tback`) always.
 ///
 /// Called for a valid context only (`pssm_prelim`, `pssm_traceback`): the space is then exact
-/// (`exact_search_spaces` holds every context's), and its one `None`, a subject set without
-/// letters, has been NCBI's engine error before the search ("The average subject length is too
-/// short").
+/// (`exact_search_spaces` holds every context's). Its one `None` is a subject set without letters,
+/// whose space NCBI leaves at 0: without the block that has been the engine's error before the
+/// search ("The average subject length is too short"); with it, deltablast's search finds nothing.
 ///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:729-732
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1885-1890
 /// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1406
 fn psi_stats<'a>(
     gumbel: Option<&'a BlastGumbelBlk>,
     exact_search_spaces: &[Option<i64>],
 ) -> EvalueStats<'a> {
-    EvalueStats::new(
-        gumbel,
-        exact_search_spaces[0].expect("a valid context's search space is exact"),
-    )
+    EvalueStats::new(gumbel, exact_search_spaces[0].unwrap_or(0))
 }
 
 /// `kbp_psi[0]` from the query's `kbp_std[0]` and `kbp_gap_psi[0]` from `kbp_gap_std[0]` (the

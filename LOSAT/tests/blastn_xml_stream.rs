@@ -359,14 +359,13 @@ fn records_titled(dir: &Path, name: &str, deflines: [&[u8]; 6]) -> PathBuf {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2403
-/// Under `-parse_deflines`, the results of consecutive queries of one Seq-id (here a PDB chain and
-/// its molecule without a chain: two sequences to NCBI's scope, which LOSAT reads, one Seq-id to
-/// its formatter) join one held `-subject` report of 16 and 15, across batches too
-/// (`XmlShow::joins_held`), and the report shows
-/// its first query's id, title and length: a title that LOSAT refuses on a joined query is never
-/// shown, so never refused (the bytes of the run without it), and one on the first query of a join
-/// is refused where NCBI makes the joined report, after the reports before it, with the switch
-/// and without it, a batch of each query or one batch.
+/// Under `-parse_deflines`, the results of consecutive queries of one Seq-id (here a PDB chain
+/// given twice) join one held `-subject` report of 16 and 15, across batches too
+/// (`XmlShow::joins_held`), and the report shows its first query's id, title and length: a title
+/// that LOSAT refuses on a joined query is never shown, so never refused (the bytes of the run
+/// without it), and one on the first query of a join is refused where NCBI makes the joined
+/// report, after the reports before it, with the switch and without it, a batch of each query or
+/// one batch.
 #[test]
 fn joined_results_of_one_seq_id_are_refused_where_ncbi_makes_their_report() {
     let dir = scratch("xmlstream_joined");
@@ -376,11 +375,11 @@ fn joined_results_of_one_seq_id_are_refused_where_ncbi_makes_their_report() {
         "plain.fa",
         [
             b"pdb|1ABC|A first a",
-            b"pdb|1ABC| second a",
+            b"pdb|1ABC|A second a",
             b"pdb|2ABC|A first b",
-            b"pdb|2ABC| second b",
+            b"pdb|2ABC|A second b",
             b"pdb|3ABC|A first c",
-            b"pdb|3ABC| second c",
+            b"pdb|3ABC|A second c",
         ],
     );
     let joined_refused = records_titled(
@@ -388,11 +387,11 @@ fn joined_results_of_one_seq_id_are_refused_where_ncbi_makes_their_report() {
         "joined.fa",
         [
             b"pdb|1ABC|A first a",
-            b"pdb|1ABC| second a",
+            b"pdb|1ABC|A second a",
             b"pdb|2ABC|A first b",
-            b"pdb|2ABC| , ,",
+            b"pdb|2ABC|A , ,",
             b"pdb|3ABC|A first c",
-            b"pdb|3ABC| second c",
+            b"pdb|3ABC|A second c",
         ],
     );
     let lead_refused = records_titled(
@@ -400,11 +399,11 @@ fn joined_results_of_one_seq_id_are_refused_where_ncbi_makes_their_report() {
         "lead.fa",
         [
             b"pdb|1ABC|A first a",
-            b"pdb|1ABC| second a",
+            b"pdb|1ABC|A second a",
             b"pdb|2ABC|A , ,",
-            b"pdb|2ABC| second b",
+            b"pdb|2ABC|A second b",
             b"pdb|3ABC|A first c",
-            b"pdb|3ABC| second c",
+            b"pdb|3ABC|A second c",
         ],
     );
     for (outfmt, threads) in [("16", 1), ("15", 4)] {

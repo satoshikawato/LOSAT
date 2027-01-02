@@ -49,7 +49,7 @@ losat blastn -query query.fna -db subject_db -evalue 1e-5 \
 
 ## From Python
 
-`pylosat` runs `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, and `psiblast` in-process:
+`pylosat` runs all nine search programs in-process:
 
 ```python
 import pylosat

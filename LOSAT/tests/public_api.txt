@@ -90,6 +90,7 @@ impl core::panic::unwind_safe::UnwindSafe for losat::api::Molecule
 pub losat::api::Program::Blastn
 pub losat::api::Program::Blastp
 pub losat::api::Program::Blastx
+pub losat::api::Program::Deltablast
 pub losat::api::Program::Psiblast
 pub losat::api::Program::Rpsblast
 pub losat::api::Program::Rpstblastn

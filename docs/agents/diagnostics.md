@@ -2117,8 +2117,9 @@ Rebuilding less:
   `blast_engine/database_stage_read_tests.rs`, `tests/blastn_chunk_bytes.rs` and, for the traceback,
   `seqdb/volume_tests.rs`, `seqdb/damaged_files_tests.rs`, `tests/blastn_db_search.rs` and
   `tests/blastn_db_hard_long.rs`.
-- `LOSAT_X_BNTBRANGE=1` (BLASTN `-db`, every task, memory and time; in the strict set from the pull request that added
-  it (perf/bn-tb-range, evidence at the end of this entry): on unless it is `0`)
+- `LOSAT_X_BNTBRANGE=1` (BLASTN, every task, memory and time; in the strict set from the pull request that added
+  it (perf/bn-tb-range, evidence at the end of this entry) for `-db`, and for `-subject` since perf/spd-rm-5 (the end of
+  this entry): on unless it is `0`)
   the traceback of a database search (`blastn/blast_engine/database.rs` `traceback_listed`) decodes a sequence of
   1 Mi bases or more to BLASTNA only in the ranges of the HSPs the preliminary stage kept of it, as NCBI's partial fetch
   does: each HSP widened by 1024 bases on both sides within the sequence, sorted by start, and merged into the range
@@ -2170,7 +2171,8 @@ Rebuilding less:
   meet fences; `LOSAT_X_BNTBRANGELOG=1` prints one line at exit: `sequences in ranges`, those `traced again` after a
   fence, the `bases` of the first, the bases `in ranges` and those the buffers `held`, the `bases traced again` (the lengths of
   the second), those `in retrace ranges` and `held again`, and the sequences `traced again whole`: those whose second trace did not stand, traced once more
-  on the whole sequence, or list by list, where only the first fenced list and the later ones are. Tests: the unit tests of `database.rs` (NCBI's
+  on the whole sequence, or list by list, where only the first fenced list and the later ones are (a `-subject` record:
+  `in ranges` is what its buffer held, and the trace on the whole record is its second one, counted in both). Tests: the unit tests of `database.rs` (NCBI's
   ranges; the decode in ranges against the whole decode on the `nucl_mv` fixture; a fenced sequence traced again on its
   reads; several lists in turn) and `traceback_hsp.rs` (the span holds every window), `purge_endpoints.rs` (an extension that a fence stops),
   `tests/blastn_db_search.rs` (four tasks on EDL933 with `LOSAT_X_BNTBRANGEPAD=16` against `LOSAT_X_BNTBRANGE=0`, and
@@ -2179,8 +2181,8 @@ Rebuilding less:
   at 1 and 4 threads, `check_losat` and the capture with `LOSAT_X_BNTBRANGEMIN=0` (all sequences in ranges, no
   sequence traced again) and with `LOSAT_X_BNTBRANGEPAD=16` too (279 of the 371 sequences of the `-db` fixtures met a
   fence and were traced again, whole at that time), all equal to NCBI 2.17.0's bytes; the shadow found no difference.
-  `check_losat` searches `-subject` only, so it decodes nothing in ranges: a gate of the second trace needs `-db`
-  searches with `traced again` above 0. That of the second ranges (2026-12-30): 144 `-db` searches in the four tasks at 1
+  `check_losat` searches `-subject` only, so until perf/spd-rm-5 it decoded nothing in ranges: a gate of the second
+  trace of a database's sequences needs `-db` searches with `traced again` above 0. That of the second ranges (2026-12-30): 144 `-db` searches in the four tasks at 1
   and 4 threads, with one and seven queries, on a database that NCBI fetches in parts and on one that it does not, at the
   default minimum and pad, with `LOSAT_X_BNTBRANGEMIN=0`, and with `LOSAT_X_BNTBRANGEPAD=16` too; every sequence of the
   last was traced again, none whole, all equal to NCBI 2.17.0's bytes.
@@ -2198,6 +2200,32 @@ Rebuilding less:
   16 threads x0.815 (8, 0.788-0.844; max RSS 263 against 313 MiB), at 8 x0.845 (6, 0.806-0.886; 263 against 308),
   dc-megablast at 16 x0.928 (6, 0.865-0.946). User-space instructions x0.958-0.968 (megablast x0.73): the whole
   sequences' decoding is gone.
+  `-subject` (perf/spd-rm-5): of a record of 1 Mi bases or more, `blastn/blast_engine/traceback_subject.rs`
+  `trace_record` decodes at once what the alignments of the kept HSPs can read (a database's second ranges) with the pad
+  around it, and traces it once; where the re-evaluation's extension leaves those letters, once more on the whole record.
+  The first ranges of a database's sequence stand for NCBI's partial fetch, and NCBI has a `-subject` record whole.
+  Before, every query batch decoded the whole record again for its traceback, and an `-ungapped` search once more for the
+  re-evaluation of its HSPs (`prelim_subject.rs` `finish_ungapped_prelim`; both now decode the HSPs with the pad). The
+  letters come from the packed subject (`LOSAT_X_BNSTORE`) or from the record's letters (`-subject_loc`, `-outfmt 11`),
+  in parts of 128 Ki letters of the buffer, each written only by the thread of the search pool that decodes it
+  (`x_subject_store.rs` `x_record_blastna_pieces`). The buffer is an ordinary allocation with room for the whole record,
+  written only as far as the pieces need, and the pieces come from a map of one bit for 128 bases (`BasePieces::around`). Measured before with other
+  forms (all cDNAs against 3R): a mapped buffer +3 MB and one of the pieces' own size for every batch +4 MB max RSS
+  against the whole letters on one thread; the database's two traces, in a buffer zeroed on one thread, x1.027 of the
+  time at 16 threads (4 of 19 batches were traced twice); 200,000 reads x1.010 (61 rounds, a copy of dev 1.001), not
+  by the decode: the whole letters had touched, on 16 threads, the heap that the next batch's lookup table takes, and without
+  them the `calloc` of its `next_pos` did, on one thread. The pool now writes those zeros (`LOSAT_X_MBLUTKEEP`).
+  Tests: `tests/blastn_subject_ranges.rs` (every task, `-ungapped` and `-subject_loc`, one and four threads, also with
+  `LOSAT_X_BNTBRANGEPAD=16`), the two tests of `tests/blastn_db_search.rs` whose extension passes an end of the ranges,
+  the unit tests of `x_record_blastna_pieces` and `BasePieces::around`. Measured
+  (2027-01-02, Xeon workstation, LTO release build, 8190d31d3e against its dev 38a02b591e, paired rounds; medians of the
+  ratios, in brackets a copy of dev; outputs equal to NCBI 2.17.0's): 16 threads, 15 rounds: all cDNAs x 3R 0.975
+  (1.000), x seven chromosome arms 0.953 (1.015; max RSS 275 against 771 MiB, NCBI 733), with `-subject_loc` 0.735 (0.995),
+  1,500 cDNAs x 3R `-ungapped` 0.774 (0.994; 114 against 137 MiB), dc-megablast 0.988 (1.000; 85 against 111 MiB), 20,000
+  reads x 3R `-task blastn` 1.005 (0.996; 74 against 114 MiB), three queries of 7 Mb x 3R 1.000 (1.003); 200,000 reads x 3R,
+  48 rounds, 0.990 (1.001). One thread, 9 rounds: 1,500 cDNAs 0.937 (1.002), 20,000 reads 0.930 (1.002), 200,000 reads
+  0.965 (0.995), `-ungapped` 0.867 (1.000; 106 against 136 MiB), dc-megablast 0.979 (0.999; 88 against 111 MiB), EDL933 x
+  Sakai 1.000 (1.003).
 - `LOSAT_X_DBIDXREAD=1` (every program's `-db`, memory; in the strict set since 2026-10-19 (perf/db-index-pread, evidence
   at the end of this entry): on unless it is `0`; it acts on every volume a program opens, with no rule of its own, so it
   is not recorded (`LOSAT_X_REACH`; class `always` since #2389)) the index file of each volume
@@ -4673,7 +4701,7 @@ Scheduling (each value computed by one thread with the original function; order 
   -> 360): a packed build takes 64 MiB of room for its offsets (most of it untouched), 16 MiB or more for its counts and
   runs and 4 MiB of bits, where 3-byte chains (`LOSAT_X_MB24`) take 48 MiB and 3 bytes a position.
   `LOSAT/tests/blastn_mb_csr.rs` checks both sides of the rule on whole searches, and the `megablast-csr` case of
-  `LOSAT/tests/check_wasm_threading.py` (nightly, release readiness) one above it in WebAssembly.
+  `LOSAT/tests/check_wasm_threading.py` (nightly) one above it in WebAssembly.
 - `LOSAT_X_MBHITPF=1` (BLASTN, every task, x86_64 and aarch64, the loop over the offset pairs of `search_query_batch`, not the seed
   stage of `LOSAT_X_PAIRPAR`; speed; in the strict set from the pull request that added it, 2026-10-30 (perf/mb-csr12): on unless it is `0`) prefetches the query line of
   the hit 16 places on (`x_mb_hit_prefetch`, `X_HIT_AHEAD`). A hit's first extension reads the query at a place its
@@ -4741,7 +4769,8 @@ Scheduling (each value computed by one thread with the original function; order 
   which a packed CSR of `LOSAT_X_BNCSRPACK` leaves unwritten (a fill that read such a page first mapped the zero page
   and copied it on its write, one TLB flush of every CPU of the search per page). The fill finds every cell of its
   table at 0, as in a fresh one, and every reader takes cells below the table's size, so every array and every report
-  is what it is without the switch; `next_pos`, `pv_array` and the counters are allocated as before. Where: only the
+  is what it is without the switch; `next_pos`, `pv_array` and the counters are allocated for each build, and the
+  zeros of a `next_pos` below 32 MiB are written by the search pool on a kept table (`fresh_zeroed`). Where: only the
   batch loop of `run_in_pool`, for the batches it searches itself and the query chunks of a split batch. Not the
   discontiguous tables of two templates, the PAIRPAR sub-lookups or the tests. It has no rule of its own (every build of
   the loop goes through the keep, a longer one by the growth above), so it is not recorded (`LOSAT_X_REACH`; class
@@ -4760,10 +4789,14 @@ Scheduling (each value computed by one thread with the original function; order 
   MiB depending on the build, against 80.8 for the memory floor of plan v4 line MF). With `LOSAT_TIMING` `[TIMING]
   x_mb_lut_keep: kept= fresh= csr= zero=` gives the loop's builds of a `hashtable` or chain heads on the kept table, its
   builds (of either layout) on a fresh one (none kept, or the kept one too short, freed first), its CSR builds on the
-  kept table and the time spent zeroing (also in `x_mb_lookup_split`'s `alloc=`). The keep holds room, not values (since
-  2026-12-29, perf/spd-wasm-mbcsr): the first build of a packed head (`LOSAT_X_BNCSRPACK`) gets room for a whole table
-  that nothing has written, where it got a zeroed table before; glibc maps such zeros, but WebAssembly's allocator writes
-  them (16 MiB at 4^11 cells; it would be 64 at 4^12, which WebAssembly packs since the same change).
+  kept table and the time spent zeroing that table (also in `x_mb_lookup_split`'s `alloc=`). The keep holds room, not
+  values (since 2026-12-29, perf/spd-wasm-mbcsr): the first build of a packed head (`LOSAT_X_BNCSRPACK`) gets room for a
+  whole table that nothing has written, where it got a zeroed table before; glibc maps such zeros, but WebAssembly's
+  allocator writes them (16 MiB at 4^11 cells; it would be 64 at 4^12, which WebAssembly packs since the same change).
+  The zeros of `next_pos` on the pool (perf/spd-rm-5, 2027-01-02) act where the table is chains (at a full batch,
+  subjects below about 97 Mb), on two threads or more, from the loop's second batch on: 200,000 reads x 3R at 16 threads,
+  with `LOSAT_X_BNTBRANGE=0` on the new side so that only this differs, 48 paired rounds: x0.985 of the time
+  (0.973-0.993; a copy of dev 1.001, 0.982-1.010), `alloc=` 22 against 37 ms (medians of 16 rounds).
   Evidence. Premise probe (v4-D `results/d10d2_probe1_summary.md`, workstation node 1, `LOSAT_X_QBATCHPAR=0`): megablast
   of 31,168 D. melanogaster
   cDNAs against 3 Mb of chromosome 2L at 16 threads spent 0.141 s unmapping the batches' tables at their ends (serial,

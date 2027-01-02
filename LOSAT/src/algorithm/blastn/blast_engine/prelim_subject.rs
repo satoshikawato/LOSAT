@@ -55,6 +55,7 @@ use super::{
 use crate::algorithm::blastn::x_ungap_count::{self, SeedBound, SeedThresholds};
 
 use super::database::{StageBlock, StageLetters, StageWindow};
+use super::traceback_subject::{x_hsp_spans, x_record_in_ranges, RecordLetters, TracedLetters};
 use super::{
     advance_diag_table_offset, build_subject_seq_ranges_from_masks,
     calculate_blastn_context_statistics, database, diag_hash_insert_window,
@@ -2320,6 +2321,7 @@ pub(super) fn finish_ungapped_prelim(
         percent_identity,
         prelim_reap,
         cutoff_scores,
+        parallel_pool,
         ..
     } = batch;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2645-2668
@@ -2327,26 +2329,31 @@ pub(super) fn finish_ungapped_prelim(
     // sequence has none here: the preliminary search's caller unpacks it, for
     // the sequences that keep an HSP, and finishes the list itself
     // (`x_ungapped_database_stage`, lazily as NCBI does).
+    // EXPERIMENT (LOSAT_X_BNTBRANGE): a long record in the ranges of its HSPs only; the
+    // re-evaluation and the identity count read inside each HSP.
+    let ranged = x_record_in_ranges(&subject, combined_prelim_hits)
+        .then(|| RecordLetters::around(&subject, x_hsp_spans(combined_prelim_hits), parallel_pool));
     let mut x_subject_vec: Vec<u8>;
-    let s_blastna: Option<&[u8]> = match (subject.store, subject.letters) {
-        (Some(store), _) => {
+    let s_letters: Option<TracedLetters<'_>> = match (&ranged, subject.store, subject.letters) {
+        (Some(ranged), _, _) => Some(ranged.traced()),
+        (None, Some(store), _) => {
             x_subject_vec = Vec::new();
             x_blastna_into(store, &mut x_subject_vec);
-            Some(x_subject_vec.as_slice())
+            Some(TracedLetters::whole(&x_subject_vec))
         }
-        (None, Some(letters)) => {
+        (None, None, Some(letters)) => {
             x_subject_vec = encode_iupac_to_blastna(letters);
-            Some(x_subject_vec.as_slice())
+            Some(TracedLetters::whole(&x_subject_vec))
         }
-        (None, None) => None,
+        (None, None, None) => None,
     };
-    if let Some(s_blastna) = s_blastna {
+    if let Some(s_letters) = s_letters {
         // (`percent_identity` and the cutoffs are the values the traceback
         // (`traceback_subject::traceback_subject`) reads too; the query coverage is reaped by the
         // collector's caller.)
         ungapped_subject_stage(
             combined_prelim_hits,
-            s_blastna,
+            s_letters,
             encoded_query_concat_blastna,
             encoded_query_concat_nomask,
             score_matrix,

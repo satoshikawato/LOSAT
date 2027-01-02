@@ -1790,7 +1790,8 @@ fn a_strategys_subject_without_an_id_is_refused() {
 
 /// A subject Bioseq with one id twice (a file edited by hand) ends the run with the exception that
 /// NCBI BLAST+ 2.17.0 throws as it adds the Bioseq to its scope (probe of 2027-01-02, five
-/// programs), not with that of a Bioseq written as FASTA.
+/// programs; its message without NCBI's file and function), not with that of a Bioseq written as
+/// FASTA.
 #[test]
 fn a_strategys_subject_with_one_id_twice_ends_in_ncbis_exception() {
     let seqs = [("local str \"s3\", local str \"s3\"", String::new())];
@@ -1798,15 +1799,10 @@ fn a_strategys_subject_with_one_id_twice_ends_in_ncbis_exception() {
         for parse_deflines in [false, true] {
             match rendered_subjects(bioseqs, false, parse_deflines) {
                 Err(RenderError::Exception(thrown)) => {
-                    let text =
-                        String::from_utf8_lossy(&thrown.what_in(PROBE_BUILD_ROOT)).into_owned();
-                    let end = "x_SetBioseqIds() - duplicate Bioseq id lcl|s3 present in\n  \
-                               seq1: lcl|s3 | lcl|s3\n  seq2: lcl|s3 | lcl|s3";
-                    assert!(
-                        text.contains("src/objmgr/tse_info.cpp\", line 901"),
-                        "{text}"
-                    );
-                    assert!(text.contains(end), "{text}");
+                    let text = String::from_utf8_lossy(&thrown.what()).into_owned();
+                    let duplicate = "duplicate Bioseq id lcl|s3 present in\n  \
+                                     seq1: lcl|s3 | lcl|s3\n  seq2: lcl|s3 | lcl|s3";
+                    assert_eq!(text.trim_end(), duplicate);
                 }
                 other => panic!("{other:?}"),
             }

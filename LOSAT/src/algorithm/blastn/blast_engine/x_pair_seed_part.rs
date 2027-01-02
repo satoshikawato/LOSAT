@@ -74,7 +74,7 @@
 //!   of p's buckets, every seed makes the reference's decisions (the `last_hit` test, the
 //!   window test, `s_TypeOfWord`, the extension and the cutoff) and the reference's changes to
 //!   its chain, by induction over the reference order.
-//! - The merge takes each bucket's chain, its bound (`LOSAT_X_DIAGLV`) and its memo from the
+//! - The merge takes each bucket's chain and its bound (`LOSAT_X_DIAGLV`) from the
 //!   partition that folded its seeds, so the table is the reference's, chain for chain.
 //! - The reference pushes a seed's hit when the seed is folded and each seed pushes at most
 //!   one, so the hits in key order are the reference's list element for element.
@@ -204,14 +204,12 @@ impl PartOut {
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
-/// A fold's insert (`DiagHashTable::insert_memo`; with `LEAN`, LOSAT_X_FOLDLEAN, the same statements
-/// inlined, `insert_inl`). Without `MEMO` the table has no memo (LOSAT_X_DIAGLV2) and the insert
-/// does not test for one: `insert_history`, the statements before that switch (with `LEAN` inlined,
-/// `insert_inl` without `MEMO`). Without `HISTORY` the table is a one-hit one searched without the
-/// one-thread history (`diag_spec.rs`): the insert keeps the bucket's state.
+/// A fold's insert (`DiagHashTable::insert_history`; with `LEAN`, LOSAT_X_FOLDLEAN, the same
+/// statements inlined, `insert_inl`). Without `HISTORY` the table is a one-hit one searched without
+/// the one-thread history (`diag_spec.rs`): the insert keeps the bucket's state.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-pub(super) fn insert_t<const LEAN: bool, const MEMO: bool, const HISTORY: bool>(
+pub(super) fn insert_t<const LEAN: bool, const HISTORY: bool>(
     hash: &mut DiagHashTable,
     diag: i32,
     level: i32,
@@ -221,13 +219,11 @@ pub(super) fn insert_t<const LEAN: bool, const MEMO: bool, const HISTORY: bool>(
     window_size: i32,
 ) {
     if !HISTORY {
-        debug_assert!(!LEAN && !MEMO, "a two-hit fold without the history");
+        debug_assert!(!LEAN, "a two-hit fold without the history");
         debug_assert!(hash.is_spec());
         hash.insert_plain(diag, level, hit_len, hit_saved, s_off, window_size);
     } else if LEAN {
-        hash.insert_inl::<MEMO, true>(diag, level, hit_len, hit_saved, s_off, window_size);
-    } else if MEMO {
-        hash.insert_memo(diag, level, hit_len, hit_saved, s_off, window_size);
+        hash.insert_inl::<true>(diag, level, hit_len, hit_saved, s_off, window_size);
     } else {
         hash.insert_history(diag, level, hit_len, hit_saved, s_off, window_size);
     }
@@ -237,8 +233,8 @@ pub(super) fn insert_t<const LEAN: bool, const MEMO: bool, const HISTORY: bool>(
 /// its own. The participants poll every partition's lock (`try_lock`) while one of them folds
 /// into it; without the alignment the lock word and the first fields shared a line with the
 /// fields the folding thread writes, or with the neighbouring partition's, as the size of
-/// `PartState` placed them (DiagHashTable's memo of LOSAT_X_DIAGLV2 made DQ n16 x1.028 slower
-/// with both switches off: memory-ordering machine clears x1.37, same instructions). With
+/// `PartState` placed them (fields added to `DiagHashTable`, unused in the run, made dc-megablast
+/// at 16 threads x1.028 slower: memory-ordering machine clears x1.37, same instructions). With
 /// LOSAT_X_PAIRPARHOME (`seed_stage_home`) also each partition's next strip, which its folder
 /// writes after every strip and the others read.
 #[repr(align(128))]
@@ -271,10 +267,6 @@ impl PartState {
                 offset: 0,
                 window: 0,
                 max_level: Vec::new(),
-                x_last: Vec::new(),
-                x_memo_left: false,
-                #[cfg(debug_assertions)]
-                x_last_fresh: true,
                 spec: None,
                 apart: Vec::new(),
             },
@@ -1628,12 +1620,7 @@ fn rebuild(
         t.offset = hash.offset;
         t.window = hash.window;
         t.max_level.clone_from(&hash.max_level);
-        t.x_last.clone_from(&hash.x_last);
         t.x_begin_part(hash);
-        #[cfg(debug_assertions)]
-        {
-            t.x_last_fresh = hash.x_last_fresh;
-        }
     }
     if let Some((bound0, (alone, s0))) = latest.and_then(|start| Some((start.bound0, start.from?)))
     {
@@ -2121,15 +2108,6 @@ fn merge(
         let bounds = hash.max_level.iter_mut().zip(&t.max_level);
         for (bound, &of_part) in bounds.skip(p).step_by(parts) {
             *bound = of_part;
-        }
-        // EXPERIMENT (LOSAT_X_DIAGLV2): the bucket's memo is its partition's.
-        let memos = hash.x_last.iter_mut().zip(&t.x_last);
-        for (memo, &of_part) in memos.skip(p).step_by(parts) {
-            *memo = of_part;
-        }
-        #[cfg(debug_assertions)]
-        {
-            hash.x_last_fresh &= t.x_last_fresh;
         }
     }
 }

@@ -94,7 +94,6 @@ fn same(table: &DiagHashTable, linked: &Linked, at: &str) {
 fn table(window: i32) -> DiagHashTable {
     let mut table = DiagHashTable::new(window);
     table.max_level = Vec::new();
-    table.x_last = Vec::new();
     table
 }
 

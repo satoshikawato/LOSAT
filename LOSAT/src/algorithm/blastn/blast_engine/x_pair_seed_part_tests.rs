@@ -1685,7 +1685,7 @@ fn a_stage_in_pieces_holds_slots_for_its_participants() {
     };
     let (n, mut s) = (2_000, 50i32);
     let ops = random_ops(&mut Lcg(0x5107_5EA7), n, &mut s, 300);
-    let expected = reference::<true>(&mut reference_hash, &ops, 0, 40);
+    let expected = reference(&mut reference_hash, &ops, 0, 40);
     let cuts: Vec<usize> = (0..=40).map(|k| k * n / 40).collect();
     let (got, _, _) = partitioned_on(
         &pool,
@@ -1861,7 +1861,7 @@ fn the_stages_of_a_batch_share_its_scratches() {
         let mut reference_hash = DiagHashTable::new(16);
         let mut hash = copy_hash(&reference_hash);
         let ops = random_ops(&mut rng, 2000, &mut s, diagonals);
-        let expected = reference::<true>(&mut reference_hash, &ops, 0, 40);
+        let expected = reference(&mut reference_hash, &ops, 0, 40);
         let cuts = random_cuts(&mut rng, ops.len());
         let mut scratch = FoldScratch {
             own,

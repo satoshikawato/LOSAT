@@ -27,13 +27,6 @@ fn names_round_trip_and_the_tools_are_named() {
             ))
         );
     }
-    // deltablast runs on the command line only (line PS, PS13a).
-    assert_eq!(
-        Program::parse("deltablast"),
-        Err(Error::Argv(
-            "deltablast is not available through the library API".into()
-        ))
-    );
     assert_eq!(
         Program::parse("nosuch"),
         Err(Error::Argv("unknown program 'nosuch'".into()))

@@ -101,7 +101,7 @@ pub(super) fn unsupported(what: &str) -> String {
     crate::seqmasks_io::run::unsupported(what, super::PROGRAM)
 }
 
-// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:668-690 (AppMain's handlers of `Run`)
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:708-734 (AppMain's handlers of `Run`)
 /// Writes the report of `failure` to the diagnostics; the exit status.
 pub(super) fn report(failure: Failure, diag: &mut Diag) -> i32 {
     match failure {

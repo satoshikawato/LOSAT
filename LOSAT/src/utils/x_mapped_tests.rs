@@ -185,7 +185,7 @@ fn pool_frees_beyond_its_bound() {
     }
 }
 
-// `x_with_room`, `x_collect` and `x_give_touched` (TBLASTX's linking blocks, index arrays and lists of
+// `x_with_room` and `x_give_touched` (TBLASTX's linking blocks, index arrays and lists of
 // final HSPs): a buffer whose elements were moved out goes back with the bytes it touched, is lent
 // again empty, and one below `X_MAPPED_FROM` never enters the pool; elements need not be `Copy`.
 #[test]
@@ -213,7 +213,8 @@ fn a_buffer_moved_out_of_is_lent_again() {
         pool.x_clear_idle();
     }
     assert_eq!(pool.x_idle_count(), 0);
-    let mut small = pool.x_collect([0, 1, 2].map(Box::new).into_iter());
+    let mut small = pool.x_with_room(3);
+    small.extend([0, 1, 2].map(Box::new));
     assert_eq!(small, [Box::new(0), Box::new(1), Box::new(2)]);
     assert!(!pool.give(&mut small));
     assert_eq!((small.len(), pool.x_idle_count()), (3, 0));

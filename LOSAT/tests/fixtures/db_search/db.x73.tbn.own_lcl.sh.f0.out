@@ -19,19 +19,19 @@ Length=160
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-kco1 q own_lcl [pos1]                                                 108     1e-37
+kco1 short subject                                                    108     1e-37
 
 
->kco1 q own_lcl [pos1]
-Length=160
+>kco1 short subject
+Length=150
 
  Score = 108 bits (271),  Expect = 1e-37, Method: Compositional matrix adjust.
- Identities = 0/50 (0%), Positives = 0/50 (0%), Gaps = 0/50 (0%)
+ Identities = 50/50 (100%), Positives = 50/50 (100%), Gaps = 0/50 (0%)
  Frame = +1
 
 Query  1    IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMR  50
-                                                              
-Sbjct  1    XXXXXXXXXXXVXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX  150
+            IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMR
+Sbjct  1    IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMR  150
 
 
 

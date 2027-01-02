@@ -19,23 +19,23 @@ Length=300
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-kcm1 q minus len300 seg                                               255     7e-92
+kcm1 kcm minus subject                                                255     7e-92
 
 
->kcm1 q minus len300 seg
-Length=300
+>kcm1 kcm minus subject
+Length=360
 
  Score = 255 bits (651),  Expect = 7e-92, Method: Compositional matrix adjust.
- Identities = 0/120 (0%), Positives = 0/120 (0%), Gaps = 0/120 (0%)
+ Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
  Frame = -1
 
 Query  1    IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSW  60
-                                                                        
-Sbjct  360  ------------------------------------------------------------  181
+            IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSW
+Sbjct  360  IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSW  181
 
-Query  61   IFGcviwqkhWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW  120
-                                                                        
-Sbjct  180  ------------------------------------------------------------  1
+Query  61   IFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW  120
+            IFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW
+Sbjct  180  IFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW  1
 
 
 

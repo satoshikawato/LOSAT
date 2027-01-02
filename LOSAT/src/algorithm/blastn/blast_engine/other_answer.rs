@@ -115,33 +115,34 @@ impl AnswerBatch<'_> {
         let seq_aligns = database::seq_aligns_of(hit_lists, gapped);
         let read = database::batches_prefetch(prefetch_format, hit_lists, 0, &[], gapped)
             .report_read(0, start);
+        let (placements, placements_first) = self.placements;
+        let fetches = database::QueryFetches {
+            // Every format's reads are placed by subject here, in the order of its reads.
+            places: true,
+            ..database::QueryFetches::of(
+                (database, titles),
+                (Some(format.report_format()), format.tabular_spec()),
+                (
+                    shared::RowLookups::None,
+                    database::pairwise_reading(
+                        own,
+                        self.args.formatting.report_sort(),
+                        self.args.report_counts,
+                    ),
+                ),
+                (gapped, placements),
+            )
+        };
         if seq_aligns > 0 && !shared::prefetch_off(prefetch_format, seq_aligns) {
             let queries = shared::PrefetchQueries::without_queries(start, read.batch)
                 .where_reports_unchanged_by_load_throws(
                     database::reports_unchanged_by_load_throws(own),
                 );
-            let loads = database.batch_prefetch(titles, hit_lists, &queries)?;
+            let loaded = fetches.prefetched_oids(hit_lists, placements_first);
+            let loads = database.batch_prefetch(titles, hit_lists, loaded.as_ref(), &queries)?;
             posts[0].append(&loads);
         }
         if read.one_by_one && (taxdb_found || database.db.scope_utf8_seen()) {
-            let (placements, placements_first) = self.placements;
-            let fetches = database::QueryFetches {
-                // Every format's reads are placed by subject here, in the order of its reads.
-                places: true,
-                ..database::QueryFetches::of(
-                    (database, titles),
-                    Some(format.report_format()),
-                    (
-                        shared::RowLookups::None,
-                        database::pairwise_reading(
-                            own,
-                            self.args.formatting.report_sort(),
-                            self.args.report_counts,
-                        ),
-                    ),
-                    (gapped, placements),
-                )
-            };
             let mut reads = vec![QueryReads::new(); hit_lists.len()];
             fetches.batch(
                 hit_lists,

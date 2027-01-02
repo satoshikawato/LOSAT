@@ -13,9 +13,9 @@ several programs is repeated in each of their files); `read_manifest` refuses a 
 where a freeze would move it.
 `LOSAT/tests/check_manifest_sizes.py` fails CI when a file passes 512 KiB: move a row family of it, its rows and their
 `# Rows` comment lines, to its own file (the loader needs no change).
-A `# Rows` line of `blastn`, `blastp`, `rpsblast` or `tblastx` says what NCBI's own run writes. A row of these programs that such a
+A `# Rows` line of `blastn`, `blastp`, `rpsblast`, `tblastn` or `tblastx` says what NCBI's own run writes. A row of these programs that such a
 line, a covers cell or an older decision entry names may hold NCBI's run with other ids (`../db_search/README.md`, last two
-sections), may have lost its `.reject` ending, or may be gone: #2579, #2700 and #2709 took out the rows that tested the same thing
+sections), may have lost its `.reject` ending, or may be gone: #2579, #2700, #2709 and #2736 took out the rows that tested the same thing
 as another one.
 
 Columns: row_id, program, kind, db, query, extra_args, outfmt, rc, stdout_sha256, stdout_bytes, stderr_sha256, covers,
@@ -266,7 +266,7 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   them), and the `losat-gates` skill uses the same
   checkers.
 - `db_search_fixtures.py check --library` (`examples/library_command_line`, the library API): `library-skip` for the
-  rows of deltablast, those of `-help`, those with both `-query` and `-in_pssm`, those with `-in_msa` and `-query` or
+  rows of `-help`, those with both `-query` and `-in_pssm`, those with `-in_msa` and `-query` or
   `-in_pssm`, those with the alignment's master options and no `-in_msa`, those with `-export_search_strategy`, those
   with a standard-input query, and those with `cwd=` or a token of `PROCESS_SETTINGS` (FMTCFG, NCBI, NCBI_DONT_USE_NCBIRC): the API's contract
   (`LOSAT/src/api/mod.rs:78-86`) names what a call reads of its process, and these formatter settings are not among

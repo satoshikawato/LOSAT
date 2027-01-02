@@ -28,7 +28,7 @@ Length=320
 Sequences producing significant alignments:                          (Bits)  Value
 
 kcb6 kc12c weak_pir better                                            <a href=#kcb6>418</a>     2e-153
-<a title="Show report for KCPIR7" href="https://www.ncbi.nlm.nih.gov/nucleotide/KCPIR7?report=genbank&log$=nucltop&blast_rank=2&RID=" >pir||KCPIR7 </a>q weak_pir pos2                                           <a href=#KCPIR7>256</a>     1e-90 
+<a title="Show report for KCPIR7" href="https://www.ncbi.nlm.nih.gov/nucleotide/KCPIR7?report=genbank&log$=nucltop&blast_rank=2&RID=" >pir|KCPIR7| </a>kc12c weak_pir subject                                    <a href=#KCPIR7>256</a>     1e-90 
 
 
 >kcb6<a name=kcb6></a> kc12c weak_pir better

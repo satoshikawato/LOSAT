@@ -176,8 +176,9 @@ fn options_of(program: Program, command: &Commands) -> anyhow::Result<DatabaseOp
         },
         Commands::Blastp(args) => blastp_options(args),
         // Their searches are blastp's engine's, of these arguments (`run::psiblast_args`,
-        // `run::search_database`).
+        // `run::deltablast_args`, `run::search_database`).
         Commands::Psiblast(args) => blastp_options(&args.clone().into_blastp_args()?),
+        Commands::Deltablast(args) => blastp_options(&args.clone().into_blastp_args()?),
         Commands::Rpsblast(args) => blastp_options(&args.clone().into_blastp_args()?),
         Commands::Blastx(args) => blastx_options(args),
         // Its search is blastx's engine's.
@@ -198,7 +199,7 @@ fn options_of(program: Program, command: &Commands) -> anyhow::Result<DatabaseOp
             program: args.app().name(),
             app: args.app().ncbi_name(),
         },
-        Commands::Deltablast(_) | Commands::Makedb(_) | Commands::Rpsbproc(_) => match program {
+        Commands::Makedb(_) | Commands::Rpsbproc(_) => match program {
             // A program added to the library does not build here until its search has an arm
             // above.
             Program::Blastn
@@ -207,6 +208,7 @@ fn options_of(program: Program, command: &Commands) -> anyhow::Result<DatabaseOp
             | Program::Tblastn
             | Program::Tblastx
             | Program::Psiblast
+            | Program::Deltablast
             | Program::Rpsblast
             | Program::Rpstblastn => {
                 unreachable!("Program::parse admits the search programs only")

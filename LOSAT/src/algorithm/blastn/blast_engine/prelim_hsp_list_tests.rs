@@ -1,7 +1,7 @@
 use super::super::prelim_subject::ErrorCell;
 use super::super::{
-    build_blastna_matrix, x_few_subj, BlastnTiming, PrelimReap, QueryContextIndex, SeqRanges,
-    UngappedData,
+    build_blastna_matrix, x_bnunits, x_few_subj, BlastnTiming, PrelimReap, QueryContextIndex,
+    SeqRanges, UngappedData,
 };
 use super::x_ask::cut_at::CutAt;
 use super::*;
@@ -154,6 +154,18 @@ impl Lists {
         form: Form,
         f: impl FnOnce(&GappedPrelim<'_>, &mut Scratch) -> T + Send,
     ) -> T {
+        self.with_units(pool, form, None, f)
+    }
+
+    /// `with`, the batch with its registry `units` (LOSAT_X_BNUNITS): the loop's helpers run on its
+    /// board.
+    fn with_units<T: Send>(
+        &self,
+        pool: &SearchPool<'_>,
+        form: Form,
+        units: Option<&x_bnunits::XUnits>,
+        f: impl FnOnce(&GappedPrelim<'_>, &mut Scratch) -> T + Send,
+    ) -> T {
         let letters: Vec<&[u8]> = self
             .contexts
             .iter()
@@ -221,6 +233,8 @@ impl Lists {
             requested_parallel: true,
             use_parallel: true,
             num_threads: pool.threads(),
+            x_idle: units.map(x_bnunits::XUnits::idle),
+            x_units: units,
             parallel_pool: pool,
             x_qgroup_batch: true,
             x_ahead_window: form.ahead.then_some(crate::utils::xahead::WINDOW),
@@ -334,7 +348,7 @@ fn kept(list: &[PrelimHit], calls: usize, skipped: usize) -> Kept {
 /// The owner loop over `hits` to its end.
 fn owner_loop(gapped: &GappedPrelim<'_>, scratch: &mut Scratch, hits: &[UngappedHit]) -> Kept {
     let state = scratch.state(gapped);
-    let (calls, skipped, stopped) = gapped_score_list(gapped, hits, x_ask::Ask::NEVER, state);
+    let (calls, skipped, stopped) = gapped_score_list(gapped, hits, 0, x_ask::Ask::NEVER, state);
     assert_eq!(stopped, None);
     kept(&scratch.list, calls, skipped)
 }
@@ -352,14 +366,33 @@ fn cut_loop(
     let mut state = scratch.state(gapped);
     cut.set(at);
     let (mut calls, mut skipped, stopped) = x_ask::with_ask(true, |ask| {
-        gapped_score_list(gapped, &hits, ask, state.reborrow())
+        gapped_score_list(gapped, &hits, 0, ask, state.reborrow())
     });
     assert_eq!(stopped, (at + 1 < hits.len()).then_some(at));
     if stopped.is_some() {
-        let (more_calls, more_skipped) = cut_rest(gapped, &mut hits[at..], state);
+        let (more_calls, more_skipped) = cut_rest(gapped, &mut hits[at..], at, state);
         calls += more_calls;
         skipped += more_skipped;
     }
+    kept(&scratch.list, calls, skipped)
+}
+
+/// The loop over the list in pieces of `piece` hits (LOSAT_X_BNUNITS) cut before hit `at` of the
+/// whole list, and the hits left per query: those of the piece, then those not yet taken.
+fn cut_loop_in_pieces(
+    gapped: &GappedPrelim<'_>,
+    scratch: &mut Scratch,
+    hits: &[UngappedHit],
+    cut: &CutAt,
+    at: usize,
+    piece: usize,
+) -> Kept {
+    let mut hits = hits.to_vec();
+    let last = hits.len() - 1;
+    cut.set(at);
+    let state = scratch.state(gapped);
+    let (calls, skipped, stopped) = gapped_list_in_pieces(gapped, &mut hits, piece, true, state);
+    assert_eq!(stopped, at < last, "a list's last hit is never a stop");
     kept(&scratch.list, calls, skipped)
 }
 
@@ -385,6 +418,7 @@ fn chunk_list(
         x_census: &None,
         x_order: &None,
         x_asks: x_enough_queries(hits, batch.query_contexts, ahead.is_some()),
+        x_piece: x_gapped_piece(batch),
         gapped_start_time: None,
     };
     cut.set(at);
@@ -404,7 +438,8 @@ fn chunk_list(
 fn check_every_cut(lists: &Lists, threads: usize, form: Form) -> Kept {
     let cut = CutAt::hold();
     with_search_pool(threads, "blastn", |pool| {
-        Ok(lists.with(pool, form, |gapped, scratch| {
+        let units = x_bnunits::XUnits::new(threads);
+        let check = |gapped: &GappedPrelim<'_>, scratch: &mut Scratch| {
             let hits = &lists.hits;
             let owner = owner_loop(gapped, scratch, hits);
             let whole = chunk_list(gapped, scratch, hits, &cut, hits.len());
@@ -412,13 +447,23 @@ fn check_every_cut(lists: &Lists, threads: usize, form: Form) -> Kept {
             for at in 0..hits.len() {
                 let what = format!("cut at {at} of {}, {threads} threads, {form:?}", hits.len());
                 assert!(cut_loop(gapped, scratch, hits, &cut, at) == owner, "{what}");
+                for piece in [1, 7, hits.len()] {
+                    assert!(
+                        cut_loop_in_pieces(gapped, scratch, hits, &cut, at, piece) == owner,
+                        "{what}, pieces of {piece}"
+                    );
+                }
                 assert!(
                     chunk_list(gapped, scratch, hits, &cut, at) == whole,
                     "{what}: the chunk's list"
                 );
             }
             owner
-        }))
+        };
+        let owner = lists.with(pool, form, check);
+        // (LOSAT_X_BNUNITS: the list in pieces, the helpers on the batch's board)
+        assert!(lists.with_units(pool, form, Some(&units), check) == owner);
+        Ok(owner)
     })
     .unwrap()
 }
@@ -505,6 +550,59 @@ fn a_long_list_cut_at_any_hit_keeps_the_owner_loops_hsps() {
     assert!(calls >= 24 && skipped >= 50, "{calls} {skipped}");
 }
 
+// No NCBI counterpart (EXPERIMENT LOSAT_X_BNUNITS): a chunk's list of more than one piece has given
+// its memory back when the gapped stage ends, also where the loop ran per query from its first hit
+// (a thread that kept it would hold its pages while the same sequence is searched again), and a
+// shorter one stays the thread's; the chunk's HSPs are the same.
+#[test]
+fn a_long_list_is_freed_after_the_query_tasks() {
+    let lists = Lists::random(0x2545_F491, 12, 300);
+    let form = Form {
+        dp: true,
+        ahead: false,
+        separation: 0,
+    };
+    with_search_pool(4, "blastn", |pool| {
+        lists.with(pool, form, |gapped, scratch| {
+            let mut run = |per_query: PerQuery, piece: usize| {
+                let mut hits = lists.hits.clone();
+                let (census, order, x_asks, _) = sort_ungapped_hits_for_gapped(
+                    &mut hits,
+                    &lists.contexts,
+                    per_query,
+                    None,
+                    &lists.queries,
+                );
+                assert_eq!(order.is_some(), per_query == PerQuery::FromStart);
+                let drive = GappedDrive {
+                    x_census: &census,
+                    x_order: &order,
+                    x_asks,
+                    x_piece: piece,
+                    gapped_start_time: None,
+                };
+                let list = gapped_hsp_list(
+                    gapped,
+                    &drive,
+                    &mut hits,
+                    scratch.state(gapped),
+                    &mut DiagHashTable::new(gapped.batch.window_size as i32),
+                );
+                let list: Vec<String> = list.iter().map(|hit| format!("{hit:?}")).collect();
+                (list, hits.capacity())
+            };
+            let n = lists.hits.len();
+            for per_query in [PerQuery::No, PerQuery::FromStart] {
+                let (whole, kept) = run(per_query, n);
+                assert!(!whole.is_empty() && kept >= n, "{per_query:?}");
+                assert_eq!(run(per_query, n - 1), (whole, 0), "{per_query:?}");
+            }
+        });
+        Ok(())
+    })
+    .unwrap();
+}
+
 /// The queries of the two lists below: query 0's plus strand of 200 letters, whose letters 150 to
 /// 190 lie in the subject at the returned offset, and query 1's plus strand, whose first 80 letters
 /// follow. `start` is the subject up to there: 40 letters, then what query 0's first 100 letters
@@ -589,4 +687,159 @@ fn a_cut_before_a_worse_hsp_with_the_same_start_still_refuses_it() {
     assert_eq!(counts(&lists, &[0, 1, 3]), (3, 0), "`f` refuses `h`");
     let (_, calls, skipped) = check_every_cut(&lists, 2, TWO_QUERIES);
     assert_eq!((calls, skipped), (4, 1));
+}
+
+/// The random list of the chunk of 1,000 letters after `chunks` others, sorted as a chunk's list
+/// is, or one in four in any order; `number` counts the HSPs, which tells two ties apart. Starts,
+/// lengths and scores come from few values, so many query ranges lie within others, also outside
+/// the context, and many HSPs of different contexts are ties. About a third lies over an end of the
+/// chunk, mostly on one diagonal with those of the next chunk, where two chunks' HSPs merge.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn chunk_of_random_hits(rng: &mut Rng, chunks: usize, number: &mut u32) -> Vec<PrelimHit> {
+    let offset = chunks * (CHUNK - OVERLAP);
+    let mut hits: Vec<PrelimHit> = Vec::new();
+    for _ in 0..[0, 2, 8, 24][rng.below(4)] {
+        *number += 1;
+        let context = rng.below(6) as u32;
+        let mut hit = match rng.below(4) {
+            0 if !hits.is_empty() => hits[rng.below(hits.len())].clone(),
+            _ => {
+                let length = 12 + rng.below(8) * 4 + rng.below(4);
+                let from = rng.below(90) as i32 / 5 * 5 - 5 + rng.below(4) as i32;
+                // The letter of the chunk where the query range would start, on the merges'
+                // diagonal.
+                let start = match rng.below(6) {
+                    0 if chunks > 0 => from.max(20) as usize - 20,
+                    1 => CHUNK - OVERLAP - 20 + from.max(0) as usize,
+                    _ => OVERLAP + rng.below(6) * 100,
+                };
+                PrelimHit {
+                    context_idx: 0,
+                    query_idx: 0,
+                    query_frame: 1,
+                    query_context_offset: 0,
+                    prelim_qs: from,
+                    prelim_qe: from + length as i32,
+                    prelim_ss: offset + start,
+                    prelim_se: offset + start + length,
+                    prelim_score: [30, 31, 40][rng.below(3)],
+                    seed_qs: 0,
+                    seed_ss: 0,
+                    prelim_evalue: 0.0,
+                }
+            }
+        };
+        hit.context_idx = context;
+        hit.query_idx = context / 2;
+        hit.query_frame = [1, -1][context as usize % 2];
+        hit.query_context_offset = *number as i32;
+        hit.seed_qs = hit.prelim_qs + 5;
+        hit.seed_ss = hit.prelim_ss + 5;
+        hits.push(hit);
+    }
+    if rng.below(4) > 0 {
+        hits.sort_by(score_compare_prelim_hits);
+    }
+    hits
+}
+
+const CHUNK: usize = 1_000;
+const OVERLAP: usize = 100;
+
+// `-subject_besthit`, three to five chunks of random lists (`chunk_of_random_hits`): the subject's
+// list is the same, field by field and in order, whether each chunk's list waits whole or cut down
+// (`drop_contained_prelim_hits`). (The test is here for this file's batch.) The rounds reach lists
+// cut down, merges of two chunks' HSPs, and lists whose order the swaps of the whole list decide
+// (`KeptChunk::merge_order`). Catches a query range widened by the filter's margin, an HSP of the
+// overlap that is dropped or drops another, a tie that drops one, and the order left out.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_chunks_list_cut_down_before_it_waits_gives_the_same_best_hits() {
+    use super::super::diag_spec::{HandOver, KeptChunk};
+    use super::super::{drop_contained_prelim_hits, prelim_subject::merge_settled};
+    let contexts: Vec<Vec<u8>> = (0..6).map(|_| vec![0; 100]).collect();
+    let lists = Lists::new(&contexts, vec![0; 100]);
+    let form = Form {
+        dp: true,
+        ahead: false,
+        separation: 0,
+    };
+    let (mut whole_hsps, mut waiting_hsps) = (0, 0);
+    let (mut merges, mut order_decides, mut unsorted) = (0, 0, 0);
+    with_search_pool(1, "blastn", |pool| {
+        lists.with(pool, form, |gapped, _| {
+            let batch = &PrelimBatch {
+                subject_besthit: true,
+                query_lengths: &[100; 3],
+                ..*gapped.batch
+            };
+            let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+            for round in 0..5_000 {
+                let mut number = 0;
+                let chunks: Vec<Vec<PrelimHit>> = (0..3 + rng.below(3))
+                    .map(|chunk| chunk_of_random_hits(&mut rng, chunk, &mut number))
+                    .collect();
+                let overlap = |chunk: usize| if chunk == 0 { 0 } else { OVERLAP };
+                let list = |cut: bool, with_order: bool| {
+                    let kept = chunks.iter().enumerate().map(|(chunk, hits)| {
+                        let offset = chunk * (CHUNK - OVERLAP);
+                        let mut hits = hits.clone();
+                        let mut merge_order = Vec::new();
+                        if cut {
+                            merge_order =
+                                drop_contained_prelim_hits(&mut hits, offset, overlap(chunk));
+                        }
+                        if !with_order {
+                            merge_order.clear();
+                        }
+                        KeptChunk {
+                            offset,
+                            overlap: overlap(chunk),
+                            hits,
+                            merge_order,
+                            found: HandOver::Nothing,
+                        }
+                    });
+                    let kept: Vec<KeptChunk> = kept.collect();
+                    let waiting: usize = kept.iter().map(|chunk| chunk.hits.len()).sum();
+                    let merged = match round % 2 {
+                        0 => merge_settled::<false>(batch, 0, kept),
+                        _ => merge_settled::<true>(batch, 0, kept),
+                    };
+                    (format!("{merged:?}"), merged, waiting)
+                };
+                let (want, merged, all) = list(false, true);
+                let (got, _, waiting) = list(true, true);
+                assert_eq!(got, want, "round {round}: {chunks:?}");
+                assert_eq!(
+                    merged.is_empty(),
+                    all == 0,
+                    "round {round}: a refused merge"
+                );
+                whole_hsps += all;
+                waiting_hsps += waiting;
+                merges += usize::from(
+                    (merged.iter()).any(|hsp| hsp.prelim_se - hsp.prelim_ss > 12 + 7 * 4 + 3),
+                );
+                order_decides += usize::from(list(true, false).0 != want);
+                unsorted += usize::from(chunks.iter().any(|hits| {
+                    !hits.is_sorted_by(|a, b| score_compare_prelim_hits(a, b).is_le())
+                }));
+            }
+        });
+        Ok(())
+    })
+    .unwrap();
+    eprintln!(
+        "{whole_hsps} HSPs, {waiting_hsps} after the cut; rounds with a merge {merges}, where the \
+         order decides {order_decides}, with an unsorted list {unsorted}"
+    );
+    assert!(waiting_hsps < whole_hsps);
+    assert!(merges > 100 && order_decides > 10 && unsorted > 0);
 }

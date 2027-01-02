@@ -194,6 +194,9 @@ pub struct BlastxArgs {
     /// records are the whole input. A later call's prefetch has no record of the loads of the
     /// calls before (`common::database::TaxdbRun::note_calls_before`). Not a public option.
     pub first_query_ordinal: usize,
+    /// Whether these records are one query batch of a run (`api::run_batches`): the search reads
+    /// them as one batch (`app::call_batch_size`). No argument of the command line sets this.
+    pub(crate) one_query_batch: bool,
     /// Single-batch scope hand-off from `api::run_batches` (`query_batch::BatchScope`): either
     /// LOSAT's refusal of a record whose id matches a query of an earlier call
     /// (`BatchScope::Refusal`, stopping the batch in the command line's form; line WQA D10 round 5,
@@ -275,6 +278,7 @@ impl BlastxArgs {
             taxdb_setting: Default::default(),
             matrix_search: Default::default(),
             first_query_ordinal: Default::default(),
+            one_query_batch: Default::default(),
             batch_scope: Default::default(),
         })
     }
@@ -1131,13 +1135,18 @@ impl BlastxArgs {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:85-139
     /// The letters of a reader batch of the run (`GetQueryBatchSize`): `BATCH_SIZE` when it is
-    /// set, else the program's default (BLASTX's, or RPSTBLASTN's for an RPSTBLASTN run).
+    /// set, else the program's default (BLASTX's, or RPSTBLASTN's for an RPSTBLASTN run); in a call
+    /// of one batch of a run that batch (`app::call_batch_size`).
     pub(crate) fn query_batch_size(&self) -> Result<u32> {
         let default = match self.rpstblastn {
             Some(_) => super::query_setup::RPSTBLASTN_BATCH_SIZE,
             None => super::query_setup::BATCH_SIZE,
         };
-        crate::blastinput::app::query_batch_size(default as u32)
+        let size = crate::blastinput::app::query_batch_size(default as u32)?;
+        Ok(crate::blastinput::app::call_batch_size(
+            size,
+            self.one_query_batch,
+        ))
     }
 
     /// `-seg` as NCBI's filtering handler reads it (`app::read_seg_option`).

@@ -36,26 +36,58 @@ fn ordered_sum(n: usize, window: usize, helpers: usize, form: &str) -> (u64, Vec
         .build()
         .unwrap();
     pool.install(|| {
-        let body = || {
+        let mut body = |offer: &dyn Fn()| {
             for index in 0..n {
                 // What the owner knows changes with every value it keeps.
                 let live = |j: usize, sum: u64| !(j as u64).wrapping_add(sum).is_multiple_of(3);
-                ahead.announce(index, n, |j| live(j, sum));
+                if ahead.announce(index, n, |j| live(j, sum)) {
+                    offer();
+                }
                 if !live(index, sum) {
                     ahead.skip(index);
                     continue;
                 }
                 let value = ahead
-                    .take(index, &mut owner_scratch, &compute)
+                    .take_or(index, &mut owner_scratch, &compute, || false)
                     .unwrap_or_else(|| compute(index, &mut owner_scratch));
                 sum = sum.wrapping_mul(31).wrapping_add(value);
                 kept.push(index);
             }
         };
-        if form == "blocking" {
-            with_blocking_helpers(Some(&ahead), helpers, &|| 0u64, &compute, body)
+        // On a look-ahead board (LOSAT_X_BNUNITS, `XAheadBoard::x_run_loop`): at most one scratch
+        // alive per helping thread, none once the loop is over, and no thread counted helping then.
+        if form == "board" {
+            let board = std::sync::Arc::new(crate::utils::xahead_board::XAheadBoard::<()>::new());
+            let (live, live_max) = (AtomicUsize::new(0), AtomicUsize::new(0));
+            struct Scratch<'a>(u64, &'a AtomicUsize);
+            impl Drop for Scratch<'_> {
+                fn drop(&mut self) {
+                    self.1.fetch_sub(1, Ordering::SeqCst);
+                }
+            }
+            let make = || {
+                let now = live.fetch_add(1, Ordering::SeqCst) + 1;
+                live_max.fetch_max(now, Ordering::SeqCst);
+                Scratch(0, &live)
+            };
+            let on_board = |index: usize, scratch: &mut Scratch<'_>| compute(index, &mut scratch.0);
+            let idle = std::sync::Arc::new(crate::utils::threading::XIdle::new(helpers + 1));
+            board.x_run_loop(&ahead, &idle, &|| false, &make, &on_board, body);
+            assert_eq!(
+                live.load(Ordering::SeqCst),
+                0,
+                "a scratch left after the loop"
+            );
+            let most = live_max.load(Ordering::SeqCst);
+            assert!(most <= helpers, "{most} scratches at once");
+            crate::utils::thread_wait_tests::wait_for(
+                || idle.idle() == helpers + 1,
+                "every helper job's end",
+            );
+        } else if form == "blocking" {
+            with_blocking_helpers(Some(&ahead), helpers, &|| 0u64, &compute, || body(&|| {}));
         } else {
-            with_helpers(Some(&ahead), scratches, &compute, body)
+            with_helpers(Some(&ahead), scratches, &compute, || body(&|| {}));
         }
     });
     let (evaluated, taken) = ahead.counts();
@@ -88,6 +120,8 @@ fn x_ahead_owner_result_is_independent_of_helpers() {
             assert_eq!(ordered_sum(5000, window, helpers, "napping"), serial);
             // Whose waits nap and whose helpers stay (the flow across BLASTX chunks).
             assert_eq!(ordered_sum(5000, window, helpers, "flow"), serial);
+            // On a look-ahead board (LOSAT_X_BNUNITS, `XAheadBoard::x_run_loop`).
+            assert_eq!(ordered_sum(5000, window, helpers, "board"), serial);
             // Whose owner blocks at the loop's end (both loops of BLASTN).
             assert_eq!(ordered_sum(5000, window, helpers, "blocking"), serial);
         }
@@ -103,7 +137,7 @@ fn x_ahead_without_pool_is_the_plain_loop() {
         for index in 0..100 {
             ahead.announce(index, 100, |_| true);
             total += ahead
-                .take(index, &mut (), &compute)
+                .take_or(index, &mut (), &compute, || false)
                 .unwrap_or_else(|| compute(index, &mut ()));
         }
         total
@@ -171,8 +205,8 @@ fn x_ahead_stopped_offers_resume_where_they_stopped() {
     let compute = |index: usize, _: &mut ()| index * 10;
     ahead.evaluate(5, &mut (), &compute);
     ahead.evaluate(4, &mut (), &compute);
-    assert_eq!(ahead.take(5, &mut (), &compute), None);
-    assert_eq!(ahead.take(4, &mut (), &compute), Some(40));
+    assert_eq!(ahead.take_or(5, &mut (), &compute, || false), None);
+    assert_eq!(ahead.take_or(4, &mut (), &compute, || false), Some(40));
     // `announce` and `x_announce_until` are the same loop: `until` stops the offers there.
     let ahead: Ahead<usize> = Ahead::new(8);
     ahead.x_announce_until(0, 2, 20, |_| true);
@@ -206,7 +240,10 @@ fn x_ahead_helpers_stay_while_the_offers_are_stopped() {
             // The owner claims nothing here: only the helper evaluates the later four.
             wait_for(|| ahead.counts().0 == 6, "the helper's later values");
             for index in 0..6 {
-                assert_eq!(ahead.take(index, &mut (), &compute), Some(index + 100));
+                assert_eq!(
+                    ahead.take_or(index, &mut (), &compute, || false),
+                    Some(index + 100)
+                );
             }
         })
     });

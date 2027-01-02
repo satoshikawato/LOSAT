@@ -76,8 +76,11 @@ const BASES_OF_BYTE: [[u8; 4]; 256] = {
 const BLOCK: usize = 32;
 
 /// ncbi4na code -> its blastna code (`encode_iupac_to_blastna` of the code's IUPAC letter).
-fn blastna_of_ncbi4na() -> [u8; 16] {
-    std::array::from_fn(|code| encode_iupac_to_blastna(&[NCBI4NA_TO_IUPACNA[code]])[0])
+fn blastna_of_ncbi4na() -> &'static [u8; 16] {
+    static CODES: OnceLock<[u8; 16]> = OnceLock::new();
+    CODES.get_or_init(|| {
+        std::array::from_fn(|code| encode_iupac_to_blastna(&[NCBI4NA_TO_IUPACNA[code]])[0])
+    })
 }
 
 // No NCBI counterpart: LOSAT's speed (`blastna_into_par`); the packed bytes of one piece, 128 Ki
@@ -294,59 +297,6 @@ impl PackedNucleotide {
         }
     }
 
-    /// Its letters at the places of a sequence of `length` bases: cut there, or past its end `N`
-    /// (a run of ncbi4na 15 over packed `A`). The bases, runs and lower-case intervals within
-    /// both lengths are its own. No NCBI counterpart: the reports of a sequence whose Seq-id the
-    /// lookup gives to a holder of another length read the holder's letters at the subject's
-    /// places (`common::database::ShownHolders::check_length`), which every aligned range reads
-    /// within the holder's end, so no report reads a base of the padding.
-    pub fn placed(&self, length: usize) -> Self {
-        let kept = self.length.min(length);
-        let mut packed = vec![0u8; if length == 0 { 0 } else { length / 4 + 1 }];
-        packed[..kept / 4].copy_from_slice(&self.packed[..kept / 4]);
-        let view = self.view();
-        for index in kept / 4 * 4..kept {
-            packed[index / 4] |= view.code(index) << (6 - 2 * (index % 4));
-        }
-        if let Some(last) = packed.last_mut() {
-            *last |= (length % 4) as u8;
-        }
-        let clip = |start: usize, end: usize| (start < kept).then(|| (start, end.min(kept)));
-        let mut ambiguity: Vec<AmbiguityRun> = self
-            .ambiguity
-            .iter()
-            .filter_map(|run| {
-                let (start, end) = clip(run.offset as usize, (run.offset + run.length) as usize)?;
-                Some(AmbiguityRun {
-                    offset: run.offset,
-                    length: (end - start) as u32,
-                    ncbi4na: run.ncbi4na,
-                })
-            })
-            .collect();
-        if length > kept {
-            ambiguity.push(AmbiguityRun {
-                offset: kept as u32,
-                length: (length - kept) as u32,
-                ncbi4na: 0x0F,
-            });
-        }
-        let lowercase = self
-            .lowercase
-            .iter()
-            .filter_map(|interval| {
-                let (start, end) = clip(interval.start, interval.end)?;
-                Some(MaskedInterval::new(start, end))
-            })
-            .collect();
-        Self {
-            packed: packed.into_boxed_slice(),
-            length,
-            ambiguity: ambiguity.into_boxed_slice(),
-            lowercase,
-        }
-    }
-
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1565-1595
     /// The store as NCBI's partial fetch of `ranges` reads the sequence (`GetAmbigPartialSeq`):
     /// the same packed bytes, and inside each range the runs of the bases whose code differs from
@@ -507,7 +457,6 @@ impl PackedNucleotide {
 
     /// The 2-bit codes (0 `A`, 1 `C`, 2 `G`, 3 `T`; an ambiguous base as resolved) of the bases
     /// `[from, from + out.len())`.
-    #[cfg(test)]
     pub fn codes_into(&self, from: usize, out: &mut [u8]) {
         assert!(from + out.len() <= self.length, "codes out of the subject");
         // the bases before the first whole byte, the whole bytes, the bases after them
@@ -548,7 +497,21 @@ impl PackedNucleotide {
     /// The blastna code of every base (`encode_iupac_to_blastna` of the letters).
     pub fn blastna_into(&self, out: &mut Vec<u8>) {
         self.unpack_into(out, [0, 1, 2, 3]);
-        self.apply_runs(out, &blastna_of_ncbi4na());
+        self.apply_runs(out, blastna_of_ncbi4na());
+    }
+
+    /// The blastna codes of the bases `[from, from + out.len())`: those of `blastna_into` there.
+    pub fn blastna_range_into(&self, from: usize, out: &mut [u8]) {
+        self.codes_into(from, out);
+        let to = from + out.len();
+        for run in self.view().runs_from(from) {
+            if run.offset as usize >= to {
+                break;
+            }
+            let start = (run.offset as usize).max(from);
+            let end = ((run.offset + run.length) as usize).min(to);
+            out[start - from..end - from].fill(blastna_of_ncbi4na()[usize::from(run.ncbi4na)]);
+        }
     }
 
     // No NCBI counterpart: LOSAT's speed. The traceback of a long subject decoded it on one thread
@@ -585,7 +548,7 @@ impl PackedNucleotide {
             // SAFETY: the pieces wrote bytes `[0, whole * 4)` and the loop above
             // `[whole * 4, self.length)`, within the capacity reserved above.
             unsafe { out.set_len(self.length) };
-            self.apply_runs(out, &blastna_of_ncbi4na());
+            self.apply_runs(out, blastna_of_ncbi4na());
         }
         #[cfg(not(all(
             feature = "parallel",

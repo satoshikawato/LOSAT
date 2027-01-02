@@ -171,7 +171,7 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
                 Some(11),
                 pool,
                 false,
-                &[(0u32, ())],
+                vec![(0u32, ())],
                 &|| (),
                 &|_: &mut (), _: u32, subject: BlastnSubjectRef<'_>, _: &()| {
                     let before =
@@ -423,7 +423,7 @@ fn a_fenced_sequence_is_traced_again_on_its_read_spans_not_whole() {
                 None,
                 pool,
                 false,
-                &[(0u32, kept)],
+                vec![(0u32, kept)],
                 &|| (),
                 &|_: &mut (), _: u32, subject: BlastnSubjectRef<'_>, kept: &Vec<FenceItem>| {
                     calls[usize::from(subject.x_fenced.is_some())].fetch_add(1, Relaxed);
@@ -529,7 +529,7 @@ fn a_fence_that_stops_an_extension_counts_where_ncbi_has_none() {
                     None,
                     pool,
                     false,
-                    &[(0u32, kept)],
+                    vec![(0u32, kept)],
                     &|| (),
                     &|_: &mut (), _: u32, subject: BlastnSubjectRef<'_>, kept: &WalkItem| {
                         let flags = (subject.x_fenced.is_some(), subject.x_walk_fenced.is_some());
@@ -654,7 +654,7 @@ fn lists_before_the_first_fenced_one_keep_ncbis_partial_fetch() {
                 None,
                 pool,
                 false,
-                &[(0u32, kept)],
+                vec![(0u32, kept)],
                 &|| (),
                 &|_: &mut (), _: u32, subject: BlastnSubjectRef<'_>, kept: &Vec<WalkItem>| {
                     calls.lock().unwrap().push((
@@ -1385,7 +1385,7 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
                 None,
                 pool,
                 threads > 1,
-                &listed,
+                listed.clone(),
                 &|| (),
                 &|_: &mut (), ordinal: u32, subject: BlastnSubjectRef<'_>, kept: &u32| {
                     assert_eq!(*kept, ordinal * 10);
@@ -1442,6 +1442,62 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
     }
 }
 
+// What the preliminary stage kept of a listed sequence is dropped when the sequence is traced, and no
+// sequence waits for the thread that has the run it is in: the first one's traceback goes on only
+// when every other one is traced and dropped (a list cut into runs of a few sequences would leave
+// its neighbours to its own thread).
+#[test]
+#[cfg_attr(
+    not(feature = "parallel"),
+    ignore = "needs threads: a build without the parallel feature has none"
+)]
+fn a_traced_sequences_list_is_dropped_and_its_neighbours_go_to_other_threads() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static LIVE: AtomicUsize = AtomicUsize::new(0);
+    #[derive(Debug)]
+    struct Kept(usize);
+    impl Drop for Kept {
+        fn drop(&mut self) {
+            LIVE.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    let database = open("nucl_mv");
+    let entries = 12 * 16;
+    for threads in [1usize, 2, 4] {
+        LIVE.store(entries, Ordering::SeqCst);
+        let listed: Vec<(u32, Kept)> = (0..entries).map(|i| (i as u32 / 16, Kept(i))).collect();
+        let found = crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
+            traceback_listed(
+                &database,
+                true,
+                None,
+                pool,
+                threads > 1,
+                listed,
+                &|| (),
+                &|_: &mut (), _: u32, _: BlastnSubjectRef<'_>, kept: &Kept| {
+                    if threads == 1 {
+                        assert_eq!(LIVE.load(Ordering::SeqCst), entries - kept.0);
+                    } else if kept.0 == 0 {
+                        let start = std::time::Instant::now();
+                        while LIVE.load(Ordering::SeqCst) > 1 {
+                            assert!(start.elapsed().as_secs() < 120, "a neighbour waits");
+                            std::thread::yield_now();
+                        }
+                    }
+                    Some(kept.0)
+                },
+                &|_: &Kept| Vec::new(),
+                &|_: &Kept, _: usize| Vec::new(),
+                &|_: &Kept| Vec::new(),
+            )
+        })
+        .unwrap();
+        assert_eq!(found, (0..entries).collect::<Vec<_>>());
+        assert_eq!(LIVE.load(Ordering::SeqCst), 0);
+    }
+}
+
 // A traceback without nested parallel work makes a scratch per worker at most (a sequence
 // takes an idle one; `map_init` made one per rayon task, at least twice the threads), and the
 // results come in the order of `listed`: at 1 to 8 threads, uneven work per sequence so that
@@ -1480,7 +1536,7 @@ fn the_parallel_traceback_reuses_the_idle_scratches() {
                 None,
                 pool,
                 threads > 1,
-                &listed,
+                listed.clone(),
                 &|| {
                     scratches.fetch_add(1, Ordering::Relaxed);
                 },
@@ -1538,7 +1594,7 @@ fn per_query_jobs_inside_the_parallel_traceback_give_the_listed_order() {
                 None,
                 pool,
                 threads > 1,
-                &listed,
+                listed.clone(),
                 &|| {
                     scratches.fetch_add(1, Ordering::Relaxed);
                     u32::MAX
@@ -2178,7 +2234,12 @@ fn the_prefetch_looks_up_the_sequences_with_hsps_once_per_run() {
     let cwd = temp_dir("prefetch");
     let text = |database: &BlastnDatabase, hit_lists: &[Option<BlastnHitList>]| -> String {
         let titles = DatabaseTitles::new();
-        String::from_utf8(database.prefetch_messages(&titles, hit_lists).unwrap()).unwrap()
+        String::from_utf8(
+            database
+                .prefetch_messages(&titles, hit_lists, None)
+                .unwrap(),
+        )
+        .unwrap()
     };
     let database = open_with_taxdb("x16_ntaxid_99990", Some("offset_last_past_end"), &cwd);
     assert!(database.taxdb_found());
@@ -2405,4 +2466,52 @@ fn a_read_error_past_the_end_of_the_search_is_not_its_error() {
             "{threads}"
         );
     }
+}
+
+// EXPERIMENT (LOSAT_X_BNUNITS): the block loop says of its sequences whether they are several, so that
+// a chunk of any of them, the last one too, takes no idle thread at its start (a stage for a last
+// sequence of about 1 kb costs its tables and gains nothing), and says nothing once the block is
+// done. A block of one sequence helps it from its start.
+#[test]
+fn a_block_says_whether_it_has_several_sequences() {
+    use crate::utils::threading::{XHelpers, XIdle};
+    let database = open("nucl_mv");
+    let idle = XIdle::new(2);
+    let _busy = idle.busy();
+    let helped = || XHelpers::new(&idle).top_up(1) == 1;
+    // (the whole volumes, then a block for each sequence)
+    let (mut next, mut max_bytes) = (0u32, u64::MAX);
+    let (mut waited, mut alone) = (0usize, 0usize);
+    loop {
+        let Some(range) = database.db.next_block(next, max_bytes) else {
+            if max_bytes == 1 {
+                break;
+            }
+            (next, max_bytes) = (0, 1);
+            continue;
+        };
+        next = range.end_ordinal();
+        let mut seen = Vec::new();
+        let search = |_: &mut (), ordinal: u32, _: BlastnSubjectRef<'_>| Some((ordinal, helped()));
+        search_block(
+            &database,
+            range,
+            &mut Vec::new(),
+            &mut (),
+            &search,
+            &mut |_, one| {
+                seen.push(one);
+            },
+        )
+        .unwrap();
+        assert!(!seen.is_empty());
+        let one = seen.len() == 1;
+        for (ordinal, helped) in seen {
+            assert_eq!(helped, one, "sequence {ordinal}");
+            waited += usize::from(!helped);
+            alone += usize::from(helped);
+        }
+        assert!(helped(), "after the block");
+    }
+    assert!(waited > 1 && alone > 1, "{waited} {alone}");
 }

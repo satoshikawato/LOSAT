@@ -23,9 +23,22 @@
 //!
 //! Compared with evaluating a fixed batch in a fork-join region and then
 //! consuming it, the helpers here never stop between batches (no wake-up per
-//! batch), an expensive index does not hold up the rest of its batch, and the
-//! owner never waits idle: while a value it needs is still being produced it
-//! evaluates later indexes itself.
+//! batch), and an expensive index does not hold up the rest of its batch: while a
+//! value the owner needs is still being produced it evaluates later indexes itself.
+//! It waits idle only when none of its loop is left to claim and the caller gave it
+//! nothing else to run meanwhile (`take_or`'s `help_other`).
+//!
+//! Two forms of helpers. `with_helpers` runs one helper job per scratch, each held
+//! to the loop's end (`Ahead::work`: it waits in `x_idle` while nothing is offered,
+//! or, for a ring made by `x_new_leaving`, leaves once every index is claimed).
+//! On a look-ahead board (`utils::xahead_board`) the loops' owners offer helpers when
+//! `announce` opens new indexes. BLASTX's composition redo keeps one scratch per thread
+//! there for all its loops and runs helpers that claim across every loop registered on it
+//! and return to the pool when none is open, and its owner evaluates another loop's
+//! index while it waits in `take_or`; blastn's loops on a pool with LOSAT_X_BNUNITS
+//! (`x_bnunits::x_ahead_loop`) take idle threads only, each of which stays on one loop
+//! (`Ahead::x_work_until`, the loop of `work`), with a scratch of its own, until the loop
+//! ends or there is something to claim. Neither form changes a value.
 //!
 //! What the owner does at the loop's end, while helpers finish their last value, depends on the
 //! entry: `with_helpers` (BLASTX) ends a rayon scope, whose wait may run any other job of the pool;
@@ -209,8 +222,15 @@ impl<R> Ahead<R> {
     /// Owner, at index `at`: offer the indexes of `[at, at + window)` below
     /// `len` that have not been offered yet. `wanted(j)` is the owner's guess,
     /// with what it knows now, whether index `j` will need its value.
-    pub(crate) fn announce(&self, at: usize, len: usize, mut wanted: impl FnMut(usize) -> bool) {
-        self.x_announce_while(at, len, |next| Some(wanted(next)));
+    /// Returns whether at least one new index was opened (`x_announce_while`; the owner of a
+    /// loop on a look-ahead board offers the board's helpers then, `XAheadBoard::x_run_loop`).
+    pub(crate) fn announce(
+        &self,
+        at: usize,
+        len: usize,
+        mut wanted: impl FnMut(usize) -> bool,
+    ) -> bool {
+        self.x_announce_while(at, len, |next| Some(wanted(next)))
     }
 
     // No NCBI counterpart (scheduling only): `announce` of a loop of `len` indexes that offers none
@@ -362,8 +382,26 @@ impl<R> Ahead<R> {
         )
     )]
     pub(crate) fn work<S>(&self, scratch: &mut S, compute: &impl Fn(usize, &mut S) -> R) {
+        self.x_work_until(scratch, compute, &|| false);
+    }
+
+    // No NCBI counterpart (scheduling only): the loop of `work`, which also ends when `to_claim`
+    // says that the thread has something better to do (blastn's helpers on a look-ahead board,
+    // `XAheadBoard::x_run_loop`: a chunk or a subject to claim).
+    /// Helper thread: evaluate offered indexes until the owner is done (`true`) or `to_claim()`,
+    /// asked before each index and in each step of a wait, says so (`false`; no index is claimed
+    /// then and left).
+    pub(crate) fn x_work_until<S>(
+        &self,
+        scratch: &mut S,
+        compute: &impl Fn(usize, &mut S) -> R,
+        to_claim: &impl Fn() -> bool,
+    ) -> bool {
         let mut idle = 0u32;
         while !self.finished.load(Ordering::Acquire) {
+            if to_claim() {
+                return false;
+            }
             match self.claim() {
                 Some(index) => {
                     idle = 0;
@@ -375,12 +413,13 @@ impl<R> Ahead<R> {
                         && self.cursor.0.load(Ordering::Acquire)
                             >= self.total.0.load(Ordering::Acquire)
                     {
-                        return;
+                        return true;
                     }
                     self.x_idle(&mut idle);
                 }
             }
         }
+        true
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3918-3919
@@ -400,18 +439,9 @@ impl<R> Ahead<R> {
     /// itself.
     /// Owner: the value of `index` if a helper has produced it or is producing
     /// it. `None` means nobody has started; the owner then evaluates it itself.
-    pub(crate) fn take<S>(
-        &self,
-        index: usize,
-        scratch: &mut S,
-        compute: &impl Fn(usize, &mut S) -> R,
-    ) -> Option<R> {
-        self.take_or(index, scratch, compute, || false)
-    }
-
-    /// No NCBI counterpart (scheduling only): `take`, except that while a helper is producing
-    /// `index` and no index of this loop is left to claim, the owner calls `help_other` to run one
-    /// unit of another active loop instead of idling.
+    /// No NCBI counterpart (scheduling only): while a helper is producing `index` and no index of
+    /// this loop is left to claim, the owner calls `help_other` to run one unit of another active
+    /// loop instead of idling (`|| false`: there is none).
     pub(crate) fn take_or<S>(
         &self,
         index: usize,
@@ -451,7 +481,7 @@ impl<R> Ahead<R> {
     }
 
     // No NCBI counterpart (scheduling only): one step of a wait with nothing to claim, of a helper
-    // (`work`) or of the owner (`take`): spin, then yield; with `naps` (`x_new_napping`,
+    // (`work`) or of the owner (`take_or`): spin, then yield; with `naps` (`x_new_napping`,
     // `x_new_flow_napping`), after 64 yields, sleep 50 us at a time. A wasm thread keeps
     // yielding: `std::thread::sleep` panics under the browser's WASI shim
     // (`blastn/blast_engine/x_bnstream.rs`, `pause`).
@@ -492,7 +522,7 @@ impl<R> Ahead<R> {
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-struct Finish<'a, R>(&'a Ahead<R>);
+pub(crate) struct Finish<'a, R>(pub(crate) &'a Ahead<R>);
 
 #[cfg(all(
     feature = "parallel",

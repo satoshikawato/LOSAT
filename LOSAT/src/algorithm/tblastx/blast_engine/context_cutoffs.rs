@@ -1,9 +1,10 @@
 //! The cutoffs of a TBLASTX query batch's contexts, set up before its subjects are searched: the
 //! check of the average subject length, the cutoff score, length adjustment and effective search
-//! space of every context, the smallest cutoff, the per-query statistics of the reports, and
-//! the Karlin block of the smallest Lambda that the linking cutoffs read; and the statistics each
-//! subject reads (`SubjectStatistics`): the batch's, or the subject's own where NCBI computes the
-//! statistics of each subject (`per_subject_cutoffs`, `SubjectStatistics::of_subject`).
+//! space of every context, its `ln K`, the smallest cutoff, the per-query statistics of the
+//! reports, and the Karlin block of the smallest Lambda that the linking cutoffs read; and the
+//! statistics each subject reads (`SubjectStatistics`): the batch's, or the subject's own where
+//! NCBI computes the statistics of each subject (`per_subject_cutoffs`,
+//! `SubjectStatistics::of_subject`).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:887-999
 //! (`BLAST_GapAlignSetUp`), which calls blast_setup.c:699-850 (`BLAST_CalcEffLengths`);
@@ -24,6 +25,7 @@ use super::{
     gap_trigger_raw_score, ErrorAfterBatchReports, KarlinParams, QueryContext, QueryFrame,
     SubjectSetNumbers, Subjects, TblastxQueryStats, BLAST_GAP_DECAY_RATE, GAP_TRIGGER_BIT_SCORE,
 };
+use crate::utils::glibc_fma_libm::GlibcLibm;
 use anyhow::{Context, Result};
 
 /// What `context_cutoffs` reads.
@@ -48,6 +50,10 @@ pub(super) struct ContextCutoffs {
     pub(super) cutoff_score_min: i32,
     pub(super) length_adj_per_context: Vec<i64>,
     pub(super) eff_searchsp_per_context: Vec<i64>,
+    /// `ln K` of each context, which the linking calls of every subject read.
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2722-2725 (`kbp->logK`, set
+    /// once with the block); read at c++/src/algo/blast/core/link_hsps.c:751-752.
+    pub(super) log_k_by_ctx: Vec<f64>,
     pub(super) query_stats: Vec<TblastxQueryStats>,
     pub(super) linking_params_for_cutoff: KarlinParams,
     /// The preliminary stage's option spaces of the contexts, where they differ from the setup's
@@ -112,9 +118,9 @@ pub(super) fn subject_length_check(
     Ok(())
 }
 
-/// The cutoff score, length adjustment and effective search space of every context, the queries'
-/// report statistics and the smallest-Lambda block of the linking cutoffs, after the average
-/// subject length check (`subject_length_check`).
+/// The cutoff score, length adjustment, effective search space and `ln K` of every context, the
+/// queries' report statistics and the smallest-Lambda block of the linking cutoffs, after the
+/// average subject length check (`subject_length_check`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:887-999
 /// (`BLAST_GapAlignSetUp`, the average length at :969-980) and :699-850 (`BLAST_CalcEffLengths`);
@@ -372,6 +378,10 @@ pub(super) fn context_cutoffs(inputs: &CutoffInputs<'_>) -> Result<ContextCutoff
         cutoff_score_min,
         length_adj_per_context,
         eff_searchsp_per_context,
+        log_k_by_ctx: contexts_ref
+            .iter()
+            .map(|ctx| ctx.karlin_params.k.glibc_ln())
+            .collect(),
         query_stats,
         linking_params_for_cutoff,
         option_spaces,

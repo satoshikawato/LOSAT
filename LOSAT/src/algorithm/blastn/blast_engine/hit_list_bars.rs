@@ -1,6 +1,6 @@
-//! What the full preliminary hit lists still take, read by the threads that search: a query's HSPs
-//! of a subject that its hit list will reject are dropped where they are found, instead of waiting
-//! for the hand-over in the order of the subjects.
+//! What the full preliminary hit lists still take, read by the threads that search: a subject's
+//! HSPs that the hit lists of all their queries will reject are dropped where they are found,
+//! instead of waiting for the hand-over in the order of the subjects.
 //!
 //! No NCBI counterpart (which results wait for LOSAT's hand-over): NCBI's threads write each list to
 //! the HSP stream when it is found (blast_engine.c:1553-1554).
@@ -82,32 +82,14 @@ impl HitListBars {
         }
     }
 
-    /// Drops the HSPs of the queries whose hit lists will reject this subject's list. The others
-    /// stay, in their order and with every HSP of their query. Where no HSP is rejected (no hit
-    /// list is full), one look at the bars is all that it costs.
+    /// Drops a subject's HSPs when the hit lists of all their queries will reject them. A subject
+    /// with one HSP that is not rejected keeps every HSP. Where no hit list is full, the look at
+    /// the first HSP's bar is all that it costs.
     #[inline]
     pub(super) fn drop_rejected(&self, hits: &mut Vec<PrelimHit>) {
-        if hits.iter().any(|hit| self.rejects(hit)) {
-            self.drop_rejected_lists(hits);
-        }
-    }
-
-    #[inline(never)]
-    fn drop_rejected_lists(&self, hits: &mut Vec<PrelimHit>) {
-        let Some(first) = hits.iter().position(|hit| !self.rejects(hit)) else {
+        if hits.iter().all(|hit| self.rejects(hit)) {
             *hits = Vec::new();
-            return;
-        };
-        let mut taken = vec![hits[first].query_idx];
-        for hit in &hits[first + 1..] {
-            if taken.last() != Some(&hit.query_idx) && !self.rejects(hit) {
-                taken.push(hit.query_idx);
-            }
         }
-        taken.sort_unstable();
-        taken.dedup();
-        hits.retain(|hit| taken.binary_search(&hit.query_idx).is_ok());
-        hits.shrink_to_fit();
     }
 }
 

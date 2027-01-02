@@ -18,9 +18,13 @@
   occurrence (`percent_identity` is 0 there: NCBI's PHI-BLAST search counts no identities for the
   table to read). Subjects that the table shows in one row each have that row's values, whatever the
   formats: those whose HSPs follow each other in the order in which the table reads them (the
-  search's, or that of `-sorthits` and `-sorthsps`), and whose Seq-align IDs NCBI BLAST+ takes for
-  one sequence (copies of one record in two databases, or `gb|X00001|` and `gb|X00001.1|`). A
-  subject whose HSPs are in more than one row has the first of them. LOSAT Web's description table
+  search's, or in `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx` that of `-sorthits` and
+  `-sorthsps`), and whose Seq-align IDs NCBI BLAST+ takes for one sequence (copies of one record in
+  two databases, or, in `psiblast`, different sequences such as `gb|X00001|` and `gb|X00001.1|`). In
+  `blastn`, `blastp`, `blastx`, `rpsblast`, `rpstblastn`, `tblastn` and `tblastx`, only copies of
+  one database record that follow each other share a row; different database sequences and
+  `-subject` records (where the program takes `-subject`) each have a row of their own. A subject
+  whose HSPs are in more than one row has the first of them. LOSAT Web's description table
   has these values too. The row is empty (`None`) where the search was not asked and where NCBI's table has no
   row for the subject. In the PHI-BLAST round, `QueryHits::subjects()` / `QueryHits.subjects()` now
   give a subject one entry for each occurrence, whether the search asks or not; before, two

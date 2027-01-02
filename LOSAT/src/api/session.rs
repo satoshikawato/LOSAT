@@ -32,8 +32,8 @@
 //!   opening's error (`RunLog::end`), one of a call the call's.
 //! - `-dryrun`: the opening ends after the start, the parse and the settings and opens no database;
 //!   each call ends as `run`'s dry run.
-//! - psiblast's PSSM files (`-out_pssm`, `-out_ascii_pssm`, `-save_each_pssm`): each call writes
-//!   them and numbers them from its first round, as `run`.
+//! - The PSSM files of psiblast and deltablast (`-out_pssm`, `-out_ascii_pssm`, `-save_each_pssm`):
+//!   each call writes them and numbers them from its first round, as `run`.
 //! - A run that NCBI ends without a word while it opens the database (`RunEnd::WithoutPost`) leaves
 //!   the session without an open database: each call opens it again and ends as `run`.
 //!
@@ -55,7 +55,7 @@
 //! last write, where the host gives one. Not seen are:
 //!
 //! - a file rewritten while a call runs, as `run` does not see it (the next call does; but a running
-//!   call of rpsblast or rpstblastn can read profile files that have changed);
+//!   call of rpsblast, rpstblastn or deltablast can read profile files that have changed);
 //! - a file rewritten so that all of these stay the same: a write of the same size in the same
 //!   tick of the file system's clock as the one before; on Windows and WASI also one that sets the
 //!   old times again.
@@ -206,9 +206,11 @@ impl InputRecords {
 /// A call that finds the database changed on disk since it was opened (rebuilt, moved away, a
 /// volume or an alias file added, an id list edited) opens it again, so its result, or its error,
 /// is that of a search made at that moment. A file rewritten while a call reads it is not seen
-/// before the next call (but a running call of rpsblast or rpstblastn can read profile files that
-/// have changed). A call that fails leaves the session usable; where the system refused to open or
-/// to read a file of the database, the next call opens the database again.
+/// before the next call (but a running call of rpsblast, rpstblastn or deltablast can read profile
+/// files that have changed). The opening opens `-db` alone: deltablast's domain database (`-rpsdb`)
+/// is opened by the first call, which fails where it is missing. A call that fails leaves the
+/// session usable; where the system refused to open or to read a file of the database, the next
+/// call opens the database again.
 ///
 /// A relative name of the database stays the one of the opening's working directory. A relative
 /// directory in `BLASTDB` follows the working directory of the process, so after a change of

@@ -19,22 +19,23 @@ Length=320
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-JHT00001.1 record one                                                 194     1e-66
+JHT00001 record one again                                             194     1e-66
+JHT00001.1 record one                                                 131     8e-42
 JHT00001.2 record one, new                                            87.4    3e-25
 
 
 
 psq1        1    MSHDTHSTVFPEGMYGSIDCQEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTT  60
-JHT00001.1  136                                                         EGSMK  150
+JHT00001    136                                                         .LDAL  150
 JHT00001.1  61   ............................................................  240
 
 psq1        61   LGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKDQRMQI  120
-JHT00001.1  151  EDAWACATEWEDVTSQIPHQWVCDCGACTTI.TMTCYCKPNKGPFHW.FPFLMPFEWIDF  330
+JHT00001    151  ............................................................  330
 JHT00001.1  241  IM.                                                           249
 JHT00001.2  91                       ........................................  210
 
 psq1        121  NFKDDMDQCDWFHVRIGHMTHVWFWNWRVF  150
-JHT00001.1  331  PCGFILVTNAGILLKS.PWYLKIN.IGENS  420
+JHT00001    331  ..............................  420
 
 
 Lambda      K        H        a         alpha
@@ -53,22 +54,23 @@ Length=159
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-JHT00001.3 another query                                              194     1e-68
+JHT00001 record one again                                             194     1e-68
+JHT00001.1 record one                                                 130     8e-44
 JHT00001.2 record one, new                                            86.3    2e-26
 
 
 
 JHT00001.3  1    MSHDTHSTVFPEGMYGSIDCQEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTT  60
-JHT00001.3  136                                                         XJXXX  150
+JHT00001    136                                                         .LDAL  150
 JHT00001.1  61   ............................................................  240
 
 JHT00001.3  61   LGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKDQRMQI  120
-JHT00001.3  151  XXX---------------------------------------------------------  330
+JHT00001    151  ............................................................  330
 JHT00001.1  241  IM.                                                           249
 JHT00001.2  91                       ........................................  210
 
 JHT00001.3  121  NFKDDMDQCDWFHVRIGHMTHVWFWNWRVF  150
-JHT00001.3  331  ------------------------------  420
+JHT00001    331  ..............................  420
 
 
 Lambda      K        H        a         alpha

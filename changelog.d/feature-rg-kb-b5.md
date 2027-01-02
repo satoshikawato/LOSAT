@@ -1,13 +1,14 @@
-- `blastp -parse_deflines`: a query file that repeats a Seq-id (two records `lcl|abc`, as when two
+- `deltablast` with `-num_iterations` `1` or `0`, and `psiblast` with `-outfmt 5`, under
+  `-parse_deflines`: a query file that repeats a Seq-id (two records `lcl|abc`, as when two
   files are concatenated) against a database that holds that id now gets NCBI BLAST+ 2.17.0's output
-  instead of a refusal, in `-outfmt 0` (also with `-html` and `-show_gis`) to `8`, `10` to `16`
-  and `18`, wherever a database sequence is found as a query by that id.
+  instead of a refusal (in `deltablast`, in `-outfmt 0`, also with `-html` and `-show_gis`, to
+  `7`, `10`, `13` to `16` and `18`), wherever a database sequence is found as a query by that id.
   NCBI takes the record that was added first: the sequence is written with that
   record's title, length and letters, and the second record shows the first one's heading. A
   repeat that `-query_loc` skips (a record that ends before the range starts) is no refusal
   either: after a searched record NCBI writes the searched record; before it, NCBI fails (`cannot locate segment
   at 0`) and LOSAT fails alike. Where two records hold versions of the id, NCBI's choice is
-  written too (`blastp`, `psiblast`, and `blastn` for two versions): the record with the id
+  written too (`psiblast` and `deltablast`): the record with the id
   itself if one has it (`gb|X|` beside `gb|X.1|`), else the higher version (`gb|X.2|` beside
   `gb|X.1|`, in either order) where one batch holds both. Where they lie in batches apart (a
   `psiblast` batch holds one query, and so does a `deltablast` batch with `-num_iterations` above

@@ -349,7 +349,7 @@ fn calls(stderr: &str, stage: &str) -> u64 {
 /// without the history of the one-thread diagonal hash: `check_on`, and against one thread the
 /// report and the ungapped extensions of `LOSAT_TIMING`, from which a hand-over takes back what does
 /// not stand, with the bound asked either way. The hand-over scans a sequence a second time
-/// (`[X_STATS] DIAGSPEC second_scans=N again=N`), and with `again` searches one again, as a decision
+/// (`[X_STATS] DIAGSPEC second_scans=N again=N letters=N`), and with `again` searches one again, as a decision
 /// of the second scan was not one thread's. The inserts of the seeds that the bound rejects are part
 /// of what it checks.
 fn check_history(query: &Path, db: &Path, by: By, again: bool) {
@@ -374,7 +374,7 @@ fn check_history(query: &Path, db: &Path, by: By, again: bool) {
         let (_, searched_again) = stats
             .lines()
             .find_map(|line| line.strip_prefix("[X_STATS] DIAGSPEC second_scans="))
-            .and_then(|counts| counts.split_once(" again="))
+            .and_then(|counts| counts.split_once(" letters=")?.0.split_once(" again="))
             .unwrap_or_else(|| panic!("{switches:?}: no second scan: {stats}"));
         assert_eq!(searched_again != "0", again, "{switches:?}: {stats}");
     }

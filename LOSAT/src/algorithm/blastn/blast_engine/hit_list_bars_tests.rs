@@ -44,15 +44,18 @@ fn a_bar_rejects_only_what_is_after_the_root_whatever_the_ordinal_id() {
 }
 
 #[test]
-fn a_query_that_keeps_one_hsp_keeps_all() {
+fn a_subject_goes_only_when_every_hsp_is_rejected() {
     let bars = bars_of(1e-20, 50);
-    let mut hits = vec![hit(0, 1e-9, 30), hit(1, 1.0, 9), hit(0, 1e-10, 31)];
-    bars.drop_rejected(&mut hits);
-    assert_eq!(hits.iter().map(|h| h.query_idx).collect::<Vec<_>>(), [1]);
-    let mut hits = vec![hit(0, 1e-9, 30), hit(0, 1e-30, 70), hit(0, 1e-10, 31)];
-    bars.drop_rejected(&mut hits);
-    let scores: Vec<i32> = hits.iter().map(|h| h.prelim_score).collect();
-    assert_eq!(scores, [30, 70, 31]);
+    let scores_left = |mut hits: Vec<PrelimHit>| -> Vec<i32> {
+        bars.drop_rejected(&mut hits);
+        hits.iter().map(|h| h.prelim_score).collect()
+    };
+    assert!(scores_left(vec![hit(0, 1e-9, 30), hit(0, 1e-10, 31)]).is_empty());
+    assert_eq!(scores_left(vec![hit(0, 1e-9, 30), hit(1, 1.0, 9)]), [30, 9]);
+    assert_eq!(
+        scores_left(vec![hit(0, 1e-9, 30), hit(0, 1e-30, 70)]),
+        [30, 70]
+    );
 }
 
 // The hit lists of subjects that wait up to 12 hand-overs after their HSPs were dropped equal

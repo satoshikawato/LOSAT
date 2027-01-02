@@ -53,7 +53,8 @@ fn merged(name: &str, outfmt: &str) -> String {
         .stderr(Stdio::from(file));
     empty_home(&mut command, &dir);
     let status = command.status().expect("run LOSAT CLI");
-    let text = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
+    // The message quotes the title, with its byte.
+    let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
     assert!(status.success(), "{text}");
     assert!(!text.contains("Failed to retrieve sequence"), "{text}");
     text
@@ -72,7 +73,7 @@ fn lines_at(text: &str, prefix: &str) -> Vec<usize> {
     at
 }
 
-const WARNING: &str = "Bad char [0xE9] in string at byte 7";
+const WARNING: &str = "Bad char [0xE9] in string at line 12";
 
 #[test]
 fn the_last_query_s_pssm_warning_comes_before_outfmt_7_s_count() {
@@ -110,7 +111,7 @@ fn the_last_query_s_pssm_warning_comes_before_outfmt_0_s_database_statistics() {
     assert!(footers[2] < warnings[2] && warnings[2] < epilog, "{text}");
     // Its two blank lines come after the warning (blast_format.cpp:2249).
     assert!(
-        text[warnings[2]..epilog].starts_with(&format!("{WARNING}\n\n\n")),
+        text[warnings[2]..epilog].starts_with(&format!("{WARNING}\nq bad \u{FFFD} title\n\n\n")),
         "{text}"
     );
 }

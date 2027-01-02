@@ -4,7 +4,7 @@
 # Each section: its name, `$` and the command, run in LOSAT/ with `-outfmt 0 -num_threads 1` added (2026-12-28), then the
 # `Query=` lines and the tables of the report as written; the rest of the report is left out. In `hs3-3` and `hs3-4`
 # `-sorthsps` puts HSPs of two ids that do not match next to each other, where the table starts a new row.
-# The sections of blastn, blastp and blastx (2027-01-01) and tblastx (2026-12-31), where LOSAT writes each hit as its own
+# The sections of blastn, blastp and blastx (2027-01-01), tblastx (2026-12-31) and psiblast (2027-01-03), where LOSAT writes each hit as its own
 # record, are NCBI's reports of the same searches with ids that do not match each other in the database, the ids then put
 # back.
 
@@ -65,6 +65,7 @@ Query= pq4 query of pair 4
 Sequences producing significant alignments:                          (Bits)  Value
 
 DDD00004 pair four, unversioned first                                 462     4e-172
+DDD00004.1 pair four, versioned second                                456     9e-170
 
 
 [m2.blastn]

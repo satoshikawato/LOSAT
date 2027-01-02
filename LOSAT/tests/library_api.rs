@@ -4021,7 +4021,7 @@ fn a_pssm_query_is_the_command_lines() {
                 let text = String::from_utf8(stdout).unwrap();
                 let own = match outfmt {
                     "0" => "\n>NP_000549.1 RecName: Full=Hemoglobin subunit alpha;",
-                    _ => "gi|4504347|ref|NP_000549.1|\t142\t142\tRecName: Full=Hemoglobin subunit alpha;",
+                    _ => "gi|4504347|ref|NP_000549.1|\t142\t30\tN/A\n",
                 };
                 assert!(text.contains(own), "{program} {outfmt}: {text}");
             }

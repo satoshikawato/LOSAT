@@ -19,3 +19,72 @@ Res. 29:2994-3005.
 Database: al4
            3 sequences; 63 total letters
 
+
+
+Query= lcl|zzq other query
+
+Length=24
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB34 main gb named best                                               51.2    4e-17
+pir|AB12| main pir                                                    42.0    2e-13
+AB12 other loc                                                        40.4    7e-13
+
+
+>AB34 main gb named best
+Length=24
+
+ Score = 51.2 bits (121),  Expect = 4e-17, Method: Compositional matrix adjust.
+ Identities = 24/24 (100%), Positives = 24/24 (100%), Gaps = 0/24 (0%)
+
+Query  1   KTPAIRLLDKAKIPYELHKKWWGV  24
+           KTPAIRLLDKAKIPYELHKKWWGV
+Sbjct  1   KTPAIRLLDKAKIPYELHKKWWGV  24
+
+
+>pir|AB12| main pir
+Length=20
+
+ Score = 42.0 bits (97),  Expect = 2e-13, Method: Compositional matrix adjust.
+ Identities = 20/20 (100%), Positives = 20/20 (100%), Gaps = 0/20 (0%)
+
+Query  1   KTPAIRLLDKAKIPYELHKK  20
+           KTPAIRLLDKAKIPYELHKK
+Sbjct  1   KTPAIRLLDKAKIPYELHKK  20
+
+
+>AB12 other loc
+ pir|AB12| other acc
+Length=19
+
+ Score = 40.4 bits (93),  Expect = 7e-13, Method: Compositional matrix adjust.
+ Identities = 19/19 (100%), Positives = 19/19 (100%), Gaps = 0/19 (0%)
+
+Query  1   KTPAIRLLDKAKIPYELHK  19
+           KTPAIRLLDKAKIPYELHK
+Sbjct  1   KTPAIRLLDKAKIPYELHK  19
+
+
+
+Lambda      K        H        a         alpha
+   0.321    0.140    0.491    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 1512
+
+
+  Database: al4
+    Posted date:  Dec 5, 2026  10:32 PM
+  Number of letters in database: 63
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

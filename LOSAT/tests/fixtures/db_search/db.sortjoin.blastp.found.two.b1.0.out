@@ -27,7 +27,8 @@ Length=159
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-JHT00001.3 another query                                              194     1e-68
+JHT00001 record one again                                             194     1e-68
+JHT00001.1 record one                                                 130     1e-43
 
 
 
@@ -48,6 +49,7 @@ Length=105
 Sequences producing significant alignments:                          (Bits)  Value
 
 JHT00001.1 record one                                                 130     1e-44
+JHT00001 record one again                                             100     2e-32
 
 
 

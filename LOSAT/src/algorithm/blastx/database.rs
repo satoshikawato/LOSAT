@@ -848,7 +848,6 @@ impl ReportedSubjects {
         let mut sources: BTreeMap<usize, crate::report::defline::SourceTaxname> = BTreeMap::new();
         let mut subjects = Vec::new();
         // The batch's records by which its copies are known (`shared::read_own_header`).
-        let mut titles = BTreeMap::new();
         let mut records = shared::OwnRecords::default();
         let headers = shared::HeaderReader::new(&database.db, database.taxdb.unrecorded_calls());
         headers.note_earlier(earlier);
@@ -884,7 +883,10 @@ impl ReportedSubjects {
                     subjects.push(ordinal);
                     match shared::read_own_header(
                         &headers,
-                        (&titles, &mut records),
+                        (
+                            &|first| parsed.get(&(first as usize)).map(Arc::as_ref),
+                            &mut records,
+                        ),
                         ordinal,
                         batch.query_ordinal + qidx,
                         database.program,
@@ -943,10 +945,6 @@ impl ReportedSubjects {
                                 Ok(()) => {}
                             }
                             listed.insert(list.oid, Some(SubjectTitle::from(&subject)));
-                            titles.insert(
-                                ordinal,
-                                shared::ReportedHeader::Parsed(Arc::clone(&subject)),
-                            );
                             parsed.insert(list.oid, subject);
                         }
                     }
@@ -1599,15 +1597,11 @@ impl ReportedSubjects {
             db_mask::row_subject_ranges(hits),
             |rank| masks.get(rank as usize).map(Vec::as_slice),
             |rank| {
-                let (mut first, mut alignment) = db_mask::subject_id_keys(
+                let keys = db_mask::subject_id_keys(
                     self.parsed_subject(rank as usize),
                     self.oid(rank as usize),
                 );
-                // The keys of this sequence alone.
-                for key in first.iter_mut().chain([&mut alignment]) {
-                    key.extend(rank.to_be_bytes());
-                }
-                (first, alignment)
+                db_mask::own_mask_keys(rank, keys)
             },
         ))
     }

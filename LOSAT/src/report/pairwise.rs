@@ -678,8 +678,6 @@ pub struct PairwiseHit {
     pub gaps: Option<usize>,
     /// Subject sequence length
     pub subject_length: Option<usize>,
-    /// Subject description/title
-    pub subject_title: Option<String>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:331-342;
     // c++/src/objtools/align_format/showalign.cpp:3599-3604:
     // eCompoScaleOldMatrix => Method 1; other adjusted matrices => Method 2.
@@ -729,7 +727,7 @@ pub struct PairwiseHit {
     pub(crate) seqalign_num_ident: i64,
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1982
     // NCBI reference (598d8ae6): c++/include/objects/seqalign/Dense_diag.hpp:98-121
-    /// Program-specific report edge marker packed into one byte so `PairwiseHit` stays at 376
+    /// Program-specific report edge marker packed into one byte so `PairwiseHit` stays at 352
     /// bytes: [`PairwiseEdge::QueryLeftOfRecord`] for BLASTN `-db` class N HSPs (carrying record
     /// query start/len in `hit.sort_query_offset`/`hit.sort_query_end`), or the two TBLASTN
     /// `-in_pssm -window_size 0` NULLB-start stop/skip markers. [`PairwiseEdge::Normal`] for all
@@ -1171,7 +1169,6 @@ impl From<Hit> for PairwiseHit {
             positives: Some(positives),
             gaps: Some(gaps),
             subject_length: None,
-            subject_title: None,
             comp_adjust_method: None,
             sum_n: None,
             subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
@@ -5690,6 +5687,15 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         rejoins(previous, s_idx)
     }
 
+    fn loaded_subject(
+        &self,
+        group: &super::x_pairwise_par::QueryGroup<'_>,
+        key: HitKey,
+        s_idx: u32,
+    ) -> u32 {
+        group.named_subject(key, s_idx, self.parsed_subjects)
+    }
+
     fn head<W: crate::report::ostream::ReportWrite>(
         &self,
         writer: &mut W,
@@ -5761,12 +5767,12 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:606-611
         // The table follows `x_InitDeflineTable` (`write_blastn_description_table`): the
         // subject's highest bit score and that HSP's E-value, and the protein title of the
-        // record read (by subject index), as TBLASTN's.
+        // record read (by subject index), as TBLASTN's. A hit of several copies of a record has
+        // the names of the one that its heading shows (`group_heading`).
+        let named = |key| group.named_subject(key, group.description_subject(key), parsed);
         write_description_table(
             writer,
-            (group.described(report.num_descriptions), &|key| {
-                group.description_subject(key)
-            }),
+            (group.described(report.num_descriptions), &named),
             group.subject_order.len() <= report.num_descriptions,
             &group.subject_hits,
             GivenRows::of(self.config, &group.subject_hit_indices),
@@ -5778,7 +5784,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
                         .subject_titles
                         .get(&key)
                         .map_or(&[][..], Vec::as_slice),
-                    group.description_subject(key),
+                    named(key),
                 );
                 subject_description_label(
                     title,
@@ -10116,18 +10122,12 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
             .map(EmptyRowsStop::RowRange);
         // The lines and records of the subjects as this query's report reads them, a found
         // query's in its subject's place (line RG item X7-3, `FoundRecords`).
-        let labels = self.labels_of(
-            q_idx,
-            descriptions
-                .iter()
-                .map(|&key| group.description_subject(key)),
-        );
         let parsed = self.found.parsed_of(self.database_parsed(), q_idx);
+        let described = |key| group.named_subject(key, group.description_subject(key), &parsed);
+        let labels = self.labels_of(q_idx, descriptions.iter().map(|&key| described(key)));
         write_subject_summary_table_with_sum_n(
             writer,
-            (descriptions, &|key| {
-                group.named_subject(key, group.description_subject(key), &parsed)
-            }),
+            (descriptions, &described),
             order.len() <= self.options.num_descriptions,
             grouped,
             given,

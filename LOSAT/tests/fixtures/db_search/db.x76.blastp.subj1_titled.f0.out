@@ -28,34 +28,34 @@ Length=150
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-later                                                                 11.5    7.2  
+subjtitle                                                             11.5    7.2  
 
 
-> later
-Length=150
+> subjtitle
+Length=160
 
  Score = 11.5 bits (18),  Expect = 7.2, Method: Compositional matrix adjust.
- Identities = 1/6 (17%), Positives = 2/6 (33%), Gaps = 0/6 (0%)
+ Identities = 3/6 (50%), Positives = 3/6 (50%), Gaps = 0/6 (0%)
 
 Query  60  RWNQFV  65
-           +  Q  
-Sbjct  50  QRVQGA  55
+           RW  F 
+Sbjct  50  RWEYFT  55
 
 
  Score = 11.5 bits (18),  Expect = 7.5, Method: Compositional matrix adjust.
- Identities = 0/5 (0%), Positives = 0/5 (0%), Gaps = 0/5 (0%)
+ Identities = 2/5 (40%), Positives = 4/5 (80%), Gaps = 0/5 (0%)
 
 Query  56   WSPHR  60
-                 
-Sbjct  153  -----  157
+            W+P +
+Sbjct  153  WAPDK  157
 
 
  Score = 11.5 bits (18),  Expect = 8.2, Method: Compositional matrix adjust.
- Identities = 0/10 (0%), Positives = 0/10 (0%), Gaps = 0/10 (0%)
+ Identities = 4/10 (40%), Positives = 5/10 (50%), Gaps = 0/10 (0%)
 
 Query  108  EDNQPSRMYN  117
-                      
-Sbjct  17   IMVCAQWYPI  26
+            ED+    MY 
+Sbjct  17   EDHTRFSMYG  26
 
 
 

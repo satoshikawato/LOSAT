@@ -1083,7 +1083,7 @@ fn the_marked_profile_is_that_of_the_last_list_at_every_thread_count() {
     let volume = &volumes.volumes[0];
     let mut setup = RpsVolumeSetup::new("RPSBLAST");
     assert!(setup.check(volume, false).unwrap().is_ok());
-    let Ok(files) = setup.reopen(volume, false).unwrap() else {
+    let Ok((files, _)) = setup.reopen(volume, false).unwrap() else {
         panic!("rps_mini opens");
     };
     let consensus = ProfileLetters::new(&setup, volume, 0);

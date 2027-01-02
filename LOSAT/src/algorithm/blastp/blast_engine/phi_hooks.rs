@@ -104,8 +104,8 @@ pub(super) fn phi_karlin(args: &ResolvedBlastpArgs) -> Result<stats::PhiKarlin, 
 
 /// The searches of the call's queries and what the preliminary stage gathers for the traceback.
 pub(super) struct PhiCall {
-    /// Each query's search, by query: `None` for a query without letters, and for every query where NCBI's table has no
-    /// Karlin block (`no_statistics`). A query whose letters give blastp no Karlin block (all `X`)
+    /// Each query's search, by query: `None` for a query without letters, and for every query
+    /// where NCBI's table has no Karlin block (`no_statistics`). A query whose letters give blastp no Karlin block (all `X`)
     /// is searched: PHI-BLAST's score block is the table's (`s_PHIScoreBlkFill`).
     pub(super) searches: Vec<Option<PhiSearch>>,
     /// The call's queries, each with its report (`PhiBatch`).
@@ -478,9 +478,9 @@ impl PhiCall {
         first
     }
 
-    /// Every query's occurrence lists: the shift into the
-    /// records' coordinates and the holders' recount (`report_prep::HeldLetters::recounted`), after
-    /// `split_occurrences` and `remap_subject_past_end`.
+    /// Every query's occurrence lists, for the shift into the records' coordinates and the holders'
+    /// recount (`report_prep::HeldLetters::recounted`), after `split_occurrences` and
+    /// `remap_subject_past_end`.
     pub(super) fn occurrences_mut(&mut self) -> &mut [Vec<Option<BlastpHitList>>] {
         &mut self.occurrence_lists[..]
     }
@@ -787,10 +787,10 @@ pub(super) fn phi_start(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:625-646
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:870-873
-/// psiblast's `-sum_stats true` for the search `search` of a query of `length` letters (`engine::PhiLink`): the preliminary stage's linking parameters with the
-/// smallest cutoff of the initial words as the small-gap cutoff (`stats::word_cutoff`), the PHI
-/// block's context of the batch's first query (`stats::link_context`: every PHI HSP is in context
-/// 0), and `-evalue` as the preliminary e-value.
+/// psiblast's `-sum_stats true` for the search `search` of a query of `length` letters
+/// (`engine::PhiLink`): the preliminary stage's linking parameters with the smallest cutoff of the
+/// initial words as the small-gap cutoff (`stats::word_cutoff`), the PHI block's context of the
+/// query (`stats::link_context`), and `-evalue` as the preliminary e-value.
 #[cold]
 #[inline(never)]
 fn phi_link(args: &ResolvedBlastpArgs, search: &PhiSearch, length: usize) -> PhiLink {
@@ -1586,17 +1586,18 @@ pub(super) fn split_hit_list_by_occurrence(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:752-761
 /// The batch's context 0 as the search strategy's `EffectiveSearchSpace` option reads it
-/// (`CallRequests::set_searched`) for the batch whose first query is `first`: the pattern's search
-/// space of its search (`PhiSearch::search_space`, the footers' value, `phi_footers`) and the first
-/// query's length (0 for a context that is not valid, as `context0_searched` gives it); `None`
-/// where nothing is searched (`no_statistics`).
+/// (`CallRequests::set_searched`) for the reader's batch whose first query is `first`: the
+/// pattern's search space of the batch's query with letters (`PhiSearch::search_space`, which
+/// NCBI computes in context 0) and the first query's length (0 for a context that is not valid, as
+/// `context0_searched` gives it); `None` where nothing is searched (`no_statistics`).
 pub(super) fn request_searched(
     phi: &PhiCall,
     contexts: &[QueryContext],
     query_valid: &[bool],
     first: usize,
 ) -> Option<crate::report::archive::SearchedContext0> {
-    let search = phi.search_of(phi.batch_at(first)?)?;
+    let batch = first..first + phi.batch_at(first)?.set_up_with;
+    let search = phi.searches.get(batch)?.iter().flatten().next()?;
     Some(crate::report::archive::SearchedContext0 {
         space: search.search_space,
         query_length: if query_valid[first] {
@@ -1632,7 +1633,7 @@ pub(super) fn round_handle(
 /// carry too, `CallRequests::set_searched`), and the Gumbel columns, where the report prints them
 /// (no `-searchsp`), zeros (PHI-BLAST's Gumbel block is not filled). Which footer a batch's report
 /// writes is `PhiCall::footer`'s (without the table's Karlin block, the -1 blocks of a query that
-/// is not searched; a first query without letters has no Karlin block).
+/// is not searched; a query without letters has no Karlin block).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:504-506
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:445-478

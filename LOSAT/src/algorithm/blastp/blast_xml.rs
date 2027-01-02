@@ -162,8 +162,8 @@ pub(crate) struct BlastpXml<'a> {
 /// them as one report (`XmlQuery::joins_held`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct XmlResult {
-    /// The call's query whose result it is:
-    /// the run's scopes (`BlastpXml::query_scopes`), its warnings and its reads are that query's.
+    /// The call's query whose result it is: the run's scopes (`BlastpXml::query_scopes`), its
+    /// warnings and its reads are that query's.
     pub query: usize,
     /// The end of the call's queries whose warnings come before the result: one past it.
     pub warned: usize,

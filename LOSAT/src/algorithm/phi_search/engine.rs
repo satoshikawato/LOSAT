@@ -113,7 +113,7 @@ pub(crate) struct PhiSearch {
     pub(crate) prelim: PhiGapCosts,
     pub(crate) last: PhiGapCosts,
     /// psiblast's `-sum_stats true` (`PhiLink`), `None` without sum statistics; the caller sets
-    /// it (blastp's `phi_hooks::phi_start`: the context reads the query batch's first query).
+    /// it (blastp's `phi_hooks::phi_start`: the context reads the query's length).
     pub(crate) link: Option<PhiLink>,
 }
 
@@ -148,8 +148,7 @@ pub(crate) struct PhiSetup<'a> {
 
 /// The occurrences of `pattern` in the query's letters `query` within its lookup segments
 /// `segments` (`Blast_SetPHIPatternInfo`), or NCBI's error of a query without one or covered by
-/// one, or LOSAT's refusal of the scan. `setup` starts with
-/// it; a search whose matrix and gap costs have no entry in NCBI's table calls it alone, for its
+/// one, or LOSAT's refusal of the scan. `setup` starts with it; a search whose matrix and gap costs have no entry in NCBI's table calls it alone, for its
 /// errors (`blastp`'s `phi_start`).
 pub(crate) fn occurrences(
     pattern: &PhiPattern,

@@ -1504,19 +1504,16 @@ impl FoundSubject {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1652-1712
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2068-2084
 // NCBI makes every occurrence's result of a query batch with the batch's first query
-// (`PhiBlastResults2SeqAlign_OMF`), and `PrintPhiResult` heads the report with that query.
+// (`PhiBlastResults2SeqAlign_OMF`), also where that query has no letters; LOSAT names the query
+// that was searched (`PD-LOSAT-NCBI-DEFECTS`).
 /// psiblast's PHI-BLAST search (`-phi_pattern`; item PS8b): the result of NCBI's report that
 /// holds one HSP of the call's hit list (`FormatObserver::phi_occurrences`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PhiOccurrence {
-    /// The call's query (as `Hit::q_idx` counts) whose result reports the HSP: the first query of
-    /// the HSP's query batch, which NCBI's reports name (`Query=`, `qseqid`). A record without
-    /// letters before a query joins its batch, so the rows of that query (their `Hit::q_idx`) are
-    /// reported under the record without letters.
+    /// The call's query (as `Hit::q_idx` counts) whose result reports the HSP: the HSP's own.
     pub query: u32,
     /// The length of `query` as the tables' `qlen` counts it: with `-query_loc` that of the
-    /// interval as given, whatever the record holds, else the record's (0 for a record without
-    /// letters). Outfmt 0 heads the result with the record's own length (`Length=`) in both.
+    /// interval as given, whatever the record holds, else the record's. Outfmt 0 heads the result with the record's own length (`Length=`) in both.
     pub query_length: usize,
     /// The pattern occurrence (1-based) whose result holds the HSP (`Significant alignments for
     /// pattern occurrence N`).

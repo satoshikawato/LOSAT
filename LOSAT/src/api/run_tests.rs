@@ -1228,8 +1228,9 @@ fn a_phi_hit_has_its_own_query_after_a_record_without_letters() {
             .collect();
         assert_eq!(ranks, (0..ranks.len()).collect::<Vec<_>>(), "query {q_idx}");
     }
-    // With `-query_loc` the length of each record is the interval's as given, as its `qlen`. The first two records alone:
-    // letters 1 to 100 of the third do not hold the pattern, which ends the run with an error.
+    // With `-query_loc` the length of each record is the interval's as given, as its `qlen`. The first
+    // two records alone: letters 1 to 100 of the third do not hold the pattern, which ends the run
+    // with an error.
     let search = validate(
         Program::Psiblast,
         &["-num_iterations", "1", "-query_loc", "1-100"],

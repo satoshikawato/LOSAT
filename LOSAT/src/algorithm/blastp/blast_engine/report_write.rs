@@ -1202,9 +1202,9 @@ fn write_xml_of<const PHI: bool>(
 
 /// psiblast `-phi_pattern`: outfmt 5 of PHI-BLAST's round (`x_PrintStructuredReport` of each
 /// occurrence's result, `PrintPhiResult`): each batch's results, one `Iteration` for each
-/// occurrence of its query with letters (one without a Seq-align set where nothing is searched),
-/// numbered on from the document's results before (`queries_before`, the format's), under the id,
-/// title and length of the batch's first query. The document's head is `xml`'s (`write_xml_of`: PHI-BLAST's
+/// occurrence of the pattern (one without hits for a query without letters, and one without a
+/// Seq-align set where nothing is searched), numbered on from the document's results before
+/// (`queries_before`, the format's), under the query's id, title and length. The document's head is `xml`'s (`write_xml_of`: PHI-BLAST's
 /// 1998 reference and `Parameters_pattern`). A searched result's statistics are
 /// the pattern's (`Statistics_hsp-len` its minimum length, the search space, the table's Lambda,
 /// K and H); its query masks are the query record's (`GetMaskedQueryRegions` of each
@@ -1582,7 +1582,7 @@ pub(super) fn write_xml2_round_end(
 #[derive(Default)]
 struct PhiXmlResults {
     results: Vec<blast_xml::XmlResult>,
-    /// The record, length and masks of the query each result shows .
+    /// The record, length and masks of the query each result shows.
     records: Vec<FastaRecord>,
     lengths: Vec<usize>,
     masks: Vec<Vec<crate::report::blast_xml::QueryMask>>,
@@ -2622,8 +2622,7 @@ pub(super) fn write_custom_tabular(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2039-2057
     // PHI-BLAST (`-phi_pattern`): each batch's messages (`PhiCall::result_warnings`), then the
     // tabular report of each of its occurrences in turn (`write_phi_text`), each as a report of
-    // its own (without NCBI's Karlin block one result without a
-    // Seq-align set); outfmt 7's last line counts 0 queries (outfmt 20's line of the field names
+    // its own (without NCBI's Karlin block one result without a Seq-align set); outfmt 7's last line counts 0 queries (outfmt 20's line of the field names
     // came before the search, `write_pairwise_prologs`). The formatter of each occurrence writes
     // its taxonomy warning and its rows' texts.
     if let Some(phi) = phi.as_ref() {

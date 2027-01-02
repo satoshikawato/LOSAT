@@ -43,8 +43,7 @@ pub(crate) enum PhiFooter {
     /// The query is searched: the pattern's Karlin blocks and search space, which the caller has
     /// put in the query's footer values (`phi_hooks::phi_footers`).
     Searched,
-    /// The report's query has no letters (its batch's query with letters is searched): no Karlin
-    /// block, a search space of 0.
+    /// The query has no letters: no Karlin block, a search space of 0.
     NoLetters,
     /// NCBI's table has no Karlin block for the matrix and gap costs: -1 in both blocks, no Gumbel
     /// columns and a search space of 0, also with `-searchsp`, as for a query that is not

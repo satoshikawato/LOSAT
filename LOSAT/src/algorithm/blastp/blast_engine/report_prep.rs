@@ -6975,8 +6975,8 @@ pub(super) struct ReportSetup<'a> {
     /// formatter's cut (`rps_hooks::RpsSearched::unlisted`), which outfmt 7's count and the
     /// prefetch's limit still count; empty otherwise.
     pub(super) unlisted: &'a [usize],
-    /// psiblast `-phi_pattern`: the call's PHI-BLAST searches, whose reports show some queries'
-    /// letters as their batch's first query's (`ShownQueries::of`).
+    /// psiblast `-phi_pattern`: the call's PHI-BLAST searches, whose reports read each
+    /// occurrence's list (`PhiCall::lookup_results`).
     pub(super) phi: Option<&'a super::phi_hooks::PhiCall>,
 }
 

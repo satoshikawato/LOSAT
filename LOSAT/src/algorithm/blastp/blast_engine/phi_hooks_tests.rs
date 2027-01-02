@@ -289,13 +289,12 @@ fn the_first_result_of_a_phi_query_carries_its_messages() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1652-1712
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2068-2084
 // Line WUX's WUX-PHI-QIDX (decision D-78-Q1): each row of the library's hit list is reported in a
-// result of its batch's first query, as NCBI's reports name it (`PhiBlastResults2SeqAlign_OMF`;
-// rows `db.phi.e1.*`: `Query= e1 empty`, `Length=0`), with the length that the tables' `qlen`
-// writes for it (with `-query_loc` that of the interval as given: NCBI writes 99900 for
-// `-query_loc 100-99999` and 100 for e1 under `1-100`), and the positions of the batch's
-// occurrences come under that query.
+// result of the query that was searched, also after a query without letters (NCBI names the
+// batch's first query, `PD-LOSAT-NCBI-DEFECTS`), with the length that the tables' `qlen` writes for
+// it (with `-query_loc` that of the interval as given: NCBI writes 99900 for `-query_loc
+// 100-99999`), and the positions of the occurrences come under that query.
 #[test]
-fn each_library_row_is_reported_under_its_batch_s_first_query() {
+fn each_library_row_is_reported_under_its_own_query() {
     #[derive(Default)]
     struct Seen {
         positions: Vec<(usize, Vec<u64>)>,

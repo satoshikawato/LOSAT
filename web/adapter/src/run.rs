@@ -4502,10 +4502,10 @@ pub(crate) mod tests {
 
     // Decision D-53-1 (WUX-3 W1 review round 2, Medium-B, 2026-12-16): a `-subject` record that the
     // engine finds as a query under `-parse_deflines` is shown as that query in every row of the run
-    // (the find is resolved once per run, from its first query batch), but in BLASTN and TBLASTX,
-    // whose rows show each record as itself and whose runs report none. The
-    // run reports it (*found*, §9) with the id that every row shows, and each other record keeps the
-    // *inputs* `shown_id`: over every row of NCBI's frozen tabular outputs of LOSAT/tests/
+    // (the find is resolved once per run, from its first query batch), but in BLASTN, BLASTX and
+    // TBLASTX, whose rows show each record as itself and whose runs report none. The run reports it
+    // (*found*, §9) with the id that every row shows, and each other record keeps the *inputs*
+    // `shown_id`: over every row of NCBI's frozen tabular outputs of LOSAT/tests/
     // db_search_manifest/*.x76.tsv that LOSAT Web runs (one query batch: no `BATCH_SIZE`), each HSP
     // record's query and subject show the row's `qaccver` and `saccver`. Decision D-53-2 (WUX-3 W1
     // review round 3, Low-C, 2026-12-17): the response also gives the found subject's letters that
@@ -4561,7 +4561,7 @@ pub(crate) mod tests {
                 )));
                 assert!(streams.get(&6) == Some(&ncbi), "{id}: stream 6");
                 let found = found_subjects(&streams);
-                if ["blastn", "tblastx"].contains(&program) {
+                if ["blastn", "blastx", "tblastx"].contains(&program) {
                     assert!(found.is_empty(), "{id}: each record is itself");
                 }
                 found_rows += usize::from(!found.is_empty());

@@ -2,18 +2,12 @@ use super::*;
 use crate::core::blast_encoding::{
     encode_subject_ncbi2na_packed, iupacna_to_ncbi4na, resolve_ncbi4na_to_ncbi2na,
 };
+use crate::utils::random_tests::Random;
 use crate::utils::x_mapped::{X_MAPPED_ALLOCATOR, X_MAPPED_BYTES, X_MAPPED_FROM};
 
 /// A subject of `len` random bases: its packed ncbi2na bytes and its bases (0..3), one per byte.
-fn x_random_subject(len: usize, mut state: u64) -> (Vec<u8>, Vec<u8>) {
-    let codes: Vec<u8> = (0..len)
-        .map(|_| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            (state % 4) as u8
-        })
-        .collect();
+fn x_random_subject(len: usize, seed: u64) -> (Vec<u8>, Vec<u8>) {
+    let codes = Random::xorshift(seed).picks(&[0, 1, 2, 3], len);
     let text: Vec<u8> = codes.iter().map(|&code| b"ACGT"[code as usize]).collect();
     (encode_subject_ncbi2na_packed(&text), codes)
 }
@@ -29,16 +23,9 @@ fn x_random_subject(len: usize, mut state: u64) -> (Vec<u8>, Vec<u8>) {
 fn x_unpack_ncbi2na_gives_the_resolved_bases() {
     const LETTERS: &[u8] = b"ACGTacgtNRYKMSWBDHVnrykmswbdhv-";
     static POOL: XPool<u8> = XPool::new(|| 64 << 20);
-    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut random = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     for len in [1usize, 3, 4, 5, 63, 64, 65, 1000] {
-        let text: Vec<u8> = (0..len)
-            .map(|_| {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                LETTERS[(state % LETTERS.len() as u64) as usize]
-            })
-            .collect();
+        let text = random.picks(LETTERS, len);
         let packed = encode_subject_ncbi2na_packed(&text);
         let codes = resolve_ncbi4na_to_ncbi2na(
             &text
@@ -208,14 +195,8 @@ fn a_chunk_copy_goes_back_only_when_pooled_and_from_1_mib() {
 #[test]
 fn score_only_on_windows_gives_the_whole_copy_result() {
     const SUBJECT_LEN: usize = 30_000;
-    let mut state = 0x2545_F491_4F6C_DD1Du64;
-    let mut next = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
-    let subject: Vec<u8> = (0..SUBJECT_LEN).map(|_| (next() % 4) as u8).collect();
+    let mut random = Random::xorshift(0x2545_F491_4F6C_DD1D);
+    let subject = random.picks(&[0, 1, 2, 3], SUBJECT_LEN);
     let text: Vec<u8> = subject.iter().map(|&code| b"ACGT"[code as usize]).collect();
     let packed = encode_subject_ncbi2na_packed(&text);
     // Pieces of the subject, 1-5 % substituted, some with an insertion or a deletion; 12
@@ -243,16 +224,16 @@ fn score_only_on_windows_gives_the_whole_copy_result() {
                 continue;
             }
             if i == indel_at {
-                query.push((next() % 4) as u8);
+                query.push(random.below(4));
             }
             let base = subject[start + i];
-            query.push(if next() % substitution == 0 {
-                (base + 1 + (next() % 3) as u8) % 4
+            query.push(if random.below(substitution) == 0 {
+                (base + 1 + random.below(3)) % 4
             } else {
                 base
             });
         }
-        query.extend((0..50).map(|_| (next() % 4) as u8));
+        query.extend((0..50).map(|_| random.below(4)));
         let span = indel_at.min(len);
         seeds.extend((0..12).map(|k| (q_start + k * span / 12, start + k * span / 12)));
     }
@@ -283,7 +264,7 @@ fn score_only_on_windows_gives_the_whole_copy_result() {
                     continue;
                 }
                 let s_off = s_seed - chunk_offset;
-                let half = (next() % 400) as usize;
+                let half = random.below(400);
                 let hit = (
                     s_off.saturating_sub(half),
                     (s_off + half).min(subject_len - 1),
@@ -361,13 +342,7 @@ fn fenced_calls_on_pooled_copies_read_only_the_chunk() {
     let mut stale = vec![0xFFu8; 4 << 20];
     let addr = stale.as_ptr() as usize;
     assert_eq!(POOL.give(&mut stale), X_MAPPED_ALLOCATOR);
-    let mut state = 0x1234_5678_9ABC_DEF1u64;
-    let mut next = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut random = Random::xorshift(0x1234_5678_9ABC_DEF1);
     // (the chunk's offset and length, the start of the query's piece in the chunk)
     for (chunk_offset, len, piece) in [
         (0usize, 2 * X_MAPPED_FROM, X_MAPPED_FROM),
@@ -380,14 +355,14 @@ fn fenced_calls_on_pooled_copies_read_only_the_chunk() {
         let mut query: Vec<u8> = codes[start..start + 6_000]
             .iter()
             .map(|&base| {
-                if next() % 100 == 0 {
-                    (base + 1 + (next() % 3) as u8) % 4
+                if random.below(100) == 0 {
+                    (base + 1 + random.below(3)) % 4
                 } else {
                     base
                 }
             })
             .collect();
-        query.extend((0..50).map(|_| (next() % 4) as u8));
+        query.extend((0..50).map(|_| random.below(4)));
         let (q_off, s_off) = (100usize, piece + 100);
         let context = ContextQuery {
             buf: &query,
@@ -453,15 +428,7 @@ fn fenced_calls_on_pooled_copies_read_only_the_chunk() {
 // letters (a copy of the subject's letters alone is too short for `right_of`, a panic).
 #[test]
 fn score_only_of_a_hard_chunk_reads_the_letters_past_the_subject() {
-    let mut state = 0x9E37_79B9_7F4A_7C15u64;
-    let text: Vec<u8> = (0..2504)
-        .map(|_| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            b"ACGT"[(state % 4) as usize]
-        })
-        .collect();
+    let text = Random::xorshift(0x9E37_79B9_7F4A_7C15).picks(b"ACGT", 2504);
     let packed = encode_subject_ncbi2na_packed(&text);
     let codes = x_unpack_ncbi2na(&packed, 2504, None);
     // A deletion past the middle keeps the greedy band wide enough to read on to the end.

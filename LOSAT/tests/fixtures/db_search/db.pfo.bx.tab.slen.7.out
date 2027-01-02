@@ -10,3 +10,16 @@ mix2_u	140	6.52e-108
 # Fields: query id, subject length, evalue
 # 13 hits found
 mix2_c	140	1.01e-104
+mix2_c	142	4.46e-102
+mix2_c	141	1.40e-100
+mix2_c	142	2.92e-100
+mix2_c	142	5.22e-99
+mix2_c	141	1.32e-97
+mix2_c	141	5.34e-94
+mix2_c	142	4.57e-89
+mix2_c	142	9.38e-89
+mix2_c	141	4.36e-88
+mix2_c	141	7.37e-85
+mix2_c	142	1.36e-71
+mix2_c	142	1.99e-71
+# BLAST processed 2 queries

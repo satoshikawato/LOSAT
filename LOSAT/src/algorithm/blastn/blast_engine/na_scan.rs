@@ -523,6 +523,11 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
         } else {
             (s_off as isize + scan.diag_array_length - q_off as isize) & scan.diag_mask
         };
+        // No NCBI counterpart: the second scan of a sequence looks at the hits of some buckets only
+        // (`diag_spec.rs`).
+        if TABLE == HASH_AGAIN && !state.diag_hash.follows(diag as i32) {
+            continue;
+        }
         if DIAGNOSTICS {
             observe_seed(x, state, q_off, s_off, diag, kmer, matches.len());
         }
@@ -533,7 +538,7 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
             let (table, seeds) = (&*state.diag_hash, &scan.x_lv_seeds);
             let (level, saved) = if !x.x_lv_ref {
                 table.retrieve(diag as i32)
-            } else if TABLE == HASH_SPEC {
+            } else if TABLE >= HASH_SPEC {
                 table.retrieve_below::<false, false>(diag as i32, seeds, s_off_pos)
             } else {
                 table.retrieve_below::<false, true>(diag as i32, seeds, s_off_pos)
@@ -549,7 +554,7 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
         if (s_off_pos as i32) < last_hit {
             // No NCBI counterpart: on a table searched without the one-thread history the check in
             // ordinal order may need the hit (`diag_spec.rs`; no test on any other table).
-            if TABLE == HASH_SPEC
+            if TABLE >= HASH_SPEC
                 && (state.diag_hash).asks_rejected(diag as i32, s_off_pos as i32, last_hit)
             {
                 note_rejected_hit(x, state, q_off, s_off);
@@ -616,7 +621,7 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
             let (diag, s_off_pos, flag) = (diag as i32, s_off_pos as i32, saved.is_some());
             // (The body of `insert_of`, inlined.)
             let table = &mut *state.diag_hash;
-            if TABLE == HASH_SPEC {
+            if TABLE >= HASH_SPEC {
                 table.insert_inl::<false, false>(diag, level, hit_len, flag, s_off_pos, window);
             } else {
                 table.insert_inl::<false, true>(diag, level, hit_len, flag, s_off_pos, window);
@@ -639,13 +644,15 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
 const ARRAY: u8 = 0;
 const HASH: u8 = 1;
 const HASH_SPEC: u8 = 2;
+/// `HASH_SPEC` in the second scan of a sequence (`DiagHashTable::is_verify`).
+const HASH_AGAIN: u8 = 3;
 
 /// The scan of one subject chunk with a table that is not two-stage and the steps of each seed
 /// it finds, in the scan's order: the subject's words (`scan_subject_kmers_with_ranges` with the
 /// word length as the lookup word length) and the lookup hits of each word (the direct table, else
 /// the na table) with their steps (`word_hits`).
 /// The time of the ungapped extensions is taken off the scan's time (`scan_pause_ns`), which
-/// LOSAT_TIMING adds up at the end; not that of a rejected hit's (`note_rejected_hit`), which stays in it
+/// LOSAT_TIMING adds up at the end; not the time of a rejected hit's extension (`note_rejected_hit`), which stays in it
 /// as in every scan and fold of a table without the one-thread history.
 ///
 /// The loop is compiled for each table and window that a search has: the hash that is checked for the
@@ -675,6 +682,7 @@ pub(super) fn scan_na_lookup<H: ScanHook>(
     let table = match (scan.use_array_indexing, state.diag_hash.is_spec()) {
         (true, _) => ARRAY,
         (false, false) => HASH,
+        (false, true) if state.diag_hash.is_verify() => HASH_AGAIN,
         (false, true) => HASH_SPEC,
     };
     if scan.diagnostics
@@ -700,6 +708,9 @@ pub(super) fn scan_na_lookup<H: ScanHook>(
         (HASH, true) => scan_words::<HASH, true, false, H>(x, state, NOT_HANDED_OVER, hook),
         (HASH_SPEC, false) => {
             scan_words::<HASH_SPEC, false, false, H>(x, state, NOT_HANDED_OVER, hook)
+        }
+        (HASH_AGAIN, false) => {
+            scan_words::<HASH_AGAIN, false, false, H>(x, state, NOT_HANDED_OVER, hook)
         }
         _ => unreachable!("a checked hash takes one hit"),
     }
@@ -729,6 +740,7 @@ fn scan_with_diagnostics<H: ScanHook>(
         (HASH, false) => word_hits::<HASH, false, true>,
         (HASH, true) => word_hits::<HASH, true, true>,
         (HASH_SPEC, false) => word_hits::<HASH_SPEC, false, true>,
+        (HASH_AGAIN, false) => word_hits::<HASH_AGAIN, false, true>,
         _ => unreachable!("a checked hash takes one hit"),
     };
     // One scan for all the forms: with `DIAGNOSTICS` it reads neither of the other two constants.

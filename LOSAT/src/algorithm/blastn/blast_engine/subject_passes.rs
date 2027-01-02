@@ -123,9 +123,9 @@ impl OrdinalOwner {
     }
 
     /// The hand-over of sequence `ordinal`, whose search handed over `chunks`: `None` when what it
-    /// found stands (`HandOver::Later`, `OrdinalCheck::accepts`: the replay of its notes); else what
-    /// `search` gives on the one-thread table at the sequence's start. `search` gets the owner's
-    /// scratch and block buffer; its error is returned.
+    /// found stands (`HandOver::Later`, `OrdinalCheck::accepts`, or the second scan of
+    /// `OrdinalCheck::search_again`); else what `search` gives on the one-thread table at the
+    /// sequence's start. `search` gets the owner's scratch and block buffer; its error is returned.
     fn search_again<R>(
         &mut self,
         ordinal: usize,
@@ -143,13 +143,13 @@ impl OrdinalOwner {
                 diag_spec::add_extensions(added, batch);
                 None
             }
-            Err(found) => Some(check.search_again(
+            Err(found) => check.search_again(
                 found,
                 self.state.get_or_insert_with(new_state),
                 |state| &mut state.1.diag_hash,
                 |counts| diag_spec::take_back(counts, batch.good_init_extends, batch),
                 |state| search(state, &mut self.bytes),
-            )?),
+            )?,
         };
         drop(check);
         self.handed_over.done(ordinal);

@@ -1,2 +1,1 @@
-- BLASTN: searches with `-task blastn` on several threads against a database of a few long sequences are faster: the
-  threads that have no sequence left to search share the work on the long ones. The reports do not change.
+- BLASTN: with `-task blastn` on several threads, a database sequence with many repeats, or one that hard masks cut into many pieces, is no longer searched a second time by one thread. Databases of contigs gain too: with 16 threads such a search takes about 15 % less time than with v0.2.0, in less memory. The reports do not change.

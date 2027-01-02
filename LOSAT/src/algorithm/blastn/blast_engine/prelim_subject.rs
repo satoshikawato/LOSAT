@@ -888,7 +888,11 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             diag_hash.spec_chunk_begin(s_len);
         }
 
-        if s_len < batch.effective_word_size && !scans_past(subject_seq_ranges, s_len) {
+        // No NCBI counterpart: the second scan of a sequence passes a chunk whose decisions are
+        // known, as one shorter than a word (`diag_spec.rs`; one test per chunk otherwise).
+        if (s_len < batch.effective_word_size && !scans_past(subject_seq_ranges, s_len))
+            || diag_hash.skips_scan()
+        {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:159-176
             advance_diag_table_offset(
                 &mut subject_scratch.diag_table_offset,
@@ -917,10 +921,11 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // subject and the idle threads it finds at the chunk's start (`x_helpers`); with none
             // the reference scan below takes the chunk with the split hook, and the stage the rest
             // from where a thread came (`run` again, from that point). With `=0` or at one thread,
-            // the gate before the switch (`x_stage_wanted`).
+            // the gate before the switch (`x_stage_wanted`). The second scan of a sequence, which
+            // looks at few hits, asks for no stage (`diag_spec.rs`).
             let x_helpers = chunk_helpers(batch.x_idle, s_id);
-            let x_wanted =
-                x_stage_wanted(batch.x_idle, batch.use_parallel, reuse_prelim_hits, || {
+            let x_wanted = !diag_hash.is_verify()
+                && x_stage_wanted(batch.x_idle, batch.use_parallel, reuse_prelim_hits, || {
                     x_pair_seed::wants(
                         two_stage.disc().is_some(),
                         use_array_indexing,
@@ -1083,8 +1088,8 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // (LOSAT_X_BNUNITS): the helpers, the gate and the split as for a two-stage table
             // above.
             let x_helpers = chunk_helpers(batch.x_idle, s_id);
-            let x_wanted =
-                x_stage_wanted(batch.x_idle, batch.use_parallel, reuse_prelim_hits, || {
+            let x_wanted = !diag_hash.is_verify()
+                && x_stage_wanted(batch.x_idle, batch.use_parallel, reuse_prelim_hits, || {
                     x_pair_seed::wants_na(
                         use_array_indexing,
                         scan.window_size,
@@ -1223,16 +1228,22 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
     // batch; then the diagonal table's offset moves on after the chunk, also after a chunk
     // without an initial hit (`Blast_ExtendWordExit` runs inside the word finder, before
     // NCBI's `continue`).
-    let chunk_prelim_hits = chunk_hsp_list::<UNGAPPED>(
-        batch,
-        subject,
-        chunk,
-        s_seq_packed,
-        gap_scratch,
-        subject_scratch,
-        reuse_prelim_hits,
-        true,
-    );
+    // No NCBI counterpart: the second scan of a sequence keeps no hit (`diag_spec.rs`).
+    let chunk_prelim_hits = if subject_scratch.diag_hash.is_verify() {
+        subject_scratch.ungapped_hits.clear();
+        Vec::new()
+    } else {
+        chunk_hsp_list::<UNGAPPED>(
+            batch,
+            subject,
+            chunk,
+            s_seq_packed,
+            gap_scratch,
+            subject_scratch,
+            reuse_prelim_hits,
+            true,
+        )
+    };
     // Suppress unused variable warnings when not in debug mode
     let _ = (
         dbg_total_s_positions,
@@ -1824,7 +1835,9 @@ pub(super) fn collect_subject_prelim<
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-536
     // A single subject can contain independent chunks. Pool availability
     // is separate from the outer subject traversal's number of jobs.
-    if requested_parallel {
+    // No NCBI counterpart: the second scan of a sequence follows one table through its chunks, on
+    // this thread (`diag_spec.rs`).
+    if requested_parallel && !subject_scratch.diag_hash.is_verify() {
         #[cfg(all(
             feature = "parallel",
             any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -2374,7 +2387,7 @@ impl<'m> ChunkMerge<'m> {
                             ))
                         },
                     );
-                    hits = again;
+                    hits = again.unwrap_or(hits);
                 }
             },
         }

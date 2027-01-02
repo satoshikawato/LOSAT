@@ -13,6 +13,8 @@
 
 mod cd_stages;
 mod stages;
+mod x_purge_planes;
+mod x_weight_terms;
 
 pub(crate) use cd_stages::{create_pssm_from_cdd, validate_cd_msa, CdCell, CdColumn, PsiCdMsa};
 
@@ -230,11 +232,31 @@ pub(crate) fn create_pssm_with_diagnostics(
     create_pssm_with_options(msa, pseudo_count, PsiOptions::default(), Some(sbp), request)
 }
 
+// No NCBI counterpart: a counter (with the `xstats` feature) of the PSSMs made with
+// `LOSAT_X_PSIROWS`, for the line at exit; it changes no value.
+static X_PSIROWS_PSSMS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// LOSAT_X_PSIROWS: with LOSAT_X_STATS, the `[X_STATS] PSIROWS pssms=N` line at exit (only when N
+/// is not zero); none with `LOSAT_X_PSIROWS=0`.
+// No NCBI counterpart: prints a counter; it does not change any value NCBI computes.
+pub(crate) fn x_psi_rows_print_summary() {
+    if std::env::var_os("LOSAT_X_STATS").is_none() {
+        return;
+    }
+    let pssms = X_PSIROWS_PSSMS.load(std::sync::atomic::Ordering::Relaxed);
+    if pssms > 0 {
+        crate::report::ostream::diag_line!("[X_STATS] PSIROWS pssms={pssms}");
+    }
+}
+
 /// `PSICreatePssmWithDiagnostics` with the options `options`; `sbp` is `None` for a matrix
 /// without frequency data (the engine then stops at the stage of the frequency ratios with
-/// [`PsiError::NoMatrixFrequencyData`], where NCBI crashes). The packed alignment takes the rows of
-/// `msa` (no copy) and is dropped once the alignment with extents is made from it, before the
-/// stages that follow allocate theirs: the engine holds one copy of the rows less at its peak.
+/// [`PsiError::NoMatrixFrequencyData`], where NCBI crashes). The rows of `msa` move into
+/// the packed alignment and, those still in use after the purge, into the alignment of the stages
+/// that follow: the engine makes no copy of them.
+/// `LOSAT_X_PSIROWS` (on unless `=0`): the purge compares 64 positions of two rows at a time
+/// (`x_purge_planes.rs`) and the sequence weights keep the columns' letter counts from one position
+/// to the next (`x_weight_terms.rs`).
 pub(crate) fn create_pssm_with_options(
     msa: PsiMsa,
     pseudo_count: i32,
@@ -242,10 +264,14 @@ pub(crate) fn create_pssm_with_options(
     sbp: Option<&PsiScoreBlk>,
     request: PsiDiagnosticsRequest,
 ) -> Result<PsiPssm, PsiError> {
+    let x_rows = crate::utils::xswitch::on("LOSAT_X_PSIROWS");
+    if x_rows {
+        crate::utils::xstats::add(&X_PSIROWS_PSSMS, 1);
+    }
     let mut msa = {
         let mut packed = stages::PackedMsa::new(msa);
-        stages::purge_biased_segments(&mut packed);
-        stages::Msa::new(&packed)
+        stages::purge_biased_segments(&mut packed, x_rows);
+        stages::Msa::new(packed)
     };
     let query_length = msa.query_length;
     let mut aligned_block = stages::AlignedBlock::new(query_length);
@@ -258,11 +284,12 @@ pub(crate) fn create_pssm_with_options(
     } else {
         stages::validate_msa(&msa, options.ignore_unaligned_positions)?;
     }
-    stages::compute_alignment_blocks(&mut msa, &mut aligned_block);
+    stages::compute_alignment_blocks(&msa, &mut aligned_block);
     stages::compute_sequence_weights(
         &msa,
         &aligned_block,
         options.nsg_compatibility_mode,
+        x_rows,
         &mut seq_weights,
     )?;
     let Some(sbp) = sbp else {

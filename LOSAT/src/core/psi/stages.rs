@@ -3,6 +3,7 @@
 //! keep NCBI's types (`Uint4` sizes wrap as NCBI's do); the floating-point operations are NCBI's,
 //! in NCBI's order, with the C library's `log`, `exp` and `pow`.
 
+use super::x_weight_terms::WeightTerms;
 use super::{
     KarlinBlk, PsiDiagnostics, PsiDiagnosticsRequest, PsiError, PsiMsa, PsiMsaCell, PsiScoreBlk,
 };
@@ -11,16 +12,16 @@ use crate::utils::glibc_fma_libm::GlibcLibm;
 use crate::utils::matrix::{ncbistdaa, BLASTAA_SIZE, BLAST_SCORE_MIN};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:55-61
-const K_PSI_NEAR_IDENTICAL: f64 = 0.94;
-const K_PSI_IDENTICAL: f64 = 1.0;
-const K_QUERY_INDEX: usize = 0;
+pub(super) const K_PSI_NEAR_IDENTICAL: f64 = 0.94;
+pub(super) const K_PSI_IDENTICAL: f64 = 1.0;
+pub(super) const K_QUERY_INDEX: usize = 0;
 pub(super) const K_EPSILON: f64 = 0.0001;
 const K_PSI_SCALE_FACTOR: i32 = 200;
 const K_POSIT_SCALING_PERCENT: f64 = 0.05;
 const K_POSIT_SCALING_NUM_ITERATIONS: u32 = 10;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:550
-const EFFECTIVE_ALPHABET: usize = 20;
+pub(super) const EFFECTIVE_ALPHABET: usize = 20;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:2065-2066
 const MAX_IND_OBSERVATIONS: usize = 400;
@@ -44,11 +45,11 @@ fn blast_nint(x: f64) -> i64 {
 
 /// `_PSIPackedMsa`: the input rows and whether each takes part in the PSSM.
 pub(super) struct PackedMsa {
-    query_length: usize,
+    pub(super) query_length: usize,
     /// `dimensions->num_seqs`: the aligned sequences, without the query.
-    num_seqs: usize,
-    data: Vec<Vec<PsiMsaCell>>,
-    use_sequence: Vec<bool>,
+    pub(super) num_seqs: usize,
+    pub(super) data: Vec<Vec<PsiMsaCell>>,
+    pub(super) use_sequence: Vec<bool>,
 }
 
 impl PackedMsa {
@@ -73,21 +74,14 @@ impl PackedMsa {
     }
 }
 
-/// `_PSIMsaCell`: a cell with the extents of its aligned region.
-#[derive(Clone, Copy, Default)]
-struct MsaCell {
-    letter: u8,
-    is_aligned: bool,
-    left: i32,
-    right: i32,
-}
-
 /// `_PSIMsa`.
 pub(super) struct Msa {
     pub(super) query_length: usize,
     /// `dimensions->num_seqs` (`_PSIPackedMsaGetNumberOfAlignedSeqs`); `cell` has one more row.
     pub(super) num_seqs: usize,
-    cell: Vec<Vec<MsaCell>>,
+    /// The cells of `_PSIMsaCell` without their extents, which only the alignment blocks read
+    /// (`compute_alignment_blocks` takes them from the runs of aligned cells).
+    pub(super) cell: Vec<Vec<PsiMsaCell>>,
     pub(super) query: Vec<u8>,
     residue_counts: Vec<[u32; BLASTAA_SIZE]>,
     num_matching_seqs: Vec<u32>,
@@ -95,30 +89,19 @@ pub(super) struct Msa {
 
 impl Msa {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:325-385
-    // `_PSIAllocateMatrix` allocates with `calloc`: the rows not copied hold zeros.
-    pub(super) fn new(packed: &PackedMsa) -> Self {
+    // `_PSIMsaNew` copies the rows in use; the packed alignment is read no more after it, so they
+    // move here. `_PSIAllocateMatrix` allocates with `calloc`: the last row holds zeros.
+    pub(super) fn new(packed: PackedMsa) -> Self {
         let query_length = packed.query_length;
         let num_seqs = packed.number_of_aligned_seqs();
-        let mut cell = vec![vec![MsaCell::default(); query_length]; num_seqs + 1];
-        let mut ss = 0;
-        for (s, row) in packed.data.iter().enumerate() {
-            if !packed.use_sequence[s] {
-                continue;
-            }
-            for (p, packed_cell) in row.iter().enumerate() {
-                cell[ss][p] = MsaCell {
-                    letter: packed_cell.letter,
-                    is_aligned: packed_cell.is_aligned,
-                    left: -1,
-                    right: query_length as i32,
-                };
-            }
-            ss += 1;
-        }
         let query = packed.data[K_QUERY_INDEX]
             .iter()
             .map(|cell| cell.letter)
             .collect();
+        let mut cell = packed.data;
+        let mut used = packed.use_sequence.iter();
+        cell.retain(|_| used.next() == Some(&true));
+        cell.push(vec![PsiMsaCell::default(); query_length]);
         let mut msa = Self {
             query_length,
             num_seqs,
@@ -169,7 +152,7 @@ impl Msa {
 /// `_PSIAlignedBlock`.
 pub(super) struct AlignedBlock {
     /// `pos_extnt[i].left`, `pos_extnt[i].right` (`SSeqRange`, `Int4`).
-    pos_extnt: Vec<(i32, i32)>,
+    pub(super) pos_extnt: Vec<(i32, i32)>,
     /// `size` (`Uint4`).
     size: Vec<u32>,
 }
@@ -188,13 +171,13 @@ impl AlignedBlock {
 /// keep (`independent_observations`).
 pub(super) struct SequenceWeights {
     row_sigma: Vec<f64>,
-    norm_seq_weights: Vec<f64>,
-    sigma: Vec<f64>,
-    match_weights: Vec<[f64; BLASTAA_SIZE]>,
+    pub(super) norm_seq_weights: Vec<f64>,
+    pub(super) sigma: Vec<f64>,
+    pub(super) match_weights: Vec<[f64; BLASTAA_SIZE]>,
     pub(super) std_prob: [f64; BLASTAA_SIZE],
-    gapless_column_weights: Vec<f64>,
-    pos_distinct_distrib: Vec<[i32; EFFECTIVE_ALPHABET + 1]>,
-    pos_num_participating: Vec<i32>,
+    pub(super) gapless_column_weights: Vec<f64>,
+    pub(super) pos_distinct_distrib: Vec<[i32; EFFECTIVE_ALPHABET + 1]>,
+    pub(super) pos_num_participating: Vec<i32>,
 }
 
 impl SequenceWeights {
@@ -239,7 +222,11 @@ impl InternalPssm {
 // ---------------------------------------------------------------------------------------------
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:947-988
-pub(super) fn purge_biased_segments(msa: &mut PackedMsa) {
+pub(super) fn purge_biased_segments(msa: &mut PackedMsa, x_rows: bool) {
+    if x_rows {
+        super::x_purge_planes::purge_biased_segments(msa);
+        return;
+    }
     for s in K_QUERY_INDEX + 1..msa.num_seqs + 1 {
         purge_similar_alignments(msa, K_QUERY_INDEX, s, K_PSI_IDENTICAL);
     }
@@ -443,64 +430,41 @@ pub(super) fn validate_msa_structure_group(msa: &Msa) -> Result<(), PsiError> {
 // ---------------------------------------------------------------------------------------------
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:1306-1313
-pub(super) fn compute_alignment_blocks(msa: &mut Msa, aligned_blocks: &mut AlignedBlock) {
-    for s in K_QUERY_INDEX + 1..msa.num_seqs + 1 {
-        get_left_extents(&mut msa.cell[s]);
-        get_right_extents(&mut msa.cell[s]);
-        compute_position_extents(&msa.cell[s], aligned_blocks);
+pub(super) fn compute_alignment_blocks(msa: &Msa, aligned_blocks: &mut AlignedBlock) {
+    for row in &msa.cell[K_QUERY_INDEX + 1..msa.num_seqs + 1] {
+        compute_position_extents(row, aligned_blocks);
     }
     compute_aligned_region_lengths(msa, aligned_blocks);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:1330-1349
-fn get_left_extents(row: &mut [MsaCell]) {
-    if row.is_empty() {
-        return;
-    }
-    if row[0].is_aligned && row[0].letter != GAP {
-        row[0].left = 0;
-    }
-    for curr in 1..row.len() {
-        if !row[curr].is_aligned {
-            continue;
-        }
-        row[curr].left = if row[curr - 1].is_aligned {
-            row[curr - 1].left
-        } else {
-            curr as i32
-        };
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:1364-1383
-fn get_right_extents(row: &mut [MsaCell]) {
-    let Some(last) = row.len().checked_sub(1) else {
-        return;
-    };
-    if row[last].is_aligned && row[last].letter != GAP {
-        row[last].right = last as i32;
-    }
-    for curr in (0..last).rev() {
-        if !row[curr].is_aligned {
-            continue;
-        }
-        row[curr].right = if row[curr + 1].is_aligned {
-            row[curr + 1].right
-        } else {
-            curr as i32
-        };
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:1401-1417
+// `_PSIGetLeftExtents` gives every cell of a run of aligned cells the run's first position, and
+// `_PSIGetRightExtents` its last one. A run at the row's first (last) cell whose letter there is a
+// gap keeps the extent the alignment was made with, -1 (the query's length).
 // `PSI_IGNORE_GAPS_IN_COLUMNS` is not defined (blast_psi_priv.c:50).
-fn compute_position_extents(row: &[MsaCell], aligned_blocks: &mut AlignedBlock) {
-    for (i, cell) in row.iter().enumerate() {
-        if cell.is_aligned {
-            let extent = &mut aligned_blocks.pos_extnt[i];
-            extent.0 = extent.0.max(cell.left);
-            extent.1 = extent.1.min(cell.right);
+fn compute_position_extents(row: &[PsiMsaCell], aligned_blocks: &mut AlignedBlock) {
+    let mut start = 0;
+    for run in row.chunk_by(|a, b| a.is_aligned == b.is_aligned) {
+        let end = start + run.len();
+        if run[0].is_aligned {
+            let left = if start == 0 && row[0].letter == GAP {
+                -1
+            } else {
+                start as i32
+            };
+            let right = if end == row.len() && row[end - 1].letter == GAP {
+                end as i32
+            } else {
+                end as i32 - 1
+            };
+            for extent in &mut aligned_blocks.pos_extnt[start..end] {
+                extent.0 = extent.0.max(left);
+                extent.1 = extent.1.min(right);
+            }
         }
+        start = end;
     }
 }
 
@@ -540,10 +504,12 @@ pub(super) fn compute_sequence_weights(
     msa: &Msa,
     aligned_blocks: &AlignedBlock,
     nsg_compatibility_mode: bool,
+    x_rows: bool,
     seq_weights: &mut SequenceWeights,
 ) -> Result<(), PsiError> {
     let expected_num_matching_seqs = expected_matching_seqs(nsg_compatibility_mode);
     let mut aligned_seqs: Vec<usize> = Vec::with_capacity(msa.num_seqs + 1);
+    let mut x_terms = x_rows.then(|| WeightTerms::new(msa.query_length));
     for pos in 0..msa.query_length {
         if aligned_blocks.size[pos] == 0 || msa.num_matching_seqs[pos] <= expected_num_matching_seqs
         {
@@ -553,9 +519,19 @@ pub(super) fn compute_sequence_weights(
         if aligned_seqs.len() as u32 <= expected_num_matching_seqs {
             continue;
         }
-        seq_weights.norm_seq_weights.fill(0.0);
-        seq_weights.row_sigma.fill(0.0);
-        calculate_normalized_sequence_weights(msa, aligned_blocks, pos, &aligned_seqs, seq_weights);
+        if let Some(terms) = &mut x_terms {
+            terms.calculate(msa, aligned_blocks, pos, &aligned_seqs, seq_weights);
+        } else {
+            seq_weights.norm_seq_weights.fill(0.0);
+            seq_weights.row_sigma.fill(0.0);
+            calculate_normalized_sequence_weights(
+                msa,
+                aligned_blocks,
+                pos,
+                &aligned_seqs,
+                seq_weights,
+            );
+        }
         seq_weights.pos_num_participating[pos] = aligned_seqs.len() as i32;
         calculate_match_weights(msa, pos, &aligned_seqs, seq_weights);
     }

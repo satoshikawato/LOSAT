@@ -914,8 +914,9 @@ fn the_cut_counts_following_profiles_of_one_seq_id_as_one_where_they_are_copies(
         hsps: vec![hsp(1, 10, (1, 9), (1, 9))],
         best_evalue: 0.0,
     };
-    // The OIDs: rps_mini3v.00, rps_mini3v.01 and the profile of `mb`.
-    let (other, twin, bare) = (0, 1, 2);
+    // The OIDs, in the order of the volumes' names, not of `-db`: rps_mini3v.00, the profile of
+    // `mb`, rps_mini3v.01.
+    let (other, bare, twin) = (0, 1, 2);
     let report = || {
         let names = ["rps_mini3v.00", "rps_mini3v.01", "dup/mb"];
         let database = BlastxDatabase::open(
@@ -927,8 +928,8 @@ fn the_cut_counts_following_profiles_of_one_seq_id_as_one_where_they_are_copies(
         .unwrap();
         let db = database.x_seqdb();
         assert_eq!(
-            [other, twin, bare].map(|oid| db.erases_a_line_of_oid(oid).unwrap()),
-            [false, false, true]
+            [other, bare, twin].map(|oid| db.erases_a_line_of_oid(oid).unwrap()),
+            [false, true, false]
         );
         let mut lists = vec![Some(BlastpHitList {
             hsplist_count: 3,

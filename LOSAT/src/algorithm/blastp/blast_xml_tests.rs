@@ -78,7 +78,7 @@ fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
     let subjects = XmlSubjects::Database {
         ordinals: &[7],
         oids: crate::seqdb::OidMap::unrestricted(),
-        titles: SubjectTitles::Shared(&titles),
+        titles: SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
         taxids: &[],
         taxonomy: &[],
         length: &|_| 120,
@@ -229,7 +229,7 @@ fn a_held_report_s_hit_found_as_the_call_s_query_shows_that_query() {
     let subjects = XmlSubjects::Database {
         ordinals: &[7],
         oids: crate::seqdb::OidMap::unrestricted(),
-        titles: SubjectTitles::Shared(&titles),
+        titles: SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
         taxids: &[],
         taxonomy: &[],
         length: &|_| 120,

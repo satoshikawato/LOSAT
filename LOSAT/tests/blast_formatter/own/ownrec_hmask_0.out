@@ -1,0 +1,87 @@
+BLASTP (LOSAT {version})
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: ownmask
+Masked using: 'seg', options: 'window=12; locut=2.2; hicut=2.5'
+           2 sequences; 140 total letters
+
+
+
+Query= AAA00001.1 the query
+
+Length=70
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAA00001.1 the query                                                  107     1e-37
+AAA00002.1 relative                                                   100     8e-35
+
+
+>AAA00001.1 the query
+Length=70
+
+ Score = 107 bits (266),  Expect = 1e-37, Method: Compositional matrix adjust.
+ Identities = 70/70 (100%), Positives = 70/70 (100%), Gaps = 0/70 (0%)
+
+Query  1   GQQLSHSTGTTIAANWQDFIICQQYRCMVSSSSSPPPSSPPSSSPSSPPSENAFDEARGV  60
+           GQQLSHSTGTTIAANWQDFIICQQYRCMVSSSSSPPPSSPPSSSPSSPPSENAFDEARGV
+Sbjct  1   GQQLSHSTGTTIAANWQDFIICQQYRCMVSSSSSPPPSSPPSSSPSSPPSENAFDEARGV  60
+
+Query  61  MPSFGCSIDH  70
+           MPSFGCSIDH
+Sbjct  61  MPSFGCSIDH  70
+
+
+>AAA00002.1 relative
+Length=70
+
+ Score = 100 bits (248),  Expect = 8e-35, Method: Compositional matrix adjust.
+ Identities = 67/70 (96%), Positives = 67/70 (96%), Gaps = 0/70 (0%)
+
+Query  1   GQQLSHSTGTTIAANWQDFIICQQYRCMVSSSSSPPPSSPPSSSPSSPPSENAFDEARGV  60
+           GQQLSHSTGT   ANWQDFIICQQYRCMVSSSSSPPPSSPPSSSPSSPPSENAFDEARGV
+Sbjct  1   GQQLSHSTGTGGGANWQDFIICQQYRCMVSSSSSPPPSSPPSSSPSSPPSENAFDEARGV  60
+
+Query  61  MPSFGCSIDH  70
+           MPSFGCSIDH
+Sbjct  61  MPSFGCSIDH  70
+
+
+
+Lambda      K        H
+   0.310    0.123    0.386 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 7200
+
+
+  Database: ownmask
+  Masked using: 'seg', options: 'window=12; locut=2.2; hicut=2.5'
+    Posted date:  Jan 1, 2027  1:32 PM
+  Number of letters in database: 140
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

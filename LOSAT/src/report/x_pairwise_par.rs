@@ -1238,7 +1238,7 @@ pub(crate) fn read_sorted_hits<K: Copy>(
 pub(crate) enum SortReread<'a> {
     /// Each HSP is compared with the one before it (`hit_continues`): by these Seq-align ids
     /// (`PairwiseConfig::seq_align_ids`), or where there are none by the subjects' `rejoins`.
-    Read(&'a [(u32, crate::seqid::ParsedSeqId)]),
+    Read(&'a [super::pairwise::SeqAlignIds]),
     /// The sort's hits stand as they are: whatever order the sort gives them, reading them again
     /// by the Seq-align ids joins and parts none (`blast_formatter`'s plan,
     /// `IdMatches::regroup`), so nothing is compared.
@@ -1302,7 +1302,7 @@ impl SortReread<'_> {
 /// too: copies whose ids `Match` only in a chain (`pdb|1ABC|AA`, `pdb|1ABC|`, `pdb|1ABC|BB`) are
 /// two hits, each with its line and its heading, where the sort puts the last after the first.
 pub(crate) fn hit_continues(
-    seq_align_ids: &[(u32, crate::seqid::ParsedSeqId)],
+    seq_align_ids: &[super::pairwise::SeqAlignIds],
     (before, previous): HspOfSubject,
     (s_idx, next): HspOfSubject,
     rejoins: impl Fn(u32, u32) -> bool,
@@ -1441,6 +1441,13 @@ pub(crate) trait QuerySections: Sync {
     /// lookup throws (`alignment_end`): every program gives its own (review 3 of line DBID
     /// pfoff-3, L-1).
     fn view(&self) -> super::pairwise::PairwiseView;
+
+    /// The subject whose load shows subject `s_idx` of hit `key` of `group`, where the program
+    /// shows every hit as its own sequence: the copy that names the hit
+    /// (`QueryGroup::named_subject`); `s_idx` itself by default.
+    fn loaded_subject(&self, _group: &QueryGroup<'_>, _key: HitKey, s_idx: u32) -> u32 {
+        s_idx
+    }
 
     /// Whether the query's alignments are one section (`alignments`) in place of each subject's
     /// (`subject`): the query-anchored reports, outfmt 1 to 4 (`report::query_anchored`).
@@ -1671,9 +1678,10 @@ pub(crate) fn alignment_start<S: QuerySections, W: ReportWrite>(
     place: ReportHook<'_, '_, W>,
 ) -> io::Result<()> {
     let s_idx = group.subject(key);
+    let loaded = sections.loaded_subject(group, key, s_idx);
     if position > 0 || sections.html_links().is_none() {
         end_here(end, position)?;
-        place.load(s_idx, writer)?;
+        place.load(loaded, writer)?;
         return joined_loads(sections, group, key, writer, place);
     }
     let ncbirc = ReportPlace::Html(super::html_ids::HtmlPost::Ncbirc);
@@ -1681,10 +1689,10 @@ pub(crate) fn alignment_start<S: QuerySections, W: ReportWrite>(
         place.at(ncbirc, writer)?;
         html_links_densegs(sections, group, writer)?;
         end_here(end, position)?;
-        place.load(s_idx, writer)?;
+        place.load(loaded, writer)?;
     } else {
         end_here(end, position)?;
-        place.load(s_idx, writer)?;
+        place.load(loaded, writer)?;
         place.at(ncbirc, writer)?;
         html_links_densegs(sections, group, writer)?;
     }

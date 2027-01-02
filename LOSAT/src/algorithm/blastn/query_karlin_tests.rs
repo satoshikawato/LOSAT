@@ -1,5 +1,6 @@
 use super::*;
 use crate::core::blast_encoding::encode_iupac_to_blastna;
+use crate::utils::random_tests::Random;
 
 fn bits(block: Option<KarlinParams>) -> Option<[u64; 5]> {
     block.map(|b| [b.lambda, b.k, b.h, b.alpha, b.beta].map(f64::to_bits))
@@ -65,13 +66,8 @@ fn an_all_n_query_has_no_ungapped_block() {
 // between, and scores whose blocks NCBI cannot compute.
 #[test]
 fn a_kept_block_is_the_block_of_the_context_alone() {
-    let mut state = 0x9e37_79b9_7f4a_7c15u64;
-    let mut next = |below: u64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        (state >> 11) % below
-    };
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
+    let mut next = |below: u64| (random.next() >> 11) % below;
     let scores = [(1, -2), (2, -3), (1, -2), (5, -4), (1, -1), (4, -1)];
     let mut contexts: Vec<Vec<u8>> = Vec::new();
     for index in 0..240 {

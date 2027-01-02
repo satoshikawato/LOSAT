@@ -526,6 +526,10 @@ The files that still start `losat` themselves or declare an older helper directo
 so before `check_support_module.py` (a row of `run_checks.py`, compared with the base commit): it fails
 for any other, a new file or one that goes back.
 
+A unit test below `LOSAT/src/` draws its pseudorandom numbers from `crate::utils::random_tests::Random`
+(`Random::xorshift(seed)`, `xorshift_star`, `lcg`, `splitmix`); the same check fails for a file that gets a
+generator of its own.
+
 The tables of rows frozen from NCBI BLAST+ 2.17.0 that `masker_fixtures.rs` runs from `cases.tsv`
 (dustmasker, segmasker, windowmasker, convert2blastmask and blast_formatter) are one per program:
 `<program>/cases.tsv`, then each file `<program>/cases.d/<name>.tsv` in the byte order of the names, all

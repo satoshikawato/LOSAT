@@ -6,8 +6,9 @@
 //! ungapped kernels), aligns them on each profile's rows (`prelim.rs`, with PS4a's score-only
 //! gapped kernels), and its RPS traceback rescales each profile to the query's composition
 //! (`rescale.rs`) before aligning again and swapping the roles back (`traceback.rs`). The
-//! engine (`engine.rs`) runs every (query, volume) pair alone, the queries in parallel, and
-//! computes NCBI's per-batch Karlin-Altschul K of the outfmt 0 footers after.
+//! engine (`engine.rs`) runs every (query, volume) pair alone, the threads on ranges of the
+//! queries' diagonals and on profiles (`shares.rs`), and computes NCBI's per-batch Karlin-Altschul
+//! K of the outfmt 0 footers after.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1131-1158
 
@@ -21,6 +22,7 @@ pub(crate) mod rescale;
 pub(crate) mod scan;
 pub(crate) mod score_check;
 pub(crate) mod scoring;
+pub(crate) mod shares;
 pub(crate) mod traceback;
 pub(crate) mod unit_scoring;
 pub(crate) mod volumes;
@@ -45,7 +47,7 @@ use crate::core::blast_util::BLASTAA_SIZE;
 /// after the last row in the `.rps` file's mapping), and then past the pointer array: `past`
 /// (where `Lc` is above the rows) holds that row as NCBI reads it, which the extension scores
 /// (`PssmRows::past_end`; DECISIONS D1a4-9 of line RG), and the flag of LOSAT's refusal of the
-/// query batch (`prelim::RpsPrelim::search_frame`) where NCBI's read faults: a letter whose bytes
+/// query batch (`prelim::RpsPrelim::finish_chunk`) where NCBI's read faults: a letter whose bytes
 /// lie past the file's last page, or a step after that row (`Lc` of the rows plus 2 or more).
 #[derive(Clone, Copy)]
 pub(crate) struct RpsRows<'a> {
@@ -55,14 +57,14 @@ pub(crate) struct RpsRows<'a> {
 }
 
 /// What NCBI's extensions read past the rows where `Lc` is above them (`RpsRows::past`), one for
-/// each context of a volume's search.
+/// each range of a query's search.
 pub(crate) struct RpsPastRows<'a> {
     /// NCBI's row after the rows for each letter (`seqdb::rps::RpsVolumeFiles::row_after_rows`;
     /// `None` where its read faults).
     pub(crate) row: &'a [Option<i32>; BLASTAA_SIZE],
     /// `Lc`, NCBI's bound of the extensions to the right.
     pub(crate) concat_length: i32,
-    /// Set where an extension of the context reads what NCBI cannot (LOSAT's refusal of the
+    /// Set where an extension of the range reads what NCBI cannot (LOSAT's refusal of the
     /// batch).
     pub(crate) overran: std::sync::atomic::AtomicBool,
 }
@@ -81,11 +83,9 @@ impl<'a> RpsRows<'a> {
 /// the extensions (`len` is the slice's length, no second value) and there is no step past them
 /// (`PssmRows::past_end` is `None`), so the word finders' loops instantiated with it are those
 /// of a search without `Lc`: no code of the step, and one value fewer to keep in the loops.
-/// `wordfinder::word_finder` scans with it in every search whose `Lc` is the rows' count (every
+/// `wordfinder::search_range` scans with it in every search whose `Lc` is the rows' count (every
 /// database but one whose alias file's `LENGTH` and `NSEQ` give another `Lc`), and with `RpsRows`
-/// (the bound and the step) out of line otherwise (`wordfinder::word_finder_sliding_other`): one
-/// generic scan, the same function wherever both are valid. The full-table finder and the
-/// multi-pass fallback (a scan of more than `MAX_SCAN_HITS` hits) read `RpsRows` in every search.
+/// (the bound and the step) out of line otherwise.
 #[derive(Clone, Copy)]
 pub(crate) struct RpsRowsWhole<'a> {
     rows: &'a [[i32; BLASTAA_SIZE]],

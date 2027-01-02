@@ -230,15 +230,14 @@ fn a_record_with_the_querys_id_shows_its_own_database_masks() {
     let _ = std::fs::remove_dir_all(home);
 }
 
-// LOSAT_X_BNDECODE (`src/seqdb/volume.rs` `x_blastna_by_byte`): a database sequence's BLASTNA
-// letters made four bases per stored byte give the reports of the decode one base at a time
-// (`LOSAT_X_BNDECODE=0`), for the whole decode of the preliminary search and, with
-// `LOSAT_X_BNTBRANGE=0`, of the traceback, and for the traceback's decode of ranges (the default
-// for a sequence of 1 MiB or more). The database is EDL933 (5.5 Mb, 2,466 ambiguity runs of 11
+// A database sequence's BLASTNA letters (`src/seqdb/volume.rs` `x_nucleotide_blastna_of`,
+// `x_nucleotide_blastna_ranges_in`): the traceback's decode of ranges (the default for a sequence
+// of 1 MiB or more), from the file or from the sequence read whole, gives the report of its whole
+// decode (`LOSAT_X_BNTBRANGE=0`). The database is EDL933 (5.5 Mb, 2,466 ambiguity runs of 11
 // codes, as makeblastdb stores them); the queries are its letters around 24 of those runs, the
 // runs written as `A`, so the alignments cross them and `sseq` prints their codes.
 #[test]
-fn the_by_byte_decode_gives_the_reports_of_the_decode_by_base() {
+fn the_decode_of_the_ranges_gives_the_report_of_the_whole_decode() {
     let dir = temp_dir("decode");
     let (letters, db) = edl933(&dir);
     let runs: Vec<usize> = letters
@@ -291,8 +290,8 @@ fn the_by_byte_decode_gives_the_reports_of_the_decode_by_base() {
     let search = |vars: &[(&str, &str)]| search_with(vars, &[], "1");
     let mut reports = Vec::new();
     for whole in [&[][..], &[("LOSAT_X_BNTBRANGE", "0")][..]] {
-        let by_byte = search(whole);
-        let rows = String::from_utf8(by_byte.clone()).unwrap();
+        let report = search(whole);
+        let rows = String::from_utf8(report.clone()).unwrap();
         assert!(rows.lines().count() >= 24, "{whole:?}: {rows}");
         let sseq: String = rows
             .lines()
@@ -302,13 +301,7 @@ fn the_by_byte_decode_gives_the_reports_of_the_decode_by_base() {
             sseq.bytes().any(|letter| !b"ACGT-".contains(&letter)),
             "{whole:?}: no ambiguity code in sseq"
         );
-        let mut off = whole.to_vec();
-        off.push(("LOSAT_X_BNDECODE", "0"));
-        assert!(
-            search(&off) == by_byte,
-            "{whole:?}: LOSAT_X_BNDECODE=0 differs"
-        );
-        reports.push(by_byte);
+        reports.push(report);
     }
     // The ranges (the default: EDL933 is longer than the 1 Mi bases of `x_tb_range_min`) decode
     // the runs already read; the whole decode of `LOSAT_X_BNTBRANGE=0` gives the same report.

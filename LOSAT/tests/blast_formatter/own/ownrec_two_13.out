@@ -1,0 +1,495 @@
+
+@OUT@/o 71
+{
+	"BlastJSON": [
+		{"File": "o_1.json" },
+		{"File": "o_2.json" }
+	]
+}
+@OUT@/o_1.json 8185
+{
+  "BlastOutput2": {
+    "report": {
+      "program": "psiblast",
+      "version": "PSIBLAST (LOSAT {version})",
+      "reference": "Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001), \"Improving the accuracy of PSI-BLAST protein database searches with composition-based statistics and other refinements\", Nucleic Acids Res. 29:2994-3005.",
+      "search_target": {
+        "db": "db/ownrec"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "qa",
+              "query_title": "first title",
+              "query_len": 30,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gb|AAA00099.1|",
+                      "accession": "AAA00099",
+                      "title": "the query in the database"
+                    }
+                  ],
+                  "len": 30,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 62.003,
+                      "score": 149,
+                      "evalue": 4.00434e-21,
+                      "identity": 30,
+                      "positive": 30,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "INPFHCDFITHPORSRPSWHPDSIAKTQSP",
+                      "hseq": "INPFHCDFITHPORSRPSWHPDSIAKTQSP",
+                      "midline": "INPFHCDFITHPORSRPSWHPDSIAKTQSP"
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "gb|AAA00001.1|",
+                      "accession": "AAA00001",
+                      "title": "relative 1"
+                    }
+                  ],
+                  "len": 30,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 46.9802,
+                      "score": 110,
+                      "evalue": 3.69348e-15,
+                      "identity": 23,
+                      "positive": 23,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "INPFHCDFITHPORSRPSWHPDSIAKTQSP",
+                      "hseq": "INIQHCDFCTHPARSRPSWHPFSQAKTQMP",
+                      "midline": "IN  HCDF THP RSRPSWHP S AKTQ P"
+                    }
+                  ]
+                },
+                {
+                  "num": 3,
+                  "description": [
+                    {
+                      "id": "gb|AAA00002.1|",
+                      "accession": "AAA00002",
+                      "title": "relative 2"
+                    }
+                  ],
+                  "len": 30,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 40.817,
+                      "score": 94,
+                      "evalue": 1.30302e-12,
+                      "identity": 20,
+                      "positive": 22,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "INPFHCDFITHPORSRPSWHPDSIAKTQSP",
+                      "hseq": "INWFSCGFITHPARSCHSYYTDDIAKTQSP",
+                      "midline": "IN F C FITHP RS  S++ D IAKTQSP"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 3,
+                "db_len": 90,
+                "hsp_len": 2,
+                "eff_space": 2352,
+                "kappa": -1,
+                "lambda": -1,
+                "entropy": -1
+              }
+            }
+          },
+          {
+            "iter_num": 2,
+            "search": {
+              "query_id": "qa",
+              "query_title": "first title",
+              "query_len": 30,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gb|AAA00002.1|",
+                      "accession": "AAA00002",
+                      "title": "relative 2"
+                    }
+                  ],
+                  "len": 30,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 47.0169,
+                      "score": 110,
+                      "evalue": 3.97486e-15,
+                      "identity": 20,
+                      "positive": 22,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "INPFHCDFITHPORSRPSWHPDSIAKTQSP",
+                      "hseq": "INWFSCGFITHPARSCHSYYTDDIAKTQSP",
+                      "midline": "IN F C FITHP RS  S++ D IAKTQSP"
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "gb|AAA00001.1|",
+                      "accession": "AAA00001",
+                      "title": "relative 1"
+                    }
+                  ],
+                  "len": 30,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 43.1649,
+                      "score": 100,
+                      "evalue": 1.47547e-13,
+                      "identity": 23,
+                      "positive": 23,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "INPFHCDFITHPORSRPSWHPDSIAKTQSP",
+                      "hseq": "INIQHCDFCTHPARSRPSWHPFSQAKTQMP",
+                      "midline": "IN  HCDF THP RSRPSWHP S AKTQ P"
+                    }
+                  ]
+                },
+                {
+                  "num": 3,
+                  "description": [
+                    {
+                      "id": "gb|AAA00099.1|",
+                      "accession": "AAA00099",
+                      "title": "the query in the database"
+                    }
+                  ],
+                  "len": 30,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 42.3945,
+                      "score": 98,
+                      "evalue": 2.44552e-13,
+                      "identity": 30,
+                      "positive": 30,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "INPFHCDFITHPORSRPSWHPDSIAKTQSP",
+                      "hseq": "INPFHCDFITHPORSRPSWHPDSIAKTQSP",
+                      "midline": "INPFHCDFITHPORSRPSWHPDSIAKTQSP"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 3,
+                "db_len": 90,
+                "hsp_len": 2,
+                "eff_space": 2352,
+                "kappa": -1,
+                "lambda": -1,
+                "entropy": -1
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}
+
+@OUT@/o_2.json 8187
+{
+  "BlastOutput2": {
+    "report": {
+      "program": "psiblast",
+      "version": "PSIBLAST (LOSAT {version})",
+      "reference": "Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001), \"Improving the accuracy of PSI-BLAST protein database searches with composition-based statistics and other refinements\", Nucleic Acids Res. 29:2994-3005.",
+      "search_target": {
+        "db": "db/ownrec"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "qa",
+              "query_title": "second title",
+              "query_len": 30,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gb|AAA00099.1|",
+                      "accession": "AAA00099",
+                      "title": "the query in the database"
+                    }
+                  ],
+                  "len": 30,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 61.6178,
+                      "score": 148,
+                      "evalue": 6.07972e-21,
+                      "identity": 29,
+                      "positive": 29,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "INPFHCDFITHPWRSRPSWHPDSIAKTQSP",
+                      "hseq": "INPFHCDFITHPORSRPSWHPDSIAKTQSP",
+                      "midline": "INPFHCDFITHP RSRPSWHPDSIAKTQSP"
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "gb|AAA00001.1|",
+                      "accession": "AAA00001",
+                      "title": "relative 1"
+                    }
+                  ],
+                  "len": 30,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 46.2098,
+                      "score": 108,
+                      "evalue": 7.62658e-15,
+                      "identity": 23,
+                      "positive": 23,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "INPFHCDFITHPWRSRPSWHPDSIAKTQSP",
+                      "hseq": "INIQHCDFCTHPARSRPSWHPFSQAKTQMP",
+                      "midline": "IN  HCDF THP RSRPSWHP S AKTQ P"
+                    }
+                  ]
+                },
+                {
+                  "num": 3,
+                  "description": [
+                    {
+                      "id": "gb|AAA00002.1|",
+                      "accession": "AAA00002",
+                      "title": "relative 2"
+                    }
+                  ],
+                  "len": 30,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 39.6614,
+                      "score": 91,
+                      "evalue": 3.35086e-12,
+                      "identity": 20,
+                      "positive": 22,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "INPFHCDFITHPWRSRPSWHPDSIAKTQSP",
+                      "hseq": "INWFSCGFITHPARSCHSYYTDDIAKTQSP",
+                      "midline": "IN F C FITHP RS  S++ D IAKTQSP"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 3,
+                "db_len": 90,
+                "hsp_len": 2,
+                "eff_space": 2352,
+                "kappa": -1,
+                "lambda": -1,
+                "entropy": -1
+              }
+            }
+          },
+          {
+            "iter_num": 2,
+            "search": {
+              "query_id": "qa",
+              "query_title": "second title",
+              "query_len": 30,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gb|AAA00002.1|",
+                      "accession": "AAA00002",
+                      "title": "relative 2"
+                    }
+                  ],
+                  "len": 30,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 45.8224,
+                      "score": 107,
+                      "evalue": 1.14689e-14,
+                      "identity": 20,
+                      "positive": 22,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "INPFHCDFITHPWRSRPSWHPDSIAKTQSP",
+                      "hseq": "INWFSCGFITHPARSCHSYYTDDIAKTQSP",
+                      "midline": "IN F C FITHP RS  S++ D IAKTQSP"
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "gb|AAA00001.1|",
+                      "accession": "AAA00001",
+                      "title": "relative 1"
+                    }
+                  ],
+                  "len": 30,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 41.9704,
+                      "score": 97,
+                      "evalue": 3.9416e-13,
+                      "identity": 23,
+                      "positive": 23,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "INPFHCDFITHPWRSRPSWHPDSIAKTQSP",
+                      "hseq": "INIQHCDFCTHPARSRPSWHPFSQAKTQMP",
+                      "midline": "IN  HCDF THP RSRPSWHP S AKTQ P"
+                    }
+                  ]
+                },
+                {
+                  "num": 3,
+                  "description": [
+                    {
+                      "id": "gb|AAA00099.1|",
+                      "accession": "AAA00099",
+                      "title": "the query in the database"
+                    }
+                  ],
+                  "len": 30,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 41.5852,
+                      "score": 96,
+                      "evalue": 5.18714e-13,
+                      "identity": 29,
+                      "positive": 29,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "INPFHCDFITHPWRSRPSWHPDSIAKTQSP",
+                      "hseq": "INPFHCDFITHPORSRPSWHPDSIAKTQSP",
+                      "midline": "INPFHCDFITHP RSRPSWHPDSIAKTQSP"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 3,
+                "db_len": 90,
+                "hsp_len": 2,
+                "eff_space": 2352,
+                "kappa": -1,
+                "lambda": -1,
+                "entropy": -1
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

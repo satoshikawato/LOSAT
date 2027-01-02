@@ -1,8 +1,7 @@
 //! No NCBI counterpart: the lane operations of the vector forms (`x_scan_byte_vector.rs`), once per
 //! target under the same names. x86_64: AVX2 and POPCNT. aarch64: NEON. wasm32: simd128. An
 //! operation on 32 bytes is one AVX2 register or two of the others' 16 bytes. The pairs, indexes and
-//! list entries written are the same values on all; `put_cell`'s fourth pair, which is not part of
-//! the result, is not.
+//! list entries written are the same values on all.
 //!
 //! Every function: the CPU has the vector forms (`vector_detected`), and its pointers have what it
 //! reads or writes there.
@@ -120,12 +119,12 @@ mod imp {
         );
         s
     }
-    /// Writes four pairs at `d` in one store, `[e0, s, e1, s, e2, s, e2, s]` from the cell
+    /// Writes four pairs at `d` in one store, `[e0, s, e1, s, e2, s, num_used, s]` from the cell
     /// `[num_used, e0, e1, e2]` and the subject offset `s`.
     #[target_feature(enable = "avx2")]
     #[inline]
     pub unsafe fn put_cell(d: *mut BlastOffsetPair, cell: *const BackboneCell, s: Offsets) {
-        let order = _mm256_setr_epi32(1, 0, 2, 0, 3, 0, 3, 0);
+        let order = _mm256_setr_epi32(1, 0, 2, 0, 3, 0, 0, 0);
         let c = _mm256_broadcastsi128_si256(_mm_loadu_si128(cell as *const __m128i));
         let v = _mm256_blend_epi32::<0xAA>(_mm256_permutevar8x32_epi32(c, order), s);
         _mm256_storeu_si256(d as *mut __m256i, v);
@@ -365,14 +364,14 @@ mod imp {
     pub unsafe fn offsets_at(at: *const u32) -> Offsets {
         v128_load32_splat(at)
     }
-    /// Writes four pairs at `d`, `[e0, s, e1, s, e2, s, e2, s]` from the cell
+    /// Writes four pairs at `d`, `[e0, s, e1, s, e2, s, num_used, s]` from the cell
     /// `[num_used, e0, e1, e2]` and the subject offset `s`.
     #[inline(always)]
     pub unsafe fn put_cell(d: *mut BlastOffsetPair, cell: *const BackboneCell, s: Offsets) {
         let c = v128_load(cell.cast());
         let d = d.cast::<v128>();
         v128_store(d, u32x4_shuffle::<1, 4, 2, 5>(c, s));
-        v128_store(d.add(1), u32x4_shuffle::<3, 6, 3, 7>(c, s));
+        v128_store(d.add(1), u32x4_shuffle::<3, 6, 0, 7>(c, s));
     }
     /// `s_off` for `put_four`.
     #[inline(always)]

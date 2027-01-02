@@ -2,7 +2,7 @@
 //! letters (`QueryLetters`: a FASTA record's, or the Bioseq's of a PSSM query), how a query row's
 //! lower case reads (`QueryCase`), the positives of two rows (`display_positives`), the
 //! columns whose `-` is a residue (`stored_gap_columns`, `shown_gap_columns`), the letters that
-//! a row shows of a subject's holder (`shown_subject_row`, `shown_subject_letter`), and a row's
+//! a row shows of a subject's holder (`shown_subject_row`), and a row's
 //! letters as the text of the reports (`row_text`).
 //!
 //! NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:116-121
@@ -429,17 +429,6 @@ pub(crate) fn shown_subject_row(
     }
     push(first, at);
     row
-}
-
-/// The letter that a plus-strand row shows of a subject at `position` (0-based) of the letters
-/// `holder` of its Bioseq ([`shown_subject_row`]'s plus-strand rule): the letter, or past the end
-/// of a holder shorter than the subject's aligned range, `gap`. A protein row reads its subject
-/// letter by letter through this (BLASTX's rows; BLASTP's rebuild the whole holder,
-/// `blastp::blast_engine::report_prep::HeldLetters`); a subject's own letters always reach the
-/// row's end.
-#[inline]
-pub(crate) fn shown_subject_letter(holder: &[u8], position: usize, gap: u8) -> u8 {
-    holder.get(position).copied().unwrap_or(gap)
 }
 
 // No NCBI counterpart: a row becomes its `String` in its own buffer, with no copy and no

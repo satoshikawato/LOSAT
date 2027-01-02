@@ -39,17 +39,20 @@
 # xp3v01.phr, .pin, .pdb and .pos (series D, item D1b-2): rps_mini3v.01 made from profile 102 under ref|XP_000102.1|
 #   (below; the other files of that build are the same as rps_mini3v.01's), the second of three volumes searched bare
 #   (`rps-gz:rps_mini3v!01.phr=xp3v01.phr.gz...@om3vrps`).
+# id102v02.phr, .pdb and .pos (line OWN-BX): the headers of rps_mini3v.02 with profile 103 under the id of volume 01's profile,
+#   gnl|CDD|102, the files that makeblastdb -parse_seqids writes differently for that id: two profiles of two volumes under one id
+#   (`rps-gz:rps_mini3v!02.phr=id102v02.phr.gz!02.pdb=id102v02.pdb.gz!02.pos=id102v02.pos.gz`, rows db.rpstbn.sameid.*).
 # tx3v00..02.{phr,pin,pot,ptf} (line PS, PS15b-2): rps_mini3v.00 to .02 made as below with makeprofiledb -taxid 9606,
 #   10090 and 562 (`rps-gz:rps_mini3v!00.phr=tx3v00.phr.gz...`, row db.ps15b2.rps.tax3v.18).
 #
 # rps_wide and the .loo rps_wide_ug.loo (series PR, item PS12m): one profile of 133,000 columns (f101 tiled 700 times by
 #   build_wide.py, version 5, gnl|CDD|901) with makeprofiledb -threshold 20 -force, so that its table holds the nine words that
-#   match exactly (700 hits each, one per tile): 65 buckets of 2,048 rows, a cell's hits in all of them, in both groups of
-#   LOSAT's scan (64 buckets and one). Its .freq is left out (the rows use -comp_based_stats 0). rps_wide_tiled.freq (line RL4 item
+#   match exactly (700 hits each, one per tile): 65 buckets of 2,048 rows, a cell's hits in all of them, in every range of
+#   diagonals of LOSAT's search (`rps_search::wordfinder`). Its .freq is left out (the rows use -comp_based_stats 0). rps_wide_tiled.freq (line RL4 item
 #   aux-k-zero-search) is a .freq for it, f101's rows of rps_mini.freq tiled 700 times (build_wide.py tile-freq), for the rows
 #   that put it in place (`rps-gz:rps_wide!freq=rps_wide_tiled.freq.gz`). rps_wide_ug.loo is its table with
 #   the hits of those nine cells not in ascending order (reversed, rotated, first and last swapped; build_wide.py), which
-#   makeprofiledb never writes: the cell-order read of a table like it would lose hits of the later group.
+#   makeprofiledb never writes: the cell-order read of a table like it would lose hits of the later ranges.
 #
 # rps_odd_* (series PR, item PS10e): three profiles at most each, whose `.psq` letters (their `.pin` length L_pin) differ
 #   from their `.rps` columns L_rps, as makeprofiledb writes them for a scored profile whose seq-data is nucleotide-coded or

@@ -138,26 +138,25 @@ Length=450
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-NP_800001.1 C line                                                    318     3e-118
+NP_800001.1 A record                                                  318     3e-118
 BBB00001.1 B record                                                   314     1e-116
 CCC00001.1 C record                                                   310     4e-115
 
 
->CCC00001.1 C record
- NP_800001.1 C line
+>NP_800001.1 A record
 Length=150
 
  Score = 318 bits (815),  Expect = 3e-118, Method: Compositional matrix adjust.
- Identities = 148/150 (99%), Positives = 148/150 (99%), Gaps = 0/150 (0%)
+ Identities = 150/150 (100%), Positives = 150/150 (100%), Gaps = 0/150 (0%)
  Frame = +1
 
 Query  1    MKKVWIGCDMCPYWISKQPCTNGNTCTPFCREMTNRDEEHYPQGDVPSPQCFQGLIMWMM  180
-            MKKVWIGCDMCPYWISKQPCTNGNTCTPFC EMTNRDEEHYPQGDVPSPQCFQGLIMWMM
-Sbjct  1    MKKVWIGCDMCPYWISKQPCTNGNTCTPFCWEMTNRDEEHYPQGDVPSPQCFQGLIMWMM  60
+            MKKVWIGCDMCPYWISKQPCTNGNTCTPFCREMTNRDEEHYPQGDVPSPQCFQGLIMWMM
+Sbjct  1    MKKVWIGCDMCPYWISKQPCTNGNTCTPFCREMTNRDEEHYPQGDVPSPQCFQGLIMWMM  60
 
 Query  181  SFLQVSAKRVKTYWMMINHLTPVGWLNAWSKPFNHRLATLRKCDHTIYRPRRLLYNNQDD  360
-            SFLQVSAKRVKTYWMMINHLTPVGWLNAWSKPFNHRLATL KCDHTIYRPRRLLYNNQDD
-Sbjct  61   SFLQVSAKRVKTYWMMINHLTPVGWLNAWSKPFNHRLATLWKCDHTIYRPRRLLYNNQDD  120
+            SFLQVSAKRVKTYWMMINHLTPVGWLNAWSKPFNHRLATLRKCDHTIYRPRRLLYNNQDD
+Sbjct  61   SFLQVSAKRVKTYWMMINHLTPVGWLNAWSKPFNHRLATLRKCDHTIYRPRRLLYNNQDD  120
 
 Query  361  WPWWNFKRHEDYHAPCFEPNMFWWFANETY  450
             WPWWNFKRHEDYHAPCFEPNMFWWFANETY
@@ -165,12 +164,12 @@ Sbjct  121  WPWWNFKRHEDYHAPCFEPNMFWWFANETY  150
 
 
  Score = 20.8 bits (42),  Expect = 0.021, Method: Compositional matrix adjust.
- Identities = 18/65 (28%), Positives = 29/65 (45%), Gaps = 18/65 (28%)
+ Identities = 19/65 (29%), Positives = 30/65 (46%), Gaps = 18/65 (28%)
  Frame = -1
 
 Query  315  MITFTQSSQTMIKRFRPSIQPTNRSQMINH-HPISF-NTFSRNLQKRHHPHNQTLKTLRR  142
-            M++F Q S   +K +           MINH  P+ + N +S+       P N  L TL +
-Sbjct  59   MMSFLQVSAKRVKTYW---------MMINHLTPVGWLNAWSK-------PFNHRLATLWK  102
+            M++F Q S   +K +           MINH  P+ + N +S+       P N  L TLR+
+Sbjct  59   MMSFLQVSAKRVKTYW---------MMINHLTPVGWLNAWSK-------PFNHRLATLRK  102
 
 Query  141  RNITL  127
              + T+

@@ -249,7 +249,7 @@ fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
         in_pssm: None,
         dropped: None,
     };
-    let reports = section.reports(&batches, &[], scope_records, (&[], None));
+    let reports = section.reports(&batches, &[], scope_records, &[]);
     assert!(reports.psi_round.is_none());
     assert!(reports.xml2_carries.is_some());
 }

@@ -9906,6 +9906,16 @@ struct RunLookups {
 }
 
 impl TaxdbRun {
+    /// The sequences that the first format's run record registered, in order.
+    #[cfg(test)]
+    pub(crate) fn loaded(&self) -> Vec<u32> {
+        self.loaded
+            .of(crate::report::db_subject::FormatAnswers::FIRST)
+            .read()
+            .expect("the run's record")
+            .registered_sequences()
+    }
+
     /// The run of the application `app` (NCBI's lower-case name), whose posts all carry its
     /// prefix, also where the search it runs is another program's; an empty `app`, one that sets
     /// no prefix (blast_formatter), whose posts carry none (`ncbi_exception::post_line`).

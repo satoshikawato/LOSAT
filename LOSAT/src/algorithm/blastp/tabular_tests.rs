@@ -575,7 +575,7 @@ fn the_slen_of_a_subject_whose_load_throws_reads_the_domain_database_first() {
                 spec,
                 "DELTABLAST",
                 None,
-                subjects.light_length(spec),
+                spec.light_length(),
             )
             .unwrap();
         values.length
@@ -699,7 +699,7 @@ fn the_slen_of_a_light_row_is_the_subjects_own_whatever_the_domain_database_hold
                     held: None,
                     rows_query: None,
                 };
-                let light = subjects.light_length(spec);
+                let light = spec.light_length();
                 for round in [None, Some(1), Some(2), Some(3)] {
                     let values = subjects.values(0, 0, None, spec, "DELTABLAST", round, light);
                     let slen = values.unwrap().length;
@@ -924,7 +924,7 @@ fn an_occurrence_reads_the_throws_of_its_own_query() {
                 &spec,
                 BlastpApp::Psiblast.name(),
                 Some(1),
-                subjects.light_length(&spec),
+                spec.light_length(),
             )
             .unwrap();
         let stopped = format!("{:?}", subjects.stopped_subject(row, 0, false));

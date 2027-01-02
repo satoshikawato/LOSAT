@@ -507,11 +507,11 @@ impl BlastpDatabase {
     pub(super) fn note_call_loads<'s, I: IntoIterator<Item = shared::PrefetchSubject<'s>>>(
         &self,
         (answer, batch): (usize, usize),
+        own: impl FnOnce() -> I,
         (held, order): (
             &[&crate::report::db_subject::HeldLoad],
             Option<crate::report::db_subject::WalkIds>,
         ),
-        own: impl FnOnce() -> I,
     ) {
         self.taxdb
             .note_loaded_with(answer, batch, own, (held, order));
@@ -4852,10 +4852,6 @@ impl ListedTitles<'_> {
                             None => first = Some(record),
                             Some(_) => others.push(record),
                         }
-                    }
-                    // No load of this call gave the other sequence: a call before did.
-                    if let Some((_, Some(shown))) = refused_before {
-                        return Err(refuse_shown(shown));
                     }
                     self.keep_shown(
                         &mut shown_records,

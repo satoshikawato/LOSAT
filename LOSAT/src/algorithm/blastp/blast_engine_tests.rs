@@ -4150,7 +4150,7 @@ fn a_batch_holders_record_is_read_by_the_pairs_of_its_batches_queries() {
     let (letters, records) = report_prep::HeldLetters::batch_pairs(
         &hit_lists,
         (&scoped, &scope_reports),
-        &report_prep::BioseqReads::new(&[], None, [(2, 0), (5, 1)].into_iter()),
+        &report_prep::BioseqReads::new(&[], [(2, 0), (5, 1)].into_iter()),
         |rank, ordinal, end| {
             reads.push((rank, ordinal, end));
             Ok(encode_protein_sequence(&vec![b'A'; end]))
@@ -4214,10 +4214,9 @@ fn a_holders_letters_reach_the_hsps_of_every_subject_of_its_bioseq() {
     // the reports of query 0 (to residues 4 and 3) and of all (to residues 7 and 3).
     let own = [10, 11, 12, 13, 14, 15];
     let ends = |held: &[(usize, u32)], queries: std::ops::Range<usize>| {
-        let reads = report_prep::BioseqReads::new(&own, None, held.iter().copied());
+        let reads = report_prep::BioseqReads::new(&own, held.iter().copied());
         let ends = reads.ends(std::iter::once(&hit_lists[queries]));
-        let ends = ends.into_iter().map(|((_, ordinal), end)| (ordinal, end));
-        ends.collect::<Vec<_>>()
+        ends.into_iter().collect::<Vec<_>>()
     };
     // Another sequence for each: each to its own subject's end.
     assert_eq!(ends(&[(2, 1), (5, 0)], 0..4), [(0, 3), (1, 7)]);
@@ -4245,7 +4244,7 @@ fn the_tables_read_a_batch_holder_by_the_pairs_of_its_batches_queries() {
     let pairs = report_prep::HeldLetters::batch_pairs(
         &hit_lists,
         (&scoped, &scope_reports),
-        &report_prep::BioseqReads::new(&[], None, [(2, 0), (5, 1)].into_iter()),
+        &report_prep::BioseqReads::new(&[], [(2, 0), (5, 1)].into_iter()),
         |_, _, end| Ok(encode_protein_sequence(&vec![b'A'; end])),
     )
     .unwrap();

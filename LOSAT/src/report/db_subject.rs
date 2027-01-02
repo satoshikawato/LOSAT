@@ -2696,6 +2696,24 @@ impl WalkedState {
 }
 
 impl ScopeRecord {
+    #[cfg(test)]
+    pub fn registered_sequences(&self) -> Vec<u32> {
+        let mut ordinals: Vec<u32> = self
+            .ids
+            .entries
+            .keys()
+            .filter_map(|&handle| match self.ids.held(handle) {
+                Held::Present(registrant) | Held::Maybe(registrant) => {
+                    Some(registrant.sequence.ordinal())
+                }
+                Held::Absent => None,
+            })
+            .collect();
+        ordinals.sort_unstable();
+        ordinals.dedup();
+        ordinals
+    }
+
     /// Records whether the run keeps one scope across batches (`Some(false)` drops earlier
     /// batches' scope places on every new batch; `Some(true)` or `None` keeps run-wide scope).
     pub fn set_keeps_scope(&mut self, keeps: Option<bool>) {
@@ -15381,6 +15399,16 @@ impl HitLoads {
 /// from line DBID hlb step 2b on ([`ScopeLoads`], [`HitLoads::record_scopes`]), the writers from
 /// its later steps; the per-subject answers are the call's record.
 impl HitLoads {
+    #[cfg(test)]
+    pub fn made(&self) -> &[HeldMade] {
+        &self.made
+    }
+
+    #[cfg(test)]
+    pub fn carried(&self, place: usize) -> HitLoad {
+        self.carried.get(place).copied().unwrap_or_default()
+    }
+
     /// The scope of the call's walk that the report `report` is of ([`CallScopes`]): the
     /// scopes that the walk empties at a batch change (NCBI's `ResetScopeHistory`,
     /// `ScopeWalk::enter`), counted from the first report's, 0. Every report's is 0 where the

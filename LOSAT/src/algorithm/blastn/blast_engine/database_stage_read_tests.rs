@@ -588,7 +588,7 @@ fn units_of_a_sequence_give_the_list_of_the_whole_sequence() {
                 prelim_qe: at + letters as i32,
                 prelim_ss: from,
                 prelim_se: from + letters,
-                prelim_score: 60 + random.below(400) as i32,
+                prelim_score: 60 + random.below(400),
                 seed_qs: at,
                 seed_ss: from,
                 prelim_evalue: 0.0,

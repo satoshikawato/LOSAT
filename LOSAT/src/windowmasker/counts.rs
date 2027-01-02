@@ -19,7 +19,7 @@ use crate::ncbi_app::files::{
 use crate::ncbi_app::Diag;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::seqmasks_io::bdb_reader::{unset_seq_entry, SeqEntryAsked};
-use crate::seqmasks_io::run::post_read_texts;
+use crate::seqmasks_io::run::{post_read_texts, report, Failure};
 use crate::utils::os_bytes::path_from_bytes;
 use crate::utils::winmask::{
     convert_counts, generate, CountsFormat, CountsWriter, FinalizeError, GenCountsSettings,
@@ -29,8 +29,7 @@ use crate::utils::winmask::{
 use super::checkdup::check_duplicates;
 use super::ids::IdLists;
 use super::work::{
-    database_source, fasta_source, open_counts, report, unsupported, winmask_failure, Failure,
-    Record, SequenceSource,
+    database_source, fasta_source, open_counts, winmask_failure, Record, SequenceSource,
 };
 
 /// Where the counts go (`CSeqMaskerOstat`'s stream).
@@ -82,7 +81,7 @@ fn open_sink<'o>(
             files,
         )))),
         Ok(Created::Stdout) => Ok(Sink::Out(standard_output_file(stdout, files))),
-        Ok(Created::Refused(reason)) => Err(Failure::Refused(unsupported(&reason))),
+        Ok(Created::Refused(reason)) => Err(Failure::Unsupported(reason)),
         Err(_) => Ok(Sink::Lost),
     }
 }
@@ -104,7 +103,7 @@ fn finalize(writer: CountsWriter, sink: &mut Sink<'_>, diag: &mut Diag) -> Resul
     }
     result.map_err(|error| match error {
         FinalizeError::Ncbi(exception) => Failure::Ncbi(exception),
-        FinalizeError::Refused(what) => Failure::Refused(unsupported(&what)),
+        FinalizeError::Refused(what) => Failure::Unsupported(what),
         FinalizeError::ClosedPipe => Failure::ClosedPipe,
     })
 }
@@ -220,7 +219,7 @@ impl GenomeInput<'_, '_, '_> {
             let database = self.database;
             let result = (|| -> Result<(), Failure> {
                 while let Some(record) = source.next_record(self.diag)? {
-                    post_read_texts::<Failure>(&record.texts, self.diag)?;
+                    post_read_texts(&record.texts, self.diag)?;
                     // NCBI reference (598d8ae6): c++/src/algo/winmask/win_mask_util.cpp:191-205
                     // `CInputBioseq_CI` asks each Seq-entry of a database for its Bioseq: the
                     // empty one of an OID without a Bioseq ends the run there (`-mk_counts` and
@@ -280,19 +279,17 @@ pub(super) fn mk_counts(
     out: &mut dyn Write,
     diag: &mut Diag,
 ) -> i32 {
-    match mk_counts_run(args, settings, lists, out, diag) {
-        Ok(status) => status,
-        Err(failure) => report(failure, diag),
-    }
+    report(mk_counts_run(args, settings, lists, out, diag), diag)
 }
 
 /// The refusal of `-mk_counts` before it reads its input (LOSAT Web's validation too,
 /// `app::check`): `-infmt seqids`, whose sequences NCBI fetches over the network.
 pub(super) fn check_mk_counts(args: &Args) -> Result<(), Failure> {
     if args.value("infmt") == Some("seqids") {
-        return Err(Failure::Refused(unsupported(
-            "-mk_counts with -infmt seqids (NCBI BLAST+ fetches each sequence from NCBI over the network)",
-        )));
+        return Err(Failure::Unsupported(
+            "-mk_counts with -infmt seqids (NCBI BLAST+ fetches each sequence from NCBI over the network)"
+                .to_string(),
+        ));
     }
     Ok(())
 }
@@ -378,7 +375,7 @@ fn make_counts(
     generate(&gen_settings, &mut source, &mut writer).map_err(|error| match error {
         GenError::Source(failure) => failure,
         GenError::EmptyGenome(exception) => Failure::Ncbi(exception),
-        GenError::Refused(what) => Failure::Refused(unsupported(&what)),
+        GenError::Refused(what) => Failure::Unsupported(what),
     })?;
     drop(source);
     finalize(writer, &mut sink, diag)?;
@@ -414,10 +411,7 @@ fn input_name_exception(line: u32) -> NcbiException {
 /// NCBI reference (598d8ae6): c++/src/app/winmasker/win_mask_app.cpp:121-140
 /// NCBI reference (598d8ae6): c++/src/algo/winmask/win_mask_counts_converter.cpp:85-136
 pub(super) fn convert(args: &Args, out: &mut dyn Write, diag: &mut Diag) -> i32 {
-    match convert_run(args, out, diag) {
-        Ok(status) => status,
-        Err(failure) => report(failure, diag),
-    }
+    report(convert_run(args, out, diag), diag)
 }
 
 fn convert_run(args: &Args, out: &mut dyn Write, diag: &mut Diag) -> Result<i32, Failure> {
@@ -429,11 +423,11 @@ fn convert_run(args: &Args, out: &mut dyn Write, diag: &mut Diag) -> Result<i32,
 fn convert_failure(file: &str, error: WinMaskError) -> Failure {
     match error {
         WinMaskError::PctLine { .. } => {
-            Failure::Refused(unsupported(&format!("-convert of {file}: {error};")))
+            Failure::Unsupported(format!("-convert of {file}: {error};"))
         }
-        WinMaskError::UnitSize { unit } => Failure::Refused(unsupported(&format!(
+        WinMaskError::UnitSize { unit } => Failure::Unsupported(format!(
             "-convert of {file}, whose units of {unit} letters NCBI BLAST+ converts without an error while its reverse complement of a unit shifts the 32-bit unit by 32 bits or more (undefined behaviour in C++),"
-        ))),
+        )),
         error => winmask_failure(file, error),
     }
 }

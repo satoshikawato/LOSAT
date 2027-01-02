@@ -3,17 +3,14 @@
 
 use crate::ncbi_app::files::{open_input_file, Cin, OutputFile};
 use crate::ncbi_app::Diag;
-use crate::ncbi_exception::{err_post_x, NcbiException};
 use crate::seqdb::mask::FilterProgram;
 use crate::seqdb::SeqType;
 use crate::seqid::ParsedSeqId;
-use crate::seqmasks_io::bdb_reader::{
-    prints_title, unset_seq_entry, BdbError, MaskBdbReader, SeqEntryAsked,
-};
+use crate::seqmasks_io::bdb_reader::{prints_title, unset_seq_entry, MaskBdbReader, SeqEntryAsked};
 use crate::seqmasks_io::run::{
-    finish, post_read_texts, serial_write_failure, write_failure, RunFailure,
+    database_failure, finish, post_read_texts, serial_write_failure, Failure,
 };
-use crate::seqmasks_io::writer::{MaskWriter, MaskedBioseq, Serial, WriteError};
+use crate::seqmasks_io::writer::{MaskWriter, MaskedBioseq, Serial};
 
 use super::masker::dust_masks_skip_ns;
 
@@ -50,53 +47,6 @@ pub(super) struct Record {
     pub texts: Vec<String>,
 }
 
-/// How a run stops early.
-pub(super) enum Failure {
-    /// An NCBI exception that leaves `Run`: reported by `NCBI_REPORT_EXCEPTION_X` (subcode 16,
-    /// title "Application's execution failed"), exit status 3.
-    Ncbi(NcbiException),
-    /// A `std::exception` that leaves `Run`: posted by `ERR_POST_X` (subcode 7) as "Application's
-    /// execution failed: " and `e.what()`, exit status 3.
-    Std(String),
-    /// A case LOSAT does not reproduce.
-    Refused(String),
-    /// A `CArgException` of `AsInputFile` in `Run` (the reader's report of it).
-    Arg(crate::ncbi_app::args::ArgException),
-    /// A write found the pipe closed where SIGPIPE ends NCBI's process (`OutputFile::closed`): the
-    /// run ends at once; the stop's status is 0, and the run's end makes it `BLAST failed to write
-    /// output`, exit status 6 (`StreamEnd::Closed`, Q-RGT-PIPE=A, 2026-12-04).
-    ClosedPipe,
-}
-
-impl From<WriteError> for Failure {
-    fn from(error: WriteError) -> Self {
-        write_failure(error, super::PROGRAM)
-    }
-}
-
-impl RunFailure for Failure {
-    fn refused(message: String) -> Self {
-        Failure::Refused(message)
-    }
-
-    fn closed_pipe() -> Self {
-        Failure::ClosedPipe
-    }
-
-    fn std_exception(what: String) -> Self {
-        Failure::Std(what)
-    }
-
-    fn stops_writing(&self) -> bool {
-        matches!(self, Failure::Refused(_) | Failure::ClosedPipe)
-    }
-}
-
-/// LOSAT's refusal of `what` (a noun phrase).
-pub(super) fn unsupported(what: &str) -> String {
-    crate::seqmasks_io::run::unsupported(what, super::PROGRAM)
-}
-
 /// `CMaskReader::GetNextSequence` of a source of sequences.
 pub(super) trait SequenceSource {
     fn next_record(&mut self) -> Result<Option<Record>, Failure>;
@@ -104,37 +54,6 @@ pub(super) trait SequenceSource {
     /// (`MaskBdbReader::take_cerr`); none for FASTA.
     fn take_cerr(&self) -> Vec<Vec<u8>> {
         Vec::new()
-    }
-}
-
-/// What the application posts and returns for a failure: the diagnostic lines and the exit
-/// status, or LOSAT's refusal.
-pub(super) enum Report {
-    Posts { lines: Vec<u8>, status: i32 },
-    Refused(String),
-    Arg(crate::ncbi_app::args::ArgException),
-}
-
-// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:708-734 (AppMain's handlers of `Run`)
-// (`NCBI_USE_ERRCODE_X` of ncbiapp.cpp is `Corelib_App`, 106.)
-/// The report of `failure`.
-pub(super) fn report(failure: Failure) -> Report {
-    match failure {
-        Failure::Ncbi(exception) => Report::Posts {
-            lines: exception.report_default_ex(106, 16, "Application's execution failed"),
-            status: 3,
-        },
-        Failure::Std(what) => Report::Posts {
-            lines: err_post_x(106, 7, &format!("Application's execution failed: {what}"))
-                .into_bytes(),
-            status: 3,
-        },
-        Failure::Refused(reason) => Report::Refused(reason),
-        Failure::Arg(error) => Report::Arg(error),
-        Failure::ClosedPipe => Report::Posts {
-            lines: Vec::new(),
-            status: 0,
-        },
     }
 }
 
@@ -192,7 +111,7 @@ pub(super) fn run(
     // A failed write leaves NCBI's stream bad, and the text writers go on silently (exit 0):
     // `out` drops the bytes after the first failed write.
     let result = source.and_then(|source| masks_of_input(options, source, &mut writer, out, diag));
-    finish(writer, out, diag, result, options.outfmt, super::PROGRAM)
+    finish(writer, out, diag, result, options.outfmt)
 }
 
 /// The reader of `-in` (`reader`).
@@ -235,7 +154,7 @@ fn masks_of_input(
         let Some(record) = next? else {
             break;
         };
-        post_read_texts::<Failure>(&record.texts, diag)?;
+        post_read_texts(&record.texts, diag)?;
         if record.iupac.is_empty() {
             continue;
         }
@@ -250,7 +169,7 @@ fn masks_of_input(
             protein: false,
         };
         writer.print(&seq, &mask, options.parse_seqids, out, diag)?;
-        serial_write_failure::<Failure>(out, options.outfmt, super::PROGRAM)?;
+        serial_write_failure(out, options.outfmt)?;
     }
     Ok(())
 }
@@ -271,55 +190,28 @@ fn reader<'a>(
             let input = open_input_file("in", options.input, stdin).map_err(Failure::Arg)?;
             super::fasta::source(input, options.parse_seqids)
         }
-        b"blastdb" => Ok(Box::new(DatabaseSource::open(
-            &crate::utils::os_bytes::os_str_bytes(options.input),
-            options.database,
-            prints_title(options.outfmt),
-        )?)),
+        b"blastdb" => {
+            let reader = MaskBdbReader::open(
+                &crate::utils::os_bytes::os_str_bytes(options.input),
+                SeqType::Nucleotide,
+                options.database,
+                prints_title(options.outfmt),
+                super::PROGRAM,
+            );
+            Ok(Box::new(reader.map_err(database_failure)?))
+        }
         _ => Err(Failure::Std("Unknown input format".to_string())),
     }
 }
 
-/// `CMaskBDBReader` of `name`, a nucleotide database (`seqmasks_io::bdb_reader`).
-struct DatabaseSource {
-    reader: MaskBdbReader,
-}
-
-impl DatabaseSource {
-    fn open(
-        name: &[u8],
-        database: crate::blastinput::ncbi_environment::DatabaseSettings<'_>,
-        title_printed: bool,
-    ) -> Result<Self, Failure> {
-        let reader = MaskBdbReader::open(
-            name,
-            SeqType::Nucleotide,
-            database,
-            title_printed,
-            super::PROGRAM,
-        )
-        .map_err(database_failure)?;
-        Ok(DatabaseSource { reader })
-    }
-}
-
-/// An error of the database reader, reported as `AppMain` reports an exception of `Run`
-/// (`report`), or LOSAT's refusal.
-fn database_failure(error: BdbError) -> Failure {
-    match error {
-        BdbError::Ncbi(exception) => Failure::Ncbi(exception),
-        BdbError::Refused(reason) => Failure::Refused(reason),
-        BdbError::Unsupported(what) => Failure::Refused(unsupported(&what)),
-    }
-}
-
-impl SequenceSource for DatabaseSource {
+/// `CMaskBDBReader` of a nucleotide database.
+impl SequenceSource for MaskBdbReader {
     fn take_cerr(&self) -> Vec<Vec<u8>> {
-        self.reader.take_cerr()
+        MaskBdbReader::take_cerr(self)
     }
 
     fn next_record(&mut self) -> Result<Option<Record>, Failure> {
-        let record = self.reader.next_record().map_err(database_failure)?;
+        let record = MaskBdbReader::next_record(self).map_err(database_failure)?;
         // NCBI reference (598d8ae6): c++/src/app/dustmasker/dust_mask_app.cpp:292-296
         // dustmasker asks each Seq-entry for its Bioseq set: the empty one of an OID without a
         // Bioseq ends the run there, after the output of the earlier sequences (probes

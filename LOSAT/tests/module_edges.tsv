@@ -176,7 +176,6 @@ dbindex	writedb	code
 dustmasker	blastinput	code
 dustmasker	cli	test
 dustmasker	ncbi_app	code
-dustmasker	ncbi_exception	code
 dustmasker	ncbi_version	test
 dustmasker	report	code
 dustmasker	seqdb	code

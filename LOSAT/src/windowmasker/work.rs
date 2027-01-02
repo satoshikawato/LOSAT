@@ -9,17 +9,17 @@ use std::sync::Arc;
 use crate::algorithm::common::database::TaxdbRun;
 use crate::ncbi_app::files::OutputFile;
 use crate::ncbi_app::Diag;
-use crate::ncbi_exception::{err_post_x, NcbiException, ThrowSite};
+use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::seqdb::mask::FilterProgram;
 use crate::seqdb::SeqType;
 use crate::seqid::accguide::SeqIdWarning;
 use crate::seqid::ParsedSeqId;
-use crate::seqmasks_io::bdb_reader::{prints_title, BdbError, MaskBdbReader};
+use crate::seqmasks_io::bdb_reader::{prints_title, MaskBdbReader};
 use crate::seqmasks_io::fasta_reader::{MaskFastaReader, MaskReadError};
 use crate::seqmasks_io::run::{
-    finish, post_read_texts, serial_write_failure, write_failure, RunFailure,
+    database_failure, finish, post_read_texts, read_failure, serial_write_failure, Failure,
 };
-use crate::seqmasks_io::writer::{MaskWriter, MaskedBioseq, Serial, WriteError};
+use crate::seqmasks_io::writer::{MaskWriter, MaskedBioseq, Serial};
 use crate::sequence::title::get_title_without_source;
 use crate::utils::winmask::{MaskerParams, PctSettings, SeqMasker, UnitCounts, WinMaskError};
 use crate::writedb::fasta_source::reader::ReaderWarning;
@@ -55,74 +55,6 @@ pub(super) struct Record {
     pub get_title: Option<Vec<u8>>,
     pub iupac: Vec<u8>,
     pub texts: Vec<String>,
-}
-
-/// How a run stops early.
-pub(super) enum Failure {
-    /// An NCBI exception that leaves `Run`: reported by `NCBI_REPORT_EXCEPTION_X` (subcode 16,
-    /// title "Application's execution failed"), exit status 3.
-    Ncbi(NcbiException),
-    /// A `std::exception` that leaves `Run`: posted by `ERR_POST_X` (subcode 7), exit status 3.
-    Std(String),
-    /// A case LOSAT does not reproduce.
-    Refused(String),
-    /// A `CArgException` thrown in `Run` (`AsOutputFile`).
-    Arg(crate::ncbi_app::args::ArgException),
-    /// A write found the pipe closed where SIGPIPE ends NCBI's process.
-    ClosedPipe,
-}
-
-impl From<WriteError> for Failure {
-    fn from(error: WriteError) -> Self {
-        write_failure(error, super::PROGRAM)
-    }
-}
-
-impl RunFailure for Failure {
-    fn refused(message: String) -> Self {
-        Failure::Refused(message)
-    }
-
-    fn closed_pipe() -> Self {
-        Failure::ClosedPipe
-    }
-
-    fn std_exception(what: String) -> Self {
-        Failure::Std(what)
-    }
-
-    fn stops_writing(&self) -> bool {
-        matches!(self, Failure::Refused(_) | Failure::ClosedPipe)
-    }
-}
-
-/// LOSAT's refusal of `what` (a noun phrase).
-pub(super) fn unsupported(what: &str) -> String {
-    crate::seqmasks_io::run::unsupported(what, super::PROGRAM)
-}
-
-// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:708-734 (AppMain's handlers of `Run`)
-/// Writes the report of `failure` to the diagnostics; the exit status.
-pub(super) fn report(failure: Failure, diag: &mut Diag) -> i32 {
-    match failure {
-        Failure::Ncbi(exception) => {
-            diag.write_text(&exception.report_default_ex(
-                106,
-                16,
-                "Application's execution failed",
-            ));
-            3
-        }
-        Failure::Std(what) => {
-            diag.write_text(
-                err_post_x(106, 7, &format!("Application's execution failed: {what}")).as_bytes(),
-            );
-            3
-        }
-        Failure::Refused(reason) => diag.refuse(&reason),
-        Failure::Arg(error) => diag.run_arg_exception(error),
-        Failure::ClosedPipe => 0,
-    }
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/winmask/win_mask_config.cpp:486-506
@@ -206,16 +138,14 @@ pub(super) fn database_source(
     database: crate::blastinput::ncbi_environment::DatabaseSettings<'_>,
     title_printed: bool,
 ) -> Result<Box<dyn SequenceSource>, Failure> {
-    Ok(Box::new(DatabaseSource::open(
+    let reader = MaskBdbReader::open(
         name,
+        SeqType::Nucleotide,
         database,
         title_printed,
-    )?))
-}
-
-/// A failed read of `-in`: the `std::ios_base::failure` of NCBI's stream.
-fn read_failure(error: std::io::Error) -> Failure {
-    crate::seqmasks_io::run::read_failure(error, super::PROGRAM)
+        super::PROGRAM,
+    );
+    Ok(Box::new(reader.map_err(database_failure)?))
 }
 
 struct FastaSource<R: Read> {
@@ -243,14 +173,14 @@ impl<R: Read> SequenceSource for FastaSource<R> {
             closed = diag.closed();
         });
         if closed {
-            return Err(Failure::closed_pipe());
+            return Err(Failure::ClosedPipe);
         }
         let record = record.map_err(|error| match error {
             MaskReadError::Ncbi(exception) => Failure::Ncbi(exception),
             MaskReadError::Read(error) => read_failure(error),
             MaskReadError::OutOfMemory => Failure::Std("std::bad_alloc".to_string()),
             MaskReadError::Std(what) => Failure::Std(what),
-            MaskReadError::Refused(what) => Failure::Refused(unsupported(&what)),
+            MaskReadError::Refused(what) => Failure::Unsupported(what),
             MaskReadError::SeqMap { error, .. } => {
                 Failure::Ncbi(crate::seqmasks_io::fasta_reader::seq_map_exception(error))
             }
@@ -282,45 +212,13 @@ pub(super) fn post_seq_id_warning(diag: &mut Diag, warning: &SeqIdWarning) {
     diag.post_bytes(&line)
 }
 
-/// `CMaskBDBReader` of `name`, a nucleotide database (`seqmasks_io::bdb_reader`).
-struct DatabaseSource {
-    reader: MaskBdbReader,
-}
-
-impl DatabaseSource {
-    fn open(
-        name: &[u8],
-        database: crate::blastinput::ncbi_environment::DatabaseSettings<'_>,
-        title_printed: bool,
-    ) -> Result<Self, Failure> {
-        let reader = MaskBdbReader::open(
-            name,
-            SeqType::Nucleotide,
-            database,
-            title_printed,
-            super::PROGRAM,
-        )
-        .map_err(database_failure)?;
-        Ok(DatabaseSource { reader })
-    }
-}
-
-/// An error of the database reader, reported as `AppMain` reports an exception of `Run`, or
-/// LOSAT's refusal.
-fn database_failure(error: BdbError) -> Failure {
-    match error {
-        BdbError::Ncbi(exception) => Failure::Ncbi(exception),
-        BdbError::Refused(reason) => Failure::Refused(reason),
-        BdbError::Unsupported(what) => Failure::Refused(unsupported(&what)),
-    }
-}
-
-impl SequenceSource for DatabaseSource {
+/// `CMaskBDBReader` of a nucleotide database.
+impl SequenceSource for MaskBdbReader {
     fn next_record(&mut self, diag: &mut Diag) -> Result<Option<Record>, Failure> {
         // The lines of the open (`MaskBdbReader::take_cerr`: the constructor's build) are written
         // at the source's first read, which follows its open.
-        let record = self.reader.next_record();
-        diag.cerr_lines(self.reader.take_cerr());
+        let record = MaskBdbReader::next_record(self);
+        diag.cerr_lines(self.take_cerr());
         let record = record.map_err(database_failure)?;
         Ok(record.map(|record| Record {
             ids: record.ids,
@@ -334,15 +232,15 @@ impl SequenceSource for DatabaseSource {
     }
 
     fn make_titles(&mut self) {
-        self.reader.ask_get_title();
+        self.ask_get_title();
     }
 
     fn taxonomy(&self) -> Option<&TaxdbRun> {
-        Some(self.reader.taxonomy())
+        Some(MaskBdbReader::taxonomy(self))
     }
 
     fn follow_taxonomy_of(&mut self, previous: &TaxdbRun) {
-        self.reader.follow_taxonomy_of(previous);
+        MaskBdbReader::follow_taxonomy_of(self, previous);
     }
 }
 
@@ -395,7 +293,7 @@ pub(super) fn run(
             0,
         ),
     };
-    finish(writer, out, diag, result, options.outfmt, super::PROGRAM)?;
+    finish(writer, out, diag, result, options.outfmt)?;
     Ok(status)
 }
 
@@ -482,10 +380,10 @@ pub(super) fn winmask_failure(file: &str, error: WinMaskError) -> Failure {
         WinMaskError::BadIndex { .. } => {
             Failure::Ncbi(NcbiException::new(BAD_INDEX, error.to_string()))
         }
-        WinMaskError::PctLine { .. } => Failure::Refused(unsupported(&format!("{file}: {error};"))),
-        _ => Failure::Refused(unsupported(&format!(
+        WinMaskError::PctLine { .. } => Failure::Unsupported(format!("{file}: {error};")),
+        _ => Failure::Unsupported(format!(
             "{file}, which gives an error that NCBI BLAST+ does not report as such ({error}),"
-        ))),
+        )),
     }
 }
 
@@ -502,7 +400,7 @@ fn mask_input(
     let masker = masker(options, diag)?;
     let mut duster = options.dust_level.map(SDustMasker::new);
     while let Some(record) = source.next_record(diag)? {
-        post_read_texts::<Failure>(&record.texts, diag)?;
+        post_read_texts(&record.texts, diag)?;
         if record.iupac.is_empty() || !lists.consider(&record) {
             continue;
         }
@@ -526,7 +424,7 @@ fn mask_input(
             protein: false,
         };
         writer.print(&seq, &mask, options.parse_seqids, out, diag)?;
-        serial_write_failure::<Failure>(out, options.outfmt, super::PROGRAM)?;
+        serial_write_failure(out, options.outfmt)?;
     }
     Ok(())
 }

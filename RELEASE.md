@@ -178,33 +178,10 @@ python LOSAT/tests/audit_tblastx_v010.py \
 
 ## Artifact Gate
 
-Run `.github/workflows/release-readiness.yml` manually on the branch whose head is
-the exact committed candidate SHA (`--ref <branch> -f candidate_sha=<SHA>`; the
-workflow checks out the dispatched commit and fails early when it is not the
-candidate). Leave `run_integrated_certification` false unless the post-merge
-gate identifies an output-affecting runtime/build/contract change after the
-certified lineage.
-
-The workflow must finish with one `LOSAT-v0.1.0-rc-<SHA>` handoff artifact. It
-contains:
-
-- native archives for Linux x64, Windows x64, macOS arm64, and macOS x64;
-- the serial `wasm32-wasip1` command artifact;
-- the Cargo source package produced by the package/publish dry runs;
-- `SHA256SUMS`, per-artifact metadata, `RC-HANDOFF.json`, and
-  `RC-HANDOFF.md`.
-
-The workflow verifies exact source ancestry and CERT_TOOLCHAIN identity,
-records candidate-specific binary and archive hashes, inspects target
-architecture, extracts every binary archive, performs `--version` and
-representative BLASTP smoke checks, and installs/smokes the source package in a
-clean temporary location. Historical certification binary hashes remain
-provenance identities, not cross-runner byte-equality gates; the metadata
-records whether a candidate build happens to match them. Signing and
-notarization remain explicitly unperformed.
-
-Record the workflow run URL and generated `RC-HANDOFF.json` with the release
-review. Do not edit an artifact or checksum after the workflow creates it.
+The workflow that built the v0.1.0 artifacts (`.github/workflows/release-readiness.yml`) and its assembler
+(`LOSAT/tests/prepare_release_candidate_v010.py`) are at the tag `v0.2.0`; `release-candidate.yml` and
+`prepare_release_candidate.py` took their place for v0.3.0. The [v0.1.0 release record](docs/release/v0.1.0.md)
+says what the workflow built and checked.
 
 ## Release source
 

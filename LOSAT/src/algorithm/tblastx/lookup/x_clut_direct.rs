@@ -3134,15 +3134,8 @@ fn x_try_build_flat_by_buckets(
 // NCBI allocates a zeroed table for each query chunk and frees it with the chunk. Buffer reuse only:
 // the kept pv is cleared and zero-filled as calloc gives it; the kept starts and hits, every entry of
 // which the bucket fill writes before any is read, are only sized (`x_sized_on`).
-/// EXPERIMENT (LOSAT_X_BXCLUTPOOL): whether BLASTX builds its flat compressed tables on vectors kept
-/// between builds. Every thread that built a table kept a table's worth and its build's record of
-/// the appends in its glibc arena after they were freed, about 20 MiB per thread on a split query.
-pub(crate) fn x_bx_clut_pool() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BXCLUTPOOL"))
-}
-
-/// No NCBI counterpart: the vectors of a flat table kept for the next build (LOSAT_X_BXCLUTPOOL).
+/// The vectors of a flat table, kept for BLASTX's next build. Freed, a table's worth stayed in the
+/// glibc arena of each thread that had built one, about 20 MiB per thread on a split query.
 #[derive(Default)]
 struct XFlatTableVectors<H = i32> {
     starts: Vec<u32>,
@@ -3271,7 +3264,7 @@ fn x_mapped_entries<T>() -> usize {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1217-1219 (`finalize`)
-// Buffer reuse (LOSAT_X_BPLKPAHEAD, LOSAT_X_BXCLUTPOOL): the PV array is zeroed as `calloc` zeroes
+// Buffer reuse (LOSAT_X_BPLKPAHEAD, BLASTX's pool): the PV array is zeroed as `calloc` zeroes
 // NCBI's.
 /// `vector` cleared and zero-filled to `n` entries (as calloc gives them: a build ahead's,
 /// `XFlatSpare::x_room_for`, or a lent set's); one short of room is replaced by a zeroed one of `n`
@@ -3353,7 +3346,7 @@ fn x_room_keeps(vector: &Vec<i32>, n: usize) -> bool {
     vector.capacity() >= n
 }
 
-// No NCBI counterpart: buffer reuse (LOSAT_X_BXCLUTPOOL); NCBI frees the vectors.
+// No NCBI counterpart: buffer reuse; NCBI frees the vectors.
 /// Keeps the vectors of a flat `table` for the next pooled build (the table is left empty), if a set
 /// is lent ([`XFlatPool`]); otherwise the table keeps them.
 pub(crate) fn x_give_back_flat(table: &mut XFlatCompressedLookup<u16>) {
@@ -3396,7 +3389,7 @@ fn x_take_arena_sized<T>(vector: &mut Vec<T>) -> Vec<T> {
 /// What the record fill (`x_buckets_with`) gets besides its inputs.
 #[derive(Clone, Copy, Default)]
 struct XRecordFill<'a> {
-    /// LOSAT_X_BXCLUTPOOL: the table on vectors kept between builds.
+    /// BLASTX: the table on vectors kept between builds.
     pooled: bool,
     /// The most appends the build makes, as its caller counted them (0 where it did not): the
     /// record's first block at one part holds no more.
@@ -6079,15 +6072,14 @@ impl XSink for XBucketChunks {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1168-1175 (see
 // `x_try_build_flat_by_buckets`)
-/// BLASTX's bucket fill: `x_buckets_on`'s table with `u16` offsets, with `pooled` on vectors kept
-/// between builds (`LOSAT_X_BXCLUTPOOL`), in `parts` (`x_bx_buckets_with`). `WORD` is the word
-/// length (`x_bx_build_compressed_lookup`'s), a constant of the instance down to the neighbouring
-/// words (`XQueryWord`).
+/// BLASTX's bucket fill: `x_buckets_on`'s table with `u16` offsets, on vectors kept between builds
+/// (`XFlatPool`), in `parts` (`x_bx_buckets_with`). `WORD` is the word length
+/// (`x_bx_build_compressed_lookup`'s), a constant of the instance down to the neighbouring words
+/// (`XQueryWord`).
 fn x_bx_buckets_on<const WORD: usize>(
     scaled_threshold: i32,
     query: &[u8],
     locations: &[(i32, i32)],
-    pooled: bool,
     parts: usize,
 ) -> XBucketBuild<u16> {
     x_bx_buckets_with::<_, u16, [u8; WORD], X_COUNT_CHUNK>(
@@ -6096,7 +6088,7 @@ fn x_bx_buckets_on<const WORD: usize>(
         scaled_threshold,
         query,
         locations,
-        pooled,
+        true,
         parts,
         None,
         |word| word.try_into().expect("a word of the word length"),
@@ -6296,7 +6288,7 @@ fn x_bucket_pieces(parts: usize) -> usize {
 // NCBI builds a query chunk's table on one thread before the search threads start
 // (c++/src/algo/blast/api/prelim_stage.cpp:145-188 starts them for the search).
 /// BLASTX's bucket fill: `x_buckets_with`'s table with offsets of type `H`, the words of `scores`,
-/// with `pooled` on vectors kept between builds (`LOSAT_X_BXCLUTPOOL`), its chunks cut from mapped
+/// with `pooled` on vectors kept between builds (`XFlatPool`), its chunks cut from mapped
 /// arenas kept between builds (`X_BX_ARENAS`). An offset above a cell's
 /// index in its bucket no longer fits 32 bits of a `u16` table's hits, so there is no packed copy of
 /// the appends in `hits`: each append goes as it is made to its bucket's chunks (`XBucketChunks`),
@@ -7624,7 +7616,7 @@ pub(crate) fn x_bp_build_compressed_lookup_of(
 // `x_tbn_build_compressed_lookup`)
 /// BLASTX's compressed lookup table: `x_tbn_build_compressed_lookup`'s with `u16` offsets
 /// (`x_bx_buckets_on`; the count-and-fill builder's table narrowed with LOSAT_X_BPFFILL off),
-/// on vectors kept between builds with `LOSAT_X_BXCLUTPOOL` (`blastx::seed::Lookup`'s drop gives
+/// on vectors kept between builds (`XFlatPool`; `blastx::seed::Lookup`'s drop gives
 /// them back). A query of more than `X_U16_LETTERS` letters gets `x_tbn_build_compressed_lookup`'s
 /// table, also on kept vectors. One instance per word length `WORD` (`-word_size` 5 to 7, chosen
 /// once per query batch by `blastx::seed`), so that the bucket fill's walk of the neighbouring
@@ -7643,20 +7635,13 @@ pub(crate) fn x_bx_build_compressed_lookup<const WORD: usize>(
 ) -> Option<Result<XBxCompressedLookup, NativeError>> {
     let word_size = WORD;
     if query.len() > X_U16_LETTERS {
-        return x_build_compressed_on(
-            word_size,
-            scaled_threshold,
-            query,
-            locations,
-            x_bx_clut_pool(),
-            parts,
-        )
-        .map(|built| {
-            built.map(|table| match table {
-                XCompressedLookup::Reference(table) => XBxCompressedLookup::Reference(table),
-                XCompressedLookup::Flat(table) => XBxCompressedLookup::Wide(table),
-            })
-        });
+        return x_build_compressed_on(word_size, scaled_threshold, query, locations, true, parts)
+            .map(|built| {
+                built.map(|table| match table {
+                    XCompressedLookup::Reference(table) => XBxCompressedLookup::Reference(table),
+                    XCompressedLookup::Flat(table) => XBxCompressedLookup::Wide(table),
+                })
+            });
     }
     let reference = || {
         try_build_blosum62_compressed_lookup(word_size, scaled_threshold, query, locations)
@@ -7667,9 +7652,8 @@ pub(crate) fn x_bx_build_compressed_lookup<const WORD: usize>(
     }
     // The bucket fill in `parts`, and where it declines the count-and-fill builder's table in
     // `parts` (`x_flat_in_parts`; 1: on this thread), on the pool's vectors.
-    let pooled = x_bx_clut_pool();
     let bucket = if x_bpffill_on() {
-        x_bx_buckets_on::<WORD>(scaled_threshold, query, locations, pooled, parts)
+        x_bx_buckets_on::<WORD>(scaled_threshold, query, locations, parts)
     } else {
         XBucketBuild::Declined
     };
@@ -7682,7 +7666,7 @@ pub(crate) fn x_bx_build_compressed_lookup<const WORD: usize>(
             query,
             locations,
             parts,
-            pooled,
+            true,
         )
         .unwrap_or_else(|| {
             x_try_build_flat_in_chunks(
@@ -7708,8 +7692,8 @@ pub(crate) fn x_bx_build_compressed_lookup<const WORD: usize>(
 // (c++/src/algo/blast/api/prelim_stage.cpp:145-188 starts them for the search).
 /// Item SC9b (2) of line NP: the count-and-fill builder's table of `matrix`'s words built by `parts`
 /// tasks of the pool the build runs on (`x_clut_par::x_try_build_flat_in_parts`, the same table slot
-/// for slot), with offsets of type `H` written by the stripes and, with `pooled`
-/// (`LOSAT_X_BXCLUTPOOL`), on vectors the pool of BLASTX's tables lends: a BLASTX unit under the cap
+/// for slot), with offsets of type `H` written by the stripes and, with `pooled`, on vectors the pool
+/// of BLASTX's tables lends (`XFlatPool`): a BLASTX unit under the cap
 /// (`LOSAT_X_BXBUILDPAR`, `blastx/x_bx_mem.rs`) where the bucket fill declines (LOSAT_X_BPFFILL off,
 /// a query of 2^22 letters or more).
 /// `None` where the builder runs on this thread: `parts` 1, or a build without threads.
@@ -7728,7 +7712,7 @@ fn x_flat_in_parts<H: XQueryOffset + XPooledOffset>(
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
     if parts > 1 {
-        // LOSAT_X_BXCLUTPOOL: the table on a set of vectors the pool lends (allocated by the
+        // `pooled`: the table on a set of vectors the pool lends (allocated by the
         // build's caller once, not by the pool's threads for each table: freed there, glibc's
         // raised mmap threshold left them in those threads' arenas); a build that makes no table
         // drops them and gives an empty set back against the one lent.
@@ -7761,8 +7745,8 @@ fn x_flat_in_parts<H: XQueryOffset + XPooledOffset>(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1352-1354 (see
 // `x_tbn_build_compressed_lookup`)
-/// `x_tbn_build_compressed_lookup`, with `pooled` the builds on vectors kept between builds
-/// (`LOSAT_X_BXCLUTPOOL`), in `parts` (1: on this thread): the bucket fill, or where it declines the
+/// `x_tbn_build_compressed_lookup`, with `pooled` (BLASTX) the builds on vectors kept between builds
+/// (`XFlatPool`), in `parts` (1: on this thread): the bucket fill, or where it declines the
 /// count-and-fill builder's table (`x_flat_in_parts`).
 fn x_build_compressed_on(
     word_size: usize,

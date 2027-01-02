@@ -439,14 +439,12 @@ export LOSAT_X_BPUNGAPSENT=1
 export LOSAT_X_BXBUILDPAR=1
 export LOSAT_X_BXCAPFILL=4
 export LOSAT_X_BXCHUNKFLOW=1
-export LOSAT_X_BXCLUTPOOL=1
 export LOSAT_X_BXCROSS=1
 export LOSAT_X_BXCROSS128=1
 export LOSAT_X_BXCROSSDEFER=1
 export LOSAT_X_BXCTXONCE=1
 export LOSAT_X_BXDIAG=1
 export LOSAT_X_BXDIAGKEEP=1
-export LOSAT_X_BXENDMEM=1
 export LOSAT_X_BXFLOW=1
 export LOSAT_X_BXGAPKEEP=1
 export LOSAT_X_BXHITBF=1
@@ -1986,7 +1984,8 @@ Rebuilding less:
   of 1 MiB or more, TBLASTN's and TBLASTX's `-db` reads and frames of 1 MiB or more) may have touched, 0 to 65,536;
   and, apart, of those of BLASTX's bucket fill (`X_BX_ARENAS`), where it also decides
   which arenas return their pages during the fill (`x_bx_pay`); and, each apart, of TBLASTX's linking blocks and index
-  arrays (`utils/x_block.rs`, `X_INDICES`; its lists of final HSPs, `X_HIT_LISTS`, have a fixed bound of 4 MiB). The
+  arrays (`utils/x_block.rs`, `X_INDICES`; those of up to 32 KiB are kept by their thread instead, `utils/x_kept.rs`;
+  its lists of final HSPs, `X_HIT_LISTS`, have a fixed bound of 4 MiB). The
   oldest idle buffers beyond it are freed, and a
   buffer that alone touched more is freed at once. Unset or any other value gives 64, without a message, as the value
   switches of `utils/xswitch.rs` give their built-in value. The output does not depend on it. D. melanogaster blastn
@@ -3526,7 +3525,7 @@ Rebuilding less:
   earlier form cut the sorted list into one Vec per group, linked each and copied the linked groups into a
   new list of the whole size, so the list existed twice while the new one was filled (AP027131 x AP027133,
   genetic code 4: 49 MiB twice in the first linking call, where the heap of that search peaks). The groups
-  are the same runs (the same start test, `group_starts`), each kernel writes fields of its own records in
+  are the same runs (the same start test, `same_group`), each kernel writes fields of its own records in
   place and changes no order, and the list after the kernels is the reference's concatenated list, record
   for record; no second list is made. The kernels, their arguments, the per-thread scratch and the pool
   condition (`allow_parallel` and more than one group) are the reference's; `LOSAT_LINKING_LEGACY` and the
@@ -4701,7 +4700,7 @@ Scheduling (each value computed by one thread with the original function; order 
   -> 360): a packed build takes 64 MiB of room for its offsets (most of it untouched), 16 MiB or more for its counts and
   runs and 4 MiB of bits, where 3-byte chains (`LOSAT_X_MB24`) take 48 MiB and 3 bytes a position.
   `LOSAT/tests/blastn_mb_csr.rs` checks both sides of the rule on whole searches, and the `megablast-csr` case of
-  `LOSAT/tests/check_wasm_threading.py` (nightly, release readiness) one above it in WebAssembly.
+  `LOSAT/tests/check_wasm_threading.py` (nightly) one above it in WebAssembly.
 - `LOSAT_X_MBHITPF=1` (BLASTN, every task, x86_64 and aarch64, the loop over the offset pairs of `search_query_batch`, not the seed
   stage of `LOSAT_X_PAIRPAR`; speed; in the strict set from the pull request that added it, 2026-10-30 (perf/mb-csr12): on unless it is `0`) prefetches the query line of
   the hit 16 places on (`x_mb_hit_prefetch`, `X_HIT_AHEAD`). A hit's first extension reads the query at a place its
@@ -8763,57 +8762,25 @@ Scheduling (each value computed by one thread with the original function; order 
   `tblastx/lookup/x_pair_lut_wide_tests.rs`, `a_dropped_table_s_blocks_go_to_the_next_build` among them); reports:
   `tests/blastx_unit_cap.rs` (`four_letter_tables_give_the_report_without_their_cap`), `tests/blastp_redo_memory.rs`
   (`word_size_4_tables_give_their_blocks_to_the_next_block_s_build`).
-- `LOSAT_X_BXCLUTPOOL=1` (BLASTX `-task blastx-fast` and `-word_size 5`, memory; in the strict set from the pull
-  request that added it, 2026-11-01: on unless `=0`): the flat compressed lookup tables are built on vectors kept
-  between builds: a table's starts, hits and pv when the table is dropped
-  (`blastx::seed::Lookup`'s drop): the pv cleared and zero-filled as calloc gives it, the starts and hits only sized,
-  since the bucket fill writes each of their entries before any is read (zero-filling them again cost the small
-  searches 1-5 % of their user cycles); the hits grow to n + n/4 where short (`tblastx/lookup/x_clut_direct.rs`).
-  A split query builds a table per chunk on whichever thread needs it, and each of those threads kept a table's worth
-  and the build's record of the appends in its glibc arena after they were freed, about 20 MiB per thread
-  (`MALLOC_ARENA_MAX=1` removed it). A set comes back only against one lent to a pooled build, so a table built
-  without the pool (`LOSAT_X_BPFFILL=0`, a fill declined before it took a set) adds nothing, and the pool holds at
-  most as many sets as pooled tables were alive at once (unit test `the_flat_pool_keeps_only_sets_it_lent`). The
-  record of the appends is not kept (three builds side by side would hold three records through the search): on
-  Linux with glibc its capacity is above glibc's largest mmap threshold, so it is always mapped and unmapped when
-  dropped, and only the pages written are resident. Those pages are faulted in again on each build: EDL933 x AMRProt
-  at one thread 873k minor faults against dev's 57k, sys +1.4 s, time x1.024 (user x0.988); keeping one record
-  between builds removed the faults but raised ABRicate's call x AMRProt at 8 and 16 threads above dev (43.4 and
-  45.6 against 40.0 and 39.5 MiB), so it was not taken. The table equals the unpooled one in every field (unit test
-  `pooled_flat_tables_equal_the_unpooled_ones_on_kept_vectors`); reports: `tests/blastx_fast_flat.rs`.
-  Since 2026-11-02 BLASTX's tables hold `u16` query offsets (`XBxCompressedLookup::Flat`; a query batch of more than
-  65,536 letters in its contexts, which happens only when several queries share a batch whose last query is long,
-  keeps `i32` ones and their own pool, `Wide`), and its bucket fill keeps no record: each append goes as it is made to
-  64-entry chunks of its bucket, cut from one arena that is mapped as the record was, so a build's page faults are
-  the record's (`x_bx_buckets_on`, `XBucketChunks`). A build holds the arena and the `u16` hits (6 bytes an append;
-  the record and the `i32` hits held 8) and a table half its hits. Peak `RssAnon` at 16 threads, dev d955d8dfe ->
-  5e0915ae9 (NCBI): Trinity x four_human_proteins 61.3 -> 51.3 (37.0), dmel200 cDNAs x Swiss-Prot 91.9 -> 74.7
-  (56.6), Trinity x Swiss-Prot 71.9 -> 63.3 (57.2), ABRicate's call x AMRProt 40.9 -> 30.6 (33.9), EDL933 x AMRProt
-  101.7 -> 97.6 MiB (124.4); time x0.96-0.99, at 1 thread x0.96-0.98 with 2.6-3.9 MiB less (ws, 3 rounds; the
-  default path and blastp-fast / tblastn-fast at 1 and 8 threads: instructions x1.0000-1.0005, cycles within the
-  null arm). The table equals `x_buckets_on`'s with its offsets narrowed (unit tests
-  `pooled_flat_tables_equal_the_unpooled_ones_on_kept_vectors`, `blastx_tables_take_u16_offsets_up_to_their_letters`).
-  Since #2310, on 64-bit Linux with glibc, a part's chunks are cut separately for 16 groups of consecutive buckets
-  (`X_BX_GROUPS`), from slabs of 32 MiB, kept between builds within `LOSAT_X_POOLIDLE`; where the hits are made anew,
-  an arena past that bound goes back to the system group by group while the hits fill (`x_bx_pay`), and the build then
-  holds less than both.
-  Since line NP SC9d / SC9e (2026-11-14) the tables built in parts (`LOSAT_X_BXBUILDPAR`) take their vectors
-  from the same pool, and the pool keeps only vectors that a pool thread's arena would keep: on Linux with
-  glibc a vector of more than its largest mmap threshold (32 MiB) is left to its table and returned to the system
-  when the table is dropped (word size 7's tables, 40 MB of starts each, had stayed resident between builds: 800
-  cDNAs x scer_pep at 8 threads 1.41-1.46 GB of maximum RSS with them in the pool, 1.06-1.15 GB without the pool).
-- `LOSAT_X_BXENDMEM=1` (BLASTX, memory; in the strict set from the pull request that added it, 2026-11-01: on unless
-  `=0`): at the end of a query batch, no table of word hashes per context for the near-identical test of
-  composition-based statistics (8 bytes per letter of six frames: 84 MiB for a 5.6 Mb query)
-  and no copy of the batch's residues in its results, which the report does not read (21 MiB). The test reads the
-  same words from the context's residues: a hash is its word's letters in 5 bits each and residues are below 32, so
-  two hashes are equal exactly where the 8 letters are; the table's last entry stays 0 as NCBI's loop leaves it
-  (`redo_alignment::x_test_near_identical_on_residues`; unit test
-  `near_identical_on_residues_equals_the_table`, also at ranges not starting at 0, where NCBI reads the table at the
-  range's offsets). Other programs keep the table: their queries are proteins of a few thousand letters. With
-  `LOSAT_X_BXCLUTPOOL`, EDL933 (5.6 Mb) x AMRProt, ABRicate's call, peak `RssAnon` at 1 / 4 / 8 / 16 threads
-  151 / 224 / 312 / 466 -> 71 / 102 / 127 / 168 MiB (NCBI 111 / 124 / 124 / 124), time x1.024 / 0.976 / 0.991 / 0.995
-  (ws node 1, 3 rounds, binary c31d3d586 against dev 88bd1240d).
+- BXCLUTPOOL (graduated 2027-01-02; no variable, no previous path): BLASTX's flat compressed lookup tables
+  (`-task blastx-fast`, `-word_size` 5 to 7, BLOSUM62) are built on vectors that `blastx::seed::Lookup`'s drop gives back
+  (`tblastx/lookup/x_clut_direct.rs` `XFlatPool`, one pool for `u16` and one for `i32` offsets): the pv is cleared, the
+  starts and hits only sized, since the build writes each of their entries before any is read. Freed, they stayed in
+  the glibc arena of every thread that built a table, about 20 MiB per thread. A set comes back only against one lent
+  (unit test `the_flat_pool_keeps_only_sets_it_lent`), and a vector above glibc's largest mmap threshold (32 MiB) is not
+  kept but returned to the system. The tables equal those built on fresh vectors (unit tests
+  `pooled_flat_tables_equal_the_unpooled_ones_on_kept_vectors`, `blastx_tables_built_in_parts_are_the_one_part_tables`).
+  The bucket fill of the `u16` tables keeps no record: each append goes to a 64-entry chunk of its bucket
+  (`x_bx_buckets_on`, `XBucketChunks`; 6 bytes an append with the hits). On 64-bit Linux with glibc a part's chunks are
+  cut separately for 16 groups of consecutive buckets (`X_BX_GROUPS`), from slabs of 32 MiB, kept between builds within
+  `LOSAT_X_POOLIDLE`; where the hits are made anew, an arena past that bound goes back to the system group by group
+  while the hits fill (`x_bx_pay`), and the build then holds less than both.
+- BXENDMEM (graduated 2027-01-02; no variable, no previous path): the end of a BLASTX query batch makes no table of word
+  hashes per context for the near-identical test of composition-based statistics (8 bytes per letter of six frames): the
+  test reads the same words from the context's residues (`redo_alignment::x_test_near_identical_on_residues`; unit test
+  `near_identical_on_residues_equals_the_table`), and the batch's results keep no copy of its residues
+  (`blastx/query_setup.rs` `x_for_results`). Other programs keep the table: their queries are proteins of a few thousand
+  letters.
 - BXCHUNKSLICE (graduated 2027-01-01; no variable, no previous path): a chunk of a split BLASTX query is prepared from a
   record of the chunk's letters alone, not from a copy of the whole record (`blastx/split.rs` `x_chunk_record`).
 - `LOSAT_X_BXCAPFILL=1` or `=f` (BLASTX, memory with few subjects; in the strict set from the pull request that
@@ -8888,7 +8855,7 @@ Scheduling (each value computed by one thread with the original function; order 
   thread-seconds of 800 cDNAs x scer_pep at word size 6 and 8 threads. Workstation node 1 against dev 51f974c26:
   word size 6 at 8 / 16 / 32 threads x0.41 / x0.29 / x0.21 of the time with 78 / 82 / 74 % of the memory, word
   size 7 x0.36 / x0.25 / x0.18, BLOSUM45 word size 6 at 8 threads x0.34. Since line NP SC9d (2026-11-14) the
-  stripes write the table's `u16` offsets into a set of vectors that `LOSAT_X_BXCLUTPOOL`'s pool lends, and the pool
+  stripes write the table's `u16` offsets into a set of vectors that the pool of BLASTX's tables lends, and the pool
   keeps only vectors an arena would keep (a vector above glibc's largest mmap threshold is returned to the system
   when its table is dropped: kept, word size 7's 40 MB of starts per table stayed resident between builds). Word
   size 5's table (and BLASTX's other matrices' at word size 5) is built in parts by the bucket fill itself since

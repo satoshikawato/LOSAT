@@ -3,11 +3,17 @@
 //! No NCBI counterpart: it chooses only where LOSAT's arrays lie and when their memory is freed; no
 //! value NCBI computes changes.
 
+use super::x_kept::XKept;
 use super::x_mapped::{x_pool_idle_bytes, XPool};
 
 /// No NCBI counterpart: the mapped blocks that are done, for the next block of any thread
 /// (`x_free_idle_blocks` frees them).
 static X_BLOCKS: XPool<u128> = XPool::new(x_pool_idle_bytes);
+
+thread_local! {
+    /// No NCBI counterpart: the thread's short blocks that are done, for its next ones.
+    static X_SHORT_BLOCKS: XKept<u128> = const { XKept::new() };
+}
 
 /// No NCBI counterpart: gives the idle blocks back to the system, when the work whose pieces take
 /// blocks one after another is done.
@@ -21,14 +27,16 @@ pub(crate) fn x_free_idle_blocks() {
 /// threshold (`x_mapped`'s module documentation); a block that is done is lent to the next piece of
 /// work, on whichever thread, so that its pages are not faulted again for each, until
 /// `x_free_idle_blocks`. A smaller one comes from the heap: a mapping for each of many
-/// small groups costs time in the kernel, where the threads wait for each other. Second field: the
-/// words asked for (the capacity of a mapped block is larger).
+/// small groups costs time in the kernel, where the threads wait for each other. A block of up to
+/// `x_kept::X_KEPT_BYTES` is one that its thread keeps, so that no small group allocates its block.
+/// Second field: the words asked for (the capacity of a mapped or kept block is larger).
 pub(crate) struct XBlock(Vec<u128>, usize);
 
 impl XBlock {
     /// A block with room for arrays of `words` words in all (`x_words`).
     pub(crate) fn new(words: usize) -> Self {
-        Self(X_BLOCKS.x_with_room(words), words)
+        let short = X_SHORT_BLOCKS.with(|kept| kept.take(words));
+        Self(short.unwrap_or_else(|| X_BLOCKS.x_with_room(words)), words)
     }
 
     /// The block's room, to be cut into arrays.
@@ -39,7 +47,9 @@ impl XBlock {
 
 impl Drop for XBlock {
     fn drop(&mut self) {
-        X_BLOCKS.x_give_touched(&mut self.0, self.1);
+        if !X_SHORT_BLOCKS.with(|kept| kept.give(&mut self.0)) {
+            X_BLOCKS.x_give_touched(&mut self.0, self.1);
+        }
     }
 }
 

@@ -418,8 +418,7 @@ give the runner of before).
   0.83-1.05 s instead of 0.95-1.18 s (8 pairs). `test_wasi_runners.js` keeps
   its own cache directory.
 
-The nightly workflow (`nightly.yml`, also `workflow_dispatch` and release
-readiness; its schedule tests `main`, starts a run of `dev` and a full run of `platform-checks.yml` on `dev`) runs `check_wasm_threading_regressions.py --jobs 3` against all frozen
+The nightly workflow (`nightly.yml`, also `workflow_dispatch`; its schedule tests `main`, starts a run of `dev` and a full run of `platform-checks.yml` on `dev`) runs `check_wasm_threading_regressions.py --jobs 3` against all frozen
 manifest rows and `check_tblastx_thread_thresholds.py` for the LC738874/LC738875
 E-value 10/100/10000 sweep. The frozen runner executes every row and fails on
 any mismatch except the known ones in `frozen_mismatch_allowlist.json` (which

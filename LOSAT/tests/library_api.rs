@@ -1951,17 +1951,10 @@ fn a_tblastx_call_places_the_seq_aligns_of_a_shared_id_by_the_subjects_own_lengt
 /// BLASTN's `[0, 6, 7, 17]` and `[6, 7, 18]` and TBLASTX's `[5, 6]`, `[6, 7, 18]` and `[0, 6, 7]`
 /// writes the bytes of its call alone, which are the command line's (SAM but for its `@PG` command
 /// line; TBLASTX's pairwise report writes the found query since line RG item X7-3 PR-D, rows
-/// `db.x73.tbx.own_lcl.mp1d.f0h` and `db.x73.tbx.weak_pir.mp2na1.f0g`). Step 5: TBLASTN's protein
-/// queries of the same ids against `kcn` write the
-/// Seq-annots, the organism report, a table of ids and the pairwise report alone (`[8, 18]`,
-/// `[18, 6 qaccver saccver sseqid]`, `[0, 8]`, `[8, 0]`; the pairwise report since X7-3 PR-D, rows
-/// `db.x73.tbn.own_lcl.mp2d.f0` and its `weak_pir` row of the same query files' letters), and its
-/// BLAST XML and default tables refuse the finds alone, so a call with one of them fails with the
-/// error of its first format that fails alone (`FailsCall`), also where that format comes after one
-/// that writes the find (`[0, 5]`, `[8, 5]`). BLASTX's nucleotide queries against `kcp` find no
-/// record: each hit is the database's own (line RG-ID E3), as TBLASTN's protein queries against `kcn`
-/// (PD-LOSAT-NCBI-DEFECTS #2736), and the calls of all these formats write the bytes of each format
-/// alone.
+/// `db.x73.tbx.own_lcl.mp1d.f0h` and `db.x73.tbx.weak_pir.mp2na1.f0g`). BLASTX's nucleotide queries
+/// of the same ids against `kcp` and TBLASTN's protein queries against `kcn` find no record: each
+/// hit is the database's own (line RG-ID E3, PD-LOSAT-NCBI-DEFECTS #2736), and the calls of their
+/// formats write the bytes of each format alone.
 #[test]
 fn database_calls_of_several_formats_decide_a_find_as_each_format_alone() {
     let options: &'static [&'static str] = &["-evalue", "1e-10", "-parse_deflines"];
@@ -1969,28 +1962,18 @@ fn database_calls_of_several_formats_decide_a_find_as_each_format_alone() {
         "db_search/kb12c/qnn_own_lcl_2.fna",
         "db_search/kb12c/qnn_weak_pir_2.fna",
     ];
-    let protein_written: &[&[&str]] = &[
-        &["8", "18"],
-        &["18", "6 qaccver saccver sseqid"],
-        &["0", "8"],
-        &["8", "0"],
-    ];
-    let protein_refused: &[&[&str]] = &[&["0", "5"], &["5", "0"], &["8", "5"], &["18", "7"]];
-    let blastx_written = [protein_written, protein_refused].concat();
-    let cases: [(Program, [&str; 2], &str, &[&[&str]], &[&[&str]]); 4] = [
+    let cases: [(Program, [&str; 2], &str, &[&[&str]]); 4] = [
         (
             Program::Blastn,
             nucleotide,
             "db_search/kb12c/kcn",
             &[&["0", "6", "7", "17"], &["6", "7", "18"]],
-            &[],
         ),
         (
             Program::Tblastx,
             nucleotide,
             "db_search/kb12c/kcn",
             &[&["5", "6"], &["6", "7", "18"], &["0", "6", "7"]],
-            &[],
         ),
         (
             Program::Tblastn,
@@ -2006,17 +1989,24 @@ fn database_calls_of_several_formats_decide_a_find_as_each_format_alone() {
                 &["8", "5"],
                 &["6", "7", "18"],
             ],
-            &[],
         ),
         (
             Program::Blastx,
             nucleotide,
             "db_search/kb12c/kcp",
-            &blastx_written,
-            &[],
+            &[
+                &["8", "18"],
+                &["18", "6 qaccver saccver sseqid"],
+                &["0", "8"],
+                &["8", "0"],
+                &["0", "5"],
+                &["5", "0"],
+                &["8", "5"],
+                &["18", "7"],
+            ],
         ),
     ];
-    for (program, queries, db, written, refused) in cases {
+    for (program, queries, db, written) in cases {
         for query in queries {
             let case = DatabaseCase {
                 program,
@@ -2051,45 +2041,6 @@ fn database_calls_of_several_formats_decide_a_find_as_each_format_alone() {
                         assert!(alone == case.cli(outfmt), "{context} -outfmt {outfmt}: cli");
                     }
                 }
-            }
-            if refused.is_empty() {
-                continue;
-            }
-            let alone =
-                run_collect(&search, inputs, &["5"]).expect_err("the BLAST XML alone: written");
-            let output = command(env!("CARGO_BIN_EXE_losat"))
-                .args([
-                    program.name(),
-                    "-query",
-                    query_name.as_str(),
-                    "-db",
-                    db.as_str(),
-                ])
-                .args(options)
-                .args(["-outfmt", "5"])
-                .output()
-                .expect("run the command line");
-            assert!(
-                !output.status.success()
-                    && output
-                        .stderr
-                        .ends_with(&[b"Error: ", alone.message(), b"\n"].concat()),
-                "{context} -outfmt 5\n--- api\n{alone}\n--- cli\n{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            for &formats in refused {
-                let error = run_collect(&search, inputs, formats)
-                    .expect_err("a call with a format that refuses alone: written");
-                // The error of the call's first format that fails alone, its command line's.
-                let first = formats
-                    .iter()
-                    .find_map(|&outfmt| run_collect(&search, inputs, &[outfmt]).err())
-                    .expect("a format of the call fails alone");
-                assert_eq!(
-                    error.to_string(),
-                    first.to_string(),
-                    "{context} {formats:?}"
-                );
             }
         }
     }
@@ -2253,13 +2204,11 @@ const ARCHIVE_FIRST_FIND_CHILD: &str = "LOSAT_TEST_ARCHIVE_FIRST_FIND_CHILD";
 
 /// Line RG-XT item X7-6c (lead decision 5): under `BATCH_SIZE=1` the BLASTX and TBLASTN archives
 /// (outfmt 11) of `-subject` records under `-parse_deflines` whose first batch's query
-/// `pir||KCPIR7` matches the record `pir|KCPIR7|`: TBLASTN's write in the second batch that query,
-/// found for the record (row `db.x76.tblastn.batch_first.f11`, NCBI's bytes), BLASTX's the record
-/// itself (row `db.x76.blastx.batch_first.f11`): a library
-/// call of the archive alone writes the command line's bytes, as its archive's finds are those that
-/// the run's resolve decided, which no per-pair check judges again (that check reads the queries of
-/// the batch on, and refused the second batch: BLASTX's library alone, TBLASTN's library and
-/// command line, whose batches share one loop). The variable is set in a child process
+/// `pir||KCPIR7` matches the record `pir|KCPIR7|` write the record itself (rows
+/// `db.x76.tblastn.batch_first.f11` and `db.x76.blastx.batch_first.f11`), and a library call of the
+/// archive alone writes the command line's bytes. Before, a check of each pair, which reads the
+/// queries of the batch on, refused the second batch: BLASTX's library alone, TBLASTN's library and
+/// command line, whose batches share one loop. The variable is set in a child process
 /// (`ARCHIVE_FIRST_FIND_CHILD`), not in this one, whose other tests run at once.
 #[test]
 fn run_writes_the_archive_of_a_first_batch_find_as_the_command_line() {

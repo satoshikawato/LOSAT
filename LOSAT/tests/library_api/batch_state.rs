@@ -83,8 +83,8 @@ fn query_number_child() {
 
 /// TBLASTN against a database that holds `Query_2`, the id that LOSAT generates for the second query
 /// (rows `db.x7.tn.q2x.b1.f5`, `db.x7.tn.tax.n2.f6`), which a batch of its own searches: the batches
-/// give the HSPs of the whole search, and the sequence's own id, title and letters. Before #2736 the
-/// whole search refused the sequence, and the batch did not.
+/// give the HSPs of the whole search. Before #2736 the whole search refused the sequence, and the
+/// batch did not.
 #[test]
 fn a_sequence_named_as_a_later_query_has_the_hsps_of_the_whole_search() {
     in_a_child("whole_search_child", &[("BATCH_SIZE", "1")]);

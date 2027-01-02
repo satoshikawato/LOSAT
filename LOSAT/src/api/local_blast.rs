@@ -1883,15 +1883,10 @@ pub struct ReportOutputs<'a> {
     /// them (`FormatObserver::query_stats`; outfmt 5 marks no row and may show other statistics).
     pub observer: Option<&'a mut (dyn FormatObserver + Send)>,
     /// The `-outfmt` values of the call's other searches (`api::run`'s searches, one for each
-    /// hit list size, `search_groups`), which this search does not write: in TBLASTN, whose
-    /// formats of one search take one answer to a subject whose lookup throws where its batch's
-    /// prefetch is off, the shared search refuses such a
-    /// subject over all of the call's formats (`report::db_subject::FormatThrow::of_search`;
-    /// review 3 of line DBID pfoff-3, N2), a refusal that diverges each of its formats, whose run
-    /// alone decides it (`api::alone`, `ReportOutputs::search_formats_alone`: every caller of
-    /// several searches, `api::run` and `run_collect`, searches through it, so the call never
-    /// returns that refusal). BLASTP's programs take none: each format of a search answers as its
-    /// run alone (`blastp::report_prep::run_answers`). Empty where the call is one search (the
+    /// hit list size, `search_groups`), which this search does not write. DELTABLAST's domain
+    /// sections alone read them (`psi_round`: whether each format's run goes on after a section
+    /// `Hit` whose `-db` load throws); each format of a search answers as its run alone
+    /// (`blastp::report_prep::run_answers`). Empty where the call is one search (the
     /// command line, every other caller), in a format's run alone and in the rerun of a joined
     /// archive, the archive's call alone (`api::alone`).
     pub other_outfmts: &'a [&'a str],

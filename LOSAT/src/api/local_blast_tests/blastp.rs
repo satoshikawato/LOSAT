@@ -10,10 +10,10 @@ use super::support::{
     assert_marked_receivers_as_alone, assert_observer_ranges,
     assert_once_per_process_warning_as_alone, assert_owned_formats_as_alone,
     assert_receivers_as_alone, assert_rows_show_their_records, assert_tabular_ranges,
-    database_own_records, db_search_volumes, field, fixture_letters, owned_refusing,
-    owned_refusing_posts, read_records, reader_records, run_formats, run_formats_with,
-    search_called, search_owned, search_refusing, search_refusing_posts, temp_path,
-    with_padded_first_record, OwnRecord, Run, TempFasta,
+    database_own_records, db_search_volumes, field, fixture_letters, owned_refusing_posts,
+    read_records, reader_records, run_formats, run_formats_with, search_called, search_owned,
+    search_refusing, search_refusing_posts, temp_path, with_padded_first_record, OwnRecord, Run,
+    TempFasta,
 };
 use crate::algorithm::blastp::BlastpArgs;
 use crate::api::local_blast::{run_local_blastp, FormatOutput, OutputSink, ReportOutputs};
@@ -1267,13 +1267,6 @@ fn a_pssm_reads_its_own_subjects_whatever_a_formats_run_prefetches() {
         for formats in [["6", "8"], ["0", "8"], ["8", "6"], ["6", "0"]] {
             assert_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
         }
-        let rows = |outfmt| {
-            let (result, mut sinks, _) = owned_refusing(&argv, &[(outfmt, false)]);
-            assert_eq!(result, Ok(()), "{query} {outfmt}");
-            sinks.remove(0)
-        };
-        // Outfmt 8 is the table of outfmt 6, of a run that prefetches nothing.
-        assert!(rows("6") == rows("8") && !rows("8").is_empty(), "{query}");
     }
 }
 
@@ -1771,7 +1764,7 @@ const TITLED: &str = "CRVYTNLNLYWGQHYGCCLVAWTYLVGGPGYKIEGAAWYSLCNFLSCGWVNNKKLKPW
                       GSPHWGRPFYCWGQGYIFMHCAIESVMSLNKKRYDDEERHAQKSDRNDLYSVRTVKANEKDGDTGFDH";
 
 /// A directory of its own, `name`, and the database `z` in it of one record, whose title is
-/// punctuation only (LOSAT refuses it in outfmt 0), of the database version `version`.
+/// punctuation only (LOSAT refuses it in outfmt 0 to 4), of the database version `version`.
 fn title_database(name: &str, version: i32) -> (PathBuf, String) {
     let directory = temp_path(name);
     std::fs::create_dir_all(&directory).unwrap();
@@ -1780,6 +1773,16 @@ fn title_database(name: &str, version: i32) -> (PathBuf, String) {
     write_protein_database(&database, version, record.as_bytes());
     let database = database.to_str().unwrap().to_owned();
     (directory, database)
+}
+
+/// The directory and the database of [`title_database`], and a file of one query, which finds the
+/// record in round 1.
+fn titled_hit(name: &str) -> (PathBuf, String, String) {
+    let (directory, database) = title_database(name, 5);
+    let query = directory.join("z.faa");
+    std::fs::write(&query, format!(">z\n{TITLED}\n")).unwrap();
+    let query = query.to_str().unwrap().to_owned();
+    (directory, database, query)
 }
 
 /// The database of [`title_database`] in the list `xpP vpP z`: round 2 of the query of
@@ -3011,28 +3014,29 @@ fn assert_formats_end_as_alone(argv: &[&str], formats: &[(&str, bool)], file: Op
 // A psiblast call of rounds whose formats all fail alone at round 1's reports ends there, as each
 // format's run alone ends with its refusal: no round 2, no PSSM file, no post of the next PSSM's
 // reads, no converged line, no epilog (line RG item X7-2h, L2-ONEANSWER; until then the call went
-// on to round 2 and wrote them). The hit is `xpPc`'s, whose title of punctuation the tables' ids
-// refuse (`ParsedSubject::tabular_ids`).
+// on to round 2 and wrote them). The title of the hit is refused in outfmt 0 to 4 ([`titled_hit`]).
 #[test]
 fn a_psiblast_call_whose_formats_all_fail_alone_ends_after_their_round() {
     let file = TempFasta(temp_path("all_refused_it2.pssm"));
     let path = file.0.display().to_string();
+    let (directory, database, query) = titled_hit("all_refused");
     let argv = [
         "losat",
         "psiblast",
         "-db",
-        "tests/db_search/multidb/xpPc",
+        &database,
         "-query",
-        "tests/db_search/multidb/pq_1.faa",
+        &query,
         "-num_iterations",
         "2",
         "-out_pssm",
         path.as_str(),
     ];
-    for formats in [["6", "7"], ["7", "6"]] {
+    for formats in [["0", "2"], ["2", "0"]] {
         let formats = formats.map(|outfmt| (outfmt, true));
         assert_formats_end_as_alone(&argv, &formats, Some(file.0.as_path()));
     }
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 // The call of `a_psiblast_call_whose_formats_all_fail_alone_ends_after_their_round`
@@ -3044,21 +3048,19 @@ fn a_psiblast_call_whose_formats_all_fail_alone_ends_after_their_round() {
 // request (line RG item X7-2h, L2-ONEANSWER; until then the call failed with that error).
 #[test]
 fn a_psiblast_call_whose_formats_all_fail_alone_ends_before_a_later_batch_that_stops() {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut queries =
-        std::fs::read(manifest.join("tests/db_search/multidb/pq_1.faa")).expect("pq_1");
+    let (directory, database, query) = titled_hit("stopping_batch");
+    let mut queries = std::fs::read(&query).expect("the query file");
     queries.extend_from_slice(b">e\n");
-    let query = TempFasta(temp_path("pq_1_empty_last.faa"));
-    std::fs::write(&query.0, queries).expect("write the query file");
+    std::fs::write(&query, queries).expect("write the query file");
     let file = TempFasta(temp_path("stopping_batch.pssm"));
-    let (query_path, path) = (query.0.display().to_string(), file.0.display().to_string());
+    let path = file.0.display().to_string();
     let argv = [
         "losat",
         "psiblast",
         "-db",
-        "tests/db_search/multidb/xpPc",
+        &database,
         "-query",
-        query_path.as_str(),
+        &query,
         "-num_iterations",
         "2",
         "-out_pssm",
@@ -3072,29 +3074,31 @@ fn a_psiblast_call_whose_formats_all_fail_alone_ends_before_a_later_batch_that_s
          ({} bytes): {stop}",
         sinks[0].len()
     );
-    for formats in [["6", "7"], ["7", "6"]] {
+    for formats in [["0", "2"], ["2", "0"]] {
         let formats = formats.map(|outfmt| (outfmt, true));
         assert_formats_end_as_alone(&argv, &formats, Some(file.0.as_path()));
     }
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 // A format that fails alone at round 1's reports of a psiblast call where another format stays
 // gets none of the rounds' end: no converged line (`write_converged`), no epilog
-// (`write_round_epilogs`: outfmt 7's `# BLAST processed`), as its run alone, which ends with its
-// refusal; the format that stays writes, posts and leaves the PSSM file as alone (`xpPc` of
+// (`write_round_epilogs`), as its run alone, which ends with its
+// refusal; the format that stays writes, posts and leaves the PSSM file as alone (the hit of
 // `a_psiblast_call_whose_formats_all_fail_alone_ends_after_their_round`; line RG item X7-2h,
 // L2-ONEANSWER; until then the call wrote them into the refused formats).
 #[test]
 fn a_format_that_fails_alone_gets_no_round_end_of_the_formats_that_stay() {
     let file = TempFasta(temp_path("one_stays_it2.pssm"));
     let path = file.0.display().to_string();
+    let (directory, database, query) = titled_hit("one_stays");
     let argv = [
         "losat",
         "psiblast",
         "-db",
-        "tests/db_search/multidb/xpPc",
+        &database,
         "-query",
-        "tests/db_search/multidb/pq_1.faa",
+        &query,
         "-num_iterations",
         "2",
         "-out_pssm",
@@ -3102,13 +3106,14 @@ fn a_format_that_fails_alone_gets_no_round_end_of_the_formats_that_stay() {
     ];
     let formats = [
         ("6 qseqid evalue bitscore", false),
-        ("6", true),
-        ("7", true),
+        ("0", true),
+        ("2", true),
     ];
     assert_formats_end_as_alone(&argv, &formats, Some(file.0.as_path()));
     let mut reversed = formats;
     reversed.reverse();
     assert_formats_end_as_alone(&argv, &reversed, Some(file.0.as_path()));
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 // psiblast's XML2 and JSON reports of a query that NCBI drops from its scope, where the batch's

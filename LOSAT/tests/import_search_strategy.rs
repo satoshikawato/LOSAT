@@ -254,6 +254,42 @@ fn a_strategys_subject_named_like_the_query_in_other_case_is_listed_as_itself() 
     }
 }
 
+/// The archive of a run whose strategy's subject is named like the query (the rows
+/// `I.<program>.sub_query_id.f11`) holds the record of each, and `blast_formatter` writes the
+/// search's table of it, with the subject's ids, title, length and identity
+/// (`PD-LOSAT-NCBI-DEFECTS.d/2577.md`, `2767.md`): LOSAT Web makes its formats from that archive.
+#[test]
+fn the_archive_of_a_strategys_subject_named_like_the_query_shows_the_subject() {
+    let files = scratch("losat_import_query_archive");
+    let cases = cases();
+    let mut failed = Vec::new();
+    for program in ["blastn", "blastp", "blastx", "tblastn", "tblastx"] {
+        let row = |kind: &str| {
+            let name = format!("I.{program}.sub_query_id.{kind}");
+            cases.iter().find(|case| case.name == name).expect("a row")
+        };
+        let archive = files.join(format!("{program}.asn"));
+        std::fs::write(&archive, frozen(&row("f11").out)).expect("the archive");
+        let case = row("f6ids");
+        // After `-import_search_strategy FILE`.
+        let output = losat()
+            .arg("blast_formatter")
+            .arg("-archive")
+            .arg(&archive)
+            .args(&case.args[2..])
+            .stdin(Stdio::null())
+            .output()
+            .expect("run losat");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let want = frozen(&case.out);
+        if output.status.code() != Some(0) || output.stdout != want {
+            let at = crate::outfmt11_blastx::first_difference(&output.stdout, &want);
+            failed.push(format!("{}: {:?} {stderr} {at}", case.name, output.status));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
 /// F2 fix 3 (R3-B2): the values of a hand-edited strategy outside the command line's ranges that
 /// LOSAT does not run where NCBI crashes (a genetic code without a table, composition-based
 /// statistics 4, a greedy extension with dynamic programming's traceback) or runs a search that

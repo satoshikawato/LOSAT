@@ -10,9 +10,13 @@ use crate::report::query_bioseq::HeldRefusals;
 use crate::report::tabular::SubjectFetch;
 
 impl ReportPrep<'_, '_> {
-    /// Which rows of the format of position `format` look their subject's taxid up themselves.
+    /// Which rows of the format of position `format` look their subject's taxid up themselves. Not
+    /// told of a table with singular names in psiblast and deltablast: their later formats have no
+    /// run of their own for it (`format_reads`), and would lose the message that its rows take.
     pub(super) fn row_lookups(&self, format: usize) -> RowLookups {
-        self.row_reads(format, SubjectFetch::Every).lookups
+        let fields = (self.fields_at(format))
+            .filter(|spec| self.args.shows_own_records() || spec.looks_up_every_taxid());
+        RowLookups::of_format(self.report_at(format), fields)
     }
 
     /// What the rows of the format of position `format` read, which fetch their subject by

@@ -2219,7 +2219,7 @@ pub(super) fn prefetch_reported_subjects(
     // description lines before the alignments in all five (blast_format.cpp:1523-1541;
     // `QueryGroup::read_order`, `PairwiseReads::subjects`), the other formats in their rows'
     // order. The one form of the reads of the call's first format and of those of the run alone
-    // of the formats of another answer of `s_PreFetchSeqs` (`own_runs::own_run_posts`; line
+    // of a format that reads the subjects otherwise (`own_runs::own_run_posts`; line
     // WQA's walk F2, point 4 (a), 2026-12-26). Each read by the writer is the rank by which the
     // writer asks for it, and the rank that is read: one rank, but in blastp and rpsblast, which
     // write every hit with its own record, where no load throws and the copies of one record that
@@ -3503,7 +3503,7 @@ fn give_round_texts(
 /// (`xml_before`), where the reports are unchanged by a load's throw (`unchanged`), finding the
 /// subjects that the batch's scope finds as queries (`seen`), which its prefetch neither looks up
 /// nor loads. The one form of the call's prefetch (`prefetch_reported_subjects`) and of the run
-/// alone of the formats of another answer of `s_PreFetchSeqs` (`own_runs::own_run_posts`).
+/// alone of a format that reads the subjects otherwise (`own_runs::own_run_posts`).
 fn batch_prefetch_queries<'q>(
     (span, number): (&Range<usize>, Option<usize>),
     scope: &'q dyn Fn() -> crate::seqid::relation::QueryIndex,

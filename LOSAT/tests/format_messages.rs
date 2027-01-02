@@ -608,3 +608,31 @@ fn a_negative_taxid_is_looked_up_by_the_rows_of_each_format() {
         );
     }
 }
+
+/// The same negative tax ids in PSI-BLAST, in the first query batch, before a positive one in the
+/// second: a later format has its message behind a table with a singular name too.
+#[test]
+fn psiblast_keeps_a_later_format_its_message_behind_a_table_with_a_name() {
+    let dir = unique_dir("losat-format-messages-negative-psiblast");
+    with_taxid(&dir, "psort_a", 0, -5);
+    let ids = test_file("db_search/ids");
+    let text =
+        ["psort_q.faa", "pdup_q.faa"].map(|name| std::fs::read_to_string(ids.join(name)).unwrap());
+    std::fs::write(dir.join("q"), text.concat()).unwrap();
+    let pairs = [[NAME, "0"], [NAME, "6"], [NAME, "6 qseqid scomname"]];
+    check_settings(
+        &Search {
+            program: "psiblast",
+            dir: &dir,
+            dbs: &[&format!("psort_a/psort_a {}", ids.join("pdup_t").display())],
+            query: Path::new("q"),
+            options: &["-num_iterations", "1"],
+            variables: &[],
+        },
+        &[(
+            "bad_magic",
+            &LIMITS,
+            pairs.map(|pair| pair.to_vec()).to_vec(),
+        )],
+    );
+}

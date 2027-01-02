@@ -1,0 +1,38 @@
+name: SPD-ARM tc2
+on:
+  push:
+    branches: ['bench/spd-arm-tc2*']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  lint:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        sha: ["3292c038d4346d4083a1559ab2da40495b91d27c"]
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        cmd: ["cargo clippy --locked --lib --bins --tests -- -D warnings", "cargo test --locked --lib -- x_aascan x_scan_bf x_scan_byte x_pair_par x_tbx x_regions", "cargo test --locked --lib -- x_pair_lut", "cargo test --locked --test tblastx -- cell_copy", "cargo test --locked --test common -- held_copy scan_byte"]
+        include:
+          - {os: ubuntu-24.04, sha: "3292c038d4346d4083a1559ab2da40495b91d27c", cmd: "cargo clippy --locked --lib --bins --target wasm32-wasip1 -- -D warnings && cargo clippy --locked --lib --bins --target wasm32-wasip1-threads -- -D warnings"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false, ref: "${{ matrix.sha }}"}
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with: {toolchain: 1.92.0, components: "clippy, rustfmt", targets: "wasm32-wasip1,wasm32-wasip1-threads"}
+      - run: cd LOSAT && cargo fmt --check && ${{ matrix.cmd }}
+  wasmtest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false, ref: "3292c038d4346d4083a1559ab2da40495b91d27c"}
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with: {toolchain: 1.92.0, targets: wasm32-wasip1}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: {node-version: 24.21.0}
+      - working-directory: LOSAT
+        env: {CARGO_TARGET_WASM32_WASIP1_RUNNER: "node ${{ github.workspace }}/web/tools/wasi-test-runner.mjs"}
+        run: cargo test --locked --lib --target wasm32-wasip1 --no-default-features -- tblastx::x_scan_byte::tests tblastx::x_scan_bf::tests

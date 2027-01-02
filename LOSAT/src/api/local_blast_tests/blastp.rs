@@ -3108,114 +3108,34 @@ fn a_format_that_fails_alone_gets_no_round_end_of_the_formats_that_stay() {
     assert_formats_end_as_alone(&argv, &reversed, Some(file.0.as_path()));
 }
 
-// psiblast's XML2 and JSON reports of a query that NCBI drops from its scope, where the batch's
-// prefetch loads a database sequence that holds the query's id (row `db.x72c.ps.f1c_m1b.f15`):
-// LOSAT refuses outfmt 15 and 16 alone (`refuse_dropped_loads`: in the call of one round; with
-// more rounds at the end of the query's batch, `psi_round::run_queries`), and outfmt 5 writes. In
-// one call each format writes or refuses as its command line alone, in any order: the call where
-// the refused formats fail alone writes outfmt 5, that of a query after the refused one too, and
-// the call where every format fails the call fails with the first refused format's alone error
-// (line RG item X7-2h, review RV2H-1 A3; until then that refusal failed the whole call).
+// psiblast's XML2 and JSON reports are held, and NCBI makes them after it drops their query from its
+// scope: LOSAT writes each `Hit` as itself, also where a database sequence has the query's id
+// (`x72c/m1b`, `x72c/c3p`) or the id that LOSAT generates for a query (`x72c/g2`). In one call each
+// format writes as its command line alone, in any order, and the next query's report too.
 #[test]
-fn psiblasts_refusal_of_a_dropped_querys_loads_is_its_xml2_and_json_formats_alone() {
+fn psiblasts_held_reports_of_a_dropped_query_are_written_as_alone() {
     let one = "tests/db_search/x72c/ab_lcl_q.faa";
     let mut records =
         std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(one)).expect("the query");
     records.extend_from_slice(b"\n>lcl|zz next q\nKTPAIRLLDKAKIPYELH\n");
     let two = TempFasta(temp_path("dropped_query_then_another.fa"));
     std::fs::write(&two.0, records).expect("write the two queries");
-    for query in [one, two.0.to_str().expect("a UTF-8 path")] {
+    let two = two.0.to_str().expect("a UTF-8 path");
+    let other = "tests/db_search/x72c/qc_then_other.faa";
+    let generated = "tests/db_search/x72c/g_serp_lig.faa";
+    for (database, query, believed) in [
+        ("tests/db_search/x72c/m1b", one, true),
+        ("tests/db_search/x72c/m1b", two, true),
+        ("tests/db_search/x72c/c3p", other, true),
+        ("tests/db_search/x72c/g2", generated, false),
+    ] {
         for rounds in ["1", "2"] {
-            let argv = [
-                "losat",
-                "psiblast",
-                "-db",
-                "tests/db_search/x72c/m1b",
-                "-query",
-                query,
-                "-parse_deflines",
-                "-num_iterations",
-                rounds,
-            ];
-            assert_formats_as_alone(&argv, &[("15", true), ("5", false)]);
-            assert_formats_as_alone(&argv, &[("5", false), ("16", true), ("15", true)]);
+            let mut argv = vec!["losat", "psiblast", "-db", database, "-query", query];
+            argv.extend(["-num_iterations", rounds]);
+            argv.extend(believed.then_some("-parse_deflines"));
+            assert_formats_as_alone(&argv, &[("15", false), ("5", false)]);
+            assert_formats_as_alone(&argv, &[("5", false), ("16", false), ("15", false)]);
         }
-    }
-}
-
-// A psiblast format that failed alone is not a format beside the others, where NCBI's scope finds
-// a query for a reported database sequence, whose rows outfmt 13 to 16 and outfmt 5 show apart
-// (LOSAT refuses the call that writes both): the call writes or refuses the live format as its
-// command line alone, whichever of the two failed (line RG item X7-2h, review RV2H-1 A3; until
-// then the call failed with "-outfmt 13 to 16 with another format").
-#[test]
-fn a_psiblast_format_that_failed_alone_is_no_format_beside_outfmt_13_to_16() {
-    // Outfmt 15 refuses the query that NCBI drops and outfmt 5 writes (row
-    // `db.x72c.ps.qc_then_other.f15`).
-    let argv = [
-        "losat",
-        "psiblast",
-        "-db",
-        "tests/db_search/x72c/c3p",
-        "-query",
-        "tests/db_search/x72c/qc_then_other.faa",
-        "-parse_deflines",
-    ];
-    assert_formats_as_alone(&argv, &[("15", true), ("5", false)]);
-    assert_formats_as_alone(&argv, &[("5", false), ("15", true)]);
-    // Outfmt 5 refuses the find of a generated query id and fails alone as its command line (row
-    // `db.x72c.ps.gen_maker.f15`). Outfmt 15, which its command line writes, refuses the find
-    // beside outfmt 5, whose scope is the run's (as
-    // `a_find_of_an_earlier_batchs_generated_query_id_beside_outfmt_5_refuses_the_other_format`).
-    let argv = [
-        "losat",
-        "psiblast",
-        "-db",
-        "tests/db_search/x72c/g2",
-        "-query",
-        "tests/db_search/x72c/g_serp_lig.faa",
-    ];
-    let alone = search_refusing(&argv, &[("5", false)]).0.err();
-    assert!(alone.is_some(), "outfmt 5 alone");
-    for formats in [[("15", true), ("5", true)], [("5", true), ("15", true)]] {
-        let (result, _, refused) = search_refusing(&argv, &formats);
-        assert_eq!(result, Ok(()), "{formats:?}");
-        let five = formats.iter().position(|&(outfmt, _)| outfmt == "5");
-        assert_eq!(refused[five.expect("outfmt 5")], alone, "{formats:?}");
-    }
-}
-
-// A psiblast call whose formats all failed alone at the end of a query batch ends there, as the
-// format's run alone ends with its refusal: without the reader's error of the batch that stops the
-// run after it (`search_rounds`). Outfmt 15 or 16 alone refuses the query that NCBI drops from its
-// scope at the end of its batch of two rounds (`refuse_dropped_loads`, row
-// `db.x72c.ps.f1c_m1b.f15`, as in
-// `psiblasts_refusal_of_a_dropped_querys_loads_is_its_xml2_and_json_formats_alone`), and the next
-// query has no residues (`Sequence contains no data`, as row `db.phi.elast.6`) (line RG item X7-2h
-// PR 1, F7h; until then the call failed with that batch's error).
-#[test]
-fn a_psiblast_call_whose_formats_all_failed_at_a_batch_end_ends_there() {
-    let fasta = TempFasta::new(
-        "dropped_query_then_empty.fa",
-        &[
-            ("lcl|AB000001 q ab", b"KTPAIRLLDKAKIPYELH"),
-            ("elast empty last", b""),
-        ],
-    );
-    let query = fasta.0.display().to_string();
-    let argv = [
-        "losat",
-        "psiblast",
-        "-db",
-        "tests/db_search/x72c/m1b",
-        "-query",
-        &query,
-        "-parse_deflines",
-        "-num_iterations",
-        "2",
-    ];
-    for outfmt in ["15", "16"] {
-        assert_failed_alone_as_alone(&argv, outfmt, &[]);
     }
 }
 

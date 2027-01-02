@@ -64,9 +64,7 @@ IP"
         {
           id {
             genbank {
-              name "LOCUSN",
-              accession "AAA00001",
-              version 1
+              name "LOCUSN"
             }
           },
           descr {
@@ -75,18 +73,18 @@ IP"
               data {
                 {
                   label str "DefLine",
-                  data str ">gb|AAA00001.1|LOCUSN v"
+                  data str ">gb||LOCUSN u"
                 }
               }
             },
-            title "v"
+            title "u"
           },
           inst {
             repr raw,
             mol aa,
-            length 50,
-            seq-data ncbieaa "MAKRLEDFGHPSTWYQAECRKLGIPMAKRLEDFGHPSTWYQAECRKLG
-IP"
+            length 56,
+            seq-data ncbieaa "GDVEKGKKIFVQKCAQCHTVEKGGKHKTGPNLHGLFGRKTGQAPGFTY
+TDANKNKG"
           }
         }
       },
@@ -210,9 +208,7 @@ IP"
         {
           id {
             genbank {
-              name "LOCUSN",
-              accession "AAA00001",
-              version 1
+              name "LOCUSN"
             }
           },
           descr {
@@ -221,18 +217,18 @@ IP"
               data {
                 {
                   label str "DefLine",
-                  data str ">gb|AAA00001.1|LOCUSN v"
+                  data str ">gb||LOCUSN u"
                 }
               }
             },
-            title "v"
+            title "u"
           },
           inst {
             repr raw,
             mol aa,
-            length 50,
-            seq-data ncbieaa "MAKRLEDFGHPSTWYQAECRKLGIPMAKRLEDFGHPSTWYQAECRKLG
-IP"
+            length 56,
+            seq-data ncbieaa "GDVEKGKKIFVQKCAQCHTVEKGGKHKTGPNLHGLFGRKTGQAPGFTY
+TDANKNKG"
           }
         }
       },

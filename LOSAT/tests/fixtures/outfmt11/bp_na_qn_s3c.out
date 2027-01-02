@@ -80,17 +80,17 @@ Blast4-archive ::= {
               data {
                 {
                   label str "DefLine",
-                  data str ">gb|AB34|NAMEX query namex"
+                  data str ">gb|AB34|NAMEX third rec"
                 }
               }
             },
-            title "query namex"
+            title "third rec"
           },
           inst {
             repr raw,
             mol aa,
-            length 26,
-            seq-data ncbieaa "MKVLAAGIVGLLLAAPALAQEKTPEQ"
+            length 28,
+            seq-data ncbieaa "PNRWTYHSCDFGIMKELQVWPRSTHYCN"
           }
         }
       },

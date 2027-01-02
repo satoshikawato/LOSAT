@@ -49,6 +49,7 @@ Details for `blastp`: [Differences from NCBI BLAST+](../differences.md) and [the
 - **One-hit starts (`-window_size 0`, low `-threshold`).** NCBI can read past the end of a sequence and crash; LOSAT reads the letters past the end as the end marker, which gives NCBI's output where NCBI's stray bytes are zero.
 - **Unified P-values (`-comp_based_stats 1u`, `2u`, `3u`).** LOSAT adjusts each query's E-values with a composition P-value using the query's own length, length adjustment and search space. This E-value adjustment does not depend on the other queries and does not change from run to run ([Unified P-values in `blastp`](../differences.md#unified-p-values-in-blastp)).
 - **Compressed word-table banks (`-word_size` `5`–`7`, low `-threshold`).** Allocates past 1024 overflow banks without aborting.
+- **Hit sequence identity and metadata.** LOSAT shows every hit in `blastp` with the sequence that was hit, in every output format, with `-db` and `-subject`; NCBI BLAST+ looks the hit up again by its ID ([Each hit shows the sequence that was hit](../differences.md#each-hit-shows-the-sequence-that-was-hit)).
 
 ## What LOSAT refuses
 

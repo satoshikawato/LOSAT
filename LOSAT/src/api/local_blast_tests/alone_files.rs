@@ -23,7 +23,7 @@ fn call(formats: &[(&str, bool)]) -> (Result<(), String>, Vec<Vec<u8>>, Vec<Opti
         .join(" ");
     let argv = [
         "losat",
-        "blastp",
+        "psiblast",
         "-query",
         "tests/db_search/multidb/ldo_qc.faa",
         "-db",

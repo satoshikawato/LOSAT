@@ -300,7 +300,7 @@ mod parsed {
             ParsedSeqId::Pdb(PdbSeqId {
                 mol: b"1ABC".to_vec(),
                 chain: Some(32),
-                rel: Some(Date::Std(DateStd {
+                rel: Some(Box::new(Date::Std(DateStd {
                     year: 2020,
                     month: Some(1),
                     day: None,
@@ -308,13 +308,13 @@ mod parsed {
                     hour: None,
                     minute: Some(5),
                     second: None,
-                })),
+                }))),
                 chain_id: None,
             }),
             ParsedSeqId::Pdb(PdbSeqId {
                 mol: b"2ABC".to_vec(),
                 chain: None,
-                rel: Some(Date::Str(b"x".to_vec())),
+                rel: Some(Box::new(Date::Str(b"x".to_vec()))),
                 chain_id: None,
             }),
             ParsedSeqId::Tpg(ts.clone()),
@@ -436,7 +436,7 @@ mod parsed {
             ParsedSeqId::Pdb(PdbSeqId {
                 mol: s.to_vec(),
                 chain: Some(32),
-                rel: Some(Date::Std(DateStd {
+                rel: Some(Box::new(Date::Std(DateStd {
                     year: 2020,
                     month: Some(1),
                     day: None,
@@ -444,13 +444,13 @@ mod parsed {
                     hour: None,
                     minute: Some(5),
                     second: None,
-                })),
+                }))),
                 chain_id: t(s),
             }),
             ParsedSeqId::Pdb(PdbSeqId {
                 mol: s.to_vec(),
                 chain: None,
-                rel: Some(Date::Str(s.to_vec())),
+                rel: Some(Box::new(Date::Str(s.to_vec()))),
                 chain_id: None,
             }),
             ParsedSeqId::Tpg(ts.clone()),

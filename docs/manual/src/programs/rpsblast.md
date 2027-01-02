@@ -35,11 +35,12 @@ All options: `losat rpsblast -help`.
 
 ## Output
 
-Writes `-outfmt` `0`–`16`, `18`, and `20` (custom fields on `6`, `7`, `10`, `20`; `delim=` is checked while columns keep tabs or commas; [Output formats](../output-formats.md)). Subjects are profile IDs (`CDD:103`), `positive` and `ppos` count identities, and `-outfmt 18` lists every hit (can exceed `-max_target_seqs` across volumes). Output equals NCBI BLAST+ 2.17.0 `rpsblast -num_threads 1` at every thread count (NCBI multi-thread runs can differ), with `RPSBLAST (LOSAT 0.2.0)`, archive `ident` `LOSAT 0.2.0`, and LOSAT archive message wording. Pipe `-outfmt 11` to [rpsbproc](rpsbproc.md): `losat rpsblast -query proteins.faa -db Cdd -outfmt 11 | losat rpsbproc -d cdd_data`.
+Writes `-outfmt` `0`–`16`, `18`, and `20` (custom fields on `6`, `7`, `10`, `20`; `delim=` is checked while columns keep tabs or commas; [Output formats](../output-formats.md)). Subjects are profile IDs (`CDD:103`), `positive` and `ppos` count identities, and `-outfmt 18` lists every hit (can exceed `-max_target_seqs` across volumes). Apart from the differences below, output equals NCBI BLAST+ 2.17.0 `rpsblast -num_threads 1` at every thread count (NCBI multi-thread runs can differ), with `RPSBLAST (LOSAT 0.2.0)`, archive `ident` `LOSAT 0.2.0`, and LOSAT archive message wording. Pipe `-outfmt 11` to [rpsbproc](rpsbproc.md): `losat rpsblast -query proteins.faa -db Cdd -outfmt 11 | losat rpsbproc -d cdd_data`.
 
 ## Differences from NCBI BLAST+
 
 - Inputs triggering undefined behavior in NCBI are refused ([decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md)).
+- **Hit sequence identity and metadata.** LOSAT shows every hit in `rpsblast` with the profile that was hit, in every output format, with `-db`; NCBI BLAST+ looks the hit up again by its ID ([Each hit shows the sequence that was hit](../differences.md#each-hit-shows-the-sequence-that-was-hit)).
 
 ## What LOSAT refuses
 

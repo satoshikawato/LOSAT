@@ -1,0 +1,109 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: own_a; own_b
+Masked using: 'repeat', options: 'lower'
+           4 sequences; 520 total letters
+
+
+
+Query= qry the query
+
+Length=200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KPA00001.1 record a                                                   422     1e-157
+KPA00001.1 record b                                                   400     6e-149
+
+
+>KPA00001.1 record a
+Length=200
+
+ Score = 422 bits (1085),  Expect = 1e-157, Method: Compositional matrix adjust.
+ Identities = 200/200 (100%), Positives = 200/200 (100%), Gaps = 0/200 (0%)
+
+Query  1    DVSHNDWPQQEFISDQIDASHEHTPRATHVECWSVTSYYYYKNQMPYEFDGVQNYDSRWN  60
+            DVSHNDWPQQEFISDQIDASHEHTPRATHVECWSVTSYYYYKNQMPYEFDGVQNYDSRWN
+Sbjct  1    DVSHNDWPQQEFISDQIDAShehtprathvecwsvtsyyyyknqmPYEFDGVQNYDSRWN  60
+
+Query  61   EEHFTPSATDQHQTVRKPVYVPPMKLKKNLVPESLHFKRKMLHNNTHCSVFNATKFVTVP  120
+            EEHFTPSATDQHQTVRKPVYVPPMKLKKNLVPESLHFKRKMLHNNTHCSVFNATKFVTVP
+Sbjct  61   EEHFTPSATDQHQTVRKPVYVPPMKLKKNLVPESLHFKRKMLHNNTHCSVFNATKFVTVP  120
+
+Query  121  DPGGYNVTIETVNMAQTMQCNPPEYPLEQQVCVVATVQEYVPECRTFKDWVCYHNMGDES  180
+            DPGGYNVTIETVNMAQTMQCNPPEYPLEQQVCVVATVQEYVPECRTFKDWVCYHNMGDES
+Sbjct  121  DPGGYNVTIETVNMAQTMQCNPPEYPLEQQVCVVATVQEYVPECRTFKDWVCYHNMGDES  180
+
+Query  181  FSINRHAAPVKMWNFASHNP  200
+            FSINRHAAPVKMWNFASHNP
+Sbjct  181  FSINRHAAPVKMWNFASHNP  200
+
+
+>KPA00001.1 record b
+Length=200
+
+ Score = 400 bits (1027),  Expect = 6e-149, Method: Compositional matrix adjust.
+ Identities = 191/200 (96%), Positives = 192/200 (96%), Gaps = 0/200 (0%)
+
+Query  1    DVSHNDWPQQEFISDQIDASHEHTPRATHVECWSVTSYYYYKNQMPYEFDGVQNYDSRWN  60
+            DVSHNDWPQQEFISDQI+ASHEH PRATHVE WSVTS YYYKNQMPYEF GVQNYDSRWN
+Sbjct  1    DVSHNDWPQQEFISDQINASHEHKPRATHVESWSVTSVYYYKNQMPYEFWGVQNYDSRWN  60
+
+Query  61   EEHFTPSATDQHQTVRKPVYVPPMKLKKNLVPESLHFKRKMLHNNTHCSVFNATKFVTVP  120
+            EEHFT SATDQHQTVRKPVYVP MKLKKNLVPESLHFKRKMLHNNTHCSVFNATKFV VP
+Sbjct  61   EEHFTDSATDQHQTVRKPVYVPTMKLKKNLVPESLHFKRKmlhnnthcsvfnatkfvavp  120
+
+Query  121  DPGGYNVTIETVNMAQTMQCNPPEYPLEQQVCVVATVQEYVPECRTFKDWVCYHNMGDES  180
+            DPGGYNVTIETVNM QTMQCNPPEYPLEQQVCVVATVQEYVPECRTFKDWVCYHNMGDES
+Sbjct  121  dpggynvtieTVNMTQTMQCNPPEYPLEQQVCVVATVQEYVPECRTFKDWVCYHNMGDES  180
+
+Query  181  FSINRHAAPVKMWNFASHNP  200
+            FSINRHAAPVKMWNFASHNP
+Sbjct  181  FSINRHAAPVKMWNFASHNP  200
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.131    0.431    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 72384
+
+
+  Database: own_a
+  Masked using: 'repeat', options: 'lower'
+    Posted date:  Jan 2, 2027  1:35 AM
+  Number of letters in database: 260
+  Number of sequences in database:  2
+
+  Database: own_b
+  Masked using: 'repeat', options: 'lower'
+    Posted date:  Jan 2, 2027  1:35 AM
+  Number of letters in database: 260
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

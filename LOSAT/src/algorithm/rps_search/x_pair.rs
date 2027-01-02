@@ -1,12 +1,11 @@
 //! LOSAT_X_RPSPAIR (speed, default on): the extension of a pair of hits (`extend_pair`) in the
-//! two-hit step of RPS-BLAST's word finder (`wordfinder::two_hit_block`), for RPS-BLAST's fixed
+//! two-hit step of RPS-BLAST's word finder (`wordfinder::read_block`), for RPS-BLAST's fixed
 //! word of three letters: the word's three scores are read once, the turning point is chosen from
 //! them, and the walk to the left takes them again instead of reading the rows a second time; it
 //! then walks two letters a step. The walk to the right is `pssm_extend_right`, the one
 //! `pssm_extend_two_hit` calls, with its bound and NCBI's step past the rows
 //! (`PssmRows::past_end`), so the kernel is the same for every row type (`RpsRowsWhole`, `RpsRows`
-//! of an alias `Lc`), on the sliding, full-table and multipass finders. `LOSAT_X_RPSPAIR=0` runs
-//! `pssm_extend_two_hit`.
+//! of an alias `Lc`). `LOSAT_X_RPSPAIR=0` runs `pssm_extend_two_hit`.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1104-1157 (two-hit
 //! extension), :986-1017 (left walk), :938-975 (right walk)

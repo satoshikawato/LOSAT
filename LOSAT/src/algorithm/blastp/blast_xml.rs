@@ -612,7 +612,7 @@ fn write_documents<W: StructuredXml>(
                     |first, s_idx| xml.subjects.joins(first, s_idx),
                 );
                 for range in ranges {
-                    let s_idx = lists[range.start].hsps[0].s_idx as usize;
+                    let s_idx = named_subject(&xml.subjects, &lists[range.clone()]);
                     let (subject, length) = subjects.hit(Some(q_idx), s_idx, program)?;
                     let hit = XmlHit::of(subject, length);
                     // NCBI's messages about the taxonomy database: opening and the volume's lookup
@@ -1019,6 +1019,13 @@ impl<'c> HeldRecords for MadeRecords<'c> {
     }
 }
 
+/// The subject whose names the `Hit` of the HSP lists `lists` (`hit_ranges`) shows
+/// (`XmlSubjects::naming_subject`).
+fn named_subject(subjects: &XmlSubjects<'_>, lists: &[BlastpHspList]) -> usize {
+    let hsps = lists.iter().filter_map(|hsp_list| hsp_list.hsps.first());
+    subjects.naming_subject(hsps.map(|hsp| hsp.s_idx as usize))
+}
+
 /// The `Hit`s of the call's result `q_idx`'s hit list `hit_list` as the document shows them
 /// (`hit_ranges`), each with the rows of its HSPs among `rows` (the rows of the list's HSPs in
 /// order) and the run's record of the query where the document drops it (`dropped`,
@@ -1047,7 +1054,7 @@ fn call_hits<'c>(
         first += count;
         MadeHit::Call {
             q_idx,
-            s_idx: lists[0].hsps[0].s_idx as usize,
+            s_idx: named_subject(subjects, lists),
             lists,
             rows: &rows[start..first.min(rows.len())],
             dropped,

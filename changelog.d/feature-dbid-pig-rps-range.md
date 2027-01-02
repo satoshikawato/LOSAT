@@ -1,4 +1,4 @@
-- `rpsblast` and `rpstblastn` with a `-db` alias file whose `FIRST_OID`, `LAST_OID` or `OIDLIST` leaves out a profile
+- `rpstblastn` with a `-db` alias file whose `FIRST_OID`, `LAST_OID` or `OIDLIST` leaves out a profile
   that the search finds, where that profile's id is one whose database lookup fails on the id itself (such as
   `gnl|PIG|abc`): NCBI BLAST+ 2.17.0 reports such a profile as it does when the alias includes it, and LOSAT now writes
   the same output, warnings and exit status (`Unknown`, and with `-outfmt 0` that lookup's error and exit status 255

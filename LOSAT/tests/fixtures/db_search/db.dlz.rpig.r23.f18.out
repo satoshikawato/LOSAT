@@ -6,7 +6,7 @@ Query= lcl|qa query A
 Length=24
 
                                            Organism Report                                           
-Accession...  Description... Score... E-value... 
+Accession                                 Description                                Score E-value 
 
                                           Tax BLAST report                                          
 
@@ -15,4 +15,4 @@ Query= lcl|zzq other query
 Length=24
 
                                            Organism Report                                           
-Accession...  Description... Score... E-value... 
+Accession                                 Description                                Score E-value 

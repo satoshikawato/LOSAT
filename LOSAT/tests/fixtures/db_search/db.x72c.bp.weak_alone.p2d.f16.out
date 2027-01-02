@@ -67,20 +67,20 @@
                   <num>2</num>
                   <description>
                     <HitDescr>
-                      <id>gb|KCW91006.1|KCNAMEF</id>
-                      <accession>KCW91006</accession>
-                      <title>q weak_alone pos2</title>
+                      <id>gb||KCNAMEF</id>
+                      <accession>KCNAMEF</accession>
+                      <title>kc12c weak_alone subject</title>
                     </HitDescr>
                   </description>
-                  <len>320</len>
+                  <len>120</len>
                   <hsps>
                     <Hsp>
                       <num>1</num>
                       <bit-score>255.373</bit-score>
                       <score>651</score>
                       <evalue>4.33998e-90</evalue>
-                      <identity>9</identity>
-                      <positive>21</positive>
+                      <identity>120</identity>
+                      <positive>120</positive>
                       <query-from>201</query-from>
                       <query-to>320</query-to>
                       <hit-from>1</hit-from>
@@ -88,8 +88,8 @@
                       <align-len>120</align-len>
                       <gaps>0</gaps>
                       <qseq>GDCPTQTPKEGPAPDTMLFALKGNCQEHRFEQCCQQSDHCDTRLQIGGGKCWGPSNFVCFVWYALCIGPSTALCMMGRNSWTAHMRVGGFGLFVFMILCINEDTPRTYGMERLQEEKIDA</qseq>
-                      <hseq>HDCLALKRAPKKYKESNEQVGTIIDNQLCCKENRSGQECHSLMQIVKHGDDDSRKCPNGTVSFTLRDHRSASLMWGSDGWPGMAPTQEQFCSSGTCYYYIVDSNYWFPNWWDKTDKGFRH</hseq>
-                      <midline> DC           ++          +   ++     +       +  G           V + L    S +L                F         I +            ++    </midline>
+                      <hseq>GDCPTQTPKEGPAPDTMLFALKGNCQEHRFEQCCQQSDHCDTRLQIGGGKCWGPSNFVCFVWYALCIGPSTALCMMGRNSWTAHMRVGGFGLFVFMILCINEDTPRTYGMERLQEEKIDA</hseq>
+                      <midline>GDCPTQTPKEGPAPDTMLFALKGNCQEHRFEQCCQQSDHCDTRLQIGGGKCWGPSNFVCFVWYALCIGPSTALCMMGRNSWTAHMRVGGFGLFVFMILCINEDTPRTYGMERLQEEKIDA</midline>
                     </Hsp>
                   </hsps>
                 </Hit>

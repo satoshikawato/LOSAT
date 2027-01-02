@@ -471,7 +471,7 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
             let (level, saved) = if x.x_lv_ref {
                 state
                     .diag_hash
-                    .retrieve_below::<false>(diag as i32, &scan.x_lv_seeds, s_off_pos)
+                    .retrieve_below(diag as i32, &scan.x_lv_seeds, s_off_pos)
             } else {
                 state.diag_hash.retrieve(diag as i32)
             }
@@ -558,9 +558,9 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
             // (The body of `insert_of`, inlined.)
             let table = &mut *state.diag_hash;
             if TABLE == HASH_SPEC {
-                table.insert_inl::<false, false>(diag, level, hit_len, flag, s_off_pos, window);
+                table.insert_inl::<false>(diag, level, hit_len, flag, s_off_pos, window);
             } else {
-                table.insert_inl::<false, true>(diag, level, hit_len, flag, s_off_pos, window);
+                table.insert_inl::<true>(diag, level, hit_len, flag, s_off_pos, window);
             }
         } else {
             let entry = &mut state.hit_level_array[diag as usize];

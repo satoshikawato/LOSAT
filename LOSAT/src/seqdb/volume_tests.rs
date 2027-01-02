@@ -337,7 +337,23 @@ fn a_range_outside_every_run_stays_unchanged() {
     assert_eq!(letters, b"CCNNNN");
 }
 
-// LOSAT_X_BNDECODE: the by-byte decode gives the bytes of the decode `=0` runs, for the whole
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:455-471
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:590-607
+/// NCBI's decode of `length` stored bases to BLASTNA, the reference of `x_blastna_by_byte`: each
+/// base `1 << p` from its two bits, then the runs' NCBI4na codes (`rebuild`: `whole_runs` or
+/// `slice_runs`), then every byte mapped.
+fn blastna_by_base(packed: &[u8], length: usize, rebuild: impl Fn(&mut [u8])) -> Vec<u8> {
+    let mut seq: Vec<u8> = (0..length)
+        .map(|at| 1 << ((packed[at / 4] >> (6 - 2 * (at % 4))) & 3))
+        .collect();
+    rebuild(&mut seq);
+    for base in &mut seq {
+        *base = super::NCBINA8_TO_BLASTNA8[usize::from(*base & 0xF)];
+    }
+    seq
+}
+
+// The by-byte decode gives the bytes of NCBI's two passes (`blastna_by_base`), for the whole
 // sequence and for ranges that start and end inside a stored byte, with every stored byte
 // value, ordered and shuffled runs, runs of each code, offsets of 2^31 and more (negative as
 // NCBI's Int4) and runs past the end.
@@ -372,8 +388,7 @@ fn the_by_byte_decode_equals_the_by_base_decode() {
         if case % 2 == 0 {
             runs.sort_by_key(|run| run.offset);
         }
-        let mut by_base = vec![0u8; length];
-        super::x_blastna_by_base(&packed, &runs, &mut by_base);
+        let by_base = blastna_by_base(&packed, length, |seq| whole_runs(&runs, seq));
         let mut by_byte = vec![0u8; length];
         super::x_blastna_by_byte(
             &packed,
@@ -392,16 +407,15 @@ fn the_by_byte_decode_equals_the_by_base_decode() {
             ranges.push((at, to));
             at = to + rng.below(12) as usize;
         }
+        let in_ranges = blastna_by_base(&packed, length, |seq| {
+            for &(from, to) in &ranges {
+                slice_runs(&runs, from as i64, to as i64, seq);
+            }
+        });
         let mut by_base = vec![201u8; length];
-        super::x_blastna_by_base_ranges(
-            &packed,
-            length,
-            &runs,
-            &ranges,
-            &mut by_base,
-            |at| at,
-            true,
-        );
+        for &(from, to) in &ranges {
+            by_base[from..to].copy_from_slice(&in_ranges[from..to]);
+        }
         let mut by_byte = vec![201u8; length];
         super::x_blastna_by_byte(&packed, length, &runs, &ranges, &mut by_byte, |at| at, true);
         assert_eq!(by_byte, by_base, "case {case}, ranges {ranges:?}");
@@ -2197,14 +2211,13 @@ fn letters_decoded_from_the_file_are_those_of_the_sequence_read_whole() {
         assert!(!whole.x_in_file(), "{length}");
         let listed = db.x_read_listed_letters(ordinal, Some((whole_bases, || true)), true);
         let listed = listed.unwrap();
-        assert_eq!(listed.x_in_file(), super::x_bn_decode(), "{length}");
+        assert!(listed.x_in_file(), "{length}");
         let stored = listed.block().nucleotide_stored(0).unwrap();
         assert_eq!(stored, whole.block().nucleotide_stored(0).unwrap());
         assert_eq!(stored.0, length);
         let runs = stored.1;
         let packed = whole.block().nucleotide_packed(0);
-        let mut by_base = vec![0u8; length];
-        super::x_blastna_by_base(packed, &runs, &mut by_base);
+        let by_base = blastna_by_base(packed, length, |seq| whole_runs(&runs, seq));
         for mapped in [false, true] {
             let letters = listed.x_blastna_whole(mapped, length, &runs).unwrap();
             assert!(letters[1..=length] == by_base[..], "{length} whole");

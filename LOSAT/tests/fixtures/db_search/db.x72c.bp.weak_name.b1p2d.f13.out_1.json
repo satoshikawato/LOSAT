@@ -55,20 +55,20 @@
               "num": 2,
               "description": [
                 {
-                  "id": "gb||KCNAMEE",
-                  "accession": "KCNAMEE",
-                  "title": "q weak_name pos2"
+                  "id": "gb|KCW91005.1|KCNAMEE",
+                  "accession": "KCW91005",
+                  "title": "kc12c weak_name subject"
                 }
               ],
-              "len": 320,
+              "len": 120,
               "hsps": [
                 {
                   "num": 1,
                   "bit_score": 255.758,
                   "score": 652,
                   "evalue": 2.48739e-90,
-                  "identity": 5,
-                  "positive": 15,
+                  "identity": 120,
+                  "positive": 120,
                   "query_from": 201,
                   "query_to": 320,
                   "hit_from": 1,
@@ -76,8 +76,8 @@
                   "align_len": 120,
                   "gaps": 0,
                   "qseq": "FFHYNCTDVWCKHLCRCSMMRVQPWPPNPGNRMSLPVKDATMKMRTYNINISQDAEGAVCRAMPPVWFFHHTVIMMRIFETNEKCDPWHQALDWFMIIDGAKYMHQFWCANDQYTKTQNK",
-                  "hseq": "CFCDNIWMRANNFLQYKARMHLKTYTWKILSYKYDLKRILKGIPNFLHSLKIMILNPPEESHYFYWNESSRRPPITGHCCFQWWQGRPQWMRPDQRGQVKLINSEAHNWSEDECRNHPQH",
-                  "midline": " F  N        L   + M ++ +     +      +         +                          +                                  + D+       "
+                  "hseq": "FFHYNCTDVWCKHLCRCSMMRVQPWPPNPGNRMSLPVKDATMKMRTYNINISQDAEGAVCRAMPPVWFFHHTVIMMRIFETNEKCDPWHQALDWFMIIDGAKYMHQFWCANDQYTKTQNK",
+                  "midline": "FFHYNCTDVWCKHLCRCSMMRVQPWPPNPGNRMSLPVKDATMKMRTYNINISQDAEGAVCRAMPPVWFFHHTVIMMRIFETNEKCDPWHQALDWFMIIDGAKYMHQFWCANDQYTKTQNK"
                 }
               ]
             }

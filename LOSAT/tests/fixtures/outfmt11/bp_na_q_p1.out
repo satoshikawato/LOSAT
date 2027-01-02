@@ -59,9 +59,8 @@ Blast4-archive ::= {
         },
         {
           id {
-            local str "AB12",
-            genbank {
-              name "AB12"
+            prf {
+              accession "AB12"
             }
           },
           descr {
@@ -70,11 +69,11 @@ Blast4-archive ::= {
               data {
                 {
                   label str "DefLine",
-                  data str ">lcl|AB12|gb||AB12 name rec"
+                  data str ">prf|AB12| prf rec"
                 }
               }
             },
-            title "name rec"
+            title "prf rec"
           },
           inst {
             repr raw,

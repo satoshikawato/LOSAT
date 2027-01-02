@@ -28,6 +28,7 @@ use crate::report::archive::options::OptionInputs;
 use crate::report::archive::read::import;
 use crate::report::archive::read::options::{EProgram, Setter};
 use crate::report::archive::requests::{LcaseFrames, RequestPolicy, RunRequests};
+use crate::report::archive::writer::SubjectBioseqs;
 use crate::report::archive::{
     ka_block, write_archive, AlignSource, ArchiveHandle, BatchArchive, KaBlock,
 };
@@ -141,21 +142,23 @@ pub(crate) fn handle_for(
 
 /// The `-subject` records as the Bioseqs of the requests: with the letters that the record holds (a
 /// library caller's, or the whole record's beside a `-subject_loc` cut), else with its coded ones.
-fn subject_bioseqs(subjects: FastaSubjects<'_>) -> Vec<BioseqInput<'_>> {
-    (subjects.records().iter().enumerate())
-        .map(|(index, record)| {
-            let bioseq = record.bioseq(true);
-            // The length first: asking it codes no set, and a record without letters has no code.
-            let coded = (bioseq.letters.len() == 0 && subjects.length(index) > 0)
-                .then(|| subjects.letters(index))
-                .flatten();
-            BioseqInput {
-                seq_loc: None,
-                letters: coded.map_or(bioseq.letters, BioseqLetters::Coded),
-                ..bioseq
-            }
-        })
-        .collect()
+impl SubjectBioseqs for FastaSubjects<'_> {
+    fn count(&self) -> usize {
+        self.records().len()
+    }
+
+    fn bioseq(&self, index: usize) -> BioseqInput<'_> {
+        let bioseq = self.records()[index].bioseq(true);
+        // The length first: asking it codes no set, and a record without letters has no code.
+        let coded = (bioseq.letters.len() == 0 && self.length(index) > 0)
+            .then(|| self.letters(index))
+            .flatten();
+        BioseqInput {
+            seq_loc: None,
+            letters: coded.map_or(bioseq.letters, BioseqLetters::Coded),
+            ..bioseq
+        }
+    }
 }
 
 /// The requests of a run's batches (`RunRequests`): protein queries and subjects (the `-subject`
@@ -169,13 +172,13 @@ pub(crate) fn requests(
     lcase_masking: bool,
     pssm: Option<std::sync::Arc<crate::report::serial::pssm::PssmWithParameters>>,
 ) -> RunRequests<'_> {
-    RunRequests::of_bioseqs(
+    RunRequests::of_subjects(
         RequestPolicy {
             query_protein: true,
             subject_protein: true,
             lcase: lcase_masking.then_some(LcaseFrames::NotSet),
         },
-        subjects.map_or_else(Vec::new, subject_bioseqs),
+        subjects.map(|subjects| Box::new(subjects) as Box<dyn SubjectBioseqs + '_>),
     )
     .with_pssm_query(pssm)
 }

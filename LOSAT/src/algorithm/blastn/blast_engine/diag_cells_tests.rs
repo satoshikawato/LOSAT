@@ -112,7 +112,7 @@ fn the_cells_are_those_of_the_linked_chains() {
             let at = format!("case {case} chunk {chunk}");
             for step in 0..6000 {
                 let bucket = rng.below(buckets) as i32;
-                let diag = bucket + 512 * (rng.below(per_bucket) as i32 - per_bucket as i32 / 2);
+                let diag = bucket + 512 * (rng.below(per_bucket) - per_bucket / 2);
                 let s_off = table.offset + step / 4;
                 let read = table.retrieve(diag);
                 assert_eq!(read, linked.retrieve(diag), "{at} step {step}");
@@ -122,7 +122,7 @@ fn the_cells_are_those_of_the_linked_chains() {
                 }
                 let new = DiagHashCell {
                     diag,
-                    level: s_off + rng.below(reach) as i32,
+                    level: s_off + rng.below(reach),
                     hit_len: rng.below(90),
                     hit_saved: rng.below(2) == 0,
                 };
@@ -168,7 +168,7 @@ fn a_walk_finds_the_first_cell_of_the_chain() {
             let cell = DiagHashCell {
                 diag: rng.below(24) - 12,
                 level: rng.below(24),
-                hit_len: at as i32 - 3,
+                hit_len: at - 3,
                 hit_saved: at % 3 == 0,
             };
             push(&mut cells, 5, cell, head);
@@ -264,9 +264,9 @@ fn the_partitions_take_their_buckets_out_and_back() {
     }
 }
 
-// The masks of the 128-bit compares (`lanes_bits` on x86_64 and wasm32 with simd128) are the lane by
-// lane masks: lanes and values drawn from a few values around each other and the ends of `i32`, then
-// every lane equal.
+// The masks of the 128-bit compares (`lanes_bits` on x86_64, aarch64 and wasm32 with simd128) are
+// the lane by lane masks: lanes and values drawn from a few values around each other and the ends of
+// `i32`, then every lane equal.
 #[test]
 fn the_lane_masks_are_the_lane_by_lane_masks() {
     let mut rng = Random::xorshift(0x3A5C_0FF1);

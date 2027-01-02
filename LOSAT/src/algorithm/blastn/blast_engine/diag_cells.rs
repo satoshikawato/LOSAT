@@ -14,7 +14,8 @@
 //!
 //! The diagonals of a bucket lie in one lane, its levels in the next, and what only the cell that is
 //! found gives (the hit's length and its saved bit) in a third, so a walk compares `LANES` cells at
-//! once and does not wait for one cell to know the next, which the links of a chain make it do.
+//! once after the first and does not wait for one cell to know the next, which the links of a chain
+//! make it do.
 
 use super::DIAGHASH_NUM_BUCKETS;
 
@@ -496,9 +497,10 @@ pub(super) fn lt_mask(lanes: &[i32; LANES], v: i32) -> u32 {
 
 /// Bit k set where lane k of `diags` is `diag` (with `EQ`) or lane k of `levels` is below `below`
 /// (with `LT`); bit k + 8 is alike or not set, so the lowest bit is the first lane's without a mask.
-/// The 128-bit compares where the target has them (x86_64's SSE2, aarch64's NEON, wasm32's simd128),
-/// put together before they become one mask, else `scalar_mask`. The compiler does not make the loop over the
-/// lanes into the compares (it kept about 30 instructions of scalar compares and shuffles per mask).
+/// The 128-bit compares where the target has them (x86_64's SSE2, little-endian aarch64's NEON,
+/// wasm32's simd128), put together before they become one mask, else `scalar_mask`. The compiler does
+/// not make the loop over the lanes into the compares (it kept about 30 instructions of scalar
+/// compares and shuffles per mask).
 #[inline(always)]
 fn lanes_bits<const EQ: bool, const LT: bool>(
     diags: &[i32; LANES],
@@ -556,7 +558,7 @@ fn lanes_bits<const EQ: bool, const LT: bool>(
         }
         u32::from(i32x4_bitmask(taken[0])) | (u32::from(i32x4_bitmask(taken[1])) << 4)
     }
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     {
         use core::arch::aarch64::{
             int32x4_t, vaddvq_u16, vandq_u16, vceqq_s32, vcltq_s32, vcombine_u16, vdupq_n_s32,
@@ -587,7 +589,7 @@ fn lanes_bits<const EQ: bool, const LT: bool>(
     }
     #[cfg(not(any(
         target_arch = "x86_64",
-        target_arch = "aarch64",
+        all(target_arch = "aarch64", target_endian = "little"),
         all(target_arch = "wasm32", target_feature = "simd128")
     )))]
     {
@@ -600,7 +602,7 @@ fn lanes_bits<const EQ: bool, const LT: bool>(
     test,
     not(any(
         target_arch = "x86_64",
-        target_arch = "aarch64",
+        all(target_arch = "aarch64", target_endian = "little"),
         all(target_arch = "wasm32", target_feature = "simd128")
     ))
 ))]

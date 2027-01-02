@@ -5550,7 +5550,7 @@ Scheduling (each value computed by one thread with the original function; order 
   negative Delta is set to 0 in the two-hit branch every unrejected seed takes) takes over dead cells only.
   So every seed makes NCBI's decisions and inserts. The map: buckets of one cache line (seven slots of
   diagonal and level, the slots' saved flags and the bucket's stash bound in the eighth lane, compared at
-  once: two 128-bit compares on x86_64 and on wasm32 with simd128), a home bucket from the diagonal's
+  once: two 128-bit compares on x86_64, aarch64 and wasm32 with simd128), a home bucket from the diagonal's
   Fibonacci hash, a stash for a full home bucket, and the buckets doubled when the
   stash is full while they are fewer than twice the entries (keeping the live entries); the fold brings in
   the home bucket of the seed 8 places ahead (x86_64 and aarch64, `utils/x_hint.rs`). Each partition folds into its own map,
@@ -6338,7 +6338,7 @@ Scheduling (each value computed by one thread with the original function; order 
   (`merges=` equal to `chunks=`, `partitions=` the thread count) show that every chunk folded in partitions.
   RSS grows with the thread count: every partition has a table (P =
   threads, at most 512; since 2026-12-31 each with its own buckets' cells only, so all of them together
-  hold one copy of the chunk's cells, at 12 bytes per cell of room: a bucket with a cell has room for 8 at least, doubled when
+  hold one copy of the chunk's cells, at 12 bytes per cell of room: a bucket with a cell has room for 2 at least, doubled when
   full, and a table that grows leaves half as much again free; plus 8 KB of bucket bounds and the level bounds per
   partition; P copies of 20 bytes a cell before, also in the figures below), and up to `2 x threads` strips of
   seeds are in flight. On the inputs below the tables are small (thousands of cells per chunk), so the

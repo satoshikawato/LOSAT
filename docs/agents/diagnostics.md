@@ -5545,7 +5545,7 @@ Scheduling (each value computed by one thread with the original function; order 
   negative Delta is set to 0 in the two-hit branch every unrejected seed takes) takes over dead cells only.
   So every seed makes NCBI's decisions and inserts. The map: buckets of one cache line (seven slots of
   diagonal and level, the slots' saved flags and the bucket's stash bound in the eighth lane, compared at
-  once: two 128-bit compares on x86_64, aarch64 and wasm32 with simd128), a home bucket from the diagonal's
+  once: two 128-bit compares on x86_64, little-endian aarch64 and wasm32 with simd128), a home bucket from the diagonal's
   Fibonacci hash, a stash for a full home bucket, and the buckets doubled when the
   stash is full while they are fewer than twice the entries (keeping the live entries); the fold brings in
   the home bucket of the seed 8 places ahead (x86_64 and aarch64, `utils/x_hint.rs`). Each partition folds into its own map,

@@ -1134,7 +1134,7 @@ fn units_a_look_ahead_helper_claims_the_item_when_the_window_moves() {
 // and in a window with a bound again when a hand-over lowers the bytes that filled it meanwhile.
 // Catches a wake per item (the wakes of 28,000 short subjects were a cost of their own) and a run
 // whose end wakes nobody. With no thread waiting it wakes nobody (the write of every wake took
-// the line from all threads, 336,000 short subjects), unless the window's source came on, for which
+// the line from all threads, 28,036 short subjects), unless the window's source came on, for which
 // a thread that is not counted may sleep: then once.
 #[test]
 fn a_run_of_results_wakes_the_sleepers_once() {

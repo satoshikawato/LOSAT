@@ -30,7 +30,7 @@
 //! thread an item to claim: where it finds the window full, or, while the window does not reach the
 //! last item, after an item it claimed half a window ahead (`Window::hands_over`); or, with no item
 //! left, while a long item waits to be settled (`Window::settle_last`). The thread that
-//! holds it when no item is left hands over the rest. With 336,000 short subjects the hit lists went
+//! holds it when no item is left hands over the rest. With 28,036 short subjects the hit lists went
 //! from core to core for every one of them. With a first holder left to chance they grew in the heap
 //! of another thread in every pass. Where a thread also took the hand-over with no item left, or
 //! half a window ahead in a window that held every item (a database of a few blocks), they grew in
@@ -218,7 +218,7 @@ struct Window<'a, R, U> {
 /// (`Window::participant`) looks again before it turns the window's source off (`XSource`) and takes
 /// a pending job, and those for which it looks after that before it sleeps. With many short items the
 /// window is full for a moment again and again; a source that went off each time came on again with
-/// the next hand-over and woke every thread that waited (336,000 short subjects at 16 threads: 0.6 %
+/// the next hand-over and woke every thread that waited (28,036 short subjects at 16 threads: 0.6 %
 /// of the cycles).
 const X_FULL_TURNS: u32 = 64;
 

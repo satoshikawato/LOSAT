@@ -286,7 +286,7 @@ fn a_table_without_cells_has_no_words() {
     }
 }
 
-// The masks of the 128-bit compares (`lanes_bits` on x86_64, aarch64 and wasm32 with simd128) are
+// The masks of the 128-bit compares (`lanes_bits` on x86_64, little-endian aarch64 and wasm32 with simd128) are
 // the lane by lane masks: lanes and values drawn from a few values around each other and the ends of
 // `i32`, then every lane equal.
 #[test]

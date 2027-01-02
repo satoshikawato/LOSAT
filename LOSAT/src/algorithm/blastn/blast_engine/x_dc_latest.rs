@@ -137,7 +137,7 @@
 //! the diagonal modulo 512, the partition of `LOSAT_X_PAIRPARFOLD` that bucket modulo the
 //! partitions, so the diagonals of a partition share their low bits), whose slots `find` and `put`
 //! compare at once (`diag_cells.rs` `lanes_bits`, through `eq_mask` and `lt_mask`: two 128-bit
-//! compares on x86_64, aarch64 and wasm32 with simd128, lane by lane elsewhere); a stash of `STASH` entries
+//! compares on x86_64, little-endian aarch64 and wasm32 with simd128, lane by lane elsewhere); a stash of `STASH` entries
 //! for a bucket without a free slot, and the buckets doubled when the stash is full and they are
 //! fewer than twice the entries, keeping the live entries (`grow`). The fold brings in the home bucket of the seed `AHEAD` places ahead
 //! (`prefetch`). A slot is free when its level is below the seed's bound (dead, (ii)) or the slot

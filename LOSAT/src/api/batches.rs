@@ -845,7 +845,9 @@ impl Batches<'_> {
                 args.batch_scope = batch_scope;
             }
             Commands::Tblastx(args) => {
-                args.one_query_batch = true;
+                // A size of 0, which reads no record (`next_range`), is the program's to read: it
+                // fails as its run does.
+                args.one_query_batch = self.sizes.current() != 0;
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
             }

@@ -1347,16 +1347,19 @@ fn write_run(
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 /// The formats of the call that a batch still writes (not `refused`), each by its index with its
-/// throw answer where its batches prefetch by the other answer of NCBI's `s_PreFetchSeqs` than the
-/// call's first format's (`FormatBatches::answers_by_other`: the BLAST archive after outfmt 6).
+/// run of its own where it reads the subjects otherwise than the call's first format
+/// (`AloneReads::own_runs`: the BLAST archive after outfmt 6).
 fn written_formats(
     resolved: &[super::args::ResolvedOptions],
     refused: impl Iterator<Item = bool>,
 ) -> Vec<(usize, Option<usize>)> {
-    let by_other = crate::algorithm::common::database::FormatBatches::answers_by_other(
-        resolved.iter().map(|options| options.prefetch_format()),
+    use crate::algorithm::common::format_runs::AloneReads;
+    let own_runs = AloneReads::own_runs(
+        (resolved.iter())
+            .map(|options| options.prefetch_format())
+            .map(AloneReads::of_each_copy),
     );
-    let formats = by_other.into_iter().enumerate().zip(refused);
+    let formats = own_runs.into_iter().enumerate().zip(refused);
     formats
         .filter_map(|(format, refused)| (!refused).then_some(format))
         .collect()

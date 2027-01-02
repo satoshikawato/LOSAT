@@ -1153,15 +1153,18 @@ pub(super) fn render(
     // format (`QueryWarnings`); the taxonomy database's messages of XML2 and JSON go to the
     // format's standard error (the diagnostics, or a later format's receiver, or nowhere where the
     // caller gives none) at every format.
-    // A format whose batches prefetch by the other answer than the call's first format's (the
-    // BLAST archive after outfmt 6) makes none of its reads, so it writes none of their texts,
+    // A format that reads the subjects otherwise than the call's first format (the BLAST archive
+    // after outfmt 6, `AloneReads`) makes none of its reads, so it writes none of their texts,
     // neither the prefetch's (`lead_posts`) nor those of the reads one by one
     // (`QueryWarnings::with_reads_of_first`), also as the first written format, where those before
     // it failed alone.
-    let by_other = crate::algorithm::common::database::FormatBatches::answers_by_other(
-        (outputs.formats.iter()).map(super::database::format_prefetch),
+    use crate::algorithm::common::format_runs::AloneReads;
+    let own_runs = AloneReads::own_runs(
+        (outputs.formats.iter())
+            .map(super::database::format_prefetch)
+            .map(AloneReads::of_each_copy),
     );
-    let lead_posts = outputs.lead_posts(query_posts, |format| by_other[format]);
+    let lead_posts = outputs.lead_posts(query_posts, |format| own_runs[format]);
     let mut warning_lines = Some(&*lead_posts);
     // What each format's reports write to standard error also goes to the caller's receiver of
     // the format (`ReportOutputs::later_warnings`, `local_blast::later_receivers`).
@@ -1249,7 +1252,7 @@ pub(super) fn render(
             &mut *outputs.diagnostics,
             (
                 format_number(format.outfmt) == ARCHIVE_FORMAT,
-                by_other[format_index],
+                own_runs[format_index],
             ),
             &shared_posts,
             archive.map(|render| render.handle),
@@ -1282,7 +1285,7 @@ pub(super) fn render(
                     .or(diagnostics),
             )
             .with_title_decodes(Some(&tabular.title_decodes));
-            let of = (first.is_some(), by_other[format_index]);
+            let of = (first.is_some(), own_runs[format_index]);
             warnings.with_reads_of_first(query_reads, of)
         });
         // The caller's receiver of the side files of outfmt 13 and 14, if it gives one.

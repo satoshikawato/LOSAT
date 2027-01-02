@@ -66,12 +66,13 @@ enum Post {
     /// them out: it writes the result warnings of its own (`Posts::later`) in their place (line
     /// WQA's walk F2, open point (ii), 2026-12-24).
     Result(Vec<u8>),
-    /// The texts of the reads of the subjects that a later format makes in its own run where its
-    /// batches prefetch by the other answer of NCBI's `s_PreFetchSeqs` than the call's first
-    /// format's (`Posts::other_answer`, `common::database::FormatBatches::by_other`): that
-    /// answer's batch prefetch posts, of the throw answer (by its index among the call's answers,
+    /// The texts of the reads of the subjects that a later format makes in its own run where it
+    /// reads them otherwise than the call's first format (`Posts::other_answer`,
+    /// `common::format_runs::AloneReads`): its batches prefetch by the other answer of NCBI's
+    /// `s_PreFetchSeqs`, or its reports read the copies of a record in another way. They are of
+    /// the throw answer (by its index among the call's answers,
     /// `report::db_subject::FormatAnswers`) whose formats make them in their run alone. Only such
-    /// a format's own lines write them (`Posts::write_own` with `by_other`); they show nothing on
+    /// a format's own lines write them (`Posts::write_own` with `own_run`); they show nothing on
     /// the diagnostics, which are the first format's answer's (line WQA's walk F2, open point
     /// (ii), piece (d), 2026-12-24; open point 3: one run alone per such answer).
     OtherAnswer(usize, Posts),
@@ -188,7 +189,7 @@ impl Posts {
     // NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
     /// `lines`, each a warning that NCBI posts once per process, at the place where the search's
     /// read posts it (`common::database::Utf8Read::post`). `posted_by`: the throw answers of later
-    /// formats (`write_own`'s `by_other`) whose run alone posted it at a load of a batch before.
+    /// formats (`write_own`'s `own_run`) whose run alone posted it at a load of a batch before.
     /// Where there is none, the run of every format writes it here: lines as any other
     /// (`of_lines`). Else it is no line that every format's run writes: the first format's
     /// receiver takes it (`write_with`), and each later format whose answer is not among them
@@ -254,11 +255,11 @@ impl Posts {
 
     // NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
     /// Whether the run alone of a format posts a warning that NCBI posts once per process at the
-    /// search's read (`once`, `archive_alone`): not where the format's batches prefetch by the
-    /// other answer (`by_other`: its throw answer) and that answer is one of `posted_by`, whose
-    /// run posted it at a load before.
-    fn posts_at_read(posted_by: &[usize], by_other: Option<usize>) -> bool {
-        by_other.is_none_or(|answer| !posted_by.contains(&answer))
+    /// search's read (`once`, `archive_alone`): not where the format reads the subjects in a run
+    /// of its own (`own_run`: its throw answer) and that answer is one of `posted_by`, whose run
+    /// posted it at a load before.
+    fn posts_at_read(posted_by: &[usize], own_run: Option<usize>) -> bool {
+        own_run.is_none_or(|answer| !posted_by.contains(&answer))
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1431-1452
@@ -437,24 +438,22 @@ impl Posts {
     /// its result warnings then come where the first format's are (`Post::Result`), which the
     /// later lines repeat. None of the search's posts that the run of every format writes. The
     /// model of a later format whose run reads the subjects as the first format's does (line
-    /// WQA's walk F2, open point (ii), 2026-12-24). A format whose batches prefetch by the other
-    /// answer of NCBI's `s_PreFetchSeqs` (`by_other`: its throw answer) reads none of the first
-    /// format's reads: it writes, in that ledger, the texts of its answer's reads instead
-    /// (`Post::OtherAnswer` of that answer), and the first format's own posts only place the
-    /// later lines (piece (d)). A format whose run makes none of the first format's reads (the
-    /// BLAST archive, without `reads`, or a format `by_other`) also writes the lines that a run of
-    /// the archive alone posts (`Post::ArchiveAlone`: NCBI's warning of a UTF8String header at the
-    /// search's read of it, which a load of the first format's posted before): a format whose
-    /// batches do not prefetch where the first format's do is a Seq-align format, whose run reads
-    /// no subject, as the archive's (`common::database::PrefetchFormat::reads_at`). The warning of
-    /// the search's read that NCBI posts once per process (`Post::Once`, `Post::ArchiveAlone`) is
-    /// no line of the formats of an answer whose run posted it at a load before
-    /// (`posts_at_read`).
+    /// WQA's walk F2, open point (ii), 2026-12-24). A format that reads them otherwise, by the
+    /// other answer of NCBI's `s_PreFetchSeqs` or in how it reads the copies of a record
+    /// (`common::format_runs::AloneReads`), has a run of its own (`own_run`: its throw answer) and
+    /// writes none of the first format's reads' texts: it writes, in that ledger, those of its own
+    /// run's reads (`Post::OtherAnswer` of that answer), and the first format's own posts only
+    /// place the later lines (piece (d)). The BLAST archive, without `reads`, and a format with a
+    /// run of its own also write the lines that a run of the archive alone posts
+    /// (`Post::ArchiveAlone`: NCBI's warning of a UTF8String header at the search's read of it,
+    /// which a load of the first format's posted before). But that warning, which NCBI posts once
+    /// per process (`Post::Once`, `Post::ArchiveAlone`), is no line of a format whose own run
+    /// posted it at a load before (`posts_at_read`).
     pub(crate) fn write_own(
         &self,
         reads: Option<&std::sync::Arc<crate::report::query_warnings::LoadTexts>>,
         results: bool,
-        by_other: Option<usize>,
+        own_run: Option<usize>,
         sink: &mut dyn std::io::Write,
     ) -> std::io::Result<()> {
         let later: Vec<u8> = match results {
@@ -467,21 +466,21 @@ impl Posts {
             sink,
         };
         // The ledger of the first format's reads' texts where this format reads as it does.
-        let first_reads = reads.filter(|_| by_other.is_none());
+        let first_reads = reads.filter(|_| own_run.is_none());
         for post in &self.0 {
             match post {
                 Post::Later(_) => own.later()?,
                 Post::FirstFormat(posts) => posts.write_reads(first_reads, &mut own)?,
-                Post::OtherAnswer(answer, posts) if by_other == Some(*answer) => {
+                Post::OtherAnswer(answer, posts) if own_run == Some(*answer) => {
                     posts.write_reads(reads, &mut own)?
                 }
                 Post::ArchiveAlone { lines, posted_by }
-                    if (reads.is_none() || by_other.is_some())
-                        && Self::posts_at_read(posted_by, by_other) =>
+                    if (reads.is_none() || own_run.is_some())
+                        && Self::posts_at_read(posted_by, own_run) =>
                 {
                     own.sink.write_all(lines)?
                 }
-                Post::Once { lines, posted_by } if Self::posts_at_read(posted_by, by_other) => {
+                Post::Once { lines, posted_by } if Self::posts_at_read(posted_by, own_run) => {
                     own.sink.write_all(lines)?
                 }
                 _ => {}
@@ -494,12 +493,12 @@ impl Posts {
     /// These posts as the first written format of a call writes them where the call's first
     /// format, for which they were made, has failed alone (`query_warnings::lead_posts`): the
     /// run alone of that format is the one that the diagnostics and its receiver's copy hold.
-    /// Where its batches prefetch by the other answer (`by_other`: its throw answer), the texts of
-    /// that answer's reads (`Post::OtherAnswer`) take the place of the failed format's, and the
-    /// lines posted once per process are those of its run, as in `write_own`. The queries' result
+    /// Where it reads the subjects in a run of its own (`own_run`: its throw answer), the texts of
+    /// that run's reads (`Post::OtherAnswer`) take the place of the failed format's, and the lines
+    /// posted once per process are those of its run, as in `write_own`. The queries' result
     /// warnings are there where it writes them (`results`), from those kept for the later formats
     /// where the failed one does not write them.
-    pub(crate) fn led_by(&self, by_other: Option<usize>, results: bool) -> Posts {
+    pub(crate) fn led_by(&self, own_run: Option<usize>, results: bool) -> Posts {
         let mut later = match results && !self.holds_result() {
             true => self.later_text(),
             false => Vec::new(),
@@ -508,9 +507,9 @@ impl Posts {
         for post in &self.0 {
             match post {
                 Post::FirstFormat(posts) => {
-                    led.first_format(&posts.own_of_lead(by_other.is_none(), results));
+                    led.first_format(&posts.own_of_lead(own_run.is_none(), results));
                 }
-                Post::OtherAnswer(answer, posts) if by_other == Some(*answer) => {
+                Post::OtherAnswer(answer, posts) if own_run == Some(*answer) => {
                     let mut posts = posts.clone();
                     // The place of the result warnings among them (`reads_after_results`).
                     if let Some(Post::Result(lines)) =
@@ -521,13 +520,13 @@ impl Posts {
                     led.first_format(&posts);
                 }
                 Post::ArchiveAlone { lines, posted_by }
-                    if by_other.is_some() && Self::posts_at_read(posted_by, by_other) =>
+                    if own_run.is_some() && Self::posts_at_read(posted_by, own_run) =>
                 {
                     // A line of this run alone, which the archive's handle holds as any line.
                     let (lines, posted_by) = (lines.clone(), posted_by.clone());
                     led.0.push(Post::Once { lines, posted_by });
                 }
-                Post::Once { lines, posted_by } if !Self::posts_at_read(posted_by, by_other) => {
+                Post::Once { lines, posted_by } if !Self::posts_at_read(posted_by, own_run) => {
                     led.append(&Self::archive_alone(lines.clone(), posted_by.clone()));
                 }
                 Post::Later(_) if !later.is_empty() => {
@@ -564,10 +563,9 @@ impl Posts {
         })
     }
 
-    /// Adds `posts`, the texts of the reads that the other answer of NCBI's `s_PreFetchSeqs` makes
-    /// (`Post::OtherAnswer`): a batch's prefetch posts of the later formats of the throw answer
-    /// `answer` whose batches prefetch by that answer, where the call's first format does not
-    /// prefetch.
+    /// Adds `posts`, the texts of the reads of a batch that the run alone of the later formats of
+    /// the throw answer `answer` makes, where they read the subjects otherwise than the call's
+    /// first format (`Post::OtherAnswer`).
     pub fn other_answer(&mut self, answer: usize, posts: &Posts) {
         if posts.is_empty() {
             return;
@@ -601,7 +599,7 @@ impl Posts {
         text
     }
 
-    /// `write_own`'s texts of the first format's own posts (or of the other answer's reads,
+    /// `write_own`'s texts of the first format's own posts (or of an own run's reads,
     /// `Post::OtherAnswer`, `reads_after_results`): where `ledger` is given, its reads' texts, its
     /// loads placed in that ledger; the later lines in place of its result warnings.
     fn write_reads(
@@ -626,7 +624,7 @@ impl Posts {
                     }
                 }
                 (Post::Replaced(posts), Some(_)) => posts.write_to(&mut *own.sink)?,
-                // The search's: written once, by the first format; the other answer's, by
+                // The search's: written once, by the first format; an own run's, by
                 // `write_own` alone; no read's text without a ledger.
                 (
                     Post::Request(_)

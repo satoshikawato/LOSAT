@@ -1138,10 +1138,10 @@ impl<'s> LaterReceivers<'s> {
     /// (`report::archive::DiagTee`), and so what goes to a receiver in their place
     /// (`ReportStderr::Apart`).
     ///
-    /// `by_other`: the format's throw answer (`report::db_subject::FormatAnswers`, by index) where
-    /// its batches prefetch by the other answer of NCBI's `s_PreFetchSeqs` than the call's first
-    /// format's (`common::database::FormatBatches::by_other`), whose reads' texts a later format's
-    /// own lines write (`LaterLines::Own`); `None` where they prefetch as the first's.
+    /// `own_run`: the format's throw answer (`report::db_subject::FormatAnswers`, by index) where
+    /// it reads the subjects otherwise than the call's first format, in a run of its own
+    /// (`common::format_runs::AloneReads::own_runs`), whose reads' texts a later format's own
+    /// lines write (`LaterLines::Own`); `None` where it reads them as the first.
     ///
     /// The last value gives the diagnostics back where the format's standard error goes nowhere
     /// (`dropped`): the posts of a `-html` report go there at every format of a call
@@ -1149,7 +1149,7 @@ impl<'s> LaterReceivers<'s> {
     pub(crate) fn stderr<'d>(
         self,
         diagnostics: &'d mut dyn Write,
-        (archive, by_other): (bool, Option<usize>),
+        (archive, own_run): (bool, Option<usize>),
         shared_posts: &'d std::cell::Cell<bool>,
         handle: Option<&'d crate::report::archive::ArchiveHandle>,
     ) -> (ReportStderr<'d>, LaterLines, Option<&'d mut dyn Write>)
@@ -1179,7 +1179,7 @@ impl<'s> LaterReceivers<'s> {
                 LaterLines::Own {
                     query_warnings,
                     reads: !archive,
-                    by_other,
+                    own_run,
                 },
                 None,
             ),
@@ -1222,12 +1222,13 @@ pub(crate) enum LaterLines {
     /// (`reads`), the texts of the first format's reads of the subjects that its own run makes
     /// too: its fetches one by one and its batch prefetch (`Posts::write_own`,
     /// `QueryWarnings::with_own_lines`; line WQA's walk F2, open point (ii), 2026-12-24); where
-    /// its batches prefetch by the other answer of NCBI's `s_PreFetchSeqs` (`by_other`: its throw
-    /// answer), the texts of that answer's reads in their place (`Posts::other_answer`; piece (d)).
+    /// it reads the subjects otherwise than the first (`own_run`: its throw answer,
+    /// `common::format_runs::AloneReads`), the texts of its own run's reads in their place
+    /// (`Posts::other_answer`; piece (d)).
     Own {
         query_warnings: bool,
         reads: bool,
-        by_other: Option<usize>,
+        own_run: Option<usize>,
     },
     /// The queries' result warnings alone (`Posts::later`, `QueryWarnings::with_later`): the format
     /// writes the search's posts and the texts of its own reads itself (`ReportStderr::Apart`).
@@ -1835,8 +1836,9 @@ pub struct ReportOutputs<'a> {
     /// lookups of a tabular field list, outfmt 20's prolog warning, BLASTX's `Error pre-fetching
     /// sequence data` of each batch), and, for a format other than the BLAST archive, the texts of
     /// its reads of the subjects (its fetches one by one, its batch prefetch: those of the first
-    /// format's reads, placed as its own run places them, `Posts::write_own`: the model where its
-    /// run reads the subjects as the first format's does). A format whose report stops (it failed
+    /// format's reads, placed as its own run places them, where its run reads the subjects as the
+    /// first format's does, else those that its run alone makes, modelled beside the call's,
+    /// `common::format_runs`; `Posts::write_own`). A format whose report stops (it failed
     /// alone, `FormatRefusal`) has given what it wrote until then, one refused before its report
     /// nothing. The first format (the first written one where those before it failed alone)
     /// writes these lines to the diagnostics and a copy of them to its receiver, which notes them
@@ -1982,17 +1984,17 @@ impl<'a> ReportOutputs<'a> {
     /// The posts of each query (`posts`, made for the call's first format) as the first written
     /// format (`lead`) writes them to the diagnostics (`query_warnings::lead_posts`), at the
     /// place where a program starts to write its formats, after its last refusal before them.
-    /// `by_other`: the throw answer of a format whose batches prefetch by the other answer of
-    /// NCBI's `s_PreFetchSeqs`.
+    /// `own_run`: the throw answer of a format that reads the subjects in a run of its own
+    /// (`common::format_runs::AloneReads::own_runs`).
     pub(crate) fn lead_posts<'p>(
         &self,
         posts: &'p [crate::report::diag_log::Posts],
-        by_other: impl Fn(usize) -> Option<usize>,
+        own_run: impl Fn(usize) -> Option<usize>,
     ) -> std::borrow::Cow<'p, [crate::report::diag_log::Posts]> {
         let lead = self.lead().filter(|&lead| lead > 0);
         crate::report::query_warnings::lead_posts(
             posts,
-            lead.map(|lead| (by_other(lead), self.first_writes_query_warnings())),
+            lead.map(|lead| (own_run(lead), self.first_writes_query_warnings())),
         )
     }
 

@@ -4276,26 +4276,6 @@ impl FormatBatches {
             .collect()
     }
 
-    /// The throw answer (`report::db_subject::FormatAnswers`, by the format's index in the call) of
-    /// each of the call's formats `formats` that reads by the other answer than the first
-    /// ([`FormatBatches::formats_by_other`] at the run's limit), `None` for the others: a format
-    /// that is given one makes none of the first format's prefetch reads, so it writes none of
-    /// their texts (`report::diag_log::Posts::write_own`, `led_by`). The one owner of that for the
-    /// programs whose formats each are a throw answer of their own (BLASTN, BLASTX, TBLASTN and
-    /// TBLASTX). A call of one format asks no environment.
-    pub(crate) fn answers_by_other(
-        formats: impl ExactSizeIterator<Item = PrefetchFormat>,
-    ) -> Vec<Option<usize>> {
-        if formats.len() < 2 {
-            return vec![None; formats.len()];
-        }
-        Self::formats_by_other(&formats.collect::<Vec<_>>(), prefetch_seqs_limit())
-            .into_iter()
-            .enumerate()
-            .map(|(index, other)| other.then_some(index))
-            .collect()
-    }
-
     /// The index, in the call's prefetch formats `formats`, of the one whose batches the call's
     /// one walk of its reports' loads takes (BLASTN, BLASTX, TBLASTN and TBLASTX, and what
     /// follows the walk: what the prefetch reads of a subject, the run's record of the loads): the
@@ -11986,9 +11966,10 @@ pub(crate) fn is_later_copy(
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-699 (cited at `batch_map`)
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:819-838 (cited above)
-/// How the first format of BLASTP, RPSBLAST, BLASTX or TBLASTX, which write every hit as its own
+/// How a format of BLASTP, RPSBLAST, BLASTX or TBLASTX, which write every hit as its own
 /// sequence, reads the copies of one record that follow each other in a hit list, for the texts
-/// about the taxonomy database. NCBI loads the copy of the lowest ordinal id alone, which names the hit that the
+/// about the taxonomy database: two formats that read them otherwise do not make the same loads
+/// ([`super::format_runs::AloneReads`]). NCBI loads the copy of the lowest ordinal id alone, which names the hit that the
 /// copies make. LOSAT reads each copy only where the report shows a value that hangs on each one's
 /// own taxonomy entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12008,14 +11989,14 @@ pub(crate) enum CopyReads {
 }
 
 impl CopyReads {
-    /// The reads of the first format `first`, a table of the fields `fields` (`None`: the default
-    /// ones, or no table), over a protein database (`protein`) or a nucleotide one.
-    pub(crate) fn of_first_format(
-        first: Option<crate::blastinput::app::ReportFormat>,
+    /// The reads of `format`, a table of the fields `fields` (`None`: the default ones, or no
+    /// table), over a protein database (`protein`) or a nucleotide one.
+    pub(crate) fn of_format(
+        format: Option<crate::blastinput::app::ReportFormat>,
         fields: Option<&crate::report::tabular::TabularSpec>,
         protein: bool,
     ) -> Self {
-        if !first.is_some_and(crate::blastinput::app::ReportFormat::is_table) {
+        if !format.is_some_and(crate::blastinput::app::ReportFormat::is_table) {
             CopyReads::AtHit
         } else if fields.is_some_and(|fields| fields.needs().taxonomy) {
             CopyReads::Each

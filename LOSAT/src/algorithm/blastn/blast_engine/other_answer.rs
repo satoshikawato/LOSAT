@@ -13,16 +13,19 @@ use super::database::{self, BlastnDatabase, DatabaseTitles};
 use crate::algorithm::blastn::args::BlastnArgs;
 use crate::algorithm::blastn::hsp::{BlastnHitList, BlastnOutputFormat};
 use crate::algorithm::common::database as shared;
+use crate::algorithm::common::format_runs::AloneReads;
 use crate::report::diag_log::Posts;
 use crate::report::query_warnings::QueryReads;
 use crate::report::tabular::SubjectFetch;
 
-/// The throw answer (by the format's index in the call) of each of the call's formats that
-/// prefetches by the other answer than the first (`shared::FormatBatches::answers_by_other`), whose
-/// own reads' texts its lines write (`Posts::other_answer`); `None` for the others.
-pub(super) fn by_other(output_formats: &[BlastnOutputFormat]) -> Vec<Option<usize>> {
-    shared::FormatBatches::answers_by_other(
-        output_formats.iter().map(|format| format.prefetch_format()),
+/// The run of its own (by the format's index in the call) of each of the call's formats that
+/// reads the subjects otherwise than the first (`AloneReads::own_runs`), whose reads' texts its
+/// lines write (`Posts::other_answer`); `None` for the others.
+pub(super) fn own_runs(output_formats: &[BlastnOutputFormat]) -> Vec<Option<usize>> {
+    AloneReads::own_runs(
+        (output_formats.iter())
+            .map(|format| format.prefetch_format())
+            .map(AloneReads::of_each_copy),
     )
 }
 
@@ -48,7 +51,7 @@ pub(super) struct AnswerBatch<'a> {
 
 impl OtherAnswerRuns {
     pub(super) fn new(output_formats: &[BlastnOutputFormat]) -> Self {
-        Self(by_other(output_formats).into_iter().flatten().collect())
+        Self(own_runs(output_formats).into_iter().flatten().collect())
     }
 
     /// The texts of the reads of the batch that each run alone makes, in its own state

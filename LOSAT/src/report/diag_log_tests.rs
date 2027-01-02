@@ -101,14 +101,14 @@ fn the_archive_alone_s_lines_are_own_lines_of_a_format_without_the_first_s_reads
     let mut prefetched = Posts::new();
     prefetched.first_format_lines(line);
     let posts = vec![prefetched, Posts::archive_alone(line.to_vec(), vec![2])];
-    let own = |reads: bool, by_other: Option<usize>| -> Vec<u8> {
+    let own = |reads: bool, own_run: Option<usize>| -> Vec<u8> {
         let (mut report, mut receiver) = (Vec::new(), Vec::new());
         let mut warnings = QueryWarnings::of_posts(&[], None, &mut receiver).with_later_lines(
             &posts,
             LaterLines::Own {
                 query_warnings: false,
                 reads,
-                by_other,
+                own_run,
             },
         );
         for query in 0..2 {
@@ -272,10 +272,10 @@ fn a_once_per_process_post_is_an_own_line_of_the_formats_that_did_not_post_it() 
     assert_eq!(split.lines, [line.to_vec(), reader.to_vec()]);
     // The archive (no ledger), a format that reads as the first, and those of other answers.
     let ledger = std::sync::Arc::default();
-    let own = |reads: bool, by_other: Option<usize>| -> Vec<u8> {
+    let own = |reads: bool, own_run: Option<usize>| -> Vec<u8> {
         let mut sink = Vec::new();
         posts
-            .write_own(reads.then_some(&ledger), false, by_other, &mut sink)
+            .write_own(reads.then_some(&ledger), false, own_run, &mut sink)
             .unwrap();
         sink
     };

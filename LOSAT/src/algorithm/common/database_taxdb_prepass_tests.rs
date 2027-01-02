@@ -4088,7 +4088,7 @@ fn copy_reads_read_each_own_record_once_as_its_first_copy() {
         let choice = crate::blastinput::app::parse_formatting_string(outfmt).unwrap();
         let format = ReportFormat::from_number(choice.number).unwrap();
         let fields = TabularSpec::of_app(format, &choice, RequestKind::Blastx);
-        CopyReads::of_first_format(Some(format), fields.as_ref(), true)
+        CopyReads::of_format(Some(format), fields.as_ref(), true)
             .report_reads([3, 1, 2, 0], |rank| Some(&subjects[rank]))
     };
     for hits in ["0", "3", "5", "8", "12", "15", "18"] {
@@ -4137,7 +4137,7 @@ fn a_copy_whose_printed_id_hangs_on_its_taxid_is_read_at_its_own_row() {
         let choice = crate::blastinput::app::parse_formatting_string(outfmt).unwrap();
         let format = ReportFormat::from_number(choice.number).unwrap();
         let fields = TabularSpec::of_app(format, &choice, RequestKind::Blastx);
-        let copies = CopyReads::of_first_format(Some(format), fields.as_ref(), protein);
+        let copies = CopyReads::of_format(Some(format), fields.as_ref(), protein);
         let parsed = |rank: usize| subjects.get(rank);
         let prefetched = named_hit_subjects([[0, 1, 2]], parsed, copies);
         let reads = copies.report_reads([0, 1, 2], parsed);

@@ -1631,7 +1631,7 @@ pub(super) fn reported_batch(
     // The pairwise report (outfmt 0 to 4) reads the subjects that it shows as its writer reads
     // them; a hit of copies of one record is read once, as the copy that names it.
     let pairwise = options.pairwise_reading();
-    let copies = crate::algorithm::common::database::CopyReads::of_first_format(
+    let copies = crate::algorithm::common::database::CopyReads::of_format(
         first_report,
         options.tabular,
         true,

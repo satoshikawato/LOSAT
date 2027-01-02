@@ -6224,8 +6224,8 @@ fn post_process_hits_and_write(
     // What each format's reports write to standard error also goes to the caller's receiver of
     // the format (`ReportOutputs::later_warnings`, `local_blast::later_receivers`).
     let later_search = outputs.later_search();
-    let by_other = other_answer::by_other(output_formats);
-    let lead_posts = outputs.lead_posts(query_warnings, |format| by_other[format]);
+    let own_runs = other_answer::own_runs(output_formats);
+    let lead_posts = outputs.lead_posts(query_warnings, |format| own_runs[format]);
     let observer = &mut outputs.observer;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-89
     // The statistics of each query for the observer, the values of the XML reports: `q_idx` is
@@ -6288,7 +6288,7 @@ fn post_process_hits_and_write(
             &mut *outputs.diagnostics,
             (
                 output_format == BlastnOutputFormat::Archive,
-                by_other[format_index],
+                own_runs[format_index],
             ),
             &shared_posts,
             report.archive,
@@ -6329,7 +6329,7 @@ fn post_process_hits_and_write(
                     .or(diagnostics),
             )
             .with_title_decodes(Some(&title_decodes));
-            let of = (first.is_some(), by_other[format_index]);
+            let of = (first.is_some(), own_runs[format_index]);
             warnings.with_reads_of_first(report.query_reads, of)
         });
         // The caller's receiver of the side files of outfmt 13 and 14, if it gives one.

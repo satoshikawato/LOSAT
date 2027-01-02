@@ -150,7 +150,7 @@ impl ReportPrep<'_, '_> {
             Some(BlastpReport::CustomTabular(fields)) => Some(*fields),
             _ => None,
         };
-        CopyReads::of_first_format(self.report_at(format), fields, true)
+        CopyReads::of_format(self.report_at(format), fields, true)
     }
 
     /// `copy_reads` of the format of position `format` where a batch's prefetch for it loads some

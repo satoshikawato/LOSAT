@@ -2856,15 +2856,18 @@ fn write_tblastx_outputs(
     // (`QueryWarnings`); the taxonomy database's messages of XML2 and JSON go to the format's
     // standard error (the diagnostics, or a later format's receiver, or nowhere where the caller
     // gives none) at every format.
-    // A format whose batches prefetch by the other answer than the call's first format's (the
-    // BLAST archive after outfmt 6) makes none of its reads, so it writes none of their texts,
+    // A format that reads the subjects otherwise than the call's first format (the BLAST archive
+    // after outfmt 6, `AloneReads`) makes none of its reads, so it writes none of their texts,
     // neither the prefetch's (`lead_posts`) nor those of the reads one by one
     // (`QueryWarnings::with_reads_of_first`), also as the first written format, where those before
     // it failed alone.
-    let by_other = crate::algorithm::common::database::FormatBatches::answers_by_other(
-        (output_formats.iter()).map(|format| format.prefetch_format()),
+    use crate::algorithm::common::format_runs::AloneReads;
+    let own_runs = AloneReads::own_runs(
+        (output_formats.iter())
+            .map(|format| format.prefetch_format())
+            .map(AloneReads::of_each_copy),
     );
-    let lead_posts = outputs.lead_posts(run.warnings, |format| by_other[format]);
+    let lead_posts = outputs.lead_posts(run.warnings, |format| own_runs[format]);
     let mut warning_lines = Some(&*lead_posts);
     // What each format's reports write to standard error also goes to the caller's receiver of
     // the format (`ReportOutputs::later_warnings`, `local_blast::later_receivers`).
@@ -2929,7 +2932,7 @@ fn write_tblastx_outputs(
             &mut *outputs.diagnostics,
             (
                 output_format == report::TblastxOutputFormat::Archive,
-                by_other[format_index],
+                own_runs[format_index],
             ),
             &shared_posts,
             run.args.archive.as_ref(),
@@ -2965,7 +2968,7 @@ fn write_tblastx_outputs(
                     .or(diagnostics),
             )
             .with_title_decodes(Some(run.title_decodes));
-            let of = (first.is_some(), by_other[format_index]);
+            let of = (first.is_some(), own_runs[format_index]);
             warnings.with_reads_of_first(run.query_reads, of)
         });
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:68-93
@@ -4414,7 +4417,7 @@ fn run_batch_loop(
     let places_reads =
         first_report.is_some_and(crate::blastinput::app::ReportFormat::places_subject_reads);
     // How it reads the copies of one record that follow each other.
-    let copies = crate::algorithm::common::database::CopyReads::of_first_format(
+    let copies = crate::algorithm::common::database::CopyReads::of_format(
         first_report,
         (outputs.formats.first())
             .and_then(|format| report::output_format(format.outfmt).tabular_spec()),

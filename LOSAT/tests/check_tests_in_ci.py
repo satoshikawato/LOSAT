@@ -15,7 +15,7 @@ one (`unittest discover -s LOSAT/tests -p 'test_x.py'`, `unittest LOSAT/tests/te
 `test_*.js` file appears in the `run:` commands of no workflow that runs without a person: one started by
 push, pull_request(_target), merge_group or schedule, or one such a workflow
 calls (`uses: ./.github/workflows/<file>`). A name only in a `paths:` filter, in
-a comment, or in a workflow that runs only when dispatched (release readiness,
+a comment, or in a workflow that runs only when dispatched (release candidate,
 platform certification) does not count. A file name shared by two directories
 counts as named for both. The files that `LOSAT/tests/run_checks.py --tests` runs by pattern
 (`LOSAT/tests/test_*.py` and `tests/test_*.py`, less its table TESTS_ELSEWHERE) need no such name:

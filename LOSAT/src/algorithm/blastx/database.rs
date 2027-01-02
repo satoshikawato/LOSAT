@@ -351,26 +351,6 @@ impl BlastxDatabase {
         shared::prefetch_warning(app)
     }
 
-    /// Whether a later query batch of an XML, XML2 or JSON run could still refuse a taxonomy
-    /// database record (`algorithm::common::database::taxdb_may_refuse`: every sequence's taxid
-    /// looked up once, before the first byte).
-    pub(crate) fn taxdb_may_refuse(&self) -> bool {
-        shared::taxdb_may_refuse(&self.db)
-    }
-
-    /// Whether a later query batch of a run that writes BLAST XML or an XML2 or JSON document
-    /// could still be refused, which only the batch's hits show, so that the run holds what it
-    /// writes until its epilog (the command line's document, `native::run_inner`; every format of
-    /// a library call, `local::report_batches`) and the refusal follows no byte:
-    /// - with `taxdb.bti` on the search path, a taxonomy database record (`taxdb_may_refuse`);
-    /// - with parsed Seq-ids, one of the batch's subjects (`ReportedSubjects::for_batch`).
-    ///
-    /// The taxids of every sequence are looked up here, once (DECISIONS 32); the usual run, in
-    /// which none would be refused, writes batch by batch.
-    pub(crate) fn later_batch_may_refuse(&self) -> bool {
-        self.taxdb_found() && self.taxdb_may_refuse() || self.parsed_seqids()
-    }
-
     /// What the `Database:` lines of outfmt 0 show (title, date, real totals).
     pub(crate) fn pairwise_database(&self) -> PairwiseDatabase {
         shared::pairwise_database(&self.db)
@@ -701,8 +681,7 @@ pub(crate) struct BatchTitles {
 /// of the query of `query_length` letters; `parsed` gives the subject with parsed Seq-ids of a
 /// key, which joins the hit before as NCBI joins it before the sort and in the reread after
 /// it, `db_subject::read_joins`): the one model of those reads, for the loads of a database's
-/// subjects and the reads of the `-subject` records
-/// (`report::db_subject::SeqAlignReads::of_batch`).
+/// subjects.
 pub(super) fn pairwise_read_order<'p>(
     lists: &[super::results::HspList],
     query_length: usize,
@@ -1650,10 +1629,9 @@ impl ReportedSubjects {
     /// definition line), read after the batch's prefetch or its reports' reads one by one
     /// (`native::reported_batch`), whose loads write their texts, so that the texts of opening the
     /// database that a `Hit`'s lookup makes are the `Hit`'s (`TaxdbNotes`). A taxonomy database
-    /// LOSAT cannot read as NCBI does is LOSAT's refusal of the XML2 document (a run that holds its
-    /// output drops it). Nothing for another format. Of the copies of a record that one `Hit` of
-    /// the hit lists `batches` (`cut`, `every_list`: `BatchResults::read_lists`) shows, the one
-    /// that names it alone is asked for.
+    /// LOSAT cannot read as NCBI does is LOSAT's refusal of the batch's reports. Nothing for another
+    /// format. Of the copies of a record that one `Hit` of the hit lists `batches` (`cut`,
+    /// `every_list`: `BatchResults::read_lists`) shows, the one that names it alone is asked for.
     pub(crate) fn read_taxonomy(
         &mut self,
         database: &BlastxDatabase,

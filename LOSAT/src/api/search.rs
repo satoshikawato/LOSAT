@@ -45,10 +45,11 @@ const STRATEGY_FILES: &[&str] = &["export_search_strategy"];
 
 /// The options of `program`'s command line that write a file the library API does not write (the
 /// search strategy, `STRATEGY_FILES`, line RG item F1b-1; the same for every program): they are not in an argv that
-/// `validate` accepts, and `describe` leaves them out. psiblast's PSSM files (`-out_pssm`,
-/// `-out_ascii_pssm`, `-save_pssm_after_last_round`, `-save_each_pssm`) are written where the
-/// command line writes them (series Q item Q6a). The searches of records of LOSAT Web take the
-/// search strategy file, through the run's files (line RG item F1w, `web_adapter::give_strategy`).
+/// `validate` accepts, and `describe` leaves them out. psiblast's and deltablast's PSSM files
+/// (`-out_pssm`, `-out_ascii_pssm`, `-save_pssm_after_last_round`, `-save_each_pssm`) are written
+/// where the command line writes them (series Q item Q6a). The searches of records of LOSAT Web
+/// take the search strategy file, through the run's files (line RG item F1w,
+/// `web_adapter::give_strategy`).
 pub(crate) fn file_options(_program: Program) -> &'static [&'static str] {
     STRATEGY_FILES
 }
@@ -117,11 +118,11 @@ impl Search {
     /// [`HspRecord::subject_id`](super::HspRecord::subject_id) of a subject record, made by the
     /// function that makes those (the first two columns of the default tabular report, `qaccver`
     /// and `saccver`). Three records have other ids: a database's sequence (the id of the
-    /// database's hit list); under `-parse_deflines`, except in BLASTN, BLASTP, BLASTX and TBLASTX,
-    /// whose rows show every subject as itself, a subject record whose id the search finds as a
-    /// query's with other contents (the rows show that query's id and length, as the command line's
-    /// do); and, under `-parse_deflines`, a query record whose ids repeat an earlier query's (the
-    /// rows show the earlier query's id, as the command line's do).
+    /// database's hit list); under `-parse_deflines`, except in BLASTN, BLASTP, BLASTX, TBLASTN and
+    /// TBLASTX, whose rows show every subject as itself, a subject record whose id the search finds
+    /// as a query's with other contents (the rows show that query's id and length, as the command
+    /// line's do); and, under `-parse_deflines`, a query record whose ids repeat an earlier query's
+    /// (the rows show the earlier query's id, as the command line's do).
     pub fn record_id(&self, role: Role, record: &FastaRecord) -> Id {
         Id::new(&report_id(record, role, is_protein(self.program, role)))
     }
@@ -403,7 +404,8 @@ fn leave_to_the_calls(commands: &mut Commands) {
         }
         Commands::Rpsblast(args) => args.html = false,
         Commands::Rpstblastn(args) => args.html = false,
-        Commands::Deltablast(_) | Commands::Makedb(_) | Commands::Rpsbproc(_) => {
+        Commands::Deltablast(args) => args.html = false,
+        Commands::Makedb(_) | Commands::Rpsbproc(_) => {
             unreachable!("Program::parse admits the search programs only")
         }
     }
@@ -540,12 +542,12 @@ fn parse_words(
 /// `-in_pssm`, `-in_msa`, `-out` and `-outfmt` are refused (`API_OWNED`; a PSSM query of psiblast
 /// and tblastn is given as `Inputs::pssm`, psiblast's alignment query as `Inputs::msa`, whose
 /// `-msa_master_idx` and `-ignore_msa_master` are options of the argv). It writes no search strategy file
-/// (`-export_search_strategy` is refused, here and by every search). psiblast's PSSM files (`-out_pssm`,
-/// `-out_ascii_pssm`, with `-save_pssm_after_last_round` and `-save_each_pssm`) are written by
-/// every search where the command line writes them, with its names. The checks of the options that the command line makes before it
-/// searches (ranges, scoring, the hit list size of each format) come with `run` and
-/// `run_collect`, which know the formats and the inputs, and report them with the command line's
-/// messages.
+/// (`-export_search_strategy` is refused, here and by every search). psiblast's and deltablast's
+/// PSSM files (`-out_pssm`, `-out_ascii_pssm`, with `-save_pssm_after_last_round` and
+/// `-save_each_pssm`) are written by every search where the command line writes them, with its
+/// names. The checks of the options that the command line makes before it searches (ranges,
+/// scoring, the hit list size of each format) come with `run` and `run_collect`, which know the
+/// formats and the inputs, and report them with the command line's messages.
 pub fn validate(program: Program, argv: &[&str]) -> Result<Search, Error> {
     for word in argv {
         let key = key(word);

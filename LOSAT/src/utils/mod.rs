@@ -69,6 +69,7 @@ pub(crate) mod x87;
 pub(crate) mod x_block;
 pub(crate) mod x_frame;
 pub(crate) mod x_hint;
+pub(crate) mod x_kept;
 pub mod x_logclone;
 pub(crate) mod x_mapped;
 pub(crate) mod x_order;
@@ -79,6 +80,10 @@ pub(crate) mod x_xdrop_ntso;
 pub(crate) mod x_regions;
 pub mod x_seg_trim_memo;
 pub(crate) mod xahead;
+// No NCBI counterpart: the board of a search's open look-ahead loops, whose indexes the pool's free
+// threads evaluate (scheduling only, cited in the module).
+#[cfg(feature = "parallel")]
+pub(crate) mod xahead_board;
 pub mod xdiag;
 pub(crate) mod xdrop_simd;
 pub(crate) mod xenv;

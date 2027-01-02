@@ -1,8 +1,8 @@
 //! The parts of a search's results, one per search call of the engine: the whole search, or with
-//! psiblast's rounds one part per round of each query (`FormatObserver::round_begin`), and in
-//! deltablast's round 1 against several `-subject` records one per record. Each part has its own
-//! hit list, HSP numbers, statistics and database ranks; this is where `run_collect` and
-//! `run_batches` turn them into the records of the whole search.
+//! psiblast's or deltablast's rounds one part per round of each query
+//! (`FormatObserver::round_begin`), and in deltablast's round 1 against several `-subject` records
+//! one per record. Each part has its own hit list, HSP numbers, statistics and database ranks; this
+//! is where `run_collect` and `run_batches` turn them into the records of the whole search.
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:250-285 (cited at
 //! `local_blast::FormatObserver::round_begin`: each round's `CSearchResultSet`, formatted with its
@@ -40,9 +40,8 @@ struct Part {
     /// The sequences that a database search's hit list names, by the call's ranks.
     database_subjects: Option<Vec<ReportedSubject>>,
     /// The pairs of the call's hit list whose subjects the reports write with another sequence's
-    /// record (`FormatObserver::found_subjects`): a query that the scope finds for the subject,
-    /// or (tblastn with query batches) a holder of the query's batch alone; `None` for a call
-    /// without them.
+    /// record (`FormatObserver::found_subjects`): a query that the scope finds for the subject;
+    /// `None` for a call without them.
     found_subjects: Option<Vec<FoundSubject>>,
     /// PHI-BLAST's result of each HSP of the call's hit list, its query and pattern occurrence
     /// (`FormatObserver::phi_occurrences`); `None` for a call without a pattern.

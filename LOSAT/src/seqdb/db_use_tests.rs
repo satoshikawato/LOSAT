@@ -136,9 +136,9 @@ fn an_id_index_is_opened_only_where_the_other_file_of_its_pair_is_there() {
     assert_eq!(reads(&id_reads(DbUse::TOOL, true, &[]), Yes), complete);
 }
 
-// PD-LOSAT-NCBI-DEFECTS fragments 2579, 2700, 2707 and 2709: blastn, blastp, blastx, rpsblast,
-// rpstblastn and tblastx write each hit with the record of its own sequence, read by ordinal id,
-// so no id index is opened for a hit, its pair complete or half. An id list (an option's, an alias file's, one that an
+// PD-LOSAT-NCBI-DEFECTS fragments 2579, 2700, 2707, 2709 and 2736: blastn, blastp, blastx, rpsblast,
+// rpstblastn, tblastn and tblastx write each hit with the record of its own sequence, read by ordinal
+// id, so no id index is opened for a hit, its pair complete or half. An id list (an option's, an alias file's, one that an
 // imported strategy may hold) keeps its lookups, and rpstblastn looks up the ids of the profiles
 // that an alias file's filter leaves out.
 #[test]
@@ -152,6 +152,7 @@ fn a_search_that_writes_own_records_opens_an_id_index_for_a_list_alone() {
         "blastx",
         "rpsblast",
         "rpstblastn",
+        "tblastn",
         "tblastx",
     ] {
         let search = use_of(program, &[]);
@@ -208,7 +209,7 @@ fn a_search_that_writes_own_records_opens_an_id_index_for_a_list_alone() {
         }
     }
     // The other searches look their hits' ids up, filtered or not.
-    for program in ["tblastn", "psiblast", "deltablast"] {
+    for program in ["psiblast", "deltablast"] {
         let mut search = use_of(program, &[]);
         let rows = id_reads(search, false, &complete);
         assert_eq!(reads(&rows, UnlessUnheld), complete, "{program}");
@@ -444,7 +445,7 @@ fn a_search_that_ends_at_the_xinclude_error_reads_only_its_opening() {
                 assert_eq!(db_use.reads_extension("sq", seqtype), !ends, "{what}");
             }
             // Nor do the searches that write each hit with its own record look a hit's id up.
-            let looks_up = ["tblastn", "psiblast", "deltablast"].contains(&program);
+            let looks_up = ["psiblast", "deltablast"].contains(&program);
             let held = if looks_up && !ends { UnlessUnheld } else { No };
             let rows = id_reads(db_use, false, &complete);
             assert_eq!(reads(&rows, held), complete, "{what}");

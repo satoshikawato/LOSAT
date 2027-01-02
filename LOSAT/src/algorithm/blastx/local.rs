@@ -27,6 +27,7 @@ use crate::blastinput::fasta_reader;
 use crate::blastinput::seq_range::{parse_optional_range, record_cut, RangeRole, SequenceRange};
 use crate::report::subject_scores::{RowReads, SubjectScores, TableReport};
 use anyhow::{bail, ensure, Result};
+use std::cell::RefCell;
 use std::io::{self, Write};
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:429-467
@@ -172,7 +173,7 @@ fn search_records(
     // The letters of a reader batch (`native::run_inner`).
     let batch_size = args.query_batch_size()? as usize;
     let xml_matrix = super::blast_xml::xml_matrix_failure(&resolved, true);
-    let xml_scan = scan_xml_titles(
+    let xml_scan = scan_xml_queries(
         &resolved,
         query_records,
         query_end,
@@ -184,7 +185,7 @@ fn search_records(
         xml_matrix,
         args.parse_deflines,
         args.batch_scope.as_ref(),
-    )?;
+    );
     write_empty_subject_warnings(&subjects, args.app_name(), &mut **diagnostics)?;
     // NCBI's error of an XInclude format without a file name, where the command line gives it
     // (`native::run_inner`, blastx_app.cpp:251).
@@ -192,7 +193,10 @@ fn search_records(
     // The environment of a search of subject records, after the subjects' warnings
     // (`native::run_inner`).
     app::check_search_environment(args.app().name(), true)?;
-    let records_parsed = if args.parse_deflines {
+    let records_parsed = if crate::report::archive::read::import::ImportRun::subject_ids_read(
+        args.import.as_ref(),
+        args.parse_deflines,
+    ) {
         // LOSAT's refusals of the records in outfmt 0 to 4, each such format's (`FormatRefusal`).
         RecordsParsed::of(&subjects, args.show_gis, args.app().name(), |parsed| {
             for (format, options) in outputs.formats.iter_mut().zip(&resolved) {
@@ -312,7 +316,7 @@ struct RunReports<'a> {
     out: Option<&'a std::path::Path>,
     search_error: &'a dyn Fn(anyhow::Error) -> anyhow::Error,
     /// The read of the queries before the search of BLAST XML and the XML2 and JSON documents
-    /// (`scan_xml_titles`).
+    /// (`scan_xml_queries`).
     xml_scan: super::blast_xml::QueryScan,
     /// Where the run's XML formats fail for a matrix name that NCBI's XML does not know
     /// (`blast_xml::xml_matrix_failure`, decided once for the run).
@@ -335,13 +339,10 @@ fn query_strand(resolved: &[ResolvedOptions]) -> crate::algorithm::blastn::args:
     )
 }
 
-/// BLAST XML and the XML2 and JSON documents refuse a query title that NCBI crashes on
-/// (`names::Refusal`) before the first byte, in the reports that they write; a `-subject` XML2 or
-/// JSON document never writes
-/// the last query of a run that stops at a later batch (`blast_xml::scan_queries`, on the records
-/// in memory, read into the search's reader batches as the command line's `prescan_queries` reads
-/// the file, and at the same place: before the subjects' warnings). With outfmt 5 among the
-/// formats every report is written. `keep_whole`: the search keeps the whole letters of a cut
+/// The read of the queries before the search of BLAST XML and the XML2 and JSON documents
+/// (`blast_xml::scan_queries`, on the records in memory, read into the search's reader batches as
+/// the command line's `prescan_queries` reads the file): a `-subject` XML2 or JSON document never
+/// writes the last query of a run that stops at a later batch. `keep_whole`: the search keeps the whole letters of a cut
 /// record (the archive's). Under `-parse_deflines` (`parse_deflines`) the read adds each batch
 /// that the reader delivers to the scopes of the queries (`QueryScan::query_scopes`, read ahead),
 /// as the command line's read does
@@ -349,7 +350,7 @@ fn query_strand(resolved: &[ResolvedOptions]) -> crate::algorithm::blastn::args:
 /// the run at its batch (`QueryScopes::read_ahead`; line WQA D10 round 4, 2026-11-20), and the
 /// batch that a reader error ends adds nothing (review M3, 2026-11-20).
 #[allow(clippy::too_many_arguments)]
-fn scan_xml_titles(
+fn scan_xml_queries(
     resolved: &[ResolvedOptions],
     query_records: &[fasta_reader::FastaRecord],
     query_end: &QueryEnd,
@@ -361,7 +362,7 @@ fn scan_xml_titles(
     xml_matrix: Option<crate::report::blast_xml::matrix::XmlMatrixFailure>,
     parse_deflines: bool,
     batch_scope: Option<&crate::blastinput::query_batch::BatchScope>,
-) -> Result<super::blast_xml::QueryScan> {
+) -> super::blast_xml::QueryScan {
     let structured: Vec<u8> = resolved
         .iter()
         .map(|options| options.outfmt)
@@ -386,36 +387,27 @@ fn scan_xml_titles(
     });
     let count = crate::blastinput::query_batch::BatchCount::of(query_scopes.as_ref());
     // A matrix name that NCBI's BLAST XML report data does not know fails the report data before
-    // any report is written (`xml_matrix`, the run's `blast_xml::xml_matrix_failure`): no title is
-    // checked, and the queries are read for their scopes alone.
+    // any report is written (`xml_matrix`, the run's `blast_xml::xml_matrix_failure`): the queries
+    // are read for their scopes alone.
     if structured.is_empty() || batch_size == 0 || (xml_matrix.is_some() && query_scopes.is_none())
     {
-        return Ok(super::blast_xml::QueryScan::default());
+        return super::blast_xml::QueryScan::default();
     }
-    let holds_back =
-        crate::report::blast_xml2::reports_held(subject_set, false) && !structured.contains(&5);
-    super::blast_xml::scan_queries(
-        &resolved[0],
-        holds_back,
-        xml_matrix.is_none(),
-        query_scopes,
-        &mut |deliver| {
-            reader_batches(
-                query_records,
-                query_end,
-                lowercase,
-                query_range,
-                batch_size,
-                keep_whole,
-                0,
-                parse_deflines,
-                count.clone(),
-                deliver,
-                &mut |_| Ok(()),
-            )
-        },
-    )
-    .map_err(report_error)
+    super::blast_xml::scan_queries(&resolved[0], query_scopes, &mut |deliver| {
+        reader_batches(
+            query_records,
+            query_end,
+            lowercase,
+            query_range,
+            batch_size,
+            keep_whole,
+            0,
+            parse_deflines,
+            count.clone(),
+            deliver,
+            &mut |_| Ok(()),
+        )
+    })
 }
 
 /// The call's reading again of its query records in memory (`query_records`, the input records,
@@ -520,7 +512,7 @@ fn reader_batches(
 /// The prologs, the query batches (`run_query_batches`) with the reports of each in every format,
 /// the epilogs and the hit list of a search of records.
 fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> Result<()> {
-    // The scopes that the read before the search made (`scan_xml_titles`), which the search's
+    // The scopes that the read before the search made (`scan_xml_queries`), which the search's
     // batches then keep.
     let read_ahead_scopes = run.xml_scan.query_scopes.take();
     let run = &run;
@@ -558,33 +550,8 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
             crate::cli::NcbiOstream::sink(&mut format.sink)
         })
         .collect::<io::Result<Vec<_>>>()?;
-    // A run whose XML documents could still refuse after their first byte (a `-subject` title, a
-    // later batch's taxonomy database or subject with parsed Seq-ids, the database counts of the
-    // reports: `blast_xml::documents_may_refuse`, the command line's decision too) holds every
-    // format in order (`blast_xml::HeldFormats`), as the command line holds its document
-    // (`blast_xml::HeldOutput`), so that the refusal follows no byte.
-    let outfmts: Vec<i32> = resolved
-        .iter()
-        .map(|options| i32::from(options.outfmt))
-        .collect();
-    let xml_may_refuse = super::blast_xml::documents_may_refuse(
-        &outfmts,
-        database.as_ref().map(|run| run.database),
-        subjects,
-    );
-    let hold = xml_may_refuse.then(super::blast_xml::HeldFormats::new);
-    // The hold comes between a format's stream and the caller's writer, which has no stream of
-    // NCBI's (`cli::NcbiOstream::held`): it keeps the writes and flushes in order.
-    let mut writers: Vec<crate::cli::NcbiOstream<'_>> = match &hold {
-        Some(hold) => {
-            hold.hold();
-            writers
-                .into_iter()
-                .map(|writer| crate::cli::NcbiOstream::held(hold.writer(writer)))
-                .collect()
-        }
-        None => writers,
-    };
+    // Shared with the run's posts, which write the starts that wait (`Posts`).
+    let writers = RefCell::new(writers);
     // The writer of each XML2 or JSON document (outfmt 13 to 16), which the run keeps across the
     // query batches (`native::run_inner`). The side files of 13 and 14 go next to `out` or to the
     // caller's receiver.
@@ -594,11 +561,6 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
         .map(|(options, sink)| {
             super::blast_xml::xml2_kind(options.outfmt).map(|kind| {
                 let files = crate::report::blast_xml2::run_side_files(kind, out, sink.as_ref());
-                // A run that holds its formats holds the side files of 13 and 14 too.
-                let files = match &hold {
-                    Some(hold) => hold.side_files(files),
-                    None => files,
-                };
                 super::blast_xml::xml2_writer(kind, options, subjects, &shown, files)
             })
         })
@@ -607,36 +569,34 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
     let written = write_run(
         run,
         read_ahead_scopes,
-        &mut writers,
+        &writers,
         &mut refusals,
         &mut documents,
         wants_hits,
         only_archive,
-        diagnostics,
+        &mut **diagnostics,
         html_posts,
         &mut later,
         observer,
     );
-    // What the hold kept. A run that ends: every format, in order. A run that stops with an
-    // error: nothing after one of the documents' refusals and the bytes of the batches before
-    // after any other error (`HeldFormats::end_document_with`), as the command line. A write that
-    // fails there is the run's error in place of the run's own, as without the hold. A format
-    // that failed alone (`FormatRefusal`) gets nothing of what was held: its bytes are dropped
-    // with the hold, so that its writer never had them.
-    let refused = |sink: usize| refusals[sink].refused();
-    // The observer's events of a held run come before its bytes reach their sinks, so a position
-    // read from a sink at an event is not that of the event (`FormatObserver`): the same for every
-    // hold of this function, a `-subject` run's too.
-    match (&hold, &written) {
-        (Some(hold), Ok(_)) => hold.release(&refused)?,
-        (Some(hold), Err(error)) => hold.end_document_with(error, &refused)?,
-        (None, _) => {}
-    }
     let RunHits {
         hits: run_hits,
         subjects: run_subjects,
         scores: run_scores,
-    } = written?;
+    } = match written {
+        Ok(hits) => hits,
+        Err(error) => {
+            // The end of each document that the run still wrote.
+            let ended = Err(error);
+            for (writer, refusal) in writers.into_inner().iter_mut().zip(&refusals) {
+                if !refusal.refused() {
+                    let own = ended.as_ref().err().filter(|_| !refusal.ends_alone(&ended));
+                    super::blast_xml::end_start(writer, own)?;
+                }
+            }
+            return ended;
+        }
+    };
     if let Some(sink) = hits_sink {
         sink(std::sync::Arc::new(run_hits));
         if let (Some(database), Some(observer)) = (database, observer.as_deref_mut()) {
@@ -647,6 +607,32 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
         }
     }
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6493
+/// The run's standard error, whose texts come after the starts of documents that wait in
+/// `writers` (`NcbiOstream::begin`; a post on `cerr` flushes NCBI's standard output): those of
+/// every format, whose runs all post what the run posts between the reports. While a format's
+/// report is written the writers are borrowed: a post of it comes after the flush of its own
+/// writer, and the start of no other format.
+struct Posts<'s, 'w> {
+    writers: &'s RefCell<Vec<crate::cli::NcbiOstream<'w>>>,
+    diagnostics: &'s mut dyn Write,
+}
+
+impl Write for Posts<'_, '_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if let (false, Ok(mut writers)) = (bytes.is_empty(), self.writers.try_borrow_mut()) {
+            for writer in writers.iter_mut().filter(|writer| writer.holds_start()) {
+                writer.flush()?;
+            }
+        }
+        self.diagnostics.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.diagnostics.flush()
+    }
 }
 
 /// The run's diagnostics as the writer of a query batch's shared warnings for one format
@@ -681,9 +667,9 @@ struct RunHits {
     scores: Option<Vec<SubjectScores>>,
 }
 
-/// `report_batches` from the prologs to the epilogs, into `writers` (each format's, behind the
-/// hold of a run that holds its formats) and `documents` (the writer of each XML2 or JSON
-/// document): whatever ends it, `report_batches` then ends the hold. `refusals` say what a
+/// `report_batches` from the prologs to the epilogs, into `writers` (each format's) and
+/// `documents` (the writer of each XML2 or JSON document), whose starts wait in `writers` for the
+/// first report or the first text on `diagnostics` (`Posts`). `refusals` say what a
 /// refusal of each format's checks does (`FormatRefusal`): a format that fails alone writes
 /// nothing after it, and the first format that is still written writes the warnings that the
 /// formats share. `only_archive`: every format is the archive (`ReportOutputs::only_archive`).
@@ -696,12 +682,12 @@ struct RunHits {
 fn write_run(
     run: &RunReports<'_>,
     read_ahead_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
-    writers: &mut [crate::cli::NcbiOstream<'_>],
+    writers: &RefCell<Vec<crate::cli::NcbiOstream<'_>>>,
     refusals: &mut [&mut crate::api::local_blast::FormatRefusal],
     documents: &mut [Option<super::blast_xml::RunXml2>],
     wants_hits: bool,
     only_archive: bool,
-    diagnostics: &mut &mut (dyn Write + Send),
+    diagnostics: &mut dyn Write,
     html_posts: &mut Option<&mut (dyn Write + Send)>,
     later: &mut Option<&mut [crate::api::local_blast::LaterPosts]>,
     observer: &mut Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
@@ -728,6 +714,10 @@ fn write_run(
         xml_matrix,
         ..
     } = run;
+    let diagnostics: &mut dyn Write = &mut Posts {
+        writers,
+        diagnostics,
+    };
     // A later search of its call (`ReportOutputs::later_search`, whose `-html` posts go apart): no
     // format of it is the call's first, so none writes the batches' shared warnings; each writes
     // them to its receiver or nowhere, as a later format of the call.
@@ -741,7 +731,7 @@ fn write_run(
         )
     });
     // Under `-parse_deflines`, the scopes of the batches' queries (`QueryScopes`): with outfmt 5 and
-    // 13 to 16 the read before the search made them (`scan_xml_titles`, `QueryScopes::read_ahead`),
+    // 13 to 16 the read before the search made them (`scan_xml_queries`, `QueryScopes::read_ahead`),
     // whose refusal comes where the loop takes its batch; else the batches add theirs where the loop
     // takes them (`native::add_batch_scope`), as the command line's (`native::run_inner`). Either
     // way a batch that a reader error ends adds none (review M3, 2026-11-20), and LOSAT's refusal of
@@ -771,7 +761,7 @@ fn write_run(
         refusals.iter().map(|refusal| &**refusal),
     );
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:254-254
-    for (index, (writer, options)) in writers.iter_mut().zip(resolved).enumerate() {
+    for (index, (writer, options)) in writers.borrow_mut().iter_mut().zip(resolved).enumerate() {
         // A format that failed alone before (the `-db` list's sums, a `-subject` record's ids) has
         // no prolog, as its run alone ended there.
         if refusals[index].refused() {
@@ -785,23 +775,23 @@ fn write_run(
         // review c C3).
         let (mut warnings, posts) = if Some(index) == first || later.is_some() {
             let place = (&mut *later, index, later_search);
-            let warnings = run_part_stderr(place, Some(index) == first, &mut **diagnostics);
+            let warnings = run_part_stderr(place, Some(index) == first, &mut *diagnostics);
             (warnings, caller_posts)
         } else {
             let posts =
-                crate::report::query_warnings::html_posts_sink(caller_posts, &mut **diagnostics);
+                crate::report::query_warnings::html_posts_sink(caller_posts, &mut *diagnostics);
             (crate::api::local_blast::ReportStderr::Dropped, Some(posts))
         };
         crate::report::query_warnings::unsaved(archive, || {
             report::write_prolog(writer, &mut warnings, posts, options, subjects, &shown)
         })
         .map_err(report_error)?;
+        writer.flush()?;
         if let Some(document) = &mut documents[index] {
             let mut start = Vec::new();
             document.document_mut().start(&mut start);
-            writer.write_all(&start)?;
+            writer.begin(start)?;
         }
-        writer.flush()?;
     }
     // NCBI: a batch size of 0 makes the first batch empty, and its query factory refuses it.
     if batch_size == 0 {
@@ -1026,6 +1016,7 @@ fn write_run(
         // earlier search's, wrote them (`later_search`).
         let mut warned = later_search;
         for (index, ((writer, options), refusal)) in writers
+            .borrow_mut()
             .iter_mut()
             .zip(resolved)
             .zip(refusals.iter_mut())
@@ -1182,10 +1173,18 @@ fn write_run(
                 }),
             )
             .map_err(report_error)
-            .and_then(|()| writer.flush().map_err(Into::into));
+            .and_then(|()| match writer.holds_start() {
+                // The batch wrote nothing (a `-subject` document holds its report, or its refusal,
+                // until the next query's): the start waits on.
+                true => Ok(()),
+                false => writer.flush().map_err(Into::into),
+            });
             // An error of the format's report of the batch fails the call, or this format alone
             // (`FormatRefusal`), which writes nothing in the later batches.
             let written = refusal.check(rendered)?;
+            if !written {
+                super::blast_xml::end_start(writer, refusal.refused_error())?;
+            }
             // A format refused by its checks wrote no warning (they come before its warnings and
             // rows, `report::render_queries_with`); one whose report stopped after a warning
             // wrote it.
@@ -1274,7 +1273,7 @@ fn write_run(
             search_options,
             database.as_ref().map(|run| run.database),
             &mut read,
-            (&mut **diagnostics, archive),
+            (&mut *diagnostics, archive),
             search_error,
             &mut render,
             &mut take,
@@ -1284,7 +1283,7 @@ fn write_run(
             search_subjects,
             serial_batches,
             &mut read,
-            &mut **diagnostics,
+            &mut *diagnostics,
             search_error,
             &mut render,
             &mut take,
@@ -1307,6 +1306,7 @@ fn write_run(
         refusals.iter().map(|refusal| &**refusal),
     );
     for (index, ((writer, options), refusal)) in writers
+        .borrow_mut()
         .iter_mut()
         .zip(resolved)
         .zip(refusals.iter_mut())
@@ -1319,7 +1319,7 @@ fn write_run(
             handle.set_muted(options.outfmt != 11);
         }
         let place = (&mut *later, index, later_search);
-        let mut warnings = run_part_stderr(place, Some(index) == first, &mut **diagnostics);
+        let mut warnings = run_part_stderr(place, Some(index) == first, &mut *diagnostics);
         let ended = report::write_epilog(
             writer,
             &mut warnings,
@@ -1333,7 +1333,9 @@ fn write_run(
         .map_err(report_error)
         .and_then(|()| writer.flush().map_err(Into::into));
         // An error of the format's epilog fails the call, or this format alone (`FormatRefusal`).
-        refusal.check(ended)?;
+        if !refusal.check(ended)? {
+            super::blast_xml::end_start(writer, refusal.refused_error())?;
+        }
     }
     if let Some(formats) = epilog_formats {
         formats.end();
@@ -1481,10 +1483,8 @@ fn write_prefetch_posts(
 /// writes every requested output format from the same result (the library API's entry; the
 /// command line's is `native::run`). `settings` are the NCBI application settings, which find the
 /// database. The steps are `native::run_inner`'s, in its order; what differs is what they read:
-/// the records are read already, and the outputs are the caller's: where the command line holds
-/// its output for a refusal that a later batch can still make, every format of the call is held
-/// in order (`report_batches`). An archive (outfmt 11) ends as the command line's does
-/// (`ReportOutputs::finish_archive`).
+/// the records are read already, and the outputs are the caller's. An archive (outfmt 11) ends as
+/// the command line's does (`ReportOutputs::finish_archive`).
 /// Outfmt 5 and the formats whose scope holds one query batch are searched apart where a later
 /// batch reads a record that meets an earlier batch's (`ReportOutputs::search_spans_apart`).
 /// The searches of one run (a library call or a run of LOSAT Web) share their
@@ -1855,7 +1855,7 @@ fn search_opened_database(
         database_search_error(error, stream.as_ref(), &unreadable)
     };
     let xml_matrix = super::blast_xml::xml_matrix_failure(&resolved, false);
-    let xml_scan = scan_xml_titles(
+    let xml_scan = scan_xml_queries(
         &resolved,
         query_records,
         query_end,
@@ -1867,7 +1867,7 @@ fn search_opened_database(
         xml_matrix,
         args.parse_deflines,
         args.batch_scope.as_ref(),
-    )?;
+    );
     report_batches(
         RunReports {
             lowercase: args.lcase_masking,
@@ -2079,3 +2079,7 @@ fn check_resolutions(
 #[cfg(test)]
 #[path = "local_rps_tests.rs"]
 mod rps_tests;
+
+#[cfg(test)]
+#[path = "local_posts_tests.rs"]
+mod posts_tests;

@@ -196,8 +196,8 @@ use std::ops::RangeInclusive;
 /// `LOSAT_X_BNPVONCE` (the scan of a packed CSR table of 4^11 cells or fewer tests each word once,
 /// in the head's presence bits, `blastn/blast_engine/run.rs`) joined the set in the pull request
 /// that added it, after it was verified and timed with it on and off.
-/// `LOSAT_X_BNSCANTILE` (the serial scan of a packed CSR table tests each word in the head's bits
-/// with one branch per tile of words, `blastn/blast_engine/two_stage_scan.rs`) joined the set in the
+/// `LOSAT_X_BNSCANTILE` (the serial scan and the strip scan of a packed CSR table test each word in
+/// the head's bits with one branch per tile of words, `blastn/blast_engine/two_stage_scan.rs`) joined the set in the
 /// pull request that added it, after it was verified and timed with it on and off.
 /// `LOSAT_X_QGROUPPAR` (BLASTN's preliminary gapped loop and traceback of a subject that its owner
 /// searches while the pool has nothing else run per query on the pool,
@@ -244,12 +244,6 @@ use std::ops::RangeInclusive;
 /// built on the threads K leaves it, `blastx/x_bx_mem.rs`) joined the set in the pull request that
 /// added it, after it was verified and timed with it on and off; a rule the Owner approved as a
 /// deadline fallback (`docs/decisions/SWITCH_APPROVALS.md`).
-/// `LOSAT_X_BXCLUTPOOL` (BLASTX's flat compressed lookup tables built on vectors kept between
-/// builds, `tblastx/lookup/x_clut_direct.rs`) joined the set in the pull request that added it,
-/// after it was verified and timed with it on and off.
-/// `LOSAT_X_BXENDMEM` (BLASTX's end of a query batch without a table of word hashes per context and
-/// without a copy of the residues, `blastx/x_bx_mem.rs`) joined the set in the pull request that
-/// added it, after it was verified and timed with it on and off.
 /// `LOSAT_X_BXBUILDPAR` (BLASTX's lookup table of a capped unit built on the threads the cap
 /// leaves it, in parts by ranges of source cells, `blastx/x_bx_mem.rs`,
 /// `tblastx/lookup/x_lut_direct.rs`; in the flow across chunks, each chunk's table and its
@@ -333,7 +327,6 @@ use std::ops::RangeInclusive;
 /// `LOSAT_X_BNCSR=0` (the chains) is the other side.
 pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_ARCHDUST",
-    "LOSAT_X_ARCHPACK",
     "LOSAT_X_BNCSR",
     "LOSAT_X_BNCSRPACK",
     "LOSAT_X_BNDBCUT",
@@ -344,6 +337,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BNEXTFIRST",
     "LOSAT_X_BNFEWSUBJ",
     "LOSAT_X_BNFLANKS",
+    "LOSAT_X_BNHANDANY",
     "LOSAT_X_BNHITGROUP",
     "LOSAT_X_BNMAPPED",
     "LOSAT_X_BNPACKPAR",
@@ -361,6 +355,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BNSTREAM",
     "LOSAT_X_BNTABPAR",
     "LOSAT_X_BNTBRANGE",
+    "LOSAT_X_BNUNITS",
     "LOSAT_X_BPCELL128",
     "LOSAT_X_BPCLUT",
     "LOSAT_X_BPDBCUT",
@@ -392,14 +387,12 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BXBUILDPAR",
     "LOSAT_X_BXCAPFILL",
     "LOSAT_X_BXCHUNKFLOW",
-    "LOSAT_X_BXCLUTPOOL",
     "LOSAT_X_BXCROSS",
     "LOSAT_X_BXCROSS128",
     "LOSAT_X_BXCROSSDEFER",
     "LOSAT_X_BXCTXONCE",
     "LOSAT_X_BXDIAG",
     "LOSAT_X_BXDIAGKEEP",
-    "LOSAT_X_BXENDMEM",
     "LOSAT_X_BXFLOW",
     "LOSAT_X_BXGAPKEEP",
     "LOSAT_X_BXHITBF",

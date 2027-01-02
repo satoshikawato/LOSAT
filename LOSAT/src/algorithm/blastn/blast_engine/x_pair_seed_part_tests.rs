@@ -179,15 +179,234 @@ fn a_stage_that_would_fill_the_list_leaves_it_full() {
     assert_eq!(below, want);
 }
 
-// No NCBI counterpart (LOSAT_X_BNMAPPED; review R2 F2 of RG-X C4): the merge of a stage grows
-// its list as `Vec` does (`x_reserve_ungapped` with `mapped` false), as before the bound, not to
-// a mapped buffer's capacity: 40,000 hits (1.25 MiB, past the 1 MiB from which a mapped buffer
-// takes 32 MiB and 4 KiB, `x_mapped::x_mapped_capacity`) put after an empty list on a pool of two
-// threads (`hits_by_strips_on_pool`), on this thread (`hits_by_strips_here`) and by `merge` give
-// a capacity of 40,000. Where buffers are mapped (64-bit glibc), a merge that took the seed
-// stages' growth (`x_bn_mapped()`) had a capacity of 1,048,704.
+// Copies of the partitions' lists as the merge takes them (it empties them, `PartHits`).
+fn lists_of(states: &[PartState]) -> Vec<PartHits> {
+    states
+        .iter()
+        .map(|st| PartHits::of(st.hits.clone(), st.out.hit_keys.clone()))
+        .collect()
+}
+
+// No NCBI counterpart (LOSAT_X_PAIRPARMERGE, LOSAT_X_BNMAPPED): the merge gives the pages of the
+// partitions' lists back as it reads them, only those, and reads no key of the next range, whose
+// page that range may have given back: two partitions of 200,000 hits in mapped lists, 64 strips.
+// While strip 32 of 64 is put on one thread, the page of a hit of strip 8 is gone and that of one of
+// strip 56 is there; on a pool of 3 threads the hits come in the order of their keys, and then none
+// of the lists' inner pages is left. Lists held to the end of the merge had both pages.
 #[test]
-fn the_merge_grows_its_list_as_vec_does() {
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+fn the_merge_gives_the_partitions_pages_back_as_it_reads_them() {
+    use crate::utils::x_mapped::{x_page_held, x_reserve_mapped};
+    let (n, strips) = (200_000usize, 64usize);
+    let make = || -> Vec<PartHits> {
+        (0..2)
+            .map(|p| {
+                let (mut hits, mut keys) = (Vec::new(), Vec::new());
+                x_reserve_mapped(&mut hits, n);
+                x_reserve_mapped(&mut keys, n);
+                for j in 0..n {
+                    let strip = j * strips / n;
+                    keys.push(((strip as u64) << 32) | (2 * j + p) as u64);
+                    hits.push(hit_of(2 * j + p));
+                }
+                PartHits::of(hits, keys)
+            })
+            .collect()
+    };
+    let resident = |lists: &[PartHits], j: usize| {
+        lists.iter().any(|list| {
+            x_page_held(list.hits.as_ptr().wrapping_add(j) as usize)
+                || x_page_held(list.keys.as_ptr().wrapping_add(j) as usize)
+        })
+    };
+    let lists = make();
+    let (mut cur, mut put, mut seen) = (vec![0; 2], 0usize, false);
+    hits_of_strips(
+        &lists,
+        0..strips,
+        &mut cur,
+        &[n; 2],
+        &mut Vec::new(),
+        |hit| {
+            assert_eq!(hit.seed_q_off as usize, put);
+            if put == n {
+                // (the first hit of strip 32)
+                assert!(!resident(&lists, n / 8), "the hits read are given back");
+                assert!(resident(&lists, n - n / 8), "those to read are there");
+                seen = true;
+            }
+            put += 1;
+        },
+    );
+    assert!(seen && put == 2 * n);
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(3)
+        .build()
+        .unwrap();
+    let (lists, mut hits) = (make(), Vec::new());
+    pool.install(|| hits_by_strips_on_pool(&mut hits, &lists, strips, 6));
+    assert!(hits.iter().map(|hit| hit.seed_q_off as usize).eq(0..2 * n));
+    for j in [n / 20, n / 4 + n / 20, n / 2 + n / 20, n - n / 20] {
+        assert!(!resident(&lists, j), "hit {j}");
+    }
+}
+
+// No NCBI counterpart (LOSAT_X_PAIRPARMERGE, LOSAT_X_BNMAPPED): the pages that hold the hits of two
+// ranges go back too, on a pool and on one thread: 16 partitions of 20,000 hits in mapped lists, cut into
+// 200 ranges of a strip each, so that a range has 100 hits of a partition, less than a page of 4 KiB. After the
+// merge no page of the lists is held but for the 64 KiB at both ends of each, which the test leaves
+// out (a list's first and last pages may stay). On the pool, ranges that gave back only the pages
+// whole inside them left all of these.
+#[test]
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+fn the_pages_between_two_ranges_of_the_merge_go_back() {
+    use crate::utils::x_mapped::{x_page_held, x_reserve_mapped};
+    let (parts, n, strips) = (16usize, 20_000usize, 200usize);
+    let make = || -> Vec<PartHits> {
+        (0..parts)
+            .map(|p| {
+                let (mut hits, mut keys) = (Vec::new(), Vec::new());
+                x_reserve_mapped(&mut hits, 40_000);
+                x_reserve_mapped(&mut keys, 140_000);
+                for j in 0..n {
+                    let strip = j * strips / n;
+                    keys.push(((strip as u64) << 32) | (parts * j + p) as u64);
+                    hits.push(hit_of(parts * j + p));
+                }
+                PartHits::of(hits, keys)
+            })
+            .collect()
+    };
+    let held = |lists: &[PartHits]| -> usize {
+        // (the system's page is at most 64 KiB: `PartHits::give_back`)
+        let inner = |base: usize, bytes: usize| {
+            (base + (1 << 16)..(base + bytes).saturating_sub(1 << 16))
+                .step_by(4096)
+                .filter(|&at| x_page_held(at))
+                .count()
+        };
+        lists
+            .iter()
+            .map(|list| {
+                inner(list.hits.as_ptr() as usize, n * size_of::<UngappedHit>())
+                    + inner(list.keys.as_ptr() as usize, n * size_of::<u64>())
+            })
+            .sum()
+    };
+    let lists = make();
+    assert!(held(&lists) > parts * 100, "the lists are there before");
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(3)
+        .build()
+        .unwrap();
+    let mut hits = Vec::new();
+    pool.install(|| hits_by_strips_on_pool(&mut hits, &lists, strips, strips));
+    let in_order = |hits: &[UngappedHit]| {
+        assert!(hits
+            .iter()
+            .map(|hit| hit.seed_q_off as usize)
+            .eq(0..parts * n));
+    };
+    in_order(&hits);
+    assert_eq!(held(&lists), 0, "on a pool");
+    let (lists, mut hits) = (make(), Vec::new());
+    hits_by_strips_here(&mut hits, &lists, strips, &mut Vec::new());
+    in_order(&hits);
+    assert_eq!(held(&lists), 0, "on one thread");
+}
+
+// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): the ranges of the merge on the pool (`range_bounds`).
+// Where the strips have equal hits the ranges have as many strips each (32 partitions of 3,125 hits, 2,048 strips, 64
+// ranges). Where half of the hits of 4 partitions of 25,000 lie in 10 strips of 1,000, no range of 50
+// has more than twice the mean or, if that is more, one strip's hits (ranges of equal strips had one of half the
+// hits). The bounds ascend from 0 to the strips, each with the lists' first hits at or after it, also
+// for more ranges than strips, for lists without hits and for no list.
+#[test]
+fn the_ranges_of_the_merge_have_about_equal_hits() {
+    let check = |of_list: &[usize], parts: usize, strips: usize, ranges: usize| -> Vec<usize> {
+        let lists: Vec<PartHits> = (0..parts)
+            .map(|_| {
+                let keys = of_list
+                    .iter()
+                    .enumerate()
+                    .map(|(j, &strip)| ((strip as u64) << 32) | j as u64);
+                PartHits::of((0..of_list.len()).map(hit_of).collect(), keys.collect())
+            })
+            .collect();
+        let (bounds, starts) = range_bounds(&lists, strips, ranges);
+        assert_eq!((bounds[0], bounds[bounds.len() - 1]), (0, strips));
+        assert!(bounds.windows(2).all(|w| w[0] < w[1]), "the bounds ascend");
+        let before = |bound: usize| of_list.iter().filter(|&&strip| strip < bound).count();
+        for (&bound, first) in bounds.iter().zip(&starts) {
+            assert_eq!(first, &vec![before(bound); parts], "strip {bound}");
+        }
+        assert_eq!(starts.len(), bounds.len());
+        bounds
+            .windows(2)
+            .map(|w| parts * (before(w[1]) - before(w[0])))
+            .collect()
+    };
+    let even: Vec<usize> = (0..3_125).map(|j| j * 2_048 / 3_125).collect();
+    let hits = check(&even, 32, 2_048, 64);
+    assert_eq!(hits.len(), 64);
+    assert!(hits.iter().all(|&n| n.abs_diff(100_000 / 64) <= 32));
+    let skewed: Vec<usize> = (0..25_000)
+        .map(|j| match j {
+            0..6_250 => j * 200 / 6_250,
+            6_250..18_750 => 200 + (j - 6_250) * 10 / 12_500,
+            _ => 210 + (j - 18_750) * 790 / 6_250,
+        })
+        .collect();
+    let hits = check(&skewed, 4, 1_000, 50);
+    let (mean, strip) = (100_000 / 50, 50_000 / 10);
+    let most = *hits.iter().max().unwrap();
+    assert!(most <= strip.max(2 * mean), "{most} hits in a range");
+    assert!(hits.len() <= 100, "{} ranges", hits.len());
+    check(&skewed, 4, 1_000, 5_000);
+    check(&[], 3, 1_000, 50);
+    check(&[], 0, 7, 50);
+}
+
+// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): the ranges of the merge whose pages go back
+// (`RangesRead`): never one that a range before it still reads, each once, all of them by the end, in
+// at most `STEPS` steps and one more: random hit counts, some ranges empty, ended in random orders.
+#[test]
+fn a_range_goes_back_once_and_after_every_range_before_it() {
+    let mut rng = Lcg(0x2601_0041);
+    for round in 0..200u64 {
+        let ranges = 1 + (rng.next() % 60) as usize;
+        let mut before = vec![0usize];
+        for _ in 0..ranges {
+            let hits = if round % 4 == 0 { 0 } else { rng.next() % 5 };
+            before.push(before[before.len() - 1] + hits as usize);
+        }
+        let mut order: Vec<usize> = (0..ranges).collect();
+        for i in (1..ranges).rev() {
+            order.swap(i, (rng.next() % (i as u64 + 1)) as usize);
+        }
+        let (mut read, mut ended) = (RangesRead::new(ranges), vec![false; ranges]);
+        let (mut back, mut steps) = (0usize, 0usize);
+        for r in order {
+            ended[r] = true;
+            if let Some(of) = read.take_back(r, &before) {
+                assert_eq!(of.start, back, "each range once, in order");
+                assert!(of.end > of.start && ended[..of.end].iter().all(|&e| e));
+                (back, steps) = (of.end, steps + 1);
+            }
+        }
+        assert_eq!(back, ranges);
+        assert!(steps <= RangesRead::STEPS + 1, "{steps} steps");
+    }
+}
+
+// No NCBI counterpart (LOSAT_X_BNMAPPED): the merge of a stage grows its list as the seed stages'
+// pushes do (`x_reserve_ungapped` with `x_bn_mapped()`), so that a long list is a mapped buffer
+// and goes back to the system when the chunk's gapped stage has read it, whichever way the hits came:
+// 40,000 hits (1.25 MiB, past the 1 MiB from which a buffer is mapped) put after an empty list on a
+// pool of two threads (`hits_by_strips_on_pool`), on this thread (`hits_by_strips_here`) and by
+// `merge` give the capacity of that growth.
+#[test]
+fn the_merge_grows_its_list_as_the_pushes_do() {
     let strips = 4;
     let mut states: Vec<PartState> = (0..2).map(|_| PartState::new()).collect();
     for index in 0..40_000usize {
@@ -202,9 +421,9 @@ fn the_merge_grows_its_list_as_vec_does() {
         .build()
         .unwrap();
     let mut on_pool = Vec::new();
-    pool.install(|| hits_by_strips_on_pool(&mut on_pool, &states, strips, 4));
+    pool.install(|| hits_by_strips_on_pool(&mut on_pool, &lists_of(&states), strips, 4));
     let mut here = Vec::new();
-    hits_by_strips_here(&mut here, &states, strips, &mut Vec::new());
+    hits_by_strips_here(&mut here, &lists_of(&states), strips, &mut Vec::new());
     let mut merged = Vec::new();
     let mut hash = DiagHashTable::new(16);
     let occ0 = hash.occupancy;
@@ -217,8 +436,14 @@ fn the_merge_grows_its_list_as_vec_does() {
         &mut Vec::new(),
         &mut Vec::new(),
     );
+    let mut want = Vec::new();
+    super::super::super::x_reserve_ungapped(&mut want, 40_000, super::super::super::x_bn_mapped());
     for (name, hits) in [("pool", &on_pool), ("here", &here), ("merge", &merged)] {
-        assert_eq!((hits.len(), hits.capacity()), (40_000, 40_000), "{name}");
+        assert_eq!(
+            (hits.len(), hits.capacity()),
+            (40_000, want.capacity()),
+            "{name}"
+        );
     }
 }
 
@@ -286,7 +511,7 @@ fn hits_by_strips_is_the_sort_of_merge() {
             for ranges in [1, 2, 7, strips, 4 * strips] {
                 let got = pool.install(|| {
                     let mut hits = before.clone();
-                    hits_by_strips_on_pool(&mut hits, &states, strips, ranges);
+                    hits_by_strips_on_pool(&mut hits, &lists_of(&states), strips, ranges);
                     hits
                 });
                 let got: Vec<usize> = got.iter().map(|h| h.seed_q_off as usize).collect();
@@ -299,7 +524,7 @@ fn hits_by_strips_is_the_sort_of_merge() {
             }
         }
         let mut hits = before.clone();
-        hits_by_strips_here(&mut hits, &states, strips, &mut runs);
+        hits_by_strips_here(&mut hits, &lists_of(&states), strips, &mut runs);
         let got: Vec<usize> = hits.iter().map(|h| h.seed_q_off as usize).collect();
         assert_eq!(
             got, want,
@@ -567,7 +792,7 @@ fn partitioned_in(
             window: i32,
         ) {
             if lists {
-                insert_t::<true, false, false>(
+                insert_t::<true, false, false, true>(
                     hash, out, key, diag, level, hit_len, hit_saved, s_off, window,
                 );
             } else {
@@ -654,6 +879,7 @@ fn partitioned_in(
                 &scan_piece,
                 &fold,
                 false,
+                None,
             )
         } else {
             seed_stage_in(
@@ -667,6 +893,7 @@ fn partitioned_in(
                     scratch,
                     parts,
                     latest: None,
+                    helpers: None,
                 },
                 &scan,
                 lists.then_some(&scan_lists),
@@ -1148,6 +1375,7 @@ fn a_panicking_participant_ends_the_stage() {
                             scratch: &mut scratch,
                             parts: threads,
                             latest: None,
+                            helpers: None,
                         },
                         &scan,
                         None::<&NoLists>,
@@ -1260,6 +1488,7 @@ fn a_panicking_participant_ends_the_stage_in_pieces() {
                         &scan,
                         &fold,
                         false,
+                        None,
                     )
                     .counts
                     .seeds
@@ -1436,6 +1665,50 @@ fn a_stalled_stage_lets_the_helpers_leave() {
     }
 }
 
+// A stage in pieces holds slots for the participants in it, not for its seats: 8 seats on a pool
+// of 2 threads are at most 2 participants at a time. The owner holds strip 0 until every helper
+// has left (`Slow::OwnerFirstScan`), so no piece can go back meanwhile, and the helpers scan as
+// many strips ahead as they may: 6 slots with 3 per participant, all 16 of the window with 3 per
+// seat.
+#[test]
+fn a_stage_in_pieces_holds_slots_for_its_participants() {
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+    let mut reference_hash = DiagHashTable::new(16);
+    let mut hash = copy_hash(&reference_hash);
+    let mut scratch = PartScratch {
+        // (every strip is one piece)
+        x_pieces: Some(4_000),
+        ..PartScratch::default()
+    };
+    let (n, mut s) = (2_000, 50i32);
+    let ops = random_ops(&mut Lcg(0x5107_5EA7), n, &mut s, 300);
+    let expected = reference(&mut reference_hash, &ops, 0, 40);
+    let cuts: Vec<usize> = (0..=40).map(|k| k * n / 40).collect();
+    let (got, _, _) = partitioned_on(
+        &pool,
+        8,
+        Some(Slow::OwnerFirstScan),
+        &mut hash,
+        &mut scratch,
+        &ops,
+        0,
+        &cuts,
+        8,
+        16,
+        40,
+        false,
+        false,
+        true,
+    );
+    assert_eq!(got, expected, "hits");
+    assert_eq!(hash_state(&hash), hash_state(&reference_hash), "table");
+    let used = scratch.arenas.iter().filter(|a| a.allocated()).count();
+    assert!(used <= piece::PIECES_PER_THREAD * 2, "{used} arenas");
+}
+
 // A helper looks at the stage on every turn without work after the spinning ones (`Stall`),
 // so it leaves on the first look after the stage has made no progress for `HELPER_STALL`,
 // however few turns that took (one turn that yields can take a scheduler quantum on a loaded
@@ -1562,4 +1835,332 @@ fn a_table_changed_between_stages_is_seen() {
         hash_state(&reference_hash),
         "second stage: table"
     );
+}
+
+// EXPERIMENT (LOSAT_X_BNUNITS): the scratches of a batch's stages (`PartPool`). A stage after
+// another one takes its scratch, here from a stage of another subject on another table, further on,
+// with other diagonals, and gives the reference's hits and table; two stages at once hold two; a
+// stage that unwinds frees its own; the subject scratches' own stay empty.
+#[test]
+fn the_stages_of_a_batch_share_its_scratches() {
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+    let mut rng = Lcg(0x0D2B_3001);
+    let folds = PartPool::default();
+    // the free scratches, each by an allocation it keeps
+    let free = || -> Vec<*const bool> {
+        lock(&folds.0)
+            .iter()
+            .map(|scratch| scratch.parts[0].out.touched.as_ptr())
+            .collect()
+    };
+    // a subject's stage, its first seed at `s`
+    let mut stage = |mut s: i32, diagonals: usize, home: bool, own: &mut PartScratch| {
+        let mut reference_hash = DiagHashTable::new(16);
+        let mut hash = copy_hash(&reference_hash);
+        let ops = random_ops(&mut rng, 2000, &mut s, diagonals);
+        let expected = reference(&mut reference_hash, &ops, 0, 40);
+        let cuts = random_cuts(&mut rng, ops.len());
+        let mut scratch = FoldScratch {
+            own,
+            pool: Some(&folds),
+        }
+        .take();
+        let (got, _, _) = partitioned(
+            &pool,
+            &mut hash,
+            &mut scratch,
+            &ops,
+            0,
+            &cuts,
+            2,
+            2,
+            40,
+            false,
+            false,
+            home,
+        );
+        assert_eq!(got, expected, "{diagonals} diagonals: hits");
+        assert_eq!(
+            hash_state(&hash),
+            hash_state(&reference_hash),
+            "{diagonals} diagonals: table"
+        );
+    };
+    let (mut own_a, mut own_b) = (PartScratch::default(), PartScratch::default());
+    stage(50_000, 300, true, &mut own_a);
+    let first = free();
+    assert_eq!(first.len(), 1, "one stage");
+    stage(50, 40, false, &mut own_b);
+    assert_eq!(free(), first, "a stage after another one");
+    let held = FoldScratch {
+        own: &mut own_a,
+        pool: Some(&folds),
+    }
+    .take();
+    assert!(free().is_empty(), "the scratch is held");
+    stage(7_000, 120, true, &mut own_b);
+    let second = free();
+    assert_eq!(second.len(), 1, "a stage beside another one");
+    assert_ne!(second, first, "two stages at once on one scratch");
+    drop(held);
+    assert_eq!(free(), [second[0], first[0]], "both given back");
+    assert!(own_a.parts.is_empty() && own_b.parts.is_empty());
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _held = FoldScratch {
+            own: &mut own_a,
+            pool: Some(&folds),
+        }
+        .take();
+        panic!("a stage that unwinds");
+    }));
+    assert!(unwound.is_err());
+    assert_eq!(free(), second, "a stage that unwinds frees its scratch");
+    assert!(own_a.parts.is_empty());
+    folds.clear();
+    assert!(free().is_empty(), "the batch has no more stages");
+}
+
+// EXPERIMENT (LOSAT_X_BNUNITS): a stage gives its scratch back to the batch without the partitions'
+// long lists of hits and keys (1 MiB of them or more, `PartState::give_back`); the short ones stay
+// for the next stage.
+#[test]
+fn a_scratch_goes_back_without_its_long_lists() {
+    let folds = PartPool::default();
+    let mut own = PartScratch::default();
+    let mut held = FoldScratch {
+        own: &mut own,
+        pool: Some(&folds),
+    }
+    .take();
+    for hits in [40_000usize, 100] {
+        let mut st = PartState::new();
+        st.room_for_keys(hits * 5);
+        for index in 0..hits {
+            st.hits.push(hit_of(index));
+        }
+        st.out.hit_keys.resize(hits * 5, 0);
+        held.parts.push(st);
+    }
+    held.store.room_for_test();
+    drop(held);
+    let free = lock(&folds.0);
+    let kept = |p: usize| {
+        let st = &free[0].parts[p];
+        (st.hits.capacity(), st.out.hit_keys.capacity())
+    };
+    assert_eq!(kept(0), (0, 0), "the long lists");
+    assert!(kept(1).0 >= 100 && kept(1).1 >= 500, "the short lists");
+    assert_eq!(free[0].store.capacity_for_test(), 0, "the pieces' seeds");
+}
+
+// Stage D2c: the helpers that join a stage while it runs (`Late`, through `run_participants` and
+// `run_strips`), with stand-ins for the scan and fold of a strip.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+mod late {
+    use super::super::super::super::x_bnunits::{x_claim_chunks, XUnits};
+    use super::super::run_participants;
+    use crate::utils::thread_wait_tests::wait_for;
+    use crate::utils::threading::{XHelpers, XIdle};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+    use std::sync::Mutex;
+
+    fn pool(threads: usize) -> rayon::ThreadPool {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .expect("a test pool")
+    }
+
+    // A stage of three seats that starts with one helper takes one more thread once one becomes
+    // idle while strips are left, and no third though five more are idle then: `joined()` is 1 and
+    // no participant has a seat past the third. Fails on stage D2b, whose stages kept the helpers of
+    // their start, and on a late helper without the count of seats.
+    #[test]
+    fn a_running_stage_takes_a_thread_that_becomes_idle() {
+        const N: usize = 40;
+        let idle = XIdle::new(8);
+        let _busy = idle.busy();
+        let promised = Mutex::new((0..6).map(|_| idle.try_take()).collect::<Vec<_>>());
+        assert_eq!(idle.idle(), 1);
+        let helpers = XHelpers::new(&idle);
+        assert_eq!(helpers.top_up(2), 1);
+        let (cursor, seats) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+        let participant = |me: usize, owner: bool, late: &dyn Fn(usize)| {
+            seats.lock().unwrap().push(me);
+            assert_eq!(owner, me == 0);
+            loop {
+                let i = cursor.fetch_add(1, SeqCst);
+                if i >= N {
+                    return (0, 0, 0);
+                }
+                if i == 0 {
+                    late(N - 1);
+                    assert_eq!(helpers.joined(), 0, "no thread is idle yet");
+                    promised.lock().unwrap().clear();
+                }
+                // (the strips after the first two wait for the late participant)
+                if i > 1 {
+                    wait_for(|| helpers.joined() == 1, "a late participant");
+                }
+                late(N.saturating_sub(cursor.load(SeqCst)));
+            }
+        };
+        pool(3).install(|| run_participants(N, 3, Some(&helpers), &participant));
+        assert_eq!(helpers.joined(), 1, "a seat past the pool's threads");
+        let mut seats = seats.into_inner().unwrap();
+        seats.sort_unstable();
+        assert_eq!(seats, [0, 1, 2]);
+        drop(helpers);
+        assert_eq!(idle.idle(), 7, "every token is back");
+    }
+
+    // The owner's fold (`run_strips`, two helper jobs at most) started with one takes one more
+    // thread that becomes idle too, and still consumes every strip once in order. Fails on stage D2b
+    // (no late helper job).
+    #[test]
+    fn a_running_fold_takes_a_thread_that_becomes_idle() {
+        const N: usize = 40;
+        for ahead in [0usize, 4] {
+            let idle = XIdle::new(6);
+            let _busy = idle.busy();
+            let promised = Mutex::new((0..4).map(|_| idle.try_take()).collect::<Vec<_>>());
+            let helpers = XHelpers::new(&idle);
+            assert_eq!(helpers.top_up(2), 1);
+            // (the first strip lets the threads go idle; the others wait for the late job)
+            let produce = |i: usize, out: &mut Vec<usize>| {
+                out.push(i);
+                if i == 0 {
+                    promised.lock().unwrap().clear();
+                } else {
+                    wait_for(|| helpers.joined() == 1, "a late helper job");
+                }
+            };
+            let mut consumed = Vec::new();
+            let (mut scan_ns, mut wait_ns) = (0, 0);
+            pool(3).install(|| {
+                super::super::super::run_strips(
+                    N,
+                    2,
+                    Some(&helpers),
+                    ahead,
+                    &produce,
+                    |i, strip: &[usize]| {
+                        assert_eq!(strip, [i]);
+                        consumed.push(i);
+                    },
+                    &mut scan_ns,
+                    &mut wait_ns,
+                    false,
+                )
+            });
+            assert_eq!(consumed, (0..N).collect::<Vec<_>>(), "ahead {ahead}");
+            assert_eq!(helpers.joined(), 1, "ahead {ahead}: past the helper jobs");
+            drop(helpers);
+            assert_eq!(idle.idle(), 5, "ahead {ahead}: every token is back");
+        }
+    }
+
+    // A claimant whose subject's chunk 0 is in a stage started without a helper joins that stage
+    // instead of claiming chunk 1, which it claims once chunk 0's strips are handed out. On the way
+    // no thread is idle, so its offer is what the stage took. Fails on stage D2b, where chunk 0 kept
+    // no helper after its start and no claimant could offer itself.
+    #[test]
+    fn a_claimant_joins_its_subjects_stage() {
+        const N: usize = 30;
+        let units = XUnits::new(2);
+        let (cursor, left_at_one) = (AtomicUsize::new(0), AtomicUsize::new(usize::MAX));
+        let joined_ran = AtomicBool::new(false);
+        let search = |_: &mut (), chunk: usize| {
+            let helpers = XHelpers::new(units.idle());
+            if chunk == 1 {
+                left_at_one.store(N.saturating_sub(cursor.load(SeqCst)), SeqCst);
+                return chunk;
+            }
+            // the claimant's job has started: both threads are counted
+            wait_for(|| units.idle().idle() == 0, "the claimant");
+            let participant = |me: usize, _: bool, late: &dyn Fn(usize)| {
+                if me == 1 {
+                    assert_eq!(
+                        units.idle().idle(),
+                        0,
+                        "a claimant in the stage it joined is not idle"
+                    );
+                    joined_ran.store(true, SeqCst);
+                }
+                loop {
+                    let i = cursor.fetch_add(1, SeqCst);
+                    if i >= N {
+                        return (0, 0, 0);
+                    }
+                    let left = N.saturating_sub(cursor.load(SeqCst));
+                    if i == 0 {
+                        // (looked at before the stage asks: once its offer is taken the claimant can
+                        // do all that is left, chunk 1 too, and is idle then)
+                        let turn = || {
+                            assert_eq!(units.idle().idle(), 0, "a claimant is not idle");
+                            late(left);
+                            helpers.joined() == 1
+                        };
+                        wait_for(turn, "an offer");
+                        wait_for(|| joined_ran.load(SeqCst), "the joined participant");
+                    }
+                    late(left);
+                }
+            };
+            run_participants(N, 2, Some(&helpers), &participant);
+            assert_eq!(helpers.joined(), 1);
+            chunk
+        };
+        let merge = |merged: &mut Vec<usize>, _: usize, chunk: usize| {
+            merged.push(chunk);
+            true
+        };
+        let merged = pool(2)
+            .install(|| x_claim_chunks(&units, &[1, 2], 2, &|| (), &search, Vec::new(), &merge));
+        assert_eq!(merged, (vec![0, 1], true));
+        assert_eq!(
+            left_at_one.into_inner(),
+            0,
+            "strips of chunk 0 were left when chunk 1 was claimed"
+        );
+    }
+
+    // Once the last strip of chunk 0 is handed out, the claimant claims chunk 1 while chunk 0's stage
+    // still runs, not at its end. Catches a chunk that stays open past its last strip.
+    #[test]
+    fn the_last_strip_lets_the_claimants_go_on() {
+        let units = XUnits::new(2);
+        let one_started = AtomicBool::new(false);
+        let search = |_: &mut (), chunk: usize| {
+            let helpers = XHelpers::new(units.idle());
+            if chunk == 1 {
+                one_started.store(true, SeqCst);
+                return chunk;
+            }
+            wait_for(|| units.idle().idle() == 0, "the claimant");
+            let participant = |_: usize, _: bool, late: &dyn Fn(usize)| {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                assert!(!one_started.load(SeqCst), "a strip is left");
+                late(0);
+                wait_for(|| one_started.load(SeqCst), "the claim of chunk 1");
+                (0, 0, 0)
+            };
+            run_participants(2, 2, Some(&helpers), &participant);
+            assert_eq!(helpers.joined(), 0);
+            chunk
+        };
+        let merge = |merged: &mut Vec<usize>, _: usize, chunk: usize| {
+            merged.push(chunk);
+            true
+        };
+        let merged = pool(2)
+            .install(|| x_claim_chunks(&units, &[1, 2], 2, &|| (), &search, Vec::new(), &merge));
+        assert_eq!(merged, (vec![0, 1], true));
+    }
 }

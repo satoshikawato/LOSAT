@@ -20,16 +20,17 @@ Length=320
 Sequences producing significant alignments:                          (Bits)  Value
 
 JHT00001.1 record one                                                 194     8e-67
+JHT00001 record one again                                             131     5e-42
 
 
 
 psq1        1    MSHDTHSTVFPEGMYGSIDCQEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTT  60
 JHT00001.1  136                                                         .LDAL  150
-JHT00001.1  61   LDYKDWVWKADF..IHCFWYWRMLQGLDALLGTSYREDCTASARRPFDPYRPDHAQDGPH  240
+JHT00001    61   ............................................................  240
 
 psq1        61   LGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKDQRMQI  120
 JHT00001.1  151  ............................................................  330
-JHT00001.1  241  AMF                                                           249
+JHT00001    241  IM.                                                           249
 
 psq1        121  NFKDDMDQCDWFHVRIGHMTHVWFWNWRVF  150
 JHT00001.1  331  ..............................  420
@@ -52,16 +53,17 @@ Length=159
 Sequences producing significant alignments:                          (Bits)  Value
 
 JHT00001.1 record one                                                 194     7e-69
+JHT00001 record one again                                             130     6e-44
 
 
 
 JHT00001.3  1    MSHDTHSTVFPEGMYGSIDCQEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTT  60
 JHT00001.1  136                                                         .LDAL  150
-JHT00001.3  61   XXXXXXXXXXXXXXXXXXXXXXXXXXJXXXXXX---------------------------  240
+JHT00001    61   ............................................................  240
 
 JHT00001.3  61   LGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKDQRMQI  120
 JHT00001.1  151  ............................................................  330
-JHT00001.3  241  ---                                                           249
+JHT00001    241  IM.                                                           249
 
 JHT00001.3  121  NFKDDMDQCDWFHVRIGHMTHVWFWNWRVF  150
 JHT00001.1  331  ..............................  420

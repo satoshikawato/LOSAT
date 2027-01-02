@@ -1,0 +1,1387 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "tblastn",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "Query_1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">lcl|qp1 query protein one"
+                  }
+                }
+              },
+              title "lcl|qp1 query protein one"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 140,
+              seq-data ncbieaa "MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSW
+KVLMKYEFSSDIHPCNLWICWIPKEMATPGWWNTDTLHMSEMGLWMHKYPKCMCVMVRPTDQSLRHWKIMHDANFEKL
+KIFHYMVGHGRTASEG"
+            }
+          },
+          seq {
+            id {
+              local str "Query_2"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">lcl|qp2 unrelated protein (no hits expected)"
+                  }
+                }
+              },
+              title "lcl|qp2 unrelated protein (no hits expected)"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 45,
+              seq-data ncbieaa "IRRNWKMVCRYVPYLEEDMEAWMLWKEHLTFQWCNYFWTDVVKSE"
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            local str "s1"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s1 subject alpha"
+                }
+              }
+            },
+            title "subject alpha"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 488,
+            seq-data ncbi2na 'EFE7BED928FD49E4F6C028CEE8E811D6E72090FFE5B9F6C0
+B8E86158031A8EA54E9E4382A7A881CF9E95983309E80B5F382FE2FF5D633515F90FCE4FE7970A
+33A4054A3ED821A31BE4CAD243AB7BA293093742ACEEEC1BAE20D12343775A4F90170538670798
+80FC237D4413AEAD3A88124DE2A41BAE1A7F82C9'H
+          }
+        },
+        {
+          id {
+            genbank {
+              accession "AB000001",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|AB000001.1| subject beta"
+                }
+              }
+            },
+            title "subject beta"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 477,
+            seq-data ncbi2na 'EFADCF303F2746F3BC7C95D279EF754E1514ECBA28DF0BF7
+44BC9B4E9C3FD4F94888B0FEE0D117B111F11FA8C7CE4D4685BFDE146CF61F550D7A8B94DC7CA8
+D89025103E426E8CDA380150070131A1FD49D23C9A9A90CB9D4E57D3C494FA54C7B3FEA36D4D1F
+47095A403F9FF2468BBD4D8C6FCD071831C0'H
+          }
+        },
+        {
+          id {
+            gi 12,
+            genbank {
+              accession "AB000002",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gi|12|gb|AB000002.1| subject gamma"
+                }
+              }
+            },
+            title "subject gamma"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 366,
+            seq-data ncbi2na 'EFE7BED928FD49E4F6C028CEE8E811D6E72090FFE5B9F6C0
+B8E86158031A8EA54E9E4382A7A881CF9E95983309E80B5F382FE2FF5D633515F90FCE4FE7970A
+33A4054A3ED821A31BE4CAD243AB7BA293093742ACEEEC1BAE20D12340'H
+          }
+        },
+        {
+          id {
+            local str "s4"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s4"
+                }
+              }
+            }
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 358,
+            seq-data ncbi2na 'F53E52222C3FB83445EC447C47EA31F39351A16FF7851B3D
+87D5435EA2E5371F2A362409440F909BA3368E005401C04C687F52748F26A6A432E75395F4F125
+3E9531ECFFA8DB5347D1C256900FE7FC91A2EF53631BF341C60C70'H
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "DbGeneticCode",
+          value integer 1
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "LongestIntronLength",
+          value integer 0
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFilteringWindow",
+          value integer 12
+        },
+        {
+          name "SegFilteringLocut",
+          value real { 22, 10, -1 }
+        },
+        {
+          name "SegFilteringHicut",
+          value real { 25, 10, -1 }
+        },
+        {
+          name "WordThreshold",
+          value integer 13
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 54172
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 466
+          },
+          {
+            id str "blast_score",
+            value int 466
+          },
+          {
+            id str "e_value",
+            value real { 521700503600567, 10, -79 }
+          },
+          {
+            id str "bit_score",
+            value real { 184111234657531, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 98
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 111
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 990714285714286, 10, -13 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              genbank {
+                accession "AB000001",
+                version 1
+              }
+            },
+            loc {
+              int {
+                from 2,
+                to 49,
+                strand unknown,
+                id local str "Query_1"
+              },
+              int {
+                from 307,
+                to 450,
+                strand minus,
+                id genbank {
+                  accession "AB000001",
+                  version 1
+                }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              genbank {
+                accession "AB000001",
+                version 1
+              }
+            },
+            loc {
+              empty local str "Query_1",
+              int {
+                from 304,
+                to 306,
+                strand minus,
+                id genbank {
+                  accession "AB000001",
+                  version 1
+                }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              genbank {
+                accession "AB000001",
+                version 1
+              }
+            },
+            loc {
+              int {
+                from 50,
+                to 82,
+                strand unknown,
+                id local str "Query_1"
+              },
+              int {
+                from 205,
+                to 303,
+                strand minus,
+                id genbank {
+                  accession "AB000001",
+                  version 1
+                }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              genbank {
+                accession "AB000001",
+                version 1
+              }
+            },
+            loc {
+              int {
+                from 83,
+                to 84,
+                strand unknown,
+                id local str "Query_1"
+              },
+              empty genbank {
+                accession "AB000001",
+                version 1
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              genbank {
+                accession "AB000001",
+                version 1
+              }
+            },
+            loc {
+              int {
+                from 85,
+                to 139,
+                strand unknown,
+                id local str "Query_1"
+              },
+              int {
+                from 40,
+                to 204,
+                strand minus,
+                id genbank {
+                  accession "AB000001",
+                  version 1
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 31
+          },
+          {
+            id str "blast_score",
+            value int 31
+          },
+          {
+            id str "e_value",
+            value real { 571870502224678, 10, -15 }
+          },
+          {
+            id str "bit_score",
+            value real { 16549419133482, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 10
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 20
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 290714285714286, 10, -13 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              genbank {
+                accession "AB000001",
+                version 1
+              }
+            },
+            loc {
+              int {
+                from 54,
+                to 93,
+                strand unknown,
+                id local str "Query_1"
+              },
+              int {
+                from 321,
+                to 440,
+                strand plus,
+                id genbank {
+                  accession "AB000001",
+                  version 1
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 27
+          },
+          {
+            id str "blast_score",
+            value int 27
+          },
+          {
+            id str "e_value",
+            value real { 180159059078378, 10, -14 }
+          },
+          {
+            id str "bit_score",
+            value real { 150086208298125, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 5
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 11
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 119285714285714, 10, -13 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              genbank {
+                accession "AB000001",
+                version 1
+              }
+            },
+            loc {
+              int {
+                from 112,
+                to 127,
+                strand unknown,
+                id local str "Query_1"
+              },
+              int {
+                from 77,
+                to 124,
+                strand plus,
+                id genbank {
+                  accession "AB000001",
+                  version 1
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 322
+          },
+          {
+            id str "blast_score",
+            value int 322
+          },
+          {
+            id str "sum_n",
+            value int 2
+          },
+          {
+            id str "sum_e",
+            value real { 970256131283413, 10, -63 }
+          },
+          {
+            id str "bit_score",
+            value real { 128642495725432, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 60
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 64
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 476428571428571, 10, -13 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "s1"
+            },
+            loc {
+              int {
+                from 0,
+                to 65,
+                strand unknown,
+                id local str "Query_1"
+              },
+              int {
+                from 45,
+                to 242,
+                strand plus,
+                id local str "s1"
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 165
+          },
+          {
+            id str "blast_score",
+            value int 165
+          },
+          {
+            id str "sum_n",
+            value int 2
+          },
+          {
+            id str "sum_e",
+            value real { 970256131283413, 10, -63 }
+          },
+          {
+            id str "bit_score",
+            value real { 681661623064073, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 32
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 35
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 305, 10, -1 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "s1"
+            },
+            loc {
+              int {
+                from 98,
+                to 139,
+                strand unknown,
+                id local str "Query_1"
+              },
+              int {
+                from 337,
+                to 462,
+                strand plus,
+                id local str "s1"
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 117
+          },
+          {
+            id str "blast_score",
+            value int 117
+          },
+          {
+            id str "e_value",
+            value real { 162412599393814, 10, -26 }
+          },
+          {
+            id str "bit_score",
+            value real { 496765826623743, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 28
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 41
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 490714285714286, 10, -13 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "s1"
+            },
+            loc {
+              int {
+                from 33,
+                to 57,
+                strand unknown,
+                id local str "Query_1"
+              },
+              int {
+                from 119,
+                to 193,
+                strand plus,
+                id local str "s1"
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "s1"
+            },
+            loc {
+              empty local str "Query_1",
+              int {
+                from 194,
+                to 214,
+                strand plus,
+                id local str "s1"
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "s1"
+            },
+            loc {
+              int {
+                from 58,
+                to 100,
+                strand unknown,
+                id local str "Query_1"
+              },
+              int {
+                from 215,
+                to 343,
+                strand plus,
+                id local str "s1"
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 343
+          },
+          {
+            id str "blast_score",
+            value int 343
+          },
+          {
+            id str "e_value",
+            value real { 804040520632609, 10, -61 }
+          },
+          {
+            id str "bit_score",
+            value real { 136731686819696, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 75
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 86
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 797857142857143, 10, -13 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "s4"
+            },
+            loc {
+              int {
+                from 2,
+                to 49,
+                strand unknown,
+                id local str "Query_1"
+              },
+              int {
+                from 188,
+                to 331,
+                strand minus,
+                id local str "s4"
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "s4"
+            },
+            loc {
+              empty local str "Query_1",
+              int {
+                from 185,
+                to 187,
+                strand minus,
+                id local str "s4"
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "s4"
+            },
+            loc {
+              int {
+                from 50,
+                to 82,
+                strand unknown,
+                id local str "Query_1"
+              },
+              int {
+                from 86,
+                to 184,
+                strand minus,
+                id local str "s4"
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "s4"
+            },
+            loc {
+              int {
+                from 83,
+                to 84,
+                strand unknown,
+                id local str "Query_1"
+              },
+              empty local str "s4"
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "s4"
+            },
+            loc {
+              int {
+                from 85,
+                to 112,
+                strand unknown,
+                id local str "Query_1"
+              },
+              int {
+                from 2,
+                to 85,
+                strand minus,
+                id local str "s4"
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 31
+          },
+          {
+            id str "blast_score",
+            value int 31
+          },
+          {
+            id str "e_value",
+            value real { 53006869403292, 10, -14 }
+          },
+          {
+            id str "bit_score",
+            value real { 16549419133482, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 10
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 20
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 290714285714286, 10, -13 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "s4"
+            },
+            loc {
+              int {
+                from 54,
+                to 93,
+                strand unknown,
+                id local str "Query_1"
+              },
+              int {
+                from 202,
+                to 321,
+                strand plus,
+                id local str "s4"
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 322
+          },
+          {
+            id str "blast_score",
+            value int 322
+          },
+          {
+            id str "e_value",
+            value real { 102530078895192, 10, -57 }
+          },
+          {
+            id str "bit_score",
+            value real { 128642495725432, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 60
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 64
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 476428571428571, 10, -13 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              gi 12
+            },
+            loc {
+              int {
+                from 0,
+                to 65,
+                strand unknown,
+                id local str "Query_1"
+              },
+              int {
+                from 45,
+                to 242,
+                strand plus,
+                id gi 12
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 117
+          },
+          {
+            id str "blast_score",
+            value int 117
+          },
+          {
+            id str "e_value",
+            value real { 849982433118631, 10, -27 }
+          },
+          {
+            id str "bit_score",
+            value real { 496765826623743, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 28
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 42
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 490714285714286, 10, -13 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              gi 12
+            },
+            loc {
+              int {
+                from 33,
+                to 57,
+                strand unknown,
+                id local str "Query_1"
+              },
+              int {
+                from 119,
+                to 193,
+                strand plus,
+                id gi 12
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              gi 12
+            },
+            loc {
+              empty local str "Query_1",
+              int {
+                from 194,
+                to 214,
+                strand plus,
+                id gi 12
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              gi 12
+            },
+            loc {
+              int {
+                from 58,
+                to 100,
+                strand unknown,
+                id local str "Query_1"
+              },
+              int {
+                from 215,
+                to 343,
+                strand plus,
+                id gi 12
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 20
+          },
+          {
+            id str "blast_score",
+            value int 20
+          },
+          {
+            id str "e_value",
+            value real { 385973582290861, 10, -14 }
+          },
+          {
+            id str "bit_score",
+            value real { 123122237983911, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 4
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 1
+          },
+          {
+            id str "num_positives",
+            value int 8
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 271666666666667, 10, -13 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_2",
+              local str "s1"
+            },
+            loc {
+              int {
+                from 21,
+                to 32,
+                strand unknown,
+                id local str "Query_2"
+              },
+              int {
+                from 434,
+                to 469,
+                strand plus,
+                id local str "s1"
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 19
+          },
+          {
+            id str "blast_score",
+            value int 19
+          },
+          {
+            id str "e_value",
+            value real { 494427867354207, 10, -14 }
+          },
+          {
+            id str "bit_score",
+            value real { 119270242224737, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 4
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 4
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 160555555555556, 10, -13 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_2",
+              local str "s1"
+            },
+            loc {
+              int {
+                from 32,
+                to 38,
+                strand unknown,
+                id local str "Query_2"
+              },
+              int {
+                from 147,
+                to 167,
+                strand plus,
+                id local str "s1"
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 20
+          },
+          {
+            id str "blast_score",
+            value int 20
+          },
+          {
+            id str "e_value",
+            value real { 421967016650918, 10, -14 }
+          },
+          {
+            id str "bit_score",
+            value real { 123122237983911, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 5
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 11
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 516111111111111, 10, -13 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_2",
+              gi 12
+            },
+            loc {
+              int {
+                from 0,
+                to 22,
+                strand unknown,
+                id local str "Query_2"
+              },
+              int {
+                from 215,
+                to 283,
+                strand minus,
+                id gi 12
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 19
+          },
+          {
+            id str "blast_score",
+            value int 19
+          },
+          {
+            id str "e_value",
+            value real { 493223051928811, 10, -14 }
+          },
+          {
+            id str "bit_score",
+            value real { 119270242224737, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 4
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 5
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 160555555555556, 10, -13 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_2",
+              gi 12
+            },
+            loc {
+              int {
+                from 32,
+                to 38,
+                strand unknown,
+                id local str "Query_2"
+              },
+              int {
+                from 147,
+                to 167,
+                strand plus,
+                id gi 12
+              }
+            }
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 325013364158469, 10, -15 },
+        k { 135426412808585, 10, -15 },
+        h { 500333171621042, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 54172",
+      "Effective search space used: 54172",
+      "Length adjustment: 24"
+    }
+  },
+  messages {
+    {
+      code 1,
+      message "Warning: [tblastn] mt_mode cannot be overridden when using a
+ search strategy"
+    }
+  }
+}

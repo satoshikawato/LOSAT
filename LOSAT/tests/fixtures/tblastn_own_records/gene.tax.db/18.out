@@ -1,0 +1,13 @@
+
+                                          Tax BLAST report                                          
+
+Query= gene1 the protein
+
+Length=150
+
+                                           Organism Report                                           
+Accession                                 Description                                Score E-value 
+
+                                   Homo sapiens (human) [primates]                                   
+ gene1     the gene in its contig                                                      312   3e-111  
+ para1     a paralog                                                                   225   3e-81   

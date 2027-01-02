@@ -30,13 +30,13 @@
 //! Scope (anything else returns `false`, and the reference code runs): a discontiguous
 //! megablast table (one or two templates), `window_size > 0` (two hits), the diagonal hash
 //! (query block longer than 8000), `scan_range == 0`, no small-query word extension, no debug,
-//! trace or window diagnostics. The threads of the stage: those of the pool when the subject's
-//! owner searches it by itself on a pool of two threads or more (one subject, or several one at a
-//! time under LOSAT_X_BNFEWSUBJ); otherwise, with LOSAT_X_BNDCONE, the thread the chunk is on
-//! alone, which scans each range as one strip and folds as it goes (`run_ranges_alone`): a search on one thread, or a
-//! subject or chunk that is itself a task of the pool, one of many, or one of several subjects
-//! searched in order on one table (`Inputs::one_subject_owner` false; its stage starts no task and
-//! waits for none). A masked subject is scanned in its `seq_ranges` as the reference
+//! trace or window diagnostics. The threads of the stage: those that help it on a pool of two
+//! threads or more (the parent's `has_helpers`, EXPERIMENT LOSAT_X_BNUNITS; without its count, those
+//! of the pool when the subject's owner searches it by itself, `Inputs::one_subject_owner`);
+//! otherwise, with LOSAT_X_BNDCONE, the thread the chunk is on alone, which scans and folds as it
+//! goes (`run_ranges_alone`): a search on one thread, or a chunk of a pool that no thread helps. On a
+//! pool that scan goes in segments and asks for a helper before each (`x_bnunits::Split`); where one
+//! comes the stage goes on from there with it (`run`). A masked subject is scanned in its `seq_ranges` as the reference
 //! scans it, the words of each range with that range's `s_range`. A contiguous table in
 //! two-hit mode stays with the reference (the parent module takes one-hit contiguous tables
 //! only).
@@ -47,6 +47,7 @@
 //! statement-for-statement copy of the two-hit diagonal-array branch of
 //! `extend_offset_pairs` (`run_array`, `seed_stage_array`).
 
+use super::super::x_bnunits::{self, ChunkStage, ScanPoint, Split};
 use super::super::{
     extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, mask_lookup_index,
     packed_kmer_at_seed_mask, type_of_word, BlastnTiming, DiagHashTable, DiagStruct, UngappedHit,
@@ -54,8 +55,8 @@ use super::super::{
 use super::latest::{self, DiagLatest, Found};
 use super::{
     part, plan_strips, pool_threads, run_ranges_alone, run_strips, seed_of_pair, timing_env, Cut,
-    DiagArray, FoldCounts, FoldedList, Inputs, PartScratch, Resume, Seed, SeedOut, StageStats,
-    StripJob,
+    DiagArray, FoldCounts, FoldScratch, FoldedList, Inputs, PartScratch, Resume, Seed, SeedOut,
+    StageStats, StripJob,
 };
 use crate::algorithm::blastn::disc_lookup::{
     choose_disc_scan_subject, disc_word_scan_subject_until,
@@ -123,8 +124,8 @@ fn seed_lean_on() -> bool {
 
 /// No NCBI counterpart: reads LOSAT_X_BNDCONE once (a strict-set switch since 2026-10-24: on unless
 /// it is `0`). With it a chunk in the scope of either stage (`in_scope`, `in_scope_array`) that
-/// has no pool of its own (a search on one thread, or a subject or chunk that is a task of the
-/// pool) runs the stage on this thread: its scan ranges are scanned and
+/// has no thread to help it (a search on one thread, or a chunk of a pool while no thread is there)
+/// runs the stage on this thread: its scan ranges are scanned and
 /// folded in order (`run_ranges_alone`). The owner folds the pairs in
 /// the reference order with the reference statements whatever the number of threads (module
 /// comment), so it does not change any value NCBI computes.
@@ -178,17 +179,17 @@ fn reach_latest(own_path: bool) {
 }
 
 /// No NCBI counterpart: EXPERIMENT (LOSAT_X_DCLATEST) the level bound (`x_diag_lv::LvSeeds`) of
-/// the first position of the chunk's stage, where every position of the chunk has one (module
-/// comment of `x_dc_latest.rs`, (ii) and (vii)). Every chunk has: its positions lie between the
+/// the first position of the chunk's stage (`Inputs::from`), where every position of the stage has
+/// one (module comment of `x_dc_latest.rs`, (ii), (vii) and (viii)). Every chunk has: its positions lie between the
 /// hash offset and the offset plus its length, the offset at least the window and below
 /// a quarter of the largest Int4 plus a chunk (NCBI's clear), and a chunk at most twice `MAX_DBSEQ_LEN` letters,
 /// far below `i32::MAX` less a word. `None` would send the chunk to the chains.
 fn latest_bound(x: &Inputs<'_>) -> Option<i32> {
     let seeds =
         super::super::x_diag_lv::LvSeeds::new(true, x.two_stage.word_length(), x.window_size);
-    let first = x.diag_offset as usize;
-    let bound0 = seeds.bound(first);
-    (bound0 != i32::MIN && seeds.bound(first + x.s_len) != i32::MIN).then_some(bound0)
+    let offset = x.diag_offset as usize;
+    let bound0 = seeds.bound(offset + x.from.s);
+    (bound0 != i32::MIN && seeds.bound(offset + x.s_len) != i32::MIN).then_some(bound0)
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
@@ -736,7 +737,7 @@ impl<const PT: bool, const LEAN: bool, const TRACK: bool> FoldTable
         s_off: i32,
         window_size: i32,
     ) {
-        part::insert_t::<PT, LEAN, TRACK>(
+        part::insert_t::<PT, LEAN, TRACK, true>(
             self.hash,
             out,
             key,
@@ -982,8 +983,7 @@ fn fold_two_hit_t<const PT: bool, const LEAN: bool, const TRACK: bool>(
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:841-851
         let s_end_pos_i32 = s_end_pos as i32;
-        let window_end = last_hit + window_size as i32;
-        if two_hits && (hit_saved || s_end_pos_i32 > window_end) {
+        if two_hits && (hit_saved || s_end_pos_i32 - window_size as i32 > last_hit) {
             let (word_type, extended, q_off_adj, s_off_adj) = if x_tow {
                 (1, 0, q_off, s_off)
             } else {
@@ -1080,7 +1080,7 @@ fn fold_two_hit_t<const PT: bool, const LEAN: bool, const TRACK: bool>(
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:897,939-941
         if !hit_ready {
-            part::insert_t::<PT, LEAN, TRACK>(
+            part::insert_t::<PT, LEAN, TRACK, true>(
                 diag_hash,
                 out,
                 x_key,
@@ -1147,7 +1147,7 @@ fn fold_two_hit_t<const PT: bool, const LEAN: bool, const TRACK: bool>(
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:923-932,939-941
         if !(off_found || ungapped_score >= cutoff_score) {
             hit_ready = false;
-            part::insert_t::<PT, LEAN, TRACK>(
+            part::insert_t::<PT, LEAN, TRACK, true>(
                 diag_hash,
                 out,
                 x_key,
@@ -1175,7 +1175,7 @@ fn fold_two_hit_t<const PT: bool, const LEAN: bool, const TRACK: bool>(
         }
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
-        part::insert_t::<PT, LEAN, TRACK>(
+        part::insert_t::<PT, LEAN, TRACK, true>(
             diag_hash,
             out,
             x_key,
@@ -1339,8 +1339,7 @@ fn fold_two_hit_on<const PT: bool, const LEAN: bool, T: FoldTable>(
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:841-851
         let s_end_pos_i32 = s_end_pos as i32;
-        let window_end = last_hit + window_size as i32;
-        if two_hits && (hit_saved || s_end_pos_i32 > window_end) {
+        if two_hits && (hit_saved || s_end_pos_i32 - window_size as i32 > last_hit) {
             let (word_type, extended, q_off_adj, s_off_adj) = if x_tow {
                 (1, 0, q_off, s_off)
             } else {
@@ -1544,12 +1543,13 @@ fn fold_two_hit_on<const PT: bool, const LEAN: bool, T: FoldTable>(
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1327-1331
-/// The seed stage of one chunk on `threads` threads (this one and `threads - 1` helpers of
-/// its pool): the scan ranges of `scan_subject_disc_words_with_ranges` (the whole subject, or
-/// a masked subject's `seq_ranges` one by one; stride 1) cut into strips scanned by any
-/// thread, folded here in strip order into `hash` and `hits`. With `fold_part`
-/// (LOSAT_X_PAIRPARFOLD, `x_pair_seed_part.rs`) the fold is split by diagonal-hash bucket over
-/// the threads instead.
+/// The seed stage of one chunk on `threads` threads (this one and up to `threads - 1` helpers of
+/// its pool, EXPERIMENT LOSAT_X_BNUNITS): the scan ranges of
+/// `scan_subject_disc_words_with_ranges` (the whole subject, or a masked subject's `seq_ranges` one
+/// by one; stride 1) cut into strips scanned by any thread, folded here in strip order into `hash`
+/// and `hits`. With `fold_part` (LOSAT_X_PAIRPARFOLD, `x_pair_seed_part.rs`) the fold is split by
+/// diagonal-hash bucket over the threads instead. On one thread the stage may stop where a thread
+/// came to help (`StageStats::stop`).
 ///
 /// EXPERIMENT (LOSAT_X_FOLDLEAN): one instance of the stage per state of the switch
 /// (`seed_stage_of`), so that with it off the stage is the code before it.
@@ -1578,10 +1578,13 @@ fn seed_stage(
 
 /// EXPERIMENT (LOSAT_X_DCLATEST): `seed_stage` on maps of the latest inserts (`x_dc_latest.rs`)
 /// instead of the diagonal hash `hash`, which the stage neither reads nor changes: with `parts`
-/// (LOSAT_X_PAIRPARFOLD) each partition's map (`part::PartState::latest`), else the owner's
-/// (`PartScratch::latest`); each starts the stage at `bound0`, the level bound of the stage's
-/// first position (`latest_bound`). `lean`: LOSAT_X_FOLDLEAN, `lists`: LOSAT_X_DCSEEDLEAN's
-/// partitioned stage (`run` passes the switches).
+/// (LOSAT_X_PAIRPARFOLD: a scratch and the partition count) each partition's map
+/// (`part::PartState::latest`), else `map`, this thread's. Each starts the stage at `bound0`, the
+/// level bound of the stage's first position (`latest_bound`). A stage from a later point of the
+/// chunk goes on after the one on this thread alone, whose inserts `map` holds: the partitions'
+/// maps take the live ones over (module comment of `x_dc_latest.rs`, (viii)).
+/// `lean`: LOSAT_X_FOLDLEAN, `lists`: LOSAT_X_DCSEEDLEAN's partitioned stage (`run` passes the
+/// switches).
 #[allow(clippy::too_many_arguments)]
 fn seed_stage_latest(
     x: &Inputs<'_>,
@@ -1591,25 +1594,31 @@ fn seed_stage_latest(
     hits: &mut Vec<UngappedHit>,
     timing: Option<&BlastnTiming>,
     timed: bool,
-    scratch: &mut PartScratch,
-    parts: Option<usize>,
+    map: &mut DiagLatest,
+    parts: Option<(&mut PartScratch, usize)>,
     bound0: i32,
     lean: bool,
     lists: bool,
 ) -> StageStats {
+    if x.from == ScanPoint::START {
+        map.begin(bound0);
+    }
     let (fold_part, owner) = match parts {
-        Some(parts) => (
-            Some(part::FoldPart {
+        Some((scratch, parts)) => {
+            let s0 = (x.diag_offset as usize + x.from.s) as i32;
+            let start = latest::Start {
+                bound0,
+                from: (x.from != ScanPoint::START).then_some((&*map, s0)),
+            };
+            let fold_part = part::FoldPart {
                 scratch,
                 parts,
-                latest: Some(bound0),
-            }),
-            None,
-        ),
-        None => {
-            scratch.latest.begin(bound0);
-            (None, Some(&mut scratch.latest))
+                latest: Some(start),
+                helpers: x.helpers,
+            };
+            (Some(fold_part), None)
         }
+        None => (None, Some(map)),
     };
     if lean {
         seed_stage_of::<true, true>(
@@ -1632,6 +1641,7 @@ fn plan_stage(x: &Inputs<'_>, disc: &DiscTemplates, threads: usize) -> Vec<Strip
         1,
         x.subject_masked,
         STRIPS_PER_THREAD * threads.max(4),
+        x.from,
     )
 }
 
@@ -1764,7 +1774,8 @@ fn seed_stage_of<const LEAN: bool, const MAP: bool>(
     if threads <= 1 {
         let scan = |job: &StripJob, out: &mut FoldedList<'_>| scan_strip_disc(x, disc, job, out);
         let t = disc.template_length;
-        stats.strips = run_ranges_alone(x, t, scan, &mut fold, owner_scan_ns, timed);
+        (stats.strips, stats.stop) =
+            run_ranges_alone(x, t, split_hook(x), scan, &mut fold, owner_scan_ns, timed);
         return stats;
     }
     let jobs = plan_stage(x, disc, threads);
@@ -1772,6 +1783,7 @@ fn seed_stage_of<const LEAN: bool, const MAP: bool>(
     run_strips(
         jobs.len(),
         threads - 1,
+        x.helpers,
         AHEAD_PER_THREAD * threads,
         &produce,
         |_, seeds| fold(seeds),
@@ -1862,62 +1874,137 @@ fn seed_stage_lists<const LEAN: bool, const MAP: bool>(
     )
 }
 
+/// No NCBI counterpart (scheduling only): the threads of a stage in scope: with helpers those of the
+/// pool (`has_helpers`; without the idle count of LOSAT_X_BNUNITS only for a chunk that the subject's
+/// owner searches by itself, `Inputs::one_subject_owner`), else this thread alone (1) with
+/// LOSAT_X_BNDCONE, else none (`None`: the reference scan takes the chunk).
+fn stage_threads(x: &Inputs<'_>) -> Option<usize> {
+    let helped = pool_threads().filter(|&threads| {
+        (x.helpers.is_some() || x.one_subject_owner)
+            && super::has_helpers(x.helpers, threads, || x.scan_left())
+    });
+    helped.or_else(|| {
+        one_thread_on().then(|| {
+            crate::utils::xreach::x_reach!("LOSAT_X_BNDCONE", true);
+            // EXPERIMENT (LOSAT_X_BNUNITS): its reference side, a chunk in a stage's scope
+            // without a pool (contiguous and non-two-stage tables have no stage there).
+            if x_bnunits::on() && x.helpers.is_none() {
+                crate::utils::xreach::x_reach!("LOSAT_X_BNUNITS", false);
+            }
+            1
+        })
+    })
+}
+
+/// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_BNUNITS) the hook that may stop the
+/// scan of a stage on this thread alone where a thread comes to help, as the reference scan of a
+/// contiguous table has it: on a pool, if the scan has more than one strip.
+fn split_hook<'a>(x: &Inputs<'a>) -> Option<Split<'a, 'a>> {
+    x.helpers
+        .filter(|helpers| helpers.splittable())
+        .map(|helpers| Split::new(helpers, x.s_id))
+}
+
+/// No NCBI counterpart (scheduling only): a chunk's stage by `stage(x, threads, went_on)`: with its
+/// helpers from the start, or on this thread alone, and where that scan stopped because a thread
+/// came, a second stage with the helpers from that point (`went_on`), on the table and the hits the
+/// first left. Which of them it was; `None`: no stage ran (`stage_threads`).
+fn run_stages(
+    x: &Inputs<'_>,
+    mut stage: impl FnMut(&Inputs<'_>, usize, bool) -> StageStats,
+) -> Option<ChunkStage> {
+    let threads = stage_threads(x)?;
+    let first = stage(x, threads, false);
+    let Some(from) = first.stop else {
+        return Some(if threads > 1 {
+            ChunkStage::Start
+        } else {
+            ChunkStage::Alone
+        });
+    };
+    let rest = Inputs { from, ..*x };
+    let threads = pool_threads()
+        .filter(|&threads| super::has_helpers(rest.helpers, threads, || rest.scan_left()))
+        .expect("BNUNITS: a split chunk has its helper");
+    let rest = stage(&rest, threads, true);
+    debug_assert!(rest.stop.is_none());
+    Some(ChunkStage::Split)
+}
+
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
 /// The parent's `run` for a discontiguous table: the seed stage of this chunk (the loop
 /// above with its two-hit extension) when LOSAT_X_PAIRPARDISC is on and the chunk is in
-/// scope; `true` means it has run and the reference scan is skipped. `fold_scratch` holds the
-/// allocations of LOSAT_X_PAIRPARFOLD's partition tables and buffers (`x_pair_seed_part.rs`).
+/// scope, and where it ran (`run_stages`); `None`: the reference scan takes the chunk.
+/// `fold_scratch` gives the allocations of LOSAT_X_PAIRPARFOLD's partition tables and buffers
+/// (`x_pair_seed_part.rs`), `map` is this thread's map of LOSAT_X_DCLATEST.
 pub(super) fn run(
     x: &Inputs<'_>,
     diag_hash: &mut DiagHashTable,
     diag_array: DiagArray<'_>,
     ungapped_hits: &mut Vec<UngappedHit>,
-    fold_scratch: &mut PartScratch,
-) -> bool {
+    mut fold_scratch: FoldScratch<'_>,
+    map: &mut DiagLatest,
+) -> Option<ChunkStage> {
     // EXPERIMENT (LOSAT_X_PAIRPARDISCARR): a query block of at most 8000 letters has the
     // diagonal array, which the stage below never takes.
     if x.use_array_indexing {
         return run_array(x, diag_array, ungapped_hits);
     }
-    if !on() {
-        return false;
-    }
-    let Some(disc) = x.two_stage.disc() else {
-        return false;
+    let disc = x.two_stage.disc().filter(|_| on())?;
+    let ran = if in_scope(x) {
+        run_stages(x, |x, threads, went_on| {
+            let scratch = fold_scratch.again();
+            stage_of_hash(
+                x,
+                disc,
+                threads,
+                went_on,
+                diag_hash,
+                ungapped_hits,
+                scratch,
+                map,
+            )
+        })
+    } else {
+        None
     };
-    if !in_scope(x) {
+    if ran.is_none() {
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARDISC", false);
         reach_lean(false);
         reach_latest(false);
-        return false;
     }
-    let threads = match pool_threads().filter(|_| x.one_subject_owner) {
-        Some(threads) => threads,
-        // LOSAT_X_BNDCONE: the stage on this thread alone (one thread, a task of the pool, or `one_table`)
-        None if one_thread_on() => {
-            crate::utils::xreach::x_reach!("LOSAT_X_BNDCONE", true);
-            1
-        }
-        None => {
-            crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARDISC", false);
-            reach_lean(false);
-            reach_latest(false);
-            return false;
-        }
-    };
+    ran
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
+/// One stage of `run` on `threads` threads from `x.from`; `went_on`: that point is where the
+/// chunk's stage on this thread alone stopped (else a later point is where the reference scan did).
+#[allow(clippy::too_many_arguments)]
+fn stage_of_hash(
+    x: &Inputs<'_>,
+    disc: &DiscTemplates,
+    threads: usize,
+    went_on: bool,
+    diag_hash: &mut DiagHashTable,
+    ungapped_hits: &mut Vec<UngappedHit>,
+    fold_scratch: FoldScratch<'_>,
+    map: &mut DiagLatest,
+) -> StageStats {
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARDISC", true);
     reach_lean(true);
     // EXPERIMENT (LOSAT_X_DCLATEST): the folds keep maps of the latest inserts (every chunk of
     // the stage has the bounds, `latest_bound`), unless the search's scan ranges can step back
     // (`PrelimBatch::ranges_can_step_back`): then every chunk goes to the chains, those that ascend
-    // too, because a later step back reads the cells they leave there.
-    let latest = if latest_on() {
+    // too, because a later step back reads the cells they leave there. A stage after the reference
+    // scan's part of its chunk (LOSAT_X_BNDCONE `0` with LOSAT_X_BNUNITS) goes on on the chains
+    // that scan left.
+    let latest = if latest_on() && (went_on || x.from == ScanPoint::START) {
         debug_assert!(
             x.ranges_can_step_back || latest_ranges_ascend(x, disc.template_length),
             "LOSAT_X_DCLATEST: scan ranges step back in a search whose ranges ascend"
         );
         latest_bound(x).filter(|_| {
-            latest::count_stage(!x.ranges_can_step_back);
+            latest::count_stage(!x.ranges_can_step_back, went_on);
             !x.ranges_can_step_back
         })
     } else {
@@ -1927,8 +2014,11 @@ pub(super) fn run(
     let timing = x.timing;
     let timed = timing.is_some() || timing_env();
     let t_start = timed.then(std::time::Instant::now);
-    // EXPERIMENT (LOSAT_X_PAIRPARFOLD): the fold split over the pool's threads.
+    // EXPERIMENT (LOSAT_X_PAIRPARFOLD): the fold split over the pool's threads; only then the stage
+    // takes a scratch.
     let parts = part::partitions(threads);
+    let mut taken = parts.map(|_| fold_scratch.take());
+    let parts = taken.as_deref_mut().zip(parts);
     let stats = match latest {
         Some(bound0) => seed_stage_latest(
             x,
@@ -1938,7 +2028,7 @@ pub(super) fn run(
             ungapped_hits,
             timing,
             timed,
-            fold_scratch,
+            map,
             parts,
             bound0,
             lean_on(),
@@ -1952,10 +2042,11 @@ pub(super) fn run(
             ungapped_hits,
             timing,
             timed,
-            parts.map(|parts| part::FoldPart {
-                scratch: fold_scratch,
+            parts.map(|(scratch, parts)| part::FoldPart {
+                scratch,
                 parts,
                 latest: None,
+                helpers: x.helpers,
             }),
         ),
     };
@@ -1971,7 +2062,8 @@ pub(super) fn run(
     }
     // (only LOSAT_TIMING's summary reads them, and the tasks of a pool would write the same line)
     if timed {
-        X_CHUNKS.fetch_add(1, Ordering::Relaxed);
+        // (a chunk's second stage is the same chunk)
+        X_CHUNKS.fetch_add(u64::from(!went_on), Ordering::Relaxed);
         X_STRIPS.fetch_add(stats.strips as u64, Ordering::Relaxed);
         X_SEEDS.fetch_add(stats.counts.seeds, Ordering::Relaxed);
         X_SKIPPED.fetch_add(stats.counts.skipped, Ordering::Relaxed);
@@ -1979,7 +2071,7 @@ pub(super) fn run(
         X_OWNER_SCAN_NS.fetch_add(stats.owner_scan_ns, Ordering::Relaxed);
         X_WAIT_NS.fetch_add(stats.wait_ns, Ordering::Relaxed);
     }
-    true
+    stats
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:660-677
@@ -2077,8 +2169,7 @@ fn fold_two_hit_array<const LEAN: bool>(
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:674-686
         let s_end_pos_i32 = s_end_pos as i32;
-        let window_end = last_hit + window_size as i32;
-        if two_hits && (hit_saved || s_end_pos_i32 > window_end) {
+        if two_hits && (hit_saved || s_end_pos_i32 - window_size as i32 > last_hit) {
             let (word_type, extended, q_off_adj, s_off_adj) = if x_tow {
                 (1, 0, q_off, s_off)
             } else {
@@ -2332,7 +2423,8 @@ fn seed_stage_array_of<const LEAN: bool>(
     if threads <= 1 {
         let scan = |job: &StripJob, out: &mut FoldedList<'_>| scan_strip_disc(x, disc, job, out);
         let t = disc.template_length;
-        stats.strips = run_ranges_alone(x, t, scan, &mut fold, owner_scan_ns, timed);
+        (stats.strips, stats.stop) =
+            run_ranges_alone(x, t, split_hook(x), scan, &mut fold, owner_scan_ns, timed);
         return stats;
     }
     let jobs = plan_stage(x, disc, threads);
@@ -2340,6 +2432,7 @@ fn seed_stage_array_of<const LEAN: bool>(
     run_strips(
         jobs.len(),
         threads - 1,
+        x.helpers,
         AHEAD_PER_THREAD * threads,
         &produce,
         |_, seeds| fold(seeds),
@@ -2353,51 +2446,43 @@ fn seed_stage_array_of<const LEAN: bool>(
 
 /// EXPERIMENT (LOSAT_X_PAIRPARDISCARR): `run` for a chunk
 /// with the diagonal array (a query block of at most 8000 letters): the seed stage of the
-/// chunk on the strips with the owner's array fold when the switch is on and the chunk is in
-/// scope (`in_scope_array`); `true` means it has run and the reference scan is skipped.
+/// chunk with the owner's array fold when the switch is on and the chunk is in
+/// scope (`in_scope_array`), and where it ran (`run_stages`); `None`: the reference scan takes it.
 fn run_array(
     x: &Inputs<'_>,
     mut diag_array: DiagArray<'_>,
     ungapped_hits: &mut Vec<UngappedHit>,
-) -> bool {
-    if !arr_on() {
-        return false;
-    }
-    let Some(disc) = x.two_stage.disc() else {
-        return false;
+) -> Option<ChunkStage> {
+    let disc = x.two_stage.disc().filter(|_| arr_on())?;
+    let ran = if in_scope_array(x) {
+        run_stages(x, |x, threads, went_on| {
+            stage_of_array(x, disc, threads, went_on, &mut diag_array, ungapped_hits)
+        })
+    } else {
+        None
     };
-    if !in_scope_array(x) {
+    if ran.is_none() {
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARDISCARR", false);
         reach_lean(false);
-        return false;
     }
-    let threads = match pool_threads().filter(|_| x.one_subject_owner) {
-        Some(threads) => threads,
-        // LOSAT_X_BNDCONE: the stage on this thread alone (one thread, a task of the pool, or `one_table`)
-        None if one_thread_on() => {
-            crate::utils::xreach::x_reach!("LOSAT_X_BNDCONE", true);
-            1
-        }
-        None => {
-            crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARDISCARR", false);
-            reach_lean(false);
-            return false;
-        }
-    };
+    ran
+}
+
+/// One stage of `run_array` on `threads` threads from `x.from` (`went_on`: as in `stage_of_hash`).
+fn stage_of_array(
+    x: &Inputs<'_>,
+    disc: &DiscTemplates,
+    threads: usize,
+    went_on: bool,
+    diag_array: &mut DiagArray<'_>,
+    ungapped_hits: &mut Vec<UngappedHit>,
+) -> StageStats {
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARDISCARR", true);
     reach_lean(true);
     let timing = x.timing;
     let timed = timing.is_some() || timing_env();
     let t_start = timed.then(std::time::Instant::now);
-    let stats = seed_stage_array(
-        x,
-        disc,
-        threads,
-        &mut diag_array,
-        ungapped_hits,
-        timing,
-        timed,
-    );
+    let stats = seed_stage_array(x, disc, threads, diag_array, ungapped_hits, timing, timed);
     if let (Some(t_start), Some(timing)) = (t_start, timing) {
         // `[TIMING] scan_lookup`: the time of the stage minus the ungapped extensions, as the
         // reference counts its scan.
@@ -2408,7 +2493,7 @@ fn run_array(
     }
     // (only LOSAT_TIMING's summary reads them, and the tasks of a pool would write the same line)
     if timed {
-        ARR_CHUNKS.fetch_add(1, Ordering::Relaxed);
+        ARR_CHUNKS.fetch_add(u64::from(!went_on), Ordering::Relaxed);
         ARR_STRIPS.fetch_add(stats.strips as u64, Ordering::Relaxed);
         ARR_SEEDS.fetch_add(stats.counts.seeds, Ordering::Relaxed);
         ARR_SKIPPED.fetch_add(stats.counts.skipped, Ordering::Relaxed);
@@ -2416,7 +2501,7 @@ fn run_array(
         ARR_OWNER_SCAN_NS.fetch_add(stats.owner_scan_ns, Ordering::Relaxed);
         ARR_WAIT_NS.fetch_add(stats.wait_ns, Ordering::Relaxed);
     }
-    true
+    stats
 }
 
 /// No NCBI counterpart: with LOSAT_TIMING the counters of LOSAT_X_PAIRPARDISC and

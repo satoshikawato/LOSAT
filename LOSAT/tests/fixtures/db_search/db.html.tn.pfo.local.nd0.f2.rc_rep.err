@@ -1,4 +1,5 @@
 Warning: (110.8) [tblastn] Found multiple [BLASTFMTUTIL] PROTOCOL settings; using the one from line 3
 Warning: (110.8) [tblastn] Found multiple [BLASTFMTUTIL] PROTOCOL settings; using the one from line 3
 Warning: (110.8) [tblastn] Found multiple [BLASTFMTUTIL] PROTOCOL settings; using the one from line 3
-BLAST Database error: DB contains no accession info.
+Warning: (110.8) [tblastn] Found multiple [BLASTFMTUTIL] PROTOCOL settings; using the one from line 3
+Warning: (110.8) [tblastn] Found multiple [BLASTFMTUTIL] PROTOCOL settings; using the one from line 3

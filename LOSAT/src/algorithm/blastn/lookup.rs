@@ -1691,12 +1691,15 @@ fn build_mb_lookup(
         None if x_csr_layout => (Vec::new(), false),
         None => (vec![0u32; x_table_words], false),
     };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:979
+    // After an earlier batch (`x_resident`) the room is most often heap memory that was in use,
+    // which `calloc` would write with 0 on this thread (`x_mb_lut_keep::fresh_zeroed`).
     let mut next_pos = if x_csr_layout {
         Vec::new()
     } else if x_h24 {
-        vec![0u32; x_mb_narrow::words_for(max_query_offset + 1)]
+        x_mb_lut_keep::fresh_zeroed(x_mb_narrow::words_for(max_query_offset + 1), x_resident)
     } else {
-        vec![0u32; max_query_offset + 1]
+        x_mb_lut_keep::fresh_zeroed(max_query_offset + 1, x_resident)
     };
     let mut pv_array = vec![0u32; pv_size];
     const K_COMPRESSION_FACTOR: usize = 2048;
@@ -1829,13 +1832,7 @@ fn build_mb_lookup(
     // them in the order of indexing (the runs of a CSR table list them so already, `x_bn_csr.rs`).
     // (a table of 3-byte elements is newest first, `x_mb_narrow::plan`)
     if ascending_cells && !x_csr_layout && !x_h24 {
-        for &(bucket, _) in &words {
-            hashtable[bucket as usize] = 0;
-        }
-        for &(bucket, q_off_1) in words.iter().rev() {
-            next_pos[q_off_1 as usize] = hashtable[bucket as usize];
-            hashtable[bucket as usize] = q_off_1;
-        }
+        x_link_ascending(&words, &mut hashtable, &mut next_pos);
     }
     x_clock.chain();
 
@@ -2332,6 +2329,22 @@ fn x_mb_queue() -> XMbQueue {
         XMbQueue::Delay
     } else {
         XMbQueue::Batch(X_MB_BATCH)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_lookup.c:74-76
+/// The chains of `words` (cell, query offset + 1; in the order of indexing) made again from the last
+/// word to the first, so that each lists its words in the order of indexing. A function of its own:
+/// inside `build_mb_lookup` the second loop read the address and the length of `next_pos` from the
+/// stack for every word when that function had a variable or two more.
+#[inline(never)]
+fn x_link_ascending(words: &[(u32, u32)], hashtable: &mut [u32], next_pos: &mut [u32]) {
+    for &(bucket, _) in words {
+        hashtable[bucket as usize] = 0;
+    }
+    for &(bucket, q_off_1) in words.iter().rev() {
+        next_pos[q_off_1 as usize] = hashtable[bucket as usize];
+        hashtable[bucket as usize] = q_off_1;
     }
 }
 

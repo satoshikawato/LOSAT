@@ -644,7 +644,6 @@ pub(crate) fn toolkit_file_word_refusal(tool: &crate::ncbi_app::Tool, word: &str
             "the command line, in the library API and in the Web engine's ABI v2"
         }
         LibraryPart::Search | LibraryPart::Tool => "the command line and in the library API",
-        LibraryPart::Absent => "the command line",
     };
     format!(
         "the option -{name} runs on {places} of LOSAT's {shown} only: the Web engine's ABI v1 runs no NCBI application start, which reads it"
@@ -664,19 +663,16 @@ enum LibraryPart {
     /// A tool (`api::run_makeblastdb`, `api::run_rpsbproc`), which prints the versions to its
     /// output.
     Tool,
-    /// Nothing (deltablast).
-    Absent,
 }
 
-/// The part of the library API that runs `program` (`LibraryPart`). The other tools of the
-/// library (`api::run_blastdbcmd` and the maskers) have a parser of their own (`ncbi_app`).
+/// The part of the library API that runs `program`, one of the command line's reader
+/// (`cli::reader`): a search program or one of the two tools. The other tools of the library
+/// (`api::run_blastdbcmd` and the maskers) have a parser of their own (`ncbi_app`).
 fn library_part(program: &str) -> LibraryPart {
     if matches!(program, "makeblastdb" | "rpsbproc") {
         LibraryPart::Tool
-    } else if crate::api::Program::parse(program).is_ok() {
-        LibraryPart::Search
     } else {
-        LibraryPart::Absent
+        LibraryPart::Search
     }
 }
 
@@ -708,7 +704,6 @@ pub(crate) fn version_word_refusal(tool: &crate::ncbi_app::Tool, word: &str) -> 
             "the command line and in the library API",
             "the Web engine does",
         ),
-        LibraryPart::Absent => ("the command line", "the Web engine does"),
     };
     format!(
         "the option -{name} runs on {places} of LOSAT's {shown} only: {refusers} not write NCBI's version text"

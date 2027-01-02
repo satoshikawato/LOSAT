@@ -115,7 +115,7 @@ pub(super) enum Report {
     Arg(crate::ncbi_app::args::ArgException),
 }
 
-// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:668-690,725-731 (AppMain's handlers of `Run`)
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:708-734 (AppMain's handlers of `Run`)
 // (`NCBI_USE_ERRCODE_X` of ncbiapp.cpp is `Corelib_App`, 106.)
 /// The report of `failure`.
 pub(super) fn report(failure: Failure) -> Report {

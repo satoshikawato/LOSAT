@@ -12,6 +12,8 @@ mod blastn_batch_refusal;
 mod blastn_bn_csr;
 #[path = "../blastn_bn_seed_lists.rs"]
 mod blastn_bn_seed_lists;
+#[path = "../blastn_bnunits.rs"]
+mod blastn_bnunits;
 #[path = "../blastn_chunk_bytes.rs"]
 mod blastn_chunk_bytes;
 #[path = "../blastn_chunk_stops.rs"]
@@ -50,8 +52,6 @@ mod blastn_dp32;
 mod blastn_dp_ntso;
 #[path = "../blastn_ext_first.rs"]
 mod blastn_ext_first;
-#[path = "../blastn_few_subj.rs"]
-mod blastn_few_subj;
 #[path = "../blastn_greedy_row_fuse.rs"]
 mod blastn_greedy_row_fuse;
 #[path = "../blastn_hit_group.rs"]
@@ -104,6 +104,8 @@ mod blastn_sort_in_place;
 mod blastn_strand;
 #[path = "../blastn_subject_pack_par.rs"]
 mod blastn_subject_pack_par;
+#[path = "../blastn_subject_ranges.rs"]
+mod blastn_subject_ranges;
 #[path = "../blastn_subject_store.rs"]
 mod blastn_subject_store;
 #[path = "../blastn_subject_stream.rs"]
@@ -114,6 +116,8 @@ mod blastn_tab_par;
 mod blastn_ungapped_db;
 #[path = "../blastn_window_masker.rs"]
 mod blastn_window_masker;
+#[path = "../blastn_window_positions.rs"]
+mod blastn_window_positions;
 #[path = "../blastn_xml_stream.rs"]
 mod blastn_xml_stream;
 #[path = "../run_local_blastn.rs"]

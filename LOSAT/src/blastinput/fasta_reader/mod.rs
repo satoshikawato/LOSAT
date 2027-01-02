@@ -14,6 +14,8 @@
 
 pub mod believed;
 mod input_bytes;
+#[cfg(test)]
+mod long_line_tests;
 pub(crate) mod reader;
 pub(crate) mod seq_id;
 pub(crate) mod stream;
@@ -23,7 +25,8 @@ mod tests;
 use std::borrow::Cow;
 use std::io::{Read, Seek};
 
-pub use input_bytes::{BytesReader, InputBytes};
+use input_bytes::LongLine;
+pub use input_bytes::{BytesReader, Doubled, Growth, InputBytes, ToTheEnd};
 pub(crate) use stream::FastaStream;
 use stream::LineReader;
 
@@ -51,6 +54,10 @@ pub struct ReaderConfig {
     /// The strand of a query's Seq-loc (`CBlastInputSourceConfig::GetStrand`), read with
     /// `-parse_deflines`.
     pub strand: crate::report::archive::bioseq::SeqLocStrand,
+    /// Whether the text stands for Bioseqs that NCBI BLAST+ reads without a FASTA reader: a search
+    /// strategy's subjects (`ImportRun::subject_config`). A title that ends in letters of a sequence
+    /// then gets no warning, which is NCBI's FASTA reader's.
+    pub of_bioseqs: bool,
 }
 
 impl ReaderConfig {
@@ -69,6 +76,12 @@ impl ReaderConfig {
     /// The reader with `-parse_deflines` or without it (`believed`).
     pub fn with_parse_deflines(mut self, parse_deflines: bool) -> Self {
         self.parse_deflines = parse_deflines;
+        self
+    }
+
+    /// The reader of a text that stands for Bioseqs (`of_bioseqs`), or of a FASTA file.
+    pub(crate) fn with_of_bioseqs(mut self, of_bioseqs: bool) -> Self {
+        self.of_bioseqs = of_bioseqs;
         self
     }
 
@@ -95,6 +108,7 @@ impl ReaderConfig {
             } else {
                 crate::report::archive::bioseq::SeqLocStrand::Both
             },
+            of_bioseqs: false,
         }
     }
 
@@ -115,6 +129,7 @@ impl ReaderConfig {
             } else {
                 crate::report::archive::bioseq::SeqLocStrand::Both
             },
+            of_bioseqs: false,
         }
     }
 }
@@ -317,7 +332,8 @@ impl RecordSource {
 // these would bring along.
 #[doc(hidden)]
 impl FastaRecord {
-    /// The Seq-ids `-parse_deflines` read, `None` without the option (and for the ids that the
+    /// The Seq-ids `-parse_deflines` read, or those of a search strategy's subject with ids of its
+    /// own (`believed::StrategySubjects`); `None` for any other record (and for the ids that the
     /// reports do not show, `keeping_bioseq_ids`).
     pub fn believed(&self) -> Option<&believed::BelievedIds> {
         self.source
@@ -334,7 +350,8 @@ impl FastaRecord {
     /// scope finds, whose ids its reports show) and whose own are `RecordSource::own_ids`. The
     /// one producer of the query's Seq-loc id: the Seq-aligns', the archive's, and the one NCBI's
     /// formatter asks its scope for (`RecordNames::seq_id`, `archive_seq_loc`,
-    /// `blast_xml::names::dropped_query_text`).
+    /// `blast_xml::names::dropped_query_text`), and the one that NCBI's warnings name
+    /// (`RecordNames::warning_id`).
     pub fn seq_loc_believed(&self) -> Option<&believed::BelievedIds> {
         match self.source.as_deref()?.own_ids() {
             Some(own) => own.filter(|ids| ids.shown),
@@ -547,7 +564,8 @@ pub struct RecordNames<'a> {
     pub local_id: &'a str,
     /// The title as read, bytes (also bytes that are not UTF-8).
     pub title: &'a [u8],
-    /// The Seq-ids `-parse_deflines` read, `None` without the option.
+    /// The Seq-ids `-parse_deflines` read, or those of a search strategy's subject with ids of its
+    /// own (`believed::StrategySubjects`); `None` for any other record.
     pub believed: Option<&'a believed::BelievedIds>,
     /// The Seq-ids whose best is the id of the record's Seq-loc (`FastaRecord::seq_loc_believed`):
     /// `believed`, but a repeated query's own record's.
@@ -599,9 +617,12 @@ impl<'a> RecordNames<'a> {
         query_id_of(self.local_id.as_bytes(), self.believed)
     }
 
-    /// The id of the record in NCBI's warnings (`report::query_warnings::warning_query_id`).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:533-543
+    /// The id of the record in NCBI's warnings (`report::query_warnings::warning_query_id`): that
+    /// of its Seq-loc (`seq_loc`), whatever record NCBI's scope finds for it, whose title the
+    /// warning shows.
     pub fn warning_id(self) -> &'a [u8] {
-        match self.believed {
+        match self.seq_loc {
             Some(ids) => &ids.warning_id,
             None => self.local_id.as_bytes(),
         }
@@ -688,7 +709,8 @@ pub trait InputRecord: Sized {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:366-372
     fn title_bytes(&self) -> Cow<'_, [u8]>;
 
-    /// The id of the record in NCBI's warnings when `-parse_deflines` read it.
+    /// The id of the record in NCBI's warnings when `-parse_deflines` read it: its Seq-loc's
+    /// (`RecordNames::warning_id`).
     fn believed_warning_id(&self) -> Option<&[u8]>;
 }
 
@@ -706,7 +728,7 @@ impl InputRecord for FastaRecord {
     }
 
     fn believed_warning_id(&self) -> Option<&[u8]> {
-        self.believed().map(|ids| ids.warning_id.as_slice())
+        self.seq_loc_believed().map(|ids| ids.warning_id.as_slice())
     }
 }
 
@@ -793,8 +815,8 @@ pub fn no_defline_error(line: u64) -> anyhow::Error {
 }
 
 /// NCBI's `CBlastFastaInputSource` over one opened input.
-pub struct FastaInputSource<R: Read> {
-    reader: reader::FastaReader<R>,
+pub struct FastaInputSource<R: Read, G = Doubled> {
+    reader: reader::FastaReader<R, G>,
 }
 
 impl FastaInputSource<crate::blastinput::input_files::InputFile> {
@@ -820,7 +842,7 @@ impl<'a> FastaInputSource<&'a [u8]> {
     }
 }
 
-impl<R: BytesReader> FastaInputSource<R> {
+impl<R: BytesReader> FastaInputSource<R, R::Growth> {
     /// `from_bytes` of an input's bytes wherever they are (`InputBytes::reader`).
     pub fn from_reader(reader: R, config: ReaderConfig) -> Self {
         Self::from_stream(FastaStream::from_reader(reader), config)
@@ -838,7 +860,7 @@ impl<'a> FastaInputSource<&'a [u8]> {
     }
 }
 
-impl<R: Read + Seek> FastaInputSource<R> {
+impl<R: Read + Seek, G> FastaInputSource<R, G> {
     /// `IsIStreamEmpty` on the input, which the programs call on the query's stream before
     /// they build the input source: true when the input has only white space (`Query is
     /// Empty!`), false for a stream without a position, such as a pipe, whatever it holds.
@@ -853,13 +875,15 @@ impl<R: Read + Seek> FastaInputSource<R> {
     }
 }
 
-impl<R: Read> FastaInputSource<R> {
-    fn from_stream(stream: FastaStream<R>, config: ReaderConfig) -> Self {
+impl<R: Read, G: Growth> FastaInputSource<R, G> {
+    fn from_stream(stream: FastaStream<R, G>, config: ReaderConfig) -> Self {
         Self {
             reader: reader::FastaReader::new(LineReader::new(stream), config),
         }
     }
+}
 
+impl<R: Read> FastaInputSource<R> {
     /// LOSAT_X_QSTREAM's first reading in parts: a reader over `input`, a part of a query file that
     /// starts at a record start (`x_query_scan_par.rs`); its stream is a file's without the
     /// readable-byte hint, which only the pushback of a `\r` reads.
@@ -885,7 +909,9 @@ impl<R: Read> FastaInputSource<R> {
         source.reader.x_start_at(lines, next_id);
         source
     }
+}
 
+impl<R: Read, G: Growth> FastaInputSource<R, G> {
     /// LOSAT_X_QSTREAM's reading in parts: the lines read so far (`GetLineNumber`,
     /// line_reader.cpp:208-216, `LineReader::line_number`).
     #[cfg_attr(not(all(unix, feature = "parallel")), allow(dead_code))]
@@ -926,6 +952,15 @@ impl<R: Read> FastaInputSource<R> {
         id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
     ) {
         self.reader.set_id_scope(id_scope);
+    }
+
+    /// The ids of the records that this source reads, the subject Bioseqs of a search strategy whose
+    /// text holds none (`believed::StrategySubjects`); none for any other input.
+    pub(crate) fn set_strategy_subjects(
+        &mut self,
+        subjects: Option<std::sync::Arc<believed::StrategySubjects>>,
+    ) {
+        self.reader.set_strategy_subjects(subjects);
     }
 
     /// The next record (`GetNextSequence`, without the range and strand of
@@ -1012,8 +1047,8 @@ struct HeldRecord {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:198-219
 /// `eNoDefline` needs a reader without `fDLOptional`; the error is returned as the reader gave
 /// it, and a caller that reads subjects ends with `ReadError::into_all_seqs_error`.
-pub fn read_all<R: Read>(
-    source: &mut FastaInputSource<R>,
+pub fn read_all<R: Read, G: Growth>(
+    source: &mut FastaInputSource<R, G>,
     warn: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
 ) -> Result<Vec<FastaRecord>, ReadError> {
     let mut records = Vec::new();
@@ -1190,7 +1225,7 @@ pub enum QueryEnd {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-171
 /// The `catch` of `const exception&` skips a query whose Seq-id was not found or whose
 /// range does not fit (`seq_range.rs`); LOSAT rejects Seq-id lines.
-pub fn read_queries<R: Read>(source: &mut FastaInputSource<R>) -> QueryRecords {
+pub fn read_queries<R: Read, G: Growth>(source: &mut FastaInputSource<R, G>) -> QueryRecords {
     read_queries_with(source, |_, _| {})
 }
 
@@ -1217,9 +1252,9 @@ pub fn x_read_queries_packed<R: Read>(
 
 /// `read_queries`, with `read` called after each record is read (with its position), before the
 /// next one.
-fn read_queries_with<R: Read>(
-    source: &mut FastaInputSource<R>,
-    mut read: impl FnMut(&mut FastaInputSource<R>, usize),
+fn read_queries_with<R: Read, G: Growth>(
+    source: &mut FastaInputSource<R, G>,
+    mut read: impl FnMut(&mut FastaInputSource<R, G>, usize),
 ) -> QueryRecords {
     let mut records = Vec::new();
     loop {

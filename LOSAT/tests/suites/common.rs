@@ -39,8 +39,8 @@ mod blastdbcmd_several_names;
 mod blastdbcmd_taxonomy_damaged;
 #[path = "../blastn_mb_index_fixtures.rs"]
 mod blastn_mb_index_fixtures;
-#[path = "../blastx_library_db_hold.rs"]
-mod blastx_library_db_hold;
+#[path = "../blastx_library_db_stop.rs"]
+mod blastx_library_db_stop;
 #[path = "../cleanup_blastdb_volumes_fixtures.rs"]
 mod cleanup_blastdb_volumes_fixtures;
 #[path = "../cli_smoke.rs"]
@@ -95,6 +95,8 @@ mod index_count_2p31;
 mod index_count_2p31_mixed;
 #[path = "../library_api.rs"]
 mod library_api;
+#[path = "../library_delta.rs"]
+mod library_delta;
 #[path = "../library_examples.rs"]
 mod library_examples;
 #[path = "../library_html_posts.rs"]

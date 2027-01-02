@@ -324,7 +324,16 @@ fn check_case(rng: &mut Lcg, c: &Case, lookup: &TwoStageLookup, seen: &mut Seen,
             ..inputs(c, lookup, 0, 40)
         };
         for strips in [1usize, 5] {
-            let jobs = plan_strips(ranges, c.s_len, t, t, 1, is_masked, strips);
+            let jobs = plan_strips(
+                ranges,
+                c.s_len,
+                t,
+                t,
+                1,
+                is_masked,
+                strips,
+                ScanPoint::START,
+            );
             assert!(!jobs.is_empty());
             for job in &jobs {
                 let limits: &[usize] = if strips == 5 { &[3, 1000] } else { &[] };
@@ -335,7 +344,7 @@ fn check_case(rng: &mut Lcg, c: &Case, lookup: &TwoStageLookup, seen: &mut Seen,
     }
     let x = inputs(c, lookup, 0, 40);
     let disc = lookup.disc().expect("a discontiguous table");
-    let full = plan_strips(&c.seq_ranges, c.s_len, t, t, 1, false, 1)[0];
+    let full = plan_strips(&c.seq_ranges, c.s_len, t, t, 1, false, 1, ScanPoint::START)[0];
     let words = words_of(&x, disc, &full);
     let places: Vec<(usize, usize)> = words
         .chunk_by(|a, b| a.0 == b.0)
@@ -532,7 +541,16 @@ fn the_block_scan_goes_to_the_end_of_a_range_past_the_letters() {
                 let x = inputs(&c, &lookup, 0, 40);
                 let disc = lookup.disc().expect("a discontiguous table");
                 for strips in [1usize, 3] {
-                    let jobs = plan_strips(&c.seq_ranges, s_len, t, t, 1, true, strips);
+                    let jobs = plan_strips(
+                        &c.seq_ranges,
+                        s_len,
+                        t,
+                        t,
+                        1,
+                        true,
+                        strips,
+                        ScanPoint::START,
+                    );
                     let last = jobs.last().expect("strips");
                     assert_eq!((last.end + t, last.s_range), (s_len + past, s_len + past));
                     let mut seeds = Vec::new();

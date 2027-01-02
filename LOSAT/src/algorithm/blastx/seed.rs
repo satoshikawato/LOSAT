@@ -11,8 +11,8 @@ use crate::algorithm::tblastx::blast_aascan::x_blast_aa_scan_subject_cells;
 use crate::algorithm::tblastx::blast_aascan::BlastOffsetPair as OffsetPair;
 use crate::algorithm::tblastx::blast_extend::DiagStruct;
 use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
-    x_bx_build_compressed_lookup, x_bx_clut_pool, x_give_back_flat, x_give_back_wide_flat,
-    XBxCompressedLookup, X_BLASTX,
+    x_bx_build_compressed_lookup, x_give_back_flat, x_give_back_wide_flat, XBxCompressedLookup,
+    X_BLASTX,
 };
 use crate::algorithm::tblastx::lookup::compressed::x_compressed_scaled_threshold;
 use crate::algorithm::tblastx::lookup::{
@@ -506,13 +506,13 @@ impl NarrowLookup {
     }
 }
 
-// No NCBI counterpart: buffer reuse only (LOSAT_X_BXCLUTPOOL, tblastx/lookup/x_clut_direct.rs): a
+// No NCBI counterpart: buffer reuse only (`XFlatPool`, tblastx/lookup/x_clut_direct.rs): a
 // dropped flat table's vectors are kept for the next build. Not inlined, so that a standard table's
 // drop keeps its code.
 #[cold]
 #[inline(never)]
 fn x_give_back_compressed(table: &mut XBxCompressedLookup) {
-    if !x_bx_clut_pool() || std::thread::panicking() {
+    if std::thread::panicking() {
         return;
     }
     match table {
@@ -524,11 +524,10 @@ fn x_give_back_compressed(table: &mut XBxCompressedLookup) {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1352-1354
 /// EXPERIMENT (LOSAT_X_BPCLUT): the compressed table of a query batch (`-word_size` 5 to 7), flat as
 /// TBLASTN's with `u16` query offsets (`i32` past `X_U16_LETTERS` letters;
-/// `x_bx_build_compressed_lookup`, on vectors kept between builds with `LOSAT_X_BXCLUTPOOL`), on one
-/// thread, or in `parts` above 1 (`LOSAT_X_BXBUILDPAR`, the same table). One table for the batch,
-/// with as many overflow banks as its words need (approved exception Q-BANK,
-/// `compressed_list_get_new_cell`). Cold and not inlined, so that the standard table's build keeps
-/// its code.
+/// `x_bx_build_compressed_lookup`, on vectors kept between builds), on one thread, or in `parts`
+/// above 1 (`LOSAT_X_BXBUILDPAR`, the same table). One table for the batch, with as many overflow
+/// banks as its words need (approved exception Q-BANK, `compressed_list_get_new_cell`). Cold and not
+/// inlined, so that the standard table's build keeps its code.
 #[cold]
 #[inline(never)]
 fn x_compressed_lookup(

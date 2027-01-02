@@ -14,14 +14,15 @@ use super::packed::PackedRecords;
 use super::program::Program;
 use super::search::Search;
 use crate::blastinput::fasta_reader::{
-    read_all, read_queries, BytesReader, FastaInputSource, FastaRecord, InputBytes, ParseErrorCode,
-    QueryRecords, ReadError, ReaderConfig,
+    read_all, read_queries, BytesReader, FastaInputSource, FastaRecord, Growth, InputBytes,
+    ParseErrorCode, QueryRecords, ReadError, ReaderConfig,
 };
 use crate::blastinput::input_files::{open_file_input, read_to_failure};
 use crate::blastinput::packed_records::PackedSides;
 use crate::blastinput::query_batch::QueryReading;
 use crate::cli::Commands;
 use crate::report::archive::bioseq::SeqLocStrand;
+use crate::report::archive::read::import::ImportRun;
 
 /// Which input of a search a FASTA holds. The reader's flags and the generated local IDs
 /// (`Query_N`, `Subject_N`) depend on it.
@@ -40,7 +41,7 @@ pub enum Role {
 pub(super) fn is_protein(program: Program, role: Role) -> bool {
     match (program, role) {
         (Program::Blastn, _) | (Program::Tblastx, _) => false,
-        (Program::Blastp | Program::Psiblast | Program::Rpsblast, _) => true,
+        (Program::Blastp | Program::Psiblast | Program::Deltablast | Program::Rpsblast, _) => true,
         (Program::Tblastn, Role::Query) => true,
         (Program::Tblastn, Role::Subject) => false,
         (Program::Blastx | Program::Rpstblastn, Role::Query) => false,
@@ -172,8 +173,8 @@ pub fn read_fasta(program: Program, role: Role, bytes: &[u8]) -> Result<Vec<Fast
 /// queries ends (`ReadError::into_app_error`, `GetNextSeqBatch` rethrows the reader's exception).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:205-214
-fn read_source<R: std::io::Read>(
-    mut source: FastaInputSource<R>,
+fn read_source<R: std::io::Read, G: Growth>(
+    mut source: FastaInputSource<R, G>,
     role: Role,
 ) -> Result<Vec<FastaRecord>, InputError> {
     read_all(&mut source, &mut |_| Ok(())).map_err(|error| {
@@ -231,8 +232,8 @@ pub fn read_input_file(role: Role, path: &std::path::Path) -> Result<Vec<u8>, Er
 /// and `-subject` files: the records that `read_fasta` gives, and with `-parse_deflines` in the
 /// search's argv the ids of their deflines. The subjects come first, in one scope of ids with the
 /// queries, as NCBI reads them: a query and a subject with one id are one sequence to the reports
-/// (not in `blastn`, `blastp`, `blastx` and `tblastx`, which show each hit as the subject that was
-/// hit).
+/// (not in `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx`, which show each hit as the subject
+/// that was hit).
 ///
 /// A search with `-parse_deflines` takes its records from here; a search of a database gives no
 /// subject bytes. Returns `(query, subject)`: every query record, or the reader's error
@@ -356,8 +357,8 @@ impl InputRecords {
     /// the search checks. The ids of the readings stay behind, as with [`Inputs::new`]: under
     /// `-parse_deflines` the search reads the records as one reading of both reads them (a query
     /// that a subject record finds with other contents is refused where the search meets it, but in
-    /// `blastn`, `blastp`, `blastx` and `tblastx`; a query of a subject record's defline and letters
-    /// is one record with it). The records of one reading are searched with
+    /// `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx`; a query of a subject record's defline
+    /// and letters is one record with it). The records of one reading are searched with
     /// [`inputs`](InputRecords::inputs).
     pub fn against<'a>(&'a self, subject: &'a InputRecords) -> Inputs<'a> {
         Inputs {
@@ -587,8 +588,8 @@ pub fn read_query_records<I: InputBytes + ?Sized>(
 }
 
 /// `read_query_records` of a source made of `bytes`.
-fn read_query_source<R: std::io::Read, I: InputBytes + ?Sized>(
-    mut source: FastaInputSource<R>,
+fn read_query_source<R: std::io::Read, G: Growth, I: InputBytes + ?Sized>(
+    mut source: FastaInputSource<R, G>,
     bytes: &I,
 ) -> (Vec<FastaRecord>, QueryEnd) {
     if bytes.is_blank() {
@@ -610,7 +611,8 @@ pub fn parse_deflines_of(command: &Commands) -> bool {
         Commands::Psiblast(args) => args.parse_deflines,
         Commands::Rpsblast(args) => args.parse_deflines,
         Commands::Rpstblastn(args) => args.parse_deflines,
-        Commands::Deltablast(_) | Commands::Makedb(_) | Commands::Rpsbproc(_) => false,
+        Commands::Deltablast(args) => args.parse_deflines,
+        Commands::Makedb(_) | Commands::Rpsbproc(_) => false,
     }
 }
 
@@ -774,14 +776,48 @@ impl<'c> SearchReading<'c> {
         }
     }
 
-    fn source<R: BytesReader>(&self, role: Role, reader: R) -> FastaInputSource<R> {
-        let config = reader_config(self.program, role, self.files, self.data_loaders)
-            .with_parse_deflines(self.read_options.parse_deflines());
-        let config = match strand_of(self.command) {
-            Some(strand) if role == Role::Query => config.with_strand(strand),
-            _ => config,
+    /// The reader of the input of `role`, for a caller that scans the input beside this reading
+    /// (LOSAT Web's `register_inputs`).
+    fn config(&self, role: Role) -> ReaderConfig {
+        let config = reader_config(self.program, role, self.files, self.data_loaders);
+        let parse_deflines = self.read_options.parse_deflines();
+        match role {
+            Role::Query => {
+                let config = config.with_parse_deflines(parse_deflines);
+                match strand_of(self.command) {
+                    Some(strand) => config.with_strand(strand),
+                    None => config,
+                }
+            }
+            Role::Subject => ImportRun::subject_config(self.import(), parse_deflines, config),
+        }
+    }
+
+    /// `config` of the query.
+    pub fn query_config(&self) -> ReaderConfig {
+        self.config(Role::Query)
+    }
+
+    /// `config` of the subject.
+    pub fn subject_config(&self) -> ReaderConfig {
+        self.config(Role::Subject)
+    }
+
+    fn import(&self) -> Option<&ImportRun> {
+        super::strategy::import_run(self.command)
+    }
+
+    fn source<R: BytesReader>(&self, role: Role, reader: R) -> FastaInputSource<R, R::Growth> {
+        let config = self.config(role);
+        let mut source = match role {
+            Role::Query => FastaInputSource::from_reader(reader, config),
+            Role::Subject => ImportRun::subject_source(
+                self.import(),
+                self.read_options.parse_deflines(),
+                config,
+                |config| FastaInputSource::from_reader(reader, config),
+            ),
         };
-        let mut source = FastaInputSource::from_reader(reader, config);
         source.set_id_scope(self.scope.clone());
         source
     }
@@ -821,11 +857,20 @@ impl<'c> SearchReading<'c> {
 /// (`believed::duplicate_id`) of two records of one id. Records of two readings may join either
 /// (`InputRecords::subject`, `Inputs::new`).
 pub(super) fn subject_pair(program: Program, subjects: &[FastaRecord]) -> Result<bool, Error> {
-    use crate::blastinput::fasta_reader::believed::{duplicate_id, SeenIdSet};
+    use crate::blastinput::fasta_reader::believed::{
+        duplicate_id, SeenIdSet, UNDER_PARSE_DEFLINES,
+    };
     let name = program.reader_name();
     let mut seen = SeenIdSet::default();
     for believed in subjects.iter().filter_map(FastaRecord::believed) {
-        if let Some(refusal) = duplicate_id(&believed.ids, &mut seen, "subject", name, name) {
+        if let Some(refusal) = duplicate_id(
+            &believed.ids,
+            &mut seen,
+            "subject",
+            UNDER_PARSE_DEFLINES,
+            name,
+            name,
+        ) {
             return Err(Error::search(&refusal));
         }
     }
@@ -844,12 +889,12 @@ pub fn set_id_scope(
     match command {
         Commands::Blastp(args) => args.id_scope = scope.cloned(),
         Commands::Psiblast(args) => args.id_scope = scope.cloned(),
+        Commands::Deltablast(args) => args.id_scope = scope.cloned(),
         Commands::Blastn(args) => args.id_scope = scope.cloned(),
         Commands::Tblastx(args) => args.id_scope = scope.cloned(),
         Commands::Tblastn(args) => args.id_scope = scope.cloned(),
         Commands::Blastx(args) => args.id_scope = scope.cloned(),
         Commands::Rpsblast(_)
-        | Commands::Deltablast(_)
         | Commands::Rpstblastn(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => {}
@@ -892,6 +937,7 @@ fn hits_are_own_records(program: Program) -> bool {
             | Program::Blastx
             | Program::Rpsblast
             | Program::Rpstblastn
+            | Program::Tblastn
             | Program::Tblastx
     )
 }
@@ -1027,11 +1073,11 @@ impl<'a> Inputs<'a> {
     /// come from two readings, where it meets a reader's error on that query ([`QueryEnd`]): after
     /// the checks of the options and of the formats, and the reports of the query batches before
     /// the batch of that query; [`InputRecords::inputs`] keeps the ids of one reading, with which
-    /// the search treats such a query as the command line does. `blastn`, `blastp`, `blastx` and
-    /// `tblastx` refuse no such query: they show each hit as the subject that was hit. A query of a
-    /// subject record's defline and letters is one record with it, as in one reading of both, also where they come
-    /// from two readings (the query-anchored formats, outfmt 1 to 4, stack the subject's rows on
-    /// the query's).
+    /// the search treats such a query as the command line does. `blastn`, `blastp`, `blastx`,
+    /// `tblastn` and `tblastx` refuse no such query: they show each hit as the subject that was hit.
+    /// A query of a subject record's defline and letters is one record with it, as in one reading of
+    /// both, also where they come from two readings (the query-anchored formats, outfmt 1 to 4,
+    /// stack the subject's rows on the query's).
     pub fn new(query: &'a [FastaRecord], subject: &'a [FastaRecord]) -> Self {
         Self {
             query,

@@ -181,8 +181,9 @@
 //!   and searched for every format, except that a format whose report makes a title for a record
 //!   without one (outfmt 0 to 5, 13 to 16 and 18, and psiblast's archive with `-phi_pattern`)
 //!   refuses such a pair with an untitled record, and an untitled query whose id matches a record
-//!   of a pair; [`Program::Blastn`], [`Program::Blastp`], [`Program::Blastx`] and
-//!   [`Program::Tblastx`] refuse neither, as they show every record as itself.
+//!   of a pair; [`Program::Blastn`], [`Program::Blastp`], [`Program::Blastx`],
+//!   [`Program::Tblastn`] and [`Program::Tblastx`] refuse neither, as they show every record as
+//!   itself.
 //! - Outfmt 13 and 14 write side files next to their report, so they come through
 //!   [`run_to_file`] only; a report in memory has no place for them (the in-memory search under
 //!   the API, `local_blast`, takes a receiver of them, `OutputSink::Files`, which LOSAT Web gives).
@@ -198,6 +199,9 @@
 //!   after a tabular or pairwise format shares that format's search, except with outfmt 18 in the
 //!   call, a PHI-BLAST pattern, one round of FASTA queries with `-save_pssm_after_last_round`, or a
 //!   PSSM or alignment query against subject records).
+//! - [`Program::Deltablast`] is the search of LOSAT's `deltablast`, with psiblast's rounds, records
+//!   and PSSM files. The domain hits of `-show_domain_hits` are in the reports only, neither in the
+//!   HSP records nor in the statistics, and its outfmt 11 shares no other format's search.
 //! - [`Program::Rpsblast`] and [`Program::Rpstblastn`] search a database of profiles, so their
 //!   subject is a database only
 //!   ([`Inputs::database`]): subject records fail with the parser's message, as `-subject` does on

@@ -176,6 +176,9 @@ pub struct TblastnArgs {
     // starts there (`api::run_batches`): a query's `Query_N` in the messages. 0 on the command
     // line, whose records are the whole input.
     pub first_query_ordinal: usize,
+    /// Whether these records are one query batch of a run (`api::run_batches`): the search reads
+    /// them as one batch (`app::call_batch_size`). No argument of the command line sets this.
+    pub(crate) one_query_batch: bool,
     /// The file that NCBI BLAST+ reads for an ungapped search's `-matrix` that its tables do not
     /// have (`ncbi_environment::ApplicationSettings::matrix_file`), found before the search by the
     /// command line, the library and LOSAT Web (`find_matrix_file`); `None` without such a file.
@@ -264,6 +267,7 @@ impl TblastnArgs {
             subject_taxdb: Default::default(),
             taxdb_setting: Default::default(),
             first_query_ordinal: Default::default(),
+            one_query_batch: Default::default(),
             matrix_file: Default::default(),
             matrix_search: Default::default(),
             batch_scope: Default::default(),
@@ -346,6 +350,18 @@ pub struct ResolvedTblastnArgs {
 }
 
 impl TblastnArgs {
+    /// The query batch size (`GetQueryBatchSize`): `BATCH_SIZE`, or 20000 residues; in a call of
+    /// one batch of a run that batch (`app::call_batch_size`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:217-221
+    pub(crate) fn query_batch_size(&self) -> Result<u32> {
+        let size = crate::blastinput::app::query_batch_size(20000)?;
+        Ok(crate::blastinput::app::call_batch_size(
+            size,
+            self.one_query_batch,
+        ))
+    }
+
     /// `-culling_limit`, 0 (no culling) when it is not given. The BLAST archive records
     /// whether it was given (`culling_limit`).
     pub fn culling_limit_value(&self) -> i32 {

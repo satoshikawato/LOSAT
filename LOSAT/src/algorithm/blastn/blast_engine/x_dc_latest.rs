@@ -1,6 +1,6 @@
 //! EXPERIMENT (LOSAT_X_DCLATEST, a strict-set switch since 2026-11-23): the two-hit fold of
 //! dc-megablast's strips stage (`x_pair_seed_disc.rs` `fold_two_hit_t`: the owner's fold without
-//! partitions, on one thread or in a task of the pool, and each partition's fold of `LOSAT_X_PAIRPARFOLD`) keeps per diagonal only
+//! partitions, also of a chunk that no thread helps, and each partition's fold of `LOSAT_X_PAIRPARFOLD`) keeps per diagonal only
 //! its latest insert, in a map of its own (`DiagLatest`), instead of NCBI's diagonal hash, 512
 //! buckets of chains of cells whose stale cells later inserts of the bucket take over. No NCBI
 //! counterpart (the layout of the table only).
@@ -79,7 +79,8 @@
 //!   in order (the owner's `run_strips`, or `run_ranges_alone` on one thread; each partition its
 //!   strips, or its pieces of a strip, in
 //!   order with one folder at a time), a strip's words in subject order, a word's two templates
-//!   at the same S, a masked subject's ranges in the order they are scanned (`scan_ranges`), and
+//!   at the same S, a masked subject's ranges in the order they are scanned (`scan_ranges`,
+//!   `x_scan_segments`), and
 //!   a partition gets a subsequence of the stage's seeds. The ranges' order is the one input
 //!   where this fails: a subject of `-db` with `-db_soft_mask` keeps its stored masks' order
 //!   (`subject_split.rs`), so its ranges can step back (S goes back to a range's start after a
@@ -93,8 +94,9 @@
 //!   owner's fold, the partitions', one thread or many), as it does a chunk without the bounds of
 //!   (ii). With masks in order every range ascends, and the maps stay. `put` asserts the order in
 //!   debug builds.
-//! - (vii) Stages, chunks and the offset clear. A map lives from stage to stage in the subject
-//!   scratch (`x_pair_seed_part.rs` `PartScratch`, `PartState`). A stage's levels are at most its
+//! - (vii) Stages, chunks and the offset clear. A map lives from stage to stage: a thread's in its
+//!   subject scratch (`run.rs` `SubjectScratch::x_dc_latest`), a partition's in the fold's scratch
+//!   (`x_pair_seed_part.rs` `PartScratch`, `PartState`). A stage's levels are at most its
 //!   offset plus its chunk's length, and NCBI moves the offset past that plus w after every chunk,
 //!   so at the next stage every entry lies below the bound of its first position: dead for the
 //!   whole stage, like every cell NCBI's chains carry over from earlier chunks (also those that
@@ -104,12 +106,29 @@
 //!   `begin` checks this at each stage's start with `top`, an upper bound of the levels the map
 //!   holds, and empties the map where it fails. That happens only after the offset was cleared
 //!   (at a quarter of the largest Int4, where NCBI empties its table: there the old levels lie
-//!   above the new offset and would reject seeds), because the map and `diag_hash` share one
+//!   above the new offset and would reject seeds) while the map and `diag_hash` share one
 //!   `SubjectScratch` and are made together: the clear that empties `diag_hash` is the one that
 //!   leaves the map's levels above the new offset, and no other event moves the offset back.
-//!   Nothing here asks which subjects the scratch met before: a task of the pool (LOSAT_X_BNDCONE)
-//!   folds on its worker's scratch, whose subjects are others than one thread's, and starts from
-//!   dead entries as well.
+//!   A map of the batch's free list (LOSAT_X_BNUNITS, `x_pair_seed_part.rs` `PartPool`) may come
+//!   from a stage on another thread's `diag_hash`, whose offset is unrelated. The check does not
+//!   depend on where the levels come from: with `top` below the bound of the stage's first
+//!   position every entry is dead for the whole stage (a stage's bounds ascend from it), and
+//!   otherwise the map is emptied, so it starts every stage as an empty map does.
+//!   Nothing here asks which subjects the scratch met before: a chunk of a pool folds on its
+//!   thread's map, whose subjects are others than one thread's, and starts from dead entries as well.
+//! - (viii) A stage from a later point of its chunk (LOSAT_X_BNUNITS, `Inputs::from`): the stage on
+//!   one thread folded the chunk's seeds before the point on its thread's map, and the stage with
+//!   helpers goes on from there, with S0 the S of the point and `bound0` its bound. Without
+//!   partitions it goes on on that map, and nothing changes. With them each partition's map, after
+//!   its `begin`, takes over that map's live entries of the partition (`each_live`, `take_over`: the
+//!   diagonals whose bucket of NCBI's table modulo the partitions is the partition, those of its
+//!   seeds). The point is a grid point of its range (`ScanPoint`: the walk stops before a segment
+//!   that starts at or before the range's end), so S0 is the S of the stage's first word. The ranges
+//!   ascend ((vi), decided once for the search), so every seed of the stage has S >= S0, and an
+//!   entry dead at S0 is dead for the whole stage (ii): only the live ones matter. A live entry is
+//!   its diagonal's latest insert, the only live entry of it (iv), so the partition's map returns
+//!   for every seed what the one map would: that insert, or something dead. The stage's inserts do
+//!   not go back to the thread's map, whose entries of the chunk are dead at the next chunk (vii).
 //!
 //! The layout: buckets of one cache line, `Bucket`, with 7 slots each (the diagonals, the levels,
 //! and in the eighth lanes the bucket's `stash_until` and its slots' `hit_saved` bits); a home
@@ -157,13 +176,15 @@ pub(super) const MISS: u32 = 7;
 pub(super) const STASHED: u32 = 8;
 
 // No NCBI counterpart: counters of LOSAT_TIMING (the stages folded on the maps, the chunks sent to
-// the chains because the search's scan ranges can step back, the map's growths, its largest size and the
-// calls of the fold in registers of LOSAT_X_DCFOLDREG).
+// the chains because the search's scan ranges can step back, the map's growths, its largest size,
+// the calls of the fold in registers of LOSAT_X_DCFOLDREG and the entries taken over from a thread's
+// map).
 static STAGES: AtomicU64 = AtomicU64::new(0);
 static BACK: AtomicU64 = AtomicU64::new(0);
 static GROWS: AtomicU64 = AtomicU64::new(0);
 static MOST_BUCKETS: AtomicU64 = AtomicU64::new(0);
 static REG_CALLS: AtomicU64 = AtomicU64::new(0);
+static TAKEN: AtomicU64 = AtomicU64::new(0);
 
 /// One cache line: slots 0 to 6 (`diag`, `lvl`), the bucket's `stash_until` (`diag[UNTIL]`) and
 /// its slots' saved bits (`lvl[SAVED]`).
@@ -216,8 +237,18 @@ impl Found {
     }
 }
 
+/// No NCBI counterpart: how the partitions' maps start a stage.
+#[derive(Clone, Copy)]
+pub(super) struct Start<'a> {
+    /// The level bound of the stage's first position (`DiagLatest::begin`).
+    pub(super) bound0: i32,
+    /// A stage from a later point of its chunk (module comment (viii)): the map of the stage before
+    /// the point, whose live entries the maps take over, and the S of the point.
+    pub(super) from: Option<(&'a DiagLatest, i32)>,
+}
+
 /// No NCBI counterpart: the latest insert of each diagonal (module comment).
-pub(super) struct DiagLatest {
+pub(in super::super) struct DiagLatest {
     buckets: Vec<Bucket>,
     bits: u32,
     /// `32 - bits`, the shift of `home`.
@@ -395,7 +426,8 @@ fn set_slot(bucket: &mut Bucket, lane: u32, level: i32, saved: bool) {
 impl DiagLatest {
     /// The start of a stage whose first position has the level bound `bound0`
     /// (`LvSeeds::bound` of the stage's hash offset): a new map gets its buckets; a map whose
-    /// levels may not all lie below `bound0` is emptied ((vii): only after the offset's clear).
+    /// levels may not all lie below `bound0` is emptied ((vii): after the offset's clear, or
+    /// after a stage on another thread's table).
     pub(super) fn begin(&mut self, bound0: i32) {
         if self.bits < MIN_BITS {
             self.alloc(MIN_BITS);
@@ -405,6 +437,37 @@ impl DiagLatest {
         #[cfg(debug_assertions)]
         {
             self.last_s = i32::MIN;
+        }
+    }
+
+    /// Hands `f` every entry whose level is at or above `bound` (not `i32::MIN`): its diagonal,
+    /// level and saved bit.
+    pub(super) fn each_live(&self, bound: i32, mut f: impl FnMut(i32, i32, bool)) {
+        debug_assert!(bound > NO_LEVEL);
+        if self.top < bound {
+            return;
+        }
+        for bucket in &self.buckets {
+            for lane in 0..SLOTS as usize {
+                if bucket.lvl[lane] >= bound {
+                    let saved = bucket.lvl[SAVED] >> lane & 1 != 0;
+                    f(bucket.diag[lane], bucket.lvl[lane], saved);
+                }
+            }
+        }
+        for e in self.stash.iter().filter(|e| e.level >= bound) {
+            f(e.diag, e.level, e.saved);
+        }
+    }
+
+    /// A live entry of another map into this one, as the insert of a seed at S `s` of bound `bound`
+    /// (module comment (viii)).
+    pub(super) fn take_over(&mut self, diag: i32, level: i32, saved: bool, s: i32, bound: i32) {
+        let found = self.find(diag, s);
+        debug_assert!(found.level < bound, "a diagonal has one live entry");
+        self.put(found, diag, level, saved, s, bound);
+        if timing_env() {
+            TAKEN.fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -932,12 +995,15 @@ impl Drop for Hot<'_> {
 
 /// No NCBI counterpart: counts a chunk of the strips stage that has the level bounds
 /// (`x_pair_seed_disc.rs` `latest_bound`): folded on the maps when the search's scan ranges always
-/// `ascend`, else sent to the chains (`PrelimBatch::ranges_can_step_back`). Nothing without
-/// LOSAT_TIMING.
-pub(super) fn count_stage(ascend: bool) {
+/// `ascend`, else its chunk sent to the chains (`PrelimBatch::ranges_can_step_back`), which counts
+/// once (`went_on`: the chunk's second stage). Nothing without LOSAT_TIMING.
+pub(super) fn count_stage(ascend: bool, went_on: bool) {
     if timing_env() {
-        let counter = if ascend { &STAGES } else { &BACK };
-        counter.fetch_add(1, Ordering::Relaxed);
+        if ascend {
+            STAGES.fetch_add(1, Ordering::Relaxed);
+        } else if !went_on {
+            BACK.fetch_add(1, Ordering::Relaxed);
+        }
     }
 }
 
@@ -951,16 +1017,18 @@ pub(super) fn count_reg_call() {
 
 /// No NCBI counterpart: the fields of the `[TIMING] x_dc_latest:` line (after the stage's
 /// `x_pairpardisc_seed:` line while the switch is on): the stages folded on the maps, the chunks
-/// of a search whose scan ranges can step back (sent to the chains), the maps' growths, the most buckets a map
-/// had, and the calls of the fold in registers (`LOSAT_X_DCFOLDREG`).
+/// of a search whose scan ranges can step back (sent to the chains), the maps' growths, the most
+/// buckets a map had, the calls of the fold in registers (`LOSAT_X_DCFOLDREG`), and the live entries
+/// that partitions' maps took over from a thread's map (module comment (viii)).
 pub(super) fn timing_fields() -> String {
     format!(
-        " stages={} back={} grows={} buckets={} reg_calls={}",
+        " stages={} back={} grows={} buckets={} reg_calls={} taken={}",
         STAGES.load(Ordering::Relaxed),
         BACK.load(Ordering::Relaxed),
         GROWS.load(Ordering::Relaxed),
         MOST_BUCKETS.load(Ordering::Relaxed),
-        REG_CALLS.load(Ordering::Relaxed)
+        REG_CALLS.load(Ordering::Relaxed),
+        TAKEN.load(Ordering::Relaxed)
     )
 }
 

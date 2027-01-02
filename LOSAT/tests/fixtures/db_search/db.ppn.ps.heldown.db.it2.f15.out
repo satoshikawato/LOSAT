@@ -1,0 +1,301 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "psiblast",
+      "version": "PSIBLAST 2.17.0+",
+      "reference": "Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001), \"Improving the accuracy of PSI-BLAST protein database searches with composition-based statistics and other refinements\", Nucleic Acids Res. 29:2994-3005.",
+      "search_target": {
+        "db": "tests/db_search/kb12c/kcp"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 1e-10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "KCW91010.1",
+              "query_title": "kc12c ctl_rev subject",
+              "query_len": 320,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "kcb9",
+                      "accession": "kcb9",
+                      "title": "kc12c ctl_rev better"
+                    }
+                  ],
+                  "len": 200,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 424.091,
+                      "score": 1089,
+                      "evalue": 1.61125e-155,
+                      "identity": 7,
+                      "positive": 17,
+                      "query_from": 1,
+                      "query_to": 200,
+                      "hit_from": 1,
+                      "hit_to": 200,
+                      "align_len": 200,
+                      "gaps": 0,
+                      "qseq": "DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEIVDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF--------------------------------------------------------------------------------",
+                      "hseq": "GRDHLWSTTWRTFNNALWYYRPVDCRPCCCQCSGGVTHLSMHRCMIHAPCWDPGAGKEEVVDCMLDAPYRMEEQIHFRLIQQNCSGNHADAVSPEHNPSWYGQGLNYYQEYRPKTCIKEHNWTGWIVPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKSDDKHDRSGQSTPQNPCMISQNEWTAYPFEVHEFPDHVHGH",
+                      "midline": "                    +    +                R        +      E+VD          +Q   R    +        +      + +  G  +                                                                                             "
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "gb|KCW91010.1|",
+                      "accession": "KCW91010",
+                      "title": "kc12c ctl_rev subject"
+                    }
+                  ],
+                  "len": 120,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 252.677,
+                      "score": 644,
+                      "evalue": 4.7886e-89,
+                      "identity": 0,
+                      "positive": 0,
+                      "query_from": 201,
+                      "query_to": 320,
+                      "hit_from": 1,
+                      "hit_to": 120,
+                      "align_len": 120,
+                      "gaps": 0,
+                      "qseq": "------------------------------------------------------------------------------------------------------------------------",
+                      "hseq": "DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEIVDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF",
+                      "midline": "                                                                                                                        "
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 20,
+                "db_len": 3200,
+                "hsp_len": 42,
+                "eff_space": 656080,
+                "kappa": 0.041,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          },
+          {
+            "iter_num": 2,
+            "search": {
+              "query_id": "KCW91010.1",
+              "query_title": "kc12c ctl_rev subject",
+              "query_len": 320,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "kcb9",
+                      "accession": "kcb9",
+                      "title": "kc12c ctl_rev better"
+                    }
+                  ],
+                  "len": 200,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 395.96,
+                      "score": 1016,
+                      "evalue": 2.06725e-144,
+                      "identity": 7,
+                      "positive": 17,
+                      "query_from": 1,
+                      "query_to": 200,
+                      "hit_from": 1,
+                      "hit_to": 200,
+                      "align_len": 200,
+                      "gaps": 0,
+                      "qseq": "DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEIVDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF--------------------------------------------------------------------------------",
+                      "hseq": "GRDHLWSTTWRTFNNALWYYRPVDCRPCCCQCSGGVTHLSMHRCMIHAPCWDPGAGKEEVVDCMLDAPYRMEEQIHFRLIQQNCSGNHADAVSPEHNPSWYGQGLNYYQEYRPKTCIKEHNWTGWIVPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKSDDKHDRSGQSTPQNPCMISQNEWTAYPFEVHEFPDHVHGH",
+                      "midline": "                    +    +                R        +      E+VD          +Q   R    +        +      + +  G  +                                                                                             "
+                    },
+                    {
+                      "num": 2,
+                      "bit_score": 174.856,
+                      "score": 442,
+                      "evalue": 2.2098e-57,
+                      "identity": 0,
+                      "positive": 0,
+                      "query_from": 201,
+                      "query_to": 320,
+                      "hit_from": 1,
+                      "hit_to": 120,
+                      "align_len": 120,
+                      "gaps": 0,
+                      "qseq": "------------------------------------------------------------------------------------------------------------------------",
+                      "hseq": "GRDHLWSTTWRTFNNALWYYRPVDCRPCCCQCSGGVTHLSMHRCMIHAPCWDPGAGKEEVVDCMLDAPYRMEEQIHFRLIQQNCSGNHADAVSPEHNPSWYGQGLNYYQEYRPKTCIKEH",
+                      "midline": "                                                                                                                        "
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "gb|KCW91010.1|",
+                      "accession": "KCW91010",
+                      "title": "kc12c ctl_rev subject"
+                    }
+                  ],
+                  "len": 120,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 179.478,
+                      "score": 454,
+                      "evalue": 2.43684e-60,
+                      "identity": 0,
+                      "positive": 0,
+                      "query_from": 201,
+                      "query_to": 320,
+                      "hit_from": 1,
+                      "hit_to": 120,
+                      "align_len": 120,
+                      "gaps": 0,
+                      "qseq": "------------------------------------------------------------------------------------------------------------------------",
+                      "hseq": "DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEIVDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF",
+                      "midline": "                                                                                                                        "
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 20,
+                "db_len": 3200,
+                "hsp_len": 42,
+                "eff_space": 656080,
+                "kappa": 0.0415392140245132,
+                "lambda": 0.267,
+                "entropy": 0.14
+              },
+              "message": "KCW91010 ppn heldown 1:  KCW91010 ppn heldown 1: Composition-based score adjustment conditioned on sequence properties and unconditional composition-based score adjustment is not supported with PSSMs, resetting to default value of standard composition-based statistics "
+            }
+          },
+          {
+            "iter_num": 3,
+            "search": {
+              "query_id": "KCW91010.1",
+              "query_title": "kc12c ctl_rev subject",
+              "query_len": 320,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gb|KCW91010.1|",
+                      "accession": "KCW91010",
+                      "title": "kc12c ctl_rev subject"
+                    }
+                  ],
+                  "len": 120,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 254.603,
+                      "score": 649,
+                      "evalue": 2.31757e-92,
+                      "identity": 120,
+                      "positive": 120,
+                      "query_from": 1,
+                      "query_to": 120,
+                      "hit_from": 1,
+                      "hit_to": 120,
+                      "align_len": 120,
+                      "gaps": 0,
+                      "qseq": "DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEIVDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF",
+                      "hseq": "DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEIVDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF",
+                      "midline": "DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEIVDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 20,
+                "db_len": 3200,
+                "hsp_len": 37,
+                "eff_space": 302580,
+                "kappa": 0.041,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          },
+          {
+            "iter_num": 4,
+            "search": {
+              "query_id": "KCW91010.1",
+              "query_title": "kc12c ctl_rev subject",
+              "query_len": 320,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gb|KCW91010.1|",
+                      "accession": "KCW91010",
+                      "title": "kc12c ctl_rev subject"
+                    }
+                  ],
+                  "len": 120,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 260.327,
+                      "score": 664,
+                      "evalue": 1.20156e-94,
+                      "identity": 120,
+                      "positive": 120,
+                      "query_from": 1,
+                      "query_to": 120,
+                      "hit_from": 1,
+                      "hit_to": 120,
+                      "align_len": 120,
+                      "gaps": 0,
+                      "qseq": "DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEIVDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF",
+                      "hseq": "DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEIVDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF",
+                      "midline": "DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEIVDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 20,
+                "db_len": 3200,
+                "hsp_len": 37,
+                "eff_space": 302580,
+                "kappa": 0.0437020584703129,
+                "lambda": 0.267,
+                "entropy": 0.14
+              },
+              "message": "KCW91010 ppn heldown 2:  KCW91010 ppn heldown 2: Composition-based score adjustment conditioned on sequence properties and unconditional composition-based score adjustment is not supported with PSSMs, resetting to default value of standard composition-based statistics Frequency ratios for PSSM are all zeros, frequency ratios for BLOSUM62 will be used during traceback in composition based statistics "
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

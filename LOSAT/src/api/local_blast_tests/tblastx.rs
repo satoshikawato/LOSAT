@@ -899,7 +899,7 @@ fn a_hit_past_the_end_of_the_query_with_its_seq_id_shows_its_own_rows() {
 // TBLASTX: a call whose formats all failed alone ends the run, as each format's run alone ended with
 // its refusal (line RG item X7-2h PR 1, F7h): no later batch is read or searched. (Until the hits
 // were shown as their own records the case was outfmt 0 of `pdbnnorm`'s 1AB8,
-// `support::assert_all_failed_call_ends_run`, which LOSAT's TBLASTX now writes: the test below.)
+// `support::all_failed_call_argv`, which LOSAT's TBLASTX now writes: the test below.)
 #[test]
 fn a_call_whose_formats_all_failed_alone_ends_the_run() {
     assert_failing_first_batch_ends_the_run("tblastx", 10_002, false);

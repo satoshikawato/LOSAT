@@ -5,74 +5,21 @@
 use std::io::{Read, Write};
 
 use crate::blastinput::ncbi_environment::ApplicationSettings;
-use crate::ncbi_app::args::{ArgException, Args};
-use crate::ncbi_app::files::{file_exception, open_input_file, Cin};
+use crate::ncbi_app::args::Args;
+use crate::ncbi_app::files::{open_input_file, Cin};
 use crate::ncbi_app::Diag;
-use crate::ncbi_exception::{err_post_x, NcbiException};
 use crate::seqdb::mask::FilterProgram;
 use crate::seqid::model::{ObjectId, ParsedSeqId};
 use crate::seqid::rank::{best_rank_score, find_best};
-use crate::seqmasks_io::run::{finish, serial_write_failure, write_failure, RunFailure};
-use crate::seqmasks_io::writer::{MaskInfoWriter, MaskWriter, Serial, WriteError};
+use crate::seqmasks_io::run::{file_failure, finish, report, serial_write_failure, Failure};
+use crate::seqmasks_io::writer::{MaskInfoWriter, MaskWriter, Serial};
 use crate::writedb::fasta_source::reader::{
     out_of_range_what, pack_overflow_what, FastaReader, ReadError, ReaderFlags,
 };
 
-/// How a run stops early.
-enum Failure {
-    /// An NCBI exception that `Run` catches: `Run` writes `e.what()` and a line end to `cerr`, exit
-    /// status 1.
-    Caught(NcbiException),
-    /// A `std::exception` that leaves `Run`: an error posted (`ERR_POST_X`, subcode 7) with
-    /// "Application's execution failed: " and `e.what()`, exit status 3 (ncbiapp.cpp:675-679, cited
-    /// at dustmasker's `report`).
-    Std(String),
-    /// A case LOSAT does not reproduce: a whole message.
-    Refused(String),
-    /// A write found the pipe closed where SIGPIPE ends NCBI's process (`OutputFile::closed`): the
-    /// run ends at once; the stop's status is 0, and the run's end makes it `BLAST failed to write
-    /// output`, exit status 6 (`StreamEnd::Closed`, Q-RGT-PIPE=A, 2026-12-04).
-    ClosedPipe,
-}
-
-impl From<WriteError> for Failure {
-    fn from(error: WriteError) -> Self {
-        write_failure(error, super::PROGRAM)
-    }
-}
-
-impl RunFailure for Failure {
-    fn refused(message: String) -> Self {
-        Failure::Refused(message)
-    }
-
-    fn closed_pipe() -> Self {
-        Failure::ClosedPipe
-    }
-
-    fn std_exception(what: String) -> Self {
-        Failure::Std(what)
-    }
-
-    fn stops_writing(&self) -> bool {
-        matches!(self, Failure::Refused(_) | Failure::ClosedPipe)
-    }
-}
-
 /// LOSAT's refusal of `what` (a noun phrase).
 fn unsupported(what: &str) -> String {
     crate::seqmasks_io::run::unsupported(what, super::PROGRAM)
-}
-
-/// A `CArgException` of `AsInputFile` or `AsOutputFile`, which `Run` catches.
-fn file_failure(error: ArgException) -> Failure {
-    match file_exception(&error) {
-        Some(exception) => Failure::Caught(exception),
-        None => Failure::Refused(unsupported(&format!(
-            "the argument error '{}' inside the run",
-            error.message_text()
-        ))),
-    }
 }
 
 /// A failed read of `-in`: the `std::ios_base::failure` of NCBI's stream, which leaves `Run`.
@@ -110,26 +57,6 @@ pub(super) fn check(
     diag: &mut Diag,
 ) -> i32 {
     report(opened(args, stdin, out).map(drop), diag)
-}
-
-/// The exit status of `run_masks`'s `result`, with what `Run`'s `catch` and the application write
-/// for its failure (`run`).
-fn report(result: Result<(), Failure>, diag: &mut Diag) -> i32 {
-    match result {
-        Ok(()) => 0,
-        Err(Failure::Caught(exception)) => {
-            diag.cerr(&[exception.what().as_slice(), b"\n"].concat());
-            1
-        }
-        Err(Failure::Std(what)) => {
-            diag.write_text(
-                err_post_x(106, 7, &format!("Application's execution failed: {what}")).as_bytes(),
-            );
-            3
-        }
-        Err(Failure::Refused(reason)) => diag.refuse(&reason),
-        Err(Failure::ClosedPipe) => 0,
-    }
 }
 
 /// The body of `Run`'s `try` block, and the writer's destruction after it.

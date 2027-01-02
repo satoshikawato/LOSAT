@@ -528,13 +528,12 @@ fn run_scopes(
         }
         _ => QueryMasks::None,
     };
-    Some(
-        QueryScopes::new(QueryScopeSpan::Run, program_name(search))
-            .with_letterless_apart(phi_one_round(command))
-            .with_query_range(query_range_of(command))
-            .with_strand(strand)
-            .with_query_masks(query_masks),
-    )
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, program_name(search))
+        .with_query_range(query_range_of(command))
+        .with_strand(strand)
+        .with_query_masks(query_masks);
+    scopes.letterless_apart = phi_one_round(command);
+    Some(scopes)
 }
 
 /// Builds batch-local query views and local `RepeatQuery` entries when a batch in `run_batches`
@@ -595,8 +594,9 @@ fn cross_batch_repeat_views(
 /// (one batch).
 fn batch_count(search: &Search, inputs: Inputs<'_>, command: &Commands) -> Option<BatchCount> {
     let believed = search.parse_deflines() && inputs.query_file.is_none();
-    BatchCount::of_search(believed, !inputs.database, false, program_name(search))
-        .map(|count| count.with_letterless_apart(phi_one_round(command)))
+    let mut count = BatchCount::of_search(believed, !inputs.database, false, program_name(search))?;
+    count.letterless_apart = phi_one_round(command);
+    Some(count)
 }
 
 /// Whether the command is PHI-BLAST's one round (`query_batch::PsiblastPhi::Local`).

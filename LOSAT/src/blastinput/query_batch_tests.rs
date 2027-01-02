@@ -1800,8 +1800,7 @@ fn a_phi_record_without_letters_shares_its_id_with_no_query() {
             &records,
             &QueryInput::whole(&records),
             QueryReading::Records,
-            QueryScopes::of_search(true, subject, xml, "PSIBLAST")
-                .map(|scopes| scopes.with_letterless_apart(true)),
+            QueryScopes::of_search(true, subject, xml, "PSIBLAST"),
             PsiblastPhi::Local,
         );
         assert!(batches.stop.is_none(), "{:?}", batches.stop);
@@ -1824,8 +1823,8 @@ fn a_record_without_letters_keeps_its_ids_but_in_phi_blasts_round() {
     use super::{BatchCount, QueryScopeSpan};
     let records = parsed_records(b">q1 a\n>Q1 b\nMKAG\n");
     for (apart, letters) in [(false, 0), (true, 4)] {
-        let mut count =
-            BatchCount::new(QueryScopeSpan::Batch, "PSIBLAST").with_letterless_apart(apart);
+        let mut count = BatchCount::new(QueryScopeSpan::Batch, "PSIBLAST");
+        count.letterless_apart = apart;
         let counted: Vec<usize> = records
             .iter()
             .map(|record| count.count(record.believed(), record.seq().len(), false))

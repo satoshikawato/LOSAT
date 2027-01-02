@@ -121,7 +121,7 @@ pub(crate) fn x_offset_pairs_len(array_size: i32) -> usize {
 pub(crate) fn x_tbx_scan_byte(compact: bool) -> XScanByte {
     static MODE: std::sync::OnceLock<XScanByte> = std::sync::OnceLock::new();
     match *MODE.get_or_init(|| x_scan_byte::x_mode("LOSAT_X_TBXSCANBYTE")) {
-        XScanByte::On { vector: true } if cfg!(target_arch = "aarch64") && !compact => {
+        XScanByte::On { vector: true } if cfg!(target_arch = "aarch64") && !compact && !probe_full() => {
             XScanByte::Sparse
         }
         mode => mode,
@@ -256,7 +256,7 @@ pub(crate) fn x_scan_bf_choice(lookup: &BlastAaLookupTable) -> bool {
 /// EXPERIMENT (LOSAT_X_TBXSCANBF): `x_scan_bf_choice` of a table of `cells` backbone cells with
 /// entries in `used` of them.
 pub(crate) fn x_scan_bf_takes(used: usize, cells: usize) -> bool {
-    x_tbx_scan_bf() && (probe_all() || 2 * used < cells)
+    x_tbx_scan_bf() && !(probe_full() && (20_000..=40_000).contains(&cells)) && (probe_all() || 2 * used < cells)
 }
 
 // No NCBI counterpart: records the side the switch took for a table that is scanned
@@ -278,7 +278,7 @@ fn x_table_sparse(lookup: &BlastAaLookupTable) -> bool {
         .iter()
         .map(|word| word.count_ones() as u64)
         .sum();
-    probe_all() || 2 * set < lookup.backbone.len() as u64
+    !(probe_full() && lookup.word_length == 3) && (probe_all() || 2 * set < lookup.backbone.len() as u64)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:504-505
@@ -848,4 +848,9 @@ mod tests;
 fn probe_all() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("PROBE_ALL").is_some())
+}
+
+fn probe_full() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("PROBE_FULL").is_some())
 }

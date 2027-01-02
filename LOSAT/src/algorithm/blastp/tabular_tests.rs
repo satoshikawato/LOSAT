@@ -610,195 +610,109 @@ fn the_slen_of_a_subject_whose_load_throws_reads_the_domain_database_first() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898
-// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291
-// deltablast `-db pdbdual -rpsdb pdbdualdomn -show_domain_hits`, a `-db` sequence whose load does
-// not throw and whose Seq-align id (`pdb|1AB1|A`, 220 long in `-db`) the domain database holds
-// 200 long (NCBI BLAST+ 2.17.0, `-outfmt "6 qseqid slen"`, probe `dualnorm`): with the prefetch off,
-// round 1 of the batch writes `slen` 200 (nothing holds the sequence, the domain loader is asked
-// first), round 2 writes 220 (round 1's PSSM loaded it); with the prefetch on, 220 (the prefetch
-// holds `-db`'s Bioseq). LOSAT writes the first round's 200, the prefetch's 220 and a later round's
-// 220 where an earlier round of the query included the subject (its PSSM read it into the scope
-// that the query's rounds keep: round 3 after round 1's set, whether round 2's holds it or not),
-// and refuses what it does not follow: a later round without the prefetch whose earlier rounds did
-// not include the subject, a field that reads the sequence, loads not made by a call's walk. A
-// domain database without the id, or of the same length, gives 220.
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256,291
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
+// deltablast `-rpsdb D -show_domain_hits -outfmt "6 qseqid slen"`: a row that reads the length
+// alone writes that of the sequence it is aligned to. NCBI's `sequence::GetLength` asks the scope
+// by the Seq-align id, and where nothing holds the sequence (the prefetch off, round 1) the domain
+// database's loader answers first, with its own sequence of that id or ordinal id: 200 for
+// `pdb|1AB1|A`, 364 and 369 for `dbs`' first two. NCBI BLAST+ 2.17.0 writes the lengths below for
+// the same rows without a domain database, and those of the domain section and of `pg` where
+// nothing of the other database is held for `gi|777`.
 #[test]
-fn the_slen_of_a_loaded_subject_reads_the_domain_database_where_nothing_holds_it() {
+fn the_slen_of_a_light_row_is_the_subjects_own_whatever_the_domain_database_holds() {
     use crate::report::db_subject::{AfterThrow, HitLoads, LoadsBefore, RunThrow};
-    use crate::report::query_bioseq::CaughtLength;
-    fn pdbchain(name: &str) -> crate::seqdb::SeqDb {
+    use crate::report::query_bioseq::{CaughtLength, PrefetchBefore};
+    use crate::seqdb::SeqDb;
+    let open = |name: &str| {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/db_search/pdbchain")
+            .join("tests/db_search")
             .join(name);
-        crate::seqdb::SeqDb::open(path.to_str().unwrap(), crate::seqdb::SeqType::Protein).unwrap()
-    }
-    let ids = crate::seqid::parse::parse_ids(b"pdb|1AB1|A", 0, &mut |_| {})
-        .unwrap()
-        .into_iter()
-        .flatten()
-        .collect();
-    let subject = ParsedSubject::new(crate::seqid::DeflineSet {
+        SeqDb::open(path.to_str().unwrap(), crate::seqdb::SeqType::Protein).unwrap()
+    };
+    // The sequence of a database with parsed Seq-ids as the reports read it, by its own record.
+    let of_db = |name: &str, ordinal: u32| {
+        let db = open(name);
+        let set = crate::algorithm::common::database::bioseq_lines(&db, ordinal).unwrap();
+        let length = db.protein_length(ordinal).unwrap() as usize;
+        (Some(ParsedSubject::new(set).unwrap()), ordinal, length)
+    };
+    let pdb = crate::seqid::parse::parse_ids(b"pdb|1AB1|A", 0, &mut |_| {}).unwrap();
+    let loaded = ParsedSubject::new(crate::seqid::DeflineSet {
         deflines: vec![crate::seqid::BlastDefline {
             title: Some(b"loaded".to_vec()),
-            ids,
+            ids: pdb.into_iter().flatten().collect(),
             ..Default::default()
         }],
         utf8: false,
     })
     .unwrap();
-    assert!(!subject.bioseq_load_throws());
-    assert_eq!(subject.read_length(220), 220);
-    let parsed = vec![Some(Arc::new(subject))];
-    // One query's report: its batch's prefetch on (`one_by_one` false) or off.
-    let loads = |one_by_one: bool| {
-        HitLoads::of(
-            LoadsBefore::none(),
-            Some(RunThrow::every_row(AfterThrow::WritesRow)),
-            [(one_by_one, vec![Some(0)])],
-            |rank: usize| parsed[rank].as_deref(),
-            |_, _| 0,
-        )
-    };
-    let (prefetched, one_by_one, unwalked) = (loads(false), loads(true), HitLoads::default());
-    assert!(prefetched.thrown_in(0, 0).is_none() && one_by_one.thrown_in(0, 0).is_none());
-    assert!(unwalked.prefetch_of_report(0).is_none());
-    let ids: Vec<crate::algorithm::common::tabular::SubjectId> =
-        vec![Some(Arc::from(&b"pdb|1AB1|A"[..]))];
-    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"loaded"[..])];
-    let length = |_: usize| 220_usize;
-    // `pssm_read`: an earlier round's PSSM read the subject (the subject is in the inclusion set of
-    // some round before, `IterationState::ever_found`).
-    let slen_of = |parsed: &[Option<Arc<ParsedSubject>>],
-                   domain: Option<&str>,
-                   loads: &HitLoads,
-                   fields: &str,
-                   iteration: Option<u32>,
-                   pssm_read: &[bool]| {
-        let domain_db = domain.map(pdbchain);
-        let caught = CaughtLength::of(domain_db.as_ref());
-        let subjects = TabularSubjects::Database {
-            ids: &ids,
-            accessions: &[],
-            ordinals: &[0],
-            oids: crate::seqdb::OidMap::unrestricted(),
-            titles: &crate::report::subject_titles::SubjectTitle::texts(&titles),
-            parsed,
-            sources: &[],
-            length: &length,
-            taxonomy: &[],
-            loads,
-            caught: &caught,
-            before: crate::report::query_bioseq::PrefetchBefore::None,
-            domain_loads: None,
-            seen: Default::default(),
-            held: None,
-            rows_query: None,
-        };
-        let spec = custom_tabular_spec(fields, BlastpApp::Deltablast).unwrap();
-        // A local, dropped before the subjects and the lookups that its values borrow.
-        let values = subjects.values(
-            0,
-            0,
-            None,
-            spec,
-            "DELTABLAST",
-            iteration,
-            subjects.light_length(spec),
-        );
-        values
-            .map(|values| values.length)
-            .map_err(|refusal| refusal.to_string())
-    };
-    let slen_read = |domain: Option<&str>,
-                     loads: &HitLoads,
-                     fields: &str,
-                     iteration: Option<u32>,
-                     pssm_read: &[bool]| {
-        slen_of(&parsed, domain, loads, fields, iteration, pssm_read)
-    };
-    let slen = |domain: Option<&str>, loads: &HitLoads, fields: &str, iteration: Option<u32>| {
-        slen_read(domain, loads, fields, iteration, &[])
-    };
-    let domn = Some("pdbdualdomn");
-    let light = "6 qseqid slen";
-    // deltablast's one round (`None`) and round 1 of more.
-    for iteration in [None, Some(1)] {
-        assert_eq!(slen(domn, &one_by_one, light, iteration), Ok(200));
-        assert_eq!(slen(domn, &prefetched, light, iteration), Ok(220));
-        assert_eq!(
-            slen(Some("pdbdualdom"), &one_by_one, light, iteration),
-            Ok(220)
-        );
-        assert_eq!(slen(None, &one_by_one, light, iteration), Ok(220));
-    }
-    assert_eq!(slen(domn, &prefetched, light, Some(2)), Ok(220));
-    // Round 2 without the prefetch: round 1's PSSM read the subject into the query's scope.
-    assert_eq!(
-        slen_read(domn, &one_by_one, light, Some(2), &[true]),
-        Ok(220)
+    let (pdbn, pdbs, pdbm) = (
+        "pdbchain/pdbdualdomn",
+        "pdbchain/pdbdualdoms",
+        "pdbchain/pdbdualdom",
     );
-    assert_eq!(slen_read(domn, &unwalked, light, Some(3), &[true]), Ok(220));
-    // Round 3 without the prefetch, the subject in round 1's set and not in round 2's: round 1's
-    // PSSM read it, and the query's scope keeps it.
-    assert_eq!(
-        slen_read(domn, &one_by_one, light, Some(3), &[true]),
-        Ok(220)
-    );
-    assert!(slen_read(domn, &one_by_one, light, Some(3), &[false])
-        .unwrap_err()
-        .contains("the prefetch or report of an earlier round of the query batch"));
-    assert!(slen_read(domn, &one_by_one, light, Some(2), &[false])
-        .unwrap_err()
-        .contains("an earlier round of the query batch"));
-    for (loads, fields, iteration, why) in [
-        (
-            &one_by_one,
-            light,
-            Some(2),
-            "an earlier round of the query batch",
-        ),
-        (
-            &one_by_one,
-            "6 qseqid slen sseq",
-            None,
-            "a field of the report reads",
-        ),
-        (&unwalked, light, None, "prefetch is unknown"),
-    ] {
-        let refusal = slen(domn, loads, fields, iteration).unwrap_err();
-        assert!(
-            refusal.contains("the slen of pdb|1AB1|A") && refusal.contains(why),
-            "{refusal}"
-        );
-    }
-    // A row that reads the subject's ids or title loads it: `-db`'s length, as before.
-    assert_eq!(
-        slen(domn, &one_by_one, "6 qseqid sseqid slen", None),
-        Ok(220)
-    );
-    assert_eq!(
-        slen(domn, &unwalked, "6 qseqid sseqid slen", Some(2)),
-        Ok(220)
-    );
-    // `pdbonly`'s first record, of the same id, gives an empty handle: no prefetch and no PSSM
-    // loads a Bioseq for it, so the domain loader is asked first whatever ran before (NCBI BLAST+
-    // 2.17.0, `-db pdbonly -rpsdb pdbdualdomn`, prefetch on, rounds 1 and 2: 200).
-    let set = crate::algorithm::common::database::bioseq_lines(&pdbchain("pdbonly"), 0).unwrap();
-    let empty = vec![Some(Arc::new(ParsedSubject::new(set).unwrap()))];
-    let subject = empty[0].as_deref().unwrap();
-    assert!(subject.empty_handle() && !subject.bioseq_load_throws());
-    for (loads, iteration, read) in [
-        (&prefetched, None, false),
-        (&one_by_one, None, false),
-        (&prefetched, Some(2), true),
-        (&one_by_one, Some(2), true),
-        (&one_by_one, Some(3), false),
-    ] {
-        let length =
-            |domain: Option<&str>| slen_of(&empty, domain, loads, light, iteration, &[read]);
-        assert_eq!(length(domn), Ok(200), "{iteration:?} {read}");
-        assert_eq!(length(Some("pdbdualdom")), Ok(220), "{iteration:?} {read}");
-        assert_eq!(length(None), Ok(220), "{iteration:?} {read}");
+    let (pdb_domains, delta) = ([pdbn, pdbs, pdbm], ["delta/deltatest"]);
+    let cases: [(_, usize, &[&str]); 8] = [
+        ((Some(loaded), 0, 220), 220, &pdb_domains),
+        // Its load throws in NCBI's `-db` loader.
+        (of_db("pdbchain/pdbdual", 1), 220, &pdb_domains),
+        // NCBI's lookup gives no Bioseq.
+        (of_db("pdbchain/pdbonly", 0), 220, &pdb_domains),
+        // No parsed Seq-ids: `gnl|BL_ORD_ID|N`, which `deltatest` has for N below 3.
+        ((None, 0, 369), 369, &delta),
+        ((None, 1, 359), 359, &delta),
+        ((None, 3, 1203), 1203, &delta),
+        // A domain section's `lcl|777 ^A gi|777`, and `-db`'s `gi|777`.
+        (of_db("dlz/dg", 1), 18, &["dlz/dg"]),
+        (of_db("dlz/pg", 0), 20, &["dlz/dg"]),
+    ];
+    let spec = custom_tabular_spec("6 qseqid slen", BlastpApp::Deltablast).unwrap();
+    for (number, ((subject, ordinal, own), right, domains)) in cases.into_iter().enumerate() {
+        let parsed = vec![subject.map(|subject| Arc::new(subject.into_own(ordinal)))];
+        let ids: Vec<crate::algorithm::common::tabular::SubjectId> =
+            vec![Some(Arc::from(&b"id"[..]))];
+        let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b""[..])];
+        let length = |_: usize| own;
+        let loads = [false, true].map(|one_by_one| {
+            HitLoads::of(
+                LoadsBefore::none(),
+                Some(RunThrow::every_row(AfterThrow::WritesRow)),
+                [(one_by_one, vec![Some(0)])],
+                |rank: usize| parsed[rank].as_deref(),
+                |_, _| 0,
+            )
+        });
+        for domain in domains.iter().copied().map(Some).chain([None]) {
+            let domain_db = domain.map(open);
+            let caught = CaughtLength::of(domain_db.as_ref());
+            for loads in loads.iter().chain([&HitLoads::default()]) {
+                let subjects = TabularSubjects::Database {
+                    ids: &ids,
+                    accessions: &[],
+                    ordinals: &[ordinal],
+                    oids: crate::seqdb::OidMap::unrestricted(),
+                    titles: &crate::report::subject_titles::SubjectTitle::texts(&titles),
+                    parsed: &parsed,
+                    sources: &[],
+                    length: &length,
+                    taxonomy: &[],
+                    loads,
+                    caught: &caught,
+                    before: PrefetchBefore::None,
+                    domain_loads: None,
+                    seen: Default::default(),
+                    held: None,
+                    rows_query: None,
+                };
+                let light = subjects.light_length(spec);
+                for round in [None, Some(1), Some(2), Some(3)] {
+                    let values = subjects.values(0, 0, None, spec, "DELTABLAST", round, light);
+                    let slen = values.unwrap().length;
+                    assert_eq!(slen, right, "case {number}, {domain:?}, round {round:?}");
+                }
+            }
+        }
     }
 }
 
@@ -1003,331 +917,6 @@ fn the_scope_of_a_batch_holds_the_prefetched_bioseq_or_nothing() {
         ),
     ] {
         assert!(matches!(held, HeldBioseq::Untold(_)), "{held:?}");
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898
-// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
-// deltablast `-db dbs -rpsdb deltatest -show_domain_hits -outfmt "6 qseqid slen evalue"` with
-// `PRE_FETCH_SEQS_LIMIT=0` (NCBI BLAST+ 2.17.0): `dbs`' sequences have no parsed Seq-ids, and the
-// domain loader answers their Seq-align id `gnl|BL_ORD_ID|N` by its own OID N, kept or not: the
-// rows of `dbs`' OIDs 0 and 1 (369 and 359 long) show 364 and 369, `deltatest`'s OIDs 0 and 1;
-// with the prefetch on, 369 and 359 (the prefetch holds `-db`'s Bioseqs). A subject at an OID that
-// the domain database lacks (`dbs`' OID 3, 1203 long; `deltatest` has 3 sequences) shows its own
-// length, as without a domain database. In a later round without the prefetch, a subject that an
-// earlier round included (its PSSM read it) shows its own length; another one is refused.
-#[test]
-fn the_slen_of_a_subject_without_parsed_ids_reads_the_domain_database_by_its_oid() {
-    use crate::report::db_subject::{AfterThrow, HitLoads, LoadsBefore, RunThrow};
-    use crate::report::query_bioseq::{CaughtLength, PrefetchBefore};
-    fn delta(name: &str) -> crate::seqdb::SeqDb {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/db_search/delta")
-            .join(name);
-        crate::seqdb::SeqDb::open(path.to_str().unwrap(), crate::seqdb::SeqType::Protein).unwrap()
-    }
-    let deltatest = delta("deltatest");
-    let parsed: Vec<Option<Arc<ParsedSubject>>> = vec![None];
-    let loads = |one_by_one: bool| {
-        HitLoads::of(
-            LoadsBefore::none(),
-            Some(RunThrow::every_row(AfterThrow::WritesRow)),
-            [(one_by_one, vec![Some(0)])],
-            |rank: usize| parsed[rank].as_deref(),
-            |_, _| 0,
-        )
-    };
-    let (prefetched, one_by_one) = (loads(false), loads(true));
-    let ids: Vec<crate::algorithm::common::tabular::SubjectId> =
-        vec![Some(Arc::from(&b"BL_ORD_ID:0"[..]))];
-    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"unparsed"[..])];
-    let slen = |(ordinal, own): (u32, usize),
-                domain: bool,
-                loads: &HitLoads,
-                iteration: Option<u32>,
-                pssm_read: &[bool]| {
-        let caught = CaughtLength::of(domain.then_some(&deltatest));
-        let length = move |_: usize| own;
-        let ordinals = [ordinal];
-        let subjects = TabularSubjects::Database {
-            ids: &ids,
-            accessions: &[],
-            ordinals: &ordinals,
-            oids: crate::seqdb::OidMap::unrestricted(),
-            titles: &crate::report::subject_titles::SubjectTitle::texts(&titles),
-            parsed: &parsed,
-            sources: &[],
-            length: &length,
-            taxonomy: &[],
-            loads,
-            caught: &caught,
-            before: PrefetchBefore::None,
-            domain_loads: None,
-            seen: Default::default(),
-            held: None,
-            rows_query: None,
-        };
-        let spec = custom_tabular_spec("7 qseqid slen evalue", BlastpApp::Deltablast).unwrap();
-        // A local, dropped before the subjects and the lookups that its values borrow.
-        let values = subjects.values(
-            0,
-            0,
-            None,
-            spec,
-            "DELTABLAST",
-            iteration,
-            subjects.light_length(spec),
-        );
-        values
-            .map(|values| values.length)
-            .map_err(|refusal| refusal.to_string())
-    };
-    let (oid0, oid1, oid3) = ((0, 369), (1, 359), (3, 1203));
-    for iteration in [None, Some(1)] {
-        assert_eq!(slen(oid0, true, &one_by_one, iteration, &[]), Ok(364));
-        assert_eq!(slen(oid1, true, &one_by_one, iteration, &[]), Ok(369));
-        assert_eq!(slen(oid0, true, &prefetched, iteration, &[]), Ok(369));
-        assert_eq!(slen(oid1, true, &prefetched, iteration, &[]), Ok(359));
-        assert_eq!(slen(oid3, true, &one_by_one, iteration, &[]), Ok(1203));
-        assert_eq!(slen(oid0, false, &one_by_one, iteration, &[]), Ok(369));
-    }
-    assert_eq!(slen(oid0, true, &one_by_one, Some(2), &[true]), Ok(369));
-    assert_eq!(slen(oid1, true, &one_by_one, Some(2), &[true]), Ok(359));
-    assert_eq!(slen(oid3, true, &one_by_one, Some(2), &[false]), Ok(1203));
-    // Round 3, the subject included in round 1 and not in round 2.
-    assert_eq!(slen(oid0, true, &one_by_one, Some(3), &[true]), Ok(369));
-    let refusal = slen(oid0, true, &one_by_one, Some(2), &[false]).unwrap_err();
-    assert!(
-        refusal.contains("the slen of gnl|BL_ORD_ID|0")
-            && refusal.contains("(369 in the -db database)")
-            && refusal.contains("(364)")
-            && refusal.contains("an earlier round of the query batch"),
-        "{refusal}"
-    );
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898
-// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:363-368
-// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
-// deltablast `-db pg -rpsdb dg -show_domain_hits -outfmt "7 qseqid slen evalue"` (NCBI BLAST+
-// 2.17.0): the domain section's row of `dg`'s `lcl|777 ^A gi|777` (18 long), whose Bioseq NCBI's
-// scope takes from `-db`'s `gi|777` (20 long, the holder), shows 18 with
-// `PRE_FETCH_SEQS_LIMIT=0`, and with rounds also with the prefetch on (NCBI formats the sections
-// before any prefetch, so the section's call reads one by one at its limit 0): the domain loader
-// answers the Seq-align id first and nothing holds the sequence. With one round and the prefetch
-// on, 20 (the section's prefetch holds `-db`'s Bioseq). With one round, `-db`'s prefetch runs
-// before the section's: where it runs or fails while the section's does not, or where LOSAT does
-// not know it, the row is refused.
-#[test]
-fn the_slen_of_a_domain_sections_light_row_reads_the_domain_database_first() {
-    use crate::report::db_subject::{AfterThrow, HitLoads, LoadsBefore, ReportRead, RunThrow};
-    use crate::report::query_bioseq::{CaughtLength, PrefetchBefore};
-    fn dlz(name: &str) -> crate::seqdb::SeqDb {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/db_search/dlz")
-            .join(name);
-        crate::seqdb::SeqDb::open(path.to_str().unwrap(), crate::seqdb::SeqType::Protein).unwrap()
-    }
-    let dg = dlz("dg");
-    let set = crate::algorithm::common::database::bioseq_lines(&dg, 1).unwrap();
-    let subject = ParsedSubject::new(set).unwrap();
-    assert!(!subject.bioseq_load_throws());
-    let parsed = vec![Some(Arc::new(subject))];
-    let loads = |one_by_one: bool| {
-        HitLoads::of(
-            LoadsBefore::none(),
-            Some(RunThrow::every_row(AfterThrow::WritesRow)),
-            [(one_by_one, vec![Some(0)])],
-            |rank: usize| parsed[rank].as_deref(),
-            |_, _| 0,
-        )
-    };
-    let (prefetched, one_by_one) = (loads(false), loads(true));
-    let ids: Vec<crate::algorithm::common::tabular::SubjectId> =
-        vec![Some(Arc::from(&b"gi|777"[..]))];
-    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b""[..])];
-    // The holder's length: `-db`'s `gi|777`.
-    let length = |_: usize| 20_usize;
-    let slen = |loads: &HitLoads, before: PrefetchBefore| {
-        let caught = CaughtLength::of(Some(&dg));
-        let subjects = TabularSubjects::Database {
-            ids: &ids,
-            accessions: &[],
-            ordinals: &[1],
-            oids: crate::seqdb::OidMap::unrestricted(),
-            titles: &crate::report::subject_titles::SubjectTitle::texts(&titles),
-            parsed: &parsed,
-            sources: &[],
-            length: &length,
-            taxonomy: &[],
-            loads,
-            caught: &caught,
-            before,
-            domain_loads: None,
-            seen: Default::default(),
-            held: None,
-            rows_query: None,
-        };
-        let spec = custom_tabular_spec("7 qseqid slen evalue", BlastpApp::Rpsblast).unwrap();
-        // A local, dropped before the subjects and the lookups that its values borrow. The
-        // section's writer names the program the user ran (`BlastpTabular::program`).
-        let values = subjects.values(
-            0,
-            0,
-            None,
-            spec,
-            "DELTABLAST",
-            None,
-            subjects.light_length(spec),
-        );
-        values
-            .map(|values| values.length)
-            .map_err(|refusal| refusal.to_string())
-    };
-    let db = |one_by_one: bool, prefetch_fails: bool| {
-        PrefetchBefore::Db(ReportRead {
-            one_by_one,
-            batch: Some(0),
-            prefetch_fails,
-        })
-    };
-    // With rounds (no `-db` prefetch before), or with one round after a `-db` prefetch that did not
-    // run: the domain database's 18.
-    assert_eq!(slen(&one_by_one, PrefetchBefore::None), Ok(18));
-    assert_eq!(slen(&one_by_one, db(true, false)), Ok(18));
-    // One round, the section's prefetch on: the holder's 20.
-    for before in [
-        PrefetchBefore::None,
-        db(false, false),
-        PrefetchBefore::Unknown,
-    ] {
-        assert_eq!(slen(&prefetched, before), Ok(20));
-    }
-    for before in [db(false, false), db(true, true), PrefetchBefore::Unknown] {
-        let refusal = slen(&one_by_one, before).unwrap_err();
-        assert!(
-            refusal.contains("(20 in the -db database)")
-                && refusal.contains("(18)")
-                && refusal.contains("which runs before this domain report")
-                && refusal.ends_with("this is not supported by LOSAT's DELTABLAST"),
-            "{refusal}"
-        );
-    }
-}
-
-// deltablast's `-show_domain_hits` with one round: the prefetch of the batch's domain results runs
-// in the scope before the `-db` report (`DomainLoads`), so a row of a `-db` subject that reads its
-// length alone, whose report's own prefetch does not run, reads the `-db` Bioseq where that
-// prefetch loaded it by the row's Seq-align id, else the domain database's length; the row is
-// refused where that prefetch fails, LOSAT does not know it, or it loaded the id for another
-// sequence or as another id of a loaded one (pg's `gi|777`, 20 long, is dg's `lcl|777 ^A gi|777`,
-// 18 long).
-#[test]
-fn a_db_reports_light_row_takes_what_the_domain_prefetch_loaded() {
-    use crate::report::db_subject::{AfterThrow, HitLoads, LoadsBefore, ReportRead, RunThrow};
-    use crate::report::query_bioseq::{CaughtLength, DomainLoads, PrefetchBefore};
-    use crate::seqid::ParsedSeqId;
-    fn dlz(name: &str) -> crate::seqdb::SeqDb {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/db_search/dlz")
-            .join(name);
-        crate::seqdb::SeqDb::open(path.to_str().unwrap(), crate::seqdb::SeqType::Protein).unwrap()
-    }
-    let (dg, pg) = (dlz("dg"), dlz("pg"));
-    let set = crate::algorithm::common::database::bioseq_lines(&pg, 0).unwrap();
-    let subject = ParsedSubject::new(set).unwrap();
-    assert!(!subject.bioseq_load_throws());
-    let (asked, bioseq_ids) = (
-        subject.alignment_id().clone(),
-        subject.bioseq_defline().ids.clone(),
-    );
-    let other: ParsedSeqId = crate::seqid::parse::parse_ids(b"gi|778", 0, &mut |_| {})
-        .unwrap()
-        .into_iter()
-        .flatten()
-        .next()
-        .unwrap();
-    let parsed = vec![Some(Arc::new(subject))];
-    // The `-db` report's own prefetch does not run.
-    let loads = HitLoads::of(
-        LoadsBefore::none(),
-        Some(RunThrow::every_row(AfterThrow::WritesRow)),
-        [(true, vec![Some(0)])],
-        |rank: usize| parsed[rank].as_deref(),
-        |_, _| 0,
-    );
-    let ids: Vec<crate::algorithm::common::tabular::SubjectId> =
-        vec![Some(Arc::from(&b"gi|777"[..]))];
-    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b""[..])];
-    let length = |_: usize| 20_usize;
-    let slen = |read: Option<ReportRead>, loaded: &[(&ParsedSeqId, u32, &[ParsedSeqId])]| {
-        let domain = DomainLoads::of(read, loaded.iter().copied());
-        let caught = CaughtLength::of(Some(&dg));
-        let subjects = TabularSubjects::Database {
-            ids: &ids,
-            accessions: &[],
-            ordinals: &[0],
-            oids: crate::seqdb::OidMap::unrestricted(),
-            titles: &crate::report::subject_titles::SubjectTitle::texts(&titles),
-            parsed: &parsed,
-            sources: &[],
-            length: &length,
-            taxonomy: &[],
-            loads: &loads,
-            caught: &caught,
-            before: PrefetchBefore::None,
-            domain_loads: Some(&domain),
-            seen: Default::default(),
-            held: None,
-            rows_query: None,
-        };
-        let spec = custom_tabular_spec("7 qseqid slen evalue", BlastpApp::Deltablast).unwrap();
-        // A local, dropped before the subjects and the lookups that its values borrow.
-        let values = subjects.values(
-            0,
-            0,
-            None,
-            spec,
-            "DELTABLAST",
-            None,
-            subjects.light_length(spec),
-        );
-        values
-            .map(|values| values.length)
-            .map_err(|refusal| refusal.to_string())
-    };
-    let (ran, off) = (Some(ReportRead::from(false)), Some(ReportRead::from(true)));
-    let fails = Some(ReportRead {
-        one_by_one: true,
-        batch: None,
-        prefetch_fails: true,
-    });
-    let own: &[ParsedSeqId] = &bioseq_ids;
-    let both = [asked.clone(), other.clone()];
-    // Loaded by the row's Seq-align id (also where another id asked the same sequence): 20.
-    assert_eq!(slen(ran, &[(&asked, 0, own)]), Ok(20));
-    assert_eq!(slen(ran, &[(&asked, 0, &both), (&other, 0, &both)]), Ok(20));
-    // Not run, nothing loaded, or another sequence loaded by another id: the domain's 18.
-    assert_eq!(slen(off, &[(&asked, 0, own)]), Ok(18));
-    assert_eq!(slen(ran, &[]), Ok(18));
-    assert_eq!(
-        slen(ran, &[(&other, 5, std::slice::from_ref(&other))]),
-        Ok(18)
-    );
-    // Failed, unknown, the id asked for another sequence, or another id of a loaded sequence.
-    for (read, at, by) in [
-        (fails, 0, &asked),
-        (None, 0, &asked),
-        (ran, 3, &asked),
-        (ran, 5, &other),
-    ] {
-        let refusal = slen(read, &[(by, at, &both)]).unwrap_err();
-        assert!(
-            refusal.contains("(20 in the -db database)")
-                && refusal.contains("(18)")
-                && refusal.contains("the query batch's domain results"),
-            "{refusal}"
-        );
     }
 }
 

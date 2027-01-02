@@ -105,8 +105,9 @@ pub(super) fn phi_karlin(args: &ResolvedBlastpArgs) -> Result<stats::PhiKarlin, 
 /// The searches of the call's queries and what the preliminary stage gathers for the traceback.
 pub(super) struct PhiCall {
     /// Each query's search, by query: `None` for a query without letters, and for every query
-    /// where NCBI's table has no Karlin block (`no_statistics`). A query whose letters give blastp no Karlin block (all `X`)
-    /// is searched: PHI-BLAST's score block is the table's (`s_PHIScoreBlkFill`).
+    /// where NCBI's table has no Karlin block (`no_statistics`). A query whose letters give blastp
+    /// no Karlin block (all `X`) is searched: PHI-BLAST's score block is the table's
+    /// (`s_PHIScoreBlkFill`).
     pub(super) searches: Vec<Option<PhiSearch>>,
     /// The call's queries, each with its report (`PhiBatch`).
     pub(super) batches: Vec<PhiBatch>,
@@ -148,8 +149,9 @@ pub(super) struct PhiBatch {
     /// The query.
     pub(super) query: usize,
     /// The queries of the reader's batch: NCBI writes an error of the batch's setup once for each
-    /// (`batch_error`).
-    set_up_with: usize,
+    /// (`batch_error`), and without pattern statistics their messages together
+    /// (`PhiCall::result_warnings`).
+    set_up_with: std::ops::Range<usize>,
 }
 
 impl PhiBatch {
@@ -166,7 +168,7 @@ fn phi_batches(query_batches: &[seq_range::RangedBatch]) -> Vec<PhiBatch> {
         .flat_map(|batch| {
             batch.searched.clone().map(|query| PhiBatch {
                 query,
-                set_up_with: batch.searched.len(),
+                set_up_with: batch.searched.clone(),
             })
         })
         .collect()
@@ -236,15 +238,20 @@ impl PhiCall {
             .sum()
     }
 
-    /// The messages that the batch's report writes before it (`PrintPhiResult` writes each
-    /// result's warnings): those of the query of each result (`message_queries`), written as
-    /// `per_query` holds them (`query_warnings::phi_result_warning`).
+    /// The messages that the query's report writes before it (`PrintPhiResult` writes each
+    /// result's warnings): the query's own, as `per_query` holds them
+    /// (`query_warnings::phi_result_warning`). Without pattern statistics (`no_statistics`) NCBI's
+    /// batch has a result for each of its queries, whose messages it all writes before the first
+    /// report.
     pub(super) fn result_warnings(&self, batch: &PhiBatch, per_query: &[Vec<u8>]) -> Vec<u8> {
-        self.message_queries(batch)
-            .into_iter()
-            .flatten()
-            .flat_map(|q_idx| per_query[q_idx].iter().copied())
-            .collect()
+        let queries = if self.no_statistics.is_none() {
+            batch.queries()
+        } else if batch.query == batch.set_up_with.start {
+            batch.set_up_with.clone()
+        } else {
+            0..0
+        };
+        per_query[queries].concat()
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3572-3632
@@ -717,7 +724,7 @@ pub(super) fn phi_start(
     db_length: i64,
     db_num_seqs: i64,
 ) -> Result<PhiStart> {
-    let first_queries = batches.first().map_or(1, |batch| batch.set_up_with);
+    let first_queries = batches.first().map_or(1, |batch| batch.set_up_with.len());
     let pattern = match compiled_pattern(args, first_queries)? {
         Ok(pattern) => pattern,
         Err(text) => return Ok(PhiStart::EngineError { query: 0, text }),
@@ -759,7 +766,7 @@ pub(super) fn phi_start(
         match set_up {
             Ok(search) => searches.push(search),
             Err(error) => {
-                let text = occurrences_error(pattern, error, batch.set_up_with)?;
+                let text = occurrences_error(pattern, error, batch.set_up_with.len())?;
                 return Ok(PhiStart::EngineError { query, text });
             }
         }
@@ -1595,7 +1602,7 @@ pub(super) fn request_searched(
     query_valid: &[bool],
     first: usize,
 ) -> Option<crate::report::archive::SearchedContext0> {
-    let batch = first..first + phi.batch_at(first)?.set_up_with;
+    let batch = first..phi.batch_at(first)?.set_up_with.end;
     let search = phi.searches.get(batch)?.iter().flatten().next()?;
     Some(crate::report::archive::SearchedContext0 {
         space: search.search_space,

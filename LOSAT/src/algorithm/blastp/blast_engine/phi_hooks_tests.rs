@@ -36,11 +36,11 @@ fn each_query_of_a_phi_batch_has_its_own_report() {
         },
     ];
     let phi = phi_batches(&batches);
-    assert_eq!(phi, [batch(0, 1), batch(1, 2), batch(2, 2)]);
+    assert_eq!(phi, [batch(0, 0..1), batch(1, 1..3), batch(2, 1..3)]);
     assert_eq!(phi[2].queries(), 2..3);
 }
 
-fn batch(query: usize, set_up_with: usize) -> PhiBatch {
+fn batch(query: usize, set_up_with: std::ops::Range<usize>) -> PhiBatch {
     PhiBatch { query, set_up_with }
 }
 
@@ -259,7 +259,7 @@ fn the_first_result_of_a_phi_query_carries_its_messages() {
     let pattern = std::sync::Arc::new(
         crate::algorithm::phi_search::pattern::PhiPattern::compile(b"G-K-S").unwrap(),
     );
-    let batches = vec![batch(0, 1), batch(1, 2), batch(2, 2)];
+    let batches = vec![batch(0, 0..1), batch(1, 1..3), batch(2, 1..3)];
     let queries = ["MKAGKSTLLWGKSAA", "", "MGKSWGKSLGKSAAA"];
     let searched = phi_call(&pattern, &queries, batches.clone(), None);
     assert_eq!(searched.message_queries(&batches[0]), [Some(0), None]);
@@ -281,6 +281,11 @@ fn the_first_result_of_a_phi_query_carries_its_messages() {
         Some("Matrix BLOSUM90 not allowed in PHI-BLAST\n".to_string()),
     );
     assert_eq!(unsearched.message_queries(&batches[2]), [Some(2)]);
+    // Without pattern statistics the messages of the reader's batch come together, as in NCBI.
+    let warnings = batches
+        .iter()
+        .map(|batch| unsearched.result_warnings(batch, &per_query));
+    assert!(warnings.eq([&b"a"[..], b"bc", b""]));
     assert!(unsearched.has_no_set());
     assert_eq!(unsearched.results(), 3);
 }
@@ -341,7 +346,7 @@ fn each_library_row_is_reported_under_its_own_query() {
         crate::algorithm::phi_search::pattern::PhiPattern::compile(b"G-K-S").unwrap(),
     );
     // Query 0 has no letters and joins query 1's batch; query 2 is a batch of its own.
-    let batches = vec![batch(0, 2), batch(1, 2), batch(2, 1)];
+    let batches = vec![batch(0, 0..2), batch(1, 0..2), batch(2, 2..3)];
     let mut call = phi_call(
         &pattern,
         &["", "MGKSWGKSLGKSAAA", "MKAGKSTLL"],
@@ -799,7 +804,7 @@ fn a_phi_reports_lookups_follow_the_pattern_occurrences() {
     let pattern = std::sync::Arc::new(
         crate::algorithm::phi_search::pattern::PhiPattern::compile(b"G-K-S").unwrap(),
     );
-    let batches = vec![batch(0, 1)];
+    let batches = vec![batch(0, 0..1)];
     let mut phi = phi_call(&pattern, &["MKAGKSTLLWGKSAA"], batches, None);
     assert_eq!(phi.occurrences(0), 2);
     phi.occurrence_lists = vec![vec![occurrence(1), occurrence(0)]];
@@ -905,7 +910,7 @@ fn matching_ids_are_refused_by_the_neighbours_of_each_pattern_occurrence() {
         let titles = listed.read_titles(&db, &lists, &[0]).unwrap();
         let results = lists.split_off(1);
         let phi = occurrences.map(|_| {
-            let batches = vec![batch(0, 1)];
+            let batches = vec![batch(0, 0..1)];
             let mut phi = phi_call(&pattern, &["MKAGKSTLLWGKSAA"], batches, None);
             assert_eq!(phi.occurrences(0), 2);
             phi.occurrence_lists = vec![results];
@@ -1020,7 +1025,7 @@ fn a_phi_pssm_reads_the_first_occurrences_subjects_alone() {
     let pattern = std::sync::Arc::new(
         crate::algorithm::phi_search::pattern::PhiPattern::compile(b"G-K-S").unwrap(),
     );
-    let batches = vec![batch(0, 1)];
+    let batches = vec![batch(0, 0..1)];
     let phi = phi_call(&pattern, &["MKAGKSTLLWGKSAA"], batches, None);
     assert_eq!(phi.occurrences(0), 2);
     // Subject 0 (E 1e-30, below the threshold) found by occurrence `of_0`, subject 1 (E 1.0) by
@@ -1072,7 +1077,7 @@ fn a_phi_pssm_loads_the_first_occurrences_reads_in_their_order() {
     let pattern = std::sync::Arc::new(
         crate::algorithm::phi_search::pattern::PhiPattern::compile(b"G-K-S").unwrap(),
     );
-    let batches = vec![batch(0, 1)];
+    let batches = vec![batch(0, 0..1)];
     let phi = phi_call(&pattern, &["MKAGKSTLLWGKSAA"], batches, None);
     assert_eq!(phi.occurrences(0), 2);
     // Subject 0 (E 1e-30) found by occurrence 2 alone, subject 1 (E 1e-20) by occurrence 1: both
@@ -1182,7 +1187,7 @@ fn a_phi_reports_record_reads_follow_the_pattern_occurrences() {
     let pattern = std::sync::Arc::new(
         crate::algorithm::phi_search::pattern::PhiPattern::compile(b"G-K-S").unwrap(),
     );
-    let batches = vec![batch(0, 1)];
+    let batches = vec![batch(0, 0..1)];
     let mut phi = phi_call(&pattern, &["MKAGKSTLLWGKSAA"], batches, None);
     assert_eq!(phi.occurrences(0), 2);
     phi.occurrence_lists = vec![vec![
@@ -1231,7 +1236,7 @@ fn a_phi_pairwise_reports_read_every_occurrences_lines_before_the_alignments() {
         crate::algorithm::phi_search::pattern::PhiPattern::compile(b"G-K-S").unwrap(),
     );
     let phi_of = |occurrence_lists: Vec<Option<BlastpHitList>>| {
-        let batches = vec![batch(0, 1)];
+        let batches = vec![batch(0, 0..1)];
         let mut phi = phi_call(&pattern, &["MKAGKSTLLWGKSAA"], batches, None);
         assert_eq!(phi.occurrences(0), 2);
         phi.occurrence_lists = vec![occurrence_lists];

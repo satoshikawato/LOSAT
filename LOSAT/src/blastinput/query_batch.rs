@@ -250,6 +250,8 @@ pub(crate) fn outfmts_describe_beside_xml<O: AsRef<[u8]>>(
 pub(crate) struct BatchCount {
     span: QueryScopeSpan,
     program: &'static str,
+    /// `QueryScopes::letterless_apart`.
+    letterless_apart: bool,
     scope: QueryScope,
     /// Scratch buffer for `scope_keys` reused across `count` calls to avoid per-record allocation.
     keys: Vec<u64>,
@@ -269,23 +271,31 @@ pub(crate) struct BatchCount {
     met_before: bool,
 }
 
-/// The ids by which a query record of `length` letters meets the other queries of its scope. None
-/// for a record without letters in `program` PSIBLAST, whose batch is the next query with letters
-/// and the records without letters before it: each has a report of its own (`-phi_pattern`,
-/// `phi_hooks::PhiBatch`), and no other query is read in it.
+/// The ids by which a query record of `length` letters meets the other queries of its scope: none
+/// for a record without letters where the search reports it apart (`letterless_apart`,
+/// `QueryScopes::with_letterless_apart`).
 fn scope_ids<'r>(
-    program: &str,
+    letterless_apart: bool,
     believed: Option<&'r crate::blastinput::fasta_reader::believed::BelievedIds>,
     length: usize,
 ) -> Option<&'r crate::blastinput::fasta_reader::believed::BelievedIds> {
-    believed.filter(|_| length > 0 || program != "PSIBLAST")
+    believed.filter(|_| length > 0 || !letterless_apart)
 }
 
 impl BatchCount {
     /// The count of a search whose scopes are `scopes` (`None` without `-parse_deflines`, whose
     /// records count their own letters).
     pub(crate) fn of(scopes: Option<&QueryScopes>) -> Option<Self> {
-        scopes.map(|scopes| Self::of_letters(scopes.span, scopes.program))
+        scopes.map(|scopes| {
+            Self::of_letters(scopes.span, scopes.program)
+                .with_letterless_apart(scopes.letterless_apart)
+        })
+    }
+
+    /// `QueryScopes::with_letterless_apart` of the count's search.
+    pub(crate) fn with_letterless_apart(mut self, letterless_apart: bool) -> Self {
+        self.letterless_apart = letterless_apart;
+        self
     }
 
     /// The count of a search as `QueryScopes::of_search` makes its scopes: `None` without
@@ -315,6 +325,7 @@ impl BatchCount {
             tells_meetings: true,
             span,
             program,
+            letterless_apart: false,
             scope: QueryScope::default(),
             keys: Vec::new(),
             #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
@@ -334,7 +345,7 @@ impl BatchCount {
         skipped: bool,
     ) -> usize {
         let own = if skipped { 0 } else { length };
-        let Some(believed) = scope_ids(self.program, believed, length) else {
+        let Some(believed) = scope_ids(self.letterless_apart, believed, length) else {
             return own;
         };
         let meets = self
@@ -1977,6 +1988,8 @@ pub(crate) struct QueryScopes {
     /// The name in LOSAT's refusals: `program`, or the running application's where it runs
     /// another program's strategy with `program`'s engine (`named`).
     name: &'static str,
+    /// Whether a query without letters takes no part in the scopes (`with_letterless_apart`).
+    letterless_apart: bool,
     /// The scopes of one batch (`QueryScopeSpan::Batch`) whose batch was added, each kept as the
     /// keys of its ids alone (`QueryIndex::finish`): their readers ask only whether a scope finds
     /// a query for a reported sequence and whether weakly (`of_query`; fix 4 of line XT item
@@ -3090,6 +3103,7 @@ impl QueryScopes {
             span,
             program,
             name: program,
+            letterless_apart: false,
             finished: Vec::new(),
             adding: QueryScope::default(),
             starts: Vec::new(),
@@ -3111,6 +3125,14 @@ impl QueryScopes {
             after_calls: false,
             repeats: Vec::new(),
         }
+    }
+
+    /// With `letterless_apart`, a query without letters meets no other query by its ids: PHI-BLAST's
+    /// one round (`PsiblastPhi::Local`), whose batch is the next query with letters and those
+    /// without before it, gives each a report of its own (`phi_hooks::PhiBatch`).
+    pub(crate) fn with_letterless_apart(mut self, letterless_apart: bool) -> Self {
+        self.letterless_apart = letterless_apart;
+        self
     }
 
     /// The scopes that a read of the queries before the search made with the search's batches
@@ -3539,11 +3561,15 @@ impl QueryScopes {
         let mut one_id = true;
         let mut lead: BatchLead<'r> = None;
         let mut first_id = None;
-        let program = self.program;
+        let letterless_apart = self.letterless_apart;
         let records = records
             .into_iter()
             .map(move |(believed, length, is_searched)| {
-                (scope_ids(program, believed, length), length, is_searched)
+                (
+                    scope_ids(letterless_apart, believed, length),
+                    length,
+                    is_searched,
+                )
             });
         let batch_records = records.clone();
         // The letters of the batch's records: in one block of their number for a new scope (of one

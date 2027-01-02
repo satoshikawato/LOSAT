@@ -1790,7 +1790,7 @@ fn a_phi_batch_holds_the_queries_without_letters_before_the_next() {
 // other query's, whose ids it shares (`q1` and `Q1` are one id for NCBI's scope), against a
 // database (one batch) as with `-subject` or outfmt 5 (the run).
 #[test]
-fn a_psiblast_record_without_letters_shares_its_id_with_no_query() {
+fn a_phi_record_without_letters_shares_its_id_with_no_query() {
     use super::{PsiblastPhi, QueryReading, QueryScopes};
     use crate::blastinput::seq_range::QueryInput;
     let starts = |fasta: &[u8], subject, xml| {
@@ -1800,7 +1800,8 @@ fn a_psiblast_record_without_letters_shares_its_id_with_no_query() {
             &records,
             &QueryInput::whole(&records),
             QueryReading::Records,
-            QueryScopes::of_search(true, subject, xml, "PSIBLAST"),
+            QueryScopes::of_search(true, subject, xml, "PSIBLAST")
+                .map(|scopes| scopes.with_letterless_apart(true)),
             PsiblastPhi::Local,
         );
         assert!(batches.stop.is_none(), "{:?}", batches.stop);

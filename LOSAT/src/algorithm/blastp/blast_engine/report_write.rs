@@ -2622,9 +2622,10 @@ pub(super) fn write_custom_tabular(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2039-2057
     // PHI-BLAST (`-phi_pattern`): each batch's messages (`PhiCall::result_warnings`), then the
     // tabular report of each of its occurrences in turn (`write_phi_text`), each as a report of
-    // its own (without NCBI's Karlin block one result without a Seq-align set); outfmt 7's last line counts 0 queries (outfmt 20's line of the field names
-    // came before the search, `write_pairwise_prologs`). The formatter of each occurrence writes
-    // its taxonomy warning and its rows' texts.
+    // its own (without NCBI's Karlin block one result without a Seq-align set); outfmt 7's last
+    // line counts 0 queries (outfmt 20's line of the field names came before the search,
+    // `write_pairwise_prologs`). The formatter of each occurrence writes its taxonomy warning and
+    // its rows' texts.
     if let Some(phi) = phi.as_ref() {
         for (batch_index, batch) in phi.call.batches.iter().enumerate() {
             // The query's posts here, before its results.

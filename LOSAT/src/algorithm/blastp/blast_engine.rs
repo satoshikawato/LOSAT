@@ -7887,6 +7887,10 @@ fn blastp_query_scopes(
     )
     .map(|scopes| {
         scopes
+            .with_letterless_apart(
+                args.psiblast_phi(database.is_some())
+                    == crate::blastinput::query_batch::PsiblastPhi::Local,
+            )
             .with_batch_scope(args.batch_scope.clone())
             .after_calls(args.first_query_ordinal > 0)
             .with_query_range(args.query_range)

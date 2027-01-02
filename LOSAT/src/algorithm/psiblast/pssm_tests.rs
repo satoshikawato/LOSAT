@@ -749,6 +749,54 @@ fn an_o_in_the_query_prints_as_x() {
     assert!(!line.ends_with("     0.00"), "{line}");
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:947-988
+// (`_PSIPurgeBiasedSegments`): a row is purged where it is as an earlier one.
+/// A copy of a record that another sequence separates from it (x, y, x') has a row of its own
+/// (`input_msa`), which changes no PSSM: the engine purges it whole. NCBI counts one handle for the
+/// two and writes the third row past its array.
+#[test]
+fn a_copy_apart_from_its_record_does_not_change_the_pssm() {
+    let changed = |changes: &[(usize, u8)]| {
+        let mut letters = TK_1_40.to_vec();
+        for &(position, letter) in changes {
+            letters[position] = letter;
+        }
+        ncbistdaa_letters(&letters)
+    };
+    let x = changed(&[(4, b'A'), (14, b'I'), (17, b'X'), (24, b'S'), (33, b'W')]);
+    let y = changed(&[(3, b'W'), (9, b'D'), (21, b'G'), (28, b'P'), (36, b'N')]);
+    // Subject 2 is a copy of subject 0, subject 3 another sequence.
+    let subjects = [
+        x.clone(),
+        y,
+        x,
+        changed(&[(2, b'H'), (19, b'C'), (30, b'F')]),
+    ];
+    let subject = |s_idx: u32| Ok(Some(Cow::Owned(subjects[s_idx as usize].clone())));
+    let of = |s_idx| match s_idx {
+        // Two alignments with a gap in the row between them.
+        0 | 2 => vec![
+            alignment(s_idx, 1e-20, 0, 0, 20, None),
+            alignment(s_idx, 1e-10, 23, 23, 17, None),
+        ],
+        _ => vec![alignment(s_idx, 1e-15, 2, 2, 36, None)],
+    };
+    let engine = |order: &[u32]| {
+        let alignments: Vec<_> = order.iter().flat_map(|&s_idx| of(s_idx)).collect();
+        run_query_pssm(&pssm_request(0), 0.002, TK_1_40, &alignments, &subject)
+            .unwrap()
+            .engine
+    };
+    for (apart, without) in [
+        (&[0, 1, 2][..], &[0, 1][..]),
+        (&[0, 1, 2, 3], &[0, 1, 3]),
+        (&[1, 0, 3, 2], &[1, 0, 3]),
+    ] {
+        assert_eq!(engine(apart), engine(without), "{apart:?}");
+    }
+    assert_ne!(engine(&[0, 1]), engine(&[1]));
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1577-1600 and
 // c++/src/algo/blast/api/pssm_engine.cpp:131-148 (cited at `query_pssm`); NCBI 2.17.0
 // `db.ps.pssm.pcneg.7` and `db.ps.pssm.inc0.6`: the PSSM engine's options checks, the pseudocount

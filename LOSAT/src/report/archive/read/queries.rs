@@ -302,10 +302,11 @@ impl OwnLine<'_> {
         self.title_at.map(|at| &self.line[at..])
     }
 
-    /// The line's first word.
+    /// The line from after its `>` to the end of its first word, with the spaces before the word:
+    /// `>?` starts a gap line.
     fn word(&self) -> Option<&[u8]> {
         crate::blastinput::fasta_reader::believed::first_word(&self.line)
-            .map(|(start, end)| &self.line[start..end])
+            .map(|(_, end)| &self.line[1..end])
     }
 }
 
@@ -630,11 +631,12 @@ const DUPLICATE_BIOSEQ_ID: ThrowSite = ThrowSite {
 };
 
 /// `AddTopLevelSeqEntry` of the entry's Bioseqs `bioseqs` (all of them, or those attached before a
-/// Bioseq-set id that throws, [`entry_bioseqs`]; of a subject, `AddBioseq` of it alone): their ids are indexed in order by their handles,
-/// and an id already indexed throws, its message spelling each id as its handle's `AsString()`. That is
-/// the id's own FASTA text where [`handle_fasta_is_own`] says so (`d_set_dup`: `lcl|query_2` after
-/// `lcl|Query_2`); elsewhere it can come from an id of another entry: refused. The ids are read
-/// from the entry's Bioseqs as they are checked. The refusals name the `role` of the Bioseqs.
+/// Bioseq-set id that throws, [`entry_bioseqs`]; of a subject, `AddBioseq` of it alone): their ids
+/// are indexed in order by their handles, and an id already indexed throws, its message spelling
+/// each id as its handle's `AsString()`. That is the id's own FASTA text where
+/// [`handle_fasta_is_own`] says so (`d_set_dup`: `lcl|query_2` after `lcl|Query_2`); elsewhere it
+/// can come from an id of another entry: refused. The ids are read from the entry's Bioseqs as they
+/// are checked. The refusals name the `role` of the Bioseqs.
 fn check_entry_ids<'a>(
     bioseqs: impl Iterator<Item = Bioseq<'a>> + Clone,
     role: &str,
@@ -651,10 +653,9 @@ fn check_entry_ids<'a>(
             };
             let first = (bioseqs.clone().nth(first)).expect("a Bioseq read before");
             if !first.ids().chain(bioseq.ids()).all(handle_fasta_is_own) {
-                return Err(RenderError::Unsupported(
-                    "the same Seq-id twice in one entry of the queries, spelled by another entry's id"
-                        .into(),
-                ));
+                return Err(RenderError::Unsupported(format!(
+                    "the same Seq-id twice in one {role} entry, spelled by another entry's id"
+                )));
             }
             let mut text = Vec::new();
             fasta(id, &mut text);

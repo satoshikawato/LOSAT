@@ -1865,6 +1865,7 @@ fn a_strategys_subject_gets_no_warning_of_its_title() {
 /// its escape: the title is the Bioseq's with its `>` (review 1 S1 of PR #2767: `CFastaOstream`'s
 /// `_` stood there), after the line's first word, so that the text given back as `-subject` with
 /// `-parse_deflines` has the same ids (review 2 S3: `lcl|a|c` stood there, which no reader takes).
+/// The spaces before that word stay: `>?` starts a gap line (review 3 R1).
 #[test]
 fn a_strategys_title_that_its_line_does_not_give_keeps_its_angle_bracket() {
     let descr = |line: &str, title: &str| format!("{}, title \"{title}\"", defline(line));
@@ -1881,16 +1882,20 @@ fn a_strategys_title_that_its_line_does_not_give_keeps_its_angle_bracket() {
             "local str \"a|c\"",
             descr(r">a|c Prot\351ine t", "Prot#ine t"),
         ),
+        (
+            "local str \"?x\"",
+            descr(r"> ?x Prot\351ine t", "Prot#ine t"),
+        ),
     ];
     with_subjects(&seqs, |bioseqs| {
         for (parse_deflines, lines) in [
             (
                 false,
-                ">sn1 Prot#ine A->B x\nACGT\n>own Prot#ine A->B x\nACGT\n>a|c Prot#ine t\nACGT\n",
+                ">sn1 Prot#ine A->B x\nACGT\n>own Prot#ine A->B x\nACGT\n>a|c Prot#ine t\nACGT\n> ?x Prot#ine t\nACGT\n",
             ),
             (
                 true,
-                ">lcl|Subject_1 sn1 Prot#ine A->B x\nACGT\n>own Prot#ine A->B x\nACGT\n>a|c Prot#ine t\nACGT\n",
+                ">lcl|Subject_1 sn1 Prot#ine A->B x\nACGT\n>own Prot#ine A->B x\nACGT\n>a|c Prot#ine t\nACGT\n> ?x Prot#ine t\nACGT\n",
             ),
         ] {
             let (text, ids) =
@@ -1900,6 +1905,8 @@ fn a_strategys_title_that_its_line_does_not_give_keeps_its_angle_bracket() {
             assert_eq!(records[0].title, b"sn1 Prot#ine A->B x");
             assert_eq!(records[1].title, b"Prot#ine A->B x");
             assert_eq!(records[2].title, b"Prot#ine t");
+            assert_eq!(records.len(), 4);
+            assert_eq!(records[3].title, b"Prot#ine t");
             if parse_deflines {
                 let config = ReaderConfig::subject("BLASTN", false, false)
                     .with_parse_deflines(true)

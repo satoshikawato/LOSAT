@@ -24,11 +24,16 @@
 //! A group table of the unit path that this loop scans keeps only its cells with entries
 //! (`x_compact`; `x_pair_par.rs` `XGroup::new`): every group had a backbone of 28,540 cells of 16
 //! bytes, and on short query groups (50 cDNAs against a genome: entries in 8-50 % of the cells)
-//! those were most of the batch's memory. `x_scan_subject_compact` scans such a table: the same
-//! candidates from the same presence vector, and the cell of a candidate's index found by the
-//! rank of its presence bit. The reference frame loop's table keeps its full backbone.
+//! those were most of the batch's memory. The cell of a candidate's index is found by the rank of
+//! its presence bit. The reference frame loop's table keeps its full backbone.
 //!
-//! LOSAT_X_TBXCELLCOPY (in the strict set; always, wherever a compacted table is scanned and in the
+//! LOSAT_X_TBXSCANBYTE (in the strict set) scans the group tables of 3-letter words, compacted or
+//! not, with tblastn's scan on presence bytes (`x_scan_subject_byte`), where the CPU has its vector
+//! forms (on aarch64 only the compacted ones, `x_tbx_scan_byte`). The other compacted tables are
+//! scanned by `x_scan_subject_compact`: the same candidates from the presence vector, by the
+//! branch-free loop.
+//!
+//! LOSAT_X_TBXCELLCOPY (in the strict set; always, in `x_scan_subject_compact` and in the
 //! branch-free scan of a table of the full backbone, `x_aascan_bf.rs` `x_scan_one_range_bf`, which
 //! tblastn and blastx use too): the scans branched, for every candidate, on whether the cell's hits
 //! are its own entries or a run of the overflow array; the sizes of the cells of most tables make
@@ -48,6 +53,7 @@ use super::lookup::{
     BackboneCell, BlastAaLookupTable, AA_HITS_PER_CELL, PV_ARRAY_BTS, PV_ARRAY_MASK,
 };
 use super::x_aascan_bf::{x_block_candidates, x_scan_one_range_bf_at, X_BLOCK, X_SCAN_BF_SLACK};
+use super::x_scan_byte::{self, XByteTable, XLayout, XPresence, XScanByte};
 use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -97,8 +103,8 @@ pub(crate) fn x_offset_pairs_len(array_size: i32) -> usize {
     let slack = if x_tbx_scan_bf() { X_SCAN_BF_SLACK } else { 0 };
     // EXPERIMENT (LOSAT_X_TBXSCANBYTE): the scan on presence bytes writes up to
     // `X_SCAN_BYTE_SLACK` entries past `array_size`.
-    let slack = if x_tbx_scan_byte().on() {
-        slack.max(crate::algorithm::tblastx::x_scan_byte::X_SCAN_BYTE_SLACK)
+    let slack = if x_tbx_scan_byte(true).on() {
+        slack.max(x_scan_byte::X_SCAN_BYTE_SLACK)
     } else {
         slack
     };
@@ -107,30 +113,37 @@ pub(crate) fn x_offset_pairs_len(array_size: i32) -> usize {
 
 // No NCBI counterpart: reads LOSAT_X_TBXSCANBYTE once (a switch of the strict set) and detects CPU
 // features.
-/// EXPERIMENT (LOSAT_X_TBXSCANBYTE): how the unit path scans a group table of the full backbone
-/// (the tables NCBI's loop scanned): tblastn's scan on presence bytes (`x_scan_byte::x_mode`). Not
-/// its vector forms on aarch64: nearly every word of these tables is a candidate, and searches took
-/// x1.01-1.03 of the time with NCBI's loop, which stays (`Sparse`: no such table is sparse).
-pub(crate) fn x_tbx_scan_byte() -> crate::algorithm::tblastx::x_scan_byte::XScanByte {
-    use crate::algorithm::tblastx::x_scan_byte::{x_mode, XScanByte};
+/// EXPERIMENT (LOSAT_X_TBXSCANBYTE): how the unit path scans a group table, `compact` or of the full
+/// backbone: with tblastn's scan on presence bytes (`x_scan_byte::x_mode`). A table of the full
+/// backbone not with its vector forms on aarch64: nearly every word of these tables is a candidate,
+/// and searches took x1.01-1.03 of the time with NCBI's loop, which stays (`Sparse`: no such table
+/// is sparse).
+pub(crate) fn x_tbx_scan_byte(compact: bool) -> XScanByte {
     static MODE: std::sync::OnceLock<XScanByte> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| match x_mode("LOSAT_X_TBXSCANBYTE") {
-        XScanByte::On { vector: true } if cfg!(target_arch = "aarch64") => XScanByte::Sparse,
+    match *MODE.get_or_init(|| x_scan_byte::x_mode("LOSAT_X_TBXSCANBYTE")) {
+        XScanByte::On { vector: true } if cfg!(target_arch = "aarch64") && !compact => {
+            XScanByte::Sparse
+        }
         mode => mode,
-    })
+    }
 }
 
 // No NCBI counterpart: chooses LOSAT's scan for a table, once per table.
-/// EXPERIMENT (LOSAT_X_TBXSCANBYTE): whether `x_tbx_scan_byte` scans `lookup` on presence bytes
-/// (on, the table `fits`, sparse if the mode asks; decided from `pv`, `x_table_takes`), else
-/// NCBI's loop. The unit path makes the bytes after it has built the batch's tables
-/// (`x_tbx_presence`).
-pub(crate) fn x_tbx_scans_byte(lookup: &BlastAaLookupTable) -> bool {
-    let mode = x_tbx_scan_byte();
+/// EXPERIMENT (LOSAT_X_TBXSCANBYTE): whether `x_tbx_scan_byte` scans `lookup`, a `compact` table or
+/// one of the full backbone, on presence bytes (on, the table `fits`, and the mode takes its layout:
+/// `x_compact_table_takes`, `x_table_takes`), else the scan before: the branch-free scan of a
+/// compacted table, NCBI's loop of the others. The unit path makes the bytes after it has built the
+/// batch's tables (`x_tbx_presence`).
+pub(crate) fn x_tbx_scans_byte(lookup: &BlastAaLookupTable, compact: bool) -> bool {
+    let mode = x_tbx_scan_byte(compact);
     if !mode.on() {
         return false;
     }
-    let taken = crate::algorithm::tblastx::x_scan_byte::x_table_takes(mode, lookup);
+    let taken = if compact {
+        x_scan_byte::x_compact_table_takes(mode, lookup)
+    } else {
+        x_scan_byte::x_table_takes(mode, lookup)
+    };
     crate::utils::xreach::x_reach!("LOSAT_X_TBXSCANBYTE", taken);
     taken
 }
@@ -140,29 +153,20 @@ pub(crate) fn x_tbx_scans_byte(lookup: &BlastAaLookupTable) -> bool {
 /// unit path makes them once every table of the batch is built (`x_pair_par.rs`
 /// `XPairPar::prepare`), not between the tables (`XGroup::presence`), and frees them with the
 /// table.
-pub(crate) fn x_tbx_presence(
-    lookup: &BlastAaLookupTable,
-) -> crate::algorithm::tblastx::x_scan_byte::XPresence {
-    crate::algorithm::tblastx::x_scan_byte::x_build_presence(lookup)
-}
-
-// No NCBI counterpart: the record of `LOSAT_X_REACH` for a table `x_tbx_presence` is not asked
-// about (the branch-free scan takes it).
-/// EXPERIMENT (LOSAT_X_TBXSCANBYTE): records a group table that keeps the scan before.
-pub(crate) fn x_reach_scan_byte_not_taken() {
-    if x_tbx_scan_byte().on() {
-        crate::utils::xreach::x_reach!("LOSAT_X_TBXSCANBYTE", false);
-    }
+pub(crate) fn x_tbx_presence(lookup: &BlastAaLookupTable, compact: bool) -> XPresence {
+    x_scan_byte::x_build_presence(lookup, compact)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-130 (cited at `x_scan_subject_bf`).
 /// EXPERIMENT (LOSAT_X_TBXSCANBYTE): `s_blast_aa_scan_subject` with each range scanned by
-/// `x_scan_one_range_byte` on `presence` (`x_tbx_presence`). Same arguments, same result, same
-/// `s_range`; `offset_pairs` must hold `array_size + X_SCAN_BYTE_SLACK` entries.
+/// `x_scan_one_range_byte` on `presence` (`x_tbx_presence`). `rank` is the rank of a compacted table
+/// (`x_compact`), empty for one of the full backbone. Same arguments, same result, same `s_range`;
+/// `offset_pairs` must hold `array_size + X_SCAN_BYTE_SLACK` entries.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn x_scan_subject_byte(
     lookup: &BlastAaLookupTable,
-    presence: &crate::algorithm::tblastx::x_scan_byte::XPresence,
+    rank: &[u32],
+    presence: &XPresence,
     subject: &[u8],
     seq_ranges: &[(i32, i32)],
     offset_pairs: &mut [BlastOffsetPair],
@@ -170,15 +174,52 @@ pub(crate) fn x_scan_subject_byte(
     s_range: &mut [i32; 3],
     base: u32,
 ) -> i32 {
-    let mode = x_tbx_scan_byte();
-    let word_length = lookup.word_length;
+    if rank.is_empty() {
+        x_scan_subject_byte_in(
+            x_tbx_scan_byte(false),
+            XByteTable::new(lookup, presence),
+            subject,
+            seq_ranges,
+            offset_pairs,
+            array_size,
+            s_range,
+            base,
+        )
+    } else {
+        x_scan_subject_byte_in(
+            x_tbx_scan_byte(true),
+            XByteTable::compact(lookup, rank, presence),
+            subject,
+            seq_ranges,
+            offset_pairs,
+            array_size,
+            s_range,
+            base,
+        )
+    }
+}
+
+/// The ranges of `x_scan_subject_byte`, as `x_scan_subject_bf` walks them.
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn x_scan_subject_byte_in<L: XLayout>(
+    mode: XScanByte,
+    table: XByteTable<'_, L>,
+    subject: &[u8],
+    seq_ranges: &[(i32, i32)],
+    offset_pairs: &mut [BlastOffsetPair],
+    array_size: i32,
+    s_range: &mut [i32; 3],
+    base: u32,
+) -> i32 {
+    // A table that `fits` has words of 3 letters (`XByteTable`).
+    let word_length = 3;
     let mut totalhits: i32 = 0;
     while determine_scanning_offsets(seq_ranges, word_length, word_length, s_range) {
         let s_last = s_range[2];
-        totalhits += crate::algorithm::tblastx::x_scan_byte::x_scan_one_range_byte_at(
+        totalhits += x_scan_byte::x_scan_one_range_byte_at(
             mode,
-            lookup,
-            presence,
+            table,
             subject,
             &mut offset_pairs[totalhits as usize..],
             array_size - totalhits,

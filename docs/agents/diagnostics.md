@@ -802,8 +802,8 @@ What runs per target:
   the codons of packed subjects 64 at a time (`LOSAT_X_TBNXLATE128`; 16 on wasm32);
   the vector forms of the scan on presence bytes, as with AVX2: for every table of tblastn's units and of
   blastx's direct loop (`LOSAT_X_TBNSCANBYTE`, `LOSAT_X_BXSCANBYTE`, with `LOSAT_X_LISTSTEP`, `LOSAT_X_COPYHOLD` and
-  `LOSAT_X_COPYTWO`; little-endian only), but not for tblastx's tables of
-  the full backbone, which keep NCBI's loop (`LOSAT_X_TBXSCANBYTE`);
+  `LOSAT_X_COPYTWO`; little-endian only), and for tblastx's compacted tables, those of short queries, but not for its
+  tables of the full backbone, which keep NCBI's loop (`LOSAT_X_TBXSCANBYTE`);
   the block scan of tblastn's and blastx's compressed tables of word sizes 5 to 7 (`LOSAT_X_CLUTBLOCK`; little-endian only),
   as with AVX2;
   the Dekker product is
@@ -7713,19 +7713,25 @@ Scheduling (each value computed by one thread with the original function; order 
   (a second dev arm x0.99 to 1.01). Max RSS x0.992 to 1.010.
 - `LOSAT_X_TBXSCANBYTE=1` TBLASTX (speed; in the strict set from the pull request that added it,
   2026-11-16, on by default; `=0` turns it off; `tblastx/x_scan_bf.rs` `x_scan_subject_byte`): the
-  unit path's group tables of the full backbone, those `LOSAT_X_TBXSCANBF` leaves to NCBI's loop
-  (presence bits in half or more of the backbone cells, `x_scan_bf_for`), are scanned with tblastn's
-  scan on presence bytes (`LOSAT_X_TBNSCANBYTE`, `tblastx/x_scan_byte.rs` `x_scan_one_range_byte`,
+  unit path's group tables of word size 3 are scanned with tblastn's
+  scan on presence bytes (`LOSAT_X_TBNSCANBYTE`, `tblastx/x_scan_byte.rs` `x_scan_one_range_byte_at`,
   exactness argument in its header): the table indexes of a block of 256 words made 16 at a time from
   the letters, candidates listed from a presence vector of one byte per index (32 KB per group table,
   made once the query batch's tables are built and freed with the table), and each candidate copied
   once, NCBI's room test kept where the block could fill the offset array and from a block's first overflow chain on
   (`LOSAT_X_COPYTWO`). NCBI's range walk (`s_BlastAaScanSubject`, `blast_aascan.c:48-131`) is kept around
   it, so every call returns NCBI's pairs and scan range (test
-  `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects`, byte arm, against
+  `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects`, byte arms, against
   `s_blast_aa_scan_subject`). The offset arrays get `X_SCAN_BYTE_SLACK` (20) entries more while the
-  switch is on. CPUs with AVX2 and POPCNT, and wasm32 since perf/spd-tbn-kwasm, 2026-12-31 (`x_scan_bf::x_tbx_scan_byte`):
-  elsewhere, and for the tables the branch-free scan takes, the scan before. aarch64 has the vector forms but keeps NCBI's loop here: on Linux
+  switch is on. Until 2027-01-02 only the tables of the full backbone were (those `LOSAT_X_TBXSCANBF` leaves to NCBI's
+  loop, presence bits in half or more of the backbone cells, `x_scan_bf_for`). The compacted tables of shorter queries
+  were scanned by the branch-free loop, which rolls each word's index from the one before, tests its bit in the presence
+  vector and adds to the list word by word. They now take the same code: only the copy stage reads cells, and it finds a
+  compacted table's by the rank of the presence bit (`XLayout`; tests `x_scan_byte_equals_ncbi_scan_on_random_subjects`,
+  every form on both layouts, `x_scan_compact_equals_ncbi_scan_on_made_tables`, and `tests/scan_byte_copy_hold.rs` for
+  whole searches). @NUM@ CPUs with AVX2 and POPCNT, little-endian aarch64 (the compacted tables), and wasm32 since
+  perf/spd-tbn-kwasm, 2026-12-31 (`x_scan_bf::x_tbx_scan_byte`): elsewhere, and for word sizes 2 and 4, the scan before.
+  For the tables of the full backbone aarch64 has the vector forms but keeps NCBI's loop here: on Linux
   arm64 runners (Neoverse-N2, one core, 2026-12-31, same output) searches with the vector forms took x1.02-1.03 of the
   time with it on AP027131 x AP027133, x1.02 with gencode 4 and x1.01-1.02 on AP027131 x EDL933. On WebAssembly
   (2026-12-31 and 2027-01-01; the build and the way of `LOSAT_X_TBNSCANBYTE`'s entry, `-evalue 1e-5`, same output) wall

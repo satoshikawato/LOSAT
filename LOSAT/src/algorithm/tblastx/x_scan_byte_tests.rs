@@ -2,6 +2,7 @@ use super::*;
 use crate::algorithm::tblastx::blast_aascan::s_blast_aa_scan_subject_one_range;
 use crate::algorithm::tblastx::lookup::build_ncbi_lookup_for_profile;
 use crate::algorithm::tblastx::translation::QueryFrame;
+use crate::algorithm::tblastx::x_scan_bf::x_compact;
 use crate::config::ScoringMatrix;
 use crate::stats::lookup_protein_params_ungapped;
 use crate::utils::random_tests::Random;
@@ -99,19 +100,31 @@ fn calls_held(
     form: Option<Form>,
     resume: bool,
 ) -> Vec<(Vec<(u32, u32)>, i32)> {
-    let args = (lookup, presence, subject, range, array_size, form, resume);
+    let table = XByteTable::new(lookup, presence);
+    calls_on(table, subject, range, array_size, form, resume)
+}
+
+/// `calls_held` on a checked `table` of either layout (`None` = NCBI's scan: the full backbone).
+fn calls_on<L: XLayout>(
+    table: XByteTable<'_, L>,
+    subject: &[u8],
+    range: (i32, i32),
+    array_size: usize,
+    form: Option<Form>,
+    resume: bool,
+) -> Vec<(Vec<(u32, u32)>, i32)> {
+    let args = (table, subject, range, array_size, form, resume);
     match form {
-        Some((_, _, _, 1)) => calls_of::<XOff>(args),
-        _ => calls_of::<u16>(args),
+        Some((_, _, _, 1)) => calls_of::<XOff, L>(args),
+        _ => calls_of::<u16, L>(args),
     }
 }
 
-/// `calls_held` with the list entry `T` (`XCand`).
+/// `calls_on` with the list entry `T` (`XCand`).
 #[allow(clippy::type_complexity)]
-fn calls_of<T: XCand>(
-    (lookup, presence, subject, range, array_size, form, resume): (
-        &BlastAaLookupTable,
-        &XPresence,
+fn calls_of<T: XCand, L: XLayout>(
+    (table, subject, range, array_size, form, resume): (
+        XByteTable<'_, L>,
         &[u8],
         (i32, i32),
         usize,
@@ -119,8 +132,7 @@ fn calls_of<T: XCand>(
         bool,
     ),
 ) -> Vec<(Vec<(u32, u32)>, i32)> {
-    let table = XByteTable::new(lookup, presence);
-    let mut held = XScanHeldOf::<T>::new(table);
+    let mut held = XScanHeldOf::<T, L>::new(table);
     // Guard entries after the slack: no form may write past `array_size + X_SCAN_BYTE_SLACK`.
     let guard = BlastOffsetPair {
         q_off: 0xdead_beef,
@@ -139,7 +151,7 @@ fn calls_of<T: XCand>(
         let hits = match form {
             Some((vector, two, step, _)) => {
                 if !resume {
-                    held = XScanHeldOf::<T>::new(table);
+                    held = XScanHeldOf::<T, L>::new(table);
                 } else if held.next < held.n && held.at == held_at(subject, &scan_range) {
                     RESUMED.with(|r| r.set(r.get() + 1));
                 }
@@ -156,7 +168,7 @@ fn calls_of<T: XCand>(
                 )
             }
             None => s_blast_aa_scan_subject_one_range(
-                lookup,
+                table.lookup,
                 subject,
                 &mut pairs,
                 array_size as i32,
@@ -176,7 +188,7 @@ fn calls_of<T: XCand>(
                 &mut based_pairs,
                 array_size as i32,
                 &mut based_range,
-                &mut XScanHeldOf::<T>::new(table),
+                &mut XScanHeldOf::<T, L>::new(table),
                 base,
             );
             let less_base: Vec<_> = based_pairs[..based_hits as usize]
@@ -202,7 +214,7 @@ fn calls_of<T: XCand>(
 // the pairs and the `s_range[1]` of every call must equal the reference's, with offset arrays
 // that stop the scan after a few words (as aascan_unit_test.cpp's ScanOffsetTest scans), cells
 // past `AA_HITS_PER_CELL` hits, every letter value of ncbistdaa, and block ends at every
-// alignment.
+// alignment. Each form scans the table and its compacted copy (`x_scan_bf.rs` `x_compact`).
 #[test]
 fn x_scan_byte_equals_ncbi_scan_on_random_subjects() {
     RESUMED.with(|r| r.set(0));
@@ -241,7 +253,13 @@ fn x_scan_byte_equals_ncbi_scan_on_random_subjects() {
         let threshold = [11, 13, 15][case % 3];
         let lookup = lookup_for(&queries, threshold);
         assert!(fits(&lookup), "tblastn's table must fit");
-        let presence = build_presence(&lookup);
+        let presence = build_presence(&lookup, false);
+        let mut compact = lookup_for(&queries, threshold);
+        let rank = x_compact(&mut compact);
+        let compact_presence = build_presence(&compact, true);
+        assert!(compact.backbone.len() < lookup.backbone.len());
+        assert_eq!(*compact_presence, *presence, "case {case}");
+        let compact = XByteTable::compact(&compact, &rank, &compact_presence);
         big_cells += lookup
             .backbone
             .iter()
@@ -297,6 +315,13 @@ fn x_scan_byte_equals_ncbi_scan_on_random_subjects() {
                             "case {case} range {range:?} array_size {array_size} form {form:?} \
                                  resume {resume}"
                         );
+                        let got =
+                            calls_on(compact, &subject, range, array_size, Some(form), resume);
+                        assert_eq!(
+                            got, want,
+                            "compacted: case {case} range {range:?} array_size {array_size} form \
+                                 {form:?} resume {resume}"
+                        );
                     }
                 }
                 compared += want.iter().map(|(pairs, _)| pairs.len()).sum::<usize>();
@@ -310,7 +335,7 @@ fn x_scan_byte_equals_ncbi_scan_on_random_subjects() {
     assert!(stops > 100, "{stops} capacity stops");
     assert_eq!(
         RESUMED.with(|r| r.get()),
-        stops * forms.len(),
+        2 * stops * forms.len(),
         "every stop resumed in its block"
     );
     assert!(big_cells > 0, "no cell past {AA_HITS_PER_CELL} hits");
@@ -343,7 +368,7 @@ fn table_takes_follows_the_presence_bytes() {
             .collect();
         let lookup = lookup_for(&queries, [11, 13, 15][case % 3]);
         assert!(fits(&lookup), "a tblastn-shaped table fits");
-        let bytes = build_presence(&lookup);
+        let bytes = build_presence(&lookup, false);
         let ones = bytes.iter().filter(|&&b| b == 1).count();
         assert_eq!(presence_ones(&lookup), ones, "case {case}");
         for mode in modes {
@@ -360,7 +385,7 @@ fn table_takes_follows_the_presence_bytes() {
                 sides[usize::from(want)] += 1;
             }
         }
-        assert_eq!(*x_build_presence(&lookup), *bytes, "case {case}");
+        assert_eq!(*x_build_presence(&lookup, false), *bytes, "case {case}");
     }
     assert!(
         sides[0] > 0 && sides[1] > 0,
@@ -377,7 +402,7 @@ fn indexes_and_presence_equal_the_rolled_index_and_pv() {
     let letters: Vec<u8> = (0..X_BLOCK + 2).map(|_| rng.next() as u8).collect();
     // Test protein: the first residues of E. coli AsnA (RefSeq NP_418200.1).
     let lookup = lookup_for(&[b"MKTAYIAKQRQISFVKSHFSRQ".to_vec()], 11);
-    let presence = build_presence(&lookup);
+    let presence = build_presence(&lookup, false);
     assert_eq!(presence.len(), X_MASK + 1);
     for ix in 0..=X_MASK {
         let bit = lookup
@@ -444,8 +469,10 @@ fn wasm_scans_with_the_vector_forms() {
     ] {
         assert_eq!(x_mode(name), XScanByte::On { vector: true }, "{name}");
     }
-    let tblastx = crate::algorithm::tblastx::x_scan_bf::x_tbx_scan_byte();
-    assert_eq!(tblastx, XScanByte::On { vector: true });
+    let tblastx = crate::algorithm::tblastx::x_scan_bf::x_tbx_scan_byte;
+    for compact in [false, true] {
+        assert_eq!(tblastx(compact), XScanByte::On { vector: true });
+    }
 }
 
 // No NCBI counterpart: which form of LOSAT's scan runs.
@@ -666,7 +693,7 @@ fn the_last_overflow_chain_is_copied_exactly() {
             continue;
         }
         tails += 1;
-        let presence = build_presence(&lookup);
+        let presence = build_presence(&lookup, false);
         // The chain's word three times, then the sentinel.
         let word = [(ix >> 10) as u8, ((ix >> 5) & 31) as u8, (ix & 31) as u8];
         let mut subject: Vec<u8> = word.repeat(3);
@@ -794,7 +821,7 @@ fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
     // The scratch of a scan (`XScanHeldOf`) for the blocks below. `copy_any` reads the cells from
     // the `Table` of each case, never the table the scratch was made for.
     let lookup = lookup_for(&[b"MKTAYIAKQRQISFVKSHFSRQ".to_vec()], 11);
-    let presence = x_build_presence(&lookup);
+    let presence = x_build_presence(&lookup, false);
     let scratch = XByteTable::new(&lookup, &presence);
     for case in 0..3000 {
         // A table of 48 cells: 1-3 hits, or a chain of 4-64 hits in the overflow array (the
@@ -836,6 +863,7 @@ fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
             backbone: backbone.as_ptr(),
             overflow: overflow.as_ptr(),
             overflow_len: overflow.len(),
+            layout: XFull,
         };
         // A block: the cell of each word, and the words that are candidates, ascending.
         let words = if case % 5 == 0 {
@@ -995,7 +1023,7 @@ fn presence_bytes_are_rebuilt_for_another_table() {
         let bytes = presence_bytes(XScanByte::On { vector: false }, table);
         assert_eq!(
             *bytes.expect("this mode takes every table"),
-            *build_presence(table)
+            *build_presence(table, false)
         );
     };
     same(&one);
@@ -1019,7 +1047,7 @@ fn one_protein_makes_a_sparse_table_and_many_do_not() {
         11,
     ));
     for (table, want) in [(&one, true), (&many, false)] {
-        let bytes = build_presence(table);
+        let bytes = build_presence(table, false);
         let ones = bytes.iter().filter(|&&b| b == 1).count();
         let cells = table.backbone.len();
         assert_eq!(sparse(table), ones * 10 <= cells * X_SPARSE_TENTHS);
@@ -1050,7 +1078,7 @@ fn x_scan_byte_equals_ncbi_scan_on_letters_past_the_alphabet() {
         .map(|_| (0..300).map(|_| AMINO[rng.below(AMINO.len())]).collect())
         .collect();
     let lookup = lookup_for(&queries, 11);
-    let presence = x_build_presence(&lookup);
+    let presence = x_build_presence(&lookup, false);
     let longest = lookup.longest_chain.max(1) as usize;
     let mut compared = 0usize;
     for top_only in [true, false] {
@@ -1105,7 +1133,7 @@ fn scan_once(
 #[should_panic(expected = "negative subject scan offset")]
 fn x_scan_byte_stops_on_a_negative_range() {
     let lookup = lookup_for(&[b"MKTAYIAKQRQISFVKSHFSRQ".to_vec()], 11);
-    let presence = x_build_presence(&lookup);
+    let presence = x_build_presence(&lookup, false);
     scan_once(&lookup, &presence, &[1u8; 10], (-1, 3));
 }
 
@@ -1113,7 +1141,7 @@ fn x_scan_byte_stops_on_a_negative_range() {
 #[should_panic(expected = "subject scan range exceeds subject slice")]
 fn x_scan_byte_stops_on_a_range_past_the_subject() {
     let lookup = lookup_for(&[b"MKTAYIAKQRQISFVKSHFSRQ".to_vec()], 11);
-    let presence = x_build_presence(&lookup);
+    let presence = x_build_presence(&lookup, false);
     scan_once(&lookup, &presence, &[1u8; 10], (0, 8));
 }
 
@@ -1126,9 +1154,47 @@ fn x_scan_byte_stops_on_a_range_past_the_subject() {
 fn x_scan_byte_stops_on_presence_bytes_of_a_larger_table() {
     let query = b"MKTAYIAKQRQISFVKSHFSRQ".to_vec();
     let lookup = lookup_for(std::slice::from_ref(&query), 11);
-    let presence = x_build_presence(&lookup);
+    let presence = x_build_presence(&lookup, false);
     let mut compact = lookup_for(&[query], 11);
-    let _rank = crate::algorithm::tblastx::x_scan_bf::x_compact(&mut compact);
+    let _rank = x_compact(&mut compact);
     assert!(compact.backbone.len() < lookup.backbone.len());
     scan_once(&compact, &presence, &[0u8; 10], (0, 7));
+}
+
+// No NCBI counterpart: a compacted table's bytes name cells by rank, so they are refused for a table
+// of the full backbone, and a compacted table takes no other table's bytes (`XByteTable::new`,
+// `compact`).
+#[test]
+fn presence_bytes_of_the_other_layout_or_table_are_refused() {
+    let query = b"MKTAYIAKQRQISFVKSHFSRQ".to_vec();
+    let lookup = lookup_for(std::slice::from_ref(&query), 11);
+    let full = x_build_presence(&lookup, false);
+    let compacted = |query: &[u8]| {
+        let mut compact = lookup_for(&[query.to_vec()], 11);
+        let rank = x_compact(&mut compact);
+        let presence = x_build_presence(&compact, true);
+        (compact, rank, presence)
+    };
+    let (compact, rank, presence) = compacted(&query);
+    let (_, _, other) = compacted(&query[..12]);
+    let refused =
+        |make: &dyn Fn()| std::panic::catch_unwind(std::panic::AssertUnwindSafe(make)).is_err();
+    assert!(!refused(&|| {
+        XByteTable::new(&lookup, &full);
+    }));
+    assert!(!refused(&|| {
+        XByteTable::compact(&compact, &rank, &presence);
+    }));
+    assert!(refused(&|| {
+        XByteTable::new(&lookup, &presence);
+    }));
+    assert!(refused(&|| {
+        XByteTable::compact(&compact, &rank, &full);
+    }));
+    assert!(refused(&|| {
+        XByteTable::compact(&compact, &rank, &other);
+    }));
+    assert!(refused(&|| {
+        XByteTable::compact(&compact, &rank[1..], &presence);
+    }));
 }

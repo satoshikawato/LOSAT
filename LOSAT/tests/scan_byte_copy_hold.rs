@@ -6,16 +6,17 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127
 //! The switches are in the strict set (on unless they are `0`) and act in the vector forms of the
 //! scan, on x86-64 CPUs with AVX2 and POPCNT, on little-endian aarch64 and on wasm32 (tblastn's
-//! units, blastx's direct seed loop, and but for aarch64 tblastx's group tables of the full
-//! backbone). Their copies give the pairs, the return value and `s_range` of `=0` on every call
+//! units, blastx's direct seed loop, tblastx's compacted group tables, those of short queries, and
+//! but for aarch64 its group tables of the full backbone). Their copies give the pairs, the return value and `s_range` of `=0` on every call
 //! (the lib tests `the_copy_stage_equals_ncbis_statements_at_every_exit` and
 //! `x_scan_byte_equals_ncbi_scan_on_random_subjects`), so the property under test is that the
-//! report and the messages do not depend on it: tblastn, tblastx (the standard code and gencode 4)
+//! report and the messages do not depend on it: tblastn, tblastx (a long query with the standard code
+//! and gencode 4, and a short one; also without the scan on presence bytes, `LOSAT_X_TBXSCANBYTE=0`)
 //! and blastx (a short query, which the direct loop scans by default, and a long one with
 //! `LOSAT_X_BXDIAG=0`, which makes the direct loop scan every subject), at 1 and 2 threads. Where
-//! the CPU has the vector forms, the blastx runs and on x86-64 the tblastx runs must have scanned on
-//! presence bytes (`LOSAT_X_REACH`), so the two-step copy ran (on aarch64 the tblastx runs must
-//! not); tblastn takes the scan on presence bytes for every table there
+//! the CPU has the vector forms, the blastx runs, tblastx's run of the short query and on x86-64 those of
+//! the long one must have scanned on presence bytes (`LOSAT_X_REACH`), so the two-step copy ran (on
+//! aarch64 tblastx's runs of the long query must not); tblastn takes the scan on presence bytes for every table there
 //! (`tests/tblastn_scan_byte.rs` `the_two_step_copy_changes_no_report` counts its calls). On other
 //! CPUs every arm runs the copy before. That reports equal NCBI's is the business of the programs'
 //! fixtures. A build without the `parallel` feature runs the one-thread cases only.
@@ -23,7 +24,7 @@
 //! The proteins are the first 30 of AP027131 (tblastn's queries) and its first 150 (blastx's
 //! subjects); the nucleotide sequences are the first 60,000 bases of AP027133 (tblastn's
 //! subject), bases 10,000-30,000 of AP027131 and 20,000-60,000 of AP027133 (tblastx), and bases
-//! 4,000-4,300 and the first 30,000 of AP027131 (blastx's queries).
+//! 4,000-4,300 (also tblastx's short query) and the first 30,000 of AP027131 (blastx's queries).
 
 use std::path::PathBuf;
 
@@ -32,6 +33,9 @@ use crate::support::{LosatCommand, Reach, Run, TempPath};
 
 /// The copy on counts, and the copy on held pointers that tests every cell.
 const OFF: [(&str, &str); 2] = [("LOSAT_X_COPYHOLD", "0"), ("LOSAT_X_COPYTWO", "0")];
+
+/// tblastx's scans before the one on presence bytes.
+const TBLASTX_OFF: (&str, &str) = ("LOSAT_X_TBXSCANBYTE", "0");
 
 /// Writes the letters `from..to` of a one-record FASTA file into `path`, as a record of 60 letters
 /// per line.
@@ -160,6 +164,12 @@ fn reports_do_not_depend_on_the_held_copy() {
             Some("LOSAT_X_TBXSCANBYTE"),
         ),
         (
+            "tblastx",
+            vec!["-query", &short, "-subject", &tblastx_subject],
+            vec![],
+            Some("LOSAT_X_TBXSCANBYTE"),
+        ),
+        (
             "blastx",
             vec!["-query", &short, "-subject", &subjects],
             vec![],
@@ -186,11 +196,13 @@ fn reports_do_not_depend_on_the_held_copy() {
             assert!(!on.stdout.is_empty(), "{case}: no hits");
             if let Some(switch) = switch.filter(|_| vector_forms()) {
                 // tblastx's tables of the full backbone keep NCBI's loop on aarch64.
-                let taken = *program != "tblastx" || cfg!(target_arch = "x86_64");
+                let long = *program == "tblastx" && case_args.contains(&&*tblastx_query);
+                let taken = !long || cfg!(target_arch = "x86_64");
                 let (reached, _) = on_reach.sides(switch);
                 assert_eq!(reached, taken, "{case}: the scan on presence bytes ran");
             }
-            for off in OFF {
+            let before = (*program == "tblastx").then_some(TBLASTX_OFF);
+            for off in OFF.into_iter().chain(before) {
                 let mut env_off = env.clone();
                 env_off.push(off);
                 let case = format!("{case} {}=0", off.0);

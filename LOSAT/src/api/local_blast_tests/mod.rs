@@ -23,6 +23,7 @@ mod stop;
 mod stop_blastn;
 mod stop_blastp;
 mod stop_blastx;
+mod stop_deltablast;
 mod stop_psiblast;
 mod stop_report;
 mod stop_rpsblast;

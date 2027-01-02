@@ -108,11 +108,11 @@ impl Case {
     }
 
     /// The case with one more query before its own, which the search warns of: unknown letters
-    /// alone, which find nothing, or for psiblast, which ends with an error at such a query, its
-    /// first query with an `O`.
+    /// alone, which find nothing, or for psiblast and deltablast, which end with an error at such a
+    /// query, its first query with an `O`.
     pub(super) fn after_query_with_warning(mut self) -> Self {
         let letters = match self.program {
-            Program::Psiblast => {
+            Program::Psiblast | Program::Deltablast => {
                 let mut letters = self.query[0].seq().to_vec();
                 letters[10] = b'O';
                 letters
@@ -147,7 +147,7 @@ impl Case {
     fn has_protein_subjects(&self) -> bool {
         matches!(
             self.program,
-            Program::Blastp | Program::Blastx | Program::Psiblast
+            Program::Blastp | Program::Blastx | Program::Psiblast | Program::Deltablast
         )
     }
 

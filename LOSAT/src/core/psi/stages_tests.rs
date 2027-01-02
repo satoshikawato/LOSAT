@@ -7,6 +7,7 @@ use crate::core::psi::{
     create_pssm_with_diagnostics, KarlinBlk, PsiDiagnosticsRequest, PsiMsa, PsiMsaCell, PsiScoreBlk,
 };
 use crate::utils::matrix::{protein_score, BLAST_SCORE_MIN};
+use crate::utils::stop::Stop;
 
 const PURGE_TEST_QUERY_LENGTH: usize = 232;
 
@@ -113,7 +114,7 @@ fn non_identical_high_scoring_residue(res: u8) -> u8 {
 fn purge_removes_a_self_hit() {
     let msa = aligned_msa(&[&PURGE_TEST_QUERY, &PURGE_TEST_QUERY]);
     let mut packed = PackedMsa::new(msa);
-    purge_biased_segments(&mut packed);
+    purge_biased_segments(&mut packed, Stop::NONE);
     assert!(packed.use_sequence[K_QUERY_INDEX]);
     assert!(!packed.use_sequence[1]);
 }
@@ -123,7 +124,7 @@ fn purge_removes_a_self_hit() {
 #[test]
 fn purge_removes_a_duplicate_hit() {
     let mut packed = PackedMsa::new(duplicate_hit_msa());
-    purge_biased_segments(&mut packed);
+    purge_biased_segments(&mut packed, Stop::NONE);
     assert!(!packed.use_sequence[2]);
     assert!(packed.use_sequence[K_QUERY_INDEX]);
     assert!(packed.use_sequence[K_QUERY_INDEX + 1]);
@@ -140,7 +141,7 @@ fn purge_removes_a_near_identical_hit() {
         assert!(cell.letter > 0);
     }
     let mut packed = PackedMsa::new(msa);
-    purge_biased_segments(&mut packed);
+    purge_biased_segments(&mut packed, Stop::NONE);
     assert!(!packed.use_sequence[2]);
     assert!(packed.use_sequence[K_QUERY_INDEX]);
     assert!(packed.use_sequence[K_QUERY_INDEX + 1]);
@@ -226,7 +227,7 @@ fn a_region_unaligned_to_the_query_keeps_the_matrix_scores() {
     let sbp = blosum62();
 
     let mut packed = PackedMsa::new(input);
-    purge_biased_segments(&mut packed);
+    purge_biased_segments(&mut packed, Stop::NONE);
     assert!(packed.use_sequence[K_QUERY_INDEX]);
     assert!(packed.use_sequence[1]);
     assert!(packed.use_sequence[2]);
@@ -263,7 +264,7 @@ fn a_region_unaligned_to_the_query_keeps_the_matrix_scores() {
     }
 
     let mut seq_weights = SequenceWeights::new(msa.num_seqs, length);
-    compute_sequence_weights(&msa, &aligned_blocks, false, &mut seq_weights).unwrap();
+    compute_sequence_weights(&msa, &aligned_blocks, false, &mut seq_weights, Stop::NONE).unwrap();
     let column_weight = |pos: usize| -> f64 {
         (0..BLASTAA_SIZE)
             .filter(|&res| res != ncbistdaa::X as usize)
@@ -324,7 +325,7 @@ fn a_region_unaligned_to_the_query_keeps_the_matrix_scores() {
 fn the_query_alone_has_no_aligned_blocks() {
     let msa = aligned_msa(&[&PURGE_TEST_QUERY, &PURGE_TEST_QUERY]);
     let mut packed = PackedMsa::new(msa);
-    purge_biased_segments(&mut packed);
+    purge_biased_segments(&mut packed, Stop::NONE);
     assert!(packed.use_sequence[K_QUERY_INDEX]);
     assert!(!packed.use_sequence[1]);
     let mut msa = Msa::new(&packed);

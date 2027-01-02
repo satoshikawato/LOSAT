@@ -13,14 +13,21 @@ use crate::lib_child_support;
 
 /// The library's programs that search sequences, each with the options of its searches here
 /// (rpsblast's reports are blastp's code: `stop_rpsblast.rs`).
-const PROGRAMS: [(Program, &[&str]); 6] = [
+const PROGRAMS: [(Program, &[&str]); 7] = [
     (Program::Blastn, &["-task", "blastn"]),
     (Program::Blastp, &[]),
     (Program::Blastx, &[]),
     (Program::Tblastn, &[]),
     (Program::Tblastx, &[]),
     (Program::Psiblast, &["-num_iterations", "2"]),
+    (Program::Deltablast, &["-rpsdb", DOMAINS]),
 ];
+
+/// deltablast's domain database, whose first domain hit posts the warning of a UTF8String title.
+const DOMAINS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/db_search/delta/deltatest_utf8"
+);
 
 /// Two queries of one batch and twelve subjects or more that both queries find.
 fn case(program: Program) -> Case {
@@ -71,8 +78,13 @@ fn case(program: Program) -> Case {
             slices(&sequences)
         }
         _ => {
-            // Relatives of the two queries, each a piece of one protein.
-            let protein = proteins("PemoMJNVA.faa")
+            // Relatives of the two queries, each a piece of one protein (for deltablast a serpin,
+            // which has a domain).
+            let file = match program {
+                Program::Deltablast => "../db_search/delta/q_serpin.faa",
+                _ => "PemoMJNVA.faa",
+            };
+            let protein = proteins(file)
                 .into_iter()
                 .max_by_key(Vec::len)
                 .expect("a protein");
@@ -115,8 +127,8 @@ fn ends_at(
     }
 }
 
-/// Whether `program` follows NCBI's loads of the reported subjects by their Seq-ids: TBLASTN and
-/// PSI-BLAST. The others show each hit as the sequence that it is aligned to
+/// Whether `program` follows NCBI's loads of the reported subjects by their Seq-ids: TBLASTN,
+/// PSI-BLAST and DELTA-BLAST. The others show each hit as the sequence that it is aligned to
 /// (`ParsedSubject::into_own`) and look none up.
 fn walks_loads(program: Program) -> bool {
     !matches!(
@@ -192,7 +204,9 @@ fn a_stop_after_the_search_ends_each_step_of_the_reports() {
                             run_collect(&search, case.inputs().stop(signal), case.formats).map(drop)
                         },
                     );
-                    if database && walks_loads(program) && program != Program::Psiblast {
+                    // (The results of a round take the walk of one answer.)
+                    let rounds = matches!(program, Program::Psiblast | Program::Deltablast);
+                    if database && walks_loads(program) && !rounds {
                         let name = format!("{name}, two formats");
                         ends_at(&mut wrong, &name, threads, UNORDERED, &|signal| {
                             run_collect(&search, case.inputs().stop(signal), &["0", "6"]).map(drop)
@@ -472,10 +486,11 @@ fn a_stopped_call_writes_no_diagnostics_after_the_stop() {
                     let (result, cut, late) = write(&StopSignal::at_path(path));
                     assert_eq!(result, Err(Error::Stopped), "{name} at {path}");
                     // What a call of two formats posted before the stop, and gives after it:
-                    // BLASTX the first batch's warning with that batch, the others none before
-                    // the first report (BLASTN holds it then, and would write it at the stop).
-                    let before =
-                        outfmts.len() > 1 && (*path == "writes" || program == Program::Blastx);
+                    // BLASTX the first batch's warning with that batch, DELTA-BLAST that of its
+                    // domain search, the others none before the first report (BLASTN holds it
+                    // then, and would write it at the stop).
+                    let early = matches!(program, Program::Blastx | Program::Deltablast);
+                    let before = outfmts.len() > 1 && (*path == "writes" || early);
                     if (late > 0 && !before) || !whole.starts_with(&cut) {
                         let cut = String::from_utf8_lossy(&cut);
                         wrong.push(format!("{name} at {path}: {late} late writes, {cut:?}"));

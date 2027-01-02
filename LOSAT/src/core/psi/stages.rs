@@ -9,6 +9,7 @@ use super::{
 use crate::stats::karlin_calc::{compute_karlin_params_ungapped, ScoreFreqProfile};
 use crate::utils::glibc_fma_libm::GlibcLibm;
 use crate::utils::matrix::{ncbistdaa, BLASTAA_SIZE, BLAST_SCORE_MIN};
+use crate::utils::stop::Stop;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:55-61
 const K_PSI_NEAR_IDENTICAL: f64 = 0.94;
@@ -239,11 +240,18 @@ impl InternalPssm {
 // ---------------------------------------------------------------------------------------------
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:947-988
-pub(super) fn purge_biased_segments(msa: &mut PackedMsa) {
+/// With many rows of a long query each of the later passes takes long: it looks at `stop`, and
+/// leaves the rows once the caller asked (`compute_sequence_weights` then ends the engine).
+pub(super) fn purge_biased_segments(msa: &mut PackedMsa, stop: Stop<'_>) {
     for s in K_QUERY_INDEX + 1..msa.num_seqs + 1 {
         purge_similar_alignments(msa, K_QUERY_INDEX, s, K_PSI_IDENTICAL);
     }
     for i in 1..msa.num_seqs + 1 {
+        if stop.asked() {
+            return;
+        }
+        #[cfg(test)]
+        stop.note("PSSM purge");
         let mut j = 1;
         while i + j < msa.num_seqs + 1 {
             purge_similar_alignments(msa, j, i + j, K_PSI_NEAR_IDENTICAL);
@@ -536,15 +544,23 @@ fn compute_aligned_region_lengths(msa: &Msa, aligned_blocks: &mut AlignedBlock) 
 // `last_calc_pos` is set to `pos` just before the test, so it always differs from one less than
 // `pos`: the test always holds and the weights are computed at every position: the `else` branch is
 // never taken. Without the structure group compatibility mode, `kExpectedNumMatchingSeqs` is 1.
+/// The engine's longest stage (the query's length by that of its alignments by the rows), with a
+/// look before each position: [`PsiError::Stopped`] once the caller asked to stop.
 pub(super) fn compute_sequence_weights(
     msa: &Msa,
     aligned_blocks: &AlignedBlock,
     nsg_compatibility_mode: bool,
     seq_weights: &mut SequenceWeights,
+    stop: Stop<'_>,
 ) -> Result<(), PsiError> {
     let expected_num_matching_seqs = expected_matching_seqs(nsg_compatibility_mode);
     let mut aligned_seqs: Vec<usize> = Vec::with_capacity(msa.num_seqs + 1);
     for pos in 0..msa.query_length {
+        if stop.asked() {
+            return Err(PsiError::Stopped);
+        }
+        #[cfg(test)]
+        stop.note("PSSM weights");
         if aligned_blocks.size[pos] == 0 || msa.num_matching_seqs[pos] <= expected_num_matching_seqs
         {
             continue;

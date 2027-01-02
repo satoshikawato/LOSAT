@@ -470,8 +470,10 @@ pub(crate) fn pssm_from_msa(
         },
         sbp.as_ref(),
         PsiDiagnosticsRequest::new_ex(scoring.save_ascii_pssm),
-    )
-    .map_err(|error| match error {
+    );
+    // (The engine of a stopped call ends early.)
+    crate::utils::stop::check()?;
+    let pssm = pssm.map_err(|error| match error {
         PsiError::NoMatrixFrequencyData => anyhow::anyhow!(
             "-in_msa with -matrix {} is not supported by LOSAT's PSIBLAST (NCBI BLAST+ 2.17.0 stops with a crash: the matrix has no frequency ratios)",
             scoring.engine_matrix_name().to_ascii_uppercase()

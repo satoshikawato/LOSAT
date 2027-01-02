@@ -17,6 +17,7 @@ mod stages;
 pub(crate) use cd_stages::{create_pssm_from_cdd, validate_cd_msa, CdCell, CdColumn, PsiCdMsa};
 
 use crate::utils::matrix::BLASTAA_SIZE;
+use crate::utils::stop::Stop;
 
 /// One cell of the multiple sequence alignment (`PSIMsaCell`).
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_psi.h:49-53
@@ -195,6 +196,9 @@ pub(crate) enum PsiError {
     ScalingUndefined,
     /// `PSIERR_BADPROFILE`: a conserved domain's column that is not valid (`_PSIValidateCdMSA`).
     BadProfile,
+    /// The library call's caller asked to stop: a caller of the engine `check`s before it reads
+    /// the engine's answer (`utils::stop::check`), so no run ends with it.
+    Stopped,
 }
 
 /// The `PSIBlastOptions` that the engine's stages read besides the pseudocount: the options of the
@@ -242,9 +246,11 @@ pub(crate) fn create_pssm_with_options(
     sbp: Option<&PsiScoreBlk>,
     request: PsiDiagnosticsRequest,
 ) -> Result<PsiPssm, PsiError> {
+    let signal = crate::utils::stop::current();
+    let stop = Stop::of(&signal);
     let mut msa = {
         let mut packed = stages::PackedMsa::new(msa);
-        stages::purge_biased_segments(&mut packed);
+        stages::purge_biased_segments(&mut packed, stop);
         stages::Msa::new(&packed)
     };
     let query_length = msa.query_length;
@@ -264,6 +270,7 @@ pub(crate) fn create_pssm_with_options(
         &aligned_block,
         options.nsg_compatibility_mode,
         &mut seq_weights,
+        stop,
     )?;
     let Some(sbp) = sbp else {
         return Err(PsiError::NoMatrixFrequencyData);

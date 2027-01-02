@@ -10,7 +10,7 @@ use std::path::Path;
 
 use super::stop_support::{step, stop_everywhere, watched, Case};
 use super::support::temp_path;
-use crate::api::{run_batches, run_collect, validate, Error, Program, Search, StopSignal};
+use crate::api::{run_batches, run_collect, validate, Error, Inputs, Program, Search, StopSignal};
 use crate::utils::random_tests::Random;
 
 const LETTERS: &[u8; 20] = b"ACDEFGHIKLMNPQRSTVWY";
@@ -300,4 +300,37 @@ fn a_stopped_query_gives_no_part_of_its_rounds() {
             step();
         }
     });
+}
+
+/// The PSSM of `-in_msa`, which the same engine makes before the first round: a stop in it ends the
+/// call before any search.
+#[test]
+fn a_stop_in_the_pssm_of_an_alignment_starts_no_search() {
+    watched(
+        "a_stop_in_the_pssm_of_an_alignment_starts_no_search",
+        || {
+            let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/msa");
+            let msa = folder.join("ps6_b_db_0.aln");
+            let subject = case(1).subject;
+            let search = search(1, &[]);
+            let call = |signal: &StopSignal| {
+                let result = run_collect(&search, Inputs::msa(&msa, &subject).stop(signal), &["6"]);
+                step();
+                result.map(drop)
+            };
+            let counting = StopSignal::at_look(0);
+            assert_eq!(call(&counting), Ok(()));
+            for path in ["PSSM purge", "PSSM weights"] {
+                let signal = StopSignal::at_path(path);
+                assert_eq!(call(&signal), Err(Error::Stopped), "{path}");
+                let [all, stopped] = [&counting, &signal].map(|signal| signal.times(path));
+                assert!(all > 1 && stopped == 1, "{stopped} of {all} {path}");
+                let [all, stopped] = [&counting, &signal].map(|signal| signal.times("PSSM"));
+                assert!(
+                    all > 0 && stopped == 0,
+                    "{path}: {stopped} of {all} searches"
+                );
+            }
+        },
+    );
 }

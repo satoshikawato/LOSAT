@@ -679,8 +679,11 @@ pub(crate) fn query_pssm<'s>(
         ));
     }
     let pssm =
-        psi::create_pssm_with_diagnostics(msa, request.pseudocount, &sbp, request.diagnostics())
-            .map_err(|error| crate::blastinput::app::engine_error(error_code_to_string(error)))?;
+        psi::create_pssm_with_diagnostics(msa, request.pseudocount, &sbp, request.diagnostics());
+    // (The engine of a stopped call ends early.)
+    crate::utils::stop::check()?;
+    let pssm =
+        pssm.map_err(|error| crate::blastinput::app::engine_error(error_code_to_string(error)))?;
     let object = (request.asn_path.is_some() || archive).then(|| {
         std::sync::Arc::new(pssm_with_parameters(
             &pssm,
@@ -954,6 +957,8 @@ pub(crate) fn error_code_to_string(error: PsiError) -> &'static str {
         // makeprofiledb refuses the PSSM before this text is written.
         PsiError::ScalingUndefined => "The scaling of the PSSM leaves defined behaviour",
         PsiError::BadProfile => "Errors in conserved domain profile",
+        // (A stopped call ends before this text is written, `query_pssm`.)
+        PsiError::Stopped => crate::utils::stop::Stopped::MESSAGE,
     }
 }
 

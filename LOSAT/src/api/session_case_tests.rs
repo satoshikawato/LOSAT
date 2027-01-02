@@ -556,6 +556,27 @@ fn a_call_of_rpstblastn_after_a_stopped_one_is_as_alone() {
     a_call_over_profiles_after_a_stopped_one(Program::Rpstblastn, "fasta/rps/ps15n.fna", test);
 }
 
+/// `a_call_after_a_stopped_one_is_as_alone` of deltablast, whose session also keeps the domain
+/// database that a call opened (`DeltaRun`'s `drop`), whether the call was stopped or not.
+#[test]
+fn a_call_of_deltablast_after_a_stopped_one_is_as_alone() {
+    let test = "a_call_of_deltablast_after_a_stopped_one_is_as_alone";
+    if !in_child(module_path!(), test, &[]) {
+        return;
+    }
+    let database = tests_path("db_search/delta/dbs");
+    let domains = tests_path("db_search/delta/deltatest");
+    let query = records(Program::Deltablast, "db_search/delta/q_two.faa");
+    watched(test, || {
+        for (rounds, threads) in [("1", "1"), ("2", "3")] {
+            let argv = ["-rpsdb", text(&domains), "-num_iterations", rounds];
+            let argv = [&argv[..], &["-show_domain_hits", "-num_threads", threads]].concat();
+            let search = validate(Program::Deltablast, &argv).unwrap();
+            stop_first_calls(Program::Deltablast, &search, text(&database), &query);
+        }
+    });
+}
+
 /// The stops of `a_call_after_a_stopped_one_is_as_alone` for `search` of `program`: `query`
 /// against `database`.
 fn stop_first_calls(program: Program, search: &Search, database: &str, query: &[FastaRecord]) {
@@ -576,6 +597,21 @@ fn stop_first_calls(program: Program, search: &Search, database: &str, query: &[
     step();
     assert_eq!(counted.as_ref(), Ok(&whole), "{case}: nobody asks");
     let looks = counting.looks();
+    // What two whole calls open: deltablast's first its domain database, which the session keeps,
+    // and each the report of `-show_domain_hits`.
+    let mut session = open();
+    let [before, _] = counts();
+    for _ in 0..2 {
+        let call = session.run_collect(Queries::new(query), &FORMATS);
+        step();
+        assert_eq!(call.as_ref(), Ok(&whole), "{case}: a whole call");
+    }
+    let openings = counts()[0] - before;
+    drop(session);
+    assert!(
+        openings == 0 || program == Program::Deltablast,
+        "{case}: {openings} openings"
+    );
     // Every look of a small call, else at most 60 of them, and the first two of each path.
     let mut at: Vec<_> = (1..=looks).step_by(looks.div_ceil(60)).collect();
     let took = counting.took();
@@ -599,7 +635,11 @@ fn stop_first_calls(program: Program, search: &Search, database: &str, query: &[
         let next = session.run_collect(Queries::new(query), &FORMATS);
         step();
         assert_eq!(next.as_ref(), Ok(&whole), "{case}: after look {at}");
-        assert_eq!(counts()[0], opened, "{case}: the database stays open");
+        let opened = counts()[0] - opened;
+        assert!(
+            opened <= openings,
+            "{case}: {opened} openings with a stop at look {at}, {openings} without"
+        );
     }
     assert!(stopped > 2, "{case}: {stopped} stops of {looks} looks");
 

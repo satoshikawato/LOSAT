@@ -171,7 +171,7 @@ fn stored_letters_read_as_the_records_letters() {
     let titles: [Arc<[u8]>; 1] = [Arc::from(&b"p01 first"[..])];
     let listed = ShownSubjects::Listed {
         subjects: &subjects,
-        titles: &titles,
+        titles: &crate::report::subject_titles::SubjectTitle::texts(&titles),
     };
     let shown = ShownSubjects::Records(&records);
     assert_eq!(listed.title(0), shown.title(0));

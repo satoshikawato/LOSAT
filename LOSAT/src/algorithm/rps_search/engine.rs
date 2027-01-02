@@ -62,6 +62,10 @@ pub struct RpsSearch {
     /// Where NCBI looks for the file of an `.aux` matrix name that its tables do not have
     /// (rpsblast and the domain search; rpstblastn's comes with its database).
     pub(crate) matrix_search: crate::blastinput::ncbi_environment::MatrixSearch,
+    /// The matrix and gap costs that the reports and the requests of the archive and of the search
+    /// strategy show: the last volume's (`DatabaseScorings::last`), of both programs. The
+    /// search's own are each volume's (`UnitScoring`).
+    pub(crate) shown: super::scoring::RpsScoring,
 }
 
 /// The contexts of a translated query.
@@ -142,8 +146,10 @@ pub(crate) struct RpsFrame<'a> {
     /// The letters between two sentinels as searched (SEG, lower-case masks,
     /// `Blast_MaskUnsupportedAA`); a frame without letters is two sentinels.
     pub(crate) aa_seq: &'a [u8],
-    /// The letters as read (between two sentinels) where the searched ones differ: the reports'
-    /// identities count on them (`traceback::formatter_identities`).
+    /// The letters as read (between two sentinels) where the searched ones differ and the HSPs'
+    /// identities are counted on them again (`traceback::formatter_identities`): rpsblast's
+    /// reports read that count. rpstblastn gives none: BLASTX's reports, which write its results,
+    /// count the identities on their rows.
     pub(crate) aa_seq_nomask: Option<&'a [u8]>,
     /// Whether its Karlin-Altschul parameters exist (an invalid context gets no HSP: its cutoffs
     /// are `INT4_MAX`, blast_parameters.c:916-919).
@@ -230,7 +236,7 @@ pub(crate) struct RpsRun<'a> {
     /// hit cutoff with sum statistics (`sum_stats_cutoffs`) and of the traceback's set-up
     /// (`traceback_set_ups`) is the batch's.
     pub(crate) batches: &'a [usize],
-    /// The matrix of the volumes' `.aux` (`RpsScoring`).
+    /// The matrix of the volume's `.aux` (`UnitScoring`).
     pub(crate) matrix: crate::config::ScoringMatrix,
     /// `kbp_gap_std`: the table's values of the `.aux` matrix and gap costs.
     pub(crate) gapped: KarlinParams,
@@ -1344,13 +1350,14 @@ impl RpsWorkers {
 }
 
 /// What the RPS searches of one database keep from search to search (series PR, item PS13a:
-/// deltablast's domain search searches each query batch of its run, `blast_engine::delta_hooks`):
-/// the set-up of the volumes, which checks each volume's files at its first search only
-/// (`RpsVolumeSetup::open`). Worker scratches (`RpsWorkers`) live only for the duration of each
-/// RPS search and are dropped before the main `-db` search or report prefetch, matching NCBI's
-/// `x_FindDomainHits` lifetime. The volumes' mappings are each search's own, as NCBI maps the
-/// files for each search (`CSetupFactory::CreateRpsStructures`): their pages leave the resident
-/// set when the search ends.
+/// deltablast's domain search searches each query batch of its run, `blast_engine::delta_hooks`;
+/// rpstblastn each window of query batches; the library's batches and sessions both RPS programs):
+/// the set-up of the volumes, which keeps what the searches have checked of each volume's files
+/// until one of them changes (`RpsVolumeSetup::open`). Worker scratches (`RpsWorkers`) live only
+/// for the duration of each RPS search and are dropped before the main `-db` search or report
+/// prefetch, matching NCBI's `x_FindDomainHits` lifetime. The volumes' mappings are each search's
+/// own, as NCBI maps the files for each search (`CSetupFactory::CreateRpsStructures`): their pages
+/// leave the resident set when the search ends.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-83
 #[derive(Default)]

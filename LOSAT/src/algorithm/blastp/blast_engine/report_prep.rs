@@ -2035,7 +2035,7 @@ pub(super) fn prefetch_reported_subjects(
         );
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
-    // `db_subject::RunLoads`)
+    // `db_subject::HitLoads::reaches`)
     // A report whose load ends the run ends NCBI's application there: no batch after it is
     // prefetched or read one by one, so a stop of a later batch's prefetch is never reached
     // (`HitLoads::reaches`; review 3 of line DBID pfoff-3, N1). The writer ends the run at that
@@ -2717,7 +2717,7 @@ fn held_title_end(
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
-// `db_subject::RunLoads`)
+// `db_subject::HitLoads::reaches`)
 /// LOSAT's held refusal of a read of the batch of the first query `refused_batch`
 /// (`held_title_end`), where the run of a format of the call reaches that batch: before any byte,
 /// as a refusal of the reads of the call's first batch (`CallTitles::titles`). The run of an
@@ -4981,7 +4981,7 @@ fn check_answer_reports(
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
-// `db_subject::RunLoads`)
+// `db_subject::HitLoads::reaches`)
 /// LOSAT's refusal of the listed titles `titles` that the reports `reported_lists` read as
 /// `title_reads`, as NCBI's run reads each subject (`shared::RunReads` of the answer's walk and
 /// batches, the one form of TBLASTN's, TBLASTX's, BLASTP's and psiblast's checks; line RG-XT item
@@ -5784,9 +5784,10 @@ impl<'p, 'a, 'o> GeneratedIdCheck<'p, 'a, 'o> {
 /// one place that makes them), after its recount (`recount_of_call` of its final lists
 /// `hit_lists`, `letters` and `searched_other_letters` as there): what every reader of the call's
 /// counts reads (`ReportValues::engine_counts`), the holders' recount adding to them
-/// (`HeldLetters::recounted`).
+/// (`HeldLetters::recounted`). An RPS search (`rps`) replaced counts of its own before
+/// (`EngineCounts::take_replaced`).
 pub(super) fn recounted_call_counts(
-    phi: bool,
+    (phi, rps): (bool, bool),
     hit_lists: &mut [Option<BlastpHitList>],
     letters: (
         ShownQueries<'_>,
@@ -5796,6 +5797,9 @@ pub(super) fn recounted_call_counts(
     searched_other_letters: bool,
 ) -> EngineCounts {
     let mut engine_counts = EngineCounts::of_call(phi);
+    if rps {
+        engine_counts.take_replaced(hit_lists);
+    }
     recount_of_call(
         phi,
         hit_lists,
@@ -8095,7 +8099,7 @@ pub(super) fn report_values<'a>(
         || args.shown_matrix() != args.scoring.matrix;
     let recounted = |hit_lists: &mut [Option<BlastpHitList>]| {
         recounted_call_counts(
-            setup.phi.is_some(),
+            (setup.phi.is_some(), args.rps_search.is_some()),
             hit_lists,
             (
                 ShownQueries::of(query_records, args, setup.phi),

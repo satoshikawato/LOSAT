@@ -18,11 +18,11 @@ Length=240
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-later                                                                 444     5e-129
+                                                                      444     5e-129
 
 
-> later
-Length=240
+>Subject_9 
+Length=1350
 
  Score = 444 bits (240),  Expect = 5e-129
  Identities = 240/240 (100%), Gaps = 0/240 (0%)

@@ -61,20 +61,7 @@ fn the_appends_bounds_keep_the_records_doubling_inside_isize() {
     }
 }
 use crate::utils::matrix::ncbistdaa;
-
-// A small deterministic generator (xorshift64).
-pub(super) struct XorShift(pub(super) u64);
-
-impl XorShift {
-    pub(super) fn below(&mut self, n: usize) -> usize {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.0 = x;
-        (x % n as u64) as usize
-    }
-}
+use crate::utils::random_tests::Random;
 
 // NCBISTDAA letters inside the 15-letter compressed alphabet and outside it (NULLB, X, U, *, O).
 pub(super) const LETTERS: [u8; 23] = [
@@ -89,7 +76,7 @@ pub(super) const FEW_LETTERS: [u8; 4] = [ncbistdaa::A, ncbistdaa::L, ncbistdaa::
 // compressed alphabet, and every range of letters (all, none, one, any run).
 #[test]
 fn word_cells_of_a_range_of_last_letters_are_the_words_cells_there() {
-    let mut rng = XorShift(0x6a09_e667_f3bc_c908);
+    let mut rng = Random::xorshift(0x6a09_e667_f3bc_c908);
     let mut seen = [0usize; 3];
     for (word_size, matrix, thresholds) in [
         (5usize, ScoringMatrix::Blosum62, &[1100, 1930, 0][..]),
@@ -152,10 +139,10 @@ fn word_cells_of_a_range_of_last_letters_are_the_words_cells_there() {
     assert!(seen.iter().all(|&n| n > 100), "cases seen {seen:?}");
 }
 
-// LOSAT_X_CLUTPAIRS: every matrix of NCBI's with a compressed matrix has a pair table for each
-// compressed alphabet (its letters' sums fit the rows' i16); a row's merge gives the pairs in
-// the order of the stable sort by sum, and `emit` the cells of the pairs of each key that a
-// scan of the sorted pairs gives, at the ends of i32 too.
+// Every matrix of NCBI's with a compressed matrix has a pair table for each compressed alphabet
+// (its letters' sums fit the rows' i16); a row's merge gives the pairs in the order of the stable
+// sort by sum, and `emit` the cells of the pairs of each key that a scan of the sorted pairs gives,
+// at the ends of i32 too.
 #[test]
 fn pair_tables_hold_every_matrix() {
     for word_size in [5usize, 6, 7] {
@@ -234,14 +221,83 @@ fn pair_tables_hold_every_matrix() {
     }
 }
 
-// LOSAT_X_CLUTPAIRS: the cells of an offset with the pair table are those of the loops of
-// `add_word_hits` (`for_each_word`, and `for_each_word_in` for runs of last letters: the
-// parallel builder's waves, `neighbors_below_last_paired`), each once, for word sizes 5 to 7,
-// every matrix, thresholds from few neighbors to all words (i32::MIN: keys past i16), and words
-// with letters outside the compressed alphabet.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1075-1121 and :1019-1053
+// The reference of `paired_cells_are_the_loops_cells`: the cells to which `add_word_hits` adds the
+// offset of `word`, sorted: the word's own where its score misses the threshold, and the leaves of
+// `add_word_hits_core`'s recursion with its loop and break test at every position (`partial`: the
+// index of the letters chosen, sum c[i] * A^i).
+fn loops_cells(
+    header: &XHeader,
+    threshold: i32,
+    matrix: &CompressedScoreMatrix,
+    info: &CompressedNeighborInfo,
+    word: &[u8],
+) -> Vec<u32> {
+    struct Core<'a> {
+        alphabet: usize,
+        threshold: i32,
+        info: &'a CompressedNeighborInfo,
+        word: &'a [u8],
+        cells: Vec<u32>,
+    }
+    impl Core<'_> {
+        fn add(&mut self, mut score: i32, current_pos: usize, partial: u32) {
+            let info = self.info;
+            let query_char = usize::from(self.word[current_pos]);
+            score -= info.row_max[query_char];
+            let scale = (self.alphabet as u32).pow(current_pos as u32);
+            let scores = info.matrix_sorted[query_char].iter();
+            let letters = scores.zip(&info.matrix_sorted_char[query_char]);
+            for (&letter_score, &letter) in letters.take(self.alphabet) {
+                if score + letter_score < self.threshold {
+                    break;
+                }
+                let index = partial + u32::from(letter) * scale;
+                if current_pos == self.word.len() - 1 {
+                    self.cells.push(index);
+                } else {
+                    self.add(score + letter_score, current_pos + 1, index);
+                }
+            }
+        }
+    }
+    let compressed = |residue: u8| usize::from(header.compress_table[usize::from(residue)]);
+    if word
+        .iter()
+        .any(|&residue| compressed(residue) >= header.alphabet)
+    {
+        return Vec::new();
+    }
+    let mut core = Core {
+        alphabet: header.alphabet,
+        threshold,
+        info,
+        word,
+        cells: Vec::new(),
+    };
+    let score = |residue: &u8| matrix[usize::from(*residue)][compressed(*residue)];
+    if threshold == 0 || word.iter().map(score).sum::<i32>() < threshold {
+        let own = word.iter().rev().fold(0u32, |index, &residue| {
+            index * header.alphabet as u32 + compressed(residue) as u32
+        });
+        core.cells.push(own);
+    }
+    if threshold != 0 {
+        let best = |residue: &u8| info.row_max[usize::from(*residue)];
+        core.add(word.iter().map(best).sum(), 0, 0);
+    }
+    core.cells.sort_unstable();
+    core.cells
+}
+
+// The cells of an offset with the pair table are those of the loops of `add_word_hits`
+// (`for_each_word`, and `for_each_word_in` for runs of last letters: the parallel builder's waves,
+// `neighbors_below_last`), each once, for word sizes 5 to 7, every matrix, thresholds from few
+// neighbors to all words (i32::MIN: keys past i16), and words with letters outside the compressed
+// alphabet.
 #[test]
 fn paired_cells_are_the_loops_cells() {
-    let mut rng = XorShift(0xbb67_ae85_84ca_a73b);
+    let mut rng = Random::xorshift(0xbb67_ae85_84ca_a73b);
     let mut seen = [0usize; 2];
     for (word_size, thresholds) in [
         (
@@ -253,15 +309,14 @@ fn paired_cells_are_the_loops_cells() {
     ] {
         let header = XHeader::new(word_size).expect("word size");
         let alphabet = header.alphabet as u32;
+        let top = alphabet.pow(word_size as u32 - 1);
         for matrix in ScoringMatrix::ALL {
             let Some(scores) = matrix.score_matrix(header.alphabet) else {
                 continue;
             };
             let info = CompressedNeighborInfo::new(&scores, header.alphabet);
             for &threshold in thresholds {
-                let loops = XWords::with_pairs(&header, threshold, &scores, &info, false);
-                let paired = XWords::with_pairs(&header, threshold, &scores, &info, true);
-                assert!(loops.pairs.is_none() && paired.pairs.is_some());
+                let paired = XWords::new(&header, threshold, &scores, &info);
                 let rounds = if threshold <= 1 { 2 } else { 12 };
                 for round in 0..rounds {
                     let letters: &[u8] = match round % 3 {
@@ -274,15 +329,13 @@ fn paired_cells_are_the_loops_cells() {
                     let word: Vec<u8> = (0..word_size)
                         .map(|_| letters[rng.below(letters.len())])
                         .collect();
-                    let mut want = Vec::new();
-                    loops.for_each_word(&word[..], &mut want);
+                    let want = loops_cells(&header, threshold, &scores, &info, &word);
                     let mut got = Vec::new();
                     paired.for_each_word(&word[..], &mut got);
                     let mut distinct = got.clone();
                     distinct.sort_unstable();
                     distinct.dedup();
                     assert_eq!(distinct.len(), got.len(), "an offset appends a cell twice");
-                    want.sort_unstable();
                     got.sort_unstable();
                     assert_eq!(
                         got, want,
@@ -300,18 +353,21 @@ fn paired_cells_are_the_loops_cells() {
                     let a = rng.below(alphabet as usize + 1) as u32;
                     let b = rng.below(alphabet as usize + 1) as u32;
                     // All words (threshold <= 1): the whole range and one letter's (keys
-                    // past i16 in `neighbors_below_last_paired`).
+                    // past i16 in `neighbors_below_last`).
                     let mut ranges = vec![0..alphabet, a..(a + 1).min(alphabet)];
                     if threshold > 1 {
                         ranges.extend([a..a, a.min(b)..a.max(b)]);
                         ranges.extend((0..alphabet).map(|letter| letter..letter + 1));
                     }
                     for range in ranges {
-                        let mut want = Vec::new();
-                        loops.for_each_word_in(&word[..], &range, &mut want);
+                        // The cells of a last letter c are c * top .. (c + 1) * top.
+                        let from = |letter: u32| want.partition_point(|&cell| cell < letter * top);
+                        let want: Vec<u32> = want[from(range.start)..from(range.end)]
+                            .iter()
+                            .map(|&cell| cell - range.start * top)
+                            .collect();
                         let mut got = Vec::new();
                         paired.for_each_word_in(&word[..], &range, &mut got);
-                        want.sort_unstable();
                         got.sort_unstable();
                         assert_eq!(
                             got, want,
@@ -369,7 +425,7 @@ where
     (hits, count)
 }
 
-fn random_subject(rng: &mut XorShift, length: usize, outside_one_in: usize) -> Vec<u8> {
+fn random_subject(rng: &mut Random, length: usize, outside_one_in: usize) -> Vec<u8> {
     let mut subject: Vec<u8> = (0..length)
         .map(|_| {
             if outside_one_in != 0 && rng.below(outside_one_in) == 0 {
@@ -417,7 +473,7 @@ fn scan_order_in_place_is_the_emission_positions() {
 // permutation of 0..n; the reference's overflow cells number none for at most 5 offsets, else n / 4.
 #[test]
 fn emission_positions_are_the_reference_scan_order_for_one_to_forty_offsets() {
-    let mut rng = XorShift(0x9e37_79b9_7f4a_7c15);
+    let mut rng = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     let mut lookup = BlastCompressedAaLookupTable::new(5, 0.0).expect("compressed lookup");
     let mut subject = Vec::new();
     let mut expected_hits = Vec::new();
@@ -466,7 +522,7 @@ fn emission_positions_are_the_reference_scan_order_for_one_to_forty_offsets() {
 // followed by a sentinel). Each query has one lookup segment, or `masked` gaps (SEG-masked runs)
 // that cut it into several.
 pub(super) fn queries(
-    rng: &mut XorShift,
+    rng: &mut Random,
     lengths: &[usize],
     letters: &[u8],
     masked: usize,
@@ -488,7 +544,7 @@ pub(super) fn queries(
                 break;
             }
             let gap = from + 5 + rng.below((end - from - 20) as usize) as i32;
-            let gap_end = (gap + 1 + rng.below(12) as i32).min(end);
+            let gap_end = (gap + 1 + rng.below(12_i32)).min(end);
             if gap > from {
                 locations.push((from, gap - 1));
             }
@@ -510,7 +566,7 @@ pub(super) fn queries(
 // by cell in scan order, with the same PV array and header.
 #[test]
 fn flat_table_equals_reference_on_random_queries() {
-    let mut rng = XorShift(0xbb67_ae85_84ca_a73b);
+    let mut rng = Random::xorshift(0xbb67_ae85_84ca_a73b);
     let mut overflow_seen = false;
     for round in 0..10 {
         let (letters, threshold): (&[u8], i32) = match round % 5 {
@@ -552,7 +608,7 @@ fn flat_table_equals_reference_on_random_queries() {
 // (`try_build_compressed_lookup`), and `x_tbn_build_compressed_lookup_of` takes them.
 #[test]
 fn flat_tables_of_each_matrix_are_its_reference_tables() {
-    let mut rng = XorShift(0x3c6e_f372_fe94_f82b);
+    let mut rng = Random::xorshift(0x3c6e_f372_fe94_f82b);
     let (mut built_seen, mut larger_shift_seen) = (0, false);
     for matrix in ScoringMatrix::ALL {
         if matrix == ScoringMatrix::Identity {
@@ -619,7 +675,7 @@ fn flat_tables_of_each_matrix_are_its_reference_tables() {
 // by slot; a query of 2^22 letters or more does not fit its packed appends.
 #[test]
 fn x_bucket_fill_is_the_count_and_fill_build() {
-    let mut rng = XorShift(0x5be0_cd19_137e_2179);
+    let mut rng = Random::xorshift(0x5be0_cd19_137e_2179);
     let (mut built, mut overflow_seen) = (0usize, false);
     for round in 0..24 {
         let (letters, threshold): (&[u8], i32) = match round % 5 {
@@ -701,7 +757,7 @@ fn x_bucket_fill_is_the_count_and_fill_build() {
 // and the reference's.
 #[test]
 fn the_bucket_fills_build_a_batchs_reference_table() {
-    let mut rng = XorShift(0x6a09_e667_f3bc_c908);
+    let mut rng = Random::xorshift(0x6a09_e667_f3bc_c908);
     for (length, threshold, letters, masked) in [
         (400usize, 1100, &LETTERS[..], 0usize),
         (900, 1600, &FEW_LETTERS[..], 2),
@@ -830,16 +886,16 @@ fn x_record_of<const BLOCK: usize>(
 // first emptied.
 #[test]
 fn the_record_read_by_runs_frees_each_block_but_the_first() {
-    let mut rng = XorShift(0x510e_527f_ade6_82d1);
+    let mut rng = Random::xorshift(0x510e_527f_ade6_82d1);
     let mut record = XRecord::<8>::new(0);
     let (mut made, mut offsets) = (Vec::new(), Vec::new());
     for _ in 0..300 {
         let before = made.len();
         for _ in 0..rng.below(4) {
             let partial = 16 * made.len() as u32;
-            let last: Vec<u32> = (0..rng.below(7) as u32).collect();
-            record.many(partial, &last);
-            made.extend(last.iter().map(|&letter| partial + letter));
+            let codes: Vec<u8> = (0..rng.below(7) as u8).collect();
+            record.many_coded(partial, 1, &codes);
+            made.extend(codes.iter().map(|&code| partial + u32::from(code)));
         }
         if rng.below(2) == 0 {
             let index = 16 * made.len() as u32 + 7;
@@ -1287,7 +1343,7 @@ fn the_record_fill_in_small_blocks_is_the_count_and_fill_build() {
             _ => panic!("the record fill builds this table"),
         }
     }
-    let mut rng = XorShift(0x9b05_688c_2b3e_6c1f);
+    let mut rng = Random::xorshift(0x9b05_688c_2b3e_6c1f);
     for (length, letters) in [(300usize, &LETTERS[..]), (200, &FEW_LETTERS[..])] {
         let (query, locations, _) = queries(&mut rng, &[length], letters, 0);
         let want = flat_table(x_try_build_flat_in_chunks(
@@ -1418,7 +1474,7 @@ fn the_serial_builders_stop_exactly_where_the_appends_pass_the_bound() {
             }
         }
     }
-    let mut rng = XorShift(0x1f83_d9ab_fb41_bd6b);
+    let mut rng = Random::xorshift(0x1f83_d9ab_fb41_bd6b);
     let (query, locations, _) = queries(&mut rng, &[40, 25], &LETTERS, 1);
     check(Blosum62Compressed, &query, &locations, "BLOSUM62");
     let (query, locations, _) = queries(&mut rng, &[50], &FEW_LETTERS, 0);
@@ -1428,11 +1484,11 @@ fn the_serial_builders_stop_exactly_where_the_appends_pass_the_bound() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:340-404
 // The scans: on random subjects (letters outside the alphabet none, rare, frequent; short
 // subjects), the flat `scan_subject` gives the reference's hits and rounds for arrays from the
-// longest cell up, and `for_each_cell` gives the same hits, with the branch-free list too
-// (LOSAT_X_BPCLUTSCANBF).
+// longest cell up, and `for_each_cell` and the lean loop's list (`x_list_pairs_lean`) give the
+// same hits.
 #[test]
 fn flat_scans_give_the_reference_scans_hits() {
-    let mut rng = XorShift(0x3c6e_f372_fe94_f82b);
+    let mut rng = Random::xorshift(0x3c6e_f372_fe94_f82b);
     for (threshold, letters) in [
         (1100, &FEW_LETTERS[..]),
         (900, &[1u8, 11, 17][..]),
@@ -1483,22 +1539,13 @@ fn flat_scans_give_the_reference_scans_hits() {
                 assert_eq!(got_rounds, want_rounds, "subject {n}, array {array_size}");
                 expected.get_or_insert(want);
             }
-            let mut fused = Vec::new();
-            flat.for_each_cell::<false, _>(subject, length, &mut cells, |s, hits| {
-                fused.extend(hits.iter().map(|&q| (s as u32, q as u32)));
-            });
-            assert_eq!(Some(fused), expected, "subject {n}: for_each_cell");
-            // LOSAT_X_BPCLUTSCANBF: the branch-free list, on the used scratch and on a new one.
+            // On the scratch of the subject before and on a new one.
             for mut scratch in [std::mem::take(&mut cells), Vec::new()] {
                 let mut fused = Vec::new();
-                flat.for_each_cell::<true, _>(subject, length, &mut scratch, |s, hits| {
+                flat.for_each_cell(subject, length, &mut scratch, |s, hits| {
                     fused.extend(hits.iter().map(|&q| (s as u32, q as u32)));
                 });
-                assert_eq!(
-                    Some(fused),
-                    expected,
-                    "subject {n}: branch-free for_each_cell"
-                );
+                assert_eq!(Some(fused), expected, "subject {n}: for_each_cell");
                 cells = scratch;
             }
             // The lean loop's list (`x_list_pairs_lean`, two offsets per step) on a subject of
@@ -1538,7 +1585,7 @@ fn flat_scans_give_the_reference_scans_hits() {
     }
 }
 
-// LOSAT_X_BPCLUTSCANBF's lean loop: `x * 19,088,744 >> 32` is `x / 225` below 15^6, NCBI's
+// The lean loop (`x_list_pairs_lean`): `x * 19,088,744 >> 32` is `x / 225` below 15^6, NCBI's
 // reciprocal multiply is `x / 15` there (the indices of word lengths up to 6), and the multiply
 // by the inverse of 15 is `x / 15` on its multiples. NCBI's reciprocal multiply of word length 7
 // (10 letters, `compressed_lookup_parameters`) is `x / 10` below 10^7, the indices of that word
@@ -1571,11 +1618,11 @@ fn the_scan_divisions_are_exact_below_the_indexes_of_each_word_length() {
     }
 }
 
-// LOSAT_X_BPCLUTSCANBF's lean loop: the list two offsets per step on word length 6 too, and
+// The lean loop (`x_list_pairs_lean`): the list two offsets per step on word length 6 too, and
 // the tables and subjects it declines.
 #[test]
 fn the_pairs_scan_lists_word_length_six_and_declines_outside_its_range() {
-    let mut rng = XorShift(0x6a09_e667_f3bc_c909);
+    let mut rng = Random::xorshift(0x6a09_e667_f3bc_c909);
     let (query, locations, _) = queries(&mut rng, &[200usize, 150], &LETTERS[..], 1);
     let mut flat6 = flat_table(x_try_build_flat_compressed_lookup(
         6, 1100, &query, &locations,
@@ -1601,7 +1648,7 @@ fn the_pairs_scan_lists_word_length_six_and_declines_outside_its_range() {
                 continue;
             }
             let mut want = Vec::new();
-            flat6.for_each_cell::<true, _>(&subject, length, &mut cells, |s, hits| {
+            flat6.for_each_cell(&subject, length, &mut cells, |s, hits| {
                 want.extend(hits.iter().map(|&q| (s, q)));
             });
             let want_list = cells.clone();
@@ -1641,7 +1688,7 @@ fn the_pairs_scan_lists_word_length_six_and_declines_outside_its_range() {
     ignore = "builds a table of over 268 million appends (threshold 1100), the most a 32-bit target takes (`x_max_appends`: the record's doubling stays below isize::MAX bytes); there the product takes the TooLarge fallback, so this table is not built"
 )]
 fn pooled_flat_tables_equal_the_unpooled_ones_on_kept_vectors() {
-    let mut rng = XorShift(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let segments = |length: usize, pieces: usize| -> Vec<(i32, i32)> {
         let step = length / pieces;
         (0..pieces)
@@ -1742,7 +1789,7 @@ fn pooled_flat_tables_equal_the_unpooled_ones_on_kept_vectors() {
     ignore = "builds a table of over 268 million appends (threshold 1100), the most a 32-bit target takes (`x_max_appends`: the record's doubling stays below isize::MAX bytes); there the product takes the TooLarge fallback, so this table is not built"
 )]
 fn blastx_tables_take_u16_offsets_up_to_their_letters() {
-    let mut rng = XorShift(0x2545_F491_4F6C_DD1D);
+    let mut rng = Random::xorshift(0x2545_F491_4F6C_DD1D);
     let query = random_subject(&mut rng, X_U16_LETTERS + 1, 0);
     let all = [(0, query.len() as i32 - 1)];
     assert!(matches!(
@@ -1796,7 +1843,7 @@ fn blastx_bucket_fill_in_parts_is_the_one_part_fill() {
         .num_threads(4)
         .build()
         .expect("test pool");
-    let mut rng = XorShift(0x2545_F491_4F6C_DD1D);
+    let mut rng = Random::xorshift(0x2545_F491_4F6C_DD1D);
     let mut longest = 0;
     for (round, (length, segments, repeat)) in [
         (4_400, vec![(3, 1_499), (1_501, 2_998), (3_001, 4_399)], 0),
@@ -1906,7 +1953,7 @@ fn blastx_bucket_fill_in_parts_is_the_one_part_fill() {
 // cells and at others; at `PV_ARRAY_BTS` the array is unchanged.
 #[test]
 fn the_pv_folded_to_a_larger_shift_is_the_pv_set_at_that_shift() {
-    let mut rng = XorShift(0xa54f_f53a_5f1d_36f1);
+    let mut rng = Random::xorshift(0xa54f_f53a_5f1d_36f1);
     for word in [6, 7] {
         let backbone_size = XHeader::new(word).expect("word size 6 or 7").backbone_size;
         let mut cells = vec![
@@ -1988,7 +2035,7 @@ fn the_record_fill_in_parts_at_word_sizes_six_and_seven_is_the_one_part_fill() {
         .num_threads(4)
         .build()
         .expect("test pool");
-    let mut rng = XorShift(0x1f83_d9ab_fb41_bd6b);
+    let mut rng = Random::xorshift(0x1f83_d9ab_fb41_bd6b);
     let query = random_subject(&mut rng, 1_600, 0);
     let segments = [(2, 699), (702, 1_299), (1_303, 1_599)];
     for (matrix, word, base) in [
@@ -2426,7 +2473,7 @@ fn the_record_fill_in_parts_stops_exactly_where_the_appends_pass_the_bound() {
         .num_threads(4)
         .build()
         .expect("test pool");
-    let mut rng = XorShift(0x1f83_d9ab_fb41_bd6b);
+    let mut rng = Random::xorshift(0x1f83_d9ab_fb41_bd6b);
     let query = random_subject(&mut rng, 1_600, 0);
     let segments = [(2, 699), (702, 1_299), (1_303, 1_599)];
     let blosum62 = check(
@@ -2538,7 +2585,7 @@ fn blastx_bucket_fill_at_word_sizes_six_and_seven_is_the_count_and_fill_build() 
         .num_threads(4)
         .build()
         .expect("test pool");
-    let mut rng = XorShift(0x5f1d_36f1_510e_527f);
+    let mut rng = Random::xorshift(0x5f1d_36f1_510e_527f);
     let query = random_subject(&mut rng, 2_000, 0);
     let segments = [(0, 899), (903, 1_999)];
     for (matrix, word, base) in [
@@ -2721,7 +2768,7 @@ fn blastx_bucket_fill_in_parts_stops_exactly_where_the_appends_pass_the_bound() 
             );
         }
     }
-    let mut rng = XorShift(0x5be0_cd19_137e_2179);
+    let mut rng = Random::xorshift(0x5be0_cd19_137e_2179);
     let query = random_subject(&mut rng, 1_600, 0);
     let segments = [(0, 799), (803, 1_599)];
     check(
@@ -2859,7 +2906,7 @@ fn blastx_tables_built_in_parts_are_the_one_part_tables() {
             _ => x_bx_build_compressed_lookup_of(matrix, word, scaled, query, &segments, parts),
         }
     };
-    let mut rng = XorShift(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let query = random_subject(&mut rng, 4_400, 0);
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(4)
@@ -2895,7 +2942,7 @@ fn blastx_tables_built_in_parts_are_the_one_part_tables() {
 // field. The pool is process-wide, so other tests' vectors may be among those taken.
 #[test]
 fn pooled_wide_flat_tables_equal_the_unpooled_ones_on_kept_vectors() {
-    let mut rng = XorShift(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let build = |query: &[u8], pooled: bool| {
         let locations = [(0, query.len() as i32 - 1)];
         let fill = XRecordFill {
@@ -3004,7 +3051,7 @@ fn serial_cursor_prefix(runs: &mut [Vec<u32>], buckets: usize) -> (Vec<u32>, usi
 // range's first bucket after that range wrote it (not the copied column) would differ.
 #[test]
 fn the_cursor_prefix_by_bucket_ranges_is_the_serial_prefix() {
-    let mut rng = XorShift(0x5eed_f5f5_2026_1207);
+    let mut rng = Random::xorshift(0x5eed_f5f5_2026_1207);
     // (runs, buckets, ranges)
     let mut cases = vec![
         (1, 1, 1),
@@ -3106,7 +3153,7 @@ fn waved_record_fill_empties_record_pool_before_last_partition() {
         .num_threads(4)
         .build()
         .expect("test pool");
-    let mut rng = XorShift(0x2c1b_3c6d_5e8f_9a01);
+    let mut rng = Random::xorshift(0x2c1b_3c6d_5e8f_9a01);
     for (len, parts) in [(12, 4), (40, 8), (300, 4)] {
         let query = random_subject(&mut rng, len, 0);
         let segments = [(0, query.len() as i32 - 1)];
@@ -3153,7 +3200,7 @@ fn waved_record_fill_empties_record_pool_before_last_partition() {
 ))]
 #[test]
 fn bp_buckets_in_pool_reuses_segment_pool_across_blocks() {
-    let mut rng = XorShift(0x71a2_9c3d_4e5f_6071);
+    let mut rng = Random::xorshift(0x71a2_9c3d_4e5f_6071);
     let query = random_subject(&mut rng, 80, 0);
     let segments = [(0, query.len() as i32 - 1)];
     let Some(XFlatBuild::Table(want)) =
@@ -3371,7 +3418,7 @@ pub(super) fn x_refusing<R: Send>(
 ))]
 #[test]
 fn a_refused_allocation_ends_the_serial_and_bucket_builds_out_of_memory() {
-    let mut rng = XorShift(0x6a09_e667_f3bc_c908);
+    let mut rng = Random::xorshift(0x6a09_e667_f3bc_c908);
     let query = random_subject(&mut rng, 600, 0);
     let segments = [(0, 299), (303, 599)];
     let (mut refused_seen, mut built_seen) = (0usize, 0usize);
@@ -3541,7 +3588,7 @@ fn x_wide_offsets(built: XFlatBuild<u16>) -> XFlatBuild {
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 fn x_growth_query() -> (Vec<u8>, [(i32, i32); 2]) {
-    let mut rng = XorShift(0x6a09_e667_f3bc_c908);
+    let mut rng = Random::xorshift(0x6a09_e667_f3bc_c908);
     (random_subject(&mut rng, 600, 0), [(0, 299), (303, 599)])
 }
 
@@ -3680,31 +3727,35 @@ impl Drop for XRefusingHere {
 
 // Item X-wasmcell of line RG-X: a record that the allocator refused a block's room writes its
 // sinks' later entries over its own room (`XRecord::void_room`), so that the neighbour loops test
-// no refusal: no sink call, up to a row of `BLASTAA_SIZE` entries, panics or allocates (the
-// capacity stays the first block's, `X_RECORD_FIRST_FLOOR` entries), and `len` still counts every append
-// (`record_offset`'s count). Mutations caught: `more` leaving no room (`one`'s index panics,
-// `many` sets a length past the capacity), `void_room` allocating (the capacity grows), `void_room`
-// not adding the dropped entries to `before` (`len` falls), `new` without the floor (the first
-// block's room).
+// no refusal: no sink call, up to a group of `X_PAIR_GROUP` entries, panics or allocates (the
+// capacity stays the first block's, `X_RECORD_FIRST_FLOOR` entries), and `len` still counts every
+// append (`record_offset`'s count). Mutations caught: `more` leaving no room (`one`'s index panics,
+// `many_coded` sets a length past the capacity), `void_room` allocating (the capacity grows),
+// `void_room` not adding the dropped entries to `before` (`len` falls), `new` without the floor
+// (the first block's room).
 #[test]
 fn a_refused_record_writes_over_its_own_room() {
     let _refusing = XRefusingHere::new(4 * X_RECORD_FIRST_FLOOR + 1, false);
-    let row: Vec<u32> = (0..BLASTAA_SIZE as u32).collect();
+    let group = [0u8; X_PAIR_GROUP];
     let mut record = XRecord::<64>::new(0);
     let room = record.last.capacity();
     assert_eq!(room, X_RECORD_FIRST_FLOOR, "the first block's room");
-    record.many(0, &row[..X_SINK_MOST]);
+    let mut made = 0;
+    while made < room {
+        record.many_coded(0, 1, &group);
+        made += X_PAIR_GROUP;
+    }
     assert!(!record.refused);
-    let mut made = X_SINK_MOST;
     for i in 0..300u32 {
         match i % 3 {
             0 => {
-                record.many(i, &row);
-                made += row.len();
+                record.many_coded(i, 1, &group);
+                made += X_PAIR_GROUP;
             }
             1 => {
-                record.many_coded(i, 1, &[0u8; X_PAIR_GROUP]);
-                made += X_PAIR_GROUP;
+                let codes = &group[..i as usize % X_PAIR_GROUP];
+                record.many_coded(i, 1, codes);
+                made += codes.len();
             }
             _ => {
                 record.one(i);
@@ -3763,7 +3814,6 @@ fn a_refused_record_stops_its_run() {
     assert!(!refused_late.targets.refused);
     {
         let _refusing = XRefusingHere::new(4 * X_RECORD_FIRST_FLOOR + 1, false);
-        let row: Vec<u32> = (0..BLASTAA_SIZE as u32).collect();
         let mut state = XRunAppendState::<64, X_COUNT_CHUNK>::new(
             &mut refused_late,
             0,
@@ -3774,14 +3824,15 @@ fn a_refused_record_stops_its_run() {
             None,
         );
         assert!(state.record_offset(0, |targets| {
-            targets.many(0, &row);
-            targets.many(0, &row);
+            for _ in 0..3 {
+                targets.many_coded(0, 1, &[0u8; X_PAIR_GROUP]);
+            }
         }));
         state.finish(0, 4);
     }
     assert!(refused_late.targets.refused);
     assert!(refused_late.stop && refused_late.runs.is_empty());
-    assert_eq!(refused_late.targets.len(), 2 * BLASTAA_SIZE);
+    assert_eq!(refused_late.targets.len(), 3 * X_PAIR_GROUP);
     assert!(matches!(
         x_workers_stop(&[made_refused, refused_late]),
         XFlatStop::OutOfMemory
@@ -3905,7 +3956,7 @@ fn blastx_bucket_fill_returning_group_units_makes_the_same_table() {
         .num_threads(4)
         .build()
         .expect("test pool");
-    let mut rng = XorShift(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let query = random_subject(&mut rng, 30_000, 0);
     let segments = vec![(0, 14_999), (15_003, 29_999)];
     let build = |parts: usize, unmapped: bool| {
@@ -3976,7 +4027,7 @@ fn a_pooled_blastx_bucket_fill_on_lent_hits_with_room_returns_no_page() {
         .num_threads(4)
         .build()
         .expect("test pool");
-    let mut rng = XorShift(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let query = random_subject(&mut rng, 1_200, 0);
     let segments = vec![(0, 599), (603, 1_199)];
     let build = |idle: usize| {
@@ -4515,10 +4566,11 @@ fn appends_land_in_their_buckets_in_order_as_the_arena_grows() {
                 put(&mut want, high, cell);
             }
             1 => {
-                let last: Vec<u32> = (0..rand() % 40).map(|_| rand() % (mask + 1)).collect();
-                chunks.many(partial, &last);
-                for &letter in &last {
-                    put(&mut want, high, partial + letter);
+                // Codes of a byte, over a bucket's range of cells.
+                let codes: Vec<u8> = (0..rand() % 40).map(|_| (rand() % 256) as u8).collect();
+                chunks.many_coded(partial, 4, &codes);
+                for &code in &codes {
+                    put(&mut want, high, partial + u32::from(code) * 4);
                 }
             }
             _ => {

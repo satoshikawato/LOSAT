@@ -586,8 +586,9 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
 
 /// The diagonal table of `word_hits`: NCBI's array, NCBI's hash, or a one-hit hash searched without
 /// the one-thread table's history, which keeps per bucket what the check in ordinal order needs
-/// (`DiagHashTable::is_spec`). The array and two-hit tables give the same hits whatever came before,
-/// two-hit tables except where stored soft masks are out of order (`diag_spec.rs`): no form of their own.
+/// (`DiagHashTable::is_spec`). The array and two-hit tables have no form of their own: they give the
+/// same hits whatever came before (`diag_spec.rs`), and the two-hit searches where they would not
+/// follow the one-thread table (`ScanBatch::one_table`).
 const ARRAY: u8 = 0;
 const HASH: u8 = 1;
 const HASH_SPEC: u8 = 2;

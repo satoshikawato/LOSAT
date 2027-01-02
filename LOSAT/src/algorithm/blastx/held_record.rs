@@ -36,7 +36,7 @@ const LOCAL_BELIEVED: u8 = 8;
 const STRAND_SHIFT: u8 = 4;
 /// With `LOCAL_BELIEVED`: the inline Seq-id's mark of the record's Seq-hist alignment
 /// (`BelievedIds::hist`: the generated local id of a first word with a range), which the Bioseq
-/// written for a repeat of the record, or for it as a found query, holds.
+/// written for a repeat of the record holds.
 const LOCAL_HIST: u8 = 64;
 
 /// The four DNA letters for 2-bit packing (`PACKED_2BIT`).
@@ -267,33 +267,6 @@ impl HeldRecord {
             apply_lowercase_runs(&mut letters, &extra.runs);
         }
         letters
-    }
-
-    /// The record, numbered by its local id `internal_id`, as the `-subject` archive writes the
-    /// Bioseq of a found query that `-query_loc` skipped in the place of the record found as it
-    /// (`native::SubjectRecords::resolve`, line RG-XT item X7-6c): its title, its defline and
-    /// Seq-ids (`source`) and its whole letters (`whole_letters`), uncut.
-    #[cold]
-    #[inline(never)]
-    pub(crate) fn found_query(&self, internal_id: &str) -> FastaRecord {
-        let source = self.source().map(|(defline, believed)| {
-            Box::new(crate::blastinput::fasta_reader::RecordSource {
-                defline: defline.to_vec(),
-                uncut: None,
-                believed,
-                cut_from: 0,
-                uncut_length: 0,
-            })
-        });
-        FastaRecord {
-            internal_id: internal_id.to_owned(),
-            title: self.title().to_vec(),
-            sequence: self.whole_letters(),
-            lowercase_masks: Vec::new(),
-            source,
-            around: None,
-            skipped: None,
-        }
     }
 
     /// The record's letter `at` (in the record) where it holds it: a searched letter, or one that

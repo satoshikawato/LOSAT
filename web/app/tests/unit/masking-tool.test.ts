@@ -6,10 +6,9 @@
 import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
-import { sha256Hex } from 'losat';
 import { parseToolDescription } from 'losat/domain';
 import type { ToolEngine } from 'losat/ports';
-import { Coordinator, type EnqueueAllResult, type ToolRequest } from '../../src/application/coordinator';
+import type { EnqueueAllResult, ToolRequest } from '../../src/application/coordinator';
 import { isToolRun } from '../../src/application/run-kept';
 import { MakeblastdbDraft } from '../../src/application/makeblastdb-draft';
 import { MaskingDraft } from '../../src/application/masking-draft';
@@ -50,13 +49,11 @@ import {
   TOOL_WRITTEN_TEXT_FLAGS,
 } from '../../src/domain/tools';
 import { countsName } from '../../src/domain/counts';
-import { DataService } from '../../src/infra/data/data-service';
-import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FAKE_MARKER, FakeEngine, toolPrintsKind } from '../../src/infra/fake/fake-engine';
-import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { told } from '../../src/ui/announcer';
 import { maskingFormModel } from '../../src/ui/form-model';
 import MaskingPanel from '../../src/ui/MaskingPanel.vue';
+import { testCoordinator, testData } from './support/services';
 import { renderHtml } from './support/ssr';
 import CONVERT2BLASTMASK_XMLHELP_DOC from '../../src/infra/fake/convert2blastmask-xmlhelp.json';
 import DUSTMASKER_XMLHELP_DOC from '../../src/infra/fake/dustmasker-xmlhelp.json';
@@ -64,7 +61,6 @@ import SEGMASKER_XMLHELP_DOC from '../../src/infra/fake/segmasker-xmlhelp.json';
 import WINDOWMASKER_XMLHELP_DOC from '../../src/infra/fake/windowmasker-xmlhelp.json';
 import BLAST_FORMATTER_XMLHELP_DOC from '../../src/infra/fake/blast_formatter-xmlhelp.json';
 import MAKEBLASTDB_XMLHELP_DOC from '../../src/infra/fake/makeblastdb-xmlhelp.json';
-import { NodeInflater } from './support/node-inflater';
 import { shownField } from './support/ssr';
 import { until } from './support/wait';
 
@@ -76,19 +72,6 @@ const BF = parseToolDescription(BLAST_FORMATTER_XMLHELP_DOC.xml);
 const MKDB = parseToolDescription(MAKEBLASTDB_XMLHELP_DOC.xml);
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const flags = (params: readonly { readonly flag: string }[]) => params.map((param) => param.flag);
-
-function makeData() {
-  let tok = 0;
-  return new DataService({
-    session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-    scanner: new FakeScanner(),
-    inflater: new NodeInflater(),
-    checker: new FakeInputChecker(),
-    letters: new FakeLetterReader(),
-    digest: sha256Hex,
-    newToken: () => `t-${++tok}`,
-  });
-}
 
 describe('Masking domain helpers', () => {
   it('names the tools, DustMasker first, with labels for the Results tab and Run details', () => {
@@ -619,7 +602,7 @@ describe('MaskingDraft', () => {
       queued.push(...requests);
       return { ok: true, runIds: requests.map((_, index) => `run-${queued.length - requests.length + index + 1}`) };
     });
-    const data = makeData();
+    const data = testData();
     const draft = new MaskingDraft({ engine: { describeTool, validateTool, start: (argv) => fake.start(argv) }, data, enqueueToolAll, debounceMs: 0 });
     return { draft, queued, enqueueToolAll, describeTool, validateTool, data };
   }
@@ -1014,7 +997,7 @@ describe('MaskingDraft', () => {
     const queued: ToolRequest[] = [];
     const draft = new ToolDraft({
       engine: { describeTool: (tool: string) => fake.describeTool(tool), validateTool, start: (argv: readonly string[]) => fake.start(argv) },
-      data: makeData(),
+      data: testData(),
       enqueueToolAll: async (requests) => {
         queued.push(...requests);
         return { ok: true, runIds: requests.map((_, index) => `wm-${index}`) };
@@ -1103,7 +1086,7 @@ describe('MaskingDraft', () => {
     const wmValidate = vi.fn<ToolEngine['validateTool']>(async () => ({ ok: true as const }));
     const wm = new ToolDraft({
       engine: { describeTool: (tool: string) => fake.describeTool(tool), validateTool: wmValidate, start: (argv: readonly string[]) => fake.start(argv) },
-      data: makeData(),
+      data: testData(),
       enqueueToolAll: async () => ({ ok: true, runIds: [] }),
       debounceMs: 0,
     });
@@ -1179,7 +1162,7 @@ describe('MaskingDraft', () => {
   });
 
   it('holds its inflated session files apart from another draft that shares the holder tracker', async () => {
-    const data = makeData();
+    const data = testData();
     const dropped: string[] = [];
     const sessionFiles = new SessionFiles((token) => dropped.push(token));
     const fake = new FakeEngine();
@@ -1225,16 +1208,8 @@ describe('MaskingDraft', () => {
 
 describe('Coordinator hands over the output that holds masking information', () => {
   async function runMasking(argv: readonly string[], outfmtDefault?: string) {
-    const data = makeData();
-    let id = 0;
-    const coordinator = new Coordinator({
-      engine: new FakeEngine(),
-      data,
-      downloader: { save: () => undefined },
-      now: () => 10_000,
-      newRunId: () => `ms-${++id}`,
-      digest: sha256Hex,
-    });
+    const data = testData();
+    const coordinator = testCoordinator({ engine: new FakeEngine(), data, now: () => 10_000 });
     const result = await coordinator.enqueueToolAll([
       {
         tool: argv[0] as 'convert2blastmask',

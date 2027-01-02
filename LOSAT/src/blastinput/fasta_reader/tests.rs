@@ -2,6 +2,7 @@
 //! (docs/evidence/losat_web_e2h/inventory: RD, LR and BI notes).
 
 use super::*;
+use crate::utils::random_tests::Random;
 
 fn config(protein: bool) -> ReaderConfig {
     ReaderConfig::query("BLASTN", protein, false)
@@ -880,32 +881,11 @@ fn outcome<R: Read>(mut source: FastaInputSource<R>) -> (Vec<Step>, Vec<u8>) {
     (steps, messages)
 }
 
-/// splitmix64.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
-
-    fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
-        &items[self.below(items.len())]
-    }
-}
-
 const LINE_ENDS: [&[u8]; 4] = [b"\n", b"\r\n", b"\r", b"\n\r"];
 
 /// One generated line (without its end): deflines, gap lines, comments, blank lines,
 /// Seq-id-like lines, odd bytes and data lines with the reader's edge cases.
-fn generated_line(rng: &mut Rng, out: &mut Vec<u8>) {
+fn generated_line(rng: &mut Random, out: &mut Vec<u8>) {
     const DEFLINES: [&[u8]; 14] = [
         b">q1 title",
         b">",
@@ -945,11 +925,11 @@ fn generated_line(rng: &mut Rng, out: &mut Vec<u8>) {
     ];
     const RESIDUES: &[u8] = b"ACGTACGTACGTNacgtnURYE*-;  1x\t";
     match rng.below(10) {
-        0 | 1 => out.extend_from_slice(rng.pick::<&[u8]>(&DEFLINES)),
-        2 | 3 => out.extend_from_slice(rng.pick::<&[u8]>(&OTHER)),
+        0 | 1 => out.extend_from_slice(rng.pick(&DEFLINES)),
+        2 | 3 => out.extend_from_slice(rng.pick(&OTHER)),
         _ => {
             for _ in 0..rng.below(90) {
-                out.push(*rng.pick(RESIDUES));
+                out.push(rng.pick(RESIDUES));
             }
         }
     }
@@ -957,8 +937,8 @@ fn generated_line(rng: &mut Rng, out: &mut Vec<u8>) {
 
 /// A generated input: a few to a few thousand lines in one line-end style, with lines
 /// in other styles, an embedded line end or none at the end now and then.
-fn generated_input(rng: &mut Rng, large: bool) -> Vec<u8> {
-    let style = *rng.pick(&LINE_ENDS);
+fn generated_input(rng: &mut Random, large: bool) -> Vec<u8> {
+    let style = rng.pick(&LINE_ENDS);
     let lines = if large {
         100 + rng.below(400)
     } else {
@@ -969,22 +949,22 @@ fn generated_input(rng: &mut Rng, large: bool) -> Vec<u8> {
         if large && index % 40 != 0 {
             // Long runs of plain data lines, to cross the 8191-byte windows.
             for _ in 0..40 + rng.below(80) {
-                text.push(*rng.pick(b"ACGTACGTacgtN-"));
+                text.push(rng.pick(b"ACGTACGTacgtN-"));
             }
         } else {
             generated_line(rng, &mut text);
         }
         if rng.below(if large { 60 } else { 8 }) == 0 {
             // An embedded line end of another style inside the line.
-            text.extend_from_slice(rng.pick::<&[u8]>(&LINE_ENDS));
+            text.extend_from_slice(rng.pick(&LINE_ENDS));
             for _ in 0..rng.below(40) {
-                text.push(*rng.pick(b"ACGT-"));
+                text.push(rng.pick(b"ACGT-"));
             }
         }
         let last = index + 1 == lines;
         if !(last && rng.below(2) == 0) {
             let end = if rng.below(if large { 80 } else { 6 }) == 0 {
-                *rng.pick(&LINE_ENDS)
+                rng.pick(&LINE_ENDS)
             } else {
                 style
             };
@@ -1057,7 +1037,7 @@ fn bytes_read_as_a_file_with_the_same_bytes() {
             }
         }
     }
-    let mut rng = Rng(0x5f0e_2026_1008);
+    let mut rng = Random::splitmix(0x5f0e_2026_1008);
     for case in 0..3000 {
         check(&generated_input(&mut rng, false), &format!("small {case}"));
     }

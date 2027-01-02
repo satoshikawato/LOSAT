@@ -8,7 +8,6 @@ fn hit(q: (usize, usize), s: (usize, usize), s_idx: u32) -> Hit {
         identity: 50.0,
         length: q.1 - q.0 + 1,
         mismatch: 2,
-        gapopen: 0,
         q_start: q.0,
         q_end: q.1,
         s_start: s.0,
@@ -16,18 +15,10 @@ fn hit(q: (usize, usize), s: (usize, usize), s_idx: u32) -> Hit {
         e_value: 1.0e-10,
         bit_score: 40.5,
         num_ident: q.1 - q.0 - 1,
-        query_frame: 0,
         query_length: 100,
-        q_idx: 0,
         s_idx,
         raw_score: 90,
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
-        gap_info: None,
-        num_positives: 0,
+        ..Hit::blank()
     }
 }
 
@@ -1489,8 +1480,8 @@ fn the_organism_report_finds_each_pairs_batch_holder() {
 #[test]
 fn an_occurrence_reads_the_throws_of_its_own_query() {
     use crate::report::db_subject::{
-        AfterThrow, FoundInstead, LoadsBefore, ReportKeys, ReportRead, RunLoads, RunThrow,
-        NO_HOLDER_LINES,
+        AfterThrow, CallReads, FoundInstead, HitLoads, LoadsBefore, ReportKeys, ReportRead,
+        RunThrow, NO_HOLDER_LINES,
     };
     use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
     use crate::seqid::defline_set::{BlastDefline, DeflineSet};
@@ -1526,15 +1517,17 @@ fn an_occurrence_reads_the_throws_of_its_own_query() {
             ReportKeys::Entries(vec![Some(0)]),
         )
     };
-    let loads = RunLoads::new(Some(RunThrow::every_row(AfterThrow::WritesRow))).loads(
-        (
-            LoadsBefore::none(),
-            [(0, 0)].into_iter().collect(),
-            NO_HOLDER_LINES,
-        ),
+    let call = CallReads {
+        found: [(0, 0)].into_iter().collect(),
+        ..CallReads::default()
+    };
+    let loads = HitLoads::of_call(
+        LoadsBefore::none(),
+        Some(RunThrow::every_row(AfterThrow::WritesRow)),
         (0..2).map(report),
         |key| parsed.get(key).and_then(Option::as_deref),
         |_, _| 0,
+        (&call, NO_HOLDER_LINES),
     );
     let mut seen = FoundShown::default();
     let query = QueryRecordRef {

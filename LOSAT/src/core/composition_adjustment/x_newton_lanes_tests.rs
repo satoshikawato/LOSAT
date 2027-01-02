@@ -5,21 +5,14 @@ use super::super::adjust_scores::{
 use super::super::redo_alignment::BlastCompoAdjustMode;
 use super::*;
 use crate::config::ScoringMatrix;
-
-// No NCBI counterpart: random number generator of the test; it does not change any value NCBI computes.
-fn xorshift(state: &mut u64) -> f64 {
-    *state ^= *state << 13;
-    *state ^= *state >> 7;
-    *state ^= *state << 17;
-    (*state >> 11) as f64 / (1u64 << 53) as f64
-}
+use crate::utils::random_tests::Random;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1385-1399
 // Test problems: realistic ones through `x_newton_input` (BLOSUM62 joint probabilities as q,
 // compositions of random sequences with biased letter frequencies, pseudocounts), and harder
 // ones with random q, compositions and relative entropies.
 fn test_problems() -> Vec<NewtonInput> {
-    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut random = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let matrix_info = build_matrix_info(ScoringMatrix::Blosum62, 0.3176).unwrap();
     let workspace = BlastCompositionWorkspace::new_blosum62();
     let mut problems = Vec::new();
@@ -29,15 +22,15 @@ fn test_problems() -> Vec<NewtonInput> {
         attempts += 1;
         let mut weights = [0.0f64; 20];
         for w in weights.iter_mut() {
-            *w = 0.05 + xorshift(&mut state).powi(3) * 4.0;
+            *w = 0.05 + random.unit().powi(3) * 4.0;
         }
         let total: f64 = weights.iter().sum();
         let mut sequences = Vec::new();
         for _ in 0..2 {
-            let len = 30 + (xorshift(&mut state) * 900.0) as usize;
+            let len = 30 + (random.unit() * 900.0) as usize;
             let mut seq = Vec::with_capacity(len);
             for _ in 0..len {
-                let mut u = xorshift(&mut state) * total;
+                let mut u = random.unit() * total;
                 let mut letter = 0usize;
                 while letter < 19 && u >= weights[letter] {
                     u -= weights[letter];
@@ -52,7 +45,7 @@ fn test_problems() -> Vec<NewtonInput> {
             sequences.push(seq);
             // the second sequence uses other weights
             for w in weights.iter_mut() {
-                *w = 0.05 + xorshift(&mut state).powi(2) * 2.0;
+                *w = 0.05 + random.unit().powi(2) * 2.0;
             }
         }
         let query = read_aa_composition(&sequences[0]);
@@ -88,7 +81,7 @@ fn test_problems() -> Vec<NewtonInput> {
             let mut total = 0.0;
             let q = std::rc::Rc::make_mut(&mut input.q);
             for v in q.iter_mut() {
-                *v = 1.0e-4 + xorshift(&mut state).powi(2);
+                *v = 1.0e-4 + random.unit().powi(2);
                 total += *v;
             }
             for v in q.iter_mut() {
@@ -99,8 +92,8 @@ fn test_problems() -> Vec<NewtonInput> {
         }
         let (mut sr, mut sc) = (0.0, 0.0);
         for k in 0..N {
-            input.row[k] = 0.002 + xorshift(&mut state).powi(3);
-            input.col[k] = 0.002 + xorshift(&mut state).powi(3);
+            input.row[k] = 0.002 + random.unit().powi(3);
+            input.col[k] = 0.002 + random.unit().powi(3);
             sr += input.row[k];
             sc += input.col[k];
         }
@@ -109,9 +102,9 @@ fn test_problems() -> Vec<NewtonInput> {
             input.col[k] /= sc;
         }
         input.relative_entropy = match case % 4 {
-            0 => 0.05 + xorshift(&mut state),
+            0 => 0.05 + random.unit(),
             1 => 0.44,
-            2 => 1.5 + 2.0 * xorshift(&mut state),
+            2 => 1.5 + 2.0 * random.unit(),
             _ => 1.0e-3,
         };
         problems.push(input);
@@ -289,18 +282,26 @@ fn x_newton_lanes8_match_exact_and_reference_bitwise() {
     }
 }
 
-// No NCBI counterpart: the store returns a result only for a bitwise-equal input; it does not
+// No NCBI counterpart: the kept batch returns a result only for a bitwise-equal input; it does not
 // change any value NCBI computes.
 #[test]
-fn x_newton_lanes_store_returns_only_exact_input_matches() {
+fn x_newton_batch_returns_only_exact_input_matches() {
     let problems = test_problems();
     let want = expected(&problems[..5]);
     prefetch(problems[..5].to_vec());
     let mut x = [0.0f64; NN];
-    // A different relative entropy (one ulp) misses.
+    // A relative entropy, a value of q or a probability one ulp away misses.
     let p = &problems[2];
-    let re = f64::from_bits(p.relative_entropy.to_bits() + 1);
-    assert_eq!(take(&mut x, &p.q[..], &p.row, &p.col, re), None);
+    let ulp = |value: f64| f64::from_bits(value.to_bits() + 1);
+    let (mut q, mut row, mut col) = (*p.q, p.row, p.col);
+    q[NN - 1] = ulp(q[NN - 1]);
+    row[N - 1] = ulp(row[N - 1]);
+    col[N - 1] = ulp(col[N - 1]);
+    let re = p.relative_entropy;
+    assert_eq!(take(&mut x, &p.q[..], &p.row, &p.col, ulp(re)), None);
+    assert_eq!(take(&mut x, &q, &p.row, &p.col, re), None);
+    assert_eq!(take(&mut x, &p.q[..], &row, &p.col, re), None);
+    assert_eq!(take(&mut x, &p.q[..], &p.row, &col, re), None);
     // Exact inputs hit once each, in any order.
     for i in [3usize, 0, 4, 1, 2] {
         let p = &problems[i];
@@ -314,10 +315,10 @@ fn x_newton_lanes_store_returns_only_exact_input_matches() {
     }
 }
 
-// No NCBI counterpart: LOSAT_X_NEWTONDROP; a prefetch drops this thread's results of earlier
-// prefetches not taken (with `=0` they stay); it does not change any value NCBI computes.
+// No NCBI counterpart: a prefetch drops this thread's results of the prefetch before it that were not
+// taken; it does not change any value NCBI computes.
 #[test]
-fn x_newton_drop_empties_the_store_at_the_next_prefetch() {
+fn x_newton_drop_empties_the_batch_at_the_next_prefetch() {
     let problems = test_problems();
     let want = expected(&problems[..8]);
     let mut x = [0.0f64; NN];
@@ -325,67 +326,34 @@ fn x_newton_drop_empties_the_store_at_the_next_prefetch() {
         let p = &problems[i];
         take(x, &p.q[..], &p.row, &p.col, p.relative_entropy)
     };
-    // the same calls with the switch (`drop`) and with `=0`, in this process, with the results
-    // kept as their batch (LOSAT_X_NEWTONBATCH, only with `drop`) or stored one by one
-    for (drop, batch) in [(true, true), (true, false), (false, true), (false, false)] {
-        x_prefetch(Vec::new(), true, true);
-        x_prefetch(problems[..5].to_vec(), drop, batch);
-        assert_eq!(
-            BATCH.with(|kept| kept.borrow().is_some()),
-            drop && batch,
-            "a batch is kept only with drop, drop {drop} batch {batch}"
-        );
-        for i in [0usize, 2, 4] {
-            assert_eq!(
-                take_at(&mut x, i),
-                Some(want[i].status),
-                "drop {drop} batch {batch}"
-            );
-            assert!(same_bits(&x, &want[i].x));
-        }
-        x_prefetch(problems[5..8].to_vec(), drop, batch);
-        // problems 1 and 3 were not taken before the second prefetch
-        for i in [1usize, 3] {
-            let kept = take_at(&mut x, i);
-            if drop {
-                assert_eq!(kept, None, "problem {i} dropped, batch {batch}");
-            } else {
-                assert_eq!(
-                    kept,
-                    Some(want[i].status),
-                    "problem {i} kept with =0, batch {batch}"
-                );
-                assert!(same_bits(&x, &want[i].x));
-            }
-        }
-        for i in 5..8 {
-            assert_eq!(
-                take_at(&mut x, i),
-                Some(want[i].status),
-                "drop {drop} batch {batch}"
-            );
-            assert!(same_bits(&x, &want[i].x));
-        }
-        // an empty prefetch drops what is left as well
-        x_prefetch(problems[..2].to_vec(), drop, batch);
-        assert_eq!(
-            take_at(&mut x, 0),
-            Some(want[0].status),
-            "drop {drop} batch {batch}"
-        );
-        x_prefetch(Vec::new(), drop, batch);
-        assert_eq!(
-            take_at(&mut x, 1).is_none(),
-            drop,
-            "problem 1 after an empty prefetch, drop {drop} batch {batch}"
-        );
+    prefetch(problems[..5].to_vec());
+    for i in [0usize, 2, 4] {
+        assert_eq!(take_at(&mut x, i), Some(want[i].status), "problem {i}");
+        assert!(same_bits(&x, &want[i].x));
     }
+    prefetch(problems[5..8].to_vec());
+    // problems 1 and 3 were not taken before the second prefetch
+    for i in [1usize, 3] {
+        assert_eq!(take_at(&mut x, i), None, "problem {i} dropped");
+    }
+    for i in 5..8 {
+        assert_eq!(take_at(&mut x, i), Some(want[i].status), "problem {i}");
+        assert!(same_bits(&x, &want[i].x));
+    }
+    // an empty prefetch drops what is left as well
+    prefetch(problems[..2].to_vec());
+    assert_eq!(take_at(&mut x, 0), Some(want[0].status));
+    prefetch(Vec::new());
+    assert_eq!(
+        take_at(&mut x, 1),
+        None,
+        "problem 1 after an empty prefetch"
+    );
 }
 
-// No NCBI counterpart: LOSAT_X_NEWTONBATCH; the kept batch gives each result once, in any order,
-// to the call with its input's bits (also a repeated input), searches on from its first result
-// not taken, stays out of the store, and goes when its last result is taken; it does not change
-// any value NCBI computes.
+// No NCBI counterpart: the kept batch gives each result once, in any order, to the call with its
+// input's bits (also a repeated input), searches on from its first result not taken, and goes when
+// its last result is taken; it does not change any value NCBI computes.
 #[test]
 fn x_newton_batch_gives_each_result_once_and_goes_when_all_are_taken() {
     let problems = test_problems();
@@ -398,12 +366,7 @@ fn x_newton_batch_gives_each_result_once_and_goes_when_all_are_taken() {
         let p = &inputs[i];
         take(x, &p.q[..], &p.row, &p.col, p.relative_entropy)
     };
-    x_prefetch(Vec::new(), true, true);
-    x_prefetch(inputs.clone(), true, true);
-    assert!(
-        STORE.with(|store| store.borrow().is_empty()),
-        "the store stays empty"
-    );
+    prefetch(inputs.clone());
     let next = || BATCH.with(|kept| kept.borrow().as_ref().map(|batch| batch.next));
     for i in [1usize, 2, 3] {
         assert_eq!(take_at(&mut x, i), Some(want[i].status), "problem {i}");

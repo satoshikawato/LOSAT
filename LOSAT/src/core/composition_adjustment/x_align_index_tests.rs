@@ -2,34 +2,22 @@ use super::*;
 use crate::core::composition_adjustment::redo_alignment::{
     blast_compo_alignment_new, BlastCompoAlignmentContext::PreliminaryHspIndex, EMatrixAdjustRule,
 };
-
-/// A small linear congruential generator (the tests need no external crate).
-struct Lcg(u64);
-
-impl Lcg {
-    fn next(&mut self, n: u32) -> i32 {
-        self.0 = self
-            .0
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        ((self.0 >> 33) % u64::from(n)) as i32
-    }
-}
+use crate::utils::random_tests::Random;
 
 /// Small coordinate ranges so that shared ends, contained HSPs and equal scores are common;
 /// one alignment in 40 has its end before its start.
-fn random_align(rng: &mut Lcg, frames: &[i32], tag: usize) -> Box<BlastCompoAlignment> {
-    let frame = frames[rng.next(frames.len() as u32) as usize];
-    let qs = rng.next(40);
-    let qe = qs + rng.next(20);
-    let ms = rng.next(60) - 10;
-    let me = if rng.next(40) == 0 {
-        ms - 1 - rng.next(5)
+fn random_align(rng: &mut Random, frames: &[i32], tag: usize) -> Box<BlastCompoAlignment> {
+    let frame = frames[rng.below(frames.len())];
+    let qs = rng.below(40);
+    let qe = qs + rng.below(20);
+    let ms = rng.below(60) - 10;
+    let me = if rng.below(40) == 0 {
+        ms - 1 - rng.below(5)
     } else {
-        ms + rng.next(25)
+        ms + rng.below(25)
     };
     blast_compo_alignment_new(
-        1 + rng.next(30),
+        1 + rng.below(30),
         EMatrixAdjustRule::DontAdjustMatrix,
         qs,
         qe,
@@ -115,37 +103,37 @@ fn same_as_lists(
     ends: bool,
 ) -> usize {
     const EDGE: i32 = i32::MAX - 1_000;
-    let mut rng = Lcg(trial * 7 + 1);
+    let mut rng = Random::lcg(trial * 7 + 1);
     let mut reference: Vec<Option<Box<BlastCompoAlignment>>> = vec![None, None, None];
     let mut redo = Redo::new(3, index_from);
-    let lambda = if rng.next(2) == 0 { 0.267 } else { 0.3176 };
+    let lambda = if rng.below(2) == 0 { 0.267 } else { 0.3176 };
     for step in 0..steps {
-        let query = rng.next(3) as usize;
+        let query = rng.below(3_usize);
         let mut align = random_align(&mut rng, frames, step);
         if ends {
-            let (ms, me) = match rng.next(6) {
+            let (ms, me) = match rng.below(6) {
                 0 => (-EDGE, EDGE),
                 1 => (EDGE, -EDGE),
                 2 | 3 => {
-                    let ms = EDGE - rng.next(60);
-                    (ms, (ms + rng.next(30)).min(EDGE))
+                    let ms = EDGE - rng.below(60);
+                    (ms, (ms + rng.below(30)).min(EDGE))
                 }
                 _ => {
-                    let ms = -EDGE + rng.next(60);
-                    (ms, ms + rng.next(30))
+                    let ms = -EDGE + rng.below(60);
+                    (ms, ms + rng.below(30))
                 }
             };
             align.match_start = ms;
             align.match_end = me;
         }
-        if rng.next(2) == 0 {
+        if rng.below(2) == 0 {
             assert_eq!(
                 redo.contains(query, &align, lambda),
                 is_contained(&align, &reference[query], lambda),
                 "trial {trial} step {step}"
             );
         } else {
-            let same = rng.next(2) == 0;
+            let same = rng.below(2) == 0;
             with_distinct_ends(&mut Some(align.clone()), &mut reference[query], same);
             redo.add(query, align, same);
         }
@@ -220,7 +208,7 @@ fn an_empty_redo_contains_nothing_and_returns_no_list() {
 /// switch off (`None`) no index is made and the vector of indexes stays unallocated.
 #[test]
 fn a_list_moves_into_the_index_once_it_reaches_the_threshold() {
-    let mut rng = Lcg(11);
+    let mut rng = Random::lcg(11);
     let mut redo = Redo::new(3, Some(4));
     let mut step = 0;
     while !redo.indexed(1) {

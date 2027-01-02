@@ -63,15 +63,15 @@ const program = computed(() => programById(props.state.program));
 /** The kind of the sequences, as the program that reads them does. */
 const kind = computed(() => sequenceKind(programById(readingProgram(props.state)), props.role));
 const dragging = ref(false);
-const fileInput = ref<HTMLInputElement>();
-const openButton = ref<HTMLButtonElement>();
-const sourceItems = ref<HTMLElement>();
-const pasteBox = ref<HTMLTextAreaElement>();
-const fetchRow = ref<HTMLElement>();
-const fetchButton = ref<HTMLButtonElement>();
-const fetchGroupList = ref<HTMLElement>();
-const queryFilePick = ref<HTMLElement>();
-const dbFilters = ref<HTMLElement>();
+const fileInput = ref<HTMLInputElement | null>(null);
+const openButton = ref<HTMLButtonElement | null>(null);
+const sourceItems = ref<HTMLElement | null>(null);
+const pasteBox = ref<HTMLTextAreaElement | null>(null);
+const fetchRow = ref<HTMLElement | null>(null);
+const fetchButton = ref<HTMLButtonElement | null>(null);
+const fetchGroupList = ref<HTMLElement | null>(null);
+const queryFilePick = ref<HTMLElement | null>(null);
+const dbFilters = ref<HTMLElement | null>(null);
 
 /**
  * Removes an input; the focus goes to the input that takes its place in the list, or to "Open FASTA
@@ -220,6 +220,10 @@ const regionRecord = computed(() => {
   void props.state;
   return props.draft.regionRecord(props.role);
 });
+const regionReading = computed(() => {
+  void props.state;
+  return props.draft.readRecord(props.role) === undefined;
+});
 const region = computed(() => {
   void props.state;
   return props.draft.region(props.role);
@@ -234,7 +238,7 @@ const querySources = computed(() => (props.role === 'query' ? querySourcesOf(pro
 /** Whether this panel is showing a PSSM (`-in_pssm`) or MSA (`-in_msa`) file picker instead of FASTA inputs. */
 const isQueryFile = computed(() => props.role === 'query' && props.state.querySource !== 'fasta');
 const queryFileFlag = computed<'-in_pssm' | '-in_msa'>(() => (props.state.querySource === 'msa' ? '-in_msa' : '-in_pssm'));
-const queryFileInput = ref<HTMLInputElement>();
+const queryFileInput = ref<HTMLInputElement | null>(null);
 
 function onQueryFile(event: Event): void {
   const input = event.target as HTMLInputElement;
@@ -945,6 +949,7 @@ function onDrop(event: DragEvent): void {
           :role="role"
           :title="`${title} subrange`"
           :record="regionRecord"
+          :reading="regionReading"
           :region="region"
           :unit="residueUnit(kind)"
         />

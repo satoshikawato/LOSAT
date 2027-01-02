@@ -1,10 +1,8 @@
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { sha256Hex } from 'losat';
 import { UnavailableError, type WholeFileInflater } from 'losat/ports';
 import { siteHeaders } from '../../build/headers';
 import type { AvailabilityState } from '../../src/application/availability';
-import { SearchDraft } from '../../src/application/draft';
 import { ExampleLoader, failedSentence, type ExamplesDeps, type ExamplesState } from '../../src/application/examples';
 import { Store } from '../../src/application/store';
 import { tableRecord } from '../../src/domain/dataset';
@@ -12,15 +10,12 @@ import { EXAMPLE_BYTE_LIMIT, EXAMPLE_SETS, exampleById, exampleHost, exampleName
 import { SMALL_EXAMPLES } from '../../src/domain/small-examples';
 import { PROGRAMS, programById, sequenceKind } from '../../src/domain/programs';
 import { BrowserFileDownloader } from '../../src/infra/browser/example-downloader';
-import { DataService } from '../../src/infra/data/data-service';
 import { inflateFile } from '../../src/infra/data/inflate';
-import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeDeletionChannel, FakeFileDownloader, FakeFileSaver, HeldDeletes, MemoryExampleStore } from '../../src/infra/fake/fake-examples';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
-import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
-import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import type { DownloadProgress, DownloadResult, ExampleDeletions, ExampleStore, FileDownloader } from '../../src/ports/example';
 import { NodeInflater } from './support/node-inflater';
+import { testData, testDraft } from './support/services';
 
 const SIXTEEN_S = exampleById('refseq-16s-bacteria');
 const UNIPROT = exampleById('uniprot-ecoli-k12');
@@ -54,26 +49,11 @@ function setup(
     bundled?: ExamplesDeps['bundled'];
   } = {},
 ) {
-  let token = 0;
-  const data = new DataService({
-    session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-    scanner: new FakeScanner(),
-    inflater: new NodeInflater(),
-    checker: new FakeInputChecker(),
-    letters: new FakeLetterReader(),
-    digest: sha256Hex,
-    newToken: () => `token-${++token}`,
-  });
+  const data = testData();
   const fake = new FakeEngine();
-  const draft = new SearchDraft({
+  const draft = testDraft({
     engine: { describe: fake.describe.bind(fake), start: fake.start.bind(fake), validate: async () => ({ ok: true, dataLoaders: true, parseDeflines: false }), strategyInputs: () => Promise.reject(new Error('no strategy file')), prepare: () => undefined },
     data,
-    enqueueAll: async (batch) => ({ ok: true, runIds: batch.map((_, i) => `r${i}`) }),
-    runInput: (revisionIds) => data.buildRunInput(revisionIds),
-    digest: sha256Hex,
-    fetcher: new FakeAccessionFetcher(),
-    now: () => 0,
-    debounceMs: 0,
   });
   const downloader = new FakeFileDownloader(options.files ?? { [SIXTEEN_S.url]: SET_16S });
   const store = options.store ?? new MemoryExampleStore({ persistent: options.persistent ?? true, now: () => Date.UTC(2026, 10, 3) });

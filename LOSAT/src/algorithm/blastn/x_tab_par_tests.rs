@@ -2,25 +2,12 @@ use super::super::hsp::{BlastnHsp, BlastnHspList};
 use super::*;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::report::tabular::TabularKind;
+use crate::utils::random_tests::Random;
 use std::io::Write;
 use std::sync::Arc;
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-148
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n.max(1)
-    }
-}
-
-fn hsp(rng: &mut Rng, q_idx: u32, s_idx: u32) -> BlastnHsp {
+fn hsp(rng: &mut Random, q_idx: u32, s_idx: u32) -> BlastnHsp {
     let length = 1 + rng.below(3000) as usize;
     let num_ident = rng.below(length as u64 + 1) as usize;
     let e_value = match rng.below(5) {
@@ -28,7 +15,7 @@ fn hsp(rng: &mut Rng, q_idx: u32, s_idx: u32) -> BlastnHsp {
         1 => 1e-180 * (1 + rng.below(9)) as f64,
         2 => (rng.below(1000) as f64) * 1e-5,
         3 => 1.0 + rng.below(9) as f64 / 7.0,
-        _ => 10f64.powi(-(rng.below(300) as i32)),
+        _ => 10f64.powi(-rng.below(300)),
     };
     let q_start = 1 + rng.below(5000) as usize;
     let s_start = 1 + rng.below(3_000_000) as usize;
@@ -53,7 +40,7 @@ fn hsp(rng: &mut Rng, q_idx: u32, s_idx: u32) -> BlastnHsp {
         query_length: q_start + length,
         q_idx,
         s_idx,
-        raw_score: rng.below(3000) as i32,
+        raw_score: rng.below(3000),
         internal_q_offset_0: (q_start - 1) as i32,
         internal_q_end_0: (q_start + length - 1) as i32,
         internal_s_offset_0: s_start - 1,
@@ -66,7 +53,7 @@ fn hsp(rng: &mut Rng, q_idx: u32, s_idx: u32) -> BlastnHsp {
 
 /// Hit lists of `queries` queries: some without a list, some with empty HSP lists, the others
 /// with up to `max_rows` rows over up to three subjects.
-fn hit_lists(rng: &mut Rng, queries: usize, max_rows: u64) -> Vec<Option<BlastnHitList>> {
+fn hit_lists(rng: &mut Random, queries: usize, max_rows: u64) -> Vec<Option<BlastnHitList>> {
     (0..queries as u32)
         .map(|q_idx| {
             if rng.below(4) == 0 {
@@ -121,7 +108,7 @@ struct Case {
 }
 
 /// A report of the default fields with the warnings of some queries and no text at a read.
-fn case(rng: &mut Rng, queries: usize, max_rows: u64) -> Case {
+fn case(rng: &mut Random, queries: usize, max_rows: u64) -> Case {
     Case {
         hit_lists: hit_lists(rng, queries, max_rows),
         query_ids: query_ids("query_", queries),
@@ -145,7 +132,10 @@ fn case(rng: &mut Rng, queries: usize, max_rows: u64) -> Case {
 
 /// The reads of `queries` queries, each of about half of three subjects: the read of subject `s`
 /// for query `q` writes `T{q}.{s}`.
-fn subject_reads(rng: &mut Rng, queries: usize) -> Vec<crate::report::query_warnings::QueryReads> {
+fn subject_reads(
+    rng: &mut Random,
+    queries: usize,
+) -> Vec<crate::report::query_warnings::QueryReads> {
     (0..queries)
         .map(|q| {
             (0..3u32)
@@ -260,7 +250,6 @@ fn run(
             &mut report,
             args.1,
             args.2,
-            &crate::report::db_subject::HitLoads::default(),
             format,
             args.3,
             SUBJECT_TITLE,
@@ -295,7 +284,7 @@ fn report_bytes(events: &[Event]) -> Vec<u8> {
 
 #[test]
 fn rows_on_the_pool_are_the_serial_writers_bytes() {
-    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut rng = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     let cases: Vec<Case> = [
         (0usize, 0u64),
         (1, 0),
@@ -361,7 +350,7 @@ fn rows_on_the_pool_are_the_serial_writers_bytes() {
 // that runs: a piece's later query holds the first row of a subject whose read writes a text.
 #[test]
 fn a_subject_read_in_a_pieces_later_query_is_the_serial_writers() {
-    let mut rng = Rng(0x5_1a7e);
+    let mut rng = Random::xorshift(0x5_1a7e);
     let case = Case {
         reads: subject_reads(&mut rng, 60),
         ..case(&mut rng, 60, 4)
@@ -427,7 +416,7 @@ fn a_subject_read_in_a_pieces_later_query_is_the_serial_writers() {
 #[test]
 fn a_query_larger_than_a_window_and_many_small_ones() {
     // The first query has more rows than a window of two threads, the others a few each.
-    let mut rng = Rng(7);
+    let mut rng = Random::xorshift(7);
     let mut case = case(&mut rng, 50, 4);
     let mut big = BlastnHitList::new(1);
     big.hsplist_array.push(BlastnHspList {
@@ -492,7 +481,7 @@ fn pieces(
 
 #[test]
 fn pieces_take_every_row_once_in_order() {
-    let mut rng = Rng(0x5eed);
+    let mut rng = Random::xorshift(0x5eed);
     let letters = RowBytes {
         fixed: 30,
         letters: 2,
@@ -649,7 +638,7 @@ fn a_btop_row_is_estimated_like_a_qseq_row() {
     assert_eq!(RowBytes::of_spec(&spec).fixed, ROW_BYTES * 3 / 12 + 2 * 2);
     spec.delimiter = b",".to_vec();
     assert_eq!(RowBytes::of_spec(&spec).fixed, ROW_BYTES * 3 / 12);
-    let case = case(&mut Rng(0xb7_0b), 30, 300);
+    let case = case(&mut Random::xorshift(0xb7_0b), 30, 300);
     let cut = |row: RowBytes| {
         pieces(&case, 0, row, 3000, false)
             .map(|p| {
@@ -686,7 +675,7 @@ impl crate::api::local_blast::FormatObserver for Rows {
 
 #[test]
 fn a_format_observer_keeps_the_serial_writer() {
-    let mut rng = Rng(11);
+    let mut rng = Random::xorshift(11);
     let case = case(&mut rng, 30, 20);
     let rows: usize = case
         .hit_lists
@@ -705,7 +694,6 @@ fn a_format_observer_keeps_the_serial_writer() {
             &mut report,
             &case.query_ids,
             &case.subject_ids,
-            &crate::report::db_subject::HitLoads::default(),
             BlastnOutputFormat::Tabular,
             &case.query_titles,
             b"subject",
@@ -730,14 +718,14 @@ fn a_format_observer_keeps_the_serial_writer() {
 }
 
 /// `n` random letters.
-fn bases(rng: &mut Rng, n: usize) -> Vec<u8> {
+fn bases(rng: &mut Random, n: usize) -> Vec<u8> {
     (0..n).map(|_| b"ACGT"[rng.below(4) as usize]).collect()
 }
 
 /// An ungapped plus-strand HSP of query `q_idx` of `q_len` letters and subject `s_idx` of
 /// `s_len`, inside both (the rows of `qseq`, `sseq` and `btop` read their letters).
 fn inside_hsp(
-    rng: &mut Rng,
+    rng: &mut Random,
     (q_idx, q_len): (u32, usize),
     (s_idx, s_len): (u32, usize),
 ) -> BlastnHsp {
@@ -789,15 +777,13 @@ struct FieldCase {
     /// The names that the rows look up (`BlastnTabular::names`), made afresh for each run of a
     /// report (`field_run_with`): the first lookup of each writes the texts of opening.
     names: Option<fn() -> TabularNames>,
-    /// The loads of the subjects (`TabularSubjects::Database`), made afresh for each run.
-    loads: fn() -> crate::report::db_subject::HitLoads,
 }
 
 /// `queries` queries of 200-999 letters and three subjects of 500-1999: hit lists as
 /// `hit_lists` makes them (HSPs inside the records), the warnings of some queries, the reads of
 /// some subjects with texts in each query, and posts at each read of the titles of subjects 1
 /// and 2.
-fn field_case(rng: &mut Rng, queries: usize, max_rows: u64) -> FieldCase {
+fn field_case(rng: &mut Random, queries: usize, max_rows: u64) -> FieldCase {
     let mut query_records = Vec::new();
     for q in 0..queries {
         let length = 200 + rng.below(800) as usize;
@@ -878,14 +864,13 @@ fn field_case(rng: &mut Rng, queries: usize, max_rows: u64) -> FieldCase {
         reads,
         decodes,
         taxonomies: Vec::new(),
-        loads: Default::default,
         names: None,
     }
 }
 
 /// `field_case` of the sequences of a database whose rows look their taxids up: subject 0 of
 /// two taxids, 1 of one, 2 of one that the lookup does not find (`case_names`).
-fn named_case(rng: &mut Rng, queries: usize, max_rows: u64) -> FieldCase {
+fn named_case(rng: &mut Random, queries: usize, max_rows: u64) -> FieldCase {
     let taxonomy = |taxid: i32, taxids: &[i32]| TabularTaxonomy {
         taxid,
         taxids: taxids.to_vec(),
@@ -1004,7 +989,7 @@ fn field_run_with(
     let length = move |s_idx: usize| lengths.get(s_idx).copied().unwrap_or_default();
     // The sequences of a database where the case has their taxonomy, by their ordinal ids.
     let ordinals: Vec<u32> = (0..case.subjects.len() as u32).collect();
-    let loads = (case.loads)();
+    let loads = crate::report::db_subject::HitLoads::default();
     let subjects = if case.taxonomies.is_empty() {
         crate::algorithm::common::tabular::TabularSubjects::Records {
             ids: &case.subject_ids,
@@ -1214,7 +1199,7 @@ fn post_rows(
 // delimiters of outfmt 10 and 20, and outfmt 7's header and last line.
 #[test]
 fn field_lists_on_the_pool_are_the_serial_writers_bytes() {
-    let mut rng = Rng(0x00f1_e1d5);
+    let mut rng = Random::xorshift(0x00f1_e1d5);
     let cases: Vec<FieldCase> = [(1usize, 0u64), (1, 6), (9, 4), (40, 12), (3, 300)]
         .into_iter()
         .map(|(queries, max_rows)| field_case(&mut rng, queries, max_rows))
@@ -1333,7 +1318,7 @@ fn field_lists_on_the_pool_are_the_serial_writers_bytes() {
 // a row in a piece's middle; a piece of one row has no middle row.
 #[test]
 fn lookups_at_each_row_of_a_piece_are_the_serial_writers_posts() {
-    let case = named_case(&mut Rng(0x7a_c5), 60, 4);
+    let case = named_case(&mut Random::xorshift(0x7a_c5), 60, 4);
     let spec = TabularSpec {
         kind: TabularKind::Tabular,
         fields: crate::report::tabular::parse_fields(
@@ -1414,15 +1399,14 @@ fn lookups_at_each_row_of_a_piece_are_the_serial_writers_posts() {
 
 // The field-list writer's dispatcher (`write_tabular`) writes the serial writer's bytes: on the
 // pool where every lookup of the subjects finds what it asks, by the serial writer where a
-// subject's id fails (whose rows carry the subject before them, `TabularRows`), where some
-// subject's load throws (`TabularSubjects::any_throws`) and with a format observer (which counts
-// every row).
+// subject's id fails (whose rows carry the subject before them, `TabularRows`) and with a format
+// observer (which counts every row).
 #[test]
 fn the_field_list_writer_keeps_the_serial_writer_where_it_must() {
-    let found = field_case(&mut Rng(0xd15c), 12, 30);
-    let mut failing = field_case(&mut Rng(0xd15c), 12, 30);
+    let found = field_case(&mut Random::xorshift(0xd15c), 12, 30);
+    let mut failing = field_case(&mut Random::xorshift(0xd15c), 12, 30);
     failing.subject_ids[2] = None;
-    let mut rng = Rng(5);
+    let mut rng = Random::xorshift(5);
     let hsps: Vec<BlastnHsp> = (0..4)
         .map(|_| {
             inside_hsp(
@@ -1441,18 +1425,7 @@ fn the_field_list_writer_keeps_the_serial_writer_where_it_must() {
     });
     list.hsplist_count = 1;
     failing.hit_lists[0] = Some(list);
-    let named = named_case(&mut Rng(0xd15c), 12, 30);
-    let mut throwing = named_case(&mut Rng(0xd15c), 12, 30);
-    throwing.loads = || {
-        let site = crate::ncbi_exception::ThrowSite {
-            file: "",
-            line: 0,
-            kind: "CSeqDBException::eArgErr",
-            function: None,
-        };
-        let exception = crate::ncbi_exception::NcbiException::new(site, "a load that throws");
-        crate::report::db_subject::HitLoads::throwing(2, exception)
-    };
+    let named = named_case(&mut Random::xorshift(0xd15c), 12, 30);
     let spec = TabularSpec {
         kind: TabularKind::Commented,
         fields: crate::report::tabular::parse_fields("qseqid sseqid qcovs stitle evalue"),
@@ -1462,12 +1435,7 @@ fn the_field_list_writer_keeps_the_serial_writer_where_it_must() {
         ),
     };
     crate::utils::threading::with_search_pool(3, "blastn", |pool| {
-        for (case, finds) in [
-            (&found, true),
-            (&failing, false),
-            (&named, true),
-            (&throwing, false),
-        ] {
+        for (case, finds) in [(&found, true), (&failing, false), (&named, true)] {
             let serial = field_run(case, &spec, true, Some(12), &|tab, out, warn| {
                 write_blastn_tabular(tab, &case.hit_lists, out, warn, None)
             });
@@ -1516,7 +1484,7 @@ fn the_field_list_writer_keeps_the_serial_writer_where_it_must() {
 // between them and the newline; a subject of no list counts none.
 #[test]
 fn a_subjects_rows_are_estimated_at_the_bytes_of_its_fields() {
-    let case = field_case(&mut Rng(0x5b_7e), 12, 30);
+    let case = field_case(&mut Random::xorshift(0x5b_7e), 12, 30);
     let spec = TabularSpec {
         kind: TabularKind::Tabular,
         fields: crate::report::tabular::parse_fields(
@@ -1582,7 +1550,7 @@ fn a_rows_lookups_are_in_its_estimate_whatever_its_taxids() {
             })
             .collect(),
         names: Some(kingdom_names),
-        ..field_case(&mut Rng(0x7a_c6), 40, 4)
+        ..field_case(&mut Random::xorshift(0x7a_c6), 40, 4)
     };
     let spec = TabularSpec {
         kind: TabularKind::Tabular,
@@ -1668,7 +1636,7 @@ fn a_window_of_pieces_of_small_queries_holds_less_than_twice_its_budget() {
         assert_eq!(PIECE_COST, 544, "the docs' PIECE_COST");
     }
     const QUERIES: usize = 12_000;
-    let mut rng = Rng(0x0e_c0_57);
+    let mut rng = Random::xorshift(0x0e_c0_57);
     let mut one_row = field_case(&mut rng, QUERIES, 1);
     one_row.subject_ids = ids("Subject_", 3).into_iter().map(Some).collect();
     for (q, hit_list) in one_row.hit_lists.iter_mut().enumerate() {
@@ -1819,8 +1787,8 @@ fn a_default_rows_writes_are_in_its_reservation() {
     let long_bits = [9.5, 1.0, 5.25, -5.5, -12.25];
     let short_evalues = [0.0, 1e-50, 0.5, 0.0999, 15.0, 1e300, f64::INFINITY];
     let short_bits = [0.0, 0.5, 50.0, 99.95, 2000.0, 1e6, f64::INFINITY];
-    let mut rng = Rng(0x2079);
-    let with = |rng: &mut Rng, q_idx: u32, s_idx: u32, e_value: f64, bit_score: f64| BlastnHsp {
+    let mut rng = Random::xorshift(0x2079);
+    let with = |rng: &mut Random, q_idx: u32, s_idx: u32, e_value: f64, bit_score: f64| BlastnHsp {
         q_start: 1_000_000_000,
         q_end: 1_999_999_999,
         s_start: 4_000_000_000,
@@ -1829,7 +1797,6 @@ fn a_default_rows_writes_are_in_its_reservation() {
         bit_score,
         ..hsp(rng, q_idx, s_idx)
     };
-    let config = OutputConfig::ncbi_compat();
     let query_ids = query_ids("query_", 2);
     let subject_ids: Vec<SubjectId> = ids("lcl|subject_", 2).into_iter().map(Some).collect();
     let mut hsp_index = 0;
@@ -1840,7 +1807,6 @@ fn a_default_rows_writes_are_in_its_reservation() {
             std::slice::from_ref(hsp),
             &query_ids,
             &subject_ids,
-            &config,
             &mut hsp_index,
             None,
             None,
@@ -1947,7 +1913,6 @@ fn a_default_rows_writes_are_in_its_reservation() {
                             std::slice::from_ref(&lists[list].hsps[hsp]),
                             &case.query_ids,
                             &case.subject_ids,
-                            &config,
                             &mut hsp_index,
                             None,
                             None,
@@ -2069,7 +2034,7 @@ fn an_error_in_the_middle_of_a_window_ends_the_report_there() {
     for threads in [2usize, 3] {
         crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
             for cut in cuts {
-                let good = field_case(&mut Rng(SEED), 20, 12);
+                let good = field_case(&mut Random::xorshift(SEED), 20, 12);
                 // The windows of a case as `write_lines_on_pool` takes them.
                 let windows = |case: &FieldCase| field_windows(pool, cut, case, &spec, true);
                 // Whether the piece of `case` with the report's row `row` (`rows_before`) is
@@ -2121,7 +2086,7 @@ fn an_error_in_the_middle_of_a_window_ends_the_report_there() {
                     let Some(&(q_idx, list, hsp)) = rows.get(rows.len() / 2) else {
                         continue;
                     };
-                    let mut broken = field_case(&mut Rng(SEED), 20, 12);
+                    let mut broken = field_case(&mut Random::xorshift(SEED), 20, 12);
                     broken.hit_lists[q_idx].as_mut().unwrap().hsplist_array[list].hsps[hsp].s_idx =
                         7;
                     // The premise on the input that runs: the cut of `broken` (whose row of
@@ -2238,7 +2203,7 @@ fn a_query_whose_coverage_throws_ends_the_run_in_each_of_its_pieces() {
                             }
                         })
                     };
-                    let good = field_case(&mut Rng(SEED), 20, 4);
+                    let good = field_case(&mut Random::xorshift(SEED), 20, 4);
                     for q_idx in 0..good.hit_lists.len() {
                         // The query's second list with rows, whose first HSP becomes one outside
                         // the query context.
@@ -2251,7 +2216,7 @@ fn a_query_whose_coverage_throws_ends_the_run_in_each_of_its_pieces() {
                         else {
                             continue;
                         };
-                        let mut broken = field_case(&mut Rng(SEED), 20, 4);
+                        let mut broken = field_case(&mut Random::xorshift(SEED), 20, 4);
                         let hsp = &mut broken.hit_lists[q_idx].as_mut().unwrap().hsplist_array
                             [list]
                             .hsps[0];

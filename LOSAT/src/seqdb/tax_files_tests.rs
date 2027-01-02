@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 use std::fs::File;
 
 /// Fixture databases (made by NCBI makeblastdb 2.17.0, see `tests/seqdb/README.md`).
@@ -262,33 +263,6 @@ fn accession_case_variants() {
             let got = acc_case_variant_oids(&env, &db, acc, from, &mut known).unwrap();
             assert_eq!(got, want, "{}", String::from_utf8_lossy(acc));
         }
-    }
-}
-
-/// `acc_key_starts_in_any_case`: whether a key of p5's accession table starts with a prefix in
-/// any case of its letters (keys `MYPROT9`, `myprot9`, `AAA00001`, `NP_000002`, ...): by itself
-/// (`myp`, `MYP`, `AAA0`) or by a case variant (`mYpRoT`, `aaa0`, `np_0`), none where no key
-/// starts with it in any case (`zzz`, `np_9`, `myprot99`, `query_`).
-#[test]
-fn accession_key_starts_in_any_case() {
-    let f = File::open(format!("{FX}/p5.pdb")).unwrap();
-    let env = Env::open(&f).unwrap();
-    let db = acc2oid(&env).unwrap();
-    for (prefix, want) in [
-        (&b"myp"[..], true),
-        (b"MYP", true),
-        (b"mYpRoT", true),
-        (b"MyProt9", true),
-        (b"AAA0", true),
-        (b"aaa0", true),
-        (b"np_0", true),
-        (b"zzz", false),
-        (b"np_9", false),
-        (b"myprot99", false),
-        (b"query_", false),
-    ] {
-        let got = acc_key_starts_in_any_case(&env, &db, prefix).unwrap();
-        assert_eq!(got, want, "{}", String::from_utf8_lossy(prefix));
     }
 }
 
@@ -594,13 +568,8 @@ fn check_negative_rule(prefix: &str, n: char, name: &str, next: &mut impl FnMut(
 
 #[test]
 fn negative_rule_on_random_sets() {
-    let mut state = 0x9e37_79b9_7f4a_7c15u64;
-    let mut next = move || {
-        state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        (state >> 33) as usize
-    };
+    let mut random = Random::lcg(0x9e37_79b9_7f4a_7c15);
+    let mut next = move || random.next() as usize;
     for (prefix, n, name) in all_dbs() {
         check_negative_rule(&prefix, n, name, &mut next);
     }
@@ -745,13 +714,8 @@ fn ncbi_distributed_18s_lookup_files_match_dump_py() {
     check_volumes(&prefix, 'n', "18S");
     check_lookup_files(&prefix, 'n', "18S");
     check_accession_keys(&format!("{prefix}.ndb"), "18S_fungal_sequences.ndb");
-    let mut state = 0x9e37_79b9_7f4a_7c15u64;
-    let mut next = move || {
-        state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        (state >> 33) as usize
-    };
+    let mut random = Random::lcg(0x9e37_79b9_7f4a_7c15);
+    let mut next = move || random.next() as usize;
     check_negative_rule(&prefix, 'n', "18S", &mut next);
 }
 

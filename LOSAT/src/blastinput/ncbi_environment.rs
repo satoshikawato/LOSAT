@@ -1574,7 +1574,7 @@ impl DiagTarget {
 
     /// Writes `text` where the diagnostics go (`place`; `stderr` for `cerr`). A shared reference is
     /// enough: makeblastdb writes its log through the target's file while its diagnostics go to the
-    /// target (`writedb::makeblastdb::run_with`). A failed write to the file of `-logfile` is
+    /// target (`writedb::makeblastdb::run_in`). A failed write to the file of `-logfile` is
     /// noted (`write_to_file`); one to `stderr` is dropped.
     pub fn write_text(&self, text: &[u8], stderr: &mut dyn Write) {
         match self.place() {

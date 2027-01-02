@@ -37,7 +37,7 @@ import { runProgramText } from './run-phase';
 import FileWait from './FileWait.vue';
 import FormatProgress from './FormatProgress.vue';
 import GraphicSummary from './GraphicSummary.vue';
-import { endOf, jumpTo, keepInPlace, NOWHERE } from './keep-in-place';
+import { endOf, jumpTo, keepInPlace, NOWHERE, pointedPlace, usePreferredPlace } from './keep-in-place';
 import LosatLoader from './LosatLoader.vue';
 import { archiveProblemParts } from './message-place-text';
 import OutputsView from './OutputsView.vue';
@@ -92,11 +92,13 @@ const view = defineModel<ResultsView>('view', { default: 'hits' });
 const marks = defineModel<SubjectMarks>('marks', { required: true });
 const toolSection = ref<'outputs' | 'details'>('outputs');
 const state = useStore(props.results.state);
-const heading = ref<HTMLElement>();
-const alignments = ref<InstanceType<typeof AlignmentsView>>();
-const filterForm = ref<InstanceType<typeof ResultFilters>>();
+const heading = ref<HTMLElement | null>(null);
+const alignments = ref<InstanceType<typeof AlignmentsView> | null>(null);
+const filterForm = ref<InstanceType<typeof ResultFilters> | null>(null);
 /** The tabs of the views: the next control after the notices, which takes the focus from a notice that left with it (AppView's Dismiss). */
-const viewTabs = ref<{ focus: (options?: FocusOptions) => void }>();
+const viewTabs = ref<{ focus: (options?: FocusOptions) => void; $el: Element } | null>(null);
+// The notices above them come, go and change by themselves.
+usePreferredPlace(pointedPlace(() => viewTabs.value?.$el));
 const dotPlotSection = ref<HTMLElement | null>(null);
 /**
  * DotPlot mounts only when the Dot Plot section comes near the window (DOT_PLOT_NEAR),
@@ -254,8 +256,8 @@ function cancelMade(): void {
   if (madeJob.value !== undefined) props.coordinator.cancelFormat(madeJob.value);
 }
 const downloadsId = useId();
-const downloadsButton = ref<HTMLButtonElement>();
-const downloadsList = ref<HTMLElement>();
+const downloadsButton = ref<HTMLButtonElement | null>(null);
+const downloadsList = ref<HTMLElement | null>(null);
 const downloadsOpen = useOpenList(downloadsButton, downloadsList);
 const saver = new OutputSaver(props.coordinator);
 const downloadProblem = useStore(saver.problem);
@@ -283,14 +285,14 @@ onUnmounted(stopDotPlotTriggers);
  * The scroll is instant: Firefox ended a smooth one early while the run was read.
  */
 function showHeading(): void {
-  if (heading.value !== undefined) jumpTo(heading.value);
+  if (heading.value !== null) jumpTo(heading.value);
   holdHeading();
 }
 /** Moves the focus to the panel's heading, which takes it only while it holds it (holdFocus): a click on it focuses nothing. */
 function holdHeading(): void {
-  if (heading.value !== undefined) holdFocus(heading.value);
+  if (heading.value !== null) holdFocus(heading.value);
 }
-const editButton = ref<HTMLButtonElement>();
+const editButton = ref<HTMLButtonElement | null>(null);
 /** The focus back on "Edit Search", which the user took back (`ReplaceDialog`). */
 function focusEditSearch(): void {
   editButton.value?.focus();
@@ -303,7 +305,8 @@ const selected = computed(() => props.runs.find((run) => run.snapshot.runId === 
 const selectedSearch = computed(() => (selected.value !== undefined && !isToolRun(selected.value) ? selected.value : undefined));
 const selectedTool = computed(() => (selected.value !== undefined && isToolRun(selected.value) ? selected.value : undefined));
 const loaded = computed(() => state.value.loaded);
-// The page keeps the reader's place (the list of queries, the plots' canvases and the tables' rows: `usePreferredPlace`) at
+// The page keeps the reader's place (the list of queries, the plots' canvases, the tables' rows, and under the pointer
+// the tabs above and the band of the Alignments: `usePreferredPlace`) at
 // each change of the results: the notice above them, the Range of the chosen HSP, the subject's heading and the alignment
 // as it is read follow it. The store says that its state changed before Vue updates the page: a watcher in a plot would run after what
 // is above it was updated, and measure the plot where that had moved it.

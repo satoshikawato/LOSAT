@@ -5,6 +5,7 @@
 //! for the user ids of `PROT_V4_ENTRIES` and `NUCL_V4_ENTRIES` (`-entry <id> -outfmt %o`, run
 //! once and kept here: the tests start no program).
 
+use crate::utils::random_tests::Random;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -15,21 +16,6 @@ use crate::utils::test_dir::TempDir;
 
 fn ids_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids")
-}
-
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
 }
 
 /// The lines of a data file: `(key, oid)` in file order.
@@ -157,7 +143,7 @@ fn check_term(isam: &StringIsam, lines: &[(Vec<u8>, u32)], term: &[u8]) {
 
 /// Terms near `key`: the key in other cases, with a byte changed, added or removed, with blanks
 /// added.
-fn variants(key: &[u8], rng: &mut Rng) -> Vec<Vec<u8>> {
+fn variants(key: &[u8], rng: &mut Random) -> Vec<Vec<u8>> {
     let mut out = vec![key.to_vec(), key.to_ascii_uppercase()];
     let mut alternate = key.to_vec();
     for (i, c) in alternate.iter_mut().enumerate() {
@@ -266,7 +252,7 @@ fn distinct_keys(lines: &[(Vec<u8>, u32)]) -> Vec<Vec<u8>> {
 /// Records for an index of several pages: keys of all lengths with long common prefixes, a key
 /// that spans pages, keys that differ by blanks, versions and the `acc` / `acc.1` pairs of the
 /// negative scan's special case.
-fn synthetic_records(rng: &mut Rng, count: usize) -> Vec<(Vec<u8>, u32)> {
+fn synthetic_records(rng: &mut Random, count: usize) -> Vec<(Vec<u8>, u32)> {
     let mut records: Vec<(Vec<u8>, u32)> = Vec::new();
     for oid in 0..count as u32 {
         let len = 3 + rng.below(12);
@@ -371,7 +357,7 @@ fn file_names_and_missing_files() {
 #[test]
 fn rejected_headers_leave_the_index_uninitialised() {
     let dir = TempDir::unique("isam-badhdr");
-    let mut rng = Rng(0x1234_5678_9abc_def1);
+    let mut rng = Random::xorshift(0x1234_5678_9abc_def1);
     let records = synthetic_records(&mut rng, 300);
     let good = build_isam(&dir, "good", &records, 64);
     assert!(good.is_initialized());
@@ -443,7 +429,7 @@ fn rejected_headers_leave_the_index_uninitialised() {
 #[test]
 fn damaged_headers_are_format_errors() {
     let dir = TempDir::unique("isam-damaged");
-    let mut rng = Rng(77);
+    let mut rng = Random::xorshift(77);
     let records = synthetic_records(&mut rng, 200);
     build_isam(&dir, "good", &records, 64);
     let index = std::fs::read(dir.join("good.nsi")).unwrap();
@@ -483,7 +469,7 @@ fn damaged_headers_are_format_errors() {
 
 #[test]
 fn every_key_of_every_fixture_and_its_variants() {
-    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut rng = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     let mut tried = 0;
     for (name, protein) in VOLUMES {
         let f = fixture(name, protein);
@@ -548,7 +534,7 @@ fn blanks_after_a_key_match_the_shorter_term() {
 #[test]
 fn synthetic_index_searches_every_key() {
     let dir = TempDir::unique("isam-synsearch");
-    let mut rng = Rng(0xdead_beef_cafe_f00d);
+    let mut rng = Random::xorshift(0xdead_beef_cafe_f00d);
     let records = synthetic_records(&mut rng, 4000);
     let isam = build_isam(&dir, "syn", &records, 64);
     assert!(isam.num_samples() > 60);
@@ -567,169 +553,13 @@ fn synthetic_index_searches_every_key() {
 #[test]
 fn synthetic_index_with_other_page_sizes() {
     let dir = TempDir::unique("isam-synpages");
-    let mut rng = Rng(5150);
+    let mut rng = Random::xorshift(5150);
     let records = synthetic_records(&mut rng, 600);
     for page_size in [2usize, 3, 7, 64, 1000] {
         let isam = build_isam(&dir, &format!("p{page_size}"), &records, page_size);
         for key in distinct_keys(&records).iter().step_by(3) {
             for term in variants(key, &mut rng) {
                 check_term(&isam, &records, &term);
-            }
-        }
-    }
-}
-
-/// The prefixes asked of `may_find_term_starting_with`: every prefix of every seventh key of
-/// `keys`, the key in upper case and with its last byte changed, short strings of the keys'
-/// letters and of others, and a few fixed ones.
-fn prefixes_of(keys: &[Vec<u8>], rng: &mut Rng) -> Vec<Vec<u8>> {
-    let mut prefixes: Vec<Vec<u8>> = Vec::new();
-    for key in keys.iter().step_by(7) {
-        prefixes.extend((1..=key.len()).map(|len| key[..len].to_vec()));
-        prefixes.push(key.to_ascii_uppercase());
-        let mut changed = key.clone();
-        let last = changed.len() - 1;
-        changed[last] = changed[last].wrapping_add(1);
-        prefixes.push(changed);
-    }
-    for _ in 0..300 {
-        let len = 1 + rng.below(4);
-        prefixes.push(
-            (0..len)
-                .map(|_| b"abcdef012_|gxzAB"[rng.below(16)])
-                .collect(),
-        );
-    }
-    for fixed in [
-        &b"query_"[..],
-        b"lcl|query_",
-        b"dup_",
-        b"DUP_K",
-        b"dup_acc.",
-        b"long_common_prefix_long",
-        b"zz",
-        b"0",
-        b"_",
-    ] {
-        prefixes.push(fixed.to_vec());
-    }
-    prefixes
-}
-
-/// Whether a key of `keys` starts with `prefix`, ignoring ASCII case.
-fn starts_in_any_case(keys: &[Vec<u8>], prefix: &[u8]) -> bool {
-    keys.iter()
-        .any(|key| key.len() >= prefix.len() && key[..prefix.len()].eq_ignore_ascii_case(prefix))
-}
-
-/// `may_find_term_starting_with` (line RG item X7-2c, round P4b): on sorted keys of every page
-/// size, whether a key starts with the prefix in any ASCII case; on keys in any order (shuffled
-/// here), where it says no, `x_StringSearch` of every term that starts with the prefix (every
-/// such key, the prefix and the prefix with a number after it) finds no line.
-#[test]
-fn may_find_term_starting_with_mirrors_the_search() {
-    let dir = TempDir::unique("isam-prefix");
-    let mut rng = Rng(0x0005_eed0_f4b0_0001);
-    let records = synthetic_records(&mut rng, 600);
-    let keys = distinct_keys(&records);
-    let prefixes = prefixes_of(&keys, &mut rng);
-    let (mut found, mut none) = (0, 0);
-    for page_size in [2usize, 3, 7, 64, 1000] {
-        let isam = build_isam(&dir, &format!("s{page_size}"), &records, page_size);
-        for prefix in &prefixes {
-            let want = starts_in_any_case(&keys, prefix);
-            let got = isam.may_find_term_starting_with(prefix).unwrap();
-            assert_eq!(
-                got,
-                want,
-                "{page_size} {:?}",
-                String::from_utf8_lossy(prefix)
-            );
-            if want {
-                found += 1;
-            } else {
-                none += 1;
-            }
-        }
-    }
-    assert!(found > 1000 && none > 500, "{found} {none}");
-
-    let mut shuffled = records.clone();
-    for at in (1..shuffled.len()).rev() {
-        shuffled.swap(at, rng.below(at + 1));
-    }
-    // `string_search` first applies `x_OutOfBounds`, which reads the bounds from the first line of
-    // the first page and the last line of the last page: put the least and the greatest
-    // lower-cased key there, or every term of a shuffled file is out of bounds and no search runs.
-    let lowest = (0..shuffled.len())
-        .min_by_key(|&i| shuffled[i].0.to_ascii_lowercase())
-        .unwrap();
-    shuffled.swap(0, lowest);
-    let highest = (0..shuffled.len())
-        .max_by_key(|&i| shuffled[i].0.to_ascii_lowercase())
-        .unwrap();
-    let last = shuffled.len() - 1;
-    shuffled.swap(last, highest);
-    let (mut refused, mut searched) = (0, 0);
-    for page_size in [2usize, 7, 64] {
-        let isam = build_isam(&dir, &format!("u{page_size}"), &shuffled, page_size);
-        for prefix in &prefixes {
-            if isam.may_find_term_starting_with(prefix).unwrap() {
-                continue;
-            }
-            refused += 1;
-            let mut terms: Vec<Vec<u8>> = keys
-                .iter()
-                .filter(|key| starts_in_any_case(std::slice::from_ref(key), prefix))
-                .cloned()
-                .collect();
-            terms.push(prefix.clone());
-            terms.push([prefix.as_slice(), b"17"].concat());
-            for term in terms {
-                searched += usize::from(!isam.out_of_bounds(&term));
-                assert!(
-                    isam.string_search(&term).unwrap().is_empty(),
-                    "{page_size} {:?} {:?}",
-                    String::from_utf8_lossy(prefix),
-                    String::from_utf8_lossy(&term)
-                );
-            }
-        }
-    }
-    assert!(refused > 300, "{refused}");
-    // The searches that run (terms in bounds), not only the refusals, carry the claim that no
-    // order of the keys is assumed.
-    assert!(searched > 10_000, "{searched}");
-}
-
-/// The terms of a version 4 lookup of a generated id `Query_N` in any case after its letters in
-/// lower case (`string_to_oids`: it searches `query_n`, then the raw-text label `lcl|query_n`;
-/// `SeqidLookup::case_folded_oids` is empty for version 4): the FASTA label of the raw-text parse of `query_n`, and of `lcl|query_n`, is `lcl|query_n`, a local id, for
-/// every number of 1 to 20 digits, so each term starts with `query_` or `lcl|query_`, the prefixes
-/// that `SeqidLookup::may_find_generated_ids` asks of a volume's ISAM.
-#[test]
-fn raw_text_parse_of_a_generated_id_is_its_local_id() {
-    for digits in 1..=20usize {
-        for (first, rest) in [(b'1', b'0'), (b'9', b'9'), (b'4', b'7')] {
-            let mut lower = b"query_".to_vec();
-            lower.push(first);
-            lower.extend(std::iter::repeat_n(rest, digits - 1));
-            for raw in [lower.clone(), [b"lcl|".as_slice(), &lower].concat()] {
-                let id = seq_id_from_text(
-                    &raw,
-                    parse_flags::RAW_TEXT | parse_flags::ANY_LOCAL,
-                    &mut |_: SeqIdWarning| {},
-                )
-                .unwrap();
-                assert_eq!(
-                    id,
-                    ParsedSeqId::Local(ObjectId::Str(lower.clone())),
-                    "{}",
-                    String::from_utf8_lossy(&raw)
-                );
-                let mut fasta = Vec::new();
-                label::fasta(&id, &mut fasta);
-                assert_eq!(fasta, [b"lcl|".as_slice(), &lower].concat());
             }
         }
     }
@@ -1218,7 +1048,7 @@ fn expected_batch(lines: &[(Vec<u8>, u32)], si: &[u8], vol_start: u32) -> Vec<u3
         .collect()
 }
 
-fn check_batch(isam: &StringIsam, lines: &[(Vec<u8>, u32)], rng: &mut Rng, vol_start: u32) {
+fn check_batch(isam: &StringIsam, lines: &[(Vec<u8>, u32)], rng: &mut Random, vol_start: u32) {
     let mut ids: Vec<SiOid> = Vec::new();
     for key in distinct_keys(lines) {
         ids.push(SiOid::new(key.clone()));
@@ -1266,7 +1096,7 @@ fn check_batch(isam: &StringIsam, lines: &[(Vec<u8>, u32)], rng: &mut Rng, vol_s
 
 #[test]
 fn positive_batch_translates_every_key_of_the_fixtures() {
-    let mut rng = Rng(42);
+    let mut rng = Random::xorshift(42);
     for (name, protein) in VOLUMES {
         let f = fixture(name, protein);
         check_batch(&f.isam, &f.lines, &mut rng, 0);
@@ -1277,7 +1107,7 @@ fn positive_batch_translates_every_key_of_the_fixtures() {
 #[test]
 fn positive_batch_on_synthetic_indices() {
     let dir = TempDir::unique("isam-synbatch");
-    let mut rng = Rng(0xabcdef);
+    let mut rng = Random::xorshift(0xabcdef);
     let records = synthetic_records(&mut rng, 4000);
     for page_size in [64usize, 5] {
         let isam = build_isam(&dir, &format!("b{page_size}"), &records, page_size);
@@ -1392,7 +1222,7 @@ fn check_negative(
 
 #[test]
 fn negative_scan_of_every_oid_of_the_fixtures() {
-    let mut rng = Rng(7);
+    let mut rng = Random::xorshift(7);
     for (name, protein) in VOLUMES {
         let f = fixture(name, protein);
         let oids: HashSet<u32> = f.lines.iter().map(|l| l.1).collect();
@@ -1456,7 +1286,7 @@ fn negative_scan_marks_included_and_visible() {
 #[test]
 fn negative_scan_on_synthetic_indices() {
     let dir = TempDir::unique("isam-synneg");
-    let mut rng = Rng(0x5eed);
+    let mut rng = Random::xorshift(0x5eed);
     let records = synthetic_records(&mut rng, 3000);
     let keys = distinct_keys(&records);
     for page_size in [64usize, 4] {

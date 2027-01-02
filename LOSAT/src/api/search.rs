@@ -117,10 +117,11 @@ impl Search {
     /// [`HspRecord::subject_id`](super::HspRecord::subject_id) of a subject record, made by the
     /// function that makes those (the first two columns of the default tabular report, `qaccver`
     /// and `saccver`). Three records have other ids: a database's sequence (the id of the
-    /// database's hit list); under `-parse_deflines`, a subject record whose id the search finds as
-    /// a query's with other contents (the rows show that query's id and length, as the command
-    /// line's do), and a query record whose ids repeat an earlier query's (the rows show the
-    /// earlier query's id, as the command line's do).
+    /// database's hit list); under `-parse_deflines`, a query record whose ids repeat an earlier
+    /// query's (the rows show the earlier query's id, as the command line's do) and, outside blastn,
+    /// blastx and tblastx, a subject record whose id the search finds as a query's with other
+    /// contents (the rows show that query's id and length, as the command line's do; in blastn,
+    /// blastx and tblastx they show the subject's own).
     pub fn record_id(&self, role: Role, record: &FastaRecord) -> Id {
         Id::new(&report_id(record, role, is_protein(self.program, role)))
     }
@@ -400,11 +401,9 @@ fn leave_to_the_calls(commands: &mut Commands) {
                 args.xdrop_ungap = None;
             }
         }
-        Commands::Rpsblast(_)
-        | Commands::Deltablast(_)
-        | Commands::Rpstblastn(_)
-        | Commands::Makedb(_)
-        | Commands::Rpsbproc(_) => {
+        Commands::Rpsblast(args) => args.html = false,
+        Commands::Rpstblastn(args) => args.html = false,
+        Commands::Deltablast(_) | Commands::Makedb(_) | Commands::Rpsbproc(_) => {
             unreachable!("Program::parse admits the search programs only")
         }
     }
@@ -441,9 +440,15 @@ fn parse_for_some_inputs(program: Program, argv: &[String]) -> Result<Commands, 
         (Program::Psiblast, false) => vec![records, alignment],
         _ => vec![records],
     };
+    // The parsers of rpsblast and rpstblastn know no `-subject`: its error would hide the argv's
+    // own.
+    let subject_flags: &[&str] = match program {
+        Program::Rpsblast | Program::Rpstblastn => &[DATABASE],
+        _ => &[SUBJECT, DATABASE],
+    };
     let mut first_error = None;
     for query in queries {
-        for subject_flag in [SUBJECT, DATABASE] {
+        for &subject_flag in subject_flags {
             let words = call_words(query, Some([subject_flag, "subject"]), None, argv, &[]);
             match parse(program, argv, words, &DiagTarget::Stderr, None) {
                 Ok(commands) => return Ok(commands),

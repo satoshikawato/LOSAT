@@ -19,11 +19,11 @@ Length=480
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value  N
 
-gb|KCW91006.1|KCNAMEFq weak_alone pos1                                318     1e-90  1
+gb||KCNAMEFkc12c weak_alone subject                                   318     1e-90  1
 
 
->KCW91006.1 q weak_alone pos1
-Length=480
+>KCNAMEF kc12c weak_alone subject
+Length=360
 
  Score = 318 bits (688),  Expect = 1e-90
  Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)

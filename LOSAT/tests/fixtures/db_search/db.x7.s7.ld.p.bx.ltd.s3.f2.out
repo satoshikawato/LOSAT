@@ -19,8 +19,9 @@ Length=870
                                                                       Score   Total  Query    E     Max
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
+LOCUSY a long title of the record that the heading wraps at sixty...  108      108    17%    2e-35  100%      
 rnd m                                                                 62.0     62.0   10%    9e-18  97%       
-LOCUSY a long title of the record that the heading wraps at sixty...  274      383    69%    1e-98  92%       
+LOCUSY a long title of the record that the heading wraps at sixty...  274      274    51%    1e-98  92%       
 
 
 

@@ -691,7 +691,7 @@ def prepare(example: Path, data: Path, env: dict[str, str], programs: set[str], 
     fixtures.xinclude.keep_pssm_inputs(data / "pssm")
     tools = Tools(example, data, env)
     matrix = Matrix()
-    manifest, not_run = diff.manifest_cases(env, programs, families)
+    manifest, not_run = diff.manifest_cases(env, programs, families, diff.WEB_PROGRAMS)
     matrix.skipped.update({f"cell: {name}": count for name, count in not_run.items()})
     findings = finding_cells(env, tools, programs, matrix.skipped) if axes != set() else []
     if axes == set():

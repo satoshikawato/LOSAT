@@ -37,6 +37,7 @@ import type { SequenceFiles } from '../application/sequence-files';
 import type { ToolDraft } from '../application/tool-draft';
 import type { RunSnapshot } from '../domain/run';
 import { announce } from './announcer';
+import { copyCommand } from './copy-command';
 import { fastaFiles } from './fasta-files';
 import { NO_MARKS, type SubjectMarks } from './subject-marks';
 import { useStore } from './useStore';
@@ -117,7 +118,7 @@ function lazyPanel<T extends Component>(part: string, loader: () => Promise<{ de
   ]);
   const missing = () => withRemedy(`${part} could not be loaded.`, resultsHeld.value);
   // Empty for a tab: the notice above the tabs says that it could not be loaded, and what to do.
-  const errorComponent = place(() => (inPlace ? [h('p', { class: 'error', 'data-testid': 'part-missing' }, missing())] : []));
+  const missingComponent = place(() => (inPlace ? [h('p', { class: 'error', 'data-testid': 'part-missing' }, missing())] : []));
   const failed = ref(false);
   let loading: Promise<T> | undefined;
   const load = (): Promise<T> =>
@@ -130,7 +131,9 @@ function lazyPanel<T extends Component>(part: string, loader: () => Promise<{ de
         throw error;
       },
     ));
-  return { component: defineAsyncComponent({ loader: load, loadingComponent, errorComponent, delay: 400 }), failed, load };
+  // Not as its `errorComponent`: Vue then also writes the error, which the page has already said, to the console.
+  const component = defineAsyncComponent({ loader: () => load().catch(() => missingComponent as Component as T), loadingComponent, delay: 400 });
+  return { component, failed, load };
 }
 const tabName = (tab: MainTab) => `The ${[...MAIN_TABS, ...TOOL_TABS].find((each) => each.value === tab)!.label} tab`;
 const resultsLazy = lazyPanel(tabName('results'), () => import('./ResultsPanel.vue'));
@@ -231,27 +234,27 @@ watchEffect(() => {
     props.blastFormatterDraft.ensureLoaded();
   }
 });
-const searchPanel = ref<InstanceType<typeof SearchPanel>>();
-const makeblastdbPanel = ref<InstanceType<typeof MakeblastdbPanelComponent>>();
-const resultsPanel = ref<InstanceType<typeof ResultsPanelComponent>>();
+const searchPanel = ref<InstanceType<typeof SearchPanel> | null>(null);
+const makeblastdbPanel = ref<InstanceType<typeof MakeblastdbPanelComponent> | null>(null);
+const resultsPanel = ref<InstanceType<typeof ResultsPanelComponent> | null>(null);
 const pendingRefStops = new Set<() => void>();
 let unmounted = false;
 
-const hasShowHeading = <T extends { showHeading: () => void }>(instance: T | undefined): instance is T =>
-  typeof (instance as { showHeading?: unknown } | undefined)?.showHeading === 'function';
+const hasShowHeading = <T extends { showHeading: () => void }>(instance: T | null): instance is T =>
+  typeof (instance as { showHeading?: unknown } | null)?.showHeading === 'function';
 
 const hasShowMessagesAtTop = (
-  instance: InstanceType<typeof MakeblastdbPanelComponent> | undefined,
+  instance: InstanceType<typeof MakeblastdbPanelComponent> | null,
 ): instance is InstanceType<typeof MakeblastdbPanelComponent> =>
-  typeof (instance as { showMessagesAtTop?: unknown } | undefined)?.showMessagesAtTop === 'function';
+  typeof (instance as { showMessagesAtTop?: unknown } | null)?.showMessagesAtTop === 'function';
 
 /**
  * Waits until an async panel's inner component has mounted and exposed its methods (before its
  * chunk resolves, Vue's template ref points to AsyncComponentWrapper's empty proxy).
  */
 async function whenRefReady<T>(
-  target: Ref<T | undefined>,
-  isReady: (instance: T | undefined) => instance is T,
+  target: Ref<T | null>,
+  isReady: (instance: T | null) => instance is T,
   stillValid: () => boolean,
   failed: Ref<boolean>,
 ): Promise<T | undefined> {
@@ -288,8 +291,8 @@ async function whenRefReady<T>(
 function foldOut(name: string, loader: () => Promise<{ default: Component }>) {
   const { component, failed } = lazyPanel(name, loader, true);
   const [open, opened] = [ref(false), ref(false)];
-  const panel = ref<{ showHeading: () => void }>();
-  const button = ref<HTMLElement>();
+  const panel = ref<{ showHeading: () => void } | null>(null);
+  const button = ref<HTMLElement | null>(null);
   async function toggle(): Promise<void> {
     open.value = !open.value;
     if (!open.value) return button.value?.focus();
@@ -312,8 +315,8 @@ const { id: selfTestId, component: SelfTestPanel, open: selfTestOpen, opened: se
 watch(selfTestOpen, (open) => {
   if (!open) props.selfTest.cancel();
 });
-const mainTabs = ref<{ focus: (options?: FocusOptions) => void }>();
-const toolTabs = ref<{ focus: (options?: FocusOptions) => void }>();
+const mainTabs = ref<{ focus: (options?: FocusOptions) => void } | null>(null);
+const toolTabs = ref<{ focus: (options?: FocusOptions) => void } | null>(null);
 useRunAnnouncements(state, useStore(props.results.state));
 announceSessionFile(useStore(props.sessionFile.state));
 /** The results tab's view, kept while the search tab is shown and when another run opens. */
@@ -491,7 +494,7 @@ const onPopState = () => void arrived();
  * From a press until its click, the main area keeps its height, and what the page says above the tabs stays as it was,
  * so the page does not move under the press (press-hold.ts).
  */
-const mainArea = ref<HTMLElement>();
+const mainArea = ref<HTMLElement | null>(null);
 const pressing = ref(false);
 let stopHold: () => void = () => undefined;
 /** `source` as it was when a press started, until its click; as it is between presses. */
@@ -511,7 +514,7 @@ const updateShown = steady(() => releaseState.value.update);
  * (the update's Reload): the focus goes to the tab shown, the next control (WA2-AX-04), and not to the page's body, from
  * where Tab would start again at the top. A step of the update that has a next button gives it the focus (UpdateNotice).
  */
-const notices = ref<HTMLElement>();
+const notices = ref<HTMLElement | null>(null);
 useKeepFocus(notices, () => mainTabs.value?.focus());
 
 // A file dropped outside an input's drop zone would make the browser open it in place of
@@ -532,6 +535,7 @@ onMounted(() => {
   requestAnimationFrame(() => setTimeout(warmUp, 0));
   window.addEventListener('dragover', keep);
   window.addEventListener('drop', keep);
+  document.addEventListener('copy', copyCommand);
   window.addEventListener('popstate', onPopState);
   stopHold = holdWhilePressed(
     () => mainArea.value,
@@ -545,6 +549,7 @@ onUnmounted(() => {
   for (const cancel of [...pendingRefStops]) cancel();
   window.removeEventListener('dragover', keep);
   window.removeEventListener('drop', keep);
+  document.removeEventListener('copy', copyCommand);
   window.removeEventListener('popstate', onPopState);
   stopHold();
 });

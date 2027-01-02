@@ -159,7 +159,8 @@ CHECKS: tuple[Check, ...] = (
           "A test file below LOSAT/tests/ starts `losat` through LOSAT/tests/support (the cleaned environment): "
           "no new file, and no file that goes back, with its own `env!(\"CARGO_BIN_EXE_losat\")` or an older "
           "helper module (`temp_support`, `reach_support`, `run_local_support`). The files that do it in the base "
-          "commit (dev) may keep doing it until they are converted; no list is kept.",
+          "commit (dev) may keep doing it until they are converted; no list is kept. In the same way a unit test "
+          "file below LOSAT/src/ gets no generator of pseudorandom numbers besides `utils::random_tests::Random`.",
           lambda o: ["python3", "-I", "LOSAT/tests/check_support_module.py", "--root", ".", "--base", o.base or ""],
           ("base",)),
     Check("tests-in-ci",
@@ -251,7 +252,6 @@ TESTS_ELSEWHERE: dict[str, tuple[str, str]] = {
     "web/tools/test_web_deploy_build.js": ("node", "web.yml"),
     "web/tools/test_web_deploy_tools.js": ("node", "web.yml"),
     "LOSAT/tests/test_simple_comparison.py": ("matplotlib and numpy (requirements-wasm-threading.txt)", "wasm-threading.yml"),
-    "LOSAT/tests/test_wasm_performance.py": ("matplotlib and numpy (requirements-wasm-threading.txt)", "wasm-threading.yml"),
     "LOSAT/tests/test_wasi_runners.js": ("node and the Wasm artifacts", "wasm-threading.yml"),
     "LOSAT/tests/test_wasi_shared_memory.js": ("node and the Wasm artifacts", "wasm-threading.yml"),
     "LOSAT/tests/test_benchmark_wasi_reuse.js": ("node and the Wasm artifacts", "wasm-threading.yml"),

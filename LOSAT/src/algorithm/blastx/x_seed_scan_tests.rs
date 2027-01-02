@@ -1,6 +1,7 @@
 use super::*;
 use crate::algorithm::blastx::{input::parse_fasta, parameters, query_setup::prepare_queries};
 use crate::algorithm::tblastx::x_scan_byte::vector_detected;
+use crate::utils::random_tests::Random;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:167-174
 // The frozen pinned-NCBI INIT rows of the session F fixture (one-hit and two-hit windows,
@@ -127,22 +128,16 @@ fn direct_scan_loop_matches_ncbi_hits_and_reference_diagonal_table() {
             .iter()
             .map(|_| Diagonals::new(length, window).unwrap())
             .collect();
-        // EXPERIMENT (LOSAT_X_BXUNGAPSENT): the same arms with the sentinel walks, without and
-        // with the shadow's comparison.
+        // EXPERIMENT (LOSAT_X_BXUNGAPSENT): the same arms with the sentinel walks.
         let mut sent_tables: Vec<_> = arms
             .iter()
-            .map(|_| {
-                [
-                    Diagonals::new(length, window).unwrap(),
-                    Diagonals::new(length, window).unwrap(),
-                ]
-            })
+            .map(|_| Diagonals::new(length, window).unwrap())
             .collect();
         let lead: Vec<u8> = std::iter::once(0).chain(subject.iter().copied()).collect();
         for state in 0..4 {
             for d in tables
                 .iter_mut()
-                .chain(sent_tables.iter_mut().flatten())
+                .chain(&mut sent_tables)
                 .chain([&mut reference])
             {
                 if state == 2 {
@@ -193,33 +188,31 @@ fn direct_scan_loop_matches_ncbi_hits_and_reference_diagonal_table() {
                     "window={window} state={state} byte={scan_byte:?} hit_bf={hit_bf}"
                 );
             }
-            for (&(scan_byte, hit_bf), pair) in arms.iter().zip(&mut sent_tables) {
-                for (d, shadow) in pair.iter_mut().zip([false, true]) {
-                    let hits = by_word_size!(
-                        options.word_size,
-                        W => x_word_finder_direct_sent::<_, W>(
-                            &batch,
-                            &params,
-                            &options,
-                            &subject,
-                            table_for(scan_byte),
-                            d,
-                            scan_byte,
-                            hit_bf,
-                            XSent::for_test(Blosum62Bx, &batch.sequence_start, &lead, shadow),
-                        )
+            for (&(scan_byte, hit_bf), d) in arms.iter().zip(&mut sent_tables) {
+                let hits = by_word_size!(
+                    options.word_size,
+                    W => x_word_finder_direct_sent::<_, W>(
+                        &batch,
+                        &params,
+                        &options,
+                        &subject,
+                        table_for(scan_byte),
+                        d,
+                        scan_byte,
+                        hit_bf,
+                        XSent::for_test(Blosum62Bx, &batch.sequence_start, &lead),
                     )
-                    .unwrap();
-                    let arm = format!(
-                        "window={window} state={state} \
-                             byte={scan_byte:?} hit_bf={hit_bf} sent shadow={shadow}"
-                    );
-                    assert_eq!(hits, plain, "{arm}");
-                    assert!(
-                        d.offset == reference.offset && d.entries == reference.entries,
-                        "{arm}"
-                    );
-                }
+                )
+                .unwrap();
+                let arm = format!(
+                    "window={window} state={state} \
+                         byte={scan_byte:?} hit_bf={hit_bf} sent"
+                );
+                assert_eq!(hits, plain, "{arm}");
+                assert!(
+                    d.offset == reference.offset && d.entries == reference.entries,
+                    "{arm}"
+                );
             }
         }
         // EXPERIMENT (LOSAT_X_BXHITBF): the edge of the branch-free test's range. At the most
@@ -576,13 +569,8 @@ fn direct_calls(
 // NCBI's pairs and `scan_range[1]` after every call, in both forms.
 #[test]
 fn x_scan_byte_gives_ncbi_scan_calls_on_blastx_tables() {
-    let mut state = 0x9e37_79b9_7f4a_7c15u64;
-    let mut below = |n: usize| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        (state % n as u64) as usize
-    };
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
+    let mut below = |n: usize| random.below(n);
     let mut forms = vec![XScanByte::On { vector: false }];
     if vector_detected() {
         forms.push(XScanByte::On { vector: true });
@@ -625,13 +613,8 @@ fn x_scan_byte_gives_ncbi_scan_calls_on_blastx_tables() {
 // neighbourhood words) and not that of a 6-kb query; the compressed table keeps its scan.
 #[test]
 fn the_byte_scan_takes_sparse_tables_where_asked_and_only_standard_ones() {
-    let mut state = 0x2545_f491_4f6c_dd1du64;
-    let mut base = || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        b"ACGT"[(state % 4) as usize]
-    };
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
+    let mut base = || random.pick(b"ACGT");
     let short: Vec<u8> = (0..300).map(|_| base()).collect();
     let long: Vec<u8> = (0..6_000).map(|_| base()).collect();
     let plain = XScanByte::On { vector: false };

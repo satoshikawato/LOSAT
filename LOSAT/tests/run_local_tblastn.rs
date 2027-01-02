@@ -9,8 +9,9 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::support::run_local::{self, cli_out_path, Files, TempFasta};
-use crate::support::{crate_dir, losat, scratch, LosatCommand, TempPath};
+use crate::support::run_local::{self, Files, TempFasta};
+use crate::support::run_local_bodies::{self as bodies, cli_format};
+use crate::support::{crate_dir, scratch, TempPath};
 use losat::api::{read_fasta, FastaRecord, Outcome, Program, Role};
 
 /// The last three are the custom tabular reports of the shared writer (line CLI C2, PR 2).
@@ -89,19 +90,7 @@ impl Inputs {
 
 /// The CLI output file and standard error of one single-format run.
 fn cli(inputs: &Inputs, outfmt: &str, extra: &[&str]) -> (Vec<u8>, Vec<u8>) {
-    let out = cli_out_path(&inputs.query, outfmt);
-    let run = losat()
-        .arg("tblastn")
-        .query(&inputs.query)
-        .subject(&inputs.subject)
-        .args(extra)
-        .arg("-outfmt")
-        .arg(outfmt)
-        .arg("-out")
-        .arg(&out)
-        .ok();
-    let bytes = std::fs::read(&out).expect("CLI output");
-    (bytes, run.stderr.into_bytes())
+    cli_format("tblastn", &inputs.query, &inputs.subject, outfmt, extra)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:289-301
@@ -162,13 +151,7 @@ fn every_format_of_one_search_matches_the_cli_run_of_that_format() {
 
 /// One CLI run: the exit code, standard output and standard error.
 fn cli_run(query: &Path, subject: &Path, extra: &[&str]) -> (Option<i32>, Vec<u8>, String) {
-    let run = losat()
-        .arg("tblastn")
-        .query(query)
-        .subject(subject)
-        .args(extra)
-        .run();
-    (run.code, run.stdout, run.stderr)
+    bodies::cli_run("tblastn", query, subject, extra, &[])
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:773-788
@@ -306,57 +289,21 @@ fn a_short_average_subject_length_without_the_gumbel_block_is_ncbis_engine_error
         "tblastn_short_average.fna",
         &[("a", &b"A"[..]), ("b", &b""[..]), ("c", &b""[..])],
     );
-    let path = subject.0.display().to_string();
-    let subjects_warning = "Warning: [tblastn] Subject_2 b: Subject sequence contains no data\n\
-                            Warning: [tblastn] Subject_3 c: Subject sequence contains no data\n";
-    let error = "LOSAT engine error: The average subject length is too short\n";
-    // The prolog's database line wraps a long path as NCBI's does, so only its end is compared.
-    let prolog_end = "           3 sequences; 1 total letters\n\n";
+    let subjects_warning = bodies::empty_subjects_warning("tblastn");
+    let error = bodies::ENGINE_ERROR;
     for (args, env, first_batch) in [
         (&["-searchsp", "1000"][..], &[][..], false),
         (&[][..], &[("OLD_FSC", "1"), ("BATCH_SIZE", "1")][..], true),
     ] {
-        for outfmt in ["0", "6", "7"] {
-            let args: Vec<&str> = args.iter().copied().chain(["-outfmt", outfmt]).collect();
-            let (code, stdout, stderr) =
-                run_local::subject_cli("tblastn", &query, &subject.0, &args, env);
-            assert_eq!(code, Some(3), "{args:?} {env:?}: {stderr}");
-            let invalid = if first_batch {
-                "Warning: [tblastn] Query_1 qx all X: Could not calculate ungapped Karlin-Altschul \
-                 parameters due to an invalid query sequence or its translation. Please verify the \
-                 query sequence(s) and/or filtering options \n"
-            } else {
-                ""
-            };
-            assert_eq!(
-                stderr,
-                format!("{subjects_warning}{invalid}{error}"),
-                "{args:?} {env:?}"
-            );
-            match (outfmt, first_batch) {
-                ("0", false) => assert!(
-                    stdout.starts_with(concat!("TBLASTN (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n"))
-                        && stdout.contains("Database: User specified sequence set (Input:")
-                        && stdout.ends_with(prolog_end),
-                    "{stdout}"
-                ),
-                ("0", true) => assert!(
-                    stdout.starts_with(concat!("TBLASTN (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n"))
-                        && stdout.contains("Database: User specified sequence set (Input:")
-                        && stdout.ends_with(&format!(
-                            "{prolog_end}\n\nQuery= qx all X\n\nLength=30\n\n\n***** No hits found *****\n\n\n\nLambda      K        H\n   -1.00    -1.00    -1.00 \n\nGapped\nLambda      K        H\n   -1.00    -1.00    -1.00 \n\nEffective search space used: 0\n"
-                        )),
-                    "{stdout}"
-                ),
-                ("7", true) => assert_eq!(
-                    stdout,
-                    format!(
-                        concat!("# TBLASTN (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n# Query: qx all X\n# Database: User specified sequence set (Input: {path})\n"), path = path
-                    )
-                ),
-                _ => assert!(stdout.is_empty(), "{args:?} {env:?}: {stdout}"),
-            }
-        }
+        bodies::engine_error_at_the_setup(
+            "tblastn",
+            &query,
+            &subject.0,
+            ("qx all X", 30),
+            args,
+            env,
+            first_batch,
+        );
         // The XML2 and JSON documents: their start alone (`PrintProlog`, before the search), once;
         // a `-subject` run holds the first batch's report back, and the run never writes it
         // (review 1 of line DBID json, H1). NCBI 2.17.0 with these inputs.

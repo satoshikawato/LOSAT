@@ -1390,8 +1390,6 @@ const FAILED_LOOKUP_UNSET_TAXID: &str = "NCBI BLAST+ prints an uninitialised sta
 /// `row_stop_refusal`).
 const FAILED_LOOKUP_EMPTY_HANDLE_SEQ: &str = "NCBI BLAST+ stops with an alignment exception (exit 255) when reading the subject's sequence in its row";
 
-const EMPTY_HANDLE_REFERENCE_NULL_POINTER: &str = "NCBI BLAST+ stops with a null pointer exception (exit 255) at the @SQ line of the subject as a SAM reference (SR), which reads the length of the subject's Bioseq that its load did not give, and reports the addresses of its own binary";
-
 const FAILED_LOOKUP_EMPTY_HANDLE_FRAME: &str = "NCBI BLAST+ stops with a null pointer exception (exit 255) when reading the minus-strand subject frame in its row";
 
 /// The reason of `failed_lookup_stop` for the `sallacc` of a subject with a definition line
@@ -1436,9 +1434,6 @@ pub enum RowRefusal {
     /// The null pointer of `sallacc` at a definition line without a Seq-id
     /// (`LookupFailure::lineless`).
     LinelessAccession,
-    /// The null pointer of the `@SQ` line of a SAM reference (`SR`) whose Bioseq handle is
-    /// empty (`report::sam::EmptyHandle`).
-    EmptyHandleReference,
 }
 
 impl RowRefusal {
@@ -1449,7 +1444,6 @@ impl RowRefusal {
             Self::UnsetTaxId => FAILED_LOOKUP_UNSET_TAXID,
             Self::EmptyHandleFrame => FAILED_LOOKUP_EMPTY_HANDLE_FRAME,
             Self::LinelessAccession => LINELESS_ACCESSION_NULL_POINTER,
-            Self::EmptyHandleReference => EMPTY_HANDLE_REFERENCE_NULL_POINTER,
         }
     }
 }
@@ -2286,7 +2280,6 @@ impl TabularRows {
         saccver: impl FnOnce(usize) -> S,
         e_value: f64,
         bit_score: f64,
-        config: &crate::report::outfmt6::OutputConfig,
     ) -> io::Result<()> {
         let kept = self.kept_id().map(saccver);
         self.started = true;
@@ -2294,7 +2287,6 @@ impl TabularRows {
             writer,
             query_id,
             kept.as_ref().map_or(&[][..], AsRef::as_ref),
-            0.0,
             0,
             0,
             0,
@@ -2305,7 +2297,6 @@ impl TabularRows {
             0,
             e_value,
             bit_score,
-            config,
         )
     }
 }
@@ -3031,15 +3022,7 @@ impl<'a> TabularWriter<'a> {
         // of letters is scored only by the matrix of a writer whose report prints the positives
         // (`new`).
         let (num_ident, positives) = match hsp.rows {
-            Some((qrow, srow)) => {
-                // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
-                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
-                if !has_any_end_gaps(hsp.ops) {
-                    count_row_ident_and_positives(qrow, srow, self.matrix)
-                } else {
-                    count_row_ident_and_positives_end_gaps(qrow, srow, hsp.ops, self.matrix)
-                }
-            }
+            Some((qrow, srow)) => row_counts(qrow, srow, hsp.ops, self.matrix),
             None => (hsp.num_ident, hsp.num_ident),
         };
         let spec = self.spec;
@@ -3472,6 +3455,33 @@ fn end_char(letter: u8, column: usize, span: (usize, usize)) -> u8 {
         b' '
     } else {
         letter
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:238
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3552-3556
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1017-1020
+/// The matrix of the tables that rpsblast's and rpstblastn's formatter writes: none, as their
+/// options carry no matrix name (the `.aux` matrix goes to the search's options only), so the
+/// tables count the identities as the positives.
+pub(crate) const RPS_FORMATTER_MATRIX: Option<ScoringMatrix> = None;
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
+/// The identities (`nident`) and the positives (`positive`) of the rendered rows `qrow` and `srow`
+/// of the edit script `ops`, as a row of a field list counts them with the formatter's `matrix`.
+/// Inline in the row's writer (no NCBI counterpart: code placement only).
+#[inline(always)]
+pub(crate) fn row_counts(
+    qrow: &[u8],
+    srow: &[u8],
+    ops: &[GapEditOp],
+    matrix: Option<ScoringMatrix>,
+) -> (usize, usize) {
+    if !has_any_end_gaps(ops) {
+        count_row_ident_and_positives(qrow, srow, matrix)
+    } else {
+        count_row_ident_and_positives_end_gaps(qrow, srow, ops, matrix)
     }
 }
 

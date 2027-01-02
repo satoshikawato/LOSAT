@@ -16,6 +16,7 @@ use super::error::Error;
 use super::held::HeldDatabases;
 use super::input::Inputs;
 use super::search::Search;
+use crate::algorithm::blastp::blast_engine::DomainRun;
 use crate::blastinput::ncbi_environment::{
     log_file, run_messages_follow_log, ApplicationSettings, ApplicationStart, DiagTarget, TextPlace,
 };
@@ -207,14 +208,14 @@ impl HeldStart {
     /// changed on disk or is gone, a file is where the look-up of a name found none, or the system
     /// refused a file ([`FilesRead::changed`]), so that the call opens them again as a call of its
     /// own does. Every slot is emptied: the total for the mixer's size is read from the files too.
-    /// Else only an opening's error that the call before left is dropped.
+    /// Else the databases start a run ([`HeldDatabases::begin_run`]).
     pub(super) fn begin_call(&mut self) {
         match self.files.as_ref().filter(|files| files.changed()) {
             Some(files) => {
                 files.forget();
                 self.databases = Default::default();
             }
-            None => self.databases.drop_failed_openings(),
+            None => self.databases.begin_run(),
         }
     }
 
@@ -273,9 +274,9 @@ pub(crate) struct CallStart<'a> {
     /// reads the start and its settings.
     held: std::panic::AssertUnwindSafe<CallHeld<'a>>,
     /// The `-logfile` target of a program whose run's messages go there
-    /// (`run_messages_follow_log`: tblastx), where it is not `cerr`: the file of `-logfile`, or
-    /// nowhere. With `cerr` the call's diagnostics take the run's messages, as every other
-    /// program's.
+    /// (`run_messages_follow_log`: tblastx, rpsblast, rpstblastn), where it is not `cerr`: the file
+    /// of `-logfile`, or nowhere. With `cerr` the call's diagnostics take the run's messages, as
+    /// every other program's.
     log: Option<DiagTarget>,
     /// Whether the argv has `-dryrun`.
     dry_run: bool,
@@ -456,9 +457,13 @@ impl<'a> CallStart<'a> {
         &self.command.0
     }
 
-    /// The call's parsed argv, for a step that takes its own (each group of `run`, each batch).
+    /// The call's parsed argv, for a step that takes its own (each group of `run`, each batch),
+    /// with what its searches share of deltablast's domain search ([`give_domain_run`]).
     pub(super) fn command(&self) -> Commands {
-        self.command.0.clone()
+        let mut command = self.command.0.clone();
+        let held = self.held.get();
+        give_domain_run(&mut command, &held.settings, &held.databases.domain);
+        command
     }
 
     /// Whether the call is a dry run, which ends here: the start, the parse with the call's kind
@@ -516,8 +521,8 @@ impl<'a> CallStart<'a> {
         give_subject_matrix_search(command, &self.held.get().settings);
     }
 
-    /// The `-logfile` target of the call's run messages (tblastx's), which the caller holds for
-    /// the run (`RunLog`).
+    /// The `-logfile` target of the call's run messages (tblastx's, rpsblast's, rpstblastn's),
+    /// which the caller holds for the run (`RunLog`).
     pub(super) fn take_log(&mut self) -> RunLog {
         RunLog {
             target: self.log.take(),
@@ -548,8 +553,8 @@ impl<'a> CallStart<'a> {
 /// them only where a report looks every taxid up): `api::run`'s call (`CallStart`) and LOSAT
 /// Web's run (`web/adapter`, with the settings of its start) give it, so that a `-subject` search
 /// finds `taxdb.bti` where its command line finds it. A search of `-db` asks its database instead
-/// and reads none of it. rpsblast, rpstblastn and deltablast, which the library and LOSAT Web do
-/// not search with records (`Program::parse`), keep their arguments.
+/// and reads none of it. rpsblast and rpstblastn, which search no records, keep their arguments,
+/// and so does deltablast, whose `-subject` search the library and LOSAT Web do not run.
 pub fn give_subject_taxdb(command: &mut Commands, settings: &ApplicationSettings) {
     let setting = Some(crate::algorithm::common::database::TaxdbSetting::of(
         settings,
@@ -569,8 +574,23 @@ pub fn give_subject_taxdb(command: &mut Commands, settings: &ApplicationSettings
     }
 }
 
-/// The `-logfile` target of a run whose messages go there (`CallStart::take_log`: tblastx's), or
-/// none, and how the run's posts to the file of `-logfile` ended (`RunLog::end`).
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:244-259
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:195-215
+// NCBI's application opens `-rpsdb` with its own settings, for its one run.
+/// Gives deltablast's search `command`, of `-db` or of `-subject`, the domain search's state of its
+/// run: `domain`, that of the run's databases (`HeldDatabases::domain`), with the settings
+/// `settings` of the run's start, by which a search of records finds `-rpsdb`. The one place that
+/// gives it; nothing for the other programs, which have no domain search. LOSAT Web runs no
+/// deltablast, so its run gives none.
+fn give_domain_run(command: &mut Commands, settings: &ApplicationSettings, domain: &DomainRun) {
+    if let Commands::Deltablast(args) = command {
+        args.domain_run = domain.with_settings(settings);
+    }
+}
+
+/// The `-logfile` target of a run whose messages go there (`CallStart::take_log`: tblastx's,
+/// rpsblast's, rpstblastn's), or none, and how the run's posts to the file of `-logfile` ended
+/// (`RunLog::end`).
 pub(super) struct RunLog {
     target: Option<DiagTarget>,
     /// Whether a post of the start to the file of `-logfile` failed, where the run does not keep
@@ -737,10 +757,11 @@ pub enum ErrorSource {
 }
 
 /// The writer of the messages that a caller's run writes for `cerr` (`CallerStart::sink`): they go
-/// where the run's messages go (`RunLog::sink`: the file of `-logfile` in TBLASTX, else the caller's
-/// diagnostics), as they come. It also writes what the caller's run adds to the command line's
-/// messages for its arguments (`CallerSink::add`), among them the error of an output that the run
-/// could not write (`CallerSink::error`), and says where each went.
+/// where the run's messages go (`RunLog::sink`: the file of `-logfile` in TBLASTX,
+/// RPSBLAST and RPSTBLASTN, else the caller's diagnostics), as they come. It also writes what the
+/// caller's run adds to the command line's messages for its arguments (`CallerSink::add`), among
+/// them the error of an output that the run could not write (`CallerSink::error`), and says where
+/// each went.
 pub struct CallerSink<'a>(RunSink<'a>);
 
 impl CallerSink<'_> {
@@ -750,8 +771,9 @@ impl CallerSink<'_> {
     /// standard error, also where the run's messages go to the file of `-logfile`, which keeps what
     /// the command line's file holds for the arguments (line WQA's sweep, D3 review r2,
     /// 2026-11-19: the file had the other formats' lines); nowhere where the run's messages go
-    /// nowhere (`-logfile ""` and `-logfile /dev/null` in TBLASTX, `DiagTarget::Discard`), as the
-    /// command line's run of any format writes them nowhere there (D3 review r3, 2026-11-19).
+    /// nowhere (`-logfile ""` and `-logfile /dev/null` in TBLASTX, RPSBLAST and RPSTBLASTN,
+    /// `DiagTarget::Discard`), as the command line's run of any format writes them nowhere there
+    /// (D3 review r3, 2026-11-19).
     pub fn add(&mut self, text: &[u8]) -> TextPlace {
         match self.0.place() {
             TextPlace::Nowhere => TextPlace::Nowhere,
@@ -902,16 +924,16 @@ impl CallerStart {
     }
 
     /// The writer of the messages that the run writes for `cerr`: they go where the run's
-    /// messages go (`RunLog::sink`: the file of `-logfile` in TBLASTX, else `diagnostics`), as
-    /// they come (`CallerSink`).
+    /// messages go (`RunLog::sink`: the file of `-logfile` in TBLASTX, RPSBLAST and RPSTBLASTN,
+    /// else `diagnostics`), as they come (`CallerSink`).
     pub fn sink<'a>(&'a mut self, diagnostics: &'a mut (dyn Write + Send)) -> CallerSink<'a> {
         CallerSink(self.log.sink(diagnostics, true))
     }
 
     /// Where the messages written to `sink` end up (`RunLog::place`): the file of `-logfile`, or
-    /// nowhere, where the run's messages go to its target (TBLASTX's, `run_messages_follow_log`),
-    /// else the caller's diagnostics. LOSAT Web tells its host where the run's messages go (line
-    /// WQA's sweep, D7, 2026-11-20).
+    /// nowhere, where the run's messages go to its target (TBLASTX's, RPSBLAST's, RPSTBLASTN's:
+    /// `run_messages_follow_log`), else the caller's diagnostics. LOSAT Web tells its host where
+    /// the run's messages go (line WQA's sweep, D7, 2026-11-20).
     pub fn messages_place(&self) -> TextPlace {
         self.log.place()
     }

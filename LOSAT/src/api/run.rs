@@ -101,7 +101,8 @@ fn strand(protein: bool, start: usize, end: usize) -> Option<Strand> {
 pub struct HspRecord {
     /// 0-based position of the HSP in the final, sorted hit list; the same HSP has the same
     /// index in every report (`Report::spans`). With psiblast's rounds the hit lists of the
-    /// rounds of each query follow one another, as the reports write them.
+    /// rounds of each query follow one another, as the reports write them (but deltablast's with
+    /// `-num_iterations 0`, which write round 1 of every query of a batch first).
     pub index: usize,
     /// 0-based index of the query record in the inputs (records without residues count; with
     /// `-query_loc`, a query record that NCBI skips because it ends two letters or more before the
@@ -179,7 +180,8 @@ pub struct HspRecord {
     /// The columns of identical letters (`nident`).
     pub num_ident: usize,
     /// The columns of a positive score (`positive`): the identities in a nucleotide search,
-    /// which has no scoring matrix.
+    /// which has no scoring matrix, and in rpsblast and rpstblastn, whose tables have none either
+    /// (the `Positives` of their outfmt 0 can be more).
     pub num_positives: usize,
     /// The columns of different letters (`mismatch`): `length - num_ident - gaps`, as NCBI
     /// computes it. Below zero where a subject's stored gap character faces a gap of the query,
@@ -196,9 +198,14 @@ pub struct HspRecord {
     /// The composition-based statistics method that scored the HSP, where the program has one:
     /// 0 none, 1 `Composition-based stats`, 2 `Compositional matrix adjust`.
     pub comp_adjust_method: Option<u8>,
-    /// The aligned query row, `-` for gaps, where the search renders it.
+    /// The aligned query row, `-` for gaps, where the search renders it. Its masked letters are in
+    /// lower case where outfmt 0 shows them so: in every program but psiblast, whose rounds show
+    /// none of the query (its PHI-BLAST round does), and tblastn with a PSSM. To compare the letters
+    /// of the two rows, compare them in one case.
     pub query_aligned: Option<String>,
-    /// The aligned subject row, `-` for gaps, where the search renders it.
+    /// The aligned subject row, `-` for gaps, where the search renders it. Its masked letters
+    /// (`-lcase_masking`, `-db_soft_mask`, `-db_hard_mask`) are in lower case where outfmt 0 shows
+    /// them so (tblastn, tblastx and psiblast's PHI-BLAST round show none of the subjects' masks).
     pub subject_aligned: Option<String>,
 }
 
@@ -207,6 +214,12 @@ impl HspRecord {
     /// The percentage of identical columns (`pident`), not rounded.
     pub fn percent_identity(&self) -> f64 {
         crate::report::outfmt6::percent_identity_ncbi(self.num_ident, self.length)
+    }
+
+    // NCBI reference (598d8ae6): c++/include/objtools/align_format/tabular.hpp:444-449
+    /// The percentage of columns of a positive score (`ppos`), not rounded.
+    pub fn percent_positives(&self) -> f64 {
+        crate::report::outfmt6::percent_identity_ncbi(self.num_positives, self.length)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1109-1120
@@ -342,7 +355,8 @@ pub struct Outcome {
     /// statistics nor a message, as NCBI has no message for them: a translated query without a
     /// valid frame (all `N`, shorter than 3 letters, or masked whole) in a query batch that has a
     /// query to search, and a query that ends two letters or more before its `-query_loc` interval
-    /// starts.
+    /// starts. rpsblast and rpstblastn against a profile database of several volumes (such as CDD)
+    /// have no message of any query, as NCBI's write none there.
     ///
     /// The pattern round of a `-phi_pattern` search writes its queries' messages in the report
     /// (outfmt 0 to 4, 6, 7, 10), not in `diagnostics`; its later rounds (`-num_iterations`) write
@@ -549,8 +563,8 @@ impl FormatObserver for RangeRecorder {
         self.parts.found_subjects(subjects);
     }
 
-    fn round_begin(&mut self, query: usize, round: u32) {
-        self.parts.round_begin(query, round);
+    fn round_begin(&mut self, query: usize, round: u32, subject: usize) {
+        self.parts.round_begin(query, round, subject);
         // A round's report starts its subjects' headings again.
         self.heading_start.fill(None);
         self.heading.fill(None);
@@ -564,6 +578,13 @@ impl FormatObserver for RangeRecorder {
     fn round_again(&mut self, nth: usize) {
         self.parts.round_again(nth);
         // The round's report of a format's run alone starts its subjects' headings again.
+        self.heading_start.fill(None);
+        self.heading.fill(None);
+    }
+
+    fn round_result(&mut self, query: usize, round: u32, subject: usize) {
+        self.parts.round_result(query, round, subject);
+        // The result's report starts its subjects' headings again.
         self.heading_start.fill(None);
         self.heading.fill(None);
     }
@@ -709,10 +730,10 @@ pub(crate) fn report_counts_of(
 
 /// The cuts by which the output formats `numbers` (the formats of one hit list size, in the order
 /// in which their search writes them) are searched with others (`BlastpApp::search_cuts`:
-/// psiblast's and rpsblast's lists; the other programs' are not cut), the archive's join decided
-/// by the options of `command` (`BlastpArgs::archive_joins`; options that do not convert keep the
-/// archive's own search, which then fails as the formats' searches do) where it may join
-/// (`may_join`; else it keeps its own search, the cuts of `LOSAT_X_PSIARCH=0`).
+/// psiblast's, rpsblast's and rpstblastn's lists; the other programs' are not cut), the archive's
+/// join decided by the options of `command` (`BlastpArgs::archive_joins`; options that do not
+/// convert keep the archive's own search, which then fails as the formats' searches do) where it
+/// may join (`may_join`; else it keeps its own search, the cuts of `LOSAT_X_PSIARCH=0`).
 fn cuts_of(
     command: &Commands,
     numbers: &[i32],
@@ -727,7 +748,11 @@ fn cuts_of(
                     .into_blastp_args()
                     .is_ok_and(|args| args.archive_joins())
         }),
-        Commands::Rpsblast(_) => BlastpApp::Rpsblast.search_cuts(numbers, || false),
+        // rpstblastn's formatter cuts the lists for the same formats
+        // (`blastx::args::ResolvedOptions::shown_lists`).
+        Commands::Rpsblast(_) | Commands::Rpstblastn(_) => {
+            BlastpApp::Rpsblast.search_cuts(numbers, || false)
+        }
         _ => vec![ListCut::Uncut; numbers.len()],
     }
 }
@@ -741,14 +766,14 @@ fn cuts_of(
 /// `-num_alignments` (without `-max_target_seqs`) can make differ between the pairwise formats (0
 /// to 4) and the tabular ones, and on how the format's formatter cuts the hit lists (`cuts_of`):
 /// psiblast's XML, XML2 and JSON cut each round's results before its PSSM (so its rounds can
-/// differ from the other formats'), and psiblast's and rpsblast's archive and organism report keep
-/// the uncut lists; an archive after a format that cuts a copy of the lists after the round's PSSM
-/// shares that format's search, which keeps the uncut lists for it, where the options allow it
-/// (LOSAT_X_PSIARCH, `BlastpArgs::archive_joins`). Each format's hit list size is the one that its
-/// run alone takes (`report_counts_of`): an imported strategy's `HitlistSize` above 500 stays that
-/// of the formats up to 4 without the count options, where `-max_target_seqs` sets the others'
-/// (WUX-3 W1 review A Low-3). Without the count options and such a strategy the sizes are equal,
-/// and the formats of one cut are one search.
+/// differ from the other formats'), and the archive and organism report of psiblast, rpsblast and
+/// rpstblastn keep the uncut lists; an archive after a format that cuts a copy of the lists after
+/// the round's PSSM shares that format's search, which keeps the uncut lists for it, where the
+/// options allow it (LOSAT_X_PSIARCH, `BlastpArgs::archive_joins`). Each format's hit list size is
+/// the one that its run alone takes (`report_counts_of`): an imported strategy's `HitlistSize`
+/// above 500 stays that of the formats up to 4 without the count options, where `-max_target_seqs`
+/// sets the others' (WUX-3 W1 review A Low-3). Without the count options and such a strategy the
+/// sizes are equal, and the formats of one cut are one search.
 ///
 /// The searches come in the order of their formats, where the count options put the tabular
 /// formats first: the warnings that the formats share belong to the first search's diagnostics,
@@ -762,14 +787,15 @@ fn cuts_of(
 /// The cuts are taken of the formats of each hit list size in their order of writing, as the
 /// engine checks the cuts of a search's formats (`resolve_for_formats`), so that the archive joins
 /// a search only after a format of that search that cuts after the round's PSSM; the formats of
-/// another size are in other searches. This is the one producer of the library's and LOSAT Web's
-/// searches (line WUX's WUX-GROUP-ONE): the library took the cuts of all its formats in one list,
-/// and the Web its own grouping of these cuts. Where the sizes differ by the count options, which
-/// put the tabular formats (the archive and the organism report among them) before the pairwise
-/// ones, the cuts are the same either way; they would differ only where the archive comes after
-/// a pairwise format of another size without the count options (an imported strategy's
-/// `HitlistSize`), which no call reaches: psiblast refuses `-import_search_strategy`, rpsblast's
-/// archive never joins, and the other programs cut nothing.
+/// another size are in other searches. This is the one producer of LOSAT Web's searches, and of the
+/// library's before `call_groups` splits rpsblast's (line WUX's WUX-GROUP-ONE): the library took
+/// the cuts of all its formats in one list, and the Web its own grouping of these cuts. Where the
+/// sizes differ by the count options, which put the tabular formats (the archive and the organism
+/// report among them) before the pairwise ones, the cuts are the same either way; they would differ
+/// only where the archive comes after a pairwise format of another size without the count options
+/// (an imported strategy's `HitlistSize`), which no call reaches: psiblast refuses
+/// `-import_search_strategy`, the archives of rpsblast and rpstblastn never join, and the other
+/// programs cut nothing.
 pub(crate) fn search_groups(
     command: &Commands,
     numbers: &[i32],
@@ -835,8 +861,50 @@ pub(super) fn grouped(
         .collect()
 }
 
+/// Whether the search of the format `outfmt` with the options of `command` counts its identities
+/// again for its reports, where a search takes one answer for all its formats: rpsblast
+/// (`rps_counts_again`). `None` for the other programs.
+fn counts_identities_again(command: &Commands, outfmt: &str) -> Option<bool> {
+    use crate::algorithm::blastp::{args::BlastpApp, blast_engine::rps_counts_again};
+    match command {
+        Commands::Rpsblast(_) => Some(rps_counts_again(BlastpApp::Rpsblast, outfmt)),
+        Commands::Blastp(_)
+        | Commands::Tblastn(_)
+        | Commands::Blastn(_)
+        | Commands::Tblastx(_)
+        | Commands::Blastx(_)
+        | Commands::Psiblast(_)
+        | Commands::Rpstblastn(_)
+        | Commands::Deltablast(_)
+        | Commands::Makedb(_)
+        | Commands::Rpsbproc(_) => None,
+    }
+}
+
+// No NCBI counterpart: the command line writes one format per run.
+/// The one producer of the searches of a library call of `formats` (their `-outfmt` numbers
+/// `numbers`): the groups of `search_groups`, each whose formats `counts_identities_again` answers
+/// in two ways as two searches, the first format's first: with a masked query the two count other
+/// identities, and each format shows those of its run alone.
+fn call_groups(command: &Commands, formats: &[&str], numbers: &[i32]) -> Vec<Vec<usize>> {
+    let groups = search_groups(command, numbers, None);
+    let answer = |position: usize| counts_identities_again(command, formats[position]);
+    let mut split = Vec::with_capacity(groups.len());
+    for group in groups {
+        let first = group.first().and_then(|&position| answer(position));
+        let (same, other): (Vec<usize>, Vec<usize>) = group
+            .into_iter()
+            .partition(|&position| answer(position) == first);
+        split.push(same);
+        if !other.is_empty() {
+            split.push(other);
+        }
+    }
+    split
+}
+
 /// The `-outfmt` values of `formats` that the search of the positions `group` (a group of
-/// `search_groups`) does not write, in the call's order: those of the call's other searches, over
+/// `call_groups`) does not write, in the call's order: those of the call's other searches, over
 /// which, with its own, a search of the programs that decide them so decides the call's refusals
 /// (`ReportOutputs::other_outfmts`). Empty where the call is one search.
 fn other_formats<'f>(formats: &[&'f str], group: &[usize]) -> Vec<&'f str> {
@@ -849,7 +917,7 @@ fn other_formats<'f>(formats: &[&'f str], group: &[usize]) -> Vec<&'f str> {
 }
 
 /// The steps of a call (`SpanCalls`) whose formats `formats` (their `-outfmt` numbers `numbers`)
-/// fall into the searches `groups` (`search_groups`), by which the call fails with the alone error
+/// fall into the searches `groups` (`call_groups`), by which the call fails with the alone error
 /// of its first format, in the call's order, that fails alone (the rule of 2026-12-14,
 /// docs/decisions/OWNER_DECISIONS.d/2098.md; its limit at a format's own error:
 /// `ReportOutputs::end_alone`): each search's error is that of the first of its
@@ -1014,11 +1082,15 @@ pub(crate) fn search_database(
             let args = psiblast_args(args, outputs)?;
             run_local_database_blastp(args, query, end, settings, &mut databases.blastp, outputs)
         }
-        Commands::Rpsblast(_)
-        | Commands::Deltablast(_)
-        | Commands::Rpstblastn(_)
-        | Commands::Makedb(_)
-        | Commands::Rpsbproc(_) => {
+        Commands::Rpsblast(args) => {
+            let args = args.into_blastp_args()?;
+            run_local_database_blastp(args, query, end, settings, &mut databases.blastp, outputs)
+        }
+        Commands::Rpstblastn(args) => {
+            let args = args.into_blastx_args()?;
+            run_local_database_blastx(args, query, end, settings, &mut databases.blastx, outputs)
+        }
+        Commands::Deltablast(_) | Commands::Makedb(_) | Commands::Rpsbproc(_) => {
             unreachable!("Program::parse admits the search programs only")
         }
     }
@@ -1090,7 +1162,9 @@ fn run_local_entry(
         | Commands::Rpstblastn(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => {
-            unreachable!("Program::parse admits the search programs only")
+            unreachable!(
+                "the RPS programs' parsers have no -subject, Program::parse refuses the others"
+            )
         }
     }
 }
@@ -1137,8 +1211,9 @@ fn psiblast_args(
 /// in the ids of the call's own reading of them all (`call_reading`), where the search writes or
 /// refuses the finds as the command line does for the same records in one file. Without the ids of
 /// any reading (`Inputs::new`), a query that the subjects find as a record with other contents ends
-/// the queries. A query that is one record with a subject carries that mark in a call of a
-/// query-anchored format (outfmt 1 to 4), as in one reading of both.
+/// the queries, except in BLASTX and TBLASTX (`input::hits_are_own_records`). A query that is one
+/// record with a subject carries that mark in a call of a query-anchored format (outfmt 1 to 4), as
+/// in one reading of both.
 pub(super) fn check_inputs(
     search: &Search,
     inputs: Inputs<'_>,
@@ -1335,7 +1410,7 @@ pub(super) struct CallParts {
 /// (`check_inputs`), as one reading of both reads them (`call_reading`): `read_inputs`' refusal
 /// (`input::subject_find_end`, the search's program's words) of the first query that the subjects
 /// find as a record with other contents, with the number of the queries before it, where it ends
-/// them, and the queries that it marks as one record with a subject and their own reading did not
+/// them (none where the program's hits are their own records), and the queries that it marks as one record with a subject and their own reading did not
 /// (`CallReading`); none where the ids of the subjects find no query
 /// (`pssm_search::scope_of_subjects`): the ordinary call ends there. `paired`: two subjects are of
 /// one weak family (`input::subject_pair`), which the search judges in the scope of the subjects,
@@ -1369,10 +1444,10 @@ fn left_reading(search: &Search, inputs: Inputs<'_>, paired: bool) -> CallReadin
     let (program, mut inputs, mut end) = (search.program(), inputs, None);
     loop {
         let reading = call_reading(program, inputs, paired);
-        let refused = reading.scope.as_deref().and_then(|scope| {
-            let name = program.reader_name();
-            super::input::subject_find_end(scope, name, inputs.query)
-        });
+        let refused = reading
+            .scope
+            .as_deref()
+            .and_then(|scope| super::input::subject_find_end(scope, program, inputs.query));
         let Some((at, refusal)) = refused else {
             return CallReading { end, ..reading };
         };
@@ -1481,11 +1556,12 @@ fn call_reading(program: Program, inputs: Inputs<'_>, paired: bool) -> CallReadi
     }
 }
 
-/// The searches of a call: `formats` grouped by hit list size and cut (`search_groups`), the
-/// threads of the pool they share, the formats' `-outfmt` numbers, and the query records that the
-/// searches read (`CallQueries::of`). A `-outfmt` value that the command line rejects, and a call
-/// without formats (the engines refuse one), fail here, before any search; the command line's
-/// error of a value goes to tblastx's `-logfile` file, as there (`RunLog::post`). The records are
+/// The searches of a call: `formats` grouped by hit list size, cut and identities (`call_groups`),
+/// the threads of the pool they share, the formats' `-outfmt` numbers, and the query records that
+/// the searches read (`CallQueries::of`). A `-outfmt` value that the command line rejects, and a
+/// call without formats (the engines refuse one), fail here, before any search; the command line's
+/// error of a value goes to the `-logfile` file of a program whose run's messages go there
+/// (`run_messages_follow_log`), as there (`RunLog::post`). The records are
 /// checked for the formats after their values, as the command line reads its records after its
 /// arguments (`check_inputs`).
 ///
@@ -1535,7 +1611,7 @@ fn searches(
         }
     };
     let queries = check_inputs(search, inputs, &numbers)?;
-    let groups = search_groups(command, &numbers, None);
+    let groups = call_groups(command, formats, &numbers);
     if groups.len() > 1 {
         if let Some(option) = pssm_file_option(command) {
             return Err(Error::Argv(format!(
@@ -1547,7 +1623,7 @@ fn searches(
 }
 
 // No NCBI counterpart: the command line writes one format per run, so one search writes its PSSM
-// files; the library's call of formats that take two searches searches twice (`search_groups`).
+// files; the library's call of formats that take two searches searches twice (`call_groups`).
 /// The PSSM file option (`-out_pssm`, else `-out_ascii_pssm`) of a psiblast search that can write
 /// one (`PsiblastPssmOptions::writes_files`).
 fn pssm_file_option(command: &Commands) -> Option<&'static str> {
@@ -1858,8 +1934,8 @@ pub(super) fn run_to_file_in(
     if start.dry_run() {
         return start.take_log().end();
     }
-    // tblastx writes the errors of an `-outfmt` value and of an `-out` it cannot make to its
-    // `-logfile` file, as its other errors (`RunLog::failed`).
+    // A program whose run's messages follow `-logfile` writes the errors of an `-outfmt` value and
+    // of an `-out` it cannot make to that file, as its other errors (`RunLog::failed`).
     let mut log = start.take_log();
     let app = search.program().name();
     let mut file = OutFile::new(path, app, outfmt);
@@ -2045,6 +2121,25 @@ fn taken_row(row: Option<String>) -> Option<String> {
     })
 }
 
+/// What the records of a search's hit lists share (`records`): the ids, each read once, and how many
+/// records each query has so far in the round of the list.
+pub(super) struct SharedRecords {
+    query_ids: Vec<Option<Id>>,
+    subject_ids: Vec<Option<Id>>,
+    ranks: std::collections::HashMap<usize, usize>,
+}
+
+impl SharedRecords {
+    /// Those of a search of `inputs`, before its first list.
+    pub(super) fn new(inputs: Inputs<'_>) -> Self {
+        Self {
+            query_ids: vec![None; inputs.query.len()],
+            subject_ids: vec![None; inputs.subject.len()],
+            ranks: std::collections::HashMap::new(),
+        }
+    }
+}
+
 /// The HSP records of the final hit list of a search of `inputs`, which take the hits' aligned
 /// rows: a copy would hold the two rows of each HSP twice, for long alignments most of the list's
 /// memory. `qlen` is the record's length
@@ -2056,9 +2151,14 @@ fn taken_row(row: Option<String>) -> Option<String> {
 ///
 /// `query_base` is the searched query that the hit list numbers 0: a round of psiblast searches
 /// one query (`parts::Parts`), a search without rounds numbers the searched queries (0).
+/// `subject_base` is the `-subject` record that it numbers 0: deltablast's round 1 has a hit list
+/// for each record, and the ranks of a query go on over the lists of a round, which come in the
+/// order of the records (0 in every other search, whose lists each start the ranks again).
+/// `shared`: what the lists of the search share.
 /// `occurrences`: PHI-BLAST's result of each HSP by its index (`FormatObserver::phi_occurrences`),
 /// whose query is the record's (the query that NCBI's reports name, `PhiOccurrence::query`, with
 /// its `query_length`) and whose pattern occurrence is its `occurrence`; `None` in every other search.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn records(
     program: Program,
     inputs: Inputs<'_>,
@@ -2066,15 +2166,24 @@ pub(super) fn records(
     query_range: Option<SequenceRange>,
     ordinals: Option<&[usize]>,
     (database_subjects, found_subjects): (Option<&[ReportedSubject]>, Option<&[FoundSubject]>),
-    (query_base, occurrences): (usize, Option<&[PhiOccurrence]>),
+    (query_base, subject_base, occurrences): (usize, usize, Option<&[PhiOccurrence]>),
+    shared: &mut SharedRecords,
 ) -> Vec<HspRecord> {
     let query_protein = is_protein(program, Role::Query);
     let subject_protein = is_protein(program, Role::Subject);
-    let translated_query = matches!(program, Program::Blastx | Program::Tblastx);
+    let translated_query = matches!(
+        program,
+        Program::Blastx | Program::Tblastx | Program::Rpstblastn
+    );
     let translated_subject = matches!(program, Program::Tblastn | Program::Tblastx);
-    let mut ranks: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
-    let mut query_ids = vec![None; inputs.query.len()];
-    let mut subject_ids = vec![None; inputs.subject.len()];
+    let SharedRecords {
+        query_ids,
+        subject_ids,
+        ranks,
+    } = shared;
+    if subject_base == 0 {
+        ranks.clear();
+    }
     let mut records: Vec<HspRecord> = hits
         .into_iter()
         .enumerate()
@@ -2091,17 +2200,22 @@ pub(super) fn records(
             let this_rank = *rank;
             *rank += 1;
             // A database's sequences are the hit list's (`FormatObserver::database_subjects`).
+            let record_index = subject_base + s_idx;
             let (subject_index, subject_id, subject_length) = match database_subjects {
                 Some(subjects) => {
                     let subject = &subjects[s_idx];
                     (subject.oid as usize, subject.id.clone(), subject.length)
                 }
                 None => (
-                    s_idx,
-                    shared_id(&mut subject_ids, s_idx, || {
-                        report_id(&inputs.subject[s_idx], Role::Subject, subject_protein)
+                    record_index,
+                    shared_id(subject_ids, record_index, || {
+                        report_id(
+                            &inputs.subject[record_index],
+                            Role::Subject,
+                            subject_protein,
+                        )
                     }),
-                    length(Role::Subject, s_idx),
+                    length(Role::Subject, record_index),
                 ),
             };
             let (subject_id, subject_length) = match found_subjects
@@ -2113,6 +2227,35 @@ pub(super) fn records(
             // The counts of the table (`-outfmt 6`): a Smith-Waterman alignment's end gaps in the
             // query's row are left out; `mismatch` stays.
             let counts = record.query_range_lengths(0);
+            // The RPS programs' hits may keep the identities of the searched letters, which are
+            // fewer where the query is masked (rpsblast's in the searches that do not count them
+            // again, `counts_identities_again`), and have the positives of outfmt 0: the record
+            // counts both on the rows, as the tables do, whose positives are the identities. The
+            // query's row shows its masked letters in lower case; the tables count them as the
+            // letters they are.
+            let on_rows = match program {
+                Program::Rpsblast | Program::Rpstblastn => record
+                    .query_seq
+                    .as_ref()
+                    .zip(record.subject_seq.as_ref())
+                    .map(|(query, subject)| {
+                        crate::report::tabular::row_counts(
+                            query.to_ascii_uppercase().as_bytes(),
+                            subject.as_bytes(),
+                            hit.gap_info.as_deref().unwrap_or_default(),
+                            crate::report::tabular::RPS_FORMATTER_MATRIX,
+                        )
+                    }),
+                Program::Blastn
+                | Program::Blastp
+                | Program::Blastx
+                | Program::Tblastn
+                | Program::Tblastx
+                | Program::Psiblast => None,
+            };
+            // BLASTN's hits have no positives: its reports show the identities.
+            let (num_ident, num_positives) =
+                on_rows.unwrap_or((hit.num_ident, record.positives.unwrap_or(hit.num_ident)));
             HspRecord {
                 index,
                 q_idx,
@@ -2120,7 +2263,7 @@ pub(super) fn records(
                 rank: this_rank,
                 round: 1,
                 occurrence: occurrence.map(|occurrence| occurrence.number),
-                query_id: shared_id(&mut query_ids, q_idx, || inputs.query_report_id(q_idx)),
+                query_id: shared_id(query_ids, q_idx, || inputs.query_report_id(q_idx)),
                 subject_id,
                 raw_score: hit.raw_score,
                 bit_score: hit.bit_score,
@@ -2146,10 +2289,12 @@ pub(super) fn records(
                 },
                 subject_length,
                 length: counts.length,
-                num_ident: hit.num_ident,
-                // BLASTN's hits have no positives: its reports show the identities.
-                num_positives: record.positives.unwrap_or(hit.num_ident),
-                mismatch: hit.mismatch,
+                num_ident,
+                num_positives,
+                mismatch: match on_rows {
+                    Some((ident, _)) => counts.length as i64 - (ident + counts.gaps) as i64,
+                    None => hit.mismatch,
+                },
                 gap_open: counts.gap_opens,
                 gaps: counts.gaps,
                 sum_n: record.sum_n.map(SumN::value),
@@ -2169,21 +2314,24 @@ pub(super) fn records(
 /// the statistics and the search messages of each query and the diagnostics.
 ///
 /// Each report is what the command line writes to `-out` for that `-outfmt` alone: the formats
-/// are grouped by hit list size and by the cut of the hit lists (`search_groups`), one search per
+/// are grouped by hit list size and by the cut of the hit lists (`call_groups`), one search per
 /// group, so a run with `-num_descriptions` or `-num_alignments`, and psiblast's outfmt 5 or 11
-/// (rpsblast's 11) with other formats, may search twice. The HSP records, the statistics and the
-/// search messages are those of the first search (that of the first format above 4 where
-/// `-num_descriptions` or `-num_alignments` is given and the call has one, else the first requested
-/// format's), with their rows and sections in the reports of that search; the reports of another
-/// search give them no span. A search whose outfmt 5 and formats of one query batch's scope read a
-/// later batch's repeat of an earlier query apart (`ReportOutputs::search_spans_apart`) gives the
-/// records of the latter formats, whose rows they mark, with the statistics and the messages of
-/// that search. The diagnostics are the first search's: the command line's standard error for its
-/// first format (the first format above 4 where `-num_descriptions` or `-num_alignments` is given
-/// and the call has one, the first requested format otherwise), which holds the warnings the
-/// command line writes once for the run; then the posts of the `-html` reports of the later
-/// searches (their reads of NCBI's formatter registries), which only their search writes. Each
-/// `-html` report posts what the command line's run of its format alone posts.
+/// with other formats, may search twice. The outfmt 11 and 18 of rpsblast and rpstblastn are a
+/// search of their own; of rpsblast's other formats, those that count the identities again (0 to 7
+/// without a field list, 13 to 16) and those that do not (field lists, 8, 9, 10, 12, 20) are one
+/// search each. The HSP records, the statistics and the search messages are those of the first
+/// search (that of the first format above 4 where `-num_descriptions` or `-num_alignments` is
+/// given and the call has one, else the first requested format's), with their rows and sections in
+/// the reports of that search; the reports of another search give them no span. A search whose
+/// outfmt 5 and formats of one query batch's scope read a later batch's repeat of an earlier query
+/// apart (`ReportOutputs::search_spans_apart`) gives the records of the latter formats, whose rows
+/// they mark, with the statistics and the messages of that search. The diagnostics are the first
+/// search's: the command line's standard error for its first format (the first format above 4 where
+/// `-num_descriptions` or `-num_alignments` is given and the call has one, the first requested
+/// format otherwise), which holds the warnings the command line writes once for the run; then the
+/// posts of the `-html` reports of the later searches (their reads of NCBI's formatter registries),
+/// which only their search writes. Each `-html` report posts what the command line's run of its
+/// format alone posts.
 ///
 /// Any failure fails the call with the command line's message of one format alone: that of the
 /// first format, in the call's order, that fails alone (`call_steps`). One limit: some errors of
@@ -2313,7 +2461,7 @@ pub(super) fn run_collect_written_in(
 }
 
 /// `run_collect` over `opening`, writing to `diagnostics`, `groups` (the call's searches,
-/// `search_groups`) and `searched` (what each search that started gathered, its writers too) as it
+/// `call_groups`) and `searched` (what each search that started gathered, its writers too) as it
 /// goes, which hold what the call wrote where it fails (`run_collect_written`).
 fn collect(
     search: &Search,
@@ -2526,7 +2674,7 @@ fn collect(
             let places = |recorded: &mut Vec<Vec<Vec<Option<Range<usize>>>>>| {
                 let mut places = Vec::with_capacity(hsps.len());
                 if ordinal == 0 {
-                    for (part, &length) in finished.lengths.iter().enumerate() {
+                    for &(part, length) in &finished.lengths {
                         places.extend(RangeRecorder::places(recorded, part, slot, length));
                     }
                 }
@@ -2558,6 +2706,10 @@ fn collect(
 #[cfg(test)]
 #[path = "run_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "delta_records_tests.rs"]
+mod delta_records_tests;
 
 // The room for a call's files before its threads start (`with_run_pool`), on Linux.
 #[cfg(all(test, target_os = "linux", feature = "parallel"))]

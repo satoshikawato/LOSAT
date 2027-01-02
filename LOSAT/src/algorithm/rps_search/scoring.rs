@@ -15,12 +15,36 @@ use crate::stats::protein_options::{
     unsupported_matrix_messages, TableStatus,
 };
 
-/// A volume's matrix and gap costs (`RpsScoring::of`).
+/// A volume's matrix and gap costs (`RpsScoring::of`). The default: those of the options before a
+/// volume's set-up writes its own.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RpsScoring {
     /// The matrix name as the `.aux` stores it (the reports print it so).
     pub(crate) name: String,
     pub(crate) spec: ProteinScoringSpec,
+}
+
+impl Default for RpsScoring {
+    fn default() -> Self {
+        Self {
+            name: "BLOSUM62".to_string(),
+            spec: ProteinScoringSpec::default(),
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:373-405
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-84
+/// The scorings that a run reads of its database before the set-up of its volumes
+/// (`RpsScoring::of_database`), `None` where an `.aux` names none that LOSAT searches (the set-up
+/// of that volume meets its error). Each volume is searched with its own (`UnitScoring`).
+pub(crate) struct DatabaseScorings {
+    /// The first volume's in the order of the search: the run's search values, whose Karlin blocks
+    /// the reports print (`thread_results[0]`).
+    pub(crate) first: Option<RpsScoring>,
+    /// The last volume's, which the search of a query batch leaves in NCBI's options: the matrix
+    /// and gap costs that the reports and the requests show (`RpsSearch::shown`).
+    pub(crate) last: Option<RpsScoring>,
 }
 
 /// The errors that NCBI's score block posts for each query of a batch, sorted and without
@@ -97,11 +121,41 @@ impl RpsScoring {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:518-526
-    /// The run's scoring over the profile database `db`: that of the first volume searched, before
-    /// its set-up (`of_head`).
-    pub(crate) fn of_database(db: &crate::seqdb::SeqDb, program: &'static str) -> Option<Self> {
-        let first = super::volumes::RpsVolumeSet::of(db).first();
-        Self::of_head(&crate::seqdb::rps::read_aux_head(first.base())?, program)
+    /// The scorings of the first and the last volume searched of the profile database `db`, before
+    /// their set-up (`of_head`); an only volume's is read once.
+    pub(crate) fn of_database(db: &crate::seqdb::SeqDb, program: &'static str) -> DatabaseScorings {
+        let volumes = super::volumes::RpsVolumeSet::of(db);
+        let read = |volume: &crate::seqdb::Volume| {
+            Self::of_head(&crate::seqdb::rps::read_aux_head(volume.base())?, program)
+        };
+        let first = read(volumes.first());
+        let last = if volumes.order.len() > 1 {
+            read(volumes.last())
+        } else {
+            first.clone()
+        };
+        DatabaseScorings { first, last }
+    }
+
+    /// LOSAT's refusal of the volume at `position` of the `volumes` searched, which is set up with
+    /// this scoring, where the run read another before the set-up (`of_database`, which finds none
+    /// in an `.aux` that is not a regular file) or the file has changed since: the run's search
+    /// would be another matrix's than the `first` volume's, or its reports would show another than
+    /// the `last` one's (whose name they print as the `.aux` stores it).
+    pub(crate) fn check_read_before(
+        &self,
+        (position, volumes): (usize, usize),
+        first: &ProteinScoringSpec,
+        last: &RpsScoring,
+        program: &str,
+    ) -> Result<()> {
+        if (position == 0 && self.spec != *first) || (position + 1 == volumes && self != last) {
+            bail!(
+                "a profile database whose .aux is not a regular file with the matrix name and the gap costs in its first {} bytes, or changes during the run, is not supported by LOSAT's {program}",
+                crate::seqdb::rps::AUX_HEAD_BYTES,
+            );
+        }
+        Ok(())
     }
 
     /// The scoring that the first bytes `head` of an `.aux` name, for the run's options before

@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 use std::fs::File;
 
 /// Fixture databases (made by NCBI makeblastdb 2.17.0, see `tests/seqdb/README.md`).
@@ -106,6 +107,48 @@ fn check_against_dump<R: ReadAt + ?Sized>(env: &Env<R>, exp_name: &str) {
                 hex(k)
             );
         }
+        check_values_of_keys(env, &db, &ex.keys);
+    }
+}
+
+/// `values_of_keys` gives what `values` gives for each key: for every key and strings beside it
+/// that are no key, for the strings alone, and for every 1st, 2nd, 7th and 97th of all.
+fn check_values_of_keys<R: ReadAt + ?Sized>(
+    env: &Env<R>,
+    db: &Db,
+    expected: &[(Vec<u8>, Vec<Vec<u8>>)],
+) {
+    let mut asked: Vec<Vec<u8>> = Vec::new();
+    for (key, _) in expected {
+        let mut beside = key.clone();
+        *beside.last_mut().unwrap() ^= 0x40;
+        asked.extend([key.clone(), beside]);
+    }
+    asked.extend([vec![0u8; 4], vec![0xff; 4]]);
+    asked.sort();
+    asked.dedup();
+    let present: std::collections::BTreeSet<&Vec<u8>> = expected.iter().map(|e| &e.0).collect();
+    let absent = |key: &&Vec<u8>| !present.contains(*key);
+    let mut requests: Vec<Vec<&[u8]>> = [1, 2, 7, 97]
+        .map(|step| asked.iter().step_by(step).map(Vec::as_slice).collect())
+        .to_vec();
+    requests.push(asked.iter().filter(absent).map(Vec::as_slice).collect());
+    for mut keys in requests {
+        let mut single: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+        for key in &keys {
+            for value in env.values(db, key).unwrap() {
+                single.push((key.to_vec(), value));
+            }
+        }
+        // The keys come in the tree's order, the values of a key in LMDB's order of duplicates.
+        single.sort_by(|a, b| cmp_keys(db.flags, &a.0, &b.0));
+        let mut together: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+        env.values_of_keys(db, &mut keys, &mut |key, value| {
+            together.push((key.to_vec(), value.to_vec()));
+            Ok(())
+        })
+        .unwrap();
+        assert!(together == single, "{} keys", keys.len());
     }
 }
 
@@ -505,18 +548,6 @@ fn open_errors() {
     assert!(Env::open(&b"hello world, this is not an LMDB file at all ".repeat(10)).is_err());
 }
 
-/// Cheap deterministic generator for the corruption tests.
-struct Lcg(u64);
-impl Lcg {
-    fn next(&mut self) -> u64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        self.0 >> 33
-    }
-}
-
 /// Open, list and look up in a possibly corrupt file; any outcome but a panic or a hang is fine.
 fn exercise(bytes: &[u8]) {
     let Ok(env) = Env::open(bytes) else { return };
@@ -533,8 +564,33 @@ fn exercise(bytes: &[u8]) {
             }
             Ok(())
         });
-        for k in keys.iter().step_by(keys.len().div_ceil(64).max(1)) {
-            let _ = env.values(&db, k);
+        let mut sample: Vec<&[u8]> = keys
+            .iter()
+            .step_by(keys.len().div_ceil(64).max(1))
+            .map(Vec::as_slice)
+            .collect();
+        sample.retain(|key| !key.is_empty());
+        sample.sort_unstable();
+        sample.dedup();
+        let single: Vec<_> = sample.iter().map(|key| env.values(&db, key)).collect();
+        // One walk for all of them is an error, or gives what the single lookups give.
+        let mut together = std::collections::BTreeMap::<Vec<u8>, Vec<Vec<u8>>>::new();
+        let walk = env.values_of_keys(&db, &mut sample.clone(), &mut |key, value| {
+            together
+                .entry(key.to_vec())
+                .or_default()
+                .push(value.to_vec());
+            Ok(())
+        });
+        if walk.is_ok() {
+            for (key, values) in sample.iter().zip(single) {
+                assert_eq!(
+                    values.unwrap(),
+                    together.remove(*key).unwrap_or_default(),
+                    "{}",
+                    hex(key)
+                );
+            }
         }
         let _ = env.first_value(&db, b"DUP00001");
         let _ = env.values(&db, b"AAA00001");
@@ -554,7 +610,7 @@ fn corrupt_files_give_errors_not_panics() {
         "mvbig.pdb",
     ] {
         let orig = std::fs::read(format!("{FX}/{name}")).unwrap();
-        let mut rng = Lcg(0x1234_5678 ^ orig.len() as u64);
+        let mut rng = Random::lcg(0x1234_5678 ^ orig.len() as u64);
         for round in 0..400 {
             let mut b = orig.clone();
             for _ in 0..1 + round % 4 {
@@ -594,6 +650,121 @@ fn cyclic_tree_is_an_error_not_a_hang() {
     let env = Env::open(&b).unwrap();
     assert!(env.for_each_key(&vn, |_| Ok(())).is_err());
     assert!(env.first_value(&vn, &300u32.to_le_bytes()).is_err());
+    let mut keys = [300u32.to_le_bytes(), 1u32.to_le_bytes()];
+    assert!(env
+        .values_of_keys(&vn, &mut keys, &mut |_, _| Ok(()))
+        .is_err());
+}
+
+#[test]
+fn values_of_keys_reads_a_page_once_and_refuses_keys_out_of_order() {
+    // A branch root (page 3) over two leaves (pages 4 and 5) that begin at `K00` and `K10`.
+    let psize = 4096usize;
+    let names: Vec<Vec<u8>> = (0..20).map(|i| format!("K{i:02}").into_bytes()).collect();
+    let file = |order: &[usize], separator: &[u8]| {
+        let nodes: Vec<(u16, &[u8], Vec<u8>, usize)> = order
+            .iter()
+            .map(|&i| (0, names[i].as_slice(), vec![i as u8], 1))
+            .collect();
+        let main_nodes = vec![(
+            F_SUBDATA,
+            &b"acc2oid"[..],
+            db_record(0, 0, 2, order.len() as u64, 3),
+            48,
+        )];
+        let mut bytes = Vec::new();
+        bytes.extend(meta_page(psize, 0, 1, 2, 5));
+        bytes.extend(meta_page(psize, 1, 2, 2, 5));
+        bytes.extend(leaf_page(psize, 2, &main_nodes));
+        bytes.extend(branch_page(psize, 3, &[(b"", 4), (separator, 5)]));
+        bytes.extend(leaf_page(psize, 4, &nodes[..10]));
+        bytes.extend(leaf_page(psize, 5, &nodes[10..]));
+        CountingSource::new(bytes)
+    };
+    let ask = |src: &CountingSource, keys: &[usize]| {
+        let env = Env::open(src).unwrap();
+        let db = env.open_db(b"acc2oid").unwrap().unwrap();
+        src.reads.set(0);
+        let mut keys: Vec<&[u8]> = keys.iter().map(|&i| names[i].as_slice()).collect();
+        let mut got = Vec::new();
+        env.values_of_keys(&db, &mut keys, &mut |_, value| {
+            got.push(usize::from(value[0]));
+            Ok(())
+        })
+        .map(|()| (got, src.reads.get()))
+        .map_err(|error| error.to_string())
+    };
+    let sorted: Vec<usize> = (0..20).collect();
+    let good = file(&sorted, b"K10");
+    assert_eq!(
+        ask(&good, &[19, 3, 10, 9, 0]),
+        Ok((vec![0, 3, 9, 10, 19], 3))
+    );
+    assert_eq!(ask(&good, &[12]), Ok((vec![12], 2)));
+    assert_eq!(ask(&good, &[]), Ok((vec![], 0)));
+    let env = Env::open(&good).unwrap();
+    let db = env.open_db(b"acc2oid").unwrap().unwrap();
+    assert!(env
+        .values_of_keys(&db, &mut [&b""[..]], &mut |_, _| Ok(()))
+        .is_err());
+    let refused = |page: u64| {
+        Err(format!(
+            "LMDB: keys of page {page} are out of order (MDB_CORRUPTED)"
+        ))
+    };
+    let mut swapped = sorted.clone();
+    swapped.swap(4, 5);
+    assert_eq!(ask(&file(&swapped, b"K10"), &[1, 2]), refused(4));
+    // A leaf that begins before its branch's key, and one that ends after the next one.
+    assert_eq!(ask(&file(&sorted, b"K11"), &[15, 16]), refused(5));
+    assert_eq!(ask(&file(&sorted, b"K09"), &[1, 2]), refused(4));
+    // One key alone is found as `values` finds it.
+    assert_eq!(ask(&file(&swapped, b"K10"), &[1]), Ok((vec![1], 2)));
+}
+
+/// The taxid table of a database of many organisms, such as `nt`: 60,000 taxids written by
+/// LOSAT's writer make a tree of three levels, whose lower branch pages lie before or after a key
+/// of the root.
+#[test]
+fn values_of_keys_equals_values_in_a_tree_of_three_levels() {
+    use crate::writedb::lmdb::{lmdb_file_name, LmdbEnvSettings, WriteDbTaxId};
+    use crate::writedb::platform::{LmdbPlatform, Platform};
+
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-three-levels-{}",
+        crate::utils::test_dir::process_id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ptf = lmdb_file_name(&dir.join("db.pdb"), "tf");
+    let mut writer = WriteDbTaxId::new(
+        &ptf,
+        Platform::LINUX_X86_64.default_taxid_map_size,
+        &LmdbPlatform::LINUX_X86_64,
+        &LmdbEnvSettings::default(),
+    )
+    .unwrap();
+    let taxids: Vec<i32> = (0..60_000).map(|i| 3 * i + 1).collect();
+    for (oid, taxid) in taxids.iter().enumerate() {
+        writer.insert_entries(&[*taxid], oid as u32);
+    }
+    writer.close().unwrap();
+    let file = File::open(&ptf).unwrap();
+    let env = Env::open(&file).unwrap();
+    let db = env.open_db(b"taxid2offset").unwrap().unwrap();
+    assert_eq!((db.depth, db.entries), (3, 60_000));
+    let expected: Vec<(Vec<u8>, Vec<Vec<u8>>)> = taxids
+        .iter()
+        .map(|taxid| {
+            let key = taxid.to_le_bytes().to_vec();
+            let values = env.values(&db, &key).unwrap();
+            assert_eq!(values.len(), 1, "{taxid}");
+            (key, values)
+        })
+        .collect();
+    check_values_of_keys(&env, &db, &expected);
+    drop(file);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 struct CountingSource {

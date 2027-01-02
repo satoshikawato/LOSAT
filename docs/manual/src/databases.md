@@ -73,7 +73,7 @@ The same path finds `taxdb.*`, `taxonomy4blast.sqlite3`, `-gilist`, `-negative_g
 | Hit taxids (`staxid`, `staxids`, `-outfmt 13`–`16`) | Database taxids. |
 | Names (`ssciname`, `sscinames`, `scomname`, `scomnames`, `sblastname`, `sblastnames`, `sskingdom`, `sskingdoms`, `13`–`16` `sciname`, `blastdbcmd` `%S`/`%L`/`%B`/`%K`) | `taxdb.bti` and `taxdb.btd` in one folder of the search path (not the `-db` folder; unpack `taxdb.tar.gz` into a `BLASTDB` folder); missing `taxdb` prints `N/A` and `Taxonomy name lookup from taxid requires installation of taxdb database ...`. |
 | Organism report (`-outfmt 18`) | `taxdb.bti` and `taxdb.btd` (headers only if missing). |
-| `-taxids`, `-negative_taxids`, `-taxidlist`, `-negative_taxidlist` | Database taxids; without `-no_taxid_expansion`, also `taxonomy4blast.sqlite3` to include descendants: without that file LOSAT prints `The -taxids command line option requires additional data files` and, as NCBI BLAST+ does, does not filter by taxid at all. For a damaged or edited `taxonomy4blast.sqlite3` whose schema SQLite rejects, see [Differences](differences.md#-taxids-expansion-and-an-accession-on-very-many-sequences). |
+| `-taxids`, `-negative_taxids`, `-taxidlist`, `-negative_taxidlist` | Database taxids; without `-no_taxid_expansion`, also `taxonomy4blast.sqlite3` to include descendants: without that file LOSAT prints `The -taxids command line option requires additional data files` and, as NCBI BLAST+ does, does not filter by taxid at all. LOSAT ends the run with an error when the table or index of `taxonomy4blast.sqlite3` was made with other SQL statements than NCBI's, or when the run comes upon damage in the file ([Differences](differences.md#-taxids-expansion-and-an-accession-on-very-many-sequences)). |
 
 ## Masks
 
@@ -104,7 +104,7 @@ Masks from [dustmasker](programs/dustmasker.md), [segmasker](programs/segmasker.
 
 ## Differences from NCBI BLAST+
 
-LOSAT reads a database as NCBI does, apart from a few cases that NCBI cannot finish or that depend on memory contents: see [Differences from NCBI BLAST+](differences.md), [database search decision record](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-DATABASE-SEARCH.md), and [blastdbcmd deviations decision record](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-BLASTDBCMD-DEVIATIONS.md).
+LOSAT reads a database as NCBI does, apart from a few cases that NCBI cannot finish or that depend on memory contents, and sequences that share an ID, or whose ID NCBI cannot look up, in `blastn`, `blastx`, `rpstblastn` and `tblastx` ([each hit shows the sequence that was hit](differences.md#each-hit-shows-the-sequence-that-was-hit)): see [Differences from NCBI BLAST+](differences.md), [database search decision record](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-DATABASE-SEARCH.md), and [blastdbcmd deviations decision record](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-BLASTDBCMD-DEVIATIONS.md).
 
 ## See also
 

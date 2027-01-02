@@ -1,6 +1,6 @@
 //! The vector forms of the scan on presence bytes (`x_scan_byte.rs`, whose module text describes
 //! them): the candidate stage with its list by masks (LOSAT_X_LISTSTEP), the copy stage with its
-//! chain runs (LOSAT_X_CHAINRUN), and the copy on held pointers (LOSAT_X_COPYHOLD). One code for
+//! chain runs, and the copies on held pointers (LOSAT_X_COPYHOLD, LOSAT_X_COPYTWO). One code for
 //! x86-64 (AVX2 and POPCNT), little-endian aarch64 (NEON) and wasm32 (simd128) over the lane
 //! operations of `x_scan_byte_lanes.rs`. `vector_detected` says whether the CPU has them.
 
@@ -32,13 +32,13 @@ pub(super) trait VectorCand: Copy {
     /// # Safety
     /// `out` has eight entries to write; `at` is a row of `X_MASK_POS`; the CPU has the vector forms.
     unsafe fn put_lanes(out: *mut Self, lanes: Self::Lanes, at: *const [u8; X_LIST_STEP]);
-    /// The vector copy stage of this entry: `copy_vector` (`copy_vector_run` when `RUN`) for `u16`,
-    /// `copy_hold` (`copy_hold_run`) for `XOff`.
+    /// The vector copy stage of this entry: `copy_vector` for `u16`, `copy_two` when `TWO`, else
+    /// `copy_hold`, for `XOff`.
     ///
     /// # Safety
     /// As `copy_block`; the CPU has the vector forms.
     #[allow(clippy::too_many_arguments)]
-    unsafe fn copy_of<const RUN: bool>(
+    unsafe fn copy_of<const TWO: bool>(
         table: &Table,
         dest: *mut BlastOffsetPair,
         index: &[MaybeUninit<u16>; X_BLOCK],
@@ -66,7 +66,7 @@ impl VectorCand for u16 {
         put_lanes16(out, lanes, at)
     }
     #[inline(always)]
-    unsafe fn copy_of<const RUN: bool>(
+    unsafe fn copy_of<const TWO: bool>(
         table: &Table,
         dest: *mut BlastOffsetPair,
         index: &[MaybeUninit<u16>; X_BLOCK],
@@ -77,19 +77,6 @@ impl VectorCand for u16 {
         totalhits: i32,
         array_size: i32,
     ) -> (i32, Option<u32>) {
-        if RUN {
-            return copy_vector_run(
-                table,
-                dest,
-                index,
-                cand,
-                n,
-                first,
-                block_first,
-                totalhits,
-                array_size,
-            );
-        }
         copy_vector(
             table,
             dest,
@@ -119,7 +106,7 @@ impl VectorCand for XOff {
         put_lanes32(out.cast::<u32>(), lanes, at)
     }
     #[inline(always)]
-    unsafe fn copy_of<const RUN: bool>(
+    unsafe fn copy_of<const TWO: bool>(
         table: &Table,
         dest: *mut BlastOffsetPair,
         index: &[MaybeUninit<u16>; X_BLOCK],
@@ -133,8 +120,8 @@ impl VectorCand for XOff {
         // SAFETY: `XOff` is `repr(transparent)` over `u32`: the same list, read as `u32`.
         let cand =
             &*(cand as *const [MaybeUninit<XOff>; X_BLOCK]).cast::<[MaybeUninit<u32>; X_BLOCK]>();
-        if RUN {
-            return copy_hold_run(
+        if TWO {
+            return copy_two(
                 table,
                 dest,
                 index,
@@ -203,6 +190,17 @@ pub(super) unsafe fn candidates_vector<T: XCand, const MASK: bool>(
         return list_mask(index, presence, cand, block_first);
     }
     list(index, presence, cand, block_first)
+}
+
+// No NCBI counterpart: the size of a step's candidate list.
+/// The bits set in `mask`, a step's mask, for `x_list_neon` of `lookup::x_clut_scan`.
+///
+/// # Safety
+/// `mask` is below 256.
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+pub(crate) unsafe fn step_bits(mask: usize) -> usize {
+    bits_set(mask)
 }
 
 // No NCBI counterpart: how many words `list_mask` takes at a time; NCBI tests one word at a time.
@@ -370,39 +368,7 @@ unsafe fn copy_vector(
     totalhits: i32,
     array_size: i32,
 ) -> (i32, Option<u32>) {
-    copy_block::<u16, true, false>(
-        table,
-        dest,
-        index,
-        cand,
-        n,
-        first,
-        block_first,
-        totalhits,
-        array_size,
-    )
-}
-
-/// The vector copy stage with the chain runs (`copy_block` with the runs of `write_chain_vector`,
-/// LOSAT_X_CHAINRUN).
-///
-/// # Safety
-/// As `copy`; the CPU has the vector forms.
-#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
-#[allow(clippy::too_many_arguments)]
-#[inline(never)]
-unsafe fn copy_vector_run(
-    table: &Table,
-    dest: *mut BlastOffsetPair,
-    index: &[MaybeUninit<u16>; X_BLOCK],
-    cand: &[MaybeUninit<u16>; X_BLOCK],
-    n: usize,
-    first: usize,
-    block_first: usize,
-    totalhits: i32,
-    array_size: i32,
-) -> (i32, Option<u32>) {
-    copy_block::<u16, true, true>(
+    copy_block::<u16, true>(
         table,
         dest,
         index,
@@ -434,38 +400,7 @@ unsafe fn copy_hold(
     totalhits: i32,
     array_size: i32,
 ) -> (i32, Option<u32>) {
-    copy_block_hold::<false>(
-        table,
-        dest,
-        index,
-        cand,
-        n,
-        first,
-        block_first,
-        totalhits,
-        array_size,
-    )
-}
-
-/// EXPERIMENT (LOSAT_X_COPYHOLD): `copy_hold` with the chain runs (LOSAT_X_CHAINRUN).
-///
-/// # Safety
-/// As `copy`; the CPU has the vector forms.
-#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
-#[allow(clippy::too_many_arguments)]
-#[inline(never)]
-unsafe fn copy_hold_run(
-    table: &Table,
-    dest: *mut BlastOffsetPair,
-    index: &[MaybeUninit<u16>; X_BLOCK],
-    cand: &[MaybeUninit<u32>; X_BLOCK],
-    n: usize,
-    first: usize,
-    block_first: usize,
-    totalhits: i32,
-    array_size: i32,
-) -> (i32, Option<u32>) {
-    copy_block_hold::<true>(
+    copy_block_hold(
         table,
         dest,
         index,
@@ -519,7 +454,7 @@ fn at_s(index: &[MaybeUninit<u16>; X_BLOCK], block_first: usize) -> *const u16 {
 /// As `copy_block` with `VECTOR`.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-unsafe fn copy_block_hold<const RUN: bool>(
+unsafe fn copy_block_hold(
     table: &Table,
     dest: *mut BlastOffsetPair,
     index: &[MaybeUninit<u16>; X_BLOCK],
@@ -562,7 +497,7 @@ unsafe fn copy_block_hold<const RUN: bool>(
             if numhits > lim.offset_from_unsigned(d) as i32 {
                 return (d.offset_from_unsigned(dest) as i32, Some(s_off));
             }
-            write_chain::<true, RUN>(table, d, cell, numhits as usize, s_off);
+            write_chain::<true>(table, d, cell, numhits as usize, s_off);
             d = opaque_entry(d.add(numhits as usize));
         } else {
             let s_off = *c;
@@ -575,12 +510,125 @@ unsafe fn copy_block_hold<const RUN: bool>(
             if numhits > lim.offset_from_unsigned(d) as i32 {
                 return (d.offset_from_unsigned(dest) as i32, Some(s_off));
             }
-            write::<true, RUN>(table, d, cell, numhits as usize, s_off);
+            write::<true>(table, d, cell, numhits as usize, s_off);
             d = d.add(numhits as usize);
         }
         c = c.add(1);
     }
     (d.offset_from_unsigned(dest) as i32, None)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:91-123 (cited at
+// `copy_block`)
+/// LOSAT_X_COPYTWO: the vector copy stage of a list of subject offsets in two steps, without a
+/// branch on whether a cell's hits are its own entries or a chain of the overflow array: the same
+/// pairs in the same order, the same total and the same stopping word as `copy_block_hold`.
+///
+/// Up to the block's first larger cell the cells of up to `AA_HITS_PER_CELL` hits are written by
+/// the loop of `copy_block_hold` (while its room holds), so a table whose candidates are such cells
+/// pays for no second step. From there on, the first step writes every candidate's cell as four
+/// pairs, its entries and then its hit count (`put_cell`), and lists where the pairs of a larger
+/// cell start. For a cell with its own entries these are its pairs (the next cell's overwrite the
+/// rest). A larger cell has four pairs or more, so what the first step wrote is still there in the
+/// second, which reads the chain's cursor, its hit count and the subject offset from it and writes
+/// the chain's pairs in their place, four at a time: the first `X_CHAIN_FIXED` whatever the count,
+/// each four moved back to end at the chain's last hit where it would pass it, and the rest by a
+/// loop over the count.
+///
+/// # Safety
+/// As `copy_block` with `VECTOR`; the chain of a cell of more than `AA_HITS_PER_CELL` hits lies in
+/// the overflow array of `table`.
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+unsafe fn copy_two(
+    table: &Table,
+    dest: *mut BlastOffsetPair,
+    index: &[MaybeUninit<u16>; X_BLOCK],
+    cand: &[MaybeUninit<u32>; X_BLOCK],
+    n: usize,
+    first: usize,
+    block_first: usize,
+    totalhits: i32,
+    array_size: i32,
+) -> (i32, Option<u32>) {
+    debug_assert!(first <= n && n <= X_BLOCK && 0 <= totalhits && totalhits <= array_size);
+    let cand = cand.as_ptr().cast::<u32>();
+    let at_s = at_s(index, block_first);
+    let end = cand.add(n);
+    let mut c = cand.add(first);
+    let mut d = dest.add(totalhits as usize);
+    let lim = dest.add(array_size as usize);
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:96,100 (as
+    // `copy_block_hold`: the room for three hits of every candidate left)
+    if AA_HITS_PER_CELL * end.offset_from_unsigned(c) <= lim.offset_from_unsigned(d) {
+        loop {
+            if c == end {
+                return (d.offset_from_unsigned(dest) as i32, None);
+            }
+            let cell = table.backbone.add(*at_s.wrapping_add(*c as usize) as usize);
+            let numhits = (*cell).num_used as usize;
+            if numhits > AA_HITS_PER_CELL {
+                break;
+            }
+            write_cell_hold(d, cell, c);
+            d = opaque_entry(d.add(numhits));
+            c = c.add(1);
+        }
+    }
+    // Where the pairs of the larger cells start: at most one for each candidate.
+    let mut long = [MaybeUninit::<*mut BlastOffsetPair>::uninit(); X_BLOCK];
+    let long = long.as_mut_ptr().cast::<*mut BlastOffsetPair>();
+    let mut l = long;
+    let mut stop = None;
+    while c != end {
+        let cell = table.backbone.add(*at_s.wrapping_add(*c as usize) as usize);
+        let numhits = (*cell).num_used as usize;
+        debug_assert!(d <= lim && numhits > 0);
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:96,118-123
+        // (`numhits > array_size - totalhits`, on the room: a pointer past the array could wrap on a
+        // 32-bit target)
+        if numhits > lim.offset_from_unsigned(d) {
+            stop = Some(*c);
+            break;
+        }
+        // One hit or more fits before `lim`, so the four pairs end at most three after it, inside
+        // the slack; `l` has moved on at most once for each candidate before this one.
+        write_cell_hold(d, cell, c);
+        l.write(d);
+        l = opaque_entry(l.add(usize::from(numhits > AA_HITS_PER_CELL)));
+        d = opaque_entry(d.add(numhits));
+        c = c.add(1);
+    }
+    let mut at = long;
+    while at != l {
+        // The pairs of a cell of four hits or more, all before `lim`: the first step wrote its
+        // first four, and its later writes start after the cell's pairs. Every `from + 4 <=
+        // numhits`, so each load and store stays inside the chain and the cell's pairs.
+        let d = *at;
+        at = at.add(1);
+        let s_off = (*d).s_off;
+        let numhits = (*d.add(AA_HITS_PER_CELL)).q_off as usize;
+        let cursor = BackboneCell::x_cursor_from((*d).q_off, (*d.add(1)).q_off);
+        debug_assert!(numhits > AA_HITS_PER_CELL && cursor + numhits <= table.overflow_len);
+        let src = table.overflow.add(cursor);
+        let high = chain_offsets(s_off);
+        let last = numhits - 4;
+        put_four(d, src, high);
+        let mut i = 4;
+        // A fixed count: the loop is unrolled and has no branch on `numhits`.
+        while i < X_CHAIN_FIXED {
+            let from = i.min(last);
+            put_four(d.add(from), src.add(from), high);
+            i += 4;
+        }
+        while i < numhits {
+            let from = i.min(last);
+            put_four(d.add(from), src.add(from), high);
+            i += 4;
+        }
+    }
+    (d.offset_from_unsigned(dest) as i32, stop)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:100-102,110-114 (cited at
@@ -614,15 +662,15 @@ pub(super) unsafe fn write_cell_vector(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:103-105,110-114 (cited at
 // `write_chain`)
-/// `write_chain` with four pairs written at once (`put_four`). With `RUN` (LOSAT_X_CHAINRUN), a
-/// chain that has `X_CHAIN_RUN` query offsets inside the overflow array from its start writes its
-/// first `X_CHAIN_RUN` pairs without reading its hit count, and loops only past them.
+/// `write_chain` with four pairs written at once (`put_four`). A chain that has `X_CHAIN_RUN` query
+/// offsets inside the overflow array from its start writes its first `X_CHAIN_RUN` pairs without
+/// reading its hit count, and loops only past them.
 ///
 /// # Safety
 /// As `write_chain`; the CPU has the vector forms.
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
 #[inline]
-pub(super) unsafe fn write_chain_vector<const RUN: bool>(
+pub(super) unsafe fn write_chain_vector(
     table: &Table,
     d: *mut BlastOffsetPair,
     cell: *const BackboneCell,
@@ -633,7 +681,7 @@ pub(super) unsafe fn write_chain_vector<const RUN: bool>(
     let src = table.overflow.add(cursor);
     let high = chain_offsets(s_off);
     let mut j = 0;
-    if RUN && cursor + X_CHAIN_RUN <= table.overflow_len {
+    if cursor + X_CHAIN_RUN <= table.overflow_len {
         // A fixed count: the loop is unrolled and has no branch on `numhits`.
         while j < X_CHAIN_RUN {
             put_four(d.add(j), src.add(j), high);

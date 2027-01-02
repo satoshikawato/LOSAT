@@ -9,8 +9,8 @@
 //! handlers process the options and read the `-subject` file) is at `RunSetup::open`.
 //!
 //! This module is a child of `native` for the functions of that file it calls (`reported_error`,
-//! `archive_error`, `batch_titles`, `warnings_of`, `ReportedAsks`, `check_subject_finds`). Each
-//! function is the statements of `run_inner` at its place, in their order.
+//! `archive_error`, `batch_titles`, `warnings_of`, `ReportedAsks`). Each function is the
+//! statements of `run_inner` at its place, in their order.
 
 use super::{archive_error, batch_titles, reported_error, warnings_of, ReportedAsks};
 use crate::algorithm::blastx::args::{
@@ -25,7 +25,6 @@ use crate::algorithm::blastx::{archive, seqalign};
 use crate::blastinput::app::{self, EarlyFormat, FormatChoice, Program};
 use crate::blastinput::fasta_reader;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
-use crate::blastinput::query_batch::QueryScopes;
 use crate::blastinput::report_counts::HandlerLines;
 use crate::blastinput::seq_range::{parse_optional_range, RangeRole, SequenceRange};
 use crate::report::archive::read::import::ImportRun;
@@ -36,7 +35,7 @@ use crate::report::html_ids::HtmlLinks;
 use crate::report::pairwise::PairwiseDatabase;
 use crate::seqid::id_scope::IdScope;
 use anyhow::Result;
-use std::{cell::RefCell, io::Write, sync::Arc};
+use std::{io::Write, sync::Arc};
 
 /// What the set-up of the run keeps for the rest of `run_inner`: the `-outfmt` choice, the
 /// requests of the BLAST archive (outfmt 11) and of the search strategy
@@ -318,7 +317,7 @@ pub(super) fn open_database(
 
 /// What the BLAST archive of a query batch (outfmt 11) reads of the run: the archive's handle and
 /// requests, the database of `-db` and its pairwise description, the subjects the batch searched,
-/// the options, the `-subject` records and the scopes of the queries (`-parse_deflines`).
+/// the options and the `-subject` records.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1067-1069
 pub(super) struct ArchiveBatch<'a> {
@@ -329,47 +328,9 @@ pub(super) struct ArchiveBatch<'a> {
     pub(super) search_subjects: Subjects<'a>,
     pub(super) options: &'a ResolvedOptions,
     pub(super) subjects: &'a Vec<FastaRecord>,
-    pub(super) query_scopes: &'a RefCell<Option<QueryScopes>>,
 }
 
 impl ArchiveBatch<'_> {
-    /// Under `-query_loc`, checks the finds `finds` of the `-subject` records `found_subjects` in
-    /// the query batch `queries` (after `queries_before` queries of the run) before its archive,
-    /// as TBLASTN's. The archive writes the finds that `SubjectRecords::resolve` decided, which it
-    /// does not check again, but under `-query_loc` a reported pair of a found record keeps LOSAT's
-    /// refusal (item qloc-ownid; a ranged format shows no find, `SeenRun::can_show`).
-    /// The command line's one format fails the run (`FormatRefusal::FailsCall`).
-    pub(super) fn check_ranged_finds(
-        &self,
-        finds: &crate::blastinput::query_batch::SubjectFinds,
-        found_subjects: (
-            &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-            Option<&super::SubjectRecords<'_>>,
-        ),
-        results: &[BatchResults],
-        queries: &[FastaRecord],
-        queries_before: usize,
-    ) -> Result<()> {
-        if self.options.query_range.is_none() {
-            return Ok(());
-        }
-        super::check_subject_finds(
-            finds,
-            found_subjects,
-            results,
-            queries,
-            self.query_scopes
-                .borrow()
-                .as_ref()
-                .map(|scopes| scopes.numbered_from(queries_before)),
-            (
-                self.options,
-                &mut [crate::api::local_blast::FormatRefusal::FailsCall][..],
-            ),
-        )
-        .map(|_| ())
-    }
-
     /// Write the BLAST archive of the query batch `queries` (after `queries_before` queries of the
     /// run) with its results `results` to `writer`: the hit lists sorted by e-value, with `-db`
     /// the titles of the reported sequences read first.
@@ -381,7 +342,6 @@ impl ArchiveBatch<'_> {
         diagnostics: &mut dyn Write,
         queries: &[FastaRecord],
         results: &mut Vec<BatchResults>,
-        queries_before: usize,
     ) -> Result<()> {
         let ArchiveBatch {
             handle,
@@ -391,7 +351,6 @@ impl ArchiveBatch<'_> {
             search_subjects,
             options,
             subjects,
-            query_scopes,
         } = self;
         // The BLAST archive (outfmt 11): one document per query batch, written from the
         // data of outfmt 8's Seq-aligns, in the reports' order (`report::sort_lists`).
@@ -399,7 +358,7 @@ impl ArchiveBatch<'_> {
             results,
             crate::algorithm::blastx::empty_rows::SubjectLoc::of_run(database.is_some()),
         );
-        let mut reported;
+        let reported;
         let (subject_names, call_subjects): (_, &[FastaRecord]) =
             match (&database, &pairwise_database) {
                 (Some(database), Some(pairwise)) => {
@@ -410,7 +369,7 @@ impl ArchiveBatch<'_> {
                         options.gapped,
                         // The archive reads no title besides the Seq-aligns' (no prefetch;
                         // RPSTBLASTN still stays `Reports`).
-                        (ReportedAsks::of_archive(options), None),
+                        ReportedAsks::of_archive(options),
                         (&mut *diagnostics, Some(handle), &mut |read, diagnostics| {
                             read.write(diagnostics, Some(handle))
                         }),
@@ -421,47 +380,18 @@ impl ArchiveBatch<'_> {
                             search_subjects,
                             results,
                             titles,
-                            options.gapped,
                             false,
                             false,
                             false,
                             false,
                             false,
-                            crate::algorithm::common::database::JoinedHits::default(),
                             false,
                             crate::report::tabular::PrintedIds::default(),
                             false,
-                            crate::report::db_subject::ReportRead {
-                                one_by_one: false,
-                                batch: Some(queries_before),
-                                prefetch_fails: false,
-                            },
                             (usize::MAX, false),
-                            (crate::report::db_subject::FormatThrow::Unread, None),
-                            // The archive writes no table.
-                            crate::algorithm::common::database::HolderTables::default(),
-                            &crate::algorithm::common::database::PrefetchQueries::new(
-                                0,
-                                Some(queries_before),
-                                &crate::seqid::relation::QueryIndex::default,
-                            ),
                         )
                         .map_err(reported_error)?,
                     };
-                    if let Some(scopes) = query_scopes.borrow().as_ref() {
-                        reported.refuse_ids_of_queries(
-                            results,
-                            options.gapped,
-                            // NCBI cuts no list of the archive.
-                            (usize::MAX, true),
-                            (
-                                queries_before,
-                                &crate::blastinput::query_batch::BatchQueries::Shown(scopes),
-                            ),
-                            &crate::report::query_bioseq::SeenRun::refused(),
-                            options.app.name(),
-                        )?;
-                    }
                     (
                         seqalign::SeqalignSubjects::database(&reported, &pairwise.definition),
                         reported.records(),

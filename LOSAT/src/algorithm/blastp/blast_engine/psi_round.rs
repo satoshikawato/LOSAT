@@ -1303,7 +1303,7 @@ fn write_delta_batch_archive(
             .subject_finds
             .as_deref()
             .map_or(&[][..], |finds| finds.archived()),
-        records: super::super::archive::FoundRecords::From(query_records, 0),
+        records: super::super::archive::FoundRecords(query_records, 0),
     };
     let requests = found.requests(
         super::super::archive::requests(request_subjects, args.lcase_masking, None)
@@ -1733,6 +1733,21 @@ fn section_db_walk<'p>(
         .map(|(_, walk)| walk)
 }
 
+// No NCBI counterpart: NCBI has no records beside its reports.
+/// `call`, a call of a domain section (`DomainCall`), on `outputs` without the receivers of the
+/// library's records (`ReportOutputs::hits`, `ReportOutputs::observer`), which hold the hits of
+/// `-db` or `-subject` alone: they are put back after it, also where it fails.
+fn without_records<'o, R>(
+    outputs: &mut ReportOutputs<'o>,
+    call: impl FnOnce(&mut ReportOutputs<'o>) -> R,
+) -> R {
+    let (hits, observer) = (outputs.hits.take(), outputs.observer.take());
+    let result = call(outputs);
+    outputs.hits = hits;
+    outputs.observer = observer;
+    result
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417
 /// The domain sections `sections` of a batch with rounds, which NCBI formats before the batch's
 /// round 1 is prefetched (`search_delta_batch`), each in turn, the batch's first with the walk of
@@ -1758,21 +1773,23 @@ fn report_sections_first(
     for (call, searched, done) in sections {
         reported_query = Some(call.query);
         let domain = domain.expect("the domain sections' calls");
-        let reported = report_call(
-            searched,
-            done,
-            std::slice::from_ref(&run.searched_queries[call.query]),
-            domain.subject_source(),
-            outputs,
-            run.pool,
-            &call.ranges(run.query_records),
-            &call.reports(
-                run.batches,
-                run.searched_queries,
-                scope_records,
-                (section_db_walk(&call, next), None),
-            ),
-        );
+        let reported = without_records(outputs, |outputs| {
+            report_call(
+                searched,
+                done,
+                std::slice::from_ref(&run.searched_queries[call.query]),
+                domain.subject_source(),
+                outputs,
+                run.pool,
+                &call.ranges(run.query_records),
+                &call.reports(
+                    run.batches,
+                    run.searched_queries,
+                    scope_records,
+                    (section_db_walk(&call, next), None),
+                ),
+            )
+        });
         if let Err(error) = reported {
             return Err(domain_call_error(error, domain, outputs)?);
         }
@@ -2355,12 +2372,6 @@ fn search_delta_batch(
             round_formatted(index, 0),
             (index > 0, 0),
         );
-        // The library's records of the round (`FormatObserver::round_begin`), one for each result.
-        if let Some(observer) = outputs.observer.as_deref_mut() {
-            for _ in 0..results {
-                observer.round_begin(query, 1);
-            }
-        }
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:150-156
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:425
         // `CPsiBlast::Run` meets an empty `-db` or unopenable `.psq` here, after the domain
@@ -2542,18 +2553,20 @@ fn search_delta_batch(
                 prefetch: domain_prefetch,
                 batch_others: super::BatchOthers::default(),
             };
-            let searched = search_call(
-                domain.args.clone(),
-                std::slice::from_ref(&searched_queries[query]),
-                domain.subject_source(),
-                subject_label,
-                outputs,
-                pool,
-                None,
-                &call.ranges(query_records),
-                &call.reports(batches, searched_queries, scope_records, (None, None)),
-                super::x_lookup_ahead::XAheadBlock::none(),
-            );
+            let searched = without_records(outputs, |outputs| {
+                search_call(
+                    domain.args.clone(),
+                    std::slice::from_ref(&searched_queries[query]),
+                    domain.subject_source(),
+                    subject_label,
+                    outputs,
+                    pool,
+                    None,
+                    &call.ranges(query_records),
+                    &call.reports(batches, searched_queries, scope_records, (None, None)),
+                    super::x_lookup_ahead::XAheadBlock::none(),
+                )
+            });
             match searched {
                 Ok(searched) => domain_held.push((
                     call,
@@ -2665,16 +2678,18 @@ fn search_delta_batch(
                 std::mem::take(&mut domain_held).into_iter().enumerate()
             {
                 call.batch_others = others.get(at).copied().unwrap_or_default();
-                let done = prefetch_call(
-                    searched,
-                    std::slice::from_ref(&searched_queries[call.query]),
-                    domain.subject_source(),
-                    subject_label,
-                    outputs,
-                    pool,
-                    &call.ranges(query_records),
-                    &call.reports(batches, searched_queries, scope_records, (None, None)),
-                );
+                let done = without_records(outputs, |outputs| {
+                    prefetch_call(
+                        searched,
+                        std::slice::from_ref(&searched_queries[call.query]),
+                        domain.subject_source(),
+                        subject_label,
+                        outputs,
+                        pool,
+                        &call.ranges(query_records),
+                        &call.reports(batches, searched_queries, scope_records, (None, None)),
+                    )
+                });
                 match done {
                     Ok(Some((searched, done))) => domain_prefetched.push((call, searched, done)),
                     Ok(None) => {}
@@ -2726,6 +2741,10 @@ fn search_delta_batch(
             let (query_shared, round) = (first_call.shared.clone(), first_call.io.shared.clone());
             let mut first_call = Some(first_call);
             for (subject, searched) in subject_results(searched, results).enumerate() {
+                // Where every format has failed alone, the call ends as each one's run alone
+                // ended: no further result begins, whose prefetch would hand over no hit list, and
+                // none is reported.
+                outputs.end_if_all_failed()?;
                 let call = match first_call.take() {
                     Some(call) => call,
                     None => {
@@ -2790,6 +2809,11 @@ fn search_delta_batch(
                     last: at == last,
                     title_loads: &title_loads,
                 });
+                // The library's records of the result (`FormatObserver::round_begin`), whose hit
+                // list its prefetch hands over.
+                if let Some(observer) = outputs.observer.as_deref_mut() {
+                    observer.round_begin(call.query, 1, call.result);
+                }
                 let done = prefetch_call(
                     searched,
                     record,
@@ -2889,16 +2913,18 @@ fn search_delta_batch(
             let next = rounds.peek();
             let db_walk = section_db_walk(&call, next.map(call_db_walk));
             let db_read = section_db_read(&call, next);
-            let reported = report_call(
-                searched,
-                done,
-                std::slice::from_ref(&searched_queries[call.query]),
-                domain.subject_source(),
-                outputs,
-                pool,
-                &call.ranges(query_records),
-                &call.reports(batches, searched_queries, scope_records, (db_walk, db_read)),
-            );
+            let reported = without_records(outputs, |outputs| {
+                report_call(
+                    searched,
+                    done,
+                    std::slice::from_ref(&searched_queries[call.query]),
+                    domain.subject_source(),
+                    outputs,
+                    pool,
+                    &call.ranges(query_records),
+                    &call.reports(batches, searched_queries, scope_records, (db_walk, db_read)),
+                )
+            });
             if let Err(error) = reported {
                 return Err(domain_call_error(error, domain, outputs)?);
             }
@@ -2919,6 +2945,10 @@ fn search_delta_batch(
                 .first()
                 .map(|outcome: &RoundOutcome| outcome.has_alignments),
         );
+        // The batch's other results have begun too (`FormatObserver::round_result`).
+        if let Some(observer) = outputs.observer.as_deref_mut() {
+            observer.round_result(call.query, 1, call.result);
+        }
         let reported = report_call(
             searched,
             done,
@@ -3444,7 +3474,7 @@ fn run_queries(
                             // The library's records of the round (`FormatObserver::round_begin`):
                             // the call's hit list and HSP numbers are the round's.
                             if let Some(observer) = outputs.observer.as_deref_mut() {
-                                observer.round_begin(query, round);
+                                observer.round_begin(query, round, 0);
                             }
                             let result = run_resolved_in_pool(
                                 round_args,
@@ -5426,6 +5456,40 @@ impl PssmMaking<'_> {
             })
             .collect()
     }
+}
+
+/// deltablast's search of `-subject` records for the tests of the library's records
+/// (`api::run`): `run_local`'s search, with the application settings that its entry does not give
+/// the domain search until #2713, with which this helper goes.
+#[cfg(test)]
+pub(crate) fn run_delta_subjects(
+    args: crate::algorithm::blastp::args::BlastpArgs,
+    query_records: &[FastaRecord],
+    query_end: &crate::api::QueryEnd,
+    subject_records: &[FastaRecord],
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    outputs.run_records(args, None, None, false, |args, outputs| {
+        let resolved = super::resolve_for_formats(&args, outputs)?;
+        let delta = resolved.delta.as_deref().expect("deltablast's arguments");
+        delta.set_settings(Default::default(), false);
+        let subjects = SubjectSet {
+            records: Cow::Borrowed(subject_records),
+            coded: super::CodedOnce::of_records(args.lcase_masking),
+            placements: seq_range::Placements::default(),
+        };
+        super::search(
+            resolved,
+            query_records,
+            query_end.reading(),
+            &subjects,
+            None,
+            "",
+            outputs,
+            None,
+            &super::pssm_check_scope(&args),
+        )
+    })
 }
 
 #[cfg(test)]

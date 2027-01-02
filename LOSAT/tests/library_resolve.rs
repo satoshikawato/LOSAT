@@ -4,14 +4,16 @@
 //! those of the search, in the library and on the command line.
 
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use losat::api::{
     read_input_records, resolve_database, run, validate, Error, Inputs, Molecule, Program,
     ResolvedDatabase,
 };
+
+use crate::support::reports::this_test;
+use crate::support::{scratch, test_file, TempPath};
 
 /// Test protein: N-terminal part of E. coli AsnA (RefSeq NP_418200.1), Cys51 changed to Ala.
 const PROTEIN: &str = "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQ";
@@ -22,44 +24,20 @@ const CODING: &str = "ATGAAAACCGCTTATATTGCTAAACAGCGTCAGATTAGCTTTGTGAAAAGCCATTTTA
 /// The variable of a test's child process (`in_child`).
 const CHILD: &str = "LOSAT_LIBRARY_RESOLVE_CHILD";
 
-fn tests_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests")
-}
-
-/// A command without LOSAT's own variables and the settings of NCBI's that change a search or its
-/// database (`BLASTDB`, the registry's).
-fn command(program: &Path) -> Command {
-    let mut command = Command::new(program);
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && text != "LOSAT_BLASTX_WORKER_LOG")
-            || text.starts_with("NCBI")
-            || matches!(&*text, "BATCH_SIZE" | "BLASTDB")
-        {
-            command.env_remove(&name);
-        }
-    }
-    // No `.ncbirc` of the user's.
-    command.env("NCBI_CONFIG_PATH", tests_dir().join("blastdbcmd/in"));
-    command
-}
-
 /// Whether this process is the child of the test `test`, which runs its body; else runs the test
-/// in a child process with the variables of `command` and `BLASTDB` where `blastdb` has a value.
+/// in a child process without the caller's variables that LOSAT or NCBI read, with no `.ncbirc` of
+/// the user's, and `BLASTDB` where `blastdb` has a value.
 fn in_child(test: &str, blastdb: Option<&str>) -> bool {
     if std::env::var_os(CHILD).is_some() {
         return true;
     }
-    let mut child = command(&std::env::current_exe().unwrap());
+    let test = format!("library_resolve::{test}");
+    let mut child = this_test(&test, &std::env::current_dir().unwrap());
+    child.env("NCBI_CONFIG_PATH", test_file("blastdbcmd/in"));
     if let Some(blastdb) = blastdb {
         child.env("BLASTDB", blastdb);
     }
-    let test = format!("library_resolve::{test}");
-    let output = child
-        .env(CHILD, "1")
-        .args([&*test, "--exact", "--nocapture", "--test-threads", "1"])
-        .output()
-        .unwrap();
+    let output = child.env(CHILD, "1").output().unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         output.status.success() && stdout.contains("1 passed"),
@@ -79,18 +57,11 @@ fn losat(words: &[&str]) -> std::process::Output {
 }
 
 /// A directory of its own for one test, removed when dropped.
-struct Directory(PathBuf);
+struct Directory(TempPath);
 
 impl Directory {
     fn new(name: &str) -> Self {
-        static CALLS: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "losat_library_resolve_{}_{}_{name}",
-            std::process::id(),
-            CALLS.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&path).unwrap();
-        Directory(path)
+        Directory(scratch(&format!("library-resolve-{name}")))
     }
 
     fn path(&self, name: &str) -> String {
@@ -100,12 +71,6 @@ impl Directory {
     fn write(&self, name: &str, text: &str) -> String {
         std::fs::write(self.0.join(name), text).unwrap();
         self.path(name)
-    }
-}
-
-impl Drop for Directory {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -240,7 +205,7 @@ fn the_values_are_ncbis_frozen_bytes() {
     if !in_child("the_values_are_ncbis_frozen_bytes", None) {
         return;
     }
-    let directory = tests_dir().join("blastdbcmd");
+    let directory = test_file("blastdbcmd");
     let frozen = |case: &str| {
         std::fs::read_to_string(directory.join("expected").join(format!("{case}.stdout"))).unwrap()
     };
@@ -282,7 +247,7 @@ fn the_values_are_ncbis_frozen_bytes() {
 #[test]
 fn the_values_of_names_on_the_search_path_are_blastdbcmds() {
     let lists = ["blastdbcmd/j/lst", "blastdbcmd/j/jd", "db_search/idlist"]
-        .map(|name| tests_dir().join(name).display().to_string());
+        .map(|name| test_file(name).display().to_string());
     let separator = if cfg!(windows) { ";" } else { ":" };
     let test = "the_values_of_names_on_the_search_path_are_blastdbcmds";
     if !in_child(test, Some(&lists.join(separator))) {
@@ -317,7 +282,7 @@ fn the_values_of_names_on_the_search_path_are_blastdbcmds() {
     // its opening, and of `-metadata`, and none of the resolution.
     let mut resolutions = [0, 0];
     let mut late = Vec::new();
-    let mut names: Vec<String> = std::fs::read_dir(tests_dir().join("db_search/idlist"))
+    let mut names: Vec<String> = std::fs::read_dir(test_file("db_search/idlist"))
         .unwrap()
         .filter_map(|file| {
             let name = file.unwrap().file_name().into_string().unwrap();
@@ -358,13 +323,13 @@ fn the_values_of_names_on_the_search_path_are_blastdbcmds() {
     );
     // The same of an OID list file (`OIDLIST`).
     for (program, name) in [(Program::Blastp, "p_missl"), (Program::Blastn, "n_missl")] {
-        let name = tests_dir().join("db_search/oidlist").join(name);
+        let name = test_file("db_search/oidlist").join(name);
         let name = name.to_str().unwrap();
         assert!(resolved(program, name).is_ok(), "{name}");
         assert!(searched(program, &[], name).0.is_err(), "{name}");
     }
     // With a list of the search's own the error is the opening's.
-    let list = tests_dir().join("db_search/idlist/gi_101.txt");
+    let list = test_file("db_search/idlist/gi_101.txt");
     let options = ["-gilist", list.to_str().unwrap()];
     let search = validate(Program::Blastp, &options).unwrap();
     for name in ["g_missl", "g_hashl"] {
@@ -483,7 +448,13 @@ fn a_failure_is_the_searchs_and_the_command_lines() {
     let list = directory.write("list.txt", "AB000001.1\nNP_000001.1\n");
     let mut failed = Vec::new();
     let mut warned = 0;
-    for program in Program::ALL {
+    // (rpsblast and rpstblastn have no option of a list or a mask, and their searches need a
+    // database of profiles: their resolution is a test of `src/api/resolve_tests.rs`.)
+    let programs = Program::ALL.iter().copied();
+    let programs: Vec<Program> = programs
+        .filter(|program| ![Program::Rpsblast, Program::Rpstblastn].contains(program))
+        .collect();
+    for &program in &programs {
         let protein = matches!(
             program,
             Program::Blastp | Program::Blastx | Program::Psiblast
@@ -570,7 +541,7 @@ fn a_failure_is_the_searchs_and_the_command_lines() {
     );
     // The two cases of a taxid list without the taxonomy file, and the text list of Seq-ids: a
     // warning, and the database resolves.
-    assert_eq!(warned, 3 * Program::ALL.len());
+    assert_eq!(warned, 3 * programs.len());
 }
 
 /// A search strategy's database resolves as the one of its name, with the running program's names

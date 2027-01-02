@@ -823,8 +823,11 @@ fn x_meet_matrix(slot: &mut Option<XMatrix>, matrix: &BlastnaMatrix) {
 /// `cached == matrix`. On x86-64 and aarch64 the slice comparison is the C library's vector `bcmp`,
 /// which is kept. In the WebAssembly build it is wasi-libc's `memcmp`, a loop of one
 /// byte at a time, so wasm32 uses `x_same_matrix_fold`.
+/// The block scan of the compressed protein tables compares the 256 scaled letters of a table with
+/// it on every call (`tblastx/lookup/x_clut_scan_blocks.rs` `XScanList::digits`): on wasm32 `==`
+/// took a third of that scan's time, 300 bases x SwissProt.
 #[inline]
-fn x_same_matrix(
+pub(crate) fn x_same_matrix(
     cached: &[i32; BLASTNA_SIZE * BLASTNA_SIZE],
     matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE],
 ) -> bool {

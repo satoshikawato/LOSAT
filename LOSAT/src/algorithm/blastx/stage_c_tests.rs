@@ -11,6 +11,7 @@ use super::{
 };
 use crate::algorithm::blastn::query_split::SplitSizes;
 use crate::cli::Commands;
+use crate::utils::random_tests::Random;
 use std::path::Path;
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastx_args.cpp:49-62
 pub(super) fn options() -> ResolvedOptions {
@@ -203,15 +204,10 @@ fn statistical_validity_is_distinct_from_preparation_validity() {
 /// one chunk, `!options.gapped`).
 #[test]
 fn kept_blocks_equal_score_block_of_the_unsplit_chunk() {
-    let mut state = 12345u64;
+    let mut numbers = Random::lcg(12345);
     let mut random = |letters: usize| -> Vec<u8> {
         (0..letters)
-            .map(|_| {
-                state = state
-                    .wrapping_mul(6364136223846793005)
-                    .wrapping_add(1442695040888963407);
-                b"ACGT"[(state >> 60) as usize & 3]
-            })
+            .map(|_| b"ACGT"[(numbers.next() >> 27) as usize & 3])
             .collect()
     };
     let record = |sequence: Vec<u8>| FastaRecord {

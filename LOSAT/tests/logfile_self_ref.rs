@@ -827,7 +827,8 @@ fn tools_refuse_self_referencing_logfile() {
 // Line WQA D26 round 1: a name that the run cannot open is the run's log, as NCBI writes it. The
 // mask column of a masked database is read with `-db_soft_mask` only, the id-lookup files with an
 // id list or a taxonomy option, an id index only where the volume has both files of its pair (line
-// WQA D41: the lookups of the ids that the database holds), the RPS files by `rpsblast` and `rpstblastn`: a plain
+// WQA D41: the lookups of the ids that the database holds; `blastn` and `tblastx` look no id of a
+// hit up), the RPS files by `rpsblast` and `rpstblastn`: a plain
 // `blastn` or `blastp` search of a database made without `-parse_seqids` may name them as its
 // `-logfile` (the refusals with the option are the tests above).
 #[test]
@@ -901,13 +902,21 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
     for name in ["gd.nni", "gd.nnd", "gp.pni", "gp.pnd"] {
         assert!(dir.join(name).is_file(), "makeblastdb wrote {name}");
     }
-    // Not opened by this search: the mask column, the GI of each OID and the GI index of a
-    // database without one, the IPG index, the LMDB lookup files without id/taxid options, the
-    // metadata.
-    for name in ["nd.naa", "nd.nog", "nd.nnd", "nd.npd", "nd.nos", "nd.nto"] {
+    // Not opened by this search: the mask column, the GI of each OID and the GI index, also of a
+    // database that has one (`gd`: a hit is written from its own record), the IPG index, the LMDB
+    // lookup files without id/taxid options, the metadata.
+    for (db, name) in [
+        ("nd", "nd.naa"),
+        ("nd", "nd.nog"),
+        ("nd", "nd.nnd"),
+        ("nd", "nd.npd"),
+        ("nd", "nd.nos"),
+        ("nd", "nd.nto"),
+        ("gd", "gd.nnd"),
+    ] {
         ok(
             &[
-                "blastn", "-query", "in.fa", "-db", "nd", "-outfmt", "6", "-logfile", name,
+                "blastn", "-query", "in.fa", "-db", db, "-outfmt", "6", "-logfile", name,
             ],
             name,
         );
@@ -921,8 +930,8 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
             name,
         );
     }
-    // The files that the same searches do open stay refused, and the GI index of a database that
-    // has one (line WQA D41: the lookups of the ids that the database holds open the id indexes
+    // The files that the same searches do open stay refused, and for `blastp` the GI index of a
+    // database that has one (line WQA D41: the lookups of the ids that the database holds open the id indexes
     // whose two files the volume has; for a `-logfile` that names a file of a pair, by what the
     // headers hold, DECISIONS 163).
     for (args, name) in [
@@ -931,12 +940,6 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
                 "blastn", "-query", "in.fa", "-db", "nd", "-logfile", "nd.nsq",
             ],
             "nd.nsq",
-        ),
-        (
-            [
-                "blastn", "-query", "in.fa", "-db", "gd", "-logfile", "gd.nnd",
-            ],
-            "gd.nnd",
         ),
         (
             [
@@ -1757,6 +1760,267 @@ fn symlinks_and_hardlinks_to_inputs_are_refused() {
     );
     assert_eq!(out_dir.status.code(), Some(0));
 
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1199-1201
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:490-491
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1388
+// These three tools open the file of `-logfile` by its name as written, besides the application's
+// opening of the name that its path rules make of it: `link/../x` and ` x` are two files, and NCBI
+// 2.17.0's makeprofiledb and blastdbcheck empty the first. Every other program opens the second
+// alone.
+#[cfg(unix)]
+#[test]
+fn a_logfile_whose_name_as_written_is_an_input_is_refused_where_the_tool_opens_it() {
+    let dir = fresh_dir("raw-name");
+    let cwd = dir.join("cwd");
+    let data = dir.join("data");
+    fs::create_dir_all(&cwd).unwrap();
+    fs::create_dir_all(data.join("x")).unwrap();
+    std::os::unix::fs::symlink("../data/x", cwd.join("link")).unwrap();
+    let profile =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/makeprofiledb/in/pc.smp");
+    fs::copy(&profile, cwd.join("a.smp")).unwrap();
+    fs::copy(&profile, data.join("b.smp")).unwrap();
+    fs::write(cwd.join("l.lst"), b"a.smp ../data/b.smp\n").unwrap();
+    fs::write(cwd.join(" s.lst"), b"a.smp\n").unwrap();
+    fs::write(data.join("p.fa"), PROT_FASTA).unwrap();
+    let build = "makeblastdb -in ../data/p.fa -dbtype prot -out ../data/db -logfile mk.log";
+    let build = run_in(&cwd, &build.split(' ').collect::<Vec<_>>(), &[]);
+    assert_eq!(build.status.code(), Some(0));
+
+    // The command line before `-logfile`, the log, the input that it is, and the file that the
+    // application's path rules make of it.
+    #[rustfmt::skip]
+    let rows: [(&[&str], &str, PathBuf, &str); 5] = [
+        (&["makeblastdb", "-in", "../data/p.fa", "-dbtype", "prot", "-out", "o"],
+         "link/../p.fa", data.join("p.fa"), "p.fa"),
+        (&["makeprofiledb", "-in", "l.lst", "-out", "o"],
+         "link/../b.smp", data.join("b.smp"), "b.smp"),
+        (&["makeprofiledb", "-in", " s.lst", "-out", "o"], " s.lst", cwd.join(" s.lst"), "s.lst"),
+        (&["blastdbcheck", "-db", "../data/db", "-dbtype", "prot"],
+         "link/../db.psq", data.join("db.psq"), "db.psq"),
+        (&["blastdbcheck", "-dir", "../data", "-dbtype", "prot"],
+         "link/../db.pin", data.join("db.pin"), "db.pin"),
+    ];
+    for (words, log, input, normalized) in rows {
+        let label = format!("{words:?} -logfile {log:?}");
+        let before = snapshot(&input);
+        let out = run_in(&cwd, &[words, &["-logfile", log]].concat(), &[]);
+        assert_refused_and_unchanged(&out, &[(&input, &before)], &label);
+        assert!(!cwd.join(normalized).exists(), "{label}: {normalized} made");
+    }
+
+    // A log that the name as written makes in the walked folder, a volume's index file by its name.
+    let words = "blastdbcheck -dir ../data -dbtype prot -logfile link/../new.pin";
+    let out = run_in(&cwd, &words.split(' ').collect::<Vec<_>>(), &[]);
+    assert_refused_and_unchanged(&out, &[], words);
+    assert!(!data.join("new.pin").exists(), "{words}: new.pin made");
+    assert!(!cwd.join("new.pin").exists(), "{words}: cwd/new.pin made");
+
+    let input = cwd.join(" n.fa");
+    fs::write(&input, NUCL_FASTA).unwrap();
+    let before = snapshot(&input);
+    let out = run_in(
+        &cwd,
+        &["dustmasker", "-in", " n.fa", "-logfile", " n.fa"],
+        &[],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "dustmasker: {stderr}");
+    assert_eq!(snapshot(&input), before, "dustmasker changed its input");
+    assert!(cwd.join("n.fa").exists(), "dustmasker made no log");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:844-866
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:2975-2989
+// The three tools open the value that the argument reader gives `-logfile`, which the application's
+// scan for the word `-logfile` can miss: the reader also takes `-logfile-file`, and `-title -logfile`
+// is a title. NCBI 2.17.0 writes into each of these inputs (makeblastdb with exit status 0).
+#[test]
+fn a_logfile_that_only_the_argument_reader_finds_is_refused_where_it_is_an_input() {
+    let dir = fresh_dir("reader-name");
+    let profile =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/makeprofiledb/in/pc.smp");
+    fs::copy(&profile, dir.join("b.smp")).unwrap();
+    fs::write(dir.join("l.lst"), b"b.smp\n").unwrap();
+    fs::write(dir.join("p.fa"), PROT_FASTA).unwrap();
+    let run = |words: &str| run_in(&dir, &words.split(' ').collect::<Vec<_>>(), &[]);
+    let built = run("makeblastdb -in p.fa -dbtype prot -out db -logfile-file mk.log");
+    assert_eq!(built.status.code(), Some(0));
+    assert!(dir.join("mk.log").exists(), "makeblastdb made no log");
+
+    #[rustfmt::skip]
+    let rows = [
+        ("makeprofiledb -in l.lst -out o -title -logfile -logfile b.smp", "b.smp"),
+        ("makeprofiledb -in l.lst -out o -logfile-file b.smp", "b.smp"),
+        ("makeblastdb -in p.fa -dbtype prot -out o -logfile-file p.fa", "p.fa"),
+        ("blastdbcheck -db db -dbtype prot -logfile-file db.psq", "db.psq"),
+    ];
+    for (words, input) in rows {
+        let input = dir.join(input);
+        let before = snapshot(&input);
+        assert_refused_and_unchanged(&run(words), &[(&input, &before)], words);
+    }
+
+    // A search opens the application's file alone, and here the application finds none.
+    let words = "blastp -query p.fa -subject p.fa -logfile-file p.fa";
+    let before = snapshot(&dir.join("p.fa"));
+    let out = run(words);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{words}: {stderr}");
+    assert_eq!(snapshot(&dir.join("p.fa")), before, "{words}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1199-1201
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:490-491
+// A working directory below a folder that the user may not search: its absolute path, which the
+// application puts before the name, opens nothing, and the name as written opens the input. (As
+// root the folder is not closed; the runs are refused by either name.)
+#[cfg(unix)]
+#[test]
+fn a_logfile_that_is_an_input_is_refused_below_a_folder_that_the_user_may_not_search() {
+    let dir = fresh_dir("closed-above");
+    let cwd = dir.join("top/cwd");
+    fs::create_dir_all(&cwd).unwrap();
+    let profile =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/makeprofiledb/in/pc.smp");
+    fs::copy(&profile, cwd.join("b.smp")).unwrap();
+    fs::write(cwd.join("l.lst"), b"b.smp\n").unwrap();
+    fs::write(cwd.join("p.fa"), PROT_FASTA).unwrap();
+
+    // blastdbcheck has no row: it looks for its database by the working directory's path, finds none
+    // there and reads no file of it.
+    #[rustfmt::skip]
+    let rows = [
+        ("makeblastdb -in p.fa -dbtype prot -out o -logfile p.fa", "p.fa"),
+        ("makeprofiledb -in l.lst -out o -logfile b.smp", "b.smp"),
+    ];
+    for (words, input) in rows {
+        let input = cwd.join(input);
+        let before = snapshot(&input);
+        let script = r#"cd top/cwd && chmod 0 ../../top && exec "$@""#;
+        let mut run = Command::new("sh");
+        in_dir(&mut run, &dir).args(["-c", script, "sh", BIN]);
+        let out = run.args(words.split(' ')).output().unwrap();
+        let mut open = Command::new("chmod");
+        assert!(open
+            .arg("755")
+            .arg(dir.join("top"))
+            .status()
+            .unwrap()
+            .success());
+        assert_refused_and_unchanged(&out, &[(&input, &before)], words);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:844-871
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1199-1201
+// makeblastdb's messages go where the application's `-logfile` says (the standard error where the
+// application finds none), its log to the file of the reader's. The messages below are NCBI
+// 2.17.0's for the same command lines.
+#[test]
+fn makeblastdb_sends_its_messages_to_the_logfile_of_the_application() {
+    let dir = fresh_dir("messages");
+    let input = dir.join("w.fa");
+    fs::write(&input, b">p1\nMKTLL1LLTL\n").unwrap();
+    let before = snapshot(&input);
+    const WARNINGS: &str = "Warning: [makeblastdb] \n\
+        Input file w.fa does NOT appear to be FASTA (processing anyway).\n\
+        Advise validating database with 'blastdbcheck -dbtype [prot|nucl] -db ${DBNAME}'\n\n\
+        FASTA-Reader: Ignoring invalid residues at position(s): On line 2: 6\n";
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    let is_log = |text: &str| text.contains("New DB name:") && text.contains("added 1 sequences");
+
+    // The words after `makeblastdb -in w.fa -dbtype prot`, the file that gets the log and the one
+    // that gets the messages (`None`: the standard output, the standard error).
+    #[rustfmt::skip]
+    let rows: [(&[&str], Option<&str>, Option<&str>); 6] = [
+        (&["-out", "o", "-logfile-file", " w.fa"], Some(" w.fa"), None),
+        (&["-out", "o", "-logfile-file", "n.log"], Some("n.log"), None),
+        (&["-out", "o", "-title", "-logfile", "-logfile", "n.log"], Some("n.log"), Some("-logfile")),
+        (&["-title", "-logfile", "-out", "o"], None, Some("-out")),
+        (&["-out", "o", "-logfile", "n.log"], Some("n.log"), Some("n.log")),
+        (&["-out", "o", "-logfile", "-"], None, None),
+    ];
+    for (words, log, messages) in rows {
+        let label = format!("{words:?}");
+        let words = [&["makeblastdb", "-in", "w.fa", "-dbtype", "prot"], words].concat();
+        let out = run_in(&dir, &words, &[]);
+        assert_eq!(out.status.code(), Some(0), "{label}: {}", text(&out.stderr));
+        assert_eq!(snapshot(&input), before, "{label}: w.fa changed");
+        let file = |name: &str| text(&fs::read(dir.join(name)).unwrap());
+        let logged = log.map_or_else(|| text(&out.stdout), file);
+        assert!(is_log(&logged), "{label}: {logged}");
+        assert_eq!(
+            logged.contains(WARNINGS),
+            log.is_some() && log == messages,
+            "{label}"
+        );
+        if log.is_some() {
+            assert_eq!(text(&out.stdout), "", "{label}");
+        }
+        match messages {
+            None => assert_eq!(text(&out.stderr), WARNINGS, "{label}"),
+            Some(name) => {
+                assert_eq!(text(&out.stderr), "", "{label}");
+                if messages != log {
+                    assert_eq!(file(name), WARNINGS, "{label}");
+                }
+            }
+        }
+        for name in [log, messages].into_iter().flatten() {
+            let _ = fs::remove_file(dir.join(name));
+        }
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1146-1201
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:95-99,615-621
+// makeblastdb opens its log after the checks of the database's name and title, so a run that ends
+// at them makes no log file, and its error for an empty name has no name part. The messages are
+// NCBI 2.17.0's for the same command lines (up to the search path).
+#[test]
+fn makeblastdb_opens_its_log_after_the_database_names() {
+    let dir = fresh_dir("log-opening");
+    fs::write(dir.join("w.fa"), b">p1\nMKTLL1LLTL\n").unwrap();
+    #[rustfmt::skip]
+    let rows: [(&[&str], i32, &str); 4] = [
+        (&["-in", "w.fa", "-out", "o", "-logfile-file", ""], 1,
+         "Command line argument error: Argument \"logfile\". File is not accessible\n"),
+        (&["-in", "none", "-input_type", "blastdb", "-out", "o", "-logfile-file", "n.log"], 2,
+         "BLAST Database error: No alias or index file found for protein database [none] in search path ["),
+        (&["-in", "w.fa", "-out", "a b", "-logfile-file", "n.log"], 1,
+         "BLAST options error: Please provide a database name using -out\n"),
+        (&["-in", "w.fa", "-out", "o", "-title", "-", "-logfile-file", "n.log"], 1,
+         "BLAST options error: Please provide a title using -title\n"),
+    ];
+    for (words, status, message) in rows {
+        let out = run_in(
+            &dir,
+            &[&["makeblastdb", "-dbtype", "prot"], words].concat(),
+            &[],
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(status), "{words:?}: {stderr}");
+        let message = temp_support::expected_losat_bytes(message.as_bytes().to_vec());
+        if message.ends_with(b"\n") {
+            assert_eq!(out.stderr, message, "{words:?}: {stderr}");
+        } else {
+            assert!(out.stderr.starts_with(&message), "{words:?}: {stderr}");
+        }
+        assert!(out.stdout.is_empty(), "{words:?}");
+        let files: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(files, ["w.fa"], "{words:?}");
+    }
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -2627,7 +2891,7 @@ fn id_isam_half_pair_and_output_db_logfile_rules() {
     // Repeat filtering (`-filtering_db h4` with `h4.nsd` absent) runs (exit status 0, no
     // `-logfile`): a regression test of an intermediate head of line WQA D41 that stopped here
     // (exit status only). That the repeat search opens no id index of the filter database is the
-    // test `the_repeat_search_reads_titles_without_the_seqid_lookup` of
+    // test `titles_are_read_without_the_seqid_lookup` of
     // `blastn/blast_engine/database_tests.rs`, and its bytes against NCBI's with a half pair named
     // by `-logfile` are the row `n5-filt-halfpair-nsd` of
     // `id_isam_logfile_rows_equal_ncbi_or_are_refused`.
@@ -2809,13 +3073,16 @@ fn id_isam_tree(dir: &Path) -> Vec<(String, Vec<u8>)> {
 /// rows (a half pair of the kind the run looks up, or a file of a complete pair that the run reads
 /// as the index, such as the string index after a bare number misses the GI index, DECISIONS 166):
 /// LOSAT exits 1 with the self-reference refusal and changes nothing in the run directory, in each
-/// run.
+/// run. `class own` rows (a half pair of a kind that NCBI's `blastn` looks its hits up in, which
+/// ends it with SIGSEGV; LOSAT's writes a hit from its own record and opens no index): LOSAT gives
+/// what NCBI gives for the same search with the log elsewhere (`n4-ti-I0-search`).
 #[test]
 fn id_isam_logfile_rows_equal_ncbi_or_are_refused() {
     let fix = id_isam_fixture();
     let cases = fs::read_to_string(fix.join("cases.tsv")).unwrap();
     let mut same = 0;
     let mut refused = 0;
+    let mut own = 0;
     for line in cases.lines().skip(1) {
         let f: Vec<&str> = line.split('\t').collect();
         let (id, class, form, edits, argv) = (f[0], f[1], f[2], f[3], f[4]);
@@ -2903,13 +3170,25 @@ fn id_isam_logfile_rows_equal_ncbi_or_are_refused() {
                     );
                     refused += 1;
                 }
+                "own" => {
+                    let err = String::from_utf8_lossy(&out.stderr);
+                    assert_eq!(out.status.code(), Some(0), "{label}: {err}");
+                    assert!(err.is_empty(), "{label}: {err}");
+                    let elsewhere = fix.join("ncbi/n4-ti-I0-search/out1");
+                    assert_eq!(
+                        String::from_utf8_lossy(&mask(&out.stdout)),
+                        want_on_platform(fs::read(elsewhere).unwrap()),
+                        "{label}: standard output"
+                    );
+                    own += 1;
+                }
                 other => panic!("{id}: unknown class {other}"),
             }
         }
         let _ = fs::remove_dir_all(&dir);
     }
     // The count keeps a row dropped from the loop (or a changed header) from passing unseen.
-    assert_eq!((same, refused), (38, 22), "runs made");
+    assert_eq!((same, refused, own), (38, 18, 4), "runs made");
 }
 
 // `blastdbcmd -list` with a `-list_outfmt` letter that opens the databases it lists,

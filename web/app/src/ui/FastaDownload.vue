@@ -1,16 +1,16 @@
 <script setup lang="ts">
-// NCBI's "Download" of hit sequences as FASTA: above the Descriptions for the marked subjects (SubjectTable) and in the
-// band of the shown subject in the Alignments (AlignmentsView). Its button opens the list of NCBI's files (FASTA_FILES)
-// and of the one with flanks (FLANKING_FILE), whose lengths stand beside it, and the file chosen is asked of
-// fasta-files.ts, for every HSP of those subjects in the shown query and round (or in one pattern occurrence of a
-// PHI-BLAST round, whose table asks for its own). The parent shows the file's state (FastaFileStatus, at the same
-// `place`).
+// NCBI's "Download" of hits, their sequences as FASTA: above the Descriptions for the marked subjects (SubjectTable) and in
+// the band of the shown subject in the Alignments (AlignmentsView). Its button opens the list of NCBI's files (FASTA_FILES)
+// and of the one with flanks (FLANKING_FILE), whose lengths stand beside it, and above the Descriptions the table itself
+// (DESCRIPTIONS_FILE), and the file chosen is asked of fasta-files.ts, a FASTA file for every HSP of those subjects in the
+// shown query and round (or in one pattern occurrence of a PHI-BLAST round, whose table asks for its own). The parent shows
+// the file's state (FastaFileStatus, at the same `place`).
 import { computed, ref, useId, watch } from 'vue';
 import type { ResultsBrowser, ResultsState } from '../application/results';
 import type { ExtractionRegion } from '../domain/extraction';
 import { exportPrefix } from '../domain/output-format';
 import { announce } from './announcer';
-import { FASTA_FILES, flankOf, FLANKING_FILE, flanksOf, type FastaFiles, type FlankTexts } from './fasta-files';
+import { DESCRIPTIONS_FILE, FASTA_FILES, flankOf, FLANKING_FILE, flanksOf, type FastaFiles, type FlankTexts } from './fasta-files';
 import { refusedMark } from './refusal';
 import { useOpenList } from './useOpenList';
 
@@ -24,6 +24,8 @@ const props = defineProps<{
   sIdxs: readonly number[];
   /** The PHI-BLAST pattern occurrence whose HSPs the file is made from; none: those of the whole round. */
   occurrence?: number | undefined;
+  /** The list has the table of the Descriptions too, with a row for each of `sIdxs`. */
+  descriptions?: boolean;
   /** The button's test ID; the list's and its items' follow it. */
   testid: string;
   /**
@@ -34,8 +36,8 @@ const props = defineProps<{
   listIn?: HTMLElement | null | undefined;
 }>();
 const id = useId();
-const button = ref<HTMLButtonElement>();
-const list = ref<HTMLElement>();
+const button = ref<HTMLButtonElement | null>(null);
+const list = ref<HTMLElement | null>(null);
 const open = useOpenList(button, list);
 /** One file at a time: while one is written, the button is aria-disabled. */
 const downloadable = computed(() => props.sIdxs.length > 0 && props.files.state.value.busy === undefined);
@@ -71,16 +73,23 @@ function chooseFlanking(): void {
 }
 
 function choose(name: string, region: ExtractionRegion): void {
+  const fileName = chosen(`${name}.fa`);
+  if (fileName === undefined) return;
+  const sources = props.results.hitSources(props.results.hspIdsOfSubjects(props.sIdxs, props.occurrence));
+  props.files.extract(props.place, { sources, region, fileName });
+}
+function chooseDescriptions(): void {
+  const fileName = chosen(`${DESCRIPTIONS_FILE.name}.csv`);
+  if (fileName === undefined) return;
+  props.files.describe(props.place, { source: props.results.descriptions(props.sIdxs, props.occurrence), fileName });
+}
+/** Closes the list, and gives the name of the file that was chosen there, of the run shown. */
+function chosen(name: string): string | undefined {
   open.value = false;
   // The chosen item leaves the page with the list; the focus stays on "Download".
   button.value?.focus();
   const run = props.state.loaded?.run;
-  if (run === undefined) return;
-  props.files.extract(props.place, {
-    sources: props.results.hitSources(props.results.hspIdsOfSubjects(props.sIdxs, props.occurrence)),
-    region,
-    fileName: `${exportPrefix(run.snapshot)}.${name}.fa`,
-  });
+  return run && `${exportPrefix(run.snapshot)}.${name}`;
 }
 </script>
 
@@ -128,6 +137,9 @@ function choose(name: string, region: ExtractionRegion): void {
           </div>
           <p v-if="flankError" :id="errorId" class="error" :data-testid="`${testid}-flank-error`">{{ flankError }}</p>
         </form>
+      </li>
+      <li v-if="descriptions">
+        <button type="button" :data-testid="`${testid}-${DESCRIPTIONS_FILE.item}`" @click="chooseDescriptions">{{ DESCRIPTIONS_FILE.label }}</button>
       </li>
     </ul>
   </Teleport>

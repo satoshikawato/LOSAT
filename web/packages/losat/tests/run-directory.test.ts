@@ -6,7 +6,7 @@
 // reads keep: one store for the run, which its threads share (line NP WW4m, 2026-11-30).
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DirectoryFrame } from '../src/domain/tool-frames.ts';
-import { CHUNK_BYTES, FILE_FD_BASE, KEEP_BYTES, OUTSIDE_DIRECTORY, OUTSIDE_FD, PAGE_BYTES, pathNames, PREOPEN_FD, RUN_DIRECTORY, RunDirectory, START_BYTES, TABLE_BYTES } from '../src/infra/reactor/run-directory.ts';
+import { AHEAD_BYTES, CHUNK_BYTES, FILE_FD_BASE, KEEP_BYTES, OUTSIDE_DIRECTORY, OUTSIDE_FD, PAGE_BYTES, pathNames, PREOPEN_FD, RUN_DIRECTORY, RunDirectory, START_BYTES, TABLE_BYTES } from '../src/infra/reactor/run-directory.ts';
 import type { BlobReader } from '../src/infra/reactor/input-source.ts';
 
 const ERRNO = {
@@ -215,8 +215,8 @@ describe("the run's working directory", () => {
     expect(g.read(fd, 1).errno).toBe(ERRNO.BADF);
   });
 
-  it('reads a file read in order ahead, twice as far each time up to 1 MiB (one thread)', () => {
-    const fasta = new Uint8Array(5 * MIB + 123).map((_, i) => (i * 7) % 251);
+  it('reads a file read in order ahead, twice as far each time up to AHEAD_BYTES (one thread)', () => {
+    const fasta = new Uint8Array(8 * MIB + 123).map((_, i) => (i * 7) % 251);
     const mask = new Uint8Array(3 * MIB).map((_, i) => (i * 13) % 241);
     const { directory, reader, contents } = binaryDirectoryOf({ 'in.fa': fasta, 'mask.asnb': mask });
     const g = guest(directory);
@@ -245,16 +245,16 @@ describe("the run's working directory", () => {
     }
     expect(Buffer.from(got.a).equals(Buffer.from(fasta))).toBe(true);
     expect(Buffer.from(got.b).equals(Buffer.from(mask))).toBe(true);
-    // Each file was read from its Blob once, in pieces that follow one another: 64 KiB, then twice as many, up to MIB.
+    // Each file was read from its Blob once, in pieces that follow one another: 64 KiB, then twice as many, up to AHEAD_BYTES.
     for (const bytes of [fasta, mask]) {
       const pieces = reads.get(blobOf.get(bytes)!)!;
       expect(pieces[0]![0]).toBe(0);
       expect(pieces.at(-1)![1]).toBe(bytes.length);
       pieces.slice(1).forEach(([start], i) => expect(start).toBe(pieces[i]![1]));
-      expect(pieces.slice(0, 4).map(([start, end]) => end - start)).toEqual([65536, 131072, 262144, 524288]);
-      expect(Math.max(...pieces.map(([start, end]) => end - start))).toBe(MIB);
+      expect(pieces.slice(0, 5).map(([start, end]) => end - start)).toEqual([65536, 131072, 262144, 524288, MIB]);
     }
-    expect(reads.get(blobOf.get(fasta)!)!.length).toBe(4 + Math.ceil((fasta.length - 983040) / MIB));
+    const sizes = reads.get(blobOf.get(fasta)!)!.map(([start, end]) => end - start);
+    expect(sizes.slice(5)).toEqual([2 * MIB, AHEAD_BYTES, fasta.length - AHEAD_BYTES - 63 * PAGE_BYTES]);
   });
 
   /** A directory of one file `name` of `bytes`, and fd_pread of it that checks the bytes it gives against `bytes`. */

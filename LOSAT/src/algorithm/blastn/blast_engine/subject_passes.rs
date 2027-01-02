@@ -583,6 +583,7 @@ impl SubjectPasses<'_> {
                 all(target_arch = "wasm32", not(feature = "wasm-threads"))
             ))]
             {
+                let _ = bars;
                 unreachable!("use_parallel is false when parallel threads are disabled");
             }
         } else {

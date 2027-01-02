@@ -17,7 +17,11 @@ fn bars_of(evalue: f64, score: i32) -> HitListBars {
     let mut collector = PrelimHitCollector::new(1, 1, Some(&bars));
     collector.add(0, vec![hit(0, evalue, score)]);
     assert_eq!(bars.0[0].load(Ordering::Relaxed), 0);
-    collector.add(1, vec![hit(0, 1e9, 1)]);
+    collector.add(1, vec![hit(0, 1e12, 1)]);
+    assert_eq!(
+        collector.hit_lists[0].as_ref().unwrap().hsplist_array[0].oid,
+        0
+    );
     bars
 }
 

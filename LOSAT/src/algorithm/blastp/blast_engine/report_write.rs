@@ -117,11 +117,6 @@ pub(super) struct ReportView<'a> {
     /// What the XML2 and JSON reports do at each subject's `Hit`, by rank
     /// (`ListedTitles::hit_loads`, from `report_prep::prefetch_reported_subjects`).
     pub(super) hit_loads: &'a crate::report::db_subject::HitLoads,
-    /// What NCBI's run reads of each reported subject of the format's throw answer, by rank
-    /// (`report_prep::AnswerRecords::reads_of`, of the walk `hit_loads`): the pairwise
-    /// reports check the titles of the subjects that a report the run makes shows
-    /// (`check_pairwise_shown_titles`); `None` where every subject is loaded.
-    pub(super) rank_reads: Option<&'a [crate::algorithm::common::database::RankReads]>,
     /// Whether the first format's held database reports make their lookups where NCBI makes each
     /// report (`ReportedPrefetch::held_reads`), not where the call writes it.
     pub(super) held_reads: bool,
@@ -894,7 +889,7 @@ fn write_xml_of<const PHI: bool>(
     ) = match (xml2_kind, listed_titles.as_ref(), database) {
         (Some(_), Some(titles), Some(database)) => {
             // A held report's lookups are made at its arrival (`held_reads`).
-            titles.read_taxids(database, hit_lists, hit_loads, !held_reads)?
+            titles.read_taxids(database, hit_lists, !held_reads)?
         }
         _ => (Vec::new(), Vec::new(), Vec::new(), Default::default()),
     };
@@ -2260,7 +2255,7 @@ pub(super) fn write_custom_tabular(
     // first byte, so that their refusals come before it).
     let taxonomy = match (listed_titles.as_ref(), database) {
         (Some(titles), Some(database)) if needs.taxonomy => {
-            titles.tabular_taxonomy(database, hit_lists, (view.hit_loads, view.scoped_records))?
+            titles.tabular_taxonomy(database, hit_lists)?
         }
         _ => Vec::new(),
     };
@@ -2669,7 +2664,7 @@ fn stopped_subject(
     match view.listed_titles {
         Some(titles) => crate::report::tabular::StoppedSubject::database(
             titles.oid(s_idx),
-            view.hit_loads.thrown_in(q_idx, s_idx),
+            None,
             view.listed_parsed.get(s_idx).and_then(Option::as_deref),
             false,
         ),

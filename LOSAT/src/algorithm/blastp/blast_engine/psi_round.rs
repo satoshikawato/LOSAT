@@ -4730,7 +4730,7 @@ impl PssmMaking<'_> {
         ),
         ranges: &BlastpRanges<'_>,
         io: Option<&PsiRoundIo>,
-        (reads, passes): (&super::database::PssmReads, &dyn Fn(usize) -> bool),
+        reads: &super::database::PssmReads,
         files: &mut Option<crate::algorithm::psiblast::pssm::PssmFiles>,
     ) -> Result<()> {
         let keys = self.keys(database, reads);
@@ -4743,7 +4743,7 @@ impl PssmMaking<'_> {
                 self.shown_subjects,
                 contexts,
                 gapped,
-                (keys, passes),
+                (keys, &|_| true),
             )?);
         }
         if let Some(io) = io {
@@ -4771,15 +4771,12 @@ impl PssmMaking<'_> {
         args: &ResolvedBlastpArgs,
         database: Option<&super::database::BlastpDatabase>,
         reads: &super::database::PssmReads,
-        passes: &dyn Fn(usize) -> bool,
         texts: &[(usize, Vec<(u32, Vec<u8>)>)],
     ) -> Result<Vec<(usize, crate::algorithm::psiblast::pssm::PssmReadMessages)>> {
         let keys = self.keys(database, reads);
         let mut texts = texts.iter().peekable();
         let mut by_query = Vec::new();
-        for (query, aligns) in
-            (self.files.iter().flatten().enumerate()).take_while(|&(query, _)| passes(query))
-        {
+        for (query, aligns) in self.files.iter().flatten().enumerate() {
             let mut messages = crate::algorithm::psiblast::pssm::PssmReadMessages::default();
             if let Some(aligns) = aligns {
                 let subject = |s_idx: u32| keys.letters(self.shown_subjects, s_idx);

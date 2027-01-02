@@ -6454,16 +6454,11 @@ fn check_pairwise_shown_titles(
             // throw answer, `ReportView::rank_reads`; line RG-XT item X7-2h-U12, U10G's KNOWN 1 in
             // BLASTP and psiblast, rows `db.runend.bp.src.0`, `db.runend.ps.src.0`): not one that
             // only its batch's Seq-aligns read, nor one of a batch that the run does not reach.
-            let reads = view.rank_reads;
-            let shows = |rank: &usize| {
-                reads.is_none_or(|reads| reads.get(*rank).is_none_or(|read| read.shows()))
-            };
             titles.check_shown_titles(
                 view.database.expect("listed titles are a database's"),
-                shown.iter().copied().filter(shows),
-                view.hit_loads,
+                shown.iter().copied(),
             )?;
-            titles.refuse_described_lines(view.hit_lists, view.hit_loads, described)
+            titles.refuse_described_lines(view.hit_lists, described)
         }
         None => {
             check_shown_subject_titles(shown.iter().copied(), view.subject_records)?;
@@ -13399,7 +13394,6 @@ impl<'a> SetView<'a> {
 /// set (`report_call`).
 struct FormatReads<'a> {
     answers: &'a crate::report::db_subject::FormatAnswers,
-    walks: &'a report_prep::Walks,
     answer_records: &'a report_prep::AnswerRecords,
     call_records: report_prep::RecordsOf<'a>,
     /// The record sets, the call's own first, and each format's.
@@ -13421,8 +13415,6 @@ impl<'a> FormatReads<'a> {
     /// formats.
     fn enter(&mut self, view: &mut report_write::ReportView<'a>, format_index: usize) -> usize {
         let answer = self.answers.answer_of(format_index);
-        view.hit_loads = self.walks.of_answer(answer);
-        view.rank_reads = self.answer_records.reads_of(answer);
         view.scoped_records = report_prep::ReportedPrefetch::records_in(
             self.answer_records,
             self.call_records,
@@ -13470,8 +13462,7 @@ where
         let (shown, scoped) = prefetched.records_of(reader);
         let found = found_in(scope);
         database::ListedTitles::show_holders(&mut set.parsed, shown);
-        let walk = prefetched.walks.of_answer(reader);
-        let scope_reports = |scope: u32| walk.scope_reports(scope);
+        let scope_reports = |_: u32| 0..0;
         if let (Some(phi), Some(lists)) = (phi_call.as_mut(), set.occurrences.as_mut()) {
             phi.swap_occurrences(lists);
         }
@@ -14547,10 +14538,6 @@ fn search_final<'a>(
     )?;
     let reads = database::CallTitles::new(database, query_batches);
     let mut listed_titles = reads.titles(listed.as_ref(), hit_lists, x_listed_lean)?;
-    let domain_side = args.delta.as_deref().and_then(DeltaRun::scope_domain);
-    if let (Some(titles), Some(side)) = (listed_titles.as_mut(), domain_side.as_deref()) {
-        titles.note_domain_loads(side.database());
-    }
     if let (true, Some(titles)) = (timing_enabled, &listed_titles) {
         titles.x_print_shown();
     }
@@ -15279,12 +15266,7 @@ fn prefetch_call<'a>(
         None => Vec::new(),
     };
     // And the holders' records that only some batches' reports write (`scoped_records`, DBID hlb).
-    let scope_reports = |scope: u32| {
-        prefetched
-            .walks
-            .of_answer(set_readers[0])
-            .scope_reports(scope)
-    };
+    let scope_reports = |_: u32| 0..0;
     let own_ordinals = listed_titles
         .as_ref()
         .map_or(&[][..], database::ListedTitles::ordinals);
@@ -16076,12 +16058,7 @@ fn report_call(
         subject_accessions,
         subject_stitles: &subject_stitles,
         hit_lists: &hit_lists,
-        hit_loads: prefetched
-            .walks
-            .of_answer(crate::report::db_subject::FormatAnswers::FIRST),
-        rank_reads: prefetched
-            .answer_records
-            .reads_of(crate::report::db_subject::FormatAnswers::FIRST),
+        hit_loads: report_prep::no_walk(),
         held_reads: prefetched.held_reads,
         engine_counts: &engine_counts,
         uncut: uncut.as_ref(),
@@ -16122,7 +16099,6 @@ fn report_call(
         .collect();
     let mut format_reads = FormatReads {
         answers: &prefetched.answers,
-        walks: &prefetched.walks,
         answer_records: &prefetched.answer_records,
         call_records: (&prefetched.shown_records, &prefetched.scoped_records),
         sets,
@@ -16455,11 +16431,7 @@ fn report_call(
     // `HitLoads::run_ended`) leaves the files of the queries that the run passed, the only ones
     // saved (`psiblast_pssms`), as the rounds write each query's file at once
     // (`psi_round::write_round_pssm`); any other error ends the run before the last query's save.
-    let ended_by_load = output_result.as_ref().is_err_and(|error| {
-        prefetched.walks.iter().any(|walk| walk.run_ended())
-            && error.is::<crate::cli::NativeError>()
-    });
-    if output_result.is_ok() || ended_by_load {
+    if output_result.is_ok() {
         if psiblast_pssms.is_some() {
             prefetched.add_pssm_messages(outputs, pssm_lead);
         }

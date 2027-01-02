@@ -2,12 +2,13 @@
 // page cache. One store for the run, which `open` of its directory makes (run-directory.ts) and every thread of the run
 // reads: a SharedArrayBuffer of the threaded instance, an ArrayBuffer of the serial one, with the same code for both.
 //
-// The run's files are numbered in pages of PAGE_BYTES. Each page has a word (an Int32): never kept, being read, the frame
-// that keeps it, or when it went. Each frame has PAGE_BYTES of memory and its own words. A page is read from its Blob once
-// for all threads, and no lock is taken: a thread that finds a page kept counts itself among the frame's readers (PINS),
-// looks at the page's word again, copies the bytes and counts itself off; a thread that takes a frame for another page
-// first sets PINS from 0 to -1, which it can only while nobody copies. So no copy sees a frame change, and threads wait
-// only for bytes that another thread is reading from the Blob at that time (and a few steps where a frame changes hands).
+// The run's files are numbered in pages of PAGE_BYTES. Each page has a word (an Int32): never kept, being read, the
+// frame that keeps it, read ahead and gone unused, or when it went after a use. Each frame has PAGE_BYTES of memory and
+// its own words. A page is read from its Blob once for all threads, and no lock is taken: a thread that finds a page
+// kept counts itself among the frame's readers (PINS), looks at the page's word again, copies the bytes and counts
+// itself off; a thread that takes a frame for another page first sets PINS from 0 to -1, which it can only while nobody
+// copies. So no copy sees a frame change, and threads wait only for bytes that another thread is reading from the Blob
+// at that time (and a few steps where a frame changes hands).
 //
 // The thread that finds a page not kept claims it (`claim`: its word becomes FILLING), reads it, and tells the threads
 // that wait for it. It never waits while it holds a claim, so the waits end; when its read fails, it gives the pages up
@@ -16,13 +17,14 @@
 //
 // Reads in order are read ahead, as an OS does: a page that follows a kept one is read with twice the pages that the
 // read before took, at most MOST_AHEAD, and one that follows a page being read with the most at once. A page elsewhere
-// is read alone, and so is one that was read ahead and went before its use (the index of a database's sequences is read
-// far more slowly than the sequences). The threads of a search take a database's blocks in turn, so the read-ahead
-// belongs to the place in the file (AHEAD of the page before), not to a thread. A thread that would wait for a page of
-// a read in order reads the pages after it meanwhile (`readOn`): the more threads wait, the more reads of the Blobs run
-// side by side, which is what makes them fast (Chromium: one worker reads 0.3 GB/s in pieces of 1 MiB, 16 workers 1.3
-// GB/s). They read at most a quarter of what the store begins with ahead (one read for each thread), so that the
-// letters read ahead are still kept when their read comes, also beside the reads of an index.
+// is read alone, and so is one that was read ahead and went before its use, where a read begins at it (the index of a
+// database's sequences is read far more slowly than the sequences); a thread that would wait (below) reads on over such
+// pages as over others. The threads of a search take a database's blocks in turn, so the read-ahead belongs to the
+// place in the file (AHEAD of the page before), not to a thread. A thread that would wait for a page of a read in order
+// reads the pages after it meanwhile (`readOn`): the more threads wait, the more reads of the Blobs run side by side,
+// which is what makes them fast (Chromium: one worker reads 0.3 GB/s in pieces of 1 MiB, 16 workers 1.3 GB/s). They
+// read at most a quarter of what the store begins with ahead (one read for each thread), so that the letters read ahead
+// are still kept when their read comes, also beside the reads of an index.
 //
 // Memory. A run begins with KEEP_BYTES for each of its threads. A page that must make room is one that no thread used
 // lately (`frame`, the clock algorithm). A page that was used, went and is read again shows that more memory would have

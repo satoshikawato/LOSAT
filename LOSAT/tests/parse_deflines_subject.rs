@@ -24,7 +24,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::reports::in_losat_words;
+use crate::support::reports::{in_losat_words, merged_in_file};
 use crate::support::{crate_dir, fixture, losat, scratch, test_file, TempPath};
 
 /// A temporary directory of its own (the tests of this file run in parallel), removed with what is
@@ -938,23 +938,16 @@ fn the_error_comes_before_its_error_archive_in_one_stream() {
                         .arg("-subject")
                         .arg(&subject)
                         .args(["-parse_deflines", "-outfmt", "11", "-num_threads", threads])
-                        .env("BATCH_SIZE", "1")
-                        .env_remove("ARCHIVE_FORMAT");
+                        .env("BATCH_SIZE", "1");
                     command
                 };
                 let apart = search().output().unwrap();
                 // One file for both streams: the two descriptors share its offset, as `2>&1`.
                 let both = dir.join(format!("{program}.both"));
-                let file = std::fs::File::create(&both).unwrap();
-                let status = search()
-                    .stdout(file.try_clone().unwrap())
-                    .stderr(file)
-                    .status()
-                    .unwrap();
-                let merged = std::fs::read(&both).unwrap();
+                let (status, merged) = merged_in_file(&mut search(), &both);
                 let what = format!("{program} {} n{threads}", query.display());
                 assert_eq!(apart.status.code(), Some(1), "{what}");
-                assert_eq!(status.code(), Some(1), "{what}");
+                assert_eq!(status, Some(1), "{what}");
                 assert!(apart.stderr.starts_with(message.as_bytes()), "{what}");
                 let starts: Vec<usize> = (0..apart.stdout.len())
                     .filter(|&at| apart.stdout[at..].starts_with(ARCHIVE))
@@ -1030,8 +1023,7 @@ fn blastx_reads_its_query_before_the_search_as_the_search_does() {
                 outfmt,
                 "-num_threads",
                 threads,
-            ])
-            .env_remove("BATCH_SIZE");
+            ]);
         if let Some(batch) = batch {
             command.env("BATCH_SIZE", batch);
         }

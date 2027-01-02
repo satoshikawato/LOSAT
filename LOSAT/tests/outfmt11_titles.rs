@@ -34,7 +34,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::library_examples::example_binary;
-pub use crate::support::formats::archive::{assert_missing_database, assert_replaced};
 use crate::support::formats::archive::{
     back_translate, base_subject, file, random_proteins, PROGRAMS,
 };

@@ -153,9 +153,9 @@ fn prepare(dir: &Path, db: &str, query: &str, words: &str, target: &str) {
     }
 }
 
-/// `losat PROGRAM -db DB [-query QUERY] words... [-num_threads N]` in `dir`, with no NCBI, BLAST or
-/// LOSAT variable but `BLASTDB=dir`, and `HOME` a directory without files; the output files of
-/// outfmt 13 and 14 (`-out o`) are appended to standard output in name order.
+/// `losat PROGRAM -db DB [-query QUERY] words... [-num_threads N]` in `dir`, in the environment of
+/// [`losat`] with `BLASTDB=dir`, and `HOME` a directory without files; the output files of outfmt 13
+/// and 14 (`-out o`) are appended to standard output in name order.
 fn run(dir: &Path, row: &[String], threads: Option<&str>) -> (String, String, i32) {
     let mut command = losat();
     command.current_dir(dir);

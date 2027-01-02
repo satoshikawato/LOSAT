@@ -20,7 +20,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use crate::support::reports::{fam5_title_posts, w1_title_post, NO_ACCESSION_STOP as STOP};
+use crate::support::reports::{
+    fam5_title_posts, title_post, w1_title_post, NO_ACCESSION_STOP as STOP,
+};
 use crate::support::{db_search_list, letters, losat, makeblastdb, scratch, test_file};
 
 /// The records of `files` (paths under `tests/db_search/`) in one query file.
@@ -275,9 +277,7 @@ fn the_title_of_a_subject_with_score_0_alone_posts_before_the_stop() {
                 .args(options)
                 .output()
                 .unwrap();
-            let mut want =
-                format!("Error: (803.7) [{program}] Blast-def-line-set.E.title\n").into_bytes();
-            want.extend_from_slice(b"Bad char [0xE9] in string at byte 20\nx1 zeroQ\xe9QZP\n");
+            let mut want = title_post(program, 20, "x1 zeroQ?QZP");
             want.extend_from_slice(STOP);
             let cell = format!("{program} {extra:?} -outfmt {outfmt}");
             assert_eq!(

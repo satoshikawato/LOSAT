@@ -277,7 +277,6 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
         &ordered,
         Some(&identities),
         &queries,
-        &subjects,
         SubjectLetters::Records(&subjects),
         &[super::super::blast_engine::TblastxQueryStats::default()],
         &code,

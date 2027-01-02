@@ -157,8 +157,8 @@ fn stored_letters_read_as_the_records_letters() {
         restore_displayed_o(Some("*XJ".to_string()), stored, &hit, RowSide::Subject).as_deref(),
         Some("*OJ")
     );
-    // A subject set's records and a database's listed subjects give the same letters and
-    // titles by subject index.
+    // A subject set's records and a database's listed subjects give the same letters by
+    // subject index.
     let records = [FastaRecord::new("gnl|BL_ORD_ID|0", b"p01 first", &ascii)];
     let subjects = [EncodedProtein {
         aa_seq: [0]
@@ -168,14 +168,8 @@ fn stored_letters_read_as_the_records_letters() {
             .collect(),
         aa_len: residues.len(),
     }];
-    let titles: [Arc<[u8]>; 1] = [Arc::from(&b"p01 first"[..])];
-    let listed = ShownSubjects::Listed {
-        subjects: &subjects,
-        titles: &crate::report::subject_titles::SubjectTitle::texts(&titles),
-    };
+    let listed = ShownSubjects::Listed(&subjects);
     let shown = ShownSubjects::Records(&records);
-    assert_eq!(listed.title(0), shown.title(0));
-    assert_eq!(listed.title(1), None);
     let (Some(a), Some(b)) = (listed.letters(0), shown.letters(0)) else {
         panic!("letters of subject 0");
     };

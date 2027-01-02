@@ -4872,7 +4872,7 @@ pub(super) fn id_records<'a>(
     shown: ShownSubjects<'a>,
 ) -> &'a [FastaRecord] {
     match shown {
-        ShownSubjects::Listed { .. } => &[],
+        ShownSubjects::Listed(_) => &[],
         _ if args.parse_deflines => shown.records(),
         _ => &[],
     }
@@ -5023,7 +5023,7 @@ impl<'a> SubjectKeys<'a> {
                         crate::seqid::label::fasta(&super::held_query_id(record), &mut id);
                         id
                     }
-                    (None, ShownSubjects::Listed { .. }) => continue,
+                    (None, ShownSubjects::Listed(_)) => continue,
                 },
             };
             let mut text = b"Failed to retrieve sequence ".to_vec();

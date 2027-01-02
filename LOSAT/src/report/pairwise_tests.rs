@@ -2,16 +2,36 @@ use super::*;
 use crate::report::x_pairwise_par::{AlignmentDisplay, HeadingStarts, SortReread};
 
 // No NCBI counterpart: the size of LOSAT's record of an outfmt 0 HSP, one per reported HSP
-// until the report is written. It is not larger than on dev ed9178f49 (376 bytes on 64-bit
-// targets): the masks of the rows are not kept per HSP (line RG T4a1; the rows hold them in
-// lower case, `query_anchored::output_seq`). A boxed list per masked HSP had made it 384 bytes
-// and raised max RSS by up to 2 % (3,000 BLASTX HSPs). On 32-bit targets (wasm32) nothing is
-// pinned.
+// until the report is written: 352 bytes on 64-bit targets. The masks of the rows are not kept
+// per HSP (line RG T4a1; the rows hold them in lower case, `query_anchored::output_seq`): a boxed
+// list per masked HSP raised max RSS by up to 2 % (3,000 BLASTX HSPs). Nor is the subject's title,
+// which the reports read by subject index. On 32-bit targets (wasm32) nothing is pinned.
 #[cfg(target_pointer_width = "64")]
 #[test]
-fn pairwise_hit_is_no_larger_than_on_dev() {
+fn pairwise_hit_is_at_most_352_bytes() {
     let size = std::mem::size_of::<PairwiseHit>();
-    assert!(size <= 376, "{size}");
+    assert!(size <= 352, "{size}");
+}
+
+// No NCBI counterpart: a list of `Option<PairwiseHit>` (BLASTN's `pairwise_hits`) or of
+// `Result<PairwiseHit>` (BLASTP's `build_pairwise_hits`) is collected into the hit list in its own
+// buffer, so the list is not held twice. This pins what those two rely on, the sizes and the
+// standard library's collect; it does not call them.
+#[test]
+fn a_list_of_made_rows_becomes_the_hit_list_in_place() {
+    let hit = || PairwiseHit::from(Hit::blank());
+    let places: Vec<Option<PairwiseHit>> = (0..50).map(|_| Some(hit())).collect();
+    let buffer = places.as_ptr() as usize;
+    let hits: anyhow::Result<Vec<PairwiseHit>> = places
+        .into_iter()
+        .map(|hit| anyhow::Context::context(hit, "a place without its hit"))
+        .collect();
+    let hits = hits.unwrap();
+    assert_eq!((hits.len(), hits.as_ptr() as usize), (50, buffer));
+    let rows: Vec<anyhow::Result<PairwiseHit>> = (0..50).map(|_| Ok(hit())).collect();
+    let buffer = rows.as_ptr() as usize;
+    let hits: Vec<PairwiseHit> = rows.into_iter().collect::<anyhow::Result<_>>().unwrap();
+    assert_eq!((hits.len(), hits.as_ptr() as usize), (50, buffer));
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:533-538

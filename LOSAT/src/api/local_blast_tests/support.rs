@@ -250,8 +250,8 @@ pub(super) fn assert_refused_before_searching(
     }
 }
 
-/// `search` with the options that it gets refuses formats that need different hit list sizes, and
-/// runs formats of one size together.
+/// `search`, called with a run's options and outputs, refuses formats that need different hit list
+/// sizes and runs formats of one size together.
 ///
 /// NCBI derives the hit list size per output format (c++/src/algo/blast/blastinput/blast_args.cpp:2894-2973): with
 /// `-num_descriptions 3` it is 250 for outfmt 0 and 500 for outfmt 6. One run searches once,

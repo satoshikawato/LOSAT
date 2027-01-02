@@ -150,7 +150,7 @@ pub(super) enum TabularSubjects<'a> {
         ordinals: &'a [u32],
         /// The OID of each ordinal id, which names a sequence without parsed Seq-ids.
         oids: crate::seqdb::OidMap<'a>,
-        titles: &'a [Arc<[u8]>],
+        titles: &'a [crate::report::subject_titles::SubjectTitle],
         parsed: &'a [Option<Arc<ParsedSubject>>],
         sources: &'a [crate::report::defline::SourceTaxname],
         length: &'a dyn Fn(usize) -> usize,

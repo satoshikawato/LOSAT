@@ -252,7 +252,7 @@ impl<S: AsnSource> Reader<S> {
                         1 => pdb.chain = Some(self.int4()?),
                         2 => {
                             if self.date_pointer(members.at(), built, other)? {
-                                pdb.rel = Some(self.date(members.at(), posts, built)?);
+                                pdb.rel = Some(Box::new(self.date(members.at(), posts, built)?));
                             }
                         }
                         _ => pdb.chain_id = Some(self.string(members.at(), posts)?),

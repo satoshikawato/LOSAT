@@ -1893,7 +1893,9 @@ fn blastn_reports_of_consecutive_query_ranges_are_the_whole_report() {
                     &config,
                     &queries,
                     range,
-                    SubjectTitles::Shared(&titles),
+                    SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(
+                        &titles,
+                    )),
                     &report,
                     None,
                     None,
@@ -3031,7 +3033,9 @@ fn tblastn_nullb_empty_subject_row_html_preprocess_and_id_texts() {
         };
         let group = QueryGroup::for_sections(
             &[(0, &hit)],
-            SubjectTitles::Shared(&subject_titles),
+            SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(
+                &subject_titles,
+            )),
             &sections,
         )
         .unwrap();
@@ -3242,7 +3246,7 @@ fn blastp_tblastx_blastx_id_texts_name_database_subjects_by_their_seq_align_ids(
             query_gapped_k: None,
             database: Some((
                 database,
-                SubjectTitles::Shared(&titles),
+                SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
                 parsed,
                 &[],
                 Some(oids),
@@ -3278,7 +3282,7 @@ fn a_cut_copy_s_row_is_the_first_of_its_bioseq_that_the_section_shows() {
     let titles: Vec<Arc<[u8]>> = (0..7).map(|_| Arc::from(&b"t"[..])).collect();
     let group = crate::report::x_pairwise_par::QueryGroup::new(
         &query_hits,
-        SubjectTitles::Shared(&titles),
+        SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
         |before, s_idx| matches!((before, s_idx), (6, 5) | (3, 2)),
     )
     .unwrap();
@@ -3333,7 +3337,7 @@ fn a_record_of_its_own_bioseq_shown_in_another_s_hit_has_its_own_row() {
     let titles: Vec<Arc<[u8]>> = (0..3).map(|_| Arc::from(&b"t"[..])).collect();
     let group = crate::report::x_pairwise_par::QueryGroup::new(
         &query_hits,
-        SubjectTitles::Shared(&titles),
+        SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
         |before, s_idx| (before, s_idx) == (0, 1),
     )
     .unwrap();
@@ -3407,7 +3411,7 @@ fn a_copy_shown_in_a_hit_whose_loads_give_it_no_row_is_in_the_hit_s_row() {
     let titles: Vec<Arc<[u8]>> = (0..3).map(|_| Arc::from(&b"t"[..])).collect();
     let group = crate::report::x_pairwise_par::QueryGroup::new(
         &query_hits,
-        SubjectTitles::Shared(&titles),
+        SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
         |before, s_idx| (before, s_idx) == (0, 1),
     )
     .unwrap();
@@ -3466,7 +3470,7 @@ fn a_subject_of_another_id_shown_in_a_hit_whose_loads_give_it_no_row_has_its_own
     let titles: Vec<Arc<[u8]>> = (0..3).map(|_| Arc::from(&b"t"[..])).collect();
     let group = crate::report::x_pairwise_par::QueryGroup::new(
         &query_hits,
-        SubjectTitles::Shared(&titles),
+        SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
         |before, s_idx| (before, s_idx) == (0, 1),
     )
     .unwrap();
@@ -3517,7 +3521,7 @@ fn copies_joined_in_a_later_scope_give_the_rows_of_its_queries_only() {
     let titles: Vec<Arc<[u8]>> = (0..7).map(|_| Arc::from(&b"t"[..])).collect();
     let group = crate::report::x_pairwise_par::QueryGroup::new(
         &query_hits,
-        SubjectTitles::Shared(&titles),
+        SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
         |before, s_idx| matches!((before, s_idx), (6, 5) | (3, 2)),
     )
     .unwrap();
@@ -3589,7 +3593,7 @@ fn a_query_whose_scope_writes_a_holder_writes_its_rows_in_the_query_anchored_sec
         });
         let group = crate::report::x_pairwise_par::QueryGroup::new(
             &[(0, &hit)],
-            SubjectTitles::Shared(&titles),
+            SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
             |_, _| false,
         )
         .unwrap();
@@ -3666,7 +3670,7 @@ fn a_heading_counts_each_subject_before_it_by_its_own_querys_record() {
         let hits: Vec<_> = hits.iter().enumerate().collect();
         let group = crate::report::x_pairwise_par::QueryGroup::new(
             &hits,
-            SubjectTitles::Shared(&titles),
+            SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
             |_, _| false,
         )
         .unwrap();
@@ -3787,7 +3791,7 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
                 crate::report::hit_sort::GivenScores::NONE,
                 SortReread::BY_SUBJECTS,
             ),
-            SubjectTitles::Shared(&titles),
+            SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
             crate::report::db_subject::rank_search_joins(parsed),
         )
         .expect("hits")
@@ -3808,7 +3812,7 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
                 crate::report::hit_sort::GivenScores::NONE,
                 SortReread::BY_SUBJECTS,
             ),
-            SubjectTitles::Shared(&titles),
+            SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
             (parsed, FoundRecords::default()),
         )
         .expect("a merge")
@@ -3856,7 +3860,7 @@ fn the_modelled_section_group_sorts_by_the_seq_scores_that_sorthits_3_compares()
             (sort, false),
             0,
             (&rows, given, SortReread::BY_SUBJECTS),
-            SubjectTitles::Shared(&titles),
+            SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
             (none, none),
         )
         .expect("hits")
@@ -3913,7 +3917,7 @@ fn the_modelled_section_group_reads_its_hits_again_by_the_seq_align_ids() {
             crate::report::hit_sort::GivenScores::NONE,
             SortReread::Read(&ids),
         ),
-        SubjectTitles::Shared(&titles),
+        SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
         (none, none),
     )
     .expect("hits");
@@ -3927,7 +3931,7 @@ fn the_modelled_section_group_reads_its_hits_again_by_the_seq_align_ids() {
             crate::report::hit_sort::GivenScores::NONE,
             SortReread::BY_SUBJECTS,
         ),
-        SubjectTitles::Shared(&titles),
+        SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
         (none, none),
     )
     .expect("hits");
@@ -3972,7 +3976,7 @@ fn the_modelled_section_group_sorts_by_the_row_ranges_an_archive_stores() {
             (sort, false),
             0,
             (&rows, given, SortReread::BY_SUBJECTS),
-            SubjectTitles::Shared(&titles),
+            SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
             (none, none),
         )
         .expect("hits")
@@ -4064,7 +4068,7 @@ fn the_crash_models_read_the_found_record_in_a_subjects_place() {
                 crate::report::hit_sort::GivenScores::NONE,
                 SortReread::BY_SUBJECTS,
             ),
-            SubjectTitles::Shared(&titles),
+            SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
             (&parsed, found),
         )
         .expect("a merge")
@@ -4154,7 +4158,7 @@ fn blastn_sections_read_the_found_record_in_a_subjects_place() {
                 crate::report::hit_sort::GivenScores::NONE,
                 SortReread::BY_SUBJECTS,
             ),
-            SubjectTitles::Shared(&titles),
+            SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
             crate::report::db_subject::rank_search_joins(&parsed),
         )
         .expect("hits");
@@ -4173,7 +4177,7 @@ fn blastn_sections_read_the_found_record_in_a_subjects_place() {
                 crate::report::hit_sort::GivenScores::NONE,
                 SortReread::BY_SUBJECTS,
             ),
-            SubjectTitles::Shared(&titles),
+            SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
             &parsed,
             is_query,
             |group| {
@@ -4275,7 +4279,7 @@ fn translated_sections_read_the_found_record_in_a_subjects_place() {
                     crate::report::hit_sort::GivenScores::NONE,
                     crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
                 ),
-                SubjectTitles::Shared(&titles),
+                SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
                 crate::report::db_subject::rank_search_joins(&parsed),
             )
             .expect("hits");
@@ -4376,7 +4380,7 @@ fn subjects_found_as_one_query_share_its_row() {
                 crate::report::hit_sort::GivenScores::NONE,
                 crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
             ),
-            SubjectTitles::Shared(&titles),
+            SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
             crate::report::db_subject::rank_search_joins(&parsed),
         )
         .expect("hits");
@@ -4454,7 +4458,7 @@ fn a_subject_found_as_a_query_is_another_bioseq_than_its_hit_s_subject() {
             let query_hits: Vec<_> = hits.iter().enumerate().collect();
             let group = crate::report::x_pairwise_par::QueryGroup::new(
                 &query_hits,
-                SubjectTitles::Shared(&titles),
+                SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
                 |_, _| true,
             )
             .unwrap();
@@ -4505,7 +4509,7 @@ fn two_seq_align_ids_shown_by_one_record_are_no_copies() {
     let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"t"[..]); 3];
     let group = crate::report::x_pairwise_par::QueryGroup::new(
         &query_hits,
-        SubjectTitles::Shared(&titles),
+        SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
         |_, _| false,
     )
     .unwrap();
@@ -4588,7 +4592,12 @@ fn a_blastx_subject_found_as_a_nucleotide_query_is_refused_before_the_report() {
             sort,
             2,
             |_| SectionRows::Blastx,
-            (&rows, SubjectTitles::Shared(&titles), &parsed, None),
+            (
+                &rows,
+                SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
+                &parsed,
+                None,
+            ),
             |_| None,
             "blastx",
         )
@@ -4886,7 +4895,7 @@ fn the_row_of_the_querys_copy_and_its_finds_is_a_find_s() {
         let query_hits: Vec<_> = hits.iter().enumerate().collect();
         let group = crate::report::x_pairwise_par::QueryGroup::new(
             &query_hits,
-            SubjectTitles::Shared(&titles),
+            SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
             |_, _| false,
         )
         .unwrap();
@@ -4935,7 +4944,7 @@ fn a_hit_of_a_found_and_an_unfound_subject_has_two_rows() {
         let query_hits: Vec<_> = hits.iter().enumerate().collect();
         let group = crate::report::x_pairwise_par::QueryGroup::new(
             &query_hits,
-            SubjectTitles::Shared(&titles),
+            SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
             |_, _| true,
         )
         .unwrap();

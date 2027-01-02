@@ -1064,7 +1064,7 @@ fn display_starts_tries_again_where_a_bioseq_s_title_cannot_be_made() {
         SeqLocStrand::Unknown,
     );
     let shown_of = |titles: BioseqTitles| SourceShown {
-        title: Arc::from(&b"t"[..]),
+        title: SubjectTitle::Text(Arc::from(&b"t"[..])),
         parsed: Some(Arc::new(
             ParsedSubject::of_record(&ids, b"t").with_bioseq_titles(titles),
         )),
@@ -1386,7 +1386,7 @@ fn refuse_writer_groups_refuses_runs_the_writer_joins() {
         )
     };
     let shown_of = |parsed: Arc<ParsedSubject>| SourceShown {
-        title: Arc::from(&b""[..]),
+        title: SubjectTitle::Text(Arc::from(&b""[..])),
         parsed: Some(parsed),
         source: SourceTaxname::default(),
         length: 0,
@@ -1500,7 +1500,7 @@ fn a_hit_is_described_by_its_own_id_on_its_subjects_record() {
         .unwrap(),
     );
     let shown = [&subject, &titled].map(|parsed| SourceShown {
-        title: Arc::from(&b""[..]),
+        title: SubjectTitle::Text(Arc::from(&b""[..])),
         parsed: Some(Arc::clone(parsed)),
         source: SourceTaxname::default(),
         length: 1,
@@ -2915,7 +2915,7 @@ fn run_parsed_gives_another_text_of_a_no_bioseq_id_its_own_subject() {
     let local = |text: &[u8]| ParsedSeqId::Local(ObjectId::Str(text.to_vec()));
     let source = Arc::new(ParsedSubject::no_bioseq(local(b"nowhere")));
     let shown = SourceShown {
-        title: Arc::from(&b""[..]),
+        title: SubjectTitle::Text(Arc::from(&b""[..])),
         parsed: Some(Arc::clone(&source)),
         source: SourceTaxname::default(),
         length: 0,
@@ -3380,7 +3380,7 @@ fn a_skipped_seq_align_reads_its_local_subject_s_definition_lines_only_from_its_
     let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
     let sources = [SubjectSource::Query(0)];
     let shown = [SourceShown {
-        title: Arc::from(&b""[..]),
+        title: SubjectTitle::Text(Arc::from(&b""[..])),
         parsed: None,
         source: SourceTaxname::default(),
         length: 4,
@@ -3804,7 +3804,7 @@ fn two_line_source() -> (SubjectSource, SourceShown) {
         .unwrap(),
     );
     let shown = SourceShown {
-        title: Arc::from(&b""[..]),
+        title: SubjectTitle::Text(Arc::from(&b""[..])),
         parsed: Some(Arc::clone(&subject)),
         source: SourceTaxname::default(),
         length: 10,

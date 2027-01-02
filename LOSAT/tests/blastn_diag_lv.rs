@@ -32,16 +32,14 @@ use crate::support::{
 };
 
 /// The switches that joined the default set after those of [`PREVIOUS_DEFAULT`]: on 2026-10-18
-/// `LOSAT_X_MBLUTONCE` (perf/bn-memory-rules), on 2026-10-22 `LOSAT_X_DIAGLV2` and
-/// `LOSAT_X_FOLDLEAN` (perf/dc-fold-lean), on 2026-10-24 `LOSAT_X_BNDCONE` (perf/dc-one-thread),
-/// and on 2026-11-23 `LOSAT_X_DCLATEST` (perf/dc-fold-latest: the strips stage without the
-/// diagonal hash, so without the memo), each `0`, the default before, unless the search sets it:
-/// every search here runs as it was written, with the switches off that it does not name (the
-/// default runs in `default_bundle.rs`).
+/// `LOSAT_X_MBLUTONCE` (perf/bn-memory-rules), on 2026-10-22 `LOSAT_X_FOLDLEAN`
+/// (perf/dc-fold-lean), on 2026-10-24 `LOSAT_X_BNDCONE` (perf/dc-one-thread), and on 2026-11-23
+/// `LOSAT_X_DCLATEST` (perf/dc-fold-latest: the strips stage without the diagonal hash), each `0`,
+/// the default before, unless the search sets it: every search here runs as it was written, with
+/// the switches off that it does not name (the default runs in `default_bundle.rs`).
 const JOINED_LATER: &[(&str, &str)] = &[
     ("LOSAT_X_BNDCONE", "0"),
     ("LOSAT_X_DCLATEST", "0"),
-    ("LOSAT_X_DIAGLV2", "0"),
     ("LOSAT_X_FOLDLEAN", "0"),
     ("LOSAT_X_MBLUTONCE", "0"),
 ];
@@ -161,22 +159,20 @@ fn one_subject_gives_the_same_report_with_the_level_bounds() {
     check(&query, &subject, "dc-megablast", &[PAIRPARDISC]);
 }
 
-// The memo of the latest insert (`LOSAT_X_DIAGLV2`, with the level bounds) and the lean
-// instances of the dc-megablast strips folds (`LOSAT_X_FOLDLEAN`): dc-megablast at one thread
-// (the reference fold) and at four (the strips fold of `LOSAT_X_PAIRPARDISC`) gives the bytes of
-// the search with neither, each switch alone and both, at four threads also with the fold split
-// over partitions (`LOSAT_X_PAIRPARFOLD`); the memo exists in the strips stage at four threads
-// (`LOSAT_X_REACH`) and not at one (the reference fold does not read it) unless
-// `LOSAT_X_BNDCONE` runs the strips stage there too. megablast keeps no memo (a one-hit table).
+// The lean instances of the dc-megablast strips folds (`LOSAT_X_FOLDLEAN`) on the diagonal hash's
+// chains (`LOSAT_X_DCLATEST` `0`): dc-megablast at one thread (the reference fold) and at four (the
+// strips fold of `LOSAT_X_PAIRPARDISC`) gives the bytes of the search with neither the level bounds
+// nor the lean folds, with each alone and with both, at four threads also with the fold split over
+// partitions (`LOSAT_X_PAIRPARFOLD`); the strips stage runs at four threads (`LOSAT_X_REACH`) and
+// not at one unless `LOSAT_X_BNDCONE` runs it there too.
 #[test]
-fn the_memo_and_the_lean_folds_give_the_same_report() {
+fn the_lean_folds_give_the_same_report() {
     let query = fasta("LC738874.fasta");
     let subject = fasta("LC738868.fasta");
     let task = "dc-megablast";
     let (expected, expected_stderr) = blastn(&query, &subject, task, 1, &[]);
     assert!(!expected.is_empty(), "{task}: no hits");
     assert_eq!(expected_stderr, "", "{task}");
-    const MEMO: (&str, &str) = ("LOSAT_X_DIAGLV2", "1");
     const LEAN: (&str, &str) = ("LOSAT_X_FOLDLEAN", "1");
     const FOLD: (&str, &str) = ("LOSAT_X_PAIRPARFOLD", "1");
     for threads in [1, 4] {
@@ -186,7 +182,7 @@ fn the_memo_and_the_lean_folds_give_the_same_report() {
             &[false]
         };
         for &fold in folds {
-            for arm in [vec![SWITCH, MEMO], vec![LEAN], vec![SWITCH, MEMO, LEAN]] {
+            for arm in [vec![SWITCH], vec![LEAN], vec![SWITCH, LEAN]] {
                 let mut on = arm.clone();
                 on.push(PAIRPARDISC);
                 if fold {
@@ -198,22 +194,21 @@ fn the_memo_and_the_lean_folds_give_the_same_report() {
                 assert_eq!(stderr, "", "{at}");
             }
         }
-        let reach = Reach::new("diaglv-memo");
-        let on = [SWITCH, MEMO, LEAN, PAIRPARDISC, reach.var()];
+        let reach = Reach::new("diaglv-lean");
+        let on = [SWITCH, LEAN, PAIRPARDISC, reach.var()];
         let at = format!("{task} {on:?} threads {threads}");
         let (report, stderr) = blastn(&query, &subject, task, threads, &on);
         assert!(report == expected, "{at}: the report differs");
         assert_eq!(stderr, "", "{at}");
         assert_eq!(
-            reach.sides("LOSAT_X_DIAGLV2").0,
+            reach.sides("LOSAT_X_FOLDLEAN").0,
             threads > 1,
-            "{at}: the memo of the strips stage"
+            "{at}: the lean folds of the strips stage"
         );
     }
-    let reach = Reach::new("diaglv-memo-one");
+    let reach = Reach::new("diaglv-lean-one");
     let on = [
         SWITCH,
-        MEMO,
         LEAN,
         PAIRPARDISC,
         ("LOSAT_X_BNDCONE", "1"),
@@ -224,17 +219,8 @@ fn the_memo_and_the_lean_folds_give_the_same_report() {
     assert!(report == expected, "{at}: the report differs");
     assert_eq!(stderr, "", "{at}");
     assert!(
-        reach.sides("LOSAT_X_DIAGLV2").0,
-        "{at}: the strips stage at one thread kept no memo"
-    );
-    let reach = Reach::new("diaglv-memo-megablast");
-    let on = [SWITCH, MEMO, reach.var()];
-    let at = format!("megablast {on:?}");
-    let (_, stderr) = blastn(&query, &subject, "megablast", 1, &on);
-    assert_eq!(stderr, "", "{at}");
-    assert!(
-        !reach.sides("LOSAT_X_DIAGLV2").0,
-        "{at}: a one-hit table kept a memo"
+        reach.sides("LOSAT_X_FOLDLEAN").0,
+        "{at}: no strips stage at one thread"
     );
 }
 
@@ -254,12 +240,10 @@ fn blastn_short_gives_the_same_report_with_the_level_bounds() {
 // shorter than the word, whose search only moves the hash offset on), searched one after the
 // other at one thread and by the workers at four, so that every worker's diagonal hash keeps
 // its cells and bounds from subject to subject with a growing offset. With `LOSAT_X_BNDCONE` at
-// one thread every subject takes the dc-megablast strips stage in turn on that one table, and
-// the memo answers; with `-lcase_masking`, every third piece in lowercase (no scan range) and
-// the next ones lowercase from letter 1,000 to 2,499 (two scan ranges), every subject takes the
-// stage too, a masked one in its ranges (`[TIMING] x_pairpardisc_seed:` counts the chunks the
-// stage took). Until 2026-11-17 the masked subjects took the reference fold between the stages;
-// the unit test `x_diag_lv::the_memo_makes_the_decisions_of_retrieve` keeps that order.
+// one thread every subject takes the dc-megablast strips stage in turn on that one table; with
+// `-lcase_masking`, every third piece in lowercase (no scan range) and the next ones lowercase
+// from letter 1,000 to 2,499 (two scan ranges), every subject takes the stage too, a masked one in
+// its ranges (`[TIMING] x_pairpardisc_seed:` counts the chunks the stage took).
 #[test]
 fn many_subjects_give_the_same_report_with_the_level_bounds() {
     let dir = scratch("losat-diaglv-many");
@@ -280,8 +264,7 @@ fn many_subjects_give_the_same_report_with_the_level_bounds() {
     for task in ["megablast", "dc-megablast"] {
         dc = check(&query, &subjects, task, &[]);
     }
-    const ONE: [(&str, &str); 4] = [
-        ("LOSAT_X_DIAGLV2", "1"),
+    const ONE: [(&str, &str); 3] = [
         ("LOSAT_X_FOLDLEAN", "1"),
         PAIRPARDISC,
         ("LOSAT_X_BNDCONE", "1"),
@@ -295,10 +278,7 @@ fn many_subjects_give_the_same_report_with_the_level_bounds() {
     let (report, stderr) = blastn(&query, &subjects, task, 1, &on);
     assert!(report == dc, "{at}: the report differs");
     assert_eq!(stderr, "", "{at}");
-    assert!(
-        reach.sides("LOSAT_X_DIAGLV2").0,
-        "{at}: the strips stage kept no memo"
-    );
+    assert!(reach.sides("LOSAT_X_FOLDLEAN").0, "{at}: no strips stage");
 
     let masked = dir.join("masked.fna");
     let mut text = String::new();
@@ -335,10 +315,7 @@ fn many_subjects_give_the_same_report_with_the_level_bounds() {
     let at = format!("{task} {on:?} {lcase:?} threads 1");
     let (report, stderr) = blastn_with(&query, &masked, task, 1, &on, &lcase);
     assert!(report == expected, "{at}: the report differs");
-    assert!(
-        reach.sides("LOSAT_X_DIAGLV2").0,
-        "{at}: the strips stage kept no memo"
-    );
+    assert!(reach.sides("LOSAT_X_FOLDLEAN").0, "{at}: no strips stage");
     let [chunks] = expect_counts(&stderr, "[TIMING] x_pairpardisc_seed: ", ["chunks"]);
     // 61 records, one chunk each: all but the 8-letter one (shorter than the template) take the
     // stage, masked or not

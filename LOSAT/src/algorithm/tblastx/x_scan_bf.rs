@@ -28,12 +28,13 @@
 //! candidates from the same presence vector, and the cell of a candidate's index found by the
 //! rank of its presence bit. The reference frame loop's table keeps its full backbone.
 //!
-//! LOSAT_X_TBXCELLCOPY (in the strict set; always, wherever a compacted table is scanned; the
-//! reference frame loop's tables are not): the scan branched, for every candidate, on whether the
-//! cell's hits are its own entries or a run of the overflow array; the sizes of the cells of a
-//! short query's table make that branch hard to predict. `x_copy_block` copies a block's hits in
-//! two steps without it: the four integers of every candidate's cell, then the runs of those with
-//! more than `AA_HITS_PER_CELL` hits.
+//! LOSAT_X_TBXCELLCOPY (in the strict set; always, wherever a compacted table is scanned and in the
+//! branch-free scan of a table of the full backbone, `x_aascan_bf.rs` `x_scan_one_range_bf`, which
+//! tblastn and blastx use too): the scans branched, for every candidate, on whether the cell's hits
+//! are its own entries or a run of the overflow array; the sizes of the cells of most tables make
+//! that branch hard to predict. `x_copy_block` copies a block's hits in two steps without it: the
+//! four integers of every candidate's cell, then the runs of those with more than
+//! `AA_HITS_PER_CELL` hits.
 //!
 //! LOSAT_X_TBXSCANBF is read once; it is in the strict set (`utils/xswitch.rs`: on by default,
 //! `=0` turns it off). It acts on the scans of the unit path (`x_pair_par.rs`)
@@ -58,7 +59,7 @@ pub(crate) fn x_tbx_scan_bf() -> bool {
 }
 
 // No NCBI counterpart: reads LOSAT_X_TBXCELLCOPY once (a switch of the strict set).
-/// LOSAT_X_TBXCELLCOPY: whether the scan of a compacted table copies with `x_copy_block`.
+/// LOSAT_X_TBXCELLCOPY: whether the branch-free scans copy with `x_copy_block`.
 fn x_tbx_cell_copy() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBXCELLCOPY"))
@@ -66,11 +67,21 @@ fn x_tbx_cell_copy() -> bool {
 
 // No NCBI counterpart: a LOSAT_X_STATS counter that tells which scan ran; it does not change a
 // result.
-/// Scan calls of compacted tables with `x_copy_block`.
+/// Scan calls with `x_copy_block`.
 static COPY_CALLS: AtomicU64 = AtomicU64::new(0);
 
+/// `x_tbx_cell_copy` for one scan call, counted with `LOSAT_X_STATS` when it is on.
+#[inline]
+pub(super) fn x_cell_copy_call() -> bool {
+    let copy = x_tbx_cell_copy();
+    if copy && crate::utils::xstats::on() {
+        COPY_CALLS.fetch_add(1, Ordering::Relaxed);
+    }
+    copy
+}
+
 /// The `[X_STATS] TBXCELLCOPY` line (printed by `main` at exit) with `LOSAT_X_STATS`, when a search
-/// scanned a compacted table with `x_copy_block`.
+/// scanned with `x_copy_block`.
 pub fn print_summary() {
     let calls = COPY_CALLS.load(Ordering::Relaxed);
     if calls > 0 {
@@ -369,10 +380,7 @@ pub(crate) fn x_scan_subject_compact(
     s_range: &mut [i32; 3],
     base: u32,
 ) -> i32 {
-    let scan = if x_tbx_cell_copy() {
-        if crate::utils::xstats::on() {
-            COPY_CALLS.fetch_add(1, Ordering::Relaxed);
-        }
+    let scan = if x_cell_copy_call() {
         x_scan_subject_compact_by::<true>
     } else {
         x_scan_subject_compact_by::<false>
@@ -653,7 +661,7 @@ fn x_scan_one_range_compact<const COPY: bool>(
 /// many in `overflow`; `dest` is valid for `array_size + X_SCAN_BF_SLACK` pairs, and
 /// `0 <= *totalhits <= array_size`.
 #[inline(always)]
-unsafe fn x_copy_block(
+pub(super) unsafe fn x_copy_block(
     cand: &[MaybeUninit<u64>; X_BLOCK],
     n: usize,
     cell_of: impl Fn(usize) -> *const BackboneCell,
@@ -719,8 +727,8 @@ unsafe fn x_copy_block(
     stop
 }
 
-// `x_put4` writes four pairs: with the one hit a kept cell has at least, three past `array_size`. A
-// cell is its count and its three entries.
+// `x_put4` writes four pairs: with the one hit a candidate's cell has at least, three past
+// `array_size`. A cell is its count and its three entries.
 const _: () = assert!(
     X_SCAN_BF_SLACK >= 3
         && AA_HITS_PER_CELL == 3

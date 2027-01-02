@@ -7,15 +7,15 @@
 //! breaks its loop, and the caller fetches the whole sequence and traces the HSP list again
 //! (blast_traceback.c:516-520, 1651-1688). LOSAT's kernels return as before and count the fence
 //! here; a caller compares the count before and after its call (`x_fenced`, `x_fence_count`).
-//! Only a sequence decoded in ranges (`database::traceback_listed`) and a preliminary window have
-//! fences; letters that the first one's buffer does not hold count as one
+//! Only a sequence decoded in ranges (`database::traceback_listed`, `traceback_subject::trace_record`)
+//! and a preliminary window have fences; letters that the first one's buffer does not hold count as one
 //! (`TracedLetters::around`). NCBI's extension (blast_hits.c:617-638) stops at the fence of its
 //! partial fetch and sets no `fence_hit`; LOSAT counts that stop and drops the count where NCBI has
 //! the same fence.
 //!
-//! After a fence the sequence is traced again on second ranges. The alignments meet no fence
-//! there; only the extension over identical letters can leave them, and then the sequence is
-//! decoded whole.
+//! After a fence a database's sequence is traced again on second ranges. The alignments meet no
+//! fence there; only the extension over identical letters can leave them, and then the sequence is
+//! decoded whole. A subject set's record is traced on the second ranges at once.
 //! NCBI traces the query lists of a sequence in turn, those before the first fenced one on its
 //! partial fetch alone: with several lists, an extension on the second ranges over an end of that
 //! fetch's ranges (`x_walk_crosses`) counts as a fence too.

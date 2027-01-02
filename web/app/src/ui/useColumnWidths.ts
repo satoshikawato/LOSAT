@@ -50,9 +50,9 @@ const MARKS = [SORT_MARKS.ascending, SORT_MARKS.descending];
  * is measured again.
  */
 export function useColumnWidths<T>(
-  scroller: Ref<HTMLElement | undefined>,
-  band: Ref<HTMLElement | undefined>,
-  samples: Ref<HTMLElement | undefined>,
+  scroller: Ref<HTMLElement | null>,
+  band: Ref<HTMLElement | null>,
+  samples: Ref<HTMLElement | null>,
   items: () => readonly T[],
   columns: readonly MeasuredColumn<T>[],
   keys: WatchSource[],
@@ -77,7 +77,7 @@ export function useColumnWidths<T>(
   };
   function measure(): void {
     const element = scroller.value;
-    if (element === undefined) return;
+    if (element === null) return;
     unmeasured = element.getClientRects().length === 0;
     if (unmeasured) return;
     measuredType = typeOf();
@@ -141,7 +141,7 @@ export function useColumnWidths<T>(
           check();
         });
     });
-    if (band.value !== undefined) observer.observe(band.value);
+    if (band.value !== null) observer.observe(band.value);
     for (const text of samples.value?.children ?? []) observer.observe(text);
     // A face of Inter that arrives later changes the texts' widths.
     document.fonts.addEventListener('loadingdone', measure);

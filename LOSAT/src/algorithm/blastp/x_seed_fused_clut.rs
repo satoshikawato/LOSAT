@@ -9,48 +9,38 @@
 //! closure are those of `x_scan_two_hit_compressed`, so the argument of `x_seed_fused_compressed.rs`
 //! carries over unchanged.
 //!
-//! EXPERIMENT (LOSAT_X_BPCLUTSCANBF): the scan lists the offsets without a branch on the presence
-//! bit (`for_each_cell::<true, _>`, the form of `x_seed_fused::x_scan_cells_bf`, or
-//! `x_list_pairs_lean` below); the list, and so the cells and their order, are the same. That
-//! instance is out of line with a closure of its own type (`x_scan_flat_bf`), so the instance with
-//! the branch, which `=0` takes, is compiled as without it. Every flat table takes it: until
-//! 2026-11-02 a table with fewer than 500 used cells per 10,000 (`LOSAT_X_BPCLUTSCANBFMIN`) kept
-//! the loop with the branch natively, measured when the list was `for_each_cell`'s (x1.07 the
-//! cycles at 234 per 10,000, #437); with the loops below, single queries of 10 to 739 residues x
-//! UniRef50 volume 00, whose tables kept it, took x0.60-0.68 the cycles of the whole search without
-//! the branch (line SF S3, family bpf-seed-loop). A switch of the strict set (`utils/xswitch.rs`):
-//! on unless it is `0`.
+//! The scan lists the offsets without a branch on the presence bit (`for_each_cell`, the form of
+//! `x_seed_fused::x_scan_cells_bf`, or `x_list_pairs_lean` below).
 //!
 //! The loops after the branch-free list, on every target (until 2026-11-02 the switches
 //! LOSAT_X_BPFSEED, LOSAT_X_BPFSTAGE and LOSAT_X_BPFLEAN, folded here by line SF S3, family
-//! bpf-seed-loop: each `=0` was slower on every input measured, #472, #543, #551; WebAssembly
-//! since 2026-11-18, below). On a table that takes the branch-free
-//! list, a subject where `XHitBf::fits` holds runs the loop of `x_scan_flat_fseed_loop`, which
-//! differs from `x_scan_flat_bf` in two ways: each hit goes first through blastp's branch-free
-//! two-hit test (`XHitBf::test`, the test of LOSAT_X_BPHITBF, which does not act here; its argument
-//! in `x_seed_fused.rs` holds here, as the diagonal table, its offsets and the extension's stores
-//! are those of blastp's loop), and a flag-1 entry or a candidate goes on to `x_test_hit`,
-//! unchanged; and no hit reads ahead a later hit's diagonal entry (a cache hint). The cells, their
-//! order, the hits and their order are those of `x_scan_flat_bf`, the table holds after each hit
-//! what `x_test_hit` leaves there, and the extension is called for the same hits with the same
-//! values and entries.
+//! bpf-seed-loop: each `=0` was slower on every input measured, #472, #543, #551; WebAssembly since
+//! 2026-11-18, below). A subject where `XHitBf::fits` holds runs the loop of
+//! `x_scan_flat_fseed_loop`, which differs from `x_scan_flat_bf` in two ways: each hit goes first
+//! through blastp's branch-free two-hit test (`XHitBf::test`, the test of LOSAT_X_BPHITBF, which
+//! does not act here; its argument in `x_seed_fused.rs` holds here, as the diagonal table, its
+//! offsets and the extension's stores are those of blastp's loop), and a flag-1 entry or a
+//! candidate goes on to `x_test_hit`, unchanged; and no hit reads ahead a later hit's diagonal
+//! entry (a cache hint). The cells, their order, the hits and their order are those of
+//! `x_scan_flat_bf`, the table holds after each hit what `x_test_hit` leaves there, and the
+//! extension is called for the same hits with the same values and entries.
 //!
 //! Where `XFlatCompressedLookup::x_pairs_fit` holds as well (a subject of a word or more, with
 //! blastp-fast's 15-letter alphabet and words of 2 to 6 letters), the subject runs
 //! `x_scan_flat_lean`, which differs from `x_scan_flat_fseed_loop` in how it reads, not in what it
 //! tests. The scan is `x_list_pairs_lean`, two offsets per step in a loop of its own, out of line
 //! (the same list). Each cell's hits are staged in scan order, in runs of [`X_RUN`] copied whole
-//! (so that no loop ends at a cell's last hit, a mispredict per cell), as `q - s` and
-//! `s + diagonal offset`, by `x_lean_copy` (out of line, without a call), which stops when fewer
-//! than [`X_RUN`] of the [`X_STAGE_CAP`] places are left or the list ends; one loop
-//! (`x_stage_test`, out of line) then gives the staged hits in order to the test of
-//! `x_scan_flat_fseed_loop`: the diagonal is `(q - s) & mask` and the query offset `(q - s) + s`.
-//! A run's second half of 4 hits is read from `k + 4` only where the cell has more than 4 hits
-//! left, else from `k` again (places past the run's length, written and left unread), so that a
-//! cell of few hits does not read the line after them. So the hits, their order, the tests, the
-//! entries and the calls are those of `x_scan_flat_fseed_loop` (which makes its whole list before
-//! any test, too); the staged values do not depend on the table's entries. Each loop is out of line
-//! with a closure of its own type, so the loops without it keep their code.
+//! (so that no loop ends at a cell's last hit, a mispredict per cell), as `q - s` and `s + diagonal
+//! offset`, by `x_lean_copy` (out of line, without a call), which stops when fewer than [`X_RUN`]
+//! of the [`X_STAGE_CAP`] places are left or the list ends; one loop (`x_stage_test`, out of line)
+//! then gives the staged hits in order to the test of `x_scan_flat_fseed_loop`: the diagonal is
+//! `(q - s) & mask` and the query offset `(q - s) + s`. A run's second half of 4 hits is read from
+//! `k + 4` only where the cell has more than 4 hits left, else from `k` again (places past the
+//! run's length, written and left unread), so that a cell of few hits does not read the line after
+//! them.
+//! So the hits, their order, the tests, the entries and the calls are those of
+//! `x_scan_flat_fseed_loop` (which makes its whole list before any test, too); the staged values do
+//! not depend on the table's entries. Each loop is out of line, so the others keep their code.
 //!
 //! WebAssembly takes the same loops since 2026-11-18 (line W2). Until then wasm32 kept
 //! `x_scan_flat_bf` on every subject (`x_fseed_on`), as in Node the branch-free test had taken
@@ -85,35 +75,24 @@ thread_local! {
 
 // No NCBI counterpart: counters; they do not change any value NCBI computes.
 /// The subjects each loop of [`x_scan_two_hit_compressed_flat`] scanned (counted with the `xstats`
-/// feature, for the line at exit): [`x_scan_flat_lean`], [`x_scan_flat_fseed_loop`],
-/// [`x_scan_flat_bf`] and the loop with the branch.
-static X_FLAT_SUBJECTS: [std::sync::atomic::AtomicU64; 4] =
-    [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+/// feature, for the line at exit): [`x_scan_flat_lean`], [`x_scan_flat_fseed_loop`] and
+/// [`x_scan_flat_bf`].
+static X_FLAT_SUBJECTS: [std::sync::atomic::AtomicU64; 3] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
 // No NCBI counterpart: prints counters; it does not change any value NCBI computes.
-/// With LOSAT_X_STATS, the `[X_STATS] BPFLAT lean=N fseed=N bf=N branch=N` line at exit: the
+/// With LOSAT_X_STATS, the `[X_STATS] BPFLAT lean=N fseed=N bf=N` line at exit: the
 /// subjects each loop on the flat compressed table scanned (only when one of them is not zero).
 pub(crate) fn x_bp_flat_print_summary() {
     if std::env::var_os("LOSAT_X_STATS").is_none() {
         return;
     }
-    let [lean, fseed, bf, branch] = X_FLAT_SUBJECTS
+    let [lean, fseed, bf] = X_FLAT_SUBJECTS
         .each_ref()
         .map(|n| n.load(std::sync::atomic::Ordering::Relaxed));
-    if lean + fseed + bf + branch > 0 {
-        crate::report::ostream::diag_line!(
-            "[X_STATS] BPFLAT lean={lean} fseed={fseed} bf={bf} branch={branch}"
-        );
+    if lean + fseed + bf > 0 {
+        crate::report::ostream::diag_line!("[X_STATS] BPFLAT lean={lean} fseed={fseed} bf={bf}");
     }
-}
-
-// No NCBI counterpart: reads the LOSAT_X_BPCLUTSCANBF switch once; it does not change any value
-// NCBI computes.
-/// EXPERIMENT (LOSAT_X_BPCLUTSCANBF): a strict-set switch, on unless it is `0`.
-pub(crate) fn x_bp_clut_scan_bf() -> bool {
-    use std::sync::OnceLock;
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BPCLUTSCANBF"))
 }
 
 /// `x_seed_fused_compressed::x_scan_two_hit_compressed` on the flat table (same arguments).
@@ -132,27 +111,10 @@ pub(crate) fn x_scan_two_hit_compressed_flat<const CALLER: u8, F>(
 ) where
     F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
 {
-    // EXPERIMENT (LOSAT_X_BPCLUTSCANBF): the offsets listed without a branch on the presence bit.
-    if x_bp_clut_scan_bf() {
-        // The branch-free two-hit test and no read-ahead of the diagonal entries, where the test
-        // gives the reference's outcomes (module header).
-        if let Some(bf) = x_fseed_test(diag_offset, subject_length, window, word_size) {
-            x_scan_flat_fseed::<CALLER, _>(
-                lookup,
-                subject,
-                subject_length,
-                diag_array,
-                diag_mask,
-                diag_offset,
-                window,
-                word_size,
-                bf,
-                &mut candidate,
-            );
-            return;
-        }
-        crate::utils::xstats::add(&X_FLAT_SUBJECTS[2], 1);
-        x_scan_flat_bf(
+    // The branch-free two-hit test and no read-ahead of the diagonal entries, where the test gives
+    // the reference's outcomes (module header).
+    if let Some(bf) = x_fseed_test(diag_offset, subject_length, window, word_size) {
+        x_scan_flat_fseed::<CALLER, _>(
             lookup,
             subject,
             subject_length,
@@ -161,12 +123,13 @@ pub(crate) fn x_scan_two_hit_compressed_flat<const CALLER: u8, F>(
             diag_offset,
             window,
             word_size,
+            bf,
             &mut candidate,
         );
         return;
     }
-    crate::utils::xstats::add(&X_FLAT_SUBJECTS[3], 1);
-    x_scan_flat_in::<false, F>(
+    crate::utils::xstats::add(&X_FLAT_SUBJECTS[2], 1);
+    x_scan_flat_bf(
         lookup,
         subject,
         subject_length,
@@ -179,9 +142,11 @@ pub(crate) fn x_scan_two_hit_compressed_flat<const CALLER: u8, F>(
     );
 }
 
-/// EXPERIMENT (LOSAT_X_BPCLUTSCANBF): [`x_scan_two_hit_compressed_flat`] with the offsets listed
-/// without a branch on the presence bit. Out of line, and with a closure of its own type, so that
-/// the instance with the branch is compiled as without this one (`x_seed_fused::x_scan_two_hit_bf`).
+/// The loop of a subject where [`XHitBf::fits`] does not hold, as
+/// `x_seed_fused_compressed::x_scan_two_hit_compressed` tests and reads ahead. Out of line, so that
+/// the other loops keep their code.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-518 (cited at
+// `x_scan_two_hit_compressed_flat`)
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn x_scan_flat_bf<F>(
@@ -197,25 +162,29 @@ fn x_scan_flat_bf<F>(
 ) where
     F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
 {
-    let mut own = |query_offset, subject_offset, last_hit, diff, entry: &mut DiagStruct| {
-        candidate(query_offset, subject_offset, last_hit, diff, entry)
-    };
-    x_scan_flat_in::<true, _>(
-        lookup,
-        subject,
-        subject_length,
-        diag_array,
-        diag_mask,
-        diag_offset,
-        window,
-        word_size,
-        &mut own,
-    );
+    assert!(diag_mask >= 0 && diag_array.len() > diag_mask as usize);
+    let prefetch_distance = X_PREFETCH_DISTANCE;
+    let mut cells = X_CELLS.with(Cell::take).unwrap_or_default();
+    lookup.for_each_cell(subject, subject_length, &mut cells, |s, cell_hits| {
+        for (i, &query_offset) in cell_hits.iter().enumerate() {
+            // Read ahead the entry of a later hit of this cell (a cache hint; see `x_scan_two_hit`).
+            if let Some(&ahead) = cell_hits.get(i + prefetch_distance) {
+                x_prefetch(diag_array, ((ahead - s) & diag_mask) as usize);
+            }
+            let diag_coord = ((query_offset - s) & diag_mask) as usize;
+            // SAFETY: diag_coord <= diag_mask < diag_array.len() (asserted above).
+            let entry = unsafe { diag_array.get_unchecked_mut(diag_coord) };
+            if let Some((last_hit, diff)) = x_test_hit(entry, s, diag_offset, window, word_size) {
+                candidate(query_offset, s, last_hit, diff, entry);
+            }
+        }
+    });
+    X_CELLS.with(|slot| slot.set(Some(cells)));
 }
 
 // No NCBI counterpart: chooses LOSAT's loop; both loops give the reference's outcomes.
-/// The branch-free test of a subject of a table with the branch-free list where [`XHitBf::fits`]
-/// holds, which then takes [`x_scan_flat_fseed`].
+/// The branch-free test of a subject where [`XHitBf::fits`] holds, which then takes
+/// [`x_scan_flat_fseed`].
 fn x_fseed_test(
     diag_offset: i32,
     subject_length: usize,
@@ -277,11 +246,9 @@ fn x_scan_flat_fseed<const CALLER: u8, F>(
     );
 }
 
-/// [`x_scan_flat_bf`] with the branch-free two-hit test `bf` (made
-/// for the subject, [`XHitBf::new`]) first and no read-ahead of the diagonal entries (module
-/// header).
-/// Out of line, and with a closure of its own type, so that the loops without it are compiled as
-/// without this one (see [`x_scan_flat_bf`]).
+/// [`x_scan_flat_bf`] with the branch-free two-hit test `bf` (made for the subject,
+/// [`XHitBf::new`]) first and no read-ahead of the diagonal entries (module header). Out of line,
+/// so that the loops without it keep their code.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at
 // `x_seed_fused::x_test_hit`)
 #[inline(never)]
@@ -302,7 +269,7 @@ fn x_scan_flat_fseed_loop<F>(
 {
     assert!(diag_mask >= 0 && diag_array.len() > diag_mask as usize);
     let mut cells = X_CELLS.with(Cell::take).unwrap_or_default();
-    lookup.for_each_cell::<true, _>(subject, subject_length, &mut cells, |s, cell_hits| {
+    lookup.for_each_cell(subject, subject_length, &mut cells, |s, cell_hits| {
         let here = bf.here(s);
         for &query_offset in cell_hits {
             let diag_coord = ((query_offset - s) & diag_mask) as usize;
@@ -580,44 +547,6 @@ unsafe fn x_lean_run(
         }
     }
     take
-}
-
-/// The loop of [`x_scan_two_hit_compressed_flat`]; `BRANCH_FREE` is `for_each_cell`'s.
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-518 (cited at
-// `x_scan_two_hit_compressed_flat`)
-#[inline(always)]
-#[allow(clippy::too_many_arguments)]
-fn x_scan_flat_in<const BRANCH_FREE: bool, F>(
-    lookup: &XFlatCompressedLookup,
-    subject: &[u8],
-    subject_length: usize,
-    diag_array: &mut [DiagStruct],
-    diag_mask: i32,
-    diag_offset: i32,
-    window: i32,
-    word_size: i32,
-    candidate: &mut F,
-) where
-    F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
-{
-    assert!(diag_mask >= 0 && diag_array.len() > diag_mask as usize);
-    let prefetch_distance = X_PREFETCH_DISTANCE;
-    let mut cells = X_CELLS.with(Cell::take).unwrap_or_default();
-    lookup.for_each_cell::<BRANCH_FREE, _>(subject, subject_length, &mut cells, |s, cell_hits| {
-        for (i, &query_offset) in cell_hits.iter().enumerate() {
-            // Read ahead the entry of a later hit of this cell (a cache hint; see `x_scan_two_hit`).
-            if let Some(&ahead) = cell_hits.get(i + prefetch_distance) {
-                x_prefetch(diag_array, ((ahead - s) & diag_mask) as usize);
-            }
-            let diag_coord = ((query_offset - s) & diag_mask) as usize;
-            // SAFETY: diag_coord <= diag_mask < diag_array.len() (asserted above).
-            let entry = unsafe { diag_array.get_unchecked_mut(diag_coord) };
-            if let Some((last_hit, diff)) = x_test_hit(entry, s, diag_offset, window, word_size) {
-                candidate(query_offset, s, last_hit, diff, entry);
-            }
-        }
-    });
-    X_CELLS.with(|slot| slot.set(Some(cells)));
 }
 
 #[cfg(test)]

@@ -1353,7 +1353,7 @@ mod x_db_cut_blocks {
         for (case, negative, foreign, cut) in [
             ("negative", Some(190), None, 0),
             ("foreign", None, Some(103), 0),
-            ("foreign, negative", Some(190), Some(103), 0),
+            ("foreign, negative", Some(199), Some(190), 0),
             ("negative, foreign", Some(190), Some(202), 0),
             ("short file", None, None, 5_000),
         ] {

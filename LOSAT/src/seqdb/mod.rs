@@ -1365,7 +1365,7 @@ impl BlockLister {
 
     /// The block `db.next_block(first_ordinal, max_bytes)`. The offsets kept are those of `db`:
     /// one lister serves one database. Where the index file ends before the entries of a read, the
-    /// two can cut elsewhere; the read of the block then meets the index's error.
+    /// two can cut elsewhere; the search meets the index's error at the same sequence.
     pub(crate) fn next(
         &mut self,
         db: &SeqDb,

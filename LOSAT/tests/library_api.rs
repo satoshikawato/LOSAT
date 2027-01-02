@@ -1856,7 +1856,7 @@ fn a_blastp_call_of_several_formats_decides_a_find_as_each_format_alone() {
     let query = std::fs::read_to_string(&query_name).unwrap();
     let letters: String = query.lines().skip(1).collect();
     let db = directory.join("title").to_str().unwrap().to_owned();
-    punctuation_database(&db, &[(", ,", &letters)]);
+    punctuation_database(&db, &[("gb|TIT00001.1| , ,", &letters)]);
     let search = validate(Program::Psiblast, &[]).unwrap();
     let (records, _) = read_inputs(&search, query.as_bytes(), b"").unwrap();
     let inputs = Inputs::database(&records, &db).named(&query_name, "ignored");
@@ -1898,14 +1898,23 @@ fn a_blastp_call_of_several_formats_decides_a_find_as_each_format_alone() {
     assert_eq!(error.to_string(), refusal.to_string(), "title [6, 0, 7]");
 }
 
-/// A protein database `db` of `(title, letters)` without parsed Seq-ids. The title `, ,` is one that
-/// outfmt 0 to 4 refuse (NCBI BLAST+ 2.17.0 reads past its end and crashes) and the tables write.
+/// A protein database `db` of `(definition line, letters)` with parsed Seq-ids. The title `, ,` is one
+/// that outfmt 0 to 4 refuse (NCBI BLAST+ 2.17.0 reads past its end and crashes) and the tables write;
+/// without a parsed Seq-id the tables take their id from the title and refuse it too.
 fn punctuation_database(db: &str, records: &[(&str, &str)]) {
     let fasta: String = records
         .iter()
         .map(|(title, letters)| format!(">{title}\n{letters}\n"))
         .collect();
-    let argv = ["-dbtype", "prot", "-title", "title", "-out", db];
+    let argv = [
+        "-dbtype",
+        "prot",
+        "-parse_seqids",
+        "-title",
+        "title",
+        "-out",
+        db,
+    ];
     let (mut log, mut warnings) = (Vec::new(), Vec::new());
     run_makeblastdb(&argv, &mut fasta.as_bytes(), &mut log, &mut warnings)
         .unwrap_or_else(|error| panic!("{db}: {error}"));
@@ -5188,7 +5197,13 @@ fn refused_title(directory: &Path) -> (String, String, String) {
         .map(|name| directory.join(name).to_str().unwrap().to_owned());
     std::fs::write(&first, format!(">q0\n{FOUND}\n")).unwrap();
     std::fs::write(&both, format!(">q0\n{FOUND}\n>q1\n{OTHER}\n")).unwrap();
-    punctuation_database(&db, &[("s0", FOUND), (", ,", OTHER)]);
+    punctuation_database(
+        &db,
+        &[
+            ("gb|TIT00001.1| first", FOUND),
+            ("gb|TIT00002.1| , ,", OTHER),
+        ],
+    );
     (both, first, db)
 }
 

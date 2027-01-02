@@ -1463,7 +1463,6 @@ fn blocks_after_a_failed_write_end_the_run_as_that_write() {
 /// the query before by then. What they wrote stays before the error (decision X-98-1), here the
 /// strategy file up to its limit and the posts of its failed `Close`, each once, or without the limit
 /// the one request and no post; the error and the exit status are those of the search of all queries.
-/// psiblast's tables write such a title, so its run is refused in the pairwise reports alone.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_run_that_both_searches_refuse_keeps_the_posts_of_its_failed_write() {

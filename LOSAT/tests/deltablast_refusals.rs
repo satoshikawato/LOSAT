@@ -3,9 +3,7 @@
 //! `-outfmt 0` for a refusal at the search the start of the report, which every program writes before its first
 //! query batch, where NCBI writes it (line RG item T4b-f). NCBI runs the commands of the first group to their end (the rows of
 //! `tests/db_search_manifest/deltablast.tsv` freeze its bytes for the cases that LOSAT writes); with those of the
-//! second group (PS13a fix round 1) NCBI crashes or stops with a C++ exception. The refusals of two domain hits
-//! whose ids NCBI orders by their addresses in memory (patent ids of one sequence number of two patents) or finds
-//! to be one domain but sorts as two (or the reverse) are unit tests of `rps_search::cdd_input`.
+//! second group (PS13a fix round 1) NCBI crashes or stops with a C++ exception.
 
 use std::path::{Path, PathBuf};
 
@@ -531,9 +529,8 @@ fn domain_search_refusal_names_deltablast() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:220-236
 /// `CCddInputData::x_FillHitsData` opens the profile files before it looks the kept hits' Seq-align
 /// ids up (line DBID item dlzpig255, NCBI 2.17.0 probes `nowc` and `dtn.nowc`): without `.wcounts`
-/// a domain database whose ids' lookup throws (`tests/db_search/dlz/dpig`, `gnl|PIG|abc`; with
-/// `.wcounts` the rows `db.dlz.pig.*`, exit status 255) ends with the files' error (exit status 3),
-/// and an alias file whose OID list is built at its first use (`tests/db_search/idlist/dt_sqffn`)
+/// a domain database whose ids' lookup throws in NCBI (`tests/db_search/dlz/dpig`, `gnl|PIG|abc`;
+/// with `.wcounts` the rows `db.dlz.pig.*`) ends with the files' error (exit status 3), and an alias file whose OID list is built at its first use (`tests/db_search/idlist/dt_sqffn`)
 /// writes the line of its id list for the domain search only: the PSSM input's lookup, which
 /// would write it again, comes after the files.
 #[test]

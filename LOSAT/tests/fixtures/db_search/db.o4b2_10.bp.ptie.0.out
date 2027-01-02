@@ -29,7 +29,7 @@ Sequences producing significant alignments:                          (Bits)  Val
 
 FFF00010.1 before                                                     239     6e-88
 FFF00050.1 tie                                                        233     1e-85
-Unknown                                                               233     2e-85
+fails                                                                 233     2e-85
 FFF00090.1 after, taxid 150                                           222     3e-81
 
 
@@ -63,7 +63,21 @@ Query  61   AYCLIKMRYKIADYMESVTSLGQIKEEMCYLCWDGCVIWDKPLCSCKKWFPPLDVLRWCQ  120
 Sbjct  61   AYCLIKMRYKIADYMESVTSLGQIKEEMCYLCWDGCVIWDKPLCSCKKWPPDLDVLRWCQ  120
 
 
-Sequence with id BL_ORD_ID:x050 no longer exists in database...alignment skipped
+>fails
+Length=120
+
+ Score = 233 bits (593),  Expect = 2e-85, Method: Compositional matrix adjust.
+ Identities = 114/120 (95%), Positives = 116/120 (97%), Gaps = 0/120 (0%)
+
+Query  1    MCWKLVFGLPIKDGRCGHCWSFACRTWVKSCTCSITGPKFKQTFRILTTEKEFMDSGWDD  60
+            MCWKLVFGLPIKDGRCG CWSFACRTWVKSC+CSITGPKFKQTFRILT+EKEFMDSGWDD
+Sbjct  1    MCWKLVFGLPIKDGRCGACWSFACRTWVKSCSCSITGPKFKQTFRILTSEKEFMDSGWDD  60
+
+Query  61   AYCLIKMRYKIADYMESVTSLGQIKEEMCYLCWDGCVIWDKPLCSCKKWFPPLDVLRWCQ  120
+            AYCLIKMRYK ADYME VTSLGQIKEEMCYLCWDGCVIWDKPLCSCKKWFPPLDVLRW Q
+Sbjct  61   AYCLIKMRYKDADYMEYVTSLGQIKEEMCYLCWDGCVIWDKPLCSCKKWFPPLDVLRWLQ  120
+
+
 >FFF00090.1 after, taxid 150
 Length=120
 

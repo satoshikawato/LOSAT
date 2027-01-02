@@ -27,7 +27,7 @@ Length=137
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-DAA00016.1 q own_tpg                                                  285     1e-104
+DAA00016.1 third-party protein                                        285     1e-104
 XP_000001.1 alpha protein [Homo sapiens]                              211     4e-75 
 CAA90002.1 second defline with a gi                                   206     2e-73 
 NP_000002.1 gi plus ref protein                                       206     2e-73 

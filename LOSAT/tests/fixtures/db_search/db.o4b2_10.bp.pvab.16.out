@@ -3,4 +3,137 @@
     xmlns="http://www.ncbi.nlm.nih.gov"
     xmlns:xs="http://www.w3.org/2001/XMLSchema-instance"
     xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_specs/schema_alt/NCBI_BlastOutput2.xsd"
-></BlastXML2>
+>
+<BlastOutput2>
+  <report>
+    <Report>
+      <program>blastp</program>
+      <version>BLASTP 2.17.0+</version>
+      <reference>Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&amp;auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), &quot;Gapped BLAST and PSI-BLAST: a new generation of protein database search programs&quot;, Nucleic Acids Res. 25:3389-3402.</reference>
+      <search-target>
+        <Target>
+          <db>tests/db_search/ids/pvab_t5</db>
+        </Target>
+      </search-target>
+      <params>
+        <Parameters>
+          <matrix>BLOSUM62</matrix>
+          <expect>10</expect>
+          <gap-open>11</gap-open>
+          <gap-extend>1</gap-extend>
+          <filter>F</filter>
+          <cbs>2</cbs>
+        </Parameters>
+      </params>
+      <results>
+        <Results>
+          <search>
+            <Search>
+              <query-id>Query_1</query-id>
+              <query-title>rq query</query-title>
+              <query-len>120</query-len>
+              <hits>
+                <Hit>
+                  <num>1</num>
+                  <description>
+                    <HitDescr>
+                      <id>gb|FFF00010.1|</id>
+                    </HitDescr>
+                  </description>
+                  <len>120</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>236.498</bit-score>
+                      <score>602</score>
+                      <evalue>6.33875e-87</evalue>
+                      <identity>117</identity>
+                      <positive>117</positive>
+                      <query-from>1</query-from>
+                      <query-to>120</query-to>
+                      <hit-from>1</hit-from>
+                      <hit-to>120</hit-to>
+                      <align-len>120</align-len>
+                      <gaps>0</gaps>
+                      <qseq>MCWKLVFGLPIKDGRCGHCWSFACRTWVKSCTCSITGPKFKQTFRILTTEKEFMDSGWDDAYCLIKMRYKIADYMESVTSLGQIKEEMCYLCWDGCVIWDKPLCSCKKWFPPLDVLRWCQ</qseq>
+                      <hseq>MCWKLVFGLPIKDGRCGHEWSFACRTWVKSCTCSITGPKFKQTFRILTTEKEFMDSGWDDAYCLIKMRYKIADKMESVTSLGQIKEEMCYLCWDGCVIWDKPLCSCKKWEPPLDVLRWCQ</hseq>
+                      <midline>MCWKLVFGLPIKDGRCGH WSFACRTWVKSCTCSITGPKFKQTFRILTTEKEFMDSGWDDAYCLIKMRYKIAD MESVTSLGQIKEEMCYLCWDGCVIWDKPLCSCKKW PPLDVLRWCQ</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+                <Hit>
+                  <num>2</num>
+                  <description>
+                    <HitDescr>
+                      <id>gb|FFF00090.1|</id>
+                    </HitDescr>
+                  </description>
+                  <len>120</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>235.728</bit-score>
+                      <score>600</score>
+                      <evalue>1.42817e-86</evalue>
+                      <identity>115</identity>
+                      <positive>117</positive>
+                      <query-from>1</query-from>
+                      <query-to>120</query-to>
+                      <hit-from>1</hit-from>
+                      <hit-to>120</hit-to>
+                      <align-len>120</align-len>
+                      <gaps>0</gaps>
+                      <qseq>MCWKLVFGLPIKDGRCGHCWSFACRTWVKSCTCSITGPKFKQTFRILTTEKEFMDSGWDDAYCLIKMRYKIADYMESVTSLGQIKEEMCYLCWDGCVIWDKPLCSCKKWFPPLDVLRWCQ</qseq>
+                      <hseq>MCWKLVFGLPIKDGRCGACWSFACRTWVKSCSCSITGPKFKQTFRILTSEKEFMDSGWDDAYCLIKMRYKDADYMEYVTSLGQIKEEMCYLCWDGCVIWDKPLCSCKKWFPPLDVLRWCQ</hseq>
+                      <midline>MCWKLVFGLPIKDGRCG CWSFACRTWVKSC+CSITGPKFKQTFRILT+EKEFMDSGWDDAYCLIKMRYK ADYME VTSLGQIKEEMCYLCWDGCVIWDKPLCSCKKWFPPLDVLRWCQ</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+                <Hit>
+                  <num>3</num>
+                  <description>
+                    <HitDescr>
+                      <id>gnl|BL_ORD_ID|x050</id>
+                    </HitDescr>
+                  </description>
+                  <len>120</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>197.593</bit-score>
+                      <score>501</score>
+                      <evalue>1.62313e-71</evalue>
+                      <identity>100</identity>
+                      <positive>102</positive>
+                      <query-from>1</query-from>
+                      <query-to>120</query-to>
+                      <hit-from>1</hit-from>
+                      <hit-to>120</hit-to>
+                      <align-len>120</align-len>
+                      <gaps>0</gaps>
+                      <qseq>MCWKLVFGLPIKDGRCGHCWSFACRTWVKSCTCSITGPKFKQTFRILTTEKEFMDSGWDDAYCLIKMRYKIADYMESVTSLGQIKEEMCYLCWDGCVIWDKPLCSCKKWFPPLDVLRWCQ</qseq>
+                      <hseq>MCWKLGFGVPIWPGRCGHCWSKLCRTWVVSCTCPITGPKFNQTFRILRTEKEFMDSGWDDAYCLIKMRYKIADYMWSVQSLGQIKEPMHYLCWDGDVIWDKPLCACKVWQSRLDVLRWCQ</hseq>
+                      <midline>MCWKL FG+PI  GRCGHCWS  CRTWV SCTC ITGPKF QTFRIL TEKEFMDSGWDDAYCLIKMRYKIADYM SV SLGQIKE M YLCWDG VIWDKPLC+CK W   LDVLRWCQ</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+              </hits>
+              <stat>
+                <Statistics>
+                  <db-num>3</db-num>
+                  <db-len>360</db-len>
+                  <hsp-len>20</hsp-len>
+                  <eff-space>30000</eff-space>
+                  <kappa>0.041</kappa>
+                  <lambda>0.267</lambda>
+                  <entropy>0.14</entropy>
+                </Statistics>
+              </stat>
+            </Search>
+          </search>
+        </Results>
+      </results>
+    </Report>
+  </report>
+</BlastOutput2>
+</BlastXML2>

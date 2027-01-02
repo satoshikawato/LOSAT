@@ -97,7 +97,13 @@ fn a_volume_s_file_that_is_refused_is_opened_again() {
             ];
             let mut none = std::io::sink();
             run_makeblastdb(&argv, &mut records.as_bytes(), &mut none, &mut Vec::new()).unwrap();
-            let mut session = Compared::open(Program::Blastp, &[], text(&database));
+            // The index of the GIs is read for the lookup of a hit by its Seq-id, which BLASTP makes
+            // no more.
+            let program = match name {
+                "db.pni" => Program::Psiblast,
+                _ => Program::Blastp,
+            };
+            let mut session = Compared::open(program, &[], text(&database));
             session.formats = vec!["6", "0", "5", "11", "15", "7"];
             let file = dir.join(name);
             let [refused, given] =

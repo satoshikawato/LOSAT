@@ -1124,8 +1124,8 @@ pub(super) fn write_blastp_tax_report(
     warnings: Option<&mut QueryWarnings<'_>>,
     html: bool,
 ) -> Result<()> {
-    use crate::report::tax_report::{report_batch, write_report, TaxQuery};
-    let queries: Vec<TaxQuery<'_>> = hit_lists
+    use crate::report::tax_report::{name_joined_hits, report_batch, write_report, TaxQuery};
+    let mut queries: Vec<TaxQuery<'_>> = hit_lists
         .iter()
         .enumerate()
         .map(|(q_idx, hit_list)| TaxQuery {
@@ -1140,6 +1140,7 @@ pub(super) fn write_blastp_tax_report(
         })
         .collect();
     let (parsed, plain, loads) = tax_subjects(tab);
+    name_joined_hits(&mut queries, parsed);
     let holders = holder_tax_lines(&tab.subjects, &queries, None);
     let seen = TaxScopes {
         subjects: &tab.subjects,

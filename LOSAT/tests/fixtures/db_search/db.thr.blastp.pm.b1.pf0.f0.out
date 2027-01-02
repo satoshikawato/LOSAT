@@ -28,7 +28,7 @@ Length=190
 Sequences producing significant alignments:                          (Bits)  Value
 
 DUP00005.1 subject record                                             257     7e-94
-PIG:x001 Unknown                                                      153     5e-53
+PIG:x001 throwing record                                              153     5e-53
 
 
 >DUP00005.1 subject record
@@ -58,7 +58,21 @@ Query  61   KVRHFYKVALDRGMIWIRNMTAKSWPLQKGQCMQENRSRSYGRATHGHCDEIENFTTYIL  120
 Sbjct  61   KVRHFYKVALDRGMIWIRNMTAKSWPLQKGQCMQENRSRSYGRATHGHCDEIENFTTYIL  120
 
 
-Sequence with id PIG:x001 no longer exists in database...alignment skipped
+>PIG:x001 throwing record
+Length=120
+
+ Score = 153 bits (387),  Expect = 5e-53, Method: Compositional matrix adjust.
+ Identities = 70/70 (100%), Positives = 70/70 (100%), Gaps = 0/70 (0%)
+
+Query  121  RCRKHWDWYRQWCAADKKDLNTRPMSGSNSEQSPKYRHDSTIGDIPWWGLKWYEWDEVSW  180
+            RCRKHWDWYRQWCAADKKDLNTRPMSGSNSEQSPKYRHDSTIGDIPWWGLKWYEWDEVSW
+Sbjct  1    RCRKHWDWYRQWCAADKKDLNTRPMSGSNSEQSPKYRHDSTIGDIPWWGLKWYEWDEVSW  60
+
+Query  181  CLAWYFSYGQ  190
+            CLAWYFSYGQ
+Sbjct  61   CLAWYFSYGQ  70
+
+
 
 Lambda      K        H        a         alpha
    0.325    0.135    0.505    0.792     4.96 
@@ -76,10 +90,10 @@ Length=120
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-PIG:x001 other query                                                  254     3e-94
+PIG:x001 throwing record                                              254     3e-94
 
 
->PIG:x001 other query
+>PIG:x001 throwing record
 Length=120
 
  Score = 254 bits (650),  Expect = 3e-94, Method: Compositional matrix adjust.

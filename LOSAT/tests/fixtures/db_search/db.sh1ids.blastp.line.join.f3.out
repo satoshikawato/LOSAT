@@ -27,10 +27,11 @@ Length=65
                                                                       Score   Total  Query    E     Max
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
+AAA00001 t                                                            80.9     96.7   83%    6e-27  100%      
 BBB00002.1 other                                                      145      160    100%   6e-52  97%       
 AAA00001.1 holder                                                     135      151    100%   4e-48  94%       
 BBB00001.1 other                                                      134      134    100%   8e-48  92%       
-AAA00001.1 holder                                                     83.6     195    98%    2e-27  81%       
+AAA00001 t                                                            83.6     98.6   72%    2e-27  81%       
 
 
 

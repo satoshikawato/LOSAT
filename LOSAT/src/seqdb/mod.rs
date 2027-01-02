@@ -6347,7 +6347,7 @@ impl SeqDb {
     pub fn restore_reads(&self, mark: ReadsMark) {
         use std::sync::atomic::Ordering;
         (self.utf8_post.claimed).store(mark.utf8_claimed, Ordering::Relaxed);
-        *(self.utf8_post.answers.lock()).expect("the answers that posted") = mark.utf8_own_runs;
+        *(self.utf8_post.own_runs.lock()).expect("the own runs that posted") = mark.utf8_own_runs;
         self.scope_utf8_ended
             .store(mark.scope_utf8_ended, Ordering::Relaxed);
         *self

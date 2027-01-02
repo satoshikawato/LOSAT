@@ -22,8 +22,8 @@ use super::local_blast::{
 };
 use super::parts::Parts;
 use super::run::{
-    check_inputs, query_range_of, run_end, run_local, searched_queries, CallParts, CountingWriter,
-    Failed, HspRecord, QueryMessage, QueryRounds, QueryStats, RunEnd,
+    check_inputs, query_range_of, run_end, run_local, searched_queries, CountingWriter, Failed,
+    HspRecord, QueryMessage, QueryRounds, QueryStats, RunEnd,
 };
 use super::search::Search;
 use super::start::{CallStart, Opening, RunLog};
@@ -270,13 +270,12 @@ pub struct Batches<'a> {
     next_query: usize,
     /// Searched queries (non-skipped) in the batches before `next_query`, numbering `run_scopes`.
     searched_before: usize,
-    /// What the call gives in place of the inputs' own (`run::CallQueries`): the end of the query
-    /// records (a query of records of two readings that the subjects find as a record with other
-    /// contents; `Inputs::query_end`) and the scope of the ids (`Inputs::id_scope`).
-    call: CallParts,
-    /// Whether the end of the query records (`CallParts::end`, `Inputs::query_end`: blank lines or a
-    /// reader error) is still to come: in the batch that reads past the last record, or in a batch
-    /// of its own when the last batch reached its size.
+    /// The scope of the ids that the call gives in place of the inputs' own (`run::CallQueries`,
+    /// `Inputs::id_scope`).
+    scope: Option<Arc<crate::seqid::id_scope::IdScope>>,
+    /// Whether the end of the query records (`Inputs::query_end`: blank lines or a reader error) is
+    /// still to come: in the batch that reads past the last record, or in a batch of its own when
+    /// the last batch reached its size.
     end_pending: bool,
     hsps_before: usize,
     searched_one: bool,
@@ -310,14 +309,7 @@ pub struct Batches<'a> {
 /// TBLASTN, 10,002 for BLASTX and TBLASTX, and for BLASTN a size that follows the extensions of the
 /// batch before; one query for PSIBLAST, and for DELTABLAST with `-num_iterations` above 1),
 /// so the records of the batches, one after the other, are those of `run_collect` with a tabular
-/// format: the same HSPs, statistics, search messages and diagnostics, except that a later call
-/// of TBLASTN (the hits of the other programs are their own records) does not see the queries of
-/// the calls before, so it refuses a `-subject` record found as one of them (`-parse_deflines`, line
-/// RG-XT item X7-6), nor which database sequences those calls loaded: where two sequences of the
-/// database share an id, a later batch can have other HSPs or fail
-/// (`common::database::TaxdbRun::note_calls_before`). Against a database, without
-/// `-parse_deflines`, it may not recognise a sequence that has the id LOSAT generates for one of its
-/// queries (`lcl|Query_2`), and then does not refuse it.
+/// format: the same HSPs, statistics, search messages and diagnostics.
 ///
 /// A caller reports progress between batches (`Batch::query_indices`), and stops the search by not
 /// asking for the next batch. A batch that fails gives its error (`Error::Search`) and ends the
@@ -392,7 +384,7 @@ pub(super) fn run_batches_written_in<'a>(
             lengths,
             next_query: 0,
             searched_before: 0,
-            call: Default::default(),
+            scope: None,
             end_pending: false,
             hsps_before: 0,
             searched_one: false,
@@ -411,17 +403,16 @@ pub(super) fn run_batches_written_in<'a>(
     let log = start.take_log();
     // The batches' search writes the tabular format (`Batches::search_batch`), not the archive,
     // nor a query-anchored format, so the call makes no copies of the query records; the batches
-    // hold the end and the scope that the call gives them (`CallQueries`). A refusal ends the
-    // start as it ends `run`'s (`run::searches`).
-    let queries = match check_inputs(
+    // hold the scope that the call gives them (`CallQueries`). A refusal ends the start as it ends
+    // `run`'s (`run::searches`).
+    let scope = match check_inputs(
         search,
         inputs,
         &[crate::blastinput::app::output_format::TABULAR],
     ) {
-        Ok(queries) => queries,
+        Ok(queries) => queries.into_scope(),
         Err(refusal) => return Err(failed(refusal, start_messages)),
     };
-    let (inputs, call) = queries.into_parts(inputs);
     let lengths = query_lengths(inputs);
     // A PSSM query is one batch, whose size NCBI does not read (`BATCH_SIZE`; tblastn_app.cpp:
     // 208-221 reads it for a FASTA query only).
@@ -454,9 +445,8 @@ pub(super) fn run_batches_written_in<'a>(
         count,
         next_query: 0,
         searched_before: 0,
-        end_pending: inputs.query_file.is_none()
-            && !call.end.as_ref().unwrap_or(inputs.end()).is_input(),
-        call,
+        end_pending: inputs.query_file.is_none() && !inputs.end().is_input(),
+        scope,
         hsps_before: 0,
         searched_one: false,
         finished: false,
@@ -641,9 +631,8 @@ impl Batches<'_> {
         }
     }
 
-    /// How many queries the call searches (the records of the inputs, up to a query of records of
-    /// two readings that the call refuses, `run::CallQueries`; or the one sequence of a PSSM or
-    /// alignment file, `Inputs::pssm`, `Inputs::msa`): with `Batch::query_indices`, how far the
+    /// How many queries the call searches (the records of the inputs, or the one sequence of a PSSM
+    /// or alignment file, `Inputs::pssm`, `Inputs::msa`): with `Batch::query_indices`, how far the
     /// search is.
     pub fn query_count(&self) -> usize {
         self.lengths.len()
@@ -660,12 +649,6 @@ impl Batches<'_> {
     /// - `Batch::diagnostics` has that report's messages too: the warning of a taxonomy name
     ///   without a taxonomy database (`taxdb`), for example, or NCBI's messages about a title with
     ///   a character that is not printable, for each row that reads the definition line.
-    /// - The command line searches all queries in one run, a batch only its own. So, in `tblastn`
-    ///   (the other programs show every record as itself), a value in a batch after the first can
-    ///   differ where a database sequence has the generated id of a query
-    ///   (`Query_2`) or the id of another sequence, and `qcovs` and `qcovus` can be refused for a
-    ///   query that finds two sequences with matching ids, where only a later batch shows that they
-    ///   are copies of one record.
     /// - Two inputs that only a caller can make fail a batch: a taxonomy database whose super
     ///   kingdom holds a tab, where two columns may show it, and a query record with a tab in its id
     ///   beside a database title with a character that is not printable, where a column shows the id
@@ -773,12 +756,7 @@ impl Batches<'_> {
         reads_on: bool,
     ) -> Result<(Batch, bool), Error> {
         let ends_reading = reads_on && range.end == self.lengths.len();
-        let batch_query_end = self
-            .call
-            .end
-            .as_ref()
-            .or(self.inputs.query_end)
-            .filter(|_| ends_reading);
+        let batch_query_end = self.inputs.query_end.filter(|_| ends_reading);
         if ends_reading {
             self.end_pending = false;
         }
@@ -835,7 +813,7 @@ impl Batches<'_> {
             };
         self.searched_before += batch_searched;
         let call_inputs = Inputs {
-            id_scope: self.call.scope.as_ref().or(self.inputs.id_scope),
+            id_scope: self.scope.as_ref().or(self.inputs.id_scope),
             ..self.inputs
         };
         let inputs = match self.inputs.query_file {

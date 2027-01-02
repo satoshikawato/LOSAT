@@ -827,10 +827,10 @@ fn tools_refuse_self_referencing_logfile() {
 // Line WQA D26 round 1: a name that the run cannot open is the run's log, as NCBI writes it. The
 // mask column of a masked database is read with `-db_soft_mask` only, the id-lookup files with an
 // id list or a taxonomy option, an id index only where the volume has both files of its pair (line
-// WQA D41: the lookups of the ids that the database holds; `blastn`, `blastp`, `rpsblast` and
-// `tblastx` look no id of a hit up), the RPS files by `rpsblast` and `rpstblastn`: a plain
-// `blastn` or `blastp` search of a database made without `-parse_seqids` may name them as its
-// `-logfile` (the refusals with the option are the tests above).
+// WQA D41: the lookups of the ids that the database holds; no search looks an id of a hit up,
+// `rpstblastn` those of the profiles that it leaves out), the RPS files by `rpsblast` and
+// `rpstblastn`: a plain `blastn` or `blastp` search of a database made without `-parse_seqids` may
+// name them as its `-logfile` (the refusals with the option are the tests above).
 #[test]
 fn database_files_that_the_run_cannot_open_are_the_log() {
     let dir = fresh_dir("d26-unopened");
@@ -921,13 +921,43 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
             name,
         );
     }
-    // psiblast reads each hit's own record by ordinal id, so it opens no GI index.
+    // The searches write each hit with its own record and look no id up, so the GI index of a
+    // database that has one is the run's log too: the report is the one without `-logfile`, and the
+    // index's bytes stay, with the run's message behind them in tblastx as in a log of its own (the
+    // messages of a tblastn run go to standard error, with `-logfile` too).
     ok(
         &[
             "psiblast", "-query", "prot.fa", "-db", "gp", "-outfmt", "6", "-logfile", "gp.pnd",
         ],
         "gp.pnd",
     );
+    fs::write(dir.join("gd.faa"), b">p1\nMRTXLASXLASXLASXLASX\n").unwrap();
+    for (program, query) in [("tblastn", "gd.faa"), ("tblastx", "in.fa")] {
+        let run = |log: Option<&str>| {
+            let mut args = vec![program, "-query", query, "-db", "gd", "-outfmt", "6"];
+            args.extend(["-evalue", "1000", "-seg", "no", "-window_size", "0"]);
+            // For the message "Examining 5 or more matches is recommended".
+            args.extend(["-max_target_seqs", "1"]);
+            args.extend(log.iter().flat_map(|log| ["-logfile", *log]));
+            let out = run_in(&dir, &args, &[]);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(0), "{program} {log:?}: {stderr}");
+            let logged = program == "tblastx" && log.is_some();
+            assert_eq!(out.stderr.is_empty(), logged, "{program} {log:?}: {stderr}");
+            out.stdout
+        };
+        let plain = run(None);
+        let rows = String::from_utf8_lossy(&plain);
+        assert!(rows.contains("AB000001.1"), "{program}: {rows}");
+        let own_log = format!("{program}.log");
+        assert!(run(Some(&own_log)) == plain, "{program} -logfile {own_log}");
+        let message = fs::read(dir.join(&own_log)).unwrap();
+        assert_eq!(message.is_empty(), program == "tblastn", "{program}");
+        let before = fs::read(dir.join("gd.nnd")).unwrap();
+        assert!(run(Some("gd.nnd")) == plain, "{program} -logfile gd.nnd");
+        let after = fs::read(dir.join("gd.nnd")).unwrap();
+        assert!(after == [before, message].concat(), "{program}: gd.nnd");
+    }
     // The RPS files belong to the RPS searches; the IPG index needs `-ipglist`; pd has no GI index.
     for name in ["pd.rps", "pd.loo", "pd.aux", "pd.freq", "pd.ppd", "pd.pnd"] {
         ok(
@@ -937,8 +967,8 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
             name,
         );
     }
-    // The files that the same searches do open stay refused, and for `tblastn` the GI index of a
-    // database that has one (line WQA D41: the lookups of the ids that the database holds open the id indexes
+    // The files that the same searches do open stay refused, and for `blastdbcheck` the GI index of
+    // a database that has one (line WQA D41: the lookups of the ids that the database holds open the id indexes
     // whose two files the volume has; for a `-logfile` that names a file of a pair, by what the
     // headers hold, DECISIONS 163).
     for (args, name) in [
@@ -956,7 +986,13 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
         ),
         (
             [
-                "tblastn", "-query", "prot.fa", "-db", "gd", "-logfile", "gd.nnd",
+                "blastdbcheck",
+                "-db",
+                "gd",
+                "-dbtype",
+                "nucl",
+                "-logfile",
+                "gd.nnd",
             ],
             "gd.nnd",
         ),
@@ -1692,6 +1728,24 @@ fn windowmasker_fa_list_entries_are_refused() {
     assert_eq!(snapshot(&entry), entry_snap, "m.fa changed");
     assert!(dir.join("c.out").exists(), "c.out not written");
 
+    // `-`, also as the default of `-in`, is the file of that name: the counts do not read the
+    // standard input.
+    let dash = dir.join("-");
+    fs::write(&dash, NUCL_FASTA).unwrap();
+    let before = snapshot(&dash);
+    for more in [vec![], vec!["-in", "m.fa,-"], vec!["-fa_list", "true"]] {
+        let words = [
+            "windowmasker",
+            "-mk_counts",
+            "-out",
+            "d.out",
+            "-logfile",
+            "./-",
+        ];
+        let out = run_in(&dir, &[&words[..], &more].concat(), &[]);
+        assert_refused_and_unchanged(&out, &[(&dash, &before)], &format!("-mk_counts {more:?}"));
+    }
+
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -1921,6 +1975,115 @@ fn a_logfile_that_is_an_input_is_refused_below_a_folder_that_the_user_may_not_se
             .unwrap()
             .success());
         assert_refused_and_unchanged(&out, &[(&input, &before)], words);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1019-1034
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1803
+// The names of `-in` end at a space and at a double quote, not at a tab, and no name joins a quoted
+// part with the text beside it: `a"b c"` is the files `a` and `b c`.
+#[test]
+fn a_logfile_that_is_one_of_the_split_input_names_is_refused() {
+    let dir = fresh_dir("split-names");
+    let fasta = |name: &str| format!(">from_{name}\n{}", "MKTLLLTLVVVTIVCLDLGYTLKGSQ\n");
+    // `-in`, the files that the build reads, and a file beside them that is no input.
+    let mut rows = vec![
+        ("a b", vec!["a", "b"], "a b"),
+        ("\"a b\" c", vec!["a b", "c"], "a"),
+        ("a\"b c\"", vec!["a", "b c"], "ab c"),
+        ("\"b c\"a", vec!["b c", "a"], "b ca"),
+    ];
+    // Windows allows no tab in a file's name.
+    if cfg!(unix) {
+        rows.push(("a\tb", vec!["a\tb"], "a"));
+    }
+    for (input, read, beside) in rows {
+        for name in read.iter().chain([&beside]) {
+            fs::write(dir.join(name), fasta(name)).unwrap();
+        }
+        let before: Vec<_> = read.iter().map(|name| snapshot(&dir.join(name))).collect();
+        let run = |log: &str| {
+            let words = ["makeblastdb", "-in", input, "-dbtype", "prot", "-out", "o"];
+            run_in(&dir, &[&words[..], &["-logfile", log]].concat(), &[])
+        };
+        for (name, before) in read.iter().zip(&before) {
+            let label = format!("-in {input:?} -logfile {name:?}");
+            assert_refused_and_unchanged(&run(name), &[(&dir.join(name), before)], &label);
+        }
+        let label = format!("-in {input:?} -logfile {beside:?}");
+        let out = run(beside);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{label}: {stderr}");
+        let log = String::from_utf8_lossy(&fs::read(dir.join(beside)).unwrap()).into_owned();
+        let added = log.matches("added 1 sequences").count();
+        assert_eq!(added, read.len(), "{label}: {log}");
+        for (name, before) in read.iter().zip(&before) {
+            assert_eq!(&snapshot(&dir.join(name)), before, "{label}: {name:?}");
+            fs::remove_file(dir.join(name)).unwrap();
+        }
+        fs::remove_file(dir.join(beside)).unwrap();
+    }
+    // `-` is the standard input as the first name only, and then no other name is read.
+    for name in ["a", "-"] {
+        fs::write(dir.join(name), fasta("file")).unwrap();
+    }
+    let dash = (dir.join("-"), snapshot(&dir.join("-")));
+    let words = |input, log| {
+        let words = ["makeblastdb", "-in", input, "-dbtype", "prot", "-out", "o"];
+        [&words[..], &["-title", "t", "-logfile", log]].concat()
+    };
+    let out = run_in(&dir, &words("a -", "./-"), &[]);
+    assert_refused_and_unchanged(&out, &[(&dash.0, &dash.1)], "-in 'a -' -logfile ./-");
+    let mut command = Command::new(BIN);
+    let out = in_dir(&mut command, &dir)
+        .args(words("- a", "a"))
+        .stdin(fs::File::open(&dash.0).unwrap())
+        .output()
+        .expect("failed to execute losat");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "-in '- a' -logfile a: {stderr}");
+    let log = String::from_utf8_lossy(&fs::read(dir.join("a")).unwrap()).into_owned();
+    assert_eq!(log.matches("added 1 sequences").count(), 1, "{log}");
+    // Where the name is a database's, `-` is not the standard input: the look-up finds `./-.pin`
+    // or `./-.nin`, also for the default of `-in`.
+    for (dbtype, index) in [("prot", "-.pin"), ("nucl", "-.nin")] {
+        let build = [
+            "makeblastdb",
+            "-in",
+            "./-",
+            "-dbtype",
+            dbtype,
+            "-out",
+            "./-",
+        ];
+        let letters = if dbtype == "prot" {
+            "MKTLLLTLVV"
+        } else {
+            "ACGTTGCATA"
+        };
+        fs::write(dir.join("-"), format!(">s\n{}\n", letters.repeat(6))).unwrap();
+        assert_eq!(run_in(&dir, &build, &[]).status.code(), Some(0));
+        let (path, log) = (dir.join(index), format!("./{index}"));
+        let before = snapshot(&path);
+        let mut lines = vec![
+            format!("makeblastdb -in - -input_type blastdb -dbtype {dbtype} -out o -title t"),
+            format!("makeblastdb -input_type blastdb -dbtype {dbtype} -out o -title t"),
+            format!("blastdb_aliastool -seqid_file_in a -seqid_db - -seqid_dbtype {dbtype}"),
+        ];
+        lines.extend(if dbtype == "prot" {
+            vec!["segmasker -infmt blastdb".to_string()]
+        } else {
+            vec![
+                "dustmasker -infmt blastdb".to_string(),
+                "windowmasker -mk_counts -infmt blastdb".to_string(),
+                "blastn -query a -subject a -filtering_db -".to_string(),
+            ]
+        });
+        for line in &lines {
+            let words: Vec<_> = line.split(' ').chain(["-logfile", &log]).collect();
+            assert_refused_and_unchanged(&run_in(&dir, &words, &[]), &[(&path, &before)], line);
+        }
     }
     let _ = fs::remove_dir_all(&dir);
 }

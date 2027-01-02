@@ -1257,17 +1257,12 @@ fn check_outfmts(
 /// without what the run of an imported strategy writes before its inputs. So does the reader's
 /// refusal of two subject records of one Seq-id under `-parse_deflines` (`Error::Search`,
 /// `input::subject_pair`), which records of two readings may join; two of one weak family pass,
-/// whatever the formats: the search refuses a pair with an untitled record in the formats that make
-/// titles (`query_batch::SubjectFinds::resolve`), in the scope that the call gives
-/// (`CallQueries::scope`).
+/// whatever the formats: the search shows each as itself.
 /// Records that pass are searched as the query records it gives (`CallQueries`). Records that carry
 /// the ids of a reading (`Inputs::id_scope`) of which one is not that reading's, as a subject or a
 /// query that another reading's gave (`InputRecords::subject`, `InputRecords::query`), are searched
-/// in the ids of the call's own reading of them all (`call_reading`), where the search writes or
-/// refuses the finds as the command line does for the same records in one file. Without the ids of
-/// any reading (`Inputs::new`), a query that the subjects find as a record with other contents ends
-/// the queries, except in the programs whose hits are their own records
-/// (`input::hits_are_own_records`). A query that is one record with a subject carries that mark in a
+/// in the ids of the call's own reading of them all (`call_reading`), as the command line searches
+/// the same records in one file. A query that is one record with a subject carries that mark in a
 /// call of a query-anchored format (outfmt 1 to 4), as in one reading of both.
 pub(super) fn check_inputs(
     search: &Search,
@@ -1335,20 +1330,10 @@ pub(super) fn check_inputs(
 /// carry, the records and the scope as the call's reading of them gives them (`CallReading`), as one
 /// reading of both gives them.
 ///
-/// Where it refuses a query of records without the ids of a reading (`left_reading`) that the
-/// subjects find as a record with other contents (`input::subject_find_end`), the records before
-/// it, which end with that refusal as with a reader's error on it (`QueryEnd::Error`, the end of
-/// the records of `read_input_records` whose reader failed on a query). The search meets it where
-/// the command line's batches meet a query that the reader refuses: after the checks of the options
-/// and of the formats, which NCBI's application makes before it reads the first query (its refusal
-/// of `-outfmt 17` of a program other than BLASTN comes first, as on LOSAT's command line), and
-/// after the reports of the query batches before its batch, which is not searched (line RG-XT item
-/// lib-refusal-order-fmt).
-///
-/// Where it finds a query (before such a refusal) that is one record with a subject which its own
-/// reading did not mark (one reading of the queries and another of the subjects: neither had
-/// records of the other role), or one that its reading marked and that is not one with a subject of
-/// the call (whose subject another replaced), copies of them with the call's mark
+/// Where it finds a query that is one record with a subject which its own reading did not mark (one
+/// reading of the queries and another of the subjects: neither had records of the other role), or
+/// one that its reading marked and that is not one with a subject of the call (whose subject
+/// another replaced), copies of them with the call's mark
 /// (`BelievedIds::shared`), as one reading of both gives them (`reader::add_to_id_scope`). The mark
 /// changes only the reports of the query-anchored formats (outfmt 1 to 4, which stack the subject's
 /// rows on the query's or refuse the section that NCBI BLAST+ aborts on; BLASTX's
@@ -1359,11 +1344,8 @@ pub(super) fn check_inputs(
 /// None of these, and no allocation, in every other call.
 #[derive(Debug, Default)]
 pub(super) struct CallQueries {
-    /// The number of the queries before the refused query, and the end that the refusal gives
-    /// them; `None`: the caller's records and their end.
-    end: Option<(usize, super::input::QueryEnd)>,
-    /// Copies of the query records (before the refused query) with the call's marks of one record
-    /// with a subject; `None`: the caller's records.
+    /// Copies of the query records with the call's marks of one record with a subject; `None`: the
+    /// caller's records.
     marked: Option<Vec<FastaRecord>>,
     /// The scope that the search takes in place of the inputs' (`CallReading::scope`); `None`: the
     /// inputs'.
@@ -1372,17 +1354,16 @@ pub(super) struct CallQueries {
 
 impl CallQueries {
     /// The query records of a call of the formats `numbers` whose queries `query` the call's
-    /// reading `reading` ends or marks.
+    /// reading `reading` marks.
     fn new(query: &[FastaRecord], reading: CallReading, numbers: &[i32]) -> Self {
-        let CallReading { end, marks, scope } = reading;
-        let searched = end.as_ref().map_or(query, |(count, _)| &query[..*count]);
-        let marked = Self::marked(searched, &marks, numbers);
-        Self { end, marked, scope }
+        let CallReading { marks, scope } = reading;
+        let marked = Self::marked(query, &marks, numbers);
+        Self { marked, scope }
     }
 
     /// Copies of the query records `query` of a call of the formats `numbers`, with the marks
-    /// `marks` (`CallReading::marks`; those past `query`, after a refused query, are not searched),
-    /// where there are some and a format is query-anchored; none otherwise.
+    /// `marks` (`CallReading::marks`), where there are some and a format is query-anchored; none
+    /// otherwise.
     fn marked(
         query: &[FastaRecord],
         marks: &[QueryMark],
@@ -1392,7 +1373,6 @@ impl CallQueries {
             FLAT_QUERY_ANCHORED_NO_IDENTITIES, QUERY_ANCHORED_IDENTITIES,
         };
         let anchored = QUERY_ANCHORED_IDENTITIES..=FLAT_QUERY_ANCHORED_NO_IDENTITIES;
-        let marks = &marks[..marks.partition_point(|&(index, _)| index < query.len())];
         if marks.is_empty() || !numbers.iter().any(|number| anchored.contains(number)) {
             return None;
         }
@@ -1416,68 +1396,41 @@ impl CallQueries {
         records
     }
 
-    /// `inputs` with these query records, their end and the scope in place of the caller's, where
-    /// the call gives them.
+    /// `inputs` with these query records and the scope in place of the caller's, where the call
+    /// gives them.
     pub(super) fn of<'a>(&'a self, inputs: Inputs<'a>) -> Inputs<'a> {
-        let inputs = Inputs {
+        Inputs {
+            query: self.marked.as_deref().unwrap_or(inputs.query),
             id_scope: self.scope.as_ref().or(inputs.id_scope),
             ..inputs
-        };
-        let query = self.marked.as_deref().unwrap_or(inputs.query);
-        match &self.end {
-            Some((count, end)) => Inputs {
-                query: &query[..*count],
-                query_end: Some(end),
-                ..inputs
-            },
-            None => Inputs { query, ..inputs },
         }
     }
 
-    /// `inputs` with these query records, and the end and the scope that the call gives in place of
-    /// theirs (`of`), for the batches of `run_batches`, which hold both. Their search writes the
-    /// tabular format, which reads no mark of one record with a subject (the call made no copies).
-    pub(super) fn into_parts<'a>(self, inputs: Inputs<'a>) -> (Inputs<'a>, CallParts) {
+    /// The scope that the call gives in place of its inputs' (`None`: the inputs'), for the batches
+    /// of `run_batches`, which hold it. Their search writes the tabular format, which reads no mark
+    /// of one record with a subject (the call made no copies).
+    pub(super) fn into_scope(self) -> Option<Arc<crate::seqid::id_scope::IdScope>> {
         debug_assert!(self.marked.is_none(), "copies of a tabular search");
-        let (count, end) = self.end.unzip();
-        let inputs = Inputs {
-            query: &inputs.query[..count.unwrap_or(inputs.query.len())],
-            ..inputs
-        };
-        let scope = self.scope;
-        (inputs, CallParts { end, scope })
+        self.scope
     }
-}
-
-/// What a call gives in place of its inputs' (`CallQueries::into_parts`); `None`: the inputs'.
-#[derive(Default)]
-pub(super) struct CallParts {
-    /// The end of the query records.
-    pub(super) end: Option<super::input::QueryEnd>,
-    /// The scope of the ids that the search takes.
-    pub(super) scope: Option<Arc<crate::seqid::id_scope::IdScope>>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
 // `IdScope::add_record`: the scope finds a subject's id among the queries)
 /// The call's reading of the records of `inputs`, searched without the ids of a reading
-/// (`check_inputs`), as one reading of both reads them (`call_reading`): `read_inputs`' refusal
-/// (`input::subject_find_end`, the search's program's words) of the first query that the subjects
-/// find as a record with other contents, with the number of the queries before it, where it ends
-/// them (none where the program's hits are their own records), and the queries that it marks as one
-/// record with a subject and their own reading did not (`CallReading`); none where the ids of the
-/// subjects find no query
-/// (`pssm_search::scope_of_subjects`): the ordinary call ends there. `paired`: two subjects are of
-/// one weak family (`input::subject_pair`), which the search judges in the scope of the subjects,
-/// or where they find a query, in the scope of the reading of the queries searched
-/// (`CallReading::scope`), as the command line judges a query of a later batch.
+/// (`check_inputs`), as one reading of both reads them (`call_reading`): the queries that it marks
+/// as one record with a subject and their own reading did not (`CallReading`); none where the ids
+/// of the subjects find no query: the ordinary call ends there.
+/// `paired`: two subjects are of one weak family (`input::subject_pair`), which the scope of the
+/// call notes: that of the subjects, or where they find a query, that of the reading of both
+/// (`CallReading::scope`).
 #[inline(never)]
 fn left_reading(search: &Search, inputs: Inputs<'_>, paired: bool) -> CallReading {
     use crate::seqid::id_scope::Collision;
-    let Some(subjects) = crate::algorithm::pssm_search::scope_of_subjects(true, inputs.subject)
-    else {
-        return CallReading::default();
-    };
+    let subjects = crate::seqid::id_scope::IdScope::new();
+    for believed in inputs.subject.iter().filter_map(FastaRecord::believed) {
+        subjects.add_record(&believed.ids, None, "subject");
+    }
     let found = inputs
         .query
         .iter()
@@ -1493,22 +1446,7 @@ fn left_reading(search: &Search, inputs: Inputs<'_>, paired: bool) -> CallReadin
             ..CallReading::default()
         };
     }
-    // The queries before the refused one are read again without it and those after it, so that the
-    // scope and the marks are of the queries searched. The refusal compares a query with the
-    // subjects alone, so that second reading refuses none.
-    let (program, mut inputs, mut end) = (search.program(), inputs, None);
-    loop {
-        let reading = call_reading(program, inputs, paired);
-        let refused = reading
-            .scope
-            .as_deref()
-            .and_then(|scope| super::input::subject_find_end(scope, program, inputs.query));
-        let Some((at, refusal)) = refused else {
-            return CallReading { end, ..reading };
-        };
-        inputs.query = &inputs.query[..at];
-        end = Some((at, refusal));
-    }
+    call_reading(search.program(), inputs, paired)
 }
 
 /// The mark of a query (its index) in a call: whether it is one record with a subject.
@@ -1517,13 +1455,6 @@ type QueryMark = (usize, Option<crate::seqid::id_scope::SharedRecord>);
 /// What one reading of the records of a call finds (`call_reading`).
 #[derive(Default)]
 struct CallReading {
-    /// `read_inputs`' refusal (`input::subject_find_end`) of the first query that the subjects
-    /// find as a record with other contents, as `read_inputs` finds it in one reading of them
-    /// (`refuse_subject_finds`), with the number of the queries before it: the scope's answer for
-    /// the query's ids after the reading (`IdScope::collision`), so a later query of the ids of a
-    /// query that is one record with a subject is not refused either. For records without the ids of
-    /// a reading only (`left_reading`): the search resolves the finds of the others in `scope`.
-    end: Option<(usize, super::input::QueryEnd)>,
     /// The queries (ascending) whose mark of one record with a subject (`BelievedIds::shared`) is
     /// not the one that the scope gave as it read them (`IdScope::add_record`:
     /// `Collision::shared`), which the reader of one reading gives (`reader::add_to_id_scope`), and
@@ -1605,7 +1536,6 @@ fn call_reading(program: Program, inputs: Inputs<'_>, paired: bool) -> CallReadi
         scope.note_subject_pair();
     }
     CallReading {
-        end: None,
         marks,
         scope: Some(Arc::new(scope)),
     }
@@ -1624,11 +1554,8 @@ fn call_reading(program: Program, inputs: Inputs<'_>, paired: bool) -> CallReadi
 /// before its inputs (`strategy::before_inputs`): the import's warnings, to `diagnostics`, and the
 /// errors that come before the refusal of a value here (`-query_loc`'s, the `-out` file's, which
 /// `open` makes, and an earlier format's), which are then the call's. The call's own refusal of its
-/// records ends it here, without those lines (`check_inputs`). A query that the subjects find as a
-/// record with other contents is refused in the search's run, which meets the end of the query
-/// records that `CallQueries` gives after what the run writes after its database arguments
-/// (`strategy::after_database`: the index arguments' error, the warnings of the options that the
-/// strategy replaces). A search that goes on writes the lines before its inputs in its run.
+/// records ends it here, without those lines (`check_inputs`). A search that goes on writes the
+/// lines before its inputs in its run.
 fn searches(
     search: &Search,
     inputs: Inputs<'_>,
@@ -2203,8 +2130,7 @@ impl SharedRecords {
 /// or the length of the `-query_loc` interval as given; `slen` is the record's, or the database
 /// sequence's (`database_subjects`, which the hit list's subject numbers index), or, where the
 /// reports write the subject with another sequence's record (`found_subjects`: a query that the
-/// scope finds for the subject, or, for tblastn with query batches, a holder of the query's batch
-/// alone), that record's, with its id, as the tables write them.
+/// scope finds for the subject), that record's, with its id, as the tables write them.
 ///
 /// `query_base` is the searched query that the hit list numbers 0: a round of psiblast searches
 /// one query (`parts::Parts`), a search without rounds numbers the searched queries (0).

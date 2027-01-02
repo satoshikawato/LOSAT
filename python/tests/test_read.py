@@ -356,13 +356,15 @@ def test_records_of_other_options_are_refused(tmp_path):
 def test_one_reading_and_two_with_parse_deflines(tmp_path, command_line):
     # A subject of the query's id and other letters: the command line searches it, and so does a
     # search of the records of one reading. Each hit is written as its own record, so the records of
-    # two readings are searched too; tblastn, which still finds the query in the subject, refuses
-    # them.
+    # two readings are searched too, and alike.
     paths = tmp_path / "query.faa", tmp_path / "subject.faa"
     paths[0].write_text(f">lcl|a one\n{PROTEIN}\n")
-    paths[1].write_text(f">lcl|a two\n{PROTEIN}MKV\n>lcl|b\n{PROTEIN}\n")
-    inputs = tuple(Sequences.from_fasta(path) for path in paths)
-    for program in ("blastp", "psiblast"):
+    protein = f">lcl|a two\n{PROTEIN}MKV\n>lcl|b\n{PROTEIN}\n"
+    # The codons of the query's first residues.
+    nucleotide = ">lcl|a two\nATGAAAACCGCGTATATTGCGAAACAGCGTCAGATTAGC\n"
+    for program, subject in (("blastp", protein), ("psiblast", protein), ("tblastn", nucleotide)):
+        paths[1].write_text(subject)
+        inputs = tuple(Sequences.from_fasta(path) for path in paths)
         search = Search(program, parse_deflines=True)
         stdout, _ = command_line(program, *map(str, paths), ["-parse_deflines", "-outfmt", "6"])
         read = search.read(*inputs)
@@ -371,11 +373,6 @@ def test_one_reading_and_two_with_parse_deflines(tmp_path, command_line):
         assert outcome.reports[0].bytes == stdout != b""
         for records in ((read.query, inputs[1]), (search.read(inputs[0]).query, read.subject)):
             assert search.run(*records, outfmt="6").reports[0].bytes == stdout
-    inputs = inputs[0], Sequences.from_text(">lcl|a two\nATGAAAACCGCGTATATTGCGAAACAGCGTCAGATTAGC\n")
-    tblastn = Search("tblastn", parse_deflines=True)
-    read = tblastn.read(*inputs)
-    for records in ((read.query, inputs[1]), (tblastn.read(inputs[0]).query, read.subject)):
-        assert type(error_of(lambda: tblastn.run(*records, outfmt="6"))) is SearchError
 
 
 def test_what_a_search_does_not_take():

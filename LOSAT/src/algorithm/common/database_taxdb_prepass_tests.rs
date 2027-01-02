@@ -3419,7 +3419,7 @@ fn only_blast_xml_keeps_its_scope_across_the_batches() {
 }
 
 /// XML2 and JSON written beside a run's first format share the run's taxonomy handle, its texts of
-/// opening and its warning of a short taxdb.btd, each given once, and `calls_before`.
+/// opening and its warning of a short taxdb.btd, each given once.
 #[test]
 fn xml2_beside_the_first_format_repeats_no_text_of_the_run() {
     let cwd = empty_cwd("sep_xml2_shared");
@@ -3565,7 +3565,7 @@ fn copy_reads_read_each_own_record_once_as_its_first_copy() {
     assert_eq!(reads(&[3, 1, 2, 0], CopyReads::AtHit), [1, 0]);
     assert_eq!(reads(&[3, 0, 2], CopyReads::AtHit), [3, 0, 2]);
     assert_eq!(reads(&[3, 1, 2, 0], CopyReads::Each), [3, 1, 2, 0]);
-    // BLASTN's XML and JSON read a `Hit` at its first subject in the hit list.
+    // BLASTP's XML and JSON read a `Hit` at its first subject in the hit list.
     let loads = HitLoads::default();
     let at_first = one_by_one_query_reads(
         [3, 1, 2],
@@ -4315,9 +4315,8 @@ fn only_a_query_found_by_the_id_itself_takes_a_subject_from_the_prefetch() {
     assert_eq!(text(&[]), written);
 }
 
-/// A subject that is its own record (`ParsedSubject::into_own`: the hits of every program but
-/// PSIBLAST, DELTABLAST and TBLASTN) is never taken from the prefetch's loads by a query that holds
-/// its id: its load reads the record itself and writes its text of the damaged taxonomy database, as
+/// A subject that is its own record (`ParsedSubject::into_own`: the hits of every search program)
+/// is never taken from the prefetch's loads by a query that holds its id: its load reads the record itself and writes its text of the damaged taxonomy database, as
 /// where no query has the id (the fixture and the queries of `only_a_query_found_by_the_id_itself_takes_a_subject_from_the_prefetch`;
 /// NCBI 2.17.0 blastp with other ids for the query and the hit writes the text, review 2 of PR 2709,
 /// N1, 2027-01-01).
@@ -4363,7 +4362,7 @@ fn a_subject_that_is_its_own_record_is_not_taken_from_the_prefetch_by_a_query() 
         String::from_utf8(posts.text()).unwrap()
     };
     let written = "Error: [blastp] Error: Tax database file has wrong magic number.\n";
-    // The control: the other program's subject is taken by the query of its id.
+    // The control: a subject that is not marked as its own record is taken by the query of its id.
     assert_eq!(
         text(&parsed[named as usize], &["sp|P0C000|NAMEA_HUMAN"]),
         ""

@@ -20,7 +20,7 @@ Length=150
 Sequences producing significant alignments:                          (Bits)  Value
 
 ptitle 3 of the protein set                                           154     5e-53
-NM_100001.1 Unknown                                                   139     2e-47
+NM_100001.1 ptitle 1 of the protein set                               139     2e-47
 NM_100001.1 stitle holder of 140 letters, the last 45 reversed        80.1    4e-24
 ptitle 2 of the protein set                                           16.9    0.65 
 ptitle 4 of the protein set                                           16.5    0.81 
@@ -42,20 +42,20 @@ Query  61   VDQKRCQKDNTMTNPCMEPR  80
 Sbjct  331  QDQKRAQKDNTMTNPCAEPR  390
 
 
->NM_100001.1 stitle holder of 140 letters, the last 45 reversed
+>NM_100001.1 ptitle 1 of the protein set
 Length=420
 
  Score = 139 bits (351),  Expect = 2e-47, Method: Compositional matrix adjust.
- Identities = 36/70 (51%), Positives = 42/70 (60%), Gaps = 0/70 (0%)
+ Identities = 66/70 (94%), Positives = 66/70 (94%), Gaps = 0/70 (0%)
  Frame = +1
 
 Query  81   NGLSTTRPWGRQQEGHWGRPAYCWYRIRDYMHNAIESEHVLPKKKGPDESRMAQKMDDNP  140
-            NGLSTTRPWGRQQEGHWGRPAYCW RIRDYMHNAI         +     R++   + + 
-Sbjct  181  NGLSTTRPWGRQQEGHWGRPAYCWDRIRDYMHNAIHDFPTDKDDEIAKGFRVSYLPNRDM  360
+            NGLSTTRPWGRQQEGHWGRPAYCW RIRDYMHNAIESEHVL KKKGPDESR AQKMD NP
+Sbjct  181  NGLSTTRPWGRQQEGHWGRPAYCWDRIRDYMHNAIESEHVLEKKKGPDESREAQKMDRNP  360
 
 Query  141  LYSVRFGKAI  150
-              + R     
-Sbjct  361  KQAERSEDPG  390
+            LYSVRFGKAI
+Sbjct  361  LYSVRFGKAI  390
 
 
 >NM_100001.1 stitle holder of 140 letters, the last 45 reversed
@@ -112,8 +112,8 @@ Length=300
 Sequences producing significant alignments:                          (Bits)  Value
 
 NM_100001.1 stitle holder of 140 letters, the last 45 reversed        135     1e-43
-NM_100001.1 stitle holder of 140 letters, the last 45 reversed        135     1e-43
-NM_100000.1 Unknown                                                   132     2e-42
+NM_100001.1 ptitle 1 of the protein set                               135     1e-43
+NM_100000.1 ptitle 0 of the protein set                               132     2e-42
 ptitle 3 of the protein set                                           129     2e-41
 ptitle 4 of the protein set                                           117     9e-37
 ptitle 2 of the protein set                                           116     2e-36
@@ -144,7 +144,7 @@ Query  110  PNGLSTSRPWG  120
 Sbjct  209  PHGRVVDRPFG  177
 
 
->NM_100001.1 stitle holder of 140 letters, the last 45 reversed
+>NM_100001.1 ptitle 1 of the protein set
 Length=420
 
  Score = 135 bits (339),  Expect = 1e-43, Method: Compositional matrix adjust.
@@ -169,7 +169,22 @@ Query  110  PNGLSTSRPWG  120
 Sbjct  209  PHGRVVDRPFG  177
 
 
-Sequence with id NM_100000 no longer exists in database...alignment skipped
+>NM_100000.1 ptitle 0 of the protein set
+Length=420
+
+ Score = 132 bits (332),  Expect = 2e-42, Method: Compositional matrix adjust.
+ Identities = 62/67 (93%), Positives = 62/67 (93%), Gaps = 0/67 (0%)
+ Frame = +1
+
+Query  1    MDIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIG  60
+            MDIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIG
+Sbjct  1    MDIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIG  180
+
+Query  61   WDQHNLN  67
+              Q   N
+Sbjct  181  CFQSTQN  201
+
+
 >ptitle 3 of the protein set
 Length=420
 

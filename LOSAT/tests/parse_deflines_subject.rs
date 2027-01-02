@@ -12,8 +12,8 @@
 //! title, and a subject's accession without a version is one sequence with the query's version of
 //! it (probe `DI7/ws/pd_sub.py`, 2026-11-01; the other way, the subject is
 //! itself: fix round 1 of line RG-X item X7-1w). A record given as both query and subject is
-//! searched, except where NCBI stops (TBLASTN; probe `DI7/ws/pd_self.py`, DECISIONS 15,
-//! 19). BLASTN, BLASTP, BLASTX (where NCBI stops too) and TBLASTX show each subject as its own record,
+//! searched, except where NCBI stops (BLASTX and TBLASTN; probe `DI7/ws/pd_self.py`, DECISIONS 15,
+//! 19). LOSAT's BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX show each subject as its own record,
 //! whatever query or subject has its id (line RG-ID). Outfmt 0 draws its masks at the first row whose
 //! Seq-id matches the mask's and whose range meets it, as NCBI does (line RG-KB item 12d,
 //! 2026-11-29). The reports that NCBI writes as LOSAT
@@ -126,19 +126,7 @@ fn run_with(
 /// message, before any byte of outfmt `outfmt`. A protein accession (`NP_`) on nucleotide letters
 /// reads identically across programs, so one name serves every program.
 fn refused(tag: &str, queries: &[&str], subjects: &[&str], outfmt: &str, expected: &str) {
-    refused_by(&PROGRAMS, tag, queries, subjects, outfmt, expected);
-}
-
-/// `refused` by the programs `programs` (of `PROGRAMS`) alone.
-fn refused_by(
-    programs: &[(&str, &str, &str)],
-    tag: &str,
-    queries: &[&str],
-    subjects: &[&str],
-    outfmt: &str,
-    expected: &str,
-) {
-    for &(program, query_letters, subject_letters) in programs {
+    for (program, query_letters, subject_letters) in PROGRAMS {
         let (status, stdout, stderr) = run(
             tag,
             program,
@@ -192,31 +180,27 @@ fn two_subjects_with_one_accession_with_and_without_a_version_are_read() {
         assert!(stdout.contains("Query= q1"), "{program}");
         // NCBI's one hit: the two records' HSPs under one `>` heading in each program (probes of
         // review 3 of line DBID item s7v, `blastdb-ids-20261021/R/ad122/s7v/rv3b/work/probe/pds/`).
-        // BLASTN, BLASTP, BLASTX and TBLASTX: a hit for each record, under its own title; of two equal
-        // hits NCBI writes the later record first (its runs of `NP_000001 x` and `NP_000009.1 y`,
-        // 2026-12-31 and 2027-01-01).
+        // LOSAT: a hit for each record, under its own title; of two equal hits NCBI writes the later
+        // record first (its runs of `NP_000001 x` and `NP_000009.1 y`, 2026-12-31 and
+        // 2027-01-01).
         let headings: Vec<&str> = (stdout.lines())
             .filter(|line| line.starts_with('>'))
             .collect();
-        if ["blastn", "blastp", "blastx", "tblastx"].contains(&program) {
-            assert_eq!(
-                headings,
-                [">NP_000001.1 y", ">NP_000001 x"],
-                "{program}: {stdout}"
-            );
-        } else {
-            assert_eq!(headings.len(), 1, "{program}: {stdout}");
-        }
+        assert_eq!(
+            headings,
+            [">NP_000001.1 y", ">NP_000001 x"],
+            "{program}: {stdout}"
+        );
     }
 }
 
 // The same pair with one record without a title: the reports that make a title for it may show one
 // record in the other's place in NCBI BLAST+, so LOSAT refuses the pair in them at the first query
-// (rows `db.x7.s7.v.*.map1.reject`); the table, which makes none, shows each record as itself, and
-// so do BLASTN, BLASTP, BLASTX and TBLASTX in every report (a protein without a title has NCBI's made one, as
-// in its run of `NP_000001 x` and `NP_000009.1`, 2027-01-01).
+// in PSIBLAST and DELTABLAST (rows `db.x7.s7.v.{ps,dl}.map1.reject`). The programs here show each record
+// as itself in every report (a protein without a title has NCBI's made one, as in its run of `NP_000001 x` and
+// `NP_000009.1`, 2027-01-01).
 #[test]
-fn a_pair_with_an_untitled_subject_is_refused_where_a_report_makes_titles() {
+fn a_pair_with_an_untitled_subject_is_two_hits_with_their_own_titles() {
     for (program, query_letters, subject_letters) in PROGRAMS {
         let search = |outfmt: &str| {
             let (status, stdout, stderr) = run(
@@ -232,28 +216,14 @@ fn a_pair_with_an_untitled_subject_is_refused_where_a_report_makes_titles() {
         };
         let (status, stdout, stderr) = search("0");
         let made = match program {
-            "blastp" | "blastx" => Some(">NP_000001.1 unnamed protein product"),
-            "blastn" | "tblastx" => Some(">NP_000001.1 "),
-            _ => None,
+            "blastp" | "blastx" => ">NP_000001.1 unnamed protein product",
+            _ => ">NP_000001.1 ",
         };
-        if let Some(made) = made {
-            assert_eq!(status, 0, "{program}: {stderr}");
-            let headings: Vec<&str> = (stdout.lines())
-                .filter(|line| line.starts_with('>'))
-                .collect();
-            assert_eq!(headings, [made, ">NP_000001 x"], "{program}: {stdout}");
-        } else {
-            assert_eq!(status, 1, "{program}: {stderr}");
-            assert!(!stdout.contains("Query= "), "{program}: {stdout}");
-            let refusal = format!(
-                "two subject records have the accession of ref|NP_000001.1| with and without a \
-                 version under -parse_deflines, one of them without a title (NCBI BLAST+'s reports \
-                 make one and may then show one record in the other's place); this is not supported \
-                 by LOSAT's {}",
-                program.to_uppercase()
-            );
-            assert!(stderr.contains(&refusal), "{program}: {stderr}");
-        }
+        assert_eq!(status, 0, "{program}: {stderr}");
+        let headings: Vec<&str> = (stdout.lines())
+            .filter(|line| line.starts_with('>'))
+            .collect();
+        assert_eq!(headings, [made, ">NP_000001 x"], "{program}: {stdout}");
         let (status, stdout, stderr) = search("6");
         assert_eq!(status, 0, "{program}: {stderr}");
         let subjects: std::collections::BTreeSet<_> = stdout
@@ -270,43 +240,12 @@ fn a_pair_with_an_untitled_subject_is_refused_where_a_report_makes_titles() {
 
 // BLASTN, BLASTP and TBLASTX write a `-subject` record that NCBI's scope finds as a query as itself
 // (PD-LOSAT-NCBI-DEFECTS #2700, #2709, #2579): the rows `db.x76.{blastn,blastp,tblastx}.own_lcl.*`
-// (a record found by its own id, the case `title` below), `db.x76.{blastn,blastp,tblastx}.qeqs.f6`
-// and `db.x76.{blastn,blastp,tblastx}.gen.f6` (the cases `qeqs` and `gen`, on these records) hold
+// (a record found by its own id), `db.x76.{blastn,blastp,tblastx}.qeqs.f6` and
+// `db.x76.{blastn,blastp,tblastx}.gen.f6` (the cases `qeqs` and `gen` below, on these records) hold
 // the expected bytes, and the rows `db.x76.blastp.own_lcl.p2.f0`, `db.x76.blastp.weak_unver.p2.f1`,
 // `db.x76.blastp.own_pdb.p1.f2` and `db.x76.blastp.own_lcl.p2.f3` those of BLASTP's query-anchored
-// writer, which formats 1 to 4 share. TBLASTN, where NCBI stops with `eBadAlignment` (the query and
-// the record are of two molecule types), refuses it; BLASTX, where NCBI stops too, writes the record
-// as itself (`blastp_and_blastx_write_a_subject_with_the_id_of_a_query`).
-#[test]
-fn tblastn_refuses_a_query_and_a_subject_with_one_id() {
-    let mappers = &PROGRAMS[3..4];
-    // Other titles, or other letters: another record.
-    refused_by(
-        mappers,
-        "title",
-        &["same1 a"],
-        &["same1 b"],
-        "6",
-        "a query and a subject record have the Seq-id lcl|same1",
-    );
-    refused_by(
-        mappers,
-        "qeqs",
-        &["q1 a", "same1 b"],
-        &["s1 x", "lcl|same1 y"],
-        "6",
-        "a query and a subject record have the Seq-id lcl|same1",
-    );
-    // A generated id is an id like the others (`Subject_1`, `Query_1`).
-    refused_by(
-        mappers,
-        "gen",
-        &["Subject_1 a"],
-        &[""],
-        "6",
-        "a query and a subject record have the Seq-id lcl|Subject_1",
-    );
-}
+// writer, which formats 1 to 4 share. TBLASTN:
+// `tblastn_writes_a_subject_with_the_id_of_a_query_as_its_own_record`.
 
 // BLASTP and BLASTX write a subject whose Seq-id a query has as its own record (line RG-ID E5 and
 // E3), whatever the titles and however the ids match (the same id, a generated one, one accession
@@ -465,29 +404,11 @@ fn outfmt_0_shows_a_subject_with_a_query_s_id_with_its_own_title() {
     }
 }
 
-// NCBI BLAST+ 2.17.0 on these records (probe of fix round 1 of line RG-X item X7-1w,
-// fix1/tests_probe): a subject `NP_000001` beside a query `NP_000001.1` is shown as the query
-// (BLASTN, BLASTP, TBLASTX: sseqid `ref|NP_000001.1|`), where LOSAT's three write the subject's own
-// id (line RG-ID); BLASTX and TBLASTN stop with a C++ exception (rc 255) either way, and LOSAT's
-// TBLASTN refuses (its BLASTX writes the record:
-// `blastp_and_blastx_write_a_subject_with_the_id_of_a_query`).
-#[test]
-fn tblastn_refuses_a_subject_without_a_version_beside_the_query_s_version() {
-    refused_by(
-        &PROGRAMS[3..4],
-        "qver",
-        &["NP_000001.1 a"],
-        &["NP_000001 x"],
-        "6",
-        "a query and a subject record have the Seq-id",
-    );
-}
-
 // Two batches of an alignment above score 0 and one of score 0 (`GGGGGA`), which has no Seq-align:
 // NCBI's prefetch does not count it against `PRE_FETCH_SEQS_LIMIT`, so with a limit of 1 it loads
 // each batch's subject and the second is its own record (NCBI BLAST+ 2.17.0 on 2026-12-27: this
 // table, as with a limit of 2; with 0, where it reads the subjects one by one, it shows the first
-// for both, which LOSAT refuses).
+// for both, and this table where the second is `pir||NAMEY`).
 #[test]
 fn tblastn_counts_no_alignment_of_score_0_against_the_prefetch_limit() {
     const FIRST: (&str, &str) = (
@@ -510,14 +431,7 @@ fn tblastn_counts_no_alignment_of_score_0_against_the_prefetch_limit() {
     let (first, zero, second) = (FIRST.1, ZERO.1, SECOND.1);
     let subjects = format!(">gb||NAMEX A\n{first}\n>z1 zero\n{zero}\n>pir||NAMEX B\n{second}\n");
     std::fs::write(&subject, subjects).expect("the subjects are written");
-    for (limit, status, expected) in [
-        ("0", 1, ""),
-        (
-            "1",
-            0,
-            "Q2\tgb||NAMEX\tHCDWNNHCWKDEWWHC\nQ4\tpir||NAMEX\tMFPYWMRFYHQWCCWM\n",
-        ),
-    ] {
+    for limit in ["0", "1"] {
         let output = losat()
             .args(["tblastn", "-parse_deflines", "-evalue", "1e4", "-seg", "no"])
             .args(["-outfmt", "6 qseqid sseqid sseq", "-query"])
@@ -529,17 +443,21 @@ fn tblastn_counts_no_alignment_of_score_0_against_the_prefetch_limit() {
             .output()
             .expect("losat runs");
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(status), "{limit}: {stderr}");
-        assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{limit}");
-        assert_eq!(stderr.is_empty(), status == 0, "{limit}: {stderr}");
+        assert_eq!(output.status.code(), Some(0), "{limit}: {stderr}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "Q2\tgb||NAMEX\tHCDWNNHCWKDEWWHC\nQ4\tpir||NAMEX\tMFPYWMRFYHQWCCWM\n",
+            "{limit}"
+        );
+        assert!(stderr.is_empty(), "{limit}: {stderr}");
     }
 }
 
 // The other way, a subject `NP_000001.1` beside a query `NP_000001` is shown as itself: NCBI's
-// bytes in BLASTN, BLASTP and TBLASTX; in TBLASTN NCBI's stop where it makes the
-// Seq-align of two ids that match (rc 255, nothing on stdout; fix round 2 of X7-1w, probe mq). In
-// BLASTX, where NCBI stops too, NCBI's rows for the query `NP_000007 a`, its id put back
-// (2027-01-01).
+// bytes in BLASTN, BLASTP and TBLASTX; in BLASTX and TBLASTN NCBI's stop where it makes the
+// Seq-align of two ids that match (rc 255, nothing on stdout; fix round 2 of X7-1w, probe mq).
+// LOSAT's BLASTX rows are NCBI's for the query `NP_000007 a`, its id put back (2027-01-01); its
+// TBLASTN row is that of NCBI's run with the subject `NP_000009.1`.
 #[test]
 fn a_subject_s_version_beside_the_query_without_one_is_its_own_record() {
     for (program, query_letters, subject_letters) in PROGRAMS {
@@ -555,6 +473,7 @@ fn a_subject_s_version_beside_the_query_without_one_is_its_own_record() {
         let expected: &str = match program {
             "blastn" => "NP_000001\tNP_000001.1\t100.000\t78\t0\t0\t1\t78\t1\t78\t1.01e-40\t145\n",
             "blastp" => "NP_000001\tNP_000001.1\t100.000\t50\t0\t0\t1\t50\t1\t50\t1.86e-39\t108\n",
+            "tblastn" => "NP_000001\tNP_000001.1\t100.000\t25\t0\t0\t1\t25\t1\t75\t2.43e-19\t57.4\nNP_000001\tNP_000001.1\t100.000\t25\t0\t0\t26\t50\t1\t75\t2.43e-19\t57.4\n",
             "blastx" => concat!(
                 "NP_000001\tNP_000001.1\t100.000\t25\t0\t0\t1\t75\t1\t25\t2.43e-19\t57.4\n",
                 "NP_000001\tNP_000001.1\t100.000\t25\t0\t0\t1\t75\t26\t50\t2.43e-19\t57.4\n",
@@ -567,18 +486,7 @@ fn a_subject_s_version_beside_the_query_without_one_is_its_own_record() {
                 "NP_000001\tNP_000001.1\t100.000\t25\t0\t0\t77\t3\t77\t3\t4.13e-15\t57.4\n",
                 "NP_000001\tNP_000001.1\t100.000\t8\t0\t0\t3\t26\t3\t26\t9.14e-05\t23.1\n",
             ),
-            _ => {
-                assert_eq!(status, 255, "{program}: {stderr}");
-                assert!(stdout.is_empty(), "{program}: stdout");
-                // NCBI's `CAnnotMapperException::eBadAlignment` report in LOSAT's words.
-                assert_eq!(
-                    stderr,
-                    "Error: Segment lengths in std-seg alignment are inconsistent with sequence \
-                     types\n\n",
-                    "{program}"
-                );
-                continue;
-            }
+            _ => unreachable!("{program}"),
         };
         assert_eq!(status, 0, "{program}: {stderr}");
         assert_eq!(String::from_utf8_lossy(&stdout), expected, "{program}");
@@ -670,24 +578,44 @@ fn one_record_as_a_query_and_a_subject_is_searched() {
     }
 }
 
-// DECISIONS 19 (a): NCBI stops with `eBadAlignment`, one id being DNA and protein in one scope
-// (BLASTX writes the record: `blastp_and_blastx_write_a_subject_with_the_id_of_a_query`).
+// TBLASTN writes a `-subject` record that has the id of a query, or that NCBI's scope finds as one
+// (the cases of `blastp_and_blastx_write_a_subject_with_the_id_of_a_query`), under its own id: the rows are
+// those of NCBI BLAST+ 2.17.0 for the same letters where the record's id matches none of the
+// queries' (`samex`, `NP_000009`, a query `Subject_9`), that id put back.
 #[test]
-fn tblastn_refuses_one_record_as_a_query_and_a_subject() {
-    refused_by(
-        &PROGRAMS[3..4],
-        "selfmol",
-        &["same1 a"],
-        &["same1 a"],
-        "6",
-        "a query and a subject record",
-    );
+fn tblastn_writes_a_subject_with_the_id_of_a_query_as_its_own_record() {
+    let (program, query_letters, subject_letters) = PROGRAMS[3];
+    for (tag, queries, subjects, expected) in [
+        ("title", &["same1 a"][..], &["same1 b"][..], "same1\tsame1\t100.000\t25\t0\t0\t1\t25\t1\t75\t2.43e-19\t57.4\nsame1\tsame1\t100.000\t25\t0\t0\t26\t50\t1\t75\t2.43e-19\t57.4\n"),
+        (
+            "qeqs",
+            &["q1 a", "same1 b"],
+            &["s1 x", "lcl|same1 y"],
+            "q1\tsame1\t100.000\t25\t0\t0\t1\t25\t1\t75\t4.86e-19\t57.4\nq1\tsame1\t100.000\t25\t0\t0\t26\t50\t1\t75\t4.86e-19\t57.4\nq1\ts1\t100.000\t25\t0\t0\t1\t25\t1\t75\t4.86e-19\t57.4\nq1\ts1\t100.000\t25\t0\t0\t26\t50\t1\t75\t4.86e-19\t57.4\nsame1\tsame1\t100.000\t25\t0\t0\t1\t25\t1\t75\t4.86e-19\t57.4\nsame1\tsame1\t100.000\t25\t0\t0\t26\t50\t1\t75\t4.86e-19\t57.4\nsame1\ts1\t100.000\t25\t0\t0\t1\t25\t1\t75\t4.86e-19\t57.4\nsame1\ts1\t100.000\t25\t0\t0\t26\t50\t1\t75\t4.86e-19\t57.4\n",
+        ),
+        ("gen", &["Subject_1 a"], &[""], "Subject_1\tSubject_1\t100.000\t25\t0\t0\t1\t25\t1\t75\t2.43e-19\t57.4\nSubject_1\tSubject_1\t100.000\t25\t0\t0\t26\t50\t1\t75\t2.43e-19\t57.4\n"),
+        ("qver", &["NP_000001.1 a"], &["NP_000001 x"], "NP_000001.1\tNP_000001\t100.000\t25\t0\t0\t1\t25\t1\t75\t2.43e-19\t57.4\nNP_000001.1\tNP_000001\t100.000\t25\t0\t0\t26\t50\t1\t75\t2.43e-19\t57.4\n"),
+        ("self", &["same1 a", "q2 b"], &["s2 x", "same1 a"], "same1\tsame1\t100.000\t25\t0\t0\t1\t25\t1\t75\t4.86e-19\t57.4\nsame1\tsame1\t100.000\t25\t0\t0\t26\t50\t1\t75\t4.86e-19\t57.4\nsame1\ts2\t100.000\t25\t0\t0\t1\t25\t1\t75\t4.86e-19\t57.4\nsame1\ts2\t100.000\t25\t0\t0\t26\t50\t1\t75\t4.86e-19\t57.4\nq2\tsame1\t100.000\t25\t0\t0\t1\t25\t1\t75\t4.86e-19\t57.4\nq2\tsame1\t100.000\t25\t0\t0\t26\t50\t1\t75\t4.86e-19\t57.4\nq2\ts2\t100.000\t25\t0\t0\t1\t25\t1\t75\t4.86e-19\t57.4\nq2\ts2\t100.000\t25\t0\t0\t26\t50\t1\t75\t4.86e-19\t57.4\n"),
+    ] {
+        let (status, stdout, stderr) = run(
+            tag,
+            program,
+            query_letters,
+            subject_letters,
+            queries,
+            subjects,
+            "6",
+        );
+        assert_eq!(status, 0, "{tag}: {stderr}");
+        assert_eq!(String::from_utf8_lossy(&stdout), expected, "{tag}");
+        assert!(stderr.is_empty(), "{tag}: {stderr}");
+    }
 }
 
 // NCBI writes the messages of both records (each title warning after the warning of its data line)
-// before it stops (NCBI BLAST+ 2.17.0, these inputs, 2026-11-04); LOSAT refuses the query when it
-// closes the record, as NCBI's reader would, so its messages are NCBI's first lines. BLASTX writes
-// the same messages and then its rows: NCBI's for the query id `samq1`, put back (2027-01-01).
+// before it stops (NCBI BLAST+ 2.17.0, these inputs, 2026-11-04); LOSAT writes them too, in NCBI's
+// order, and then its rows. BLASTX's are NCBI's for the query id `samq1`, put back (2027-01-01);
+// TBLASTN writes the row of the record.
 #[test]
 fn one_id_of_a_query_and_a_subject_comes_after_the_records_messages() {
     let hyphen = |letters: &str| format!("{}-{}", &letters[..21], &letters[21..]);
@@ -722,9 +650,9 @@ fn one_id_of_a_query_and_a_subject_comes_after_the_records_messages() {
             "6",
         );
         let messages = format!("{hyphens}{}{hyphens}{}", subject.2, query.2);
+        assert_eq!(status, 0, "{program}: {stderr}");
+        assert_eq!(stderr, messages, "{program}");
         if program == "blastx" {
-            assert_eq!(status, 0, "{stderr}");
-            assert_eq!(stderr, messages);
             assert_eq!(
                 String::from_utf8_lossy(&stdout),
                 concat!(
@@ -732,16 +660,9 @@ fn one_id_of_a_query_and_a_subject_comes_after_the_records_messages() {
                     "same1\tsame1\t100.000\t25\t0\t0\t1\t75\t26\t50\t2.43e-19\t57.4\n",
                 )
             );
-            continue;
+        } else {
+            assert!(stdout.starts_with(b"same1\tsame1\t100.000\t"), "{stderr}");
         }
-        assert_eq!(status, 1, "{program}: {stderr}");
-        assert!(stdout.is_empty(), "{program}");
-        assert!(
-            stderr.starts_with(&messages)
-                && stderr[messages.len()..]
-                    .starts_with("Error: a query and a subject record have the Seq-id lcl|same1"),
-            "{program}: {stderr}"
-        );
     }
 }
 
@@ -816,19 +737,25 @@ fn outfmt_0_of_one_record_with_masks_is_written() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
-// TBLASTX's `nident` for a subject whose id is the query's, whose HSPs (F over Y in every column)
-// have no identity: the row shows the subject's own count, 0, and the HSP's frames, alone and with
-// another field of the alignment, where NCBI's formatter counts the query's letters against
-// themselves (`PD-LOSAT-NCBI-DEFECTS`, #2579 class 1).
+// TBLASTX's and TBLASTN's `nident` for a subject whose id is the query's, whose HSPs (F over Y in
+// every column) have no identity: the row shows the subject's own count, 0, and the HSP's frame,
+// alone and with another field of the alignment, where NCBI's formatter counts the query's letters
+// against themselves in TBLASTX and stops with `eBadAlignment` in TBLASTN
+// (`PD-LOSAT-NCBI-DEFECTS`, #2579 class 1).
 #[test]
-fn tblastx_counts_a_subject_found_as_the_query_by_its_own_letters() {
-    let (query, subject) = ("TTT".repeat(40), "TAC".repeat(40));
+fn a_subject_found_as_the_query_is_counted_by_its_own_letters() {
+    nident_of_a_subject_found_as_the_query("tblastx", &"TTT".repeat(40), &[]);
+    nident_of_a_subject_found_as_the_query("tblastn", &"F".repeat(40), &["-comp_based_stats", "0"]);
+}
+
+fn nident_of_a_subject_found_as_the_query(program: &str, query: &str, options: &[&str]) {
+    let subject = "TAC".repeat(40);
     let table = |fields: &str| {
-        let extra = ["-seg", "no", "-threshold", "9"];
+        let extra = [&["-seg", "no", "-threshold", "9"], options].concat();
         let (status, out, err) = run_with(
-            "tblastx-nident",
-            "tblastx",
-            &query,
+            &format!("{program}-nident"),
+            program,
+            query,
             &subject,
             &["x"],
             &["x"],

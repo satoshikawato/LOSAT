@@ -7,16 +7,18 @@ use crate::seqdb::file::{failing_ranges, refused_reads};
 
 /// Three calls of `session`, which has not read `file` yet, while it is refused (`refuse`) and two
 /// after it can be read again (`give`), each as `run_collect` at the same moment
-/// (`Compared::call`): the first reads the database that is open, each one after a refusal opens
-/// it again, once, and the last opens nothing. What the first of them and the last gave.
+/// (`Compared::call`): the first reads the database that is open, or opens it where `refuse`
+/// changes a file that the session has read (`opens`), each one after a refusal opens it again,
+/// once, and the last opens nothing. What the first of them and the last gave.
 fn refused_then_given(
     session: &mut Compared,
     file: &Path,
+    opens: bool,
     refuse: impl FnOnce(&Path),
     give: impl FnOnce(&Path),
 ) -> [Result<Vec<String>, Error>; 2] {
     refuse(file);
-    let refused = session.call(false);
+    let refused = session.call(opens);
     for _ in 0..2 {
         let before = SEARCH_OPENINGS.load(Relaxed);
         assert_eq!(session.call(true), refused);
@@ -56,18 +58,52 @@ fn a_taxonomy_database_that_is_refused_is_opened_again() {
         session
     };
     let btd = dir.join("taxdb.btd");
-    let [refused, given] = refused_then_given(&mut open(), &btd, no_bytes, refused_reads::clear);
+    let [refused, given] =
+        refused_then_given(&mut open(), &btd, false, no_bytes, refused_reads::clear);
     assert!(refused.unwrap_err().to_string().contains("taxdb.btd"));
     assert_eq!(given.unwrap(), ["Homo sapiens"]);
     let bti = dir.join("taxdb.bti");
     let header = |file: &Path| failing_ranges::fail(file, 1, 8);
-    let [refused, given] = refused_then_given(&mut open(), &bti, header, failing_ranges::clear);
+    let [refused, given] =
+        refused_then_given(&mut open(), &bti, false, header, failing_ranges::clear);
     assert!(refused.unwrap_err().to_string().contains("taxdb.bti"));
     assert_eq!(given.unwrap(), ["Homo sapiens"]);
 }
 
-// The index of the GIs of a volume, where a failed opening reads as no index
-// (`seqdb::isam_num::NumericIsam`), and its headers, whose failed opening reads as no Seq-ids kept
+/// Builds the database `path` of two records with GIs (111 and 222) as `-blastdb_version` `version`.
+fn build_with_gis(path: &Path, version: &str, nucleotide: bool) {
+    let (dbtype, accession) = match nucleotide {
+        true => ("nucl", "NM"),
+        false => ("prot", "NP"),
+    };
+    let records: String = [(111, 0), (222, 1)]
+        .iter()
+        .map(|&(gi, at)| {
+            let record = fasta(&[at], "", nucleotide);
+            let record = String::from_utf8(record).unwrap();
+            let letters = record.lines().nth(1).unwrap();
+            format!(">gi|{gi}|ref|{accession}_00000{at}.1| title\n{letters}\n")
+        })
+        .collect();
+    let argv = [
+        "-dbtype",
+        dbtype,
+        "-out",
+        text(path),
+        "-title",
+        "t",
+        "-parse_seqids",
+        "-blastdb_version",
+        version,
+    ];
+    let mut none = std::io::sink();
+    run_makeblastdb(&argv, &mut records.as_bytes(), &mut none, &mut Vec::new()).unwrap();
+}
+
+/// Every format that reads the hits' sequences or none.
+const FORMATS: [&str; 6] = ["6", "0", "5", "11", "15", "7"];
+
+// The headers of a volume, whose failed opening reads as no Seq-ids kept
 // (`SeqDb::has_parsed_seqids`).
 #[test]
 fn a_volume_s_file_that_is_refused_is_opened_again() {
@@ -76,47 +112,61 @@ fn a_volume_s_file_that_is_refused_is_opened_again() {
         return;
     }
     for version in ["4", "5"] {
-        // The index of the GIs is read for the lookup of a hit by its Seq-id, which TBLASTN alone
-        // makes.
+        let temp = TempDir::unique("session-refused");
+        let dir = ncbi_dir(&temp);
+        let database = dir.join("db");
+        build_with_gis(&database, version, false);
+        let mut session = Compared::open(Program::Blastp, &[], text(&database));
+        session.formats = FORMATS.to_vec();
+        let file = dir.join("db.phr");
+        let [refused, given] =
+            refused_then_given(&mut session, &file, false, no_bytes, refused_reads::clear);
+        assert!(refused.is_err(), "{version}");
+        assert_eq!(given.unwrap().len(), 2, "{version}");
+    }
+}
+
+// The index of the GIs of a volume, where a failed opening reads as no index
+// (`seqdb::isam_num::NumericIsam::open_for_list`). A search reads it for a list of GIs alone, where
+// it opens the database: the list is written again, so that the next call opens it.
+#[test]
+fn an_index_of_gis_that_is_refused_is_opened_again() {
+    let test = "an_index_of_gis_that_is_refused_is_opened_again";
+    if !in_child(module_path!(), test, &[]) {
+        return;
+    }
+    for version in ["4", "5"] {
         for (name, program, nucleotide) in [
             ("db.nni", Program::Tblastn, true),
-            ("db.phr", Program::Blastp, false),
+            ("db.pni", Program::Blastp, false),
         ] {
-            let (dbtype, accession) = match nucleotide {
-                true => ("nucl", "NM"),
-                false => ("prot", "NP"),
-            };
-            let records: String = [(111, 0), (222, 1)]
-                .iter()
-                .map(|&(gi, at)| {
-                    let record = fasta(&[at], "", nucleotide);
-                    let record = String::from_utf8(record).unwrap();
-                    let letters = record.lines().nth(1).unwrap();
-                    format!(">gi|{gi}|ref|{accession}_00000{at}.1| title\n{letters}\n")
-                })
-                .collect();
-            let temp = TempDir::unique("session-refused");
+            let temp = TempDir::unique("session-refused-gis");
             let dir = ncbi_dir(&temp);
             let database = dir.join("db");
-            let argv = [
-                "-dbtype",
-                dbtype,
-                "-out",
-                text(&database),
-                "-title",
-                "t",
-                "-parse_seqids",
-                "-blastdb_version",
-                version,
-            ];
-            let mut none = std::io::sink();
-            run_makeblastdb(&argv, &mut records.as_bytes(), &mut none, &mut Vec::new()).unwrap();
-            let mut session = Compared::open(program, &[], text(&database));
-            session.formats = vec!["6", "0", "5", "11", "15", "7"];
+            build_with_gis(&database, version, nucleotide);
+            let list = dir.join("gis");
+            std::fs::write(&list, "111\n222\n").unwrap();
+            let argv = ["-gilist", text(&list)];
+            let mut session = Compared::open(program, &argv, text(&database));
+            session.formats = FORMATS.to_vec();
+            assert_eq!(
+                session.call(false).unwrap().len(),
+                2,
+                "{version} {name}: before"
+            );
+            let refuse = |file: &Path| {
+                next_tick();
+                std::fs::write(&list, "222\n111\n").unwrap();
+                no_bytes(file);
+            };
             let file = dir.join(name);
             let [refused, given] =
-                refused_then_given(&mut session, &file, no_bytes, refused_reads::clear);
-            assert!(refused.is_err(), "{version} {name}");
+                refused_then_given(&mut session, &file, true, refuse, refused_reads::clear);
+            let refused = refused.unwrap_err().to_string();
+            assert!(
+                refused.contains("GI list specified but no ISAM file found for GI in"),
+                "{version} {name}: {refused}"
+            );
             assert_eq!(given.unwrap().len(), 2, "{version} {name}");
         }
     }

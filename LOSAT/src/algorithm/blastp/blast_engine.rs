@@ -9004,7 +9004,7 @@ fn x_query_block_plan(
             // Two `-subject` records that NCBI's scope takes for one (line DBID item S7; psiblast's
             // runs, blastp's hits being each its own sequence): the refusal of the reports that
             // read the records one by one holds the records of the run's earlier batches
-            // (`db_subject::refuse_weak_batches`), which a block's call would not see. The run's
+            // (`db_subject::refuse_weak_reads`), which a block's call would not see. The run's
             // answer, made once (`RunRecords::refusable`, the caller's `reads_refusable`), as the
             // archive lists a record as another or refuses only where one finds another.
             if reads_refusable {
@@ -11202,7 +11202,7 @@ enum DomainPrefetch {
 /// the batch (one for each subject of a `-subject` set), and the application prefetches them as
 /// one batch, whose count of Seq-aligns is that of all of them (`s_PreFetchSeqs`), so every call
 /// of the batch prefetches, or reads its subjects one by one, together; those reads follow the
-/// results' order, each a lookup of NCBI's scope (`db_subject::refuse_weak_batches`).
+/// results' order, each a lookup of NCBI's scope (`db_subject::refuse_weak_reads`).
 #[derive(Clone, Copy)]
 struct DeltaResult<'a> {
     /// The Seq-aligns of all results of the batch (`blastp_seq_aligns`, before the cut), the
@@ -15337,7 +15337,7 @@ fn prefetch_call<'a>(
     let mut subject_accessions: Vec<Option<[Arc<[u8]>; 2]>> = Vec::new();
     let mut set_accessions: &'a [Option<[Arc<[u8]>; 2]>] = &[];
     // LOSAT's refusals of these records in outfmt 0 to 4, and those of the records that NCBI's
-    // scope takes for one where it looks them up one by one (`db_subject::refuse_weak_batches`),
+    // scope takes for one where it looks them up one by one (`db_subject::refuse_weak_reads`),
     // each such format's (`FormatRefusal`): of each query batch whose prefetch is off, by the
     // format's own run's answer (`report_prep::FormatReads::format`: the call's `batch_prefetch`,
     // which counts the batch's Seq-aligns as `report_values` does, psiblast's before the cut, or
@@ -15438,8 +15438,8 @@ fn prefetch_call<'a>(
             );
             // A batch's reads in its reports' order (`SeqAlignReads`), each format's as its reports
             // read them (`RecordReads::format_loads`): a pairwise report's in the order of the
-            // model of the `-db` reports' loads (`report_prep::pairwise_read_order`), sorted where
-            // it sorts its hits, the others' in the Seq-aligns'.
+            // model of the `-db` reports' loads (`report_prep::pairwise_read_order`), the others'
+            // in the Seq-aligns'.
             let archive = lookups == Some(crate::report::db_subject::RecordLookups::Archive);
             // A PSSM search's archive with `-subject` is NCBI's engine error, which lists no
             // record and ends the run: nothing of the call is checked.

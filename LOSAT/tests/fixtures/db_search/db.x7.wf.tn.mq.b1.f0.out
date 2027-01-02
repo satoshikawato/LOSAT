@@ -52,3 +52,57 @@ Lambda      K        H        a         alpha    sigma
    0.267   0.0410    0.140     1.90     42.6     43.6 
 
 Effective search space used: 60165
+
+
+Query= NP_000001 query
+
+Length=340
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NP_000001.1 subject                                                   224     3e-77
+
+
+>NP_000001.1 subject
+Length=650
+
+ Score = 224 bits (570),  Expect = 3e-77, Method: Compositional matrix adjust.
+ Identities = 107/121 (88%), Positives = 108/121 (89%), Gaps = 4/121 (3%)
+ Frame = +3
+
+Query  1    FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQ  60
+            FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQ
+Sbjct  201  FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQ  380
+
+Query  61   IDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPMPHPWWL----LEADIWLRL  116
+            IDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSP+  P       LEA   LRL
+Sbjct  381  IDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPVASPTARAGRNLEAPAALRL  560
+
+Query  117  F  117
+             
+Sbjct  561  I  563
+
+
+
+Lambda      K        H        a         alpha
+   0.326    0.139    0.505    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 60165
+
+
+  Database: User specified sequence set (Input:
+tests/db_search/x7w/f_s_tblastn_r2rev.fa).
+    Posted date:  Unknown
+  Number of letters in database: 650
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

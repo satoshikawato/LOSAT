@@ -382,22 +382,6 @@ def repeat_subject() -> list[dict]:
 # `FORMATS` (no capture_outputs.py case of it is grouped here). DELTA-BLAST is not one of them.
 FOUND_QUERY_PROGRAMS = ("blastn", "blastp", "blastx", "tblastn", "tblastx", "psiblast")
 
-# LOSAT's refusals of formats 0, 6 and 7 in the found-query searches (`found_queries`, names without `db.x76.`), as the
-# native CLI makes them (line WUX X7, 2026-12-16, at #2072 with #2098): where the CLI refuses outfmt 0 and writes 6 and
-# 7, the search's own -outfmt is 6 and stream 0 fails alone beside them (`FOUND_QUERY_OWN_6`); where it refuses all
-# three, the search fails as the CLI's run of outfmt 0 fails (`FOUND_QUERY_FAILS`). Every other search writes outfmt 0,
-# its own. v_abi.js stops at a search whose CLI run of its own -outfmt fails or succeeds otherwise ("native ...
-# failed"), which names the search to move when LOSAT's refusals change. Every program but TBLASTN writes each
-# hit with its own record (PD-LOSAT-NCBI-DEFECTS 2579, 2700, 2707, 2709 and PSIBLAST's), so it has no such refusal.
-FOUND_QUERY_OWN_6 = {
-    "tblastn.disp.p1", "tblastn.disp.p2", "tblastn.qloc_nohit",
-    "tblastn.weak_pir.p2.num_descriptions.2.num_alignments.1",
-}
-FOUND_QUERY_FAILS = {
-    "tblastn.own_lcl.p1", "tblastn.own_nonbest.p1", "tblastn.own_ref.p1", "tblastn.qloc", "tblastn.weak_pir.p1",
-    "tblastn.weak_pir.p2", "tblastn.weak_pir.p2.num_descriptions.1",
-}
-
 # Found-query searches of other hit list sizes (`found_queries`): the base search's name -> the options added.
 # `-num_descriptions` and `-num_alignments` give outfmt 0 a search of its own where its hit list size differs from that
 # of 6, 7 and the archive (v_abi.js `hitListSize`, the adapter's `run::search_groups`); `-max_target_seqs` and equal
@@ -432,17 +416,11 @@ def found_queries() -> list[dict]:
     W1, B L1, 2026-12-16).
 
     The rows of runs that fail (LOSAT's refusals, `losat-rejection`; NCBI's own failures after some output, `ncbi` with
-    another exit status, `db.x76.psiblast.own_lcl.p1.it2.f11`: exit 3 after round 1) name searches too, without a
-    frozen hash: v_abi.js compares a run with the native CLI's run of each format of the argv, and a
-    format whose CLI run fails in a run that completes fails alone (no stream, its refusal on stream 3, a signal of
-    stream 9; `nativeOutputs`), the archive among them, while the argv's own format decides the run's outcome. That is
-    X7-2h's rule (abi_v2.md §7: each format decides on its own whether it can write a found query, and a refusal of
-    the argv's own `-outfmt` fails the run), so these rows are where it shows: a refused 6, 7 or 11 beside formats
-    that are written, and a refused outfmt 0, whose search's own -outfmt is then 6 (`FOUND_QUERY_OWN_6`) or which
-    fails as the CLI fails (`FOUND_QUERY_FAILS`, `"expect": "failure"`, `checkFailure`). The manifest's rows of 0, 6
-    and 7 agree with those sets: a refusal of one is in them, and an NCBI row of one is a format that the search
-    writes. With them the searches of `FOUND_QUERY_HIT_LISTS` (no NCBI run is frozen for them: the native CLI's run
-    of each format is the reference): a run of two searches where outfmt 0's hit list size is not that of 6, 7 and
+    another exit status) name searches too, without a frozen hash: v_abi.js compares a run with the native CLI's run of
+    each format of the argv, and a format whose CLI run fails in a run that completes fails alone (no stream, its
+    refusal on stream 3, a signal of stream 9; `nativeOutputs`), the archive among them (abi_v2.md §7). Every program
+    writes each hit as the record that was hit, so no such row is one of outfmt 0, 6 or 7. With them the searches of
+    `FOUND_QUERY_HIT_LISTS` (no NCBI run is frozen for them: the native CLI's run of each format is the reference): a run of two searches where outfmt 0's hit list size is not that of 6, 7 and
     the archive, so that each search decides the found query for its own formats (X7-2h)."""
     sys.path.insert(0, str(REPO / "LOSAT/tests"))
     import db_search_fixtures  # noqa: E402  (the manifest reader)
@@ -468,7 +446,7 @@ def found_queries() -> list[dict]:
             search["cases"].append(name)
         if row["kind"] == "ncbi" and row["rc"] == "0" and row["outfmt"] in ("0", "6", "7"):
             search["frozen"][row["outfmt"]] = row["stdout_sha256"]
-        rows.append((name.removeprefix("db.x76."), row))
+        rows.append(row)
     named = {case: search for search in searches.values() for case in search["cases"]}
     variants = []
     for name, options in FOUND_QUERY_HIT_LISTS.items():
@@ -477,23 +455,10 @@ def found_queries() -> list[dict]:
             suffix = ".".join(word.lstrip("-") for word in added)
             variants.append({"program": base["program"], "argv": [*base["argv"], *added], "cwd": base["cwd"],
                              "cases": [f"db.x76.{name}.{suffix}"], "frozen": {}})
-    refused = FOUND_QUERY_OWN_6 | FOUND_QUERY_FAILS
-    for name, row in rows:
+    for row in rows:
         if row["outfmt"] in ("0", "6", "7"):
-            writes = name not in refused or (name in FOUND_QUERY_OWN_6 and row["outfmt"] != "0")
-            assert writes == ((row["kind"], row["rc"]) == ("ncbi", "0")), f"{row['row_id']}: the CLI's outfmt {row['outfmt']} is not as the sets say"
-    found = [*searches.values(), *variants]
-    unknown = refused - {search["cases"][0].removeprefix("db.x76.") for search in found}
-    assert not unknown, f"no found-query search of {sorted(unknown)}"
-    for search in found:
-        name = search["cases"][0].removeprefix("db.x76.")
-        if name in FOUND_QUERY_OWN_6:
-            search["outfmt"] = "6"
-            search["frozen"].pop("0", None)
-        elif name in FOUND_QUERY_FAILS:
-            search["expect"] = "failure"
-            search["frozen"] = {}  # a failed run keeps no output to compare with NCBI's
-    return found
+            assert (row["kind"], row["rc"]) == ("ncbi", "0"), f"{row['row_id']}: outfmt {row['outfmt']} is not written"
+    return [*searches.values(), *variants]
 
 
 # The rows of `phi_pattern` that the quick suite takes: a -db search in 0, 6, 7 and with fields, a -subject search,

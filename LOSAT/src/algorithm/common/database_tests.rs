@@ -407,7 +407,7 @@ fn each_batch_prefetches_by_its_own_seq_aligns() {
     );
     assert!(off.loads_one_by_one(3) && !off.report_read(3, 0).prefetch_fails);
     // Line DBID item S7 (review 1 B1): each batch, with whether its reports load their subjects
-    // one by one (the refusal of a weak family, `report::db_subject::refuse_weak_batches`): the
+    // one by one (the refusal of a weak family, `report::db_subject::refuse_weak_reads`): the
     // second (off under limit 3, or failing), both (limit 0), none (no limit); a query of no batch
     // range (4) is a batch of its own, taken both ways.
     let batches = |prefetch: &BatchPrefetch| prefetch.report_batches().collect::<Vec<_>>();
@@ -440,56 +440,28 @@ fn each_batch_prefetches_by_its_own_seq_aligns() {
 }
 
 // Line DBID hlb-mix5-scope: a call of several formats walks the loads of the first that reads the
-// subjects, and asks the stop of the first that prefetches where the call's first does not (at the
-// limit `INT_MAX` outfmt 8 after an archive).
+// subjects.
 #[test]
-fn a_calls_loads_and_later_stop_are_of_its_formats() {
+fn a_calls_loads_are_of_its_formats() {
     let of = |outfmts: &[i32]| -> Vec<PrefetchFormat> {
         outfmts
             .iter()
             .map(|&outfmt| PrefetchFormat::of(outfmt, false))
             .collect()
     };
-    for (outfmts, loads, later, unlimited) in [
-        (&[8, 6, 0][..], 1, Some(6), None),
-        (&[11, 8, 5], 2, Some(5), Some(8)),
-        (&[11, 8], 0, None, Some(8)),
-        (&[6, 8], 0, None, None),
-        (&[6], 0, None, None),
-        (&[], 0, None, None),
+    for (outfmts, loads) in [
+        (&[8, 6, 0][..], 1),
+        (&[11, 8, 5], 2),
+        (&[11, 8], 0),
+        (&[6, 8], 0),
+        (&[6], 0),
+        (&[], 0),
     ] {
         assert_eq!(
             FormatBatches::loads_index(of(outfmts)),
             loads,
             "{outfmts:?}"
         );
-        for (limit, expected) in [(None, later), (Some(1), later), (Some(i32::MAX), unlimited)] {
-            let found = FormatBatches::later_prefetch(of(outfmts), limit);
-            assert_eq!(
-                found.map(PrefetchFormat::outfmt),
-                expected,
-                "{outfmts:?} {limit:?}"
-            );
-        }
-    }
-    // Outfmt 5 keeps one scope for the run; beside it a format that reads or prefetches the
-    // subjects reads them in another (outfmt 8 at the limit `INT_MAX` alone, the archive never).
-    for (outfmts, apart, unlimited) in [
-        (&[5, 6][..], true, true),
-        (&[17, 8, 5], true, true),
-        (&[5, 8], false, true),
-        (&[5, 11], false, false),
-        (&[5, 5], false, false),
-        (&[0, 6], false, false),
-        (&[5], false, false),
-    ] {
-        for (limit, expected) in [(None, apart), (Some(1), apart), (Some(i32::MAX), unlimited)] {
-            assert_eq!(
-                FormatBatches::scopes_apart(of(outfmts), limit),
-                expected,
-                "{outfmts:?} {limit:?}"
-            );
-        }
     }
 }
 
@@ -2499,11 +2471,10 @@ fn linux_online_cpu_parsers_match_sysfs_and_proc_stat() {
 
 // Line DBID hr-2 (review 1 M2): one decision of what the tables read of a holder besides its
 // record, for every program: a table whose only field of the subject is `slen` writes the light
-// length; identities counted on the search's letters are TBLASTN's alone (the default fields too),
-// and a table with the aligned letters counts them on its rows.
+// length.
 #[test]
 fn the_tables_read_of_a_holder_by_one_rule() {
-    use crate::blastinput::app::{FormatChoice, Program, ReportFormat};
+    use crate::blastinput::app::{FormatChoice, ReportFormat};
     let spec = |fields: &str| {
         crate::report::tabular::TabularSpec::of_app(
             ReportFormat::Tabular,
@@ -2517,40 +2488,12 @@ fn the_tables_read_of_a_holder_by_one_rule() {
         .unwrap()
     };
     let (light, ids) = (spec("qseqid slen evalue"), spec("qseqid sseqid pident"));
-    let rows = spec("qseqid pident sseq");
-    for program in [
-        Program::Blastn,
-        Program::Blastp,
-        Program::Blastx,
-        Program::Tblastn,
-        Program::Tblastx,
-    ] {
-        let tables = |specs: &[Option<&crate::report::tabular::TabularSpec>]| {
-            HolderTables::of(program, specs.iter().copied())
-        };
-        assert_eq!(tables(&[]), HolderTables::default());
-        assert!(tables(&[Some(&ids), Some(&light)]).light_length);
-        assert!(!tables(&[Some(&ids), None]).light_length);
-        let search = program == Program::Tblastn;
-        assert_eq!(tables(&[None]).search_identities, search, "{program:?}");
-        assert_eq!(tables(&[Some(&ids)]).search_identities, search);
-        assert!(!tables(&[Some(&rows), Some(&light)]).search_identities);
-    }
-}
-
-// Review 1 of item DBID hr2c3, fix round 1 (probe tn/tx.0aP_a.3, 0mP_m.3): a query-anchored row
-// of a holder (751 bases, ordinal 0) and its copy (600 bases, its letters placed at 600) reads the
-// holder's store, which holds the holder's HSPs past base 600; of two placed copies of an
-// unreported holder, the one that holds more of its letters; a sequence of its own reads itself.
-#[test]
-fn a_bioseq_is_read_from_the_rank_that_holds_most_of_it() {
-    assert_eq!(bioseq_ranks(&[(0, 751), (0, 600)]), [0, 0]);
-    assert_eq!(bioseq_ranks(&[(0, 600), (0, 751)]), [1, 1]);
-    assert_eq!(
-        bioseq_ranks(&[(5, 520), (5, 751), (5, 751), (3, 9)]),
-        [1, 1, 1, 3]
-    );
-    assert!(bioseq_ranks(&[]).is_empty());
+    let tables = |specs: &[Option<&crate::report::tabular::TabularSpec>]| {
+        HolderTables::of(specs.iter().copied())
+    };
+    assert_eq!(tables(&[]), HolderTables::default());
+    assert!(tables(&[Some(&ids), Some(&light)]).light_length);
+    assert!(!tables(&[Some(&ids), None]).light_length);
 }
 
 // Line DBID hr2dl, review B1 and N1: the refusal of a description line's display id that is a
@@ -2640,7 +2583,7 @@ fn the_display_id_refusal_reads_the_holders_line_where_the_reports_write_it() {
 // run without scopes only about a local one.
 #[test]
 fn the_run_scopes_are_asked_about_a_display_id_that_is_not_local() {
-    use crate::blastinput::query_batch::{AnchoredBatchScopes, QueryScopeSpan, QueryScopes};
+    use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes};
     use crate::report::db_subject::ParsedSubject;
     use crate::seqid::defline_set::{BlastDefline, DeflineSet};
     use crate::seqid::model::{ParsedSeqId, TextseqId};
@@ -2666,15 +2609,21 @@ fn the_run_scopes_are_asked_about_a_display_id_that_is_not_local() {
     let records = crate::blastinput::fasta_reader::read_all(&mut source, &mut |_| Ok(())).unwrap();
     let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTX");
     scopes.add_batch(&records, &[false], 0).unwrap();
-    let shown = AnchoredBatchScopes::new(&records, vec![0..1]);
+    let generated = crate::blastinput::query_batch::index_of_generated_ids(
+        records.iter().map(|record| record.local_id.as_str()),
+    );
     let refuse = |run: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>| {
-        refuse_display_ids_in_run_scopes(
+        refuse_display_ids_of_queries(
             0..1,
             |_| vec![0],
             |_| Ok(vec![0]),
-            &parsed,
+            (&parsed, &[]),
             |_| crate::seqdb::Oid::of_unrestricted(1),
-            (run, &shown),
+            |query| match run {
+                Some(scopes) => DisplayIdScope::of_run(scopes, query),
+                None => DisplayIdScope::of_batch(&generated),
+            },
+            run.is_none(),
             "BLASTX",
         )
     };
@@ -2706,7 +2655,7 @@ fn the_run_scopes_are_asked_about_a_display_id_that_is_not_local() {
 // without the keys.
 #[test]
 fn a_display_id_beside_outfmt_5_is_judged_by_the_batch_of_the_query_it_finds() {
-    use crate::blastinput::query_batch::{AnchoredBatchScopes, QueryScopeSpan, QueryScopes};
+    use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes};
     use crate::report::db_subject::ParsedSubject;
     use crate::seqid::defline_set::{BlastDefline, DeflineSet};
     use crate::seqid::model::{ParsedSeqId, TextseqId};
@@ -2740,9 +2689,6 @@ fn a_display_id_beside_outfmt_5_is_judged_by_the_batch_of_the_query_it_finds() {
             crate::blastinput::fasta_reader::FastaInputSource::from_bytes(fasta.as_bytes(), config);
         crate::blastinput::fasta_reader::read_all(&mut source, &mut |_| Ok(())).unwrap()
     };
-    // The local id of each is `Query_1`.
-    let records = [read("a"), read("b"), read("c")].concat();
-    let shown = AnchoredBatchScopes::new(&records, vec![0..3]);
     // Three batches of one query each; the second reports the sequence `gb|AAQ00001` with the
     // version `version`.
     let judged = |ids: [&str; 3], version: Option<i32>, (both_spans, keys): (bool, bool)| {
@@ -2767,13 +2713,14 @@ fn a_display_id_beside_outfmt_5_is_judged_by_the_batch_of_the_query_it_finds() {
         .unwrap();
         let parsed = [Some(std::sync::Arc::new(subject))];
         // The call's one query is the run's second.
-        refuse_display_ids_in_run_scopes(
+        refuse_display_ids_of_queries(
             0..1,
             |_| vec![0],
             |_| Ok(vec![0]),
-            &parsed,
+            (&parsed, &[]),
             |_| crate::seqdb::Oid::of_unrestricted(1),
-            (Some(scopes.numbered_from(1)), &shown),
+            |query| DisplayIdScope::of_run(scopes.numbered_from(1), query),
+            false,
             "BLASTP",
         )
         .map_err(|refusal| format!("{refusal:#}"))
@@ -2925,9 +2872,6 @@ fn loaded_parts_reach_the_flipped_and_mirrored_ends() {
     assert_eq!(right.to(70_000), 4602);
     right.add((0, 240), Some(true), None);
     assert_eq!(right.to(70_000), 70_000);
-    let mut merged = LoadedParts::default();
-    merged.merge(right);
-    assert_eq!(merged, right);
 }
 
 /// A lookup's error that the refusal of a Seq-align id's other holders quotes (`error_words`):
@@ -3309,14 +3253,11 @@ fn what_the_reports_show_of_a_rank_is_what_its_read_reads() {
         tabular: true,
         pairwise: true,
         structured: true,
-        joined: BY_FIRST,
         sam: true,
         taxonomy: true,
         words: printed,
         prefetched: true,
         titles: TitleReads::Reports,
-        holder_tables: HolderTables::default(),
-        scopes_apart: false,
     };
     assert!(Never.shown(shown).is_none());
     let seq_aligns = SeqAligns.shown(shown).unwrap();
@@ -3331,16 +3272,14 @@ fn what_the_reports_show_of_a_rank_is_what_its_read_reads() {
     let loaded = Loaded.shown(shown).unwrap();
     assert_eq!(loaded.titles, TitleReads::Reports);
     assert!(loaded.pairwise && loaded.tabular && loaded.structured && loaded.sam);
-    assert!(loaded.taxonomy && loaded.prefetched && loaded.joined.any());
+    assert!(loaded.taxonomy && loaded.prefetched);
     assert_eq!(loaded.words, printed);
 }
 
 // Line RG-XT unit U10 (review RV_U10 F1, F2; run 4 mutation never_off) and item X7-2h-U12 (the one
 // form): what NCBI's run reads of a subject that a query reports (`rank_read`): nothing in a batch
-// that the run does not reach, whatever its prefetch or its loads would read (the CLI test of a
-// run restricted by a taxid list,
-// `tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_run`, tells Never
-// from SeqAligns too: `SeqDb::filters_header_sets` holds there); a load where the batch's prefetch or a report's load
+// that the run does not reach, whatever its prefetch or its loads would read (of a run restricted
+// by a taxid list too: `SeqDb::filters_header_sets` holds there); a load where the batch's prefetch or a report's load
 // reads it; the Seq-aligns alone where neither does.
 #[test]
 fn a_subject_of_a_batch_that_the_run_does_not_reach_is_read_by_nothing() {
@@ -3478,46 +3417,31 @@ fn every_ranks_read_is_its_read_where_a_subject_may_be_read_by_no_load() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2735-2790
-// #2201 with #2492: beside outfmt 5, whose scope finds the subject as an earlier batch's query, a
-// table's scope loads it, and the lookup of that load reads the headers of the id's other
-// versions: one whose title posts (`tc_dmg_p`'s sequence 0) is refused as in the table's run alone.
+// #2201 with #2492: the lookup of a subject's load reads the headers of the id's other versions:
+// one whose title posts (`tc_dmg_p`'s sequence 0) is refused; not where no load reads the subject,
+// nor where the scope finds a query for it.
 #[test]
-fn a_subject_found_in_one_scope_is_asked_for_the_titles_of_its_versions_in_the_other() {
-    use crate::report::db_subject::{CallReads, FormatThrow, HitLoads, LoadsBefore, ThrowRefusal};
+fn a_loaded_subject_is_asked_for_the_titles_of_its_versions() {
+    use crate::report::db_subject::HitLoad;
     let base =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/tchar/tc_dmg_p");
     let db = SeqDb::open(base.to_str().unwrap(), SeqType::Protein).unwrap();
     let subject = genbank_subject("AAA00001", Some(2))
         .in_database(crate::seqdb::DbSequence::of_unrestricted(2));
-    let refusal = |why, found: &[(usize, usize)]| {
-        let call = CallReads {
-            found: found.iter().copied().collect(),
-            ..CallReads::default()
-        };
-        let parsed = |key: usize| (key == 2).then_some(&subject);
-        let loads = HitLoads::of_call(
-            LoadsBefore::none(),
-            FormatThrow::Refused(why),
-            [(true, vec![Some(2)])],
-            parsed,
-            |_, _| 0,
-            (&call, crate::report::db_subject::NO_HOLDER_LINES),
-        );
-        let refused = refuse_found_apart(&db, [(0, 2)], &loads, parsed, "BLASTN");
-        refused.err().map(|error| error.to_string())
+    let refusal = |load, seen_by_scope| {
+        let checked = check_loaded_title(&db, &subject, load, seen_by_scope, "BLASTN");
+        checked.err().map(|error| error.to_string())
     };
     db.note_replaced_title();
-    assert_eq!(refusal(ThrowRefusal::Scopes, &[(0, 2)]), None);
+    assert_eq!(refusal(HitLoad::Loaded, false), None);
     db.note_version_reads(2, vec![0]);
-    let text = refusal(ThrowRefusal::Scopes, &[(0, 2)]).unwrap();
+    let text = refusal(HitLoad::Loaded, false).unwrap();
     assert!(
         text.starts_with("database sequence 0 has a stored title"),
         "{text}"
     );
-    // A subject that no query hides is asked by the checks of the loads themselves, and formats of
-    // one scope load nothing of a found one.
-    assert_eq!(refusal(ThrowRefusal::Scopes, &[]), None);
-    assert_eq!(refusal(ThrowRefusal::Mixed, &[(0, 2)]), None);
+    assert_eq!(refusal(HitLoad::Loaded, true), None);
+    assert_eq!(refusal(HitLoad::Unread, false), None);
 }
 
 // Line RG-X BP-HDR-SERIAL (review R2 F-R2-1): the file-order reads before a batch's checks

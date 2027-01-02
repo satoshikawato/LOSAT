@@ -15,8 +15,7 @@
 //! `-subject` record whose Seq-id is a `pir` or `prf` accession alone, which NCBI's scope finds as
 //! a record before it that holds that name alone (`gb||AB12`) or not, by the Seq-ids of the run's
 //! `-subject` records and of the queries of its first batch. BLASTP lists each record as itself
-//! (#2709). The runs of that kind that the other programs refuse keep NCBI's bytes in
-//! `tests/fixtures/outfmt11/na_<case>.out` (`KEPT_REFUSALS`).
+//! (#2709), and so do the other programs.
 //!
 //! Frozen bytes: `tests/fixtures/outfmt11/bp_<case>.out` and `.err`, written by NCBI's `blastp
 //! -num_threads 1 <args> -outfmt 11` run from `LOSAT/` with the case's environment
@@ -380,87 +379,6 @@ fn query_blocks_do_not_change_the_archives() {
     }
 }
 
-/// A `-parse_deflines -outfmt 11` run of line RG-KB item 12i-d3 that LOSAT still refuses (exit
-/// status 1, a message holding `words` and naming the program, nothing on standard output) where
-/// NCBI BLAST+ 2.17.0 writes the archive frozen in `tests/fixtures/outfmt11/na_<name>.out` (its
-/// `-num_threads 1` run from `LOSAT/` with `env`; standard error empty).
-/// `UNSURE_FIND`: the `-subject` record `pir|AB12|` after the record `lcl|AB12|gb||AB12` in the
-/// search of tblastn: the archives of the other programs list every record as itself.
-struct Kept {
-    name: &'static str,
-    program: &'static str,
-    env: &'static [(&'static str, &'static str)],
-    query: &'static str,
-    subject: &'static str,
-    /// Arguments after `-parse_deflines`.
-    extra: &'static [&'static str],
-    words: &'static str,
-}
-
-const UNSURE_FIND: &str = "only by a name alone on the line of the Bioseq";
-
-const fn kept(
-    name: &'static str,
-    program: &'static str,
-    env: &'static [(&'static str, &'static str)],
-    query: &'static str,
-    subject: &'static str,
-    words: &'static str,
-) -> Kept {
-    Kept {
-        name,
-        program,
-        env,
-        query,
-        subject,
-        extra: &[],
-        words,
-    }
-}
-
-const KEPT_REFUSALS: &[Kept] = &[kept(
-    "tn_q_ns1",
-    "tblastn",
-    &[],
-    "na_q.faa",
-    "na_ns1.fna",
-    UNSURE_FIND,
-)];
-
-#[test]
-fn name_alone_listings_that_the_run_does_not_decide_stay_refused() {
-    for kept in KEPT_REFUSALS {
-        let ncbi = std::fs::read(
-            engine()
-                .join("tests/fixtures/outfmt11")
-                .join(format!("na_{}.out", kept.name)),
-        )
-        .unwrap_or_default();
-        assert!(
-            ncbi.starts_with(b"Blast4-archive ::="),
-            "{}: NCBI's archive is frozen",
-            kept.name
-        );
-        let query = input(kept.query);
-        let subject = input(kept.subject);
-        let mut args = vec!["-query", &query, "-subject", &subject, "-parse_deflines"];
-        args.extend_from_slice(kept.extra);
-        args.extend_from_slice(&["-outfmt", "11"]);
-        for threads in ["1", "4"] {
-            let output = run_program(kept.program, kept.env, &args, threads);
-            let label = format!("{} threads {threads}", kept.name);
-            assert_eq!(output.status.code(), Some(1), "{label}: exit status");
-            assert!(output.stdout.is_empty(), "{label}: standard output");
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let program = format!("not supported by LOSAT's {}", kept.program.to_uppercase());
-            assert!(
-                stderr.contains(kept.words) && stderr.contains(&program),
-                "{label}: the refusal: {stderr}"
-            );
-        }
-    }
-}
-
 /// BLASTP writes each hit as its own record where a query's Seq-id is also a `-subject` record's:
 /// the archives hold the record that was hit (PD-LOSAT-NCBI-DEFECTS, line RG-ID). NCBI BLAST+
 /// 2.17.0's archives of the same searches, with ids that meet no query (`tests/fasta/outfmt11/
@@ -511,15 +429,15 @@ fn blastp_writes_the_record_that_was_hit_where_a_query_has_its_id() {
     }
 }
 
-/// BLASTN, BLASTX, TBLASTX, PSIBLAST and DELTABLAST list each hit's own record:
+/// Every other program that reads `-subject` records lists each hit's own record, as BLASTP:
 /// `lcl|AB12|gb||AB12`, then `pir|AB12|`, whose Seq-ids match. NCBI BLAST+ 2.17.0's archives
-/// (`na_bn_nq_ns1.out`, `na_bx_nq_s1.out`, `na_tx_nq_ns1.out`, `na_ps_q_s1.out`, `na_dl_q_s1.out`)
-/// list the first record in both places; where the second one has the name
+/// (`na_bn_nq_ns1.out`, `na_bx_nq_s1.out`, `na_tn_q_ns1.out`, `na_tx_nq_ns1.out`, `na_ps_q_s1.out`,
+/// `na_dl_q_s1.out`) list the first record in both places; where the second one has the name
 /// `ZZ12`, which matches no other, NCBI lists it after the first as the subject file
-/// (`tests/fasta/outfmt11/na_s1.faa`, `na_ns1.fna`) holds it (BLASTN, BLASTX and TBLASTX: 2026-12-31, 2027-01-01), and nothing
-/// else of the archive differs.
+/// (`tests/fasta/outfmt11/na_s1.faa`, `na_ns1.fna`) holds it (BLASTN, BLASTX, TBLASTN and TBLASTX:
+/// 2026-12-31, 2027-01-01), and nothing else of the archive differs.
 #[test]
-fn the_programs_but_tblastn_list_a_name_alone_record_as_itself() {
+fn the_other_programs_list_a_name_alone_record_as_itself() {
     const DOMAINS: &[&str] = &["-rpsdb", "tests/db_search/delta/deltatest"];
     for (program, extra, frozen, query, subject) in [
         (
@@ -530,6 +448,7 @@ fn the_programs_but_tblastn_list_a_name_alone_record_as_itself() {
             "na_ns1.fna",
         ),
         ("blastx", &[], "na_bx_nq_s1.out", "na_nq.fna", "na_s1.faa"),
+        ("tblastn", &[], "na_tn_q_ns1.out", "na_q.faa", "na_ns1.fna"),
         (
             "tblastx",
             &[],

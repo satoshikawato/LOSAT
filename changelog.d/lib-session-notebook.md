@@ -1,0 +1,1 @@
+- Python (`pylosat`) and manual: adds the runnable notebook [`python/examples/repeated_searches.ipynb`](python/examples/repeated_searches.ipynb) comparing NCBI BLAST+'s `blastp`, the `losat` command, `Search.run`, `Session`, and one call with all queries on independent and stepwise protein searches.

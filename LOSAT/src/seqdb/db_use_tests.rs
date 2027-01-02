@@ -31,42 +31,39 @@ fn reads(rows: &[(&'static str, IndexRead)], want: IndexRead) -> Vec<&'static st
 }
 
 // Line WQA D41 (DECISIONS 78, 163): an id index file is opened only where the other file of its
-// pair is there. tblastn's search (Held) opens a file of a complete pair unless the volume's headers hold
-// no id of its kind (`UnlessUnheld`, decided later, for a `-logfile` that names it), and the
-// missing file of a half pair only where the headers hold that kind (`IfHeld`, decided later); a
+// pair is there. A program that looks up the ids that the sequences hold (Held: blastdbcheck,
+// blast_formatter) opens a file of a complete pair unless the volume's headers hold no id of its
+// kind (`UnlessUnheld`, decided later, for a `-logfile` that names it), and the missing file of a
+// half pair only where the headers hold that kind (`IfHeld`, decided later); a
 // lookup that an option asks (Asked) opens a file whose mate is there, whether the file is there
 // or not. A version 5 volume opens no string index and no trace-id index (but for an alias
 // `TILIST`).
 #[test]
 fn an_id_index_is_opened_only_where_the_other_file_of_its_pair_is_there() {
     use IndexRead::{IfGiMisses, IfHeld, No, UnlessUnheld, Yes};
-    let search = use_of("tblastn", &[]);
     let complete = ["si", "sd", "ni", "nd", "ti", "td"];
-    assert_eq!(
-        reads(&id_reads(search, false, &complete), UnlessUnheld),
-        complete
-    );
-    assert_eq!(
-        reads(&id_reads(search, false, &complete), Yes),
-        Vec::<&str>::new()
-    );
-    // Half pairs: the missing file waits for the headers; the file whose mate is missing is not
-    // opened.
-    let half = id_reads(search, false, &["sd", "ni", "td"]);
-    assert_eq!(reads(&half, IfHeld), ["si", "nd", "ti"]);
-    assert_eq!(reads(&half, Yes), Vec::<&str>::new());
-    assert_eq!(reads(&half, No), ["sd", "ni", "td"]);
-    // No pair: nothing (natural version 4 database without trace ids).
-    assert_eq!(reads(&id_reads(search, false, &[]), No), complete);
-    // Version 5: only the GI index.
-    let v5 = id_reads(search, true, &complete);
-    assert_eq!(reads(&v5, UnlessUnheld), ["ni", "nd"]);
-    assert_eq!(reads(&id_reads(search, true, &["nd"]), IfHeld), ["ni"]);
-    // blastdbcheck and blast_formatter look up what the sequences hold, as a search does.
     for program in ["blastdbcheck", "blast_formatter"] {
-        let held = id_reads(use_of(program, &[]), false, &["sd", "ni", "nd"]);
-        assert_eq!(reads(&held, IfHeld), ["si"], "{program}");
-        assert_eq!(reads(&held, UnlessUnheld), ["ni", "nd"], "{program}");
+        let held = use_of(program, &[]);
+        let rows = id_reads(held, false, &complete);
+        assert_eq!(reads(&rows, UnlessUnheld), complete, "{program}");
+        assert_eq!(reads(&rows, Yes), Vec::<&str>::new(), "{program}");
+        // Half pairs: the missing file waits for the headers; the file whose mate is missing is
+        // not opened.
+        let half = id_reads(held, false, &["sd", "ni", "td"]);
+        assert_eq!(reads(&half, IfHeld), ["si", "nd", "ti"], "{program}");
+        assert_eq!(reads(&half, Yes), Vec::<&str>::new(), "{program}");
+        assert_eq!(reads(&half, No), ["sd", "ni", "td"], "{program}");
+        let mixed = id_reads(held, false, &["sd", "ni", "nd"]);
+        assert_eq!(reads(&mixed, IfHeld), ["si"], "{program}");
+        assert_eq!(reads(&mixed, UnlessUnheld), ["ni", "nd"], "{program}");
+        // No pair: nothing (natural version 4 database without trace ids).
+        let none = id_reads(held, false, &[]);
+        assert_eq!(reads(&none, No), complete, "{program}");
+        // Version 5: only the GI index.
+        let v5 = id_reads(held, true, &complete);
+        assert_eq!(reads(&v5, UnlessUnheld), ["ni", "nd"], "{program}");
+        let v5_half = id_reads(held, true, &["nd"]);
+        assert_eq!(reads(&v5_half, IfHeld), ["ni"], "{program}");
     }
 
     // Asked: blastdbcmd's -entry asks the kinds of its ids.
@@ -119,7 +116,7 @@ fn an_id_index_is_opened_only_where_the_other_file_of_its_pair_is_there() {
     );
 
     // An alias file's TILIST opens the trace-id index of a version 5 volume too.
-    let mut tilist = DbUse::of_program("tblastn");
+    let mut tilist = DbUse::of_program("blast_formatter");
     tilist.note_list(IdListKind::Ti);
     let tilist = tilist.resolved();
     let rows = id_reads(tilist, true, &complete);
@@ -136,8 +133,8 @@ fn an_id_index_is_opened_only_where_the_other_file_of_its_pair_is_there() {
     assert_eq!(reads(&id_reads(DbUse::TOOL, true, &[]), Yes), complete);
 }
 
-// PD-LOSAT-NCBI-DEFECTS fragments 2579, 2700, 2707 and 2709, and that of psiblast and deltablast:
-// every search but tblastn writes each hit with the record of its own sequence, read by ordinal id,
+// PD-LOSAT-NCBI-DEFECTS fragments 2579, 2700, 2707, 2709 and 2736, and that of psiblast and
+// deltablast: every search writes each hit with the record of its own sequence, read by ordinal id,
 // so no id index is opened for a hit, its pair complete or half. An id list (an option's, an alias file's, one that an
 // imported strategy may hold) keeps its lookups, and rpstblastn looks up the ids of the profiles
 // that an alias file's filter leaves out.
@@ -154,6 +151,7 @@ fn a_search_that_writes_own_records_opens_an_id_index_for_a_list_alone() {
         "psiblast",
         "rpsblast",
         "rpstblastn",
+        "tblastn",
         "tblastx",
     ] {
         let search = use_of(program, &[]);
@@ -209,12 +207,6 @@ fn a_search_that_writes_own_records_opens_an_id_index_for_a_list_alone() {
             assert_eq!(reads(&held, No), complete, "{program} filters");
         }
     }
-    // tblastn looks its hits' ids up, filtered or not.
-    let mut search = use_of("tblastn", &[]);
-    let rows = id_reads(search, false, &complete);
-    assert_eq!(reads(&rows, UnlessUnheld), complete);
-    search.note_alias_filters();
-    assert_eq!(id_reads(search, false, &complete), rows);
 }
 
 #[test]
@@ -443,21 +435,16 @@ fn a_search_that_ends_at_the_xinclude_error_reads_only_its_opening() {
                 assert_eq!(db_use.reads_extension("hr", seqtype), !ends, "{what}");
                 assert_eq!(db_use.reads_extension("sq", seqtype), !ends, "{what}");
             }
-            // Nor do the searches that write each hit with its own record look a hit's id up.
-            let held = if program == "tblastn" && !ends {
-                UnlessUnheld
-            } else {
-                No
-            };
+            // Nor does a search, which writes each hit with its own record, look a hit's id up.
             let rows = id_reads(db_use, false, &complete);
-            assert_eq!(reads(&rows, held), complete, "{what}");
+            assert_eq!(reads(&rows, No), complete, "{what}");
             // The profiles that an alias file's filter leaves out of rpstblastn's search: none
             // where the run ends before it.
             let mut filtered = db_use;
             filtered.note_alias_filters();
             let left_out = program == "rpstblastn" && !ends;
             let rows = id_reads(filtered, false, &complete);
-            let want = if left_out { UnlessUnheld } else { held };
+            let want = if left_out { UnlessUnheld } else { No };
             assert_eq!(reads(&rows, want), complete, "{what} filters");
             // The RPS files are opened at the search (rpsblast) or with the search's units
             // (rpstblastn), after the XInclude check; rpsblast's check of composition-based
@@ -493,11 +480,7 @@ fn a_search_that_ends_at_the_xinclude_error_reads_only_its_opening() {
             alias_list.note_list(IdListKind::Gi);
             let rows = id_reads(alias_list, false, &complete);
             assert_eq!(reads(&rows, Yes), ["ni", "nd"], "{what} GILIST");
-            assert_eq!(
-                reads(&rows, held),
-                ["si", "sd", "ti", "td"],
-                "{what} GILIST"
-            );
+            assert_eq!(reads(&rows, No), ["si", "sd", "ti", "td"], "{what} GILIST");
         }
     }
 }

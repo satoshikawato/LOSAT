@@ -300,30 +300,6 @@ impl PssmQueryStop {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:537
-// NCBI's scope holds the subjects that its reader read, then the PSSM's Bioseq; the command line
-// reads its `-subject` records in the scope that the query joins (`IdScope`), while the records'
-// entries (the library API) get records read in a scope of their own (`api::read_inputs`).
-/// The scope of the ids of `subjects` (read under `-parse_deflines` in another scope) that the
-/// query of a PSSM search joins in the records' entries, as the command line's query joins the
-/// scope it read its subjects in (`PsiSearch::join_subject_scope`); `None` without
-/// `-parse_deflines`. The subjects' marks are not kept: the PSSM's query has none, so a subject
-/// with one of its ids is refused whatever its mark (`PsiSearch::join_subject_scope`), as on the
-/// command line.
-pub(crate) fn scope_of_subjects(
-    parse_deflines: bool,
-    subjects: &[FastaRecord],
-) -> Option<crate::seqid::id_scope::IdScope> {
-    if !parse_deflines {
-        return None;
-    }
-    let scope = crate::seqid::id_scope::IdScope::new();
-    for believed in subjects.iter().filter_map(FastaRecord::believed) {
-        scope.add_record(&believed.ids, None, "subject");
-    }
-    Some(scope)
-}
-
 impl PsiSearch {
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:338-340 and
     // c++/src/app/blast/tblastn_app.cpp:307,324 (the request, then the search object)
@@ -425,37 +401,6 @@ impl PsiSearch {
             }
             _ => self.query.clone(),
         }
-    }
-
-    /// The ids of the PSSM's query record `query` (`query_record`), when the reports show them, join
-    /// the scope `scope` of the `-subject` records that `-parse_deflines` reads, as a FASTA query's
-    /// do (NCBI's scope holds the PSSM's Bioseq, psiblast_app.cpp:537, tblastn_app.cpp:226: a
-    /// subject with one of its ids shows as the query, or NCBI's tblastn fails;
-    /// `IdScope::add_record`), with LOSAT's refusal of such a subject in `program`'s words. Only
-    /// for a run that searches (`PsiSearch::searches`): the subjects' Seq-ids matter to NCBI only
-    /// in the reports, so a run that NCBI ends before the search (the object manager's stop, the
-    /// PSSM's checks, the PSSM engine's error) meets no subject there and writes NCBI's stop (NCBI
-    /// BLAST+ 2.17.0, line RG D3-1 review 4b S1 (c), review 4c N1).
-    pub(crate) fn join_subject_scope(
-        &self,
-        query: &FastaRecord,
-        scope: Option<&crate::seqid::id_scope::IdScope>,
-        program: &str,
-    ) -> anyhow::Result<()> {
-        if let (Some(scope), Some(believed)) = (scope, query.believed()) {
-            // The PSSM's query keeps LOSAT's refusal of a subject that NCBI's scope finds as it
-            // (line RG-XT item X7-6, lead answer 3): its forms write no such find
-            // (`FoundWriters::finds_of`), in the words of the read's refusal.
-            if let crate::seqid::id_scope::Collision::Differs { id } =
-                scope.add_record(&believed.ids, None, "query")
-            {
-                return Err(crate::seqid::id_scope::subject_find_refusal(
-                    &believed.ids[id],
-                    program,
-                ));
-            }
-        }
-        Ok(())
     }
 
     /// Whether the PSSM's query joins NCBI's scope: false where NCBI's object manager ends the run

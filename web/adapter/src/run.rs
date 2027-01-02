@@ -4471,52 +4471,17 @@ pub(crate) mod tests {
         );
     }
 
-    /// The *found* response of a run's streams (§9): each subject record's index, the id that the
-    /// run's outputs show for it and its letters there; none where the run sent no response.
-    fn found_subjects(
-        streams: &std::collections::BTreeMap<u32, Vec<u8>>,
-    ) -> Vec<(usize, String, usize)> {
-        let Some(response) = streams.get(&STREAM_RESPONSE) else {
-            return Vec::new();
-        };
-        let response = text(response);
-        assert!(response.starts_with("{\"subjects\":["), "{response}");
-        response
-            .split("{\"index\":")
-            .skip(1)
-            .map(|rest| {
-                let (index, rest) = rest.split_once(",\"shown_id\":\"").unwrap();
-                let (shown_id, rest) = rest
-                    .split_once("\",\"length\":")
-                    .unwrap_or_else(|| panic!("the found subject's length: {response}"));
-                let length = &rest[..rest.find('}').unwrap()];
-                (
-                    index.parse().unwrap(),
-                    shown_id.to_string(),
-                    length.parse().unwrap(),
-                )
-            })
-            .collect()
-    }
-
-    // Decision D-53-1 (WUX-3 W1 review round 2, Medium-B, 2026-12-16): a `-subject` record that the
-    // engine finds as a query under `-parse_deflines` is shown as that query in every row of the run
-    // (the find is resolved once per run, from its first query batch), but in BLASTN, BLASTP, BLASTX
-    // and TBLASTX, whose rows show each record as itself and whose runs report none. The run reports
-    // it (*found*, §9) with the id that every row shows, and each other record keeps the *inputs*
-    // `shown_id`: over every row of NCBI's frozen tabular outputs of LOSAT/tests/
-    // db_search_manifest/*.x76.tsv that LOSAT Web runs (one query batch: no `BATCH_SIZE`), each HSP
-    // record's query and subject show the row's `qaccver` and `saccver`. Decision D-53-2 (WUX-3 W1
-    // review round 3, Low-C, 2026-12-17): the response also gives the found subject's letters that
-    // every output shows for it, the found query's (320 of db.x76.psiblast.weak_unver.p2.f6 for the
-    // record gb|KCW91004| of 120): in the run of the same inputs
-    // with `-outfmt "6 saccver slen"`, each row of a found subject shows its `shown_id` and `length`.
+    // A `-subject` record with the id of a query under `-parse_deflines` is shown as itself in every
+    // row of every program, and the run reports none as found (*found*, §9): over every row of the
+    // frozen tabular outputs of LOSAT/tests/db_search_manifest/*.x76.tsv that LOSAT Web runs (one
+    // query batch: no `BATCH_SIZE`), each HSP record's query and subject show the row's `qaccver` and
+    // `saccver` by the *inputs* `shown_id`; in the run of the same inputs with
+    // `-outfmt "6 saccver slen"`, each row shows the subject's registered id and letters.
     #[test]
-    fn found_subjects_are_shown_as_their_found_query() {
+    fn subjects_with_the_id_of_a_query_are_shown_as_themselves() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../LOSAT");
         let read = |path: &str| std::fs::read(format!("{root}/{path}")).unwrap();
-        let (mut rows, mut found_rows, mut changed) = (0, 0, 0);
-        let (mut slen_rows, mut lengthened) = (0, 0);
+        let (mut rows, mut slen_rows) = (0, 0);
         for program in [
             "blastn", "blastp", "blastx", "psiblast", "tblastn", "tblastx",
         ] {
@@ -4542,7 +4507,7 @@ pub(crate) mod tests {
                 crate::store::release(query_handle).unwrap();
                 crate::store::release(subject_handle).unwrap();
                 let split = inputs.find(",\"subject\":").unwrap();
-                let (query_ids, mut subject_ids) =
+                let (query_ids, subject_ids) =
                     (shown_ids(&inputs[..split]), shown_ids(&inputs[split..]));
                 // The letters of each subject record that `register_inputs` read.
                 let subject_lengths: Vec<usize> = inputs[split..]
@@ -4551,25 +4516,15 @@ pub(crate) mod tests {
                     .map(|rest| rest[..rest.find(',').unwrap()].parse().unwrap())
                     .collect();
                 assert_eq!(subject_lengths.len(), subject_ids.len(), "{id}");
-                // A record that LOSAT refuses (a query and a subject of one Seq-id) runs no
-                // search.
-                let streams = match try_registered_streams(&words, &query, &subject) {
-                    Err(error) if error.contains("is not supported by LOSAT's") => continue,
-                    streams => streams.unwrap_or_else(|error| panic!("{id}: {error}")),
-                };
+                let streams = registered_streams(&words, &query, &subject);
                 let ncbi = ncbi_output_in_losat_words(&read(&format!(
                     "tests/fixtures/db_search/{id}.out"
                 )));
                 assert!(streams.get(&6) == Some(&ncbi), "{id}: stream 6");
-                let found = found_subjects(&streams);
-                if ["blastn", "blastp", "blastx", "tblastx"].contains(&program) {
-                    assert!(found.is_empty(), "{id}: each record is itself");
-                }
-                found_rows += usize::from(!found.is_empty());
-                for (index, shown, _) in &found {
-                    changed += usize::from(subject_ids[*index] != *shown);
-                    subject_ids[*index] = shown.clone();
-                }
+                assert!(
+                    !streams.contains_key(&STREAM_RESPONSE),
+                    "{id}: none is found"
+                );
                 let hits = text(streams.get(&STREAM_HITS).map_or(&[][..], Vec::as_slice));
                 let index = |line: &str, field: &str| {
                     let at = line.find(field).unwrap() + field.len();
@@ -4595,40 +4550,30 @@ pub(crate) mod tests {
                     );
                 }
                 // The same search's table of `saccver slen` (stream 4, §7), whose rows are those of
-                // stream 6: each row of a found subject shows the response's id and letters.
+                // stream 6.
                 let mut fielded = words.clone();
                 *fielded.last_mut().unwrap() = "6 saccver slen";
                 let fielded = registered_streams(&fielded, &query, &subject);
-                assert_eq!(found_subjects(&fielded), found, "{id}: the found response");
+                assert!(
+                    !fielded.contains_key(&STREAM_RESPONSE),
+                    "{id}: none is found"
+                );
                 let table = text(fielded.get(&4).map_or(&[][..], Vec::as_slice));
                 assert_eq!(table.lines().count(), hits.lines().count(), "{id}");
                 for (hit, row) in hits.lines().zip(table.lines()) {
                     let s_idx = index(hit, "\"s_idx\":");
-                    let Some((_, shown, length)) = found.iter().find(|(at, ..)| *at == s_idx)
-                    else {
-                        continue;
-                    };
-                    assert_eq!(row, format!("{shown}\t{length}"), "{id}: {hit}");
+                    let own = format!("{}\t{}", subject_ids[s_idx], subject_lengths[s_idx]);
+                    assert_eq!(row, own, "{id}: {hit}");
                     slen_rows += 1;
-                    lengthened += usize::from(*length != subject_lengths[s_idx]);
                 }
                 rows += 1;
             }
         }
-        // PSIBLAST's rows at least: weak_unver (`gb|KCW91004|` shown as `KCW91004.1`, 320 letters for
-        // 120) and gen (`Subject_1` shown as the found query's) change the subject's shown id;
-        // own_lcl finds the subject by its own id.
-        eprintln!(
-            "{rows} rows, {found_rows} with finds, {changed} shown ids changed, {slen_rows} slen rows of found subjects, {lengthened} with the found query's letters"
-        );
-        assert!(rows >= 3, "{rows} rows");
+        // BLASTP's and PSIBLAST's rows at least, weak_unver (`gb|KCW91004|` of 120 letters beside the
+        // query `gb|KCW91004.1|` of 320) and gen among them.
         assert!(
-            found_rows >= 3 && changed >= 2,
-            "{found_rows} rows with finds, {changed} changed"
-        );
-        assert!(
-            slen_rows >= 3 && lengthened >= 1,
-            "{slen_rows} slen rows, {lengthened} lengthened"
+            rows >= 6 && slen_rows >= 6,
+            "{rows} rows, {slen_rows} of slen"
         );
     }
 

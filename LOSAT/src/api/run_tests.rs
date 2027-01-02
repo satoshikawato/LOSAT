@@ -1126,19 +1126,18 @@ fn blastp_outfmt_0_beside_5_names_a_hit_itself_not_a_later_batchs_query() {
 
 // NCBI's scope of a query batch holds the records that `-query_loc` skips
 // (`blast_fasta_input.cpp:395, 450-453`), so the description line of `gi|91008|lcl|kcd8`, whose
-// display id is the skipped record `lcl|kcd8`, takes that record's title in the translated
-// programs too (`SeenRun::skipped`), but not in BLASTN, BLASTP (rows `db.x73.bp.disp.skip.ql.*`),
-// BLASTX and TBLASTX, whose lines show the sequence's own title.
+// display id is the skipped record `lcl|kcd8`, takes that record's title in NCBI BLAST+; every
+// program of LOSAT shows the sequence's own title (BLASTP: rows `db.x73.bp.disp.skip.ql.*`).
 #[test]
-fn programs_describe_a_sequence_by_the_query_record_that_the_range_skips_or_as_itself() {
-    const SKIPPED: &str = "\nkcd8 SKIPPED short rec ";
+fn programs_describe_a_sequence_as_itself_where_the_range_skips_a_query_record_of_its_id() {
     // The title of the database sequence (`tests/db_search/x76/{kcp,kcn}.fa`, the same records).
     const OWN: &str = "\nkcd8 kc12c disp subject ";
-    for (program, range, query, database, line) in [
-        (Program::Blastx, "41-400", "qnn_skip_1.fna", "kcp", OWN),
-        (Program::Tblastn, "11-120", "qpp_skip_1.faa", "kcn", SKIPPED),
-        (Program::Blastn, "41-400", "qnn_skip_1.fna", "kcn", OWN),
-        (Program::Tblastx, "41-400", "qnn_skip_1.fna", "kcn", OWN),
+    for (program, range, query, database) in [
+        (Program::Blastx, "41-400", "qnn_skip_1.fna", "kcp"),
+        (Program::Psiblast, "11-120", "qpp_skip_1.faa", "kcp"),
+        (Program::Tblastn, "11-120", "qpp_skip_1.faa", "kcn"),
+        (Program::Blastn, "41-400", "qnn_skip_1.fna", "kcn"),
+        (Program::Tblastx, "41-400", "qnn_skip_1.fna", "kcn"),
     ] {
         let options = ["-evalue", "1e-10", "-parse_deflines", "-query_loc", range];
         let search = validate(program, &options).unwrap();
@@ -1149,7 +1148,7 @@ fn programs_describe_a_sequence_by_the_query_record_that_the_range_skips_or_as_i
         let inputs = Inputs::database(&queries, &database).named(&query, "ignored");
         let outcome = run_collect(&search, inputs, &["0"]).unwrap();
         let pairwise = String::from_utf8_lossy(&outcome.reports[0].bytes);
-        assert!(pairwise.contains(line), "{program:?}: {pairwise}");
+        assert!(pairwise.contains(OWN), "{program:?}: {pairwise}");
     }
 }
 

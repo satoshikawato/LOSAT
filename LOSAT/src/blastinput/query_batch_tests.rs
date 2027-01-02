@@ -156,89 +156,6 @@ fn the_scope_of_a_batch_holds_its_input_records() {
     assert!(scope.found(&local_keys("Query_1")).is_none());
 }
 
-// blast_format.cpp:2310-2313 (outfmt 5 keeps the scope of the batches before): the loads of a
-// batch ask the batch's queries and the run's grown index as they would ask one index of all of
-// them: a find by the id itself in either is sure, a weak find in one does not hide it, and the
-// display id may be a query of the other part.
-#[test]
-fn the_grown_scope_answers_as_one_index_of_its_batches() {
-    use super::{index_of_shown_records, GrownScope, QueryScopeSpan, QueryScopes, ScopeQueries};
-    use crate::seqid::relation::ReportedKeys;
-    let records = parsed_records(
-        b">pir||KCPIR7 x\nAC\n>qa x\nAC\n>gb|AAQ00001.1| x\nAC\n>qb x\nAC\n>sp|P0C001| x\nAC\n",
-    );
-    let id = |text: &str| {
-        let line = format!(">{text} x\nAC\n");
-        let record = parsed_records(line.as_bytes()).remove(0);
-        record.believed().expect("a believed id").ids[0].clone()
-    };
-    let texts = [
-        "pir||KCPIR7",
-        "pir|KCPIR7|",
-        "gb|AAQ00001.1|",
-        "gb|AAQ00001|",
-        "gb|AAQ00001.2|",
-        "qa",
-        "qb",
-        "qc",
-        "sp|P0C001|",
-        "gb|P0C001|",
-    ];
-    let mut keys = Vec::new();
-    for text in texts {
-        keys.push(ReportedKeys::of(&id(text), None));
-        for display in texts {
-            keys.push(ReportedKeys::of(&id(text), Some(&id(display))));
-        }
-    }
-    let grown = GrownScope::default();
-    let (mut sure, mut maybe) = (0, 0);
-    // The last call has fewer records than the one before.
-    for batch in [0..1, 1..2, 2..4, 4..5, 1..3] {
-        let one = ScopeQueries::of_batch(index_of_shown_records(&records[..batch.end]));
-        for parts in [
-            grown.of_batch(true, &records, batch.clone()),
-            ScopeQueries::of_batch(index_of_shown_records(&records[batch.clone()]))
-                .and(Some(&index_of_shown_records(&records[..batch.start]))),
-        ] {
-            for keys in &keys {
-                assert_eq!(parts.surely_find_each(keys), one.surely_find_each(keys));
-                assert_eq!(parts.may_find(keys), one.may_find(keys));
-                sure += usize::from(one.surely_find_each(keys));
-                maybe += usize::from(one.may_find(keys) && !one.surely_find_each(keys));
-            }
-        }
-        let alone = grown.of_batch(false, &records, batch.clone());
-        assert!(!alone.may_find(&keys[0]) || batch.start == 0);
-    }
-    assert!(sure > 0 && maybe > 0);
-    // Under `-parse_deflines` the run's scopes, which hold the later batches already, answer the
-    // same without another index: in outfmt 5 as the grown one, else as the batch's own.
-    let batches = [0..1, 1..2, 2..4, 4..5];
-    for (span, xml) in [(QueryScopeSpan::Run, true), (QueryScopeSpan::Batch, false)] {
-        let mut scopes = QueryScopes::new(span, "BLASTN");
-        for batch in &batches {
-            let skipped = vec![false; batch.len()];
-            scopes
-                .add_batch(&records[batch.clone()], &skipped, batch.start)
-                .unwrap();
-        }
-        for batch in &batches {
-            let held = ScopeQueries::of_scopes(Some(&scopes), batch.start, || unreachable!());
-            let one = GrownScope::default();
-            let one = one.of_batch(xml, &records, batch.clone());
-            for keys in &keys {
-                assert_eq!(held.surely_find_each(keys), one.surely_find_each(keys));
-                assert_eq!(held.may_find(keys), one.may_find(keys));
-            }
-        }
-    }
-    assert!(
-        ScopeQueries::of_scopes(None, 0, || grown.of_batch(true, &records, 0..1))
-            .may_find(&keys[0])
-    );
-}
-
 // seq_id_tree.cpp:1385-1390 and 1480-1487 (line RG-XT probe x72l, cells a_pird/a_gbqd): a
 // database sequence `pir|KCPIR7|` finds the queries `pir||KCPIR7` and `gb||KCPIR7` weakly, not
 // `sp||KCPIR7` (a release); a batch's scope finds them (its keys, `ScopeKeySet`) as the scope of
@@ -2617,98 +2534,6 @@ fn a_runs_scope_with_batch_starts_knows_the_batch_of_a_find() {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313 (cited at
-// `common::database::stop_lookup_unsure`)
-// The queries that NCBI's scope holds at a batch's prefetch (`at_prefetch`): with the run's span
-// those of the batch and of the batches before it, whichever later batch has the same id; not
-// those of a later batch alone. A weak find is one that is not sure, and a record that a
-// `-query_loc` range skips counts.
-#[test]
-fn a_prefetch_finds_the_queries_of_its_batch_and_of_the_batches_before() {
-    use super::{BatchScope, QueryScopeSpan, QueryScopes};
-    // Records a, b | c | d, and in the last batch a and c again (b of the id `pir||KCPIR7`).
-    let batches: [&[u8]; 3] = [
-        b">a x\nAC\n>pir||KCPIR7 x\nAC\n",
-        b">c x\nAC\n",
-        b">d x\nAC\n>a x\nAC\n>c x\nAC\n",
-    ];
-    let scopes_of = |span, skip_first: bool| {
-        let mut scopes = QueryScopes::new(span, "BLASTX");
-        let mut first = 0;
-        for (batch, fasta) in batches.iter().enumerate() {
-            let records = parsed_records(fasta);
-            let mut skipped = vec![false; records.len()];
-            skipped[0] = skip_first && batch == 0;
-            // The records of a batch with a repeated id join the scope, refused or not.
-            let _ = scopes.add_batch(&records, &skipped, first);
-            first += skipped.iter().filter(|&&skipped| !skipped).count();
-        }
-        scopes
-    };
-    // What the prefetch of the batch of `query` surely finds of a, c and d, and whether it finds
-    // b, by an id that matches it weakly.
-    let found = |scopes: &QueryScopes, query: usize| {
-        let finds = scopes.at_prefetch(query).unwrap();
-        let sure = ["a", "c", "d"].map(|id| {
-            let keys = local_keys(id);
-            assert_eq!(
-                finds.surely_finds(&keys),
-                finds.finds(&keys),
-                "{query} {id}"
-            );
-            finds.surely_finds(&keys)
-        });
-        assert!(!finds.surely_finds(&weak_pir_keys()), "{query}");
-        (sure, finds.finds(&weak_pir_keys()))
-    };
-    let run = scopes_of(QueryScopeSpan::Run, false);
-    for (query, want) in [
-        (0, ([true, false, false], true)),
-        (1, ([true, false, false], true)),
-        (2, ([true, true, false], true)),
-        (3, ([true, true, true], true)),
-        (5, ([true, true, true], true)),
-    ] {
-        assert_eq!(found(&run, query), want, "run {query}");
-    }
-    // The scope of one batch, which the formatter empties after its reports.
-    let one_batch = scopes_of(QueryScopeSpan::Batch, false);
-    for (query, want) in [
-        (0, ([true, false, false], true)),
-        (2, ([false, true, false], false)),
-        (3, ([true, true, true], false)),
-    ] {
-        assert_eq!(found(&one_batch, query), want, "batch {query}");
-    }
-    // a skipped: b is query 0 and c query 1.
-    let skipping = scopes_of(QueryScopeSpan::Run, true);
-    assert_eq!(found(&skipping, 0), ([true, false, false], true));
-    assert_eq!(found(&skipping, 1), ([true, true, false], true));
-    // The batch of query 2.
-    let from_2 = run.at_prefetch(2).unwrap();
-    assert!(from_2.surely_finds(&local_keys("c")));
-    assert!(!from_2.finds(&local_keys("d")));
-    // No batch added, and a library call whose records hold the views of repeats already: the
-    // scopes hold no ids of the batch.
-    let none = QueryScopes::new(QueryScopeSpan::Run, "BLASTX");
-    assert!(none.at_prefetch(0).is_none());
-    let repeat = super::RepeatQuery {
-        past_end: None,
-        first_input: 0,
-        first_length: 2,
-    };
-    for span in [QueryScopeSpan::Run, QueryScopeSpan::Batch] {
-        let mut views =
-            QueryScopes::new(span, "BLASTX").with_batch_scope(Some(BatchScope::Repeats {
-                repeats: vec![(0, repeat)],
-                first_letters: Vec::new(),
-            }));
-        let records = parsed_records(batches[1]);
-        views.add_batch(&records, &[false], 0).unwrap();
-        assert!(views.at_prefetch(0).is_none(), "{span:?}");
-    }
-}
-
 // Probe 5 of line RG-KB item 7d (NCBI BLAST+ 2.17.0, deltablast `-parse_deflines -subject`): where
 // the domain search's set-up keeps a valid context, the PSSM engine fails the batch at its first
 // query without letters (`Bad argument to function detected`) or read past the end of the earlier
@@ -3602,7 +3427,6 @@ fn a_subject_sets_finds_of_one_record_name_it_as_subject_zero() {
         finds: vec![1, 3],
         named: vec![local("s1"), local("s3")],
         archived: vec![(1, 0), (3, 2)],
-        deferred: Vec::new(),
     };
     assert_eq!(set.archived(), &[(1, 0), (3, 2)]);
     let one = set.of_one(3);
@@ -3854,58 +3678,4 @@ fn a_run_stops_at_the_batch_of_the_first_query_that_a_subject_record_is_found_as
         run(&[VERSIONED, qa, qb], 2),
         (vec![(0, 0), (2, 2)], 3, Some(vec![0]), None)
     );
-}
-
-// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:466-492
-// TBLASTN stops at the batch of the later query that has the `-subject` record's id, not at that of
-// the query that NCBI finds the record as: NCBI's remap ends the run after an earlier batch's
-// search (`eBadAlignment`, exit 255: `tblastn -query (gb|KCW91004.1|, gb|KCW91004|) -subject
-// (gb|KCW91004|) -parse_deflines` with one query a batch). The batches between refuse the record
-// where they report it, and always in the archive, which holds every subject.
-#[test]
-fn a_tblastn_run_searches_the_batches_before_a_later_query_with_a_subject_records_id() {
-    const SUBJECT: &str = ">gb|KCW91004| s\nMKVLA\n";
-    const VERSIONED: &str = ">gb|KCW91004.1| a\nMKVLAW\n";
-    const OTHER: &str = ">gb|KCW91004| b\nMKVLAY\n";
-    const QA: &str = ">qa\nMKV\n";
-    let program = (crate::blastinput::app::Program::Tblastn, "TBLASTN");
-    let id = &parsed_records(VERSIONED.as_bytes())[0];
-    let refusal =
-        crate::seqid::id_scope::subject_find_refusal(&id.believed().unwrap().ids[0], "TBLASTN")
-            .to_string();
-    // The queries, whether the last batch stops the run itself, the batches searched, and the
-    // number of input records that the batches before the found query's hold.
-    for (queries, stops, searched, before) in [
-        (vec![VERSIONED, SUBJECT], false, 1, 0),
-        (vec![VERSIONED, OTHER], false, 1, 0),
-        (vec![VERSIONED, SUBJECT, QA], false, 1, 0),
-        (vec![VERSIONED, QA, SUBJECT], false, 2, 0),
-        (vec![QA, VERSIONED, SUBJECT], false, 2, 1),
-        (vec![QA, VERSIONED, SUBJECT], true, 2, 1),
-    ] {
-        let (batches, finds) = run_with_subject(SUBJECT, &queries, (1, stops), program);
-        assert_eq!(batches.starts.len(), searched, "{queries:?}");
-        assert_eq!(batches.searched_done, searched, "{queries:?}");
-        // A run that its last batch stops keeps that stop.
-        let stop = batches.stop.map(|(_, error)| error.to_string());
-        assert_eq!(stop, (!stops).then(|| refusal.clone()), "{queries:?}");
-        let finds = finds.expect("a deferred record");
-        assert!(finds.finds().is_empty() && !finds.is_empty(), "{queries:?}");
-        let refused = |end: usize, archive: bool, reported: &[u32]| {
-            finds
-                .deferred_refusal(end, archive, reported.iter().copied(), "TBLASTN")
-                .map(|error| error.to_string())
-        };
-        for end in 1..=searched {
-            let shown = (end > before).then(|| refusal.clone());
-            assert_eq!(refused(end, false, &[7, 0]), shown, "{queries:?} {end}");
-            assert_eq!(refused(end, true, &[]), shown, "{queries:?} {end}");
-            assert_eq!(refused(end, false, &[7]), None, "{queries:?} {end}");
-        }
-    }
-    // Both queries of one batch, and the later query alone: nothing is deferred.
-    for (queries, batch) in [(vec![VERSIONED, SUBJECT], 100), (vec![QA, SUBJECT], 1)] {
-        let (batches, finds) = run_with_subject(SUBJECT, &queries, (batch, false), program);
-        assert!(batches.stop.is_none() && finds.is_none(), "{queries:?}");
-    }
 }

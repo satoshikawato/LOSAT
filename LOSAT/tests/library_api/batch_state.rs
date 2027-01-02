@@ -1,8 +1,10 @@
 //! What a query batch of `run_batches` takes from the other batches, against the command line,
 //! whose one run searches every batch. A later batch starts without the record of the run's loads
 //! (`common::database::TaxdbRun::begin_search`) and without the queries before it. A program that
-//! writes every hit with the record of the sequence that was hit reads neither, so its batches
-//! are the run's; tblastn still reads the loads.
+//! writes every hit with the record of the sequence that was hit reads neither, as every search
+//! program does, so its batches are the run's.
+
+use losat::api::Batch;
 
 use super::columns::check_columns;
 use super::*;
@@ -77,6 +79,41 @@ fn query_number_child() {
         "stitle",
         &[],
     );
+}
+
+/// TBLASTN against a database that holds `Query_2`, the id that LOSAT generates for the second query
+/// (rows `db.x7.tn.q2x.b1.f5`, `db.x7.tn.tax.n2.f6`), which a batch of its own searches: the batches
+/// give the HSPs of the whole search. Before #2736 the whole search refused the sequence, and the
+/// batch did not.
+#[test]
+fn a_sequence_named_as_a_later_query_has_the_hsps_of_the_whole_search() {
+    in_a_child("whole_search_child", &[("BATCH_SIZE", "1")]);
+}
+
+#[test]
+fn whole_search_child() {
+    if std::env::var_os(BATCH_STATE_CHILD).is_none() {
+        return;
+    }
+    for (query, db) in [
+        ("db_search/x7r/tn2.fa", "db_search/x7r/nq2t"),
+        ("db_search/x7r/r4qna.fa", "db_search/x7r/r4ntax"),
+    ] {
+        let query = std::fs::read(engine_tests(query)).unwrap();
+        let search = validate(Program::Tblastn, &[]).unwrap();
+        let (queries, _) = read_inputs(&search, &query, b"").unwrap();
+        let path = engine_tests(db);
+        let inputs = Inputs::database(&queries, &path);
+        let whole = run_collect(&search, inputs, &["6"]).unwrap();
+        let of_the_id = |hsp: &HspRecord| hsp.q_idx == 1 && hsp.subject_id.as_bytes() == b"Query_2";
+        assert!(whole.hsps.iter().any(of_the_id), "{db}: the sequence");
+        let batches: Vec<Batch> = (run_batches(&search, inputs).unwrap())
+            .map(|batch| batch.unwrap_or_else(|error| panic!("{db}: {error}")))
+            .collect();
+        assert_eq!(batches.len(), 2, "{db}");
+        let hsps: Vec<HspRecord> = batches.into_iter().flat_map(|batch| batch.hsps).collect();
+        assert!(hsps == whole.hsps, "{db}: the records");
+    }
 }
 
 /// Row `db.sortjoin.blastp.found.first.b1.6.qcov`: NCBI's reports join two sequences

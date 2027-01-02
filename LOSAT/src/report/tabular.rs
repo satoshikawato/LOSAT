@@ -359,22 +359,6 @@ pub fn reads_subject(spec: Option<&TabularSpec>, program: crate::blastinput::app
     spec.is_none_or(|spec| spec.reads_subject(program))
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
-/// Whether a tabular report of `spec` (`None`: the default fields) prints identities (`nident`,
-/// `pident`, `mismatch`) without its rows (none of the fields of `TabularNeeds::rows`), which
-/// NCBI counts on the letters of the subject's Bioseq and TBLASTN's tables then on the search's
-/// (`common::database::HolderTables::search_identities`, which `ShownHolders::shown` reads for a
-/// holder of other letters); with the rows they count the rows' letters.
-pub fn prints_identities(spec: Option<&TabularSpec>) -> bool {
-    spec.is_none_or(|spec| {
-        spec.has_any(&[
-            TabularField::NumIdentical,
-            TabularField::PercentIdentical,
-            TabularField::Mismatches,
-        ]) && !spec.needs().rows
-    })
-}
-
 /// [`TabularSpec::writes_rows`] of a tabular report of `spec`, `None` for the default fields:
 /// the one rule by which the programs make (and refuse) the tabular subject ids of a report.
 pub fn writes_rows(spec: Option<&TabularSpec>) -> bool {
@@ -473,9 +457,9 @@ impl PrintedIds {
 impl TabularNeeds {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:812-824
     /// Whether the rows of `program`'s table count following subjects whose Seq-align ids match
-    /// as one subject (`ParsedShown::joined`): with `qcovs`, and with `qcovus` in BLASTN's, the
-    /// one program for which NCBI makes that coverage. The other programs' rows show `N/A` for
-    /// it, whatever the subjects beside theirs are.
+    /// as one subject (`common::database::JoinedHits`): with `qcovs`, and with `qcovus` in
+    /// BLASTN's, the one program for which NCBI makes that coverage. The other programs' rows show
+    /// `N/A` for it, whatever the subjects beside theirs are.
     pub fn joins_subjects(&self, program: crate::blastinput::app::Program) -> bool {
         self.qcovs || (self.qcovus && program == crate::blastinput::app::Program::Blastn)
     }

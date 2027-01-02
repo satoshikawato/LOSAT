@@ -373,12 +373,10 @@ class SubjectHits:
     list of these HSPs, whatever `outfmt` and `num_descriptions` are. In blastn, blastp, blastx,
     tblastn and tblastx, `sorthits` and `sorthsps` of the search choose which of two HSPs of one
     bit score the row shows. Subjects that the table shows in one row each have that row's values,
-    whatever `outfmt` is: those whose HSPs follow each other in the order in which the table reads
-    them (the search's, or that of `sorthits` and `sorthsps`), and whose Seq-align ids NCBI BLAST+
-    takes for one sequence (copies of one record in two databases, or `gb|X00001|` and
-    `gb|X00001.1|`). In every program but tblastn, only copies of one database record that follow
-    each other share a row: `gb|X00001|` and `gb|X00001.1|`, and two subject records, each have a
-    row of their own. A subject whose HSPs are in more than one
+    whatever `outfmt` is: copies of one database record (the same definition lines and letters, in
+    two databases for example) whose HSPs follow each other in the order in which the table reads
+    them (the search's, or that of `sorthits` and `sorthsps`). `gb|X00001|` and `gb|X00001.1|`, and
+    two subject records, each have a row of their own. A subject whose HSPs are in more than one
     row has the first of them. The tables of psiblast, deltablast, rpsblast and rpstblastn have no
     such columns, and their reports sort nothing (`sorthits` and `sorthsps` change no order): of two
     HSPs of one bit score the row shows the first in the hit list's order, and a subject of each
@@ -397,11 +395,7 @@ class SubjectHits:
     where that is above 100. It is `None` (its text `N/A`) for a query record without letters,
     which the PHI-BLAST round names where such records come before the query it searched. The
     `qcovs` column adds 0.5 below 99 only, so a cover from 99.5 % to below 100 % is 100 here and 99
-    there. Where the table shows in one row subjects whose Seq-ids match but which are not one
-    FASTA id (subject records read with `parse_deflines`, such as `emb||X` and `gb||X`, in
-    tblastn), each of them has that row's values, with the cover of the
-    HSPs of all of them, where `qcovs` gives that cover on the rows of the first and `N/A` on those
-    of the later ones.
+    there.
 
     `None`: where the search was not asked for them, and where NCBI's table has no row for the
     subject, as its read of the subject's HSPs throws (BLASTX's and TBLASTN's HSP whose row is
@@ -850,10 +844,6 @@ class Search:
         which names the option. Query records given as the subject, or the reverse, raise
         `ValueError`.
 
-        With `parse_deflines`, read the query and the subject in one call: where a query has the id
-        of a subject with other contents, a `tblastn` search of records of two calls, or of records
-        beside `Sequences`, raises `SearchError` (the other programs search such a query).
-
         `Records` holds a `Record` for each record, with the id that the reports write for it and
         the reader's messages about it. A subject that the reader refuses, or a file that does not
         open, raises here what the search raises. The reader's error on a query record is in
@@ -916,12 +906,7 @@ class Search:
         a missing taxonomy database, for example) and fails where it fails (`sallacc`, where a
         definition line of a subject has no id). Of a subject that the report cannot look up, the
         values are those of the row that NCBI BLAST+ writes for it (`frames` `0/0`, an empty `btop`,
-        the title of the subject before it). The command line searches all queries in one run, this
-        call one query batch at a time. With `tblastn` (the other programs show every record as
-        itself), a value after the first batch can differ where a database sequence has the id of
-        another or the generated id of a query (`Query_2`), and `qcovs` and `qcovus` can be refused
-        where only a later batch shows that two sequences with matching ids are copies of one
-        record.
+        the title of the subject before it).
         """
         formats = _formats(outfmt)
         chosen = _columns(columns, formats)

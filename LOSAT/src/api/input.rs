@@ -230,8 +230,8 @@ pub fn read_input_file(role: Role, path: &std::path::Path) -> Result<Vec<u8>, Er
 /// Reads the query and subject FASTA bytes of `search`, as the command line reads its `-query`
 /// and `-subject` files: the records that `read_fasta` gives, and with `-parse_deflines` in the
 /// search's argv the ids of their deflines. The subjects come first, in one scope of ids with the
-/// queries, as NCBI reads them: a query and a subject with one id are one sequence to the reports
-/// in `tblastn` alone: the other programs show each hit as the subject that was hit.
+/// queries, as NCBI reads them; LOSAT's reports show each hit as the subject that was hit, also
+/// where a query has its id.
 ///
 /// A search with `-parse_deflines` takes its records from here; a search of a database gives no
 /// subject bytes. Returns `(query, subject)`: every query record, or the reader's error
@@ -248,18 +248,7 @@ pub fn read_inputs(
     query: &[u8],
     subject: &[u8],
 ) -> Result<(Vec<FastaRecord>, Vec<FastaRecord>), Error> {
-    let mut records = read_input_records(search, query, subject)?;
-    // The records leave their ids here: a query that the scope found as a subject record with
-    // other contents is refused, as no search of them could resolve it (none where the program's
-    // hits are their own records, `hits_are_own_records`).
-    if let Some(scope) = records.id_scope.as_deref().filter(|scope| scope.differs()) {
-        refuse_subject_finds(
-            scope,
-            search.program(),
-            &mut records.query,
-            &mut records.query_end,
-        );
-    }
+    let records = read_input_records(search, query, subject)?;
     match records.query_end {
         QueryEnd::Error(error) => Err(Error::Input(error.message)),
         QueryEnd::Input | QueryEnd::BlankLines => Ok((records.query, records.subject)),
@@ -353,11 +342,9 @@ impl InputRecords {
     /// `subject` ([`Inputs::new`]): records of two readings, such as a query read once and
     /// searched against several subject sets. Each side keeps the options of its reading, which
     /// the search checks. The ids of the readings stay behind, as with [`Inputs::new`]: under
-    /// `-parse_deflines` the search reads the records as one reading of both reads them (a query
-    /// that a subject record finds with other contents is refused where the search meets it, in
-    /// `tblastn` alone; a query of a subject record's defline and letters is one record with it).
-    /// The records of one reading are searched with
-    /// [`inputs`](InputRecords::inputs).
+    /// `-parse_deflines` the search reads the records as one reading of both reads them (a query of
+    /// a subject record's defline and letters is one record with it). The records of one reading are
+    /// searched with [`inputs`](InputRecords::inputs).
     pub fn against<'a>(&'a self, subject: &'a InputRecords) -> Inputs<'a> {
         Inputs {
             query_read: self.read_options.as_ref(),
@@ -856,76 +843,6 @@ pub fn set_id_scope(
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
-// `IdScope::add_record`: the scope finds a subject's id among the queries)
-/// The query records `query` (their reading's end `end`) of `read_inputs` under `-parse_deflines`,
-/// where the scope `scope` found a query as a subject record with other contents
-/// (`IdScope::differs`): `read_inputs` returns the records without the scope of their reads, so no
-/// search of them could resolve such a find (`query_batch::SubjectFinds::resolve`), and LOSAT
-/// refuses it here (`subject_find_end`): the first such query ends the reading, the records before
-/// it are kept. Nothing ends where the program's hits are their own records
-/// (`hits_are_own_records`). Rare: an ordinary reading never comes here.
-#[cold]
-#[inline(never)]
-fn refuse_subject_finds(
-    scope: &crate::seqid::id_scope::IdScope,
-    program: Program,
-    query: &mut Vec<FastaRecord>,
-    end: &mut QueryEnd,
-) {
-    if let Some((at, refused)) = subject_find_end(scope, program, query) {
-        query.truncate(at);
-        *end = refused;
-    }
-}
-
-// No NCBI counterpart: NCBI's reports read the record that its scope finds by the hit's id.
-/// Whether the reports of `program` show each hit as the record that it is aligned to, whatever
-/// other record has its id (PD-LOSAT-NCBI-DEFECTS, line RG-ID): a query's id on a `-subject` record
-/// then decides nothing, and no query is refused for it. Every program but TBLASTN; the function
-/// goes when its engine takes that form.
-fn hits_are_own_records(program: Program) -> bool {
-    !matches!(program, Program::Tblastn)
-}
-
-// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
-// `IdScope::add_record`: the scope finds a subject's id among the queries)
-/// The first query of `query` that the scope `scope`, of one reading of the queries and the
-/// subjects under `-parse_deflines`, found as a subject record with other contents, and how the
-/// query records end there: LOSAT's refusal of that query, in today's words
-/// (`id_scope::subject_find_refusal`, `program`'s), as the command line's reader refused it
-/// before line RG-XT item X7-6, which ends the reading at the query as a reader's error on it
-/// ends it (`QueryEnd::Error`), the query's reader messages with it. The one refusal of such a
-/// query of records without the scope of their reading: `read_inputs` returns it
-/// (`refuse_subject_finds`), and a search of records of two readings meets it where it meets a
-/// reader's error on a query (`run::check_inputs`). None where the scope finds no such query: a
-/// copy of a subject that another subject finds too (`Collision::SharedAndFound`) is searched, in
-/// the scope of the call's own reading (`run::left_reading`); and none where the program's hits are
-/// their own records (`hits_are_own_records`), which a find changes nothing of.
-#[cold]
-#[inline(never)]
-pub(super) fn subject_find_end(
-    scope: &crate::seqid::id_scope::IdScope,
-    program: Program,
-    query: &[FastaRecord],
-) -> Option<(usize, QueryEnd)> {
-    use crate::seqid::id_scope::Collision;
-    if hits_are_own_records(program) {
-        return None;
-    }
-    let (at, id) = query.iter().enumerate().find_map(|(at, record)| {
-        let believed = record.believed()?;
-        match scope.collision(&believed.ids, "query") {
-            Collision::Differs { id } => Some((at, believed.ids.get(id)?)),
-            Collision::None | Collision::Shared(_) | Collision::SharedAndFound { .. } => None,
-        }
-    })?;
-    let refusal = crate::seqid::id_scope::subject_find_refusal(id, program.reader_name());
-    let error = ReadError::Unsupported(refusal);
-    let warnings = query[at].warnings.clone();
-    Some((at, QueryEnd::Error(QueryError::new(error, warnings))))
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:797-799
 /// The inputs of one search: the query and subject records, and the names that the reports
 /// show for them where the command line shows its `-query` and `-subject` file names (the
@@ -1019,11 +936,11 @@ impl<'a> Inputs<'a> {
     /// come from two readings, where it meets a reader's error on that query ([`QueryEnd`]): after
     /// the checks of the options and of the formats, and the reports of the query batches before
     /// the batch of that query; [`InputRecords::inputs`] keeps the ids of one reading, with which
-    /// the search treats such a query as the command line does. `blastn`, `blastp`, `blastx` and
-    /// `tblastx` refuse no such query: they show each hit as the subject that was hit. A query of a
-    /// subject record's defline and letters is one record with it, as in one reading of both, also where they come
-    /// from two readings (the query-anchored formats, outfmt 1 to 4, stack the subject's rows on
-    /// the query's).
+    /// the search treats such a query as the command line does. `blastn`, `blastp`, `blastx`,
+    /// `tblastn` and `tblastx` refuse no such query: they show each hit as the subject that was hit.
+    /// A query of a subject record's defline and letters is one record with it, as in one reading of
+    /// both, also where they come from two readings (the query-anchored formats, outfmt 1 to 4,
+    /// stack the subject's rows on the query's).
     pub fn new(query: &'a [FastaRecord], subject: &'a [FastaRecord]) -> Self {
         Self {
             query,

@@ -1416,15 +1416,14 @@ impl AmbiguityFault {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1128-1131
 // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:297-309
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:206-215
-/// The bases of a reported database nucleotide that NCBI's data loader reads for the reports of
-/// its alignments (`add`), the one model of those reads for BLASTN, TBLASTN and TBLASTX, of the
-/// subject itself and of a holder (`check_holder_read`). A batch's prefetch reads the subject
-/// range of each Seq-align, flipped where the Seq-align's query row is on the minus strand and its
-/// subject row on the plus strand: bases `[L - e - 1, L - s + 1]` of the `L` bases of the
-/// sequence the Seq-id names for the plus range `[s, e]`, and no others. A report that reads the
-/// aligned strings (`FoundWriters::reads_aligned_rows`) reads the plus range and, for a subject
-/// row on the minus strand, the mirrored bases `[L - e - 1, L - s)` too. Only the end of the
-/// reads decides whether they read past ambiguity data shorter than their count
+/// The bases of a reported database nucleotide that NCBI's data loader reads for the reports of its
+/// alignments (`add`), the one model of those reads for BLASTN and TBLASTN. A batch's prefetch
+/// reads the subject range of each Seq-align, flipped where the Seq-align's query row is on the
+/// minus strand and its subject row on the plus strand: bases `[L - e - 1, L - s + 1]` of the `L`
+/// bases of the sequence the Seq-id names for the plus range `[s, e]`, and no others. A report that
+/// reads the aligned strings (`FoundWriters::reads_aligned_rows`) reads the plus range and, for a
+/// subject row on the minus strand, the mirrored bases `[L - e - 1, L - s)` too. Only the end of
+/// the reads decides whether they read past ambiguity data shorter than their count
 /// (`AmbiguityReach::reads_past`), so the parts keep the plus ranges' greatest end and the lowest
 /// start of the flipped and the mirrored ones; `L` is the length of the sequence read (`to`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1460,17 +1459,6 @@ impl LoadedParts {
         }
     }
 
-    /// Adds the reads of `other`, for the same sequence.
-    pub(crate) fn merge(&mut self, other: LoadedParts) {
-        self.end = self.end.max(other.end);
-        let lowest = |at: Option<usize>, other: Option<usize>| match (at, other) {
-            (Some(at), Some(other)) => Some(at.min(other)),
-            (at, other) => at.or(other),
-        };
-        self.flipped = lowest(self.flipped, other.flipped);
-        self.mirrored = lowest(self.mirrored, other.mirrored);
-    }
-
     /// One past the last base that the reads reach in the sequence of `length` bases that they
     /// read (0: none): a flipped range ends at `L - s + 2`, a mirrored one at `L - s`.
     pub(crate) fn to(&self, length: usize) -> usize {
@@ -1479,30 +1467,6 @@ impl LoadedParts {
             .map_or(0, |from| (length + 2).saturating_sub(from));
         let mirrored = self.mirrored.map_or(0, |from| length.saturating_sub(from));
         self.end.max(flipped).max(mirrored).min(length)
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:716-772
-// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
-/// The reports' read of the letters of database nucleotide `holder`: the sequence whose letters
-/// they show for a subject of another OID (`report::shown_bioseq::Written::ordinal`; each
-/// program checks the reads of a subject's own letters with its traceback's model of them). NCBI's
-/// data loader reads the holder's `parts` (`LoadedParts::to` of the holder's length) on its slices
-/// up to the one that holds the last base read, and a read past ambiguity data shorter than their
-/// count (`SeqDb::loader_read_check`) is the error of the read, for BLASTN, TBLASTN and TBLASTX
-/// alike. Ambiguity data that no read can read are the error of the reports' read of the letters,
-/// as before.
-pub(crate) fn check_holder_read(
-    db: &SeqDb,
-    holder: u32,
-    parts: &LoadedParts,
-) -> Result<(), SeqDbError> {
-    match db.nucleotide_ambiguity(holder, crate::seqdb::RebuildDna::Na8) {
-        Ok(ambiguity) => match parts.to(ambiguity.length()) {
-            0 => Ok(()),
-            to => db.loader_read_check(holder, to, &ambiguity),
-        },
-        Err(_) => Ok(()),
     }
 }
 
@@ -3932,9 +3896,9 @@ impl BatchPrefetch {
     /// hit lists of a range of the call ([`subject_seq_aligns`]), and `fails` tells whether the
     /// prefetch of a range (numbered as the hit lists) would fail at one of its reported subjects
     /// whose lookup throws on the id and that the range's scope does not find as a query
-    /// ([`BatchPrefetch::prefetch_fails_in`]; [`BatchPrefetch::prefetch_fails_among`] for
-    /// TBLASTN, which passes no finds, with its open case), asked of the ranges that prefetch. A query
-    /// of no range is taken both as prefetched and as read one by one.
+    /// ([`BatchPrefetch::prefetch_fails_in`]; none in the programs that look no hit up),
+    /// asked of the ranges that prefetch. A query of no range is taken both as prefetched and as read
+    /// one by one.
     pub(crate) fn of(
         format: PrefetchFormat,
         queries: usize,
@@ -4053,7 +4017,7 @@ impl BatchPrefetch {
     /// order (the queries of no batch range next to each other as one batch), each with whether
     /// its reports load the subjects one by one ([`BatchPrefetch::loads_one_by_one`]; a query of
     /// no batch range taken both ways). The batches of LOSAT's refusal of the `-subject` records
-    /// that NCBI's scope finds one for the other (`report::db_subject::refuse_weak_batches`).
+    /// that NCBI's scope finds one for the other (`report::db_subject::refuse_weak_reads`).
     pub(crate) fn report_batches(
         &self,
     ) -> impl Iterator<Item = (std::ops::Range<usize>, bool)> + '_ {
@@ -4067,7 +4031,7 @@ impl BatchPrefetch {
     }
 
     /// How the report of the call's query `query` reads its subjects, for the walk of the
-    /// reports' loads (`report::db_subject::HitLoads::of_call`): one by one or not
+    /// reports' loads (`report::db_subject::HitLoads::of_noted`): one by one or not
     /// ([`BatchPrefetch::loads_one_by_one`]), after a prefetch that fails or not
     /// (`ReportRead::prefetch_fails`), in the scope of its query batch, named by the batch's
     /// first query as the call's batch ranges number it plus `base` (the number of the call's
@@ -4144,28 +4108,10 @@ impl BatchPrefetch {
     /// Whether the prefetch of a batch whose reported subjects are `subjects` fails at one whose
     /// lookup throws on the id ([`batch_prefetch`]'s warning; `ParsedSubject::prefetch_fails`),
     /// before the scope's finds ([`BatchPrefetch::prefetch_fails_in`] with none): the gate of
-    /// [`BatchPrefetch::may_warn_among`] and of deltablast's `psi_round::may_fail_prefetch`, and the
-    /// `fails` of [`BatchPrefetch::of`] of TBLASTN,
-    /// which passes no finds (`PrefetchQueries::finding`): a found subject whose lookup throws is
-    /// refused before a report that would read its load (`FoundWriters::reads_found_loads`, X7-3
-    /// PR-D).
-    /// Open case (reviews 1 S2 and 2 S4 of line DBID item dlz-thr-f0): the prefetch itself does
-    /// not fail at a subject that a query of the batch's scope takes ([`PrefetchQueries::hides`]),
-    /// so TBLASTN writes no warning there, as NCBI, but its loads still count the batch as failed;
-    /// and TBLASTN's readers of a throw read the call's record (`HitLoads::thrown`,
-    /// `stops_report`, `HitLoads::merged`), not the report's
-    /// (`HitLoads::thrown_in`, `HitLoads::in_report`), which is the same while every TBLASTN report
-    /// that would read a found subject's throw is refused (its call spans the query batches):
-    /// `TblastnDatabase::open_for_rows` and `subject_read_texts`,
-    /// `tblastn::database::reported_subjects`, `tblastn::stage_e_report`'s default rows and
-    /// `stopped_subject`, `common::tabular::TabularSubjects::stopped_subject`
-    /// (with BLASTN's and TBLASTX's), `blast_xml::HitNames::of` and the organism report
-    /// (`report::tax_report`). Its owner is line RG-KB's item x73-finds, the pull request after
-    /// X7-3 PR-D (#2070): it asks [`BatchPrefetch::prefetch_fails_in`] instead of this, passes
-    /// TBLASTN's finds (`tblastn::database::found_keys`) to [`PrefetchQueries::finding`], moves
-    /// TBLASTN's readers to the report's answer and removes `FoundWriters::reads_found_loads`, with
-    /// outfmt 18 rows and the rows `db.thr.tblastn.*`
-    /// (`BATCH_SIZE=1`: one batch finds the subject as its query, another's lookup throws).
+    /// [`BatchPrefetch::may_warn_among`] and of deltablast's `psi_round::may_fail_prefetch`.
+    /// TBLASTN asked it too, with an open case of a found subject whose lookup throws (line RG-KB
+    /// item x73-finds; rows `db.thr.tblastn.*`). It looks no hit up now and finds no query for one
+    /// (PD-LOSAT-NCBI-DEFECTS #2736), so no prefetch of its fails at a hit's id and the case is gone.
     pub(crate) fn prefetch_fails_among<'s>(
         subjects: impl IntoIterator<Item = Option<&'s crate::report::db_subject::ParsedSubject>>,
     ) -> bool {
@@ -4240,8 +4186,7 @@ impl BatchPrefetch {
 /// outfmt 6, which NCBI writes in place of the prefetch, outfmt 6 after an archive, psiblast's
 /// outfmt 8, 9 and 11 below `PRE_FETCH_SEQS_LIMIT=2147483647`), the one other answer of
 /// `s_PreFetchSeqs`. The one owner of a later format's batches for the refusal of the records that
-/// NCBI's scope finds one for the other (`report::db_subject::refuse_weak_batches`, of tblastn;
-/// blastp's, psiblast's and deltablast's `FormatReads`). Line DBID item s7wk-a11, review 3 of the
+/// NCBI's scope finds one for the other (psiblast's and deltablast's `FormatReads`). Line DBID item s7wk-a11, review 3 of the
 /// s7dl merge, S1: the archive's batches had taken outfmt 6's prefetch and were refused.
 #[derive(Debug, Default)]
 pub(crate) struct FormatBatches {
@@ -4312,43 +4257,6 @@ impl FormatBatches {
             .into_iter()
             .position(|format| !format.reports_load_no_subject())
             .unwrap_or(0)
-    }
-
-    /// The first of the call's prefetch formats `formats` that prefetches at the limit `limit`
-    /// where the call's first does not: a batch whose prefetch stops ends that format's run where
-    /// the first's goes on ([`later_stop_refusal`]). Not always that of `loads_index`: at the limit
-    /// `INT_MAX` outfmt 8, 9 and 12 prefetch too, after an archive ([`PrefetchFormat::reads_at`]).
-    pub(crate) fn later_prefetch(
-        formats: impl IntoIterator<Item = PrefetchFormat>,
-        limit: Option<i32>,
-    ) -> Option<PrefetchFormat> {
-        let mut formats = formats.into_iter();
-        if formats.next()?.reads_at(limit) {
-            return None;
-        }
-        formats.find(|format| format.reads_at(limit))
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
-    /// Whether two of the call's prefetch formats `formats` read the subjects in different scopes
-    /// where the run has several query batches: outfmt 5, whose formatter keeps one scope for the
-    /// run, and another format that reads or prefetches them at the limit `limit`
-    /// ([`PrefetchFormat::reads_at`]), whose formatter empties its scope after each batch
-    /// (`report::db_subject::FormatThrow::over_batches`). A table of fields that read nothing of a
-    /// subject counts too: its batches prefetch.
-    pub(crate) fn scopes_apart(
-        formats: impl IntoIterator<Item = PrefetchFormat>,
-        limit: Option<i32>,
-    ) -> bool {
-        let (mut run, mut batch) = (false, false);
-        for format in formats {
-            if format.outfmt == crate::blastinput::app::output_format::XML {
-                run = true;
-            } else {
-                batch |= format.reads_at(limit);
-            }
-        }
-        run && batch
     }
 
     /// The batches of the other answer, `None` where every format reads as the first.
@@ -6166,62 +6074,9 @@ impl<'s> DisplayIdScope<'s> {
     }
 }
 
-/// The scope of the batch of a query for `refuse_display_ids_of_queries` (TBLASTN's; psiblast's own
-/// is `ListedTitles::refuse_display_ids_of_queries`): the one scope of the run's reader (`scopes`:
-/// made where the reports show the queries' Seq-ids, with `-parse_deflines` or a TBLASTN `-in_pssm`
-/// query shown with its ids, `believed_queries`), whose queries are every record of a batch, those
-/// that a `-query_loc` range skips too (NCBI's scope holds them: a sequence whose display id is a
-/// skipped record's shows that record's title, as for a searched query's; TBLASTN refuses it); else
-/// the generated local ids (`Query_N`) of the batch's records (`shown`). `scopes` is `None` exactly
-/// when no query record has Seq-ids of its own (`QueryScopes::of_search`), so the records of
-/// `shown` never have any: the caller (TBLASTN `stage_e_report`) reads the run's queries, and
-/// `blast_formatter` (archives) writes its reports with its own writers (`blast_formatter::pairwise`),
-/// which do not come here (line RG item X7-3 b-6, review B6b L1).
-fn display_id_scope_of<'s>(
-    scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'s>>,
-    shown: &'s crate::blastinput::query_batch::AnchoredBatchScopes<'_>,
-    query: usize,
-) -> DisplayIdScope<'s> {
-    match scopes {
-        Some(scopes) => DisplayIdScope::of_run(scopes, query),
-        None => DisplayIdScope::of_batch(shown.of_query(query)),
-    }
-}
-
-/// `refuse_display_ids_of_queries` of TBLASTN, the one place that
-/// pairs the scope of each query's batch (`display_id_scope_of`: the run's `scopes`, else the
-/// generated ids of `shown`) with the kind of its ids: generated (`Query_N`, only a local display
-/// id can be one) exactly where the run has no scopes. With `-parse_deflines` the run's scopes
-/// hold the queries' own Seq-ids, which any display id can be (rows `db.hr2.dl.*.qz.f0.reject`:
-/// `ref|XX_000009.1|`; line RG item X7-3 b-6b, CI fix f1). The reported subjects' records are
-/// the written ones (`parsed`), with no holders placed after them.
-pub(crate) fn refuse_display_ids_in_run_scopes<'s>(
-    queries: impl IntoIterator<Item = usize>,
-    reported: impl FnMut(usize) -> Vec<u32>,
-    described: impl FnMut(usize) -> Result<Vec<u32>>,
-    parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
-    oid_of: impl Fn(u32) -> crate::seqdb::Oid,
-    (scopes, shown): (
-        Option<crate::blastinput::query_batch::QueryScopesFrom<'s>>,
-        &'s crate::blastinput::query_batch::AnchoredBatchScopes<'_>,
-    ),
-    program: &str,
-) -> Result<()> {
-    refuse_display_ids_of_queries(
-        queries,
-        reported,
-        described,
-        (parsed, &[]),
-        oid_of,
-        |query| display_id_scope_of(scopes, shown, query),
-        scopes.is_none(),
-        program,
-    )
-}
-
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
-/// The description tables (outfmt 0 to 4) of psiblast, deltablast and TBLASTN with `-db` (line RG
-/// T3b): for each query of `queries` (the batch's
+/// The description tables (outfmt 0 to 4) of psiblast and deltablast with `-db` (line RG T3b): for
+/// each query of `queries` (the batch's
 /// query indexes) that reports a sequence (`reported`, by rank) with parsed Seq-ids whose
 /// display id the scope of the query's batch finds a query for (`scope_of`;
 /// `DisplayIdScope::find`), with queries read without `-parse_deflines` (`generated`, their
@@ -6234,9 +6089,8 @@ pub(crate) fn refuse_display_ids_in_run_scopes<'s>(
 /// holds the Seq-align id, which NCBI's lookup by display id asks, not the sequence's own (line
 /// DBID hr2dl, review B1 and N1: a query `ref|XX_000009.1|` and a holder's line
 /// `gi|9001|ref|XX_000009.1|`). `written` is the reported subjects' places
-/// (`parsed`, which TBLASTN fills with the written records before these refusals) and the holders'
-/// records that psiblast places there after them (`held`, by rank in ascending order,
-/// `ListedTitles::show_holders`; empty for the others). A sequence whose
+/// (`parsed`) and the holders' records that psiblast and deltablast place there after them (`held`,
+/// by rank in ascending order, `ListedTitles::show_holders`). A sequence whose
 /// Seq-align id is a query's is refused in every format that shows it by the batch's check
 /// (`report::query_bioseq::check`, line RG item X7-1). The scope is asked for only where a
 /// reported sequence may be found in it: with `generated`, only a local display id can be a
@@ -6283,66 +6137,6 @@ pub(crate) fn refuse_display_ids_of_queries<'s>(
             if let Some(subject) = parsed_of(rank) {
                 refuse_display_id_of_a_query(subject, oid_of(rank), scope, generated, program)?;
             }
-        }
-    }
-    Ok(())
-}
-
-/// Whether a sequence of `ordinals` (the ordinal ids that a query batch reports, in its order)
-/// has parsed Seq-ids in `titles`: the check of `refuse_reported_ids_of_queries` asks about no
-/// other, so a search of queries without `-parse_deflines` makes that check's inputs (its reports'
-/// writers, `ParsedShown`) only for such a batch.
-pub(crate) fn reports_parsed(
-    titles: &std::collections::BTreeMap<u32, ReportedHeader>,
-    ordinals: impl IntoIterator<Item = u32>,
-) -> bool {
-    let mut previous = None;
-    ordinals.into_iter().any(|ordinal| {
-        previous.replace(ordinal) != Some(ordinal)
-            && matches!(titles.get(&ordinal), Some(ReportedHeader::Parsed(_)))
-    })
-}
-
-/// The check of line RG item X7 (`report::query_bioseq::check` with `run`) of each reported
-/// sequence of `reported` (a searched query, by its index in the run, a sequence that its report
-/// names, by ordinal id, the subject ranges of the HSPs of that report, asked only where a report
-/// reads the letters of a query found by a generated id, and whether an HSP is on the subject's
-/// minus strand, `ReportedHsps::minus`; `oids` the database's OIDs) whose
-/// header `titles` holds with
-/// parsed Seq-ids, against the queries that NCBI's scope holds for that query's batch
-/// (`queries`), where the reports `shown` resolve the sequences' Seq-align ids
-/// (`ParsedShown::resolves_subject`). A program calls it for each query batch after it reads the
-/// batch's titles: its cache of the titles keeps those of the batches before.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn refuse_reported_ids_of_queries<R: Fn() -> Vec<std::ops::Range<usize>>>(
-    titles: &std::collections::BTreeMap<u32, ReportedHeader>,
-    reported: impl IntoIterator<Item = (usize, u32, R, bool)>,
-    oids: crate::seqdb::OidMap<'_>,
-    queries: &crate::blastinput::query_batch::BatchQueries<'_>,
-    shown: ParsedShown,
-    seen: &mut crate::report::query_bioseq::FoundShown,
-    run: &crate::report::query_bioseq::SeenRun<'_, '_>,
-    program: &str,
-) -> Result<()> {
-    if !shown.resolves_subject() {
-        return Ok(());
-    }
-    for (query, ordinal, ranges, minus) in reported {
-        if let Some(ReportedHeader::Parsed(subject)) = titles.get(&ordinal) {
-            crate::report::query_bioseq::check(
-                seen,
-                subject,
-                crate::report::query_bioseq::Named::Database(&|| oids.oid(ordinal)),
-                (query, ordinal),
-                &crate::report::query_bioseq::ReportedHsps {
-                    num_ident: 1,
-                    ranges: &ranges,
-                    minus,
-                },
-                queries,
-                run,
-                program,
-            )?;
         }
     }
     Ok(())
@@ -6402,62 +6196,6 @@ impl std::error::Error for ParsedRefusal {}
 /// sequence has, `ParsedSubject`).
 pub(crate) fn parsed_refusal(oid: crate::seqdb::Oid, reason: &str, program: &str) -> anyhow::Error {
     anyhow::Error::new(ParsedRefusal::of(refusal_text(oid, reason, program)))
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
-/// LOSAT's refusal of a library call whose formats read in different scopes
-/// (`report::db_subject::ThrowRefusal::Scopes`; nothing is asked of any other call), where a query
-/// hides a reported subject from the loads of some of them (outfmt 5's scope still finds an
-/// earlier batch's query) and another sequence may answer the others' load, or their lookup throws
-/// or gives what LOSAT refuses there, or gives no Bioseq (an empty handle,
-/// `report::db_subject::HitLoads::found_apart`), or that load reads a title that posts
-/// ([`check_loaded_title`]). `reported`: the query and the ordinal id of each
-/// list with HSPs, `loads` the loads of those reports. A subject that no query hides is refused by
-/// the checks of the loads themselves ([`check_reported_parsed`]). The refusal is one of the
-/// shared search, after which the library gives each format its run alone
-/// (`ReportOutputs::search_formats_alone`). The one rule of BLASTN, TBLASTN and TBLASTX; BLASTX,
-/// whose walk loads the hidden subjects too, asks each of its subjects without the scope there
-/// (`blastx::database::ReportedSubjects::for_batch`).
-pub(crate) fn refuse_found_apart<'p>(
-    db: &SeqDb,
-    reported: impl IntoIterator<Item = (usize, u32)>,
-    loads: &crate::report::db_subject::HitLoads,
-    parsed: impl Fn(usize) -> Option<&'p crate::report::db_subject::ParsedSubject>,
-    program: &str,
-) -> Result<()> {
-    if !loads.scopes_apart() {
-        return Ok(());
-    }
-    for (query, ordinal) in reported {
-        let key = ordinal as usize;
-        let Some(subject) = parsed(key).filter(|_| loads.found(query, key)) else {
-            continue;
-        };
-        if loads.found_apart(query, key, subject) {
-            return Err(found_apart_refusal(db.oid(ordinal), subject, program));
-        }
-        // The load of the format whose scope does not hold the query reads the headers of the
-        // id's other versions too; the walk's answer is that of a found subject.
-        let load = crate::report::db_subject::HitLoad::Loaded;
-        check_loaded_title(db, subject, load, false, program)?;
-    }
-    Ok(())
-}
-
-/// The refusal of [`refuse_found_apart`] for the subject `subject` of ordinal id `oid`.
-pub(crate) fn found_apart_refusal(
-    oid: crate::seqdb::Oid,
-    subject: &crate::report::db_subject::ParsedSubject,
-    program: &str,
-) -> anyhow::Error {
-    parsed_refusal(
-        oid,
-        &format!(
-            "has the Seq-align id {}, by which a query is found, and for which the formats of the call may write different records",
-            String::from_utf8_lossy(&subject.alignment_fasta()),
-        ),
-        program,
-    )
 }
 
 /// [`parsed_refusal`] of a find that LOSAT refuses beside outfmt 5 only until the call writes each
@@ -7142,12 +6880,6 @@ pub(crate) struct ParsedShown {
     /// The structured documents, outfmt 5 and 13 to 16, which read the subject's Bioseq for its
     /// ids and title.
     pub(crate) structured: bool,
-    /// The formats that show the alignments of following hits whose Seq-align ids match as one
-    /// hit, outfmt 0 to 5 and 13 to 16, and the tabular formats that count their coverage as one,
-    /// with `qcovs` or BLASTN's `qcovus` (`TabularNeeds::joins_subjects`; `check_joined_hits`). The
-    /// coverage groups the Seq-aligns by their ids without reading a Bioseq
-    /// (`CBlastFormatUtil::InsertSubjectScores`).
-    pub(crate) joined: JoinedHits,
     /// SAM (outfmt 17), which names a subject by an id of its Bioseq (`ParsedSubject::sam_id`).
     pub(crate) sam: bool,
     /// The formats that write the subjects' taxids or their names: outfmt 13 to 16, the
@@ -7170,84 +6902,28 @@ pub(crate) struct ParsedShown {
     /// What the reports read of a definition line besides the Seq-aligns ([`TitleReads`],
     /// [`check_reported_title`]; by default the batches' prefetch or a formatter).
     pub(crate) titles: TitleReads,
-    /// What the tables read of a holder besides its record ([`HolderTables`]).
-    pub(crate) holder_tables: HolderTables,
-    /// Whether two of the formats read in different scopes over several query batches
-    /// ([`FormatBatches::scopes_apart`]).
-    pub(crate) scopes_apart: bool,
 }
 
 /// What a program's tables read of a holder besides its record (`ShownHolders::shown`), the one
 /// decision for every program: `light_length`, a table that writes `slen` without another field
 /// that reads the subject's Bioseq (`report::tabular::TabularSpec::light_length`: NCBI looks that
-/// length up apart, by the Seq-align id), and `search_identities`, a table that prints identities
-/// that the program counts on the search's letters (`report::tabular::prints_identities`):
-/// TBLASTN's alone, whose tables without rows count them as the search did, and so count them
-/// again on a holder's letters where they differ (`tblastn::database::ReportedSubjects::recounted`).
-/// BLASTN's, BLASTX's and TBLASTX's tables count them on the rows of the letters that the reports
-/// read, and BLASTP recounts them on the holder's letters
-/// (`blastp::blast_engine::report_prep::HeldLetters`), as NCBI counts them on the holder's.
+/// length up apart, by the Seq-align id).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct HolderTables {
     /// A table writes the light `slen`.
     pub(crate) light_length: bool,
-    /// A table prints identities counted on the search's letters.
-    pub(crate) search_identities: bool,
-    /// A table prints where an HSP lies on the subject (`sstart`, `send`, `sframe`, `frames`):
-    /// TBLASTN's and TBLASTX's places of a holder of another length (`ShownHolders::check_length`).
-    pub(crate) places: bool,
 }
 
 impl HolderTables {
-    /// What the tables `tables` of `program` read of a holder (each table's fields; `None`, the
-    /// default fields).
+    /// What the tables `tables` read of a holder (each table's fields; `None`, the default
+    /// fields).
     pub(crate) fn of<'t>(
-        program: crate::blastinput::app::Program,
         tables: impl IntoIterator<Item = Option<&'t crate::report::tabular::TabularSpec>>,
     ) -> Self {
-        let counts_search = program == crate::blastinput::app::Program::Tblastn;
-        tables
-            .into_iter()
-            .fold(Self::default(), |reads, spec| Self {
-                light_length: reads.light_length
-                    || spec.is_some_and(crate::report::tabular::TabularSpec::light_length),
-                search_identities: reads.search_identities
-                    || (counts_search && crate::report::tabular::prints_identities(spec)),
-                places: reads.places
-                    || spec.is_none_or(|spec| {
-                        use crate::report::tabular::TabularField;
-                        spec.has_any(&[
-                            TabularField::SubjectStart,
-                            TabularField::SubjectEnd,
-                            TabularField::SubjectFrame,
-                            TabularField::Frames,
-                        ])
-                    }),
-            })
-    }
-}
-
-/// The length that a holder must have for a program's rows to be NCBI's
-/// (`ShownHolders::check_length`): the one rule of every program.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum HolderLength {
-    /// Any: the rows read the holder's letters to its end and NCBI's gaps past it
-    /// (`report::row_letters::shown_subject_row`: BLASTN's `pairwise::context_rows_into`,
-    /// BLASTP's `report_prep::HeldLetters`).
-    Any,
-    /// Any where the rows read the holder within its end: NCBI translates the holder's letters
-    /// at the Seq-align's coordinates (the subject's) and numbers the minus frames by the
-    /// holder's length (TBLASTN, TBLASTX; `ShownHolders::check_length`).
-    Subject,
-}
-
-impl HolderLength {
-    /// The rule of `program`.
-    fn of(program: crate::blastinput::app::Program) -> Self {
-        use crate::blastinput::app::Program;
-        match program {
-            Program::Blastn | Program::Blastp | Program::Blastx => HolderLength::Any,
-            Program::Tblastn | Program::Tblastx => HolderLength::Subject,
+        Self {
+            light_length: tables
+                .into_iter()
+                .any(|spec| spec.is_some_and(crate::report::tabular::TabularSpec::light_length)),
         }
     }
 }
@@ -7395,8 +7071,7 @@ pub(crate) fn check_reported_parsed(
 /// LOSAT refuses a subject whose holder it does not write as NCBI (`ShownHolders::shown`).
 pub(crate) struct ShownHolders<'d> {
     db: &'d SeqDb,
-    /// The program whose rows read the holders (`HolderLength`), of a protein database for BLASTP
-    /// and BLASTX.
+    /// The program whose rows read the holders, of a protein database for BLASTP and BLASTX.
     rows: crate::blastinput::app::Program,
     program: &'d str,
     /// The run's reports as line RG item X7 sorts them (`None`: not given, BLASTX's), which
@@ -7475,8 +7150,8 @@ impl<'d> ShownHolders<'d> {
     /// checks, one record per scope of their call's walk, line DBID hlb; `HitLoads::merged`: the
     /// call's record, the one scope of the other programs' calls):
     /// that sequence's record as the reports read it (`holder_record`, by its ordinal id: also
-    /// where an earlier query batch or call reported it), loaded by its line, with its length
-    /// (the program's rule, `HolderLength`). `tables`: what the tables read of
+    /// where an earlier query batch or call reported it), loaded by its line, with its length.
+    /// `tables`: what the tables read of
     /// a holder besides its record ([`HolderTables`]; NCBI looks the light `slen` up apart, by the
     /// Seq-align id: the holder's length where the batch's prefetch gave it,
     /// `HitLoads::read_alone`). `None` where the loads give the subject itself, and where the
@@ -7484,8 +7159,8 @@ impl<'d> ShownHolders<'d> {
     /// id (`finds.every`, `ScopeFinds`): NCBI's scope then gives that query's Bioseq before its
     /// data loader is asked, so the writers write the query's record or LOSAT refuses it as for
     /// any subject
-    /// (`report::query_bioseq`; BLASTP, BLASTN, TBLASTN and TBLASTX, probe L-a of line DBID
-    /// hr-2a, by a `-parse_deflines` id or a generated id). LOSAT's
+    /// (`report::query_bioseq`; BLASTP, probe L-a of line DBID hr-2a, by a `-parse_deflines` id or a
+    /// generated id). LOSAT's
     /// refusals: a database with a positive list (its Seq-aligns' `use_this_seqid`), a header read
     /// with a UTF8String or a taxonomy database whose texts of NCBI's load of the holder can differ
     /// from those of LOSAT's prefetch load of the subject (`PrefetchLookups::load_differs`, the
@@ -7499,9 +7174,8 @@ impl<'d> ShownHolders<'d> {
     /// of a query of `queries` finds (NCBI's data
     /// loader may not load it), the lines of `holder_lines`, the light `slen` that a report of a
     /// batch without the prefetch reads where the sequences that may hold the Seq-align id
-    /// differ in length (`one_length_for_id`), a holder of a length that the program's rows do not
-    /// write as NCBI (`HolderLength`), a holder whose own Seq-align id is the subject's in other
-    /// letter case (`differs_in_case_only`),
+    /// differ in length (`one_length_for_id`), a holder whose own Seq-align id is the subject's in
+    /// other letter case (`differs_in_case_only`),
     /// a subject whose Bioseq is another row's of a query's section in outfmt 1 to 4
     /// (`HitLoads::anchored_row`), and a subject whose description line in a pairwise report writes
     /// the title of a Bioseq that LOSAT does not know (`HitLoads::described_line`; where it knows
@@ -7549,7 +7223,7 @@ impl<'d> ShownHolders<'d> {
         // prefetch (`PrefetchSubject::own_load`; BLASTX gives the prefetch the record itself), so
         // no text of the sequence that the lookup gives is written there; the subject for whose id
         // it was loaded is checked with this record as its holder. In a batch without the prefetch,
-        // psiblast, deltablast and TBLASTN still read by the lookup and can write a
+        // psiblast and deltablast still read by the lookup and can write a
         // text of that sequence, which NCBI does not (over a damaged taxonomy database, or the
         // warning 803.10 where the title of that sequence is a UTF8String; open).
         let own = holder.ordinal() == ordinal;
@@ -7755,14 +7429,12 @@ impl<'d> ShownHolders<'d> {
         None
     }
 
-    /// Whether the sequences `ordinal` and `other` have the same letters (TBLASTN's pairwise
-    /// reports and its tables that print identities without rows count a holder's identities
-    /// again where they differ, `tblastn::database::ReportedSubjects::recounted`): the same
+    /// Whether the sequences `ordinal` and `other` have the same letters (`held_apart`): the same
     /// length and the same letters as NCBI's data loader gives them. Of a nucleotide whose last
     /// slices read past ambiguity data shorter than their count, the reports read only the bases
     /// before them (`NucleotideAmbiguity::loader_readable`; a read past them is the error of the
-    /// read, `check_holder_read`, each program's traceback), so the letters compared are those
-    /// both sequences give there.
+    /// read, each program's traceback), so the letters compared are those both sequences give
+    /// there.
     pub(crate) fn same_letters(&self, ordinal: u32, other: u32) -> Result<bool> {
         if self.protein() {
             let letters = |ordinal: u32| {
@@ -7795,84 +7467,6 @@ impl<'d> ShownHolders<'d> {
         };
         Ok(letters(ordinal, &ambiguity)? == letters(other, &other_ambiguity)?)
     }
-}
-
-impl<'d> ShownHolders<'d> {
-    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:283-299, :893-899
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1079-1083
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1233-1244
-    /// LOSAT's refusal where the holder `bioseq` that `shown` gave for the subject `ordinal`
-    /// (`subject`) is not as long as the subject, by the program's rule (`HolderLength`): NCBI's
-    /// rows read the holder's letters at the Seq-align's coordinates (the subject's), its frames
-    /// number the minus strand by the holder's length and `slen` is the holder's (review 2 of
-    /// line DBID hr-2a, L1; survey hr2cs, class B), which TBLASTN's and TBLASTX's reports write
-    /// (`PackedNucleotide::placed`: the holder's letters at the subject's places) where every
-    /// aligned range ends within the holder, or no report reads the letters or the places
-    /// (`reads_letters`, `tables`: the tables' identities, coordinates and frames). `reach` gives
-    /// the highest base (from 1) of the subject's aligned ranges in a subject of the length it is
-    /// given (the subject's), read only where the lengths differ and a report reads them. Past
-    /// the holder's end NCBI clips the rows' segments there and fills them with gaps, which stops
-    /// its TBLASTX tables and TBLASTN plus-strand tables (exit 255), posts its exception in the
-    /// XML family and writes rows of letters and gaps on TBLASTN's minus strand: LOSAT refuses
-    /// these.
-    pub(crate) fn check_length(
-        &self,
-        (ordinal, subject): (u32, &crate::report::db_subject::ParsedSubject),
-        bioseq: &crate::report::shown_bioseq::ShownBioseq,
-        reach: impl FnOnce(usize) -> Result<usize>,
-        (reads_letters, tables): (bool, HolderTables),
-    ) -> Result<()> {
-        if HolderLength::of(self.rows) == HolderLength::Any {
-            return Ok(());
-        }
-        let holder = bioseq.source;
-        let length = self
-            .db
-            .nucleotide_length(holder.ordinal())
-            .map_err(|error| database_error(error, self.program))?;
-        let subject_length = x_nucleotide_length(self.db, ordinal, self.program)?;
-        let reads = reads_letters || tables.places || tables.search_identities;
-        if subject_length == length || !reads {
-            return Ok(());
-        }
-        if reach(subject_length)? <= length {
-            return Ok(());
-        }
-        Err(shown_holder_refusal(
-            self.db.oid(ordinal),
-            subject,
-            holder,
-            &format!(
-                "where that sequence ({length} letters) is not as long as the subject ({subject_length}) and an aligned range passes its end: NCBI reads its letters to its end and gaps after it (where the bases read are not a whole number of codons, NCBI BLAST+ 2.17.0 stops in some formats: Alignment translation: NA size expected to be divisible by 3)"
-            ),
-            self.program,
-        ))
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
-/// The rank whose store the query-anchored rows (outfmt 1 to 4) of TBLASTN and TBLASTX read for
-/// each reported rank, from `held` (by rank: the ordinal id of the sequence whose letters its store
-/// holds, its own or its holder's, and how many of them from base 0, the shorter of the two
-/// lengths where its holder's letters are placed at the subject's length,
-/// `PackedNucleotide::placed`): of the ranks that hold one sequence's letters, the one that holds
-/// the most of them (the first of those). NCBI's section shows the subjects of one Bioseq in one
-/// row (`report::pairwise::section_hsps`: the copies of a hit, a load of another subject's
-/// Bioseq), which reads that Bioseq's letters at every HSP of the row, also a holder's HSPs past
-/// the end of a shorter subject whose store is cut there. Every rank's HSPs end within the letters
-/// its store holds (`ShownHolders::check_length`), so the rank chosen holds them all.
-pub(crate) fn bioseq_ranks(held: &[(u32, usize)]) -> Vec<u32> {
-    let mut most: std::collections::BTreeMap<u32, (usize, u32)> = Default::default();
-    for (rank, &(ordinal, letters)) in (0u32..).zip(held) {
-        most.entry(ordinal)
-            .and_modify(|best| {
-                if letters > best.0 {
-                    *best = (letters, rank);
-                }
-            })
-            .or_insert((letters, rank));
-    }
-    held.iter().map(|(ordinal, _)| most[ordinal].1).collect()
 }
 
 /// LOSAT's refusal of the subject `oid` (with the record `subject`, or the holder's record written
@@ -8343,9 +7937,8 @@ pub(crate) enum RankReads {
     /// volume filters the header sets it reads (`SeqDb::filters_header_sets`: the search's taxid
     /// or seqid list, an id list of the volume's alias, a `MEMB_BIT`, an `OID_MASK_TYPE`), whose
     /// reads by the traceback it does not model ([`check_reported_title`]; under a taxid list that
-    /// applies, `-no_taxid_expansion`, the CLI test
-    /// `tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_run` tells the
-    /// two apart).
+    /// applies, `-no_taxid_expansion`, the unit test
+    /// `a_subject_of_a_batch_that_the_run_does_not_reach_is_read_by_nothing` tells the two apart).
     Never,
     /// Its batch's Seq-aligns alone (and the traceback's fetches): the run reaches the batch, but
     /// no load reads the subject: its prefetch is off and the subject's `Hit`s come after the
@@ -8814,43 +8407,6 @@ impl ParsedOf<'static, 'static> {
         named: false,
         of: &|_| LoadOf::Own,
     };
-}
-
-/// The scope of a batch's queries as its loads ask it, made at the first question.
-pub(crate) struct LoadScope<'a> {
-    make: &'a dyn Fn() -> crate::blastinput::query_batch::ScopeQueries<'a>,
-    queries: std::cell::OnceCell<crate::blastinput::query_batch::ScopeQueries<'a>>,
-}
-
-impl<'a> LoadScope<'a> {
-    /// The scope that `make` gives.
-    pub(crate) fn new(
-        make: &'a dyn Fn() -> crate::blastinput::query_batch::ScopeQueries<'a>,
-    ) -> Self {
-        Self {
-            make,
-            queries: Default::default(),
-        }
-    }
-
-    /// What the batch's load of `subject` reads (`None`: one without parsed Seq-ids).
-    pub(crate) fn load_of<'p>(
-        &self,
-        subject: Option<&'p crate::report::db_subject::ParsedSubject>,
-    ) -> LoadOf<'p> {
-        let Some(subject) = subject else {
-            return LoadOf::Own;
-        };
-        let keys = subject.reported_keys();
-        let queries = self.queries.get_or_init(self.make);
-        if queries.surely_find_each(keys) {
-            LoadOf::Found
-        } else if queries.may_find(keys) {
-            LoadOf::Unsure(subject)
-        } else {
-            LoadOf::Parsed(subject)
-        }
-    }
 }
 
 /// The subject with parsed Seq-ids of the ordinal id `ordinal` in `titles`.
@@ -10270,7 +9826,7 @@ impl TaxdbRun {
     /// loads are recorded apart: the call's first query is not the run's first,
     /// `first_query_ordinal` above 0), so that every sequence of the database may have been loaded
     /// before the call: the one owner of that fact for the walks of the reports' loads
-    /// ([`TaxdbRun::loads_before`], [`TaxdbRun::calls_before`]) and the stops of the prefetch
+    /// ([`TaxdbRun::loads_before`]) and the stops of the prefetch
     /// ([`stop_lookup_unsure`]). Set where the search takes its database
     /// ([`super::held_database::HeldDatabase::open`]).
     pub(crate) fn note_calls_before(&mut self, unrecorded: bool) {
@@ -10281,14 +9837,6 @@ impl TaxdbRun {
     /// ([`TaxdbRun::note_calls_before`]).
     pub(crate) fn unrecorded_calls(&self) -> bool {
         self.calls_before
-    }
-
-    /// The loads before a walk of the reports' loads that takes no record of this call's own
-    /// (TBLASTN and TBLASTX, which keep none where a lookup can fail, and the walks of the batches
-    /// that the call still holds at a stop): those of the calls before
-    /// ([`TaxdbRun::note_calls_before`]).
-    pub(crate) fn calls_before(&self) -> crate::report::db_subject::LoadsBefore {
-        crate::report::db_subject::LoadsBefore::after_calls(self.calls_before)
     }
 
     /// The loads before a walk of the reports' loads whose first report is of the query batch
@@ -10390,7 +9938,7 @@ impl TaxdbRun {
     /// scope finds a query for a reported sequence it loads nothing of that sequence, which LOSAT's
     /// prefetch ([`batch_prefetch`]) and its reports' loads follow (and psiblast's and
     /// deltablast's PSSM reads, line RG-XT item X7-2d); a run whose loads still load it
-    /// (`report::query_bioseq::SeenRun::loads_found`: TBLASTN) keeps LOSAT's
+    /// (`report::query_bioseq::SeenRun::loads_found`: no program's) keeps LOSAT's
     /// refusal of it (`report::query_bioseq::check`: of a
     /// generated id, its `LOAD_EFFECT`; of a `-parse_deflines` id, [`refuse_id_of_a_query`], as
     /// such a run shows no query for a database sequence, `SeenRun::shows`), after the batch's
@@ -11505,10 +11053,8 @@ pub(crate) fn prefetch_messages<'s>(
     Ok(reads.into_iter().flat_map(|read| read.text).collect())
 }
 
-/// The `found` of [`subject_read_texts`] where no read of a found subject writes a text
-/// (TBLASTN's, whose reports write a found query only where its read writes none,
-/// `query_bioseq::check`, `SeenRun::loads_found`: a found subject is read as the others, line RG
-/// item X7-3), or the caller drops them itself ([`prefetch_messages`]' callers).
+/// The `found` of [`subject_read_texts`] where the caller's reports find no query
+/// for a subject (a program whose hits are their own records), or the caller drops them itself ([`prefetch_messages`]' callers).
 pub(crate) fn nothing_found(_: u32) -> bool {
     false
 }
@@ -11835,8 +11381,8 @@ pub(crate) fn subject_read_texts<'s>(
 /// the `Hit` reads NCBI actually makes:
 /// - When `joins_copies` is true (BLAST XML, XML2, JSON), drops the keys that join the `Hit`
 ///   before them as the same record as its first (`joins_as_copy`, matching
-///   `blast_xml::hit_ranges`). BLASTP, RPSBLAST, BLASTX and TBLASTX read a `Hit` as [`CopyReads`]
-///   says instead: by the copy of the lowest ordinal id, which NCBI's lookup loads.
+///   `blast_xml::hit_ranges`). BLASTN, BLASTP, RPSBLAST, BLASTX, TBLASTN and TBLASTX read a `Hit`
+///   as [`CopyReads`] says instead: by the copy of the lowest ordinal id, which NCBI's lookup loads.
 /// - Drops keys never reached by any report (`HitLoads::reached`).
 /// - When `ends_on_throw` is true (`AfterThrow::EndsReport` / `EndsRun`), truncates immediately
 ///   after the first key whose lookup throws in the query's report (`ScopeLoads::stops_report` of
@@ -11951,9 +11497,10 @@ pub(crate) fn is_later_copy(
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-699 (cited at `batch_map`)
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:819-838 (cited above)
-/// How the first format of BLASTP, RPSBLAST, BLASTX or TBLASTX, which write every hit as its own
-/// sequence, reads the copies of one record that follow each other in a hit list, for the texts
-/// about the taxonomy database. NCBI loads the copy of the lowest ordinal id alone, which names the hit that the
+/// How the first format of BLASTN, BLASTP, RPSBLAST, BLASTX, TBLASTN or TBLASTX, which write every
+/// hit as its own sequence, reads the copies of one record that follow each other in a hit list, for
+/// the texts about the taxonomy database. NCBI loads the copy of the lowest ordinal id alone, which
+/// names the hit that the
 /// copies make. LOSAT reads each copy only where the report shows a value that hangs on each one's
 /// own taxonomy entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12503,8 +12050,7 @@ pub(crate) struct PrefetchQueries<'a> {
     /// positive taxid throws ([`PrefetchQueries::where_reports_unchanged_by_load_throws`]).
     reports_unchanged_by_load_throws: bool,
     /// The query Bioseqs that the scopes of the run's queries find for reported subjects (none:
-    /// the default; TBLASTN's, whose reports note them in their own walk,
-    /// `ShownSubjects::reported_finds`, line RG item X7-3).
+    /// the default).
     found: crate::report::query_bioseq::FoundFrom<'a>,
     /// `found` narrowed to this batch's searched queries (`FoundFrom::narrow`).
     batch_found: crate::report::query_bioseq::FoundFrom<'a>,
@@ -12651,8 +12197,8 @@ impl<'a> PrefetchQueries<'a> {
     /// `ListedTitles::check_prefetched_traceback`), so that their lookups neither stop nor fail
     /// the batch. Not one predicate with [`prefetch_selection`]'s
     /// `taken_by_query`, which asks the same scope (`QueryIndex::surely_finds`) about the subjects
-    /// left here (no find noted, as in a program without [`PrefetchQueries::finding`], such as
-    /// TBLASTN) and leaves one out only after the stop is decided, where its load would
+    /// left here (no find noted) and leaves one out only after the stop is decided, where its load
+    /// would
     /// write a text and its lookup neither stops nor fails.
     #[inline(always)]
     pub(crate) fn hides(
@@ -12885,10 +12431,9 @@ fn prefetch_selection<'s>(
     // such a subject asks. Not one predicate with `PrefetchQueries::hides` (line RG item X7-2a-2):
     // that one leaves out, before `stops` is decided, every find noted for the batch and the
     // subjects of `ParsedSubject::hidden_by_query`, whose lookups then neither stop nor fail it;
-    // this one acts on the subjects left (no find noted, as in a program without
-    // `PrefetchQueries::finding`, such as TBLASTN), after `stops`, and only on a load
+    // this one acts on the subjects left (no find noted), after `stops`, and only on a load
     // that would write a text. A subject that is its own record (every program
-    // but TBLASTN, PSIBLAST and DELTABLAST writes each hit as the sequence that was hit,
+    // but PSIBLAST and DELTABLAST writes each hit as the sequence that was hit,
     // `ParsedSubject::own_record`) is never taken:
     // its Seq-align id names the record itself, which no query of the scope takes the place of,
     // so its load writes its text of a damaged taxonomy file wherever the id meets a query's
@@ -13888,13 +13433,12 @@ fn stop_lookup_unsure(
     queries: &PrefetchQueries<'_>,
     parsed: &crate::report::db_subject::ParsedSubject,
 ) -> Result<Option<StopUnsure>> {
-    // Reached by a find that `PrefetchQueries::hides` leaves in the prefetch: in BLASTX and
-    // TBLASTN, which note no find for it (no `PrefetchQueries::finding`; rows `db.ldo.bx.query.6`,
-    // `db.ldo.tn.query.6`), and in the programs that note them only by a find that
+    // Reached by a find that `PrefetchQueries::hides` leaves in the prefetch: one that
     // `report::query_bioseq::check` never sees (psiblast's traceback hit list beyond
-    // `-max_target_seqs`, `ListedTitles::check_prefetched_traceback`): `check` notes every other find, which
-    // `hides` leaves out, or refuses it before the prefetch (`refuse_id_of_a_query`; a later
-    // batch's generated id of outfmt 5 is not in this scope, `GeneratedQueries::held_at_prefetch`).
+    // `-max_target_seqs`, `ListedTitles::check_prefetched_traceback`): `check` notes every other
+    // find, which `hides` leaves out, or refuses it before the prefetch (`refuse_id_of_a_query`; a
+    // later batch's generated id of outfmt 5 is not in this scope,
+    // `GeneratedQueries::held_at_prefetch`).
     if queries.holds_query_of(parsed.reported_keys()) {
         return Ok(Some(StopUnsure {
             why: "NCBI's scope holds a query (of the batch, or in outfmt 5 of a batch before) with an id that it takes for this one, or that this one matches weakly, at the batch's prefetch, where it finds that query before it asks the database".to_owned(),

@@ -1,0 +1,54 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: txr_n (parsed Seq-ids); txr_sn (parsed Seq-ids)
+           6 sequences; 3,885 total letters
+
+
+
+Query= q
+
+Length=250
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+Error: [tblastn] Error: Tax database file has wrong magic number.
+AAA00001.1 a_title                                                    461     5e-171
+BBB00001.1 b_title                                                    369     1e-134
+FFF00001.1 f_frag                                                     98.6    6e-31 
+
+
+
+Lambda      K        H        a         alpha
+   0.322    0.136    0.482    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 233275
+
+
+  Database: txr_n (parsed Seq-ids)
+    Posted date:  Nov 13, 2026  2:44 PM
+  Number of letters in database: 2,250
+  Number of sequences in database:  3
+
+  Database: txr_sn (parsed Seq-ids)
+    Posted date:  Nov 13, 2026  9:29 PM
+  Number of letters in database: 1,635
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

@@ -1,15 +1,14 @@
 //! LOSAT's refusals of a query batch that NCBI BLAST+ 2.17.0's run never reaches (line RG-XT item
 //! X7-2h-U12). NCBI searches, prefetches and reports one batch after the other, and its run ends
 //! where a batch's prefetch stops or where a report's load throws: NCBI's application ends there
-//! (`BLAST Database error`, exit status 2) and never reads a later batch. BLASTP (#2709), TBLASTX
-//! and psiblast write each hit as the record that it is aligned to and look no Seq-id up, so their
-//! runs go on and reach every batch, and their refusal of a title or Seq-id that LOSAT does not
-//! write as NCBI stands (before the first byte), also where NCBI's run ends before that batch. The
-//! rows `db.runend.*` (`tests/db_search_manifest/*.runend.tsv`, NCBI's frozen bytes) pin the rest:
-//! the title posts of a batch after the run's end (review RVU12A F1), the reported titles that only
-//! the reports after the load that ends the run read, in that load's own batch or after the throwing
-//! `Hit` (F2), and the XML2 and JSON documents' taxid reads (N1). BLASTN and BLASTX look no Seq-id up
-//! either.
+//! (`BLAST Database error`, exit status 2) and never reads a later batch. LOSAT's programs write each
+//! hit as the record that it is aligned to and look no Seq-id up, so their runs go on and reach
+//! every batch, and their refusal of a title or Seq-id that LOSAT does not write as NCBI stands
+//! (before the first byte), also where NCBI's run ends before that batch. The rows `db.runend.*`
+//! (`tests/db_search_manifest/*.runend.tsv`, NCBI's frozen bytes) pin the rest: the title posts of
+//! a batch after the run's end (review RVU12A F1), the reported titles that only the reports after
+//! the load that ends the run read, in that load's own batch or after the throwing `Hit` (F2), and
+//! the XML2 and JSON documents' taxid reads (N1).
 //!
 //! Cells: the list `multidb/pa ids/noacc_v5` (or `multidb/na multidb/nnp`) with a database of `tchar/`, whose
 //! second query's batch looks `pa`'s (`na`'s) parsed Seq-id up in a list with a database without an

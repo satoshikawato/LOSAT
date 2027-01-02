@@ -150,6 +150,9 @@ pub struct DeltablastArgs {
     /// `BlastpArgs::first_query_ordinal`: the number of the first query of the records of a call
     /// that starts there (`api::run_batches`). 0 on the command line.
     pub first_query_ordinal: usize,
+    /// `BlastpArgs::one_query_batch`: whether these records are one query batch of a run
+    /// (`api::run_batches`). No argument of the command line sets this.
+    pub(crate) one_query_batch: bool,
     /// Single-batch scope hand-off from `api::run_batches` (`query_batch::BatchScope`): either
     /// LOSAT's refusal of a record whose id matches a query of an earlier call
     /// (`BatchScope::Refusal`, stopping the batch in the command line's form; line WQA D10 round 5,
@@ -239,6 +242,7 @@ impl DeltablastArgs {
             save_pssm_after_last_round: args.flag("save_pssm_after_last_round"),
             save_each_pssm: args.flag("save_each_pssm"),
             first_query_ordinal: Default::default(),
+            one_query_batch: Default::default(),
             batch_scope: Default::default(),
             pssm_versions: Default::default(),
             pssm_check: Default::default(),
@@ -334,6 +338,7 @@ impl DeltablastArgs {
             phi_pattern: None,
             phi_pattern_bytes: None,
             first_query_ordinal: self.first_query_ordinal,
+            one_query_batch: self.one_query_batch,
             batch_scope: self.batch_scope,
             pssm_versions: self.pssm_versions,
             pssm_check: self.pssm_check,
@@ -407,6 +412,7 @@ impl DeltablastArgs {
             num_threads: 1,
             mt_mode: None,
             first_query_ordinal: 0,
+            one_query_batch: false,
         };
         let mut blastp = rps.into_blastp_args()?;
         if let Some(rps) = blastp.rps.as_mut() {

@@ -474,8 +474,9 @@ pub struct BlastpArgs {
     // starts there (`api::run_batches`): a query's `Query_N` in the messages. 0 on the command
     // line, whose records are the whole input.
     pub first_query_ordinal: usize,
-    /// Whether these records are one query batch of a run (`api::run_batches`), which a later
-    /// batch may follow: the search notes what its prefetch loads for it (`SeqDb::prefetch_blobs`),
+    /// Whether these records are one query batch of a run (`api::run_batches`), whatever their
+    /// letters (`app::call_batch_size`), which a later batch may follow: the search notes what its
+    /// prefetch loads for it (`SeqDb::prefetch_blobs`),
     /// as a block of the block search before the last does (`BlastpReports::last_call`). No
     /// argument of the command line sets this, as no later call asks where its run reads all its
     /// titles in one call, and the search again of the batches before a failed one starts the
@@ -1152,9 +1153,10 @@ impl ResolvedBlastpArgs {
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:465-468
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:215-216
     /// The query batch size: blastp's (`BATCH_SIZE` or 10000 letters), or psiblast's 1, which
-    /// reads no variable (a batch of one query, and of the queries without letters before it).
+    /// reads no variable (a batch of one query, and of the queries without letters before it). A
+    /// call of one batch of a run has that batch (`app::call_batch_size`).
     pub fn query_batch_size(&self) -> Result<u32> {
-        match self.app {
+        let size = match self.app {
             BlastpApp::Blastp => crate::blastinput::app::query_batch_size(10000),
             BlastpApp::Psiblast => Ok(1),
             BlastpApp::Deltablast => deltablast_query_batch_size(
@@ -1165,7 +1167,8 @@ impl ResolvedBlastpArgs {
             // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/rpsblast_args.cpp:141-144
             // (`eRPSBlast` takes the default of `GetQueryBatchSize`, 10000, or `BATCH_SIZE`.)
             BlastpApp::Rpsblast => crate::blastinput::app::query_batch_size(10000),
-        }
+        };
+        size.map(|size| crate::blastinput::app::call_batch_size(size, self.one_query_batch))
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-277

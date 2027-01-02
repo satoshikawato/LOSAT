@@ -306,8 +306,9 @@ pub struct Batches<'a> {
 
 /// Searches the queries one of NCBI's query batches at a time and returns the batches as an
 /// iterator; the search happens in the iterator's `next`. The batches are those of the command
-/// line (by default 10,000 letters for BLASTP, RPSBLAST and RPSTBLASTN, 20,000 for TBLASTN, 10,002
-/// for BLASTX and TBLASTX, and for BLASTN a size that follows the extensions of the batch before),
+/// line (by default 10,000 letters for BLASTP, DELTABLAST, RPSBLAST and RPSTBLASTN, 20,000 for
+/// TBLASTN, 10,002 for BLASTX and TBLASTX, and for BLASTN a size that follows the extensions of the
+/// batch before; one query for PSIBLAST, and for DELTABLAST with `-num_iterations` above 1),
 /// so the records of the batches, one after the other, are those of `run_collect` with a tabular
 /// format: the same HSPs, statistics, search messages and diagnostics, except that a later call
 /// does not see the queries of the calls before, so it refuses a `-subject` record found as one of
@@ -315,26 +316,30 @@ pub struct Batches<'a> {
 /// it may also refuse a database sequence whose Seq-id another sequence of the database has, as it
 /// does not know which of them the calls before loaded
 /// (`common::database::TaxdbRun::note_calls_before`).
+/// A later call numbers the query ids that LOSAT generates (`lcl|Query_1` and on) from its own
+/// first query, so a database sequence or subject that has the id which the run generates for a
+/// query (`lcl|Query_2`) is not read as that query.
 ///
 /// A caller reports progress between batches (`Batch::query_indices`), and stops the search by not
 /// asking for the next batch. A batch that fails gives its error (`Error::Search`) and ends the
 /// iterator: the batches before it stand, as the reports that the command line has written by
-/// then do. Where a PSSM save of psiblast's run failed and the command line's run goes on (an
-/// `-out_ascii_pssm` file that does not open or write, an `-out_pssm` file that fails only at its
-/// close), the batches go on too, and that error (`Error::Search`, `BLAST failed to write output`)
-/// follows the last one, as the command line ends such a run with exit status 6 after its reports;
-/// not where a later batch fails or ends the run without a message, as there. A caller that stops
-/// before the iterator's end does not get it. A batch in which the run ends with exit status 0 and no message (a database header
-/// record that ends before NCBI's read enters its elements, which NCBI's search programs take as
-/// the end of the run) is the last: it has no HSPs and carries its diagnostics (with the first
-/// batch, the run's own), what the command line writes to its standard error up to that end. A
-/// batch is searched by one `run_local` call, each with its own thread pool of `-num_threads`
-/// threads. Of a database, the batches read the one that the call opened (`api::held`; for its
-/// first batch, or for the size of that batch where BLASTN's application reads the database for
-/// it), as the command line's batches read its run's one opening. They read one taxonomy database too: what NCBI writes once
-/// per run about its files (a wrong magic number, a count that does not fit the size) comes with
-/// the first batch that looks a taxid up, and LOSAT's warning of a `taxdb.btd` shorter than
-/// `taxdb.bti` says with the first batch that looks the last entry's taxid up.
+/// then do. Where a PSSM save of psiblast's or deltablast's run failed and the command line's run
+/// goes on (an `-out_ascii_pssm` file that does not open or write, an `-out_pssm` file that fails
+/// only at its close), the batches go on too, and that error (`Error::Search`, `BLAST failed to
+/// write output`) follows the last one, as the command line ends such a run with exit status 6
+/// after its reports; not where a later batch fails or ends the run without a message, as there. A
+/// caller that stops before the iterator's end does not get it. A batch in which the run ends with
+/// exit status 0 and no message (a database header record that ends before NCBI's read enters its
+/// elements, which NCBI's search programs take as the end of the run) is the last: it has no HSPs
+/// and carries its diagnostics (with the first batch, the run's own), what the command line writes
+/// to its standard error up to that end. A batch is searched by one `run_local` call, each with its
+/// own thread pool of `-num_threads` threads. Of a database, the batches read the one that the call
+/// opened (`api::held`; for its first batch, or for the size of that batch where BLASTN's
+/// application reads the database for it), as the command line's batches read its run's one
+/// opening. They read one taxonomy database too: what NCBI writes once per run about its files (a
+/// wrong magic number, a count that does not fit the size) comes with the first batch that looks a
+/// taxid up, and LOSAT's warning of a `taxdb.btd` shorter than `taxdb.bti` says with the first
+/// batch that looks the last entry's taxid up.
 ///
 /// What a batch that fails wrote before its error is [`Batches::failed_diagnostics`];
 /// [`run_batches_written`] gives what the call wrote before an error of its start.
@@ -860,6 +865,7 @@ impl Batches<'_> {
             }),
             None => None,
         };
+        // The call searches its records as the one batch that this cut made (`one_query_batch`).
         match &mut command {
             Commands::Blastn(args) => {
                 args.one_query_batch = true;
@@ -872,6 +878,7 @@ impl Batches<'_> {
                 args.batch_scope = batch_scope;
             }
             Commands::Tblastn(args) => {
+                args.one_query_batch = true;
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
             }
@@ -881,6 +888,7 @@ impl Batches<'_> {
                 args.batch_scope = batch_scope;
             }
             Commands::Psiblast(args) => {
+                args.one_query_batch = true;
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
                 args.pssm_versions = self.pssm_versions.clone();
@@ -889,18 +897,22 @@ impl Batches<'_> {
             // BLASTX's messages show the record's own id; its prefetch's stop asks whether the
             // call comes after others (`common::database::TaxdbRun::note_calls_before`).
             Commands::Blastx(args) => {
+                args.one_query_batch = true;
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
             }
             // Their database search asks no scope of the run's queries (`batch_count`).
             Commands::Rpsblast(args) => {
+                args.one_query_batch = true;
                 args.first_query_ordinal = range.start;
             }
             Commands::Rpstblastn(args) => {
+                args.one_query_batch = true;
                 args.first_query_ordinal = range.start;
             }
             // As psiblast's.
             Commands::Deltablast(args) => {
+                args.one_query_batch = true;
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
                 args.pssm_versions = self.pssm_versions.clone();

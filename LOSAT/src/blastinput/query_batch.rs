@@ -4729,16 +4729,17 @@ pub(crate) fn read_query_batches(
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:468
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_impl.cpp:88-92
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:636-649
-/// psiblast's query batches (`read_query_batches` with a batch size of 1): a batch holds one
-/// query with letters and the queries without letters before it. Each batch is a `CPsiBlast` of
-/// its own, which takes exactly one query: a batch of several (a query without letters and the
-/// next) stops the run with `BLAST engine error: PSI-BLAST only accepts one protein sequence as
-/// query` (exit 3). A batch of one query without letters (the last records, or a `-query_loc`
-/// interval that starts just past its record's end) crashes NCBI 2.17.0's psiblast (SIGSEGV);
-/// LOSAT rejects it there. A query whose Karlin-Altschul parameters cannot be computed stops the
-/// run at its batch too (`blast_engine.rs` `search_after_formatter`). The query splitter of the
-/// batch's search (`CPsiBlast::Run`, after the constructor's check) stops the first batch where it
-/// cannot convert `CHUNK_SIZE` or `OVERLAP_CHUNK_SIZE` (`app::check_query_split_environment`).
+/// psiblast's query batches (`read_query_batches` with psiblast's batch size of 1, or the one batch
+/// of a call of `api::run_batches`): a batch holds one query with letters and the queries without
+/// letters before it. Each batch is a `CPsiBlast` of its own, which takes exactly one query: a
+/// batch of several (a query without letters and the next) stops the run with `BLAST engine error:
+/// PSI-BLAST only accepts one protein sequence as query` (exit 3). A batch of one query without
+/// letters (the last records, or a `-query_loc` interval that starts just past its record's end)
+/// crashes NCBI 2.17.0's psiblast (SIGSEGV); LOSAT rejects it there. A query whose Karlin-Altschul
+/// parameters cannot be computed stops the run at its batch too (`blast_engine.rs`
+/// `search_after_formatter`). The query splitter of the batch's search (`CPsiBlast::Run`, after the
+/// constructor's check) stops the first batch where it cannot convert `CHUNK_SIZE` or
+/// `OVERLAP_CHUNK_SIZE` (`app::check_query_split_environment`).
 ///
 /// With `-phi_pattern` and one round (`phi_local`) NCBI searches each batch with `CLocalBlast`, not
 /// `CPsiBlast`: a batch of a query without letters and the next is PHI-BLAST's search of the
@@ -4753,6 +4754,7 @@ pub(crate) fn read_psiblast_query_batches(
     searched: &[FastaRecord],
     input: &crate::blastinput::seq_range::QueryInput,
     reading: QueryReading,
+    batch_size: u32,
     query_scopes: Option<QueryScopes>,
     phi: PsiblastPhi,
 ) -> QueryBatches {
@@ -4761,7 +4763,7 @@ pub(crate) fn read_psiblast_query_batches(
         searched,
         input,
         reading,
-        1,
+        batch_size,
         &|batch| {
             match phi {
                 PsiblastPhi::Local => {

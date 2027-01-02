@@ -989,6 +989,92 @@ fn run_batches_counts_a_repeated_id_by_its_first_records_letters() {
     }
 }
 
+// A batch of `run_batches` is one batch in its call too (`one_query_batch`), in every program: the
+// call does not hold the first `q1`, whose letters the second one counts by (the test above), and
+// would end its batch at the second one's own. The last query of the batch has no letters in the
+// `-query_loc` interval: alone in a batch it ends the run (`Sequence contains no data`), beside the
+// second `q1` it does not.
+#[test]
+fn run_batches_cuts_a_batch_once() {
+    let protein = |length, seed| letters(b"ACDEFGHIKLMNPQRSTVWY", length, seed);
+    let named = |name: &str, sequence: &[u8]| fasta_named(&[name.to_string()], sequence);
+    let options = ["-parse_deflines", "-query_loc", "20-300"];
+    // The residues of the first `q1`, of the query that fills the first batch with it, and of the
+    // second `q1`, longer than a batch (10000 residues, 20000, and twice 10002 nucleotides).
+    for (program, [first, other, second]) in [
+        (Program::Blastp, [300, 9800, 10500]),
+        (Program::Tblastn, [300, 19800, 20500]),
+        (Program::Blastx, [300, 3100, 3600]),
+        (Program::Tblastx, [300, 3100, 3600]),
+    ] {
+        let name = program.name();
+        let residues = |sequence: Vec<u8>, nucleotide| match nucleotide {
+            true => coding(&sequence),
+            false => sequence,
+        };
+        let query = |sequence| residues(sequence, matches!(name, "blastx" | "tblastx"));
+        let subject = residues(protein(first, 31), matches!(name, "tblastn" | "tblastx"));
+        let subject = named("s1", &subject);
+        let mut text = named("q1", &query(protein(first, 31)));
+        text.extend_from_slice(&named("q2", &query(protein(other, 32))));
+        text.extend_from_slice(&named("q1", &query(protein(second, 33))));
+        text.extend_from_slice(&named("q3", &query(protein(300, 34))[..19]));
+        let (report, error) = command_line_with(program, &text, &subject, &options, "6");
+        assert_eq!(error, None, "{name}");
+        let of_first = |row: &&[u8]| row.starts_with(b"q1\t");
+        let rows = report
+            .split(|&byte| byte == b'\n')
+            .filter(|row| !row.is_empty());
+        assert!(
+            rows.clone().filter(of_first).count() > 1,
+            "{name}: both `q1`"
+        );
+        let whole = (rows.count(), None);
+        let batches = batches_with(program, &text, &subject, &options);
+        assert_eq!(batches, whole, "{name}: run_batches");
+    }
+    // psiblast's batch of one query with letters: the second `q1` counts by the first's none, so the
+    // run reads `q3` into its batch, which ends the run; alone the second `q1` is refused.
+    let mut text = b">q1\n".to_vec();
+    for (name, seed) in [("q2", 2), ("q1", 3), ("q3", 2)] {
+        text.extend_from_slice(&named(name, &protein(300, seed)));
+    }
+    let message = "PSI-BLAST only accepts one protein sequence as query";
+    let error = ends_as_the_command_line(
+        "psiblast",
+        Program::Psiblast,
+        &text,
+        &named("s1", &protein(300, 2)),
+        &options,
+        message,
+    );
+    assert!(error.ends_with(message), "{error}");
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:378-380
+// A `BATCH_SIZE` of 0 makes the first batch empty, which ends the run in every program but BLASTN
+// (which takes 0 as not set); `run_batches` hands over all the records as that batch.
+#[test]
+fn a_batch_size_of_0_ends_the_batches() {
+    let test = "a_batch_size_of_0_ends_the_batches";
+    if !crate::lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "0")]) {
+        return;
+    }
+    let protein = letters(b"ACDEFGHIKLMNPQRSTVWY", 300, 2);
+    let (protein, coding) = (fasta(1, &protein), fasta(1, &coding(&protein)));
+    for (program, query, subject) in [
+        (Program::Blastp, &protein, &protein),
+        (Program::Tblastn, &protein, &coding),
+        (Program::Blastx, &coding, &protein),
+        (Program::Tblastx, &coding, &coding),
+    ] {
+        let (report, error) = command_line_with(program, query, subject, &[], "6");
+        assert!(report.is_empty() && error.is_some(), "{program:?}");
+        let batches = batches_with(program, query, subject, &[]);
+        assert_eq!(batches, (0, error), "{program:?}");
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:375-380
 // A query of blank and comment lines only is not NCBI's `Query is Empty!` (white space only): its
 // first batch has no query, which every program refuses.

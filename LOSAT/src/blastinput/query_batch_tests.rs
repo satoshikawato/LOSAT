@@ -1353,6 +1353,7 @@ fn a_psiblast_batch_holds_one_query() {
             records,
             &input,
             QueryReading::Records,
+            1,
             None,
             super::PsiblastPhi::None,
         )
@@ -1415,6 +1416,7 @@ fn a_stopped_psiblast_batch_views_its_repeats() {
         &records,
         &input,
         QueryReading::Records,
+        1,
         Some(QueryScopes::new(super::QueryScopeSpan::Run, "PSIBLAST")),
         super::PsiblastPhi::None,
     );
@@ -1455,6 +1457,7 @@ fn a_phi_batch_holds_the_queries_without_letters_before_the_next() {
             records,
             &input,
             QueryReading::Records,
+            1,
             None,
             super::PsiblastPhi::Local,
         )

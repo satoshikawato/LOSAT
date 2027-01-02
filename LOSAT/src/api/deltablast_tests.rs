@@ -15,6 +15,18 @@ fn file(name: &str) -> String {
     format!("tests/db_search/delta/{name}")
 }
 
+/// The text of the file `name`.
+fn read(name: &str) -> String {
+    std::fs::read_to_string(file(name)).expect(name)
+}
+
+/// The record of the file `name` with the title `title`.
+fn named(title: &str, name: &str) -> String {
+    let text = read(name);
+    let (_, letters) = text.split_once('\n').expect("a title");
+    format!(">{title}\n{letters}")
+}
+
 /// The records of the files `names`, in this order.
 fn records(names: &[&str]) -> Vec<FastaRecord> {
     let read = |name: &&str| std::fs::read(file(name)).expect(name);
@@ -400,13 +412,7 @@ fn a_later_batch_knows_the_ids_of_the_queries_before_it() {
         return;
     }
     let search = search(&["-parse_deflines"]);
-    let read = |name: &str| std::fs::read_to_string(file(name)).expect(name);
     let subject = read("subj_serpin.faa");
-    let named = |title: &str, name: &str| {
-        let text = read(name);
-        let (_, letters) = text.split_once('\n').expect("a title");
-        format!(">{title}\n{letters}")
-    };
     let [serpin, kinase, tail] = ["q_serpin.faa", "q_pk.faa", "q_tail.faa"];
     // The second `dup` is searched in the letters of the first: of 1094 letters the first 364, a
     // serpin too. Of 364 letters the second one's 1094 are not had, which ends the run.
@@ -429,4 +435,64 @@ fn a_later_batch_knows_the_ids_of_the_queries_before_it() {
         let of_last = |hsps: Vec<HspRecord>| hsps.iter().any(|hsp| hsp.q_idx == 2);
         assert!(ends || whole.is_ok_and(of_last), "{first}, {second}");
     }
+}
+
+/// The queries `a`, `b`, `a` again and `c`, and the subjects: with `BATCH_SIZE=400` two batches of
+/// two queries. The second `a`, of 1094 letters, counts by the 364 of the first, which its batch's
+/// call does not hold.
+fn a_repeat_longer_than_its_batch() -> (String, String) {
+    let titles = ["a", "b", "a", "c"];
+    let files = ["q_serpin.faa", "q_pk.faa", "q_tail.faa", "q_dd.faa"];
+    let query = titles
+        .iter()
+        .zip(files)
+        .map(|(title, file)| named(title, file));
+    (query.collect(), read("subj_serpin.faa"))
+}
+
+/// Of a later batch with `-num_iterations 0` the first query alone has later rounds: NCBI BLAST+
+/// 2.17.0 has `c` in round 1 only (14 hits of all queries and rounds).
+#[test]
+fn a_later_batch_has_one_query_with_rounds() {
+    let test = "a_later_batch_has_one_query_with_rounds";
+    if !in_child(module_path!(), test, &[("BATCH_SIZE", "400")]) {
+        return;
+    }
+    let (query, subject) = a_repeat_longer_than_its_batch();
+    let range = ["-parse_deflines", "-query_loc", "1-364"];
+    let search = search(&[&range[..], &["-num_iterations", "0"]].concat());
+    let records = read_input_records(&search, query.as_bytes(), subject.as_bytes());
+    let batches = batches_of_the_whole(&search, records.expect("the records").inputs(), "rounds");
+    assert_eq!(batches.len(), 2);
+    let hsps = || batches.iter().flat_map(|batch| &batch.hsps);
+    assert_eq!(hsps().count(), 14);
+    let last = |query| {
+        hsps()
+            .filter(|hsp| hsp.q_idx == query)
+            .map(|hsp| hsp.round)
+            .max()
+    };
+    assert!(last(2) > last(3), "{:?}, {:?}", last(2), last(3));
+}
+
+/// The PSSM file of one round is that of the batch's first query.
+#[test]
+fn a_later_batch_saves_the_pssm_of_its_first_query() {
+    let test = "a_later_batch_saves_the_pssm_of_its_first_query";
+    if !in_child(module_path!(), test, &[("BATCH_SIZE", "400")]) {
+        return;
+    }
+    let (query, subject) = a_repeat_longer_than_its_batch();
+    let directory = TempDir::new("one_first_query");
+    let path = directory.join("p").to_string_lossy().into_owned();
+    let range = ["-parse_deflines", "-query_loc", "20-300"];
+    let search = search(&[&range[..], &["-out_ascii_pssm", &path]].concat());
+    let records = read_input_records(&search, query.as_bytes(), subject.as_bytes());
+    let records = records.expect("the records");
+    let pssm = || std::fs::read_to_string(&path).expect("the PSSM");
+    run_collect(&search, records.inputs(), &["6"]).expect("the whole search");
+    let whole = pssm();
+    std::fs::remove_file(&path).expect("the PSSM");
+    batches_of_the_whole(&search, records.inputs(), "the PSSM");
+    assert!(pssm() == whole, "another query's PSSM");
 }

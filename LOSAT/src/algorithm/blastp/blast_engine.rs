@@ -8257,6 +8257,7 @@ fn search_after_formatter(
                 &searched_queries,
                 &query_input,
                 reading,
+                batch_size,
                 query_scopes,
                 // PHI-BLAST's one round (`phi_hooks::PhiBatch`), or its rounds against `-subject`.
                 args.psiblast_phi(database.is_some()),

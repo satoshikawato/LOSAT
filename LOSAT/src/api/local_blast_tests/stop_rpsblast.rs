@@ -171,7 +171,7 @@ fn a_stop_at_a_volume_of_another_matrix_leaves_the_rest_of_its_statistics() {
         let mut case = case(Program::Rpsblast, 3, &volumes.join("rps_mini3v"));
         for threads in [1, 2] {
             let search = search(Program::Rpsblast, &MANY_HITS, threads);
-            // (One format: format 6 beside the others takes a search of its own.)
+            // (One format: beside the others, format 11 takes a search of its own.)
             case.formats = &["6"];
             let path = "rps volume statistics";
             let [statistics, units, opened] =

@@ -811,6 +811,9 @@ fn a_profile_of_the_reported_seq_id_past_the_cut_is_reported() {
             .collect::<Vec<_>>(),
         [Some(0), Some(1), None]
     );
+    // The merge of the volumes keeps copies of one record together, and no other profiles.
+    let copies = crate::algorithm::rps_search::volumes::are_copies_by_oid;
+    assert!(copies(db, twin, copy) && !copies(db, other, twin));
     let mut joined = vec![Some(hit_list(&[twin, copy, other]))];
     assert_eq!(
         report_ordinal_ids(db, &mut joined, 1, PROGRAM, true, false).unwrap(),
@@ -864,6 +867,7 @@ fn a_profile_of_the_reported_seq_id_past_the_cut_is_reported() {
         std::fs::write(&path, bytes).unwrap();
         let database = open(2, copy_dir);
         let db = database.x_seqdb();
+        assert!(!copies(db, twin, copy), "{copy_dir}: one id, two records");
         let mut found_other = vec![Some(hit_list(&[twin, copy, other]))];
         let error = report_ordinal_ids(db, &mut found_other, 1, PROGRAM, true, false).unwrap_err();
         assert!(

@@ -333,7 +333,8 @@ fn a_seqalign_without_a_bit_score_keeps_its_e_value_in_the_merge() {
         let mut final_list = one_hsp_lists(&[(1, final_e, final_bit)]);
         assert!(!super::merge_align_set(
             &mut final_list,
-            one_hsp_lists(&[(2, input_e, input_bit)])
+            one_hsp_lists(&[(2, input_e, input_bit)]),
+            &|_, _| false
         ));
         let oids: Vec<u32> = final_list
             .hsplist_array
@@ -376,7 +377,7 @@ fn a_compared_seqalign_without_an_e_value_refuses_the_merge() {
             Some(one_hsp_lists(input_hits)),
         ];
         assert_eq!(
-            super::merge_volume(&mut lists, volume),
+            super::merge_volume(&mut lists, volume, &|_, _| false),
             reported.map(|query| query + 1),
             "final {final_hits:?} against input {input_hits:?}"
         );
@@ -384,7 +385,7 @@ fn a_compared_seqalign_without_an_e_value_refuses_the_merge() {
     // The order of the appended input is kept where nothing was refused.
     let mut lists = vec![Some(one_hsp_lists(&[(1, 1e-5, 40.0)]))];
     let volume = vec![Some(one_hsp_lists(&[(2, 1e-3, 30.0), (3, nan, -1.0)]))];
-    assert_eq!(super::merge_volume(&mut lists, volume), None);
+    assert_eq!(super::merge_volume(&mut lists, volume, &|_, _| false), None);
     let oids: Vec<u32> = lists[0]
         .as_ref()
         .expect("merged")
@@ -411,7 +412,7 @@ fn a_subject_without_a_seqalign_keeps_its_place_in_its_volume() {
     let merged = |last: &[(u32, f64)], input: &[(u32, f64)], zero: &[u32]| -> Vec<u32> {
         let mut lists = vec![Some(lists_of(last, zero))];
         let volume = vec![Some(lists_of(input, zero))];
-        assert_eq!(super::merge_volume(&mut lists, volume), None);
+        assert_eq!(super::merge_volume(&mut lists, volume, &|_, _| false), None);
         let list = lists[0].as_ref().expect("merged");
         assert_eq!(list.hsplist_count, list.hsplist_array.len());
         list.hsplist_array.iter().map(|list| list.oid).collect()
@@ -437,5 +438,68 @@ fn a_subject_without_a_seqalign_keeps_its_place_in_its_volume() {
             aligned.eq(ranked.into_iter().filter(|oid| !zero.contains(oid))),
             "{zero:?}: {oids:?}"
         );
+    }
+}
+
+/// Neighbouring copies of one record are one group on either side of the merge, and only the
+/// group's first values are compared: the second copy goes with the first before a better list of
+/// the other side, and its missing E-value is not met. Of two lists that are no copies each has
+/// its own place.
+#[test]
+fn neighbouring_copies_are_one_group_of_the_merge() {
+    type Hits<'a> = &'a [(u32, f64, f64)];
+    let nan = f64::NAN;
+    // (final hits, input hits, the order where OIDs of one ten are copies, and where none are).
+    let cases: [(Hits, Hits, &[u32], &[u32]); 5] = [
+        // A group of the final side, of three copies.
+        (
+            &[
+                (11, 1e-9, 60.0),
+                (12, 2.0, 20.0),
+                (13, 3.0, 19.0),
+                (31, 9.0, 9.0),
+            ],
+            &[(21, 1e-3, 30.0)],
+            &[11, 12, 13, 21, 31],
+            &[11, 21, 12, 13, 31],
+        ),
+        // A group of the input.
+        (
+            &[(11, 1e-3, 30.0), (21, 5.0, 10.0)],
+            &[(31, 1e-9, 60.0), (32, 2.0, 20.0)],
+            &[31, 32, 11, 21],
+            &[31, 11, 32, 21],
+        ),
+        // The copy goes first by its own values too: nothing changes.
+        (
+            &[(11, 1e-9, 60.0), (12, 1e-8, 50.0)],
+            &[(21, 1e-3, 30.0)],
+            &[11, 12, 21],
+            &[11, 12, 21],
+        ),
+        // Copies on both sides are two groups.
+        (
+            &[(11, 1e-3, 30.0), (21, 5.0, 10.0)],
+            &[(12, 1e-9, 60.0), (22, 1e-2, 20.0)],
+            &[12, 11, 22, 21],
+            &[12, 11, 22, 21],
+        ),
+        (
+            &[(11, 1e-9, 60.0), (12, nan, -1.0), (31, 9.0, 9.0)],
+            &[(21, 1e-3, 30.0)],
+            &[11, 12, 21, 31],
+            &[],
+        ),
+    ];
+    for (final_hits, input_hits, together, apart) in cases {
+        let merged = |copies: &dyn Fn(u32, u32) -> bool| -> Vec<u32> {
+            let mut list = one_hsp_lists(final_hits);
+            if super::merge_align_set(&mut list, one_hsp_lists(input_hits), copies) {
+                return Vec::new();
+            }
+            list.hsplist_array.iter().map(|list| list.oid).collect()
+        };
+        assert_eq!(merged(&|a, b| a / 10 == b / 10), together, "{final_hits:?}");
+        assert_eq!(merged(&|_, _| false), apart, "{final_hits:?}");
     }
 }

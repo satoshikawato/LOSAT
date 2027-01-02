@@ -8,7 +8,7 @@
 
 use anyhow::{bail, Result};
 
-use crate::algorithm::blastp::hsp::BlastpHitList;
+use crate::algorithm::blastp::hsp::{list_has_seqalign, BlastpHitList, BlastpHsp, BlastpHspList};
 use crate::algorithm::common::database::LineCheck;
 use crate::seqdb::rps::{
     recorded_volume_path, FreqNamed, RpsAux, RpsOpenError, RpsVolumeFault, RpsVolumeFiles,
@@ -919,6 +919,31 @@ fn are_copies(
     Ok(record(a_set) == record(b_set) && letters(a)? == letters(b)?)
 }
 
+/// [`are_copies`] of two profiles by their OIDs, the question of [`merge_volume`], whose volumes are
+/// searched bare (`RpsUnits::searches_volumes_bare`): the stored headers. The lengths are compared
+/// first: they are in the index, and most neighbours differ there. Profiles without a Seq-id
+/// (`makeprofiledb -index false`) are no copies here, as in `formatter_kept`. Nor is one that cannot
+/// be read: the reports read it and end with its error.
+pub(crate) fn are_copies_by_oid(db: &SeqDb, a: u32, b: u32) -> bool {
+    use crate::seqdb::SequenceHeader;
+    let length = |oid: u32| db.protein_length_at(db.locate_oid(oid)?);
+    let copies = || -> Result<bool, crate::seqdb::SeqDbError> {
+        if length(a)? != length(b)? {
+            return Ok(false);
+        }
+        match (
+            db.read_stored_header_of_oid(a)?,
+            db.read_stored_header_of_oid(b)?,
+        ) {
+            (SequenceHeader::Parsed(a_set), SequenceHeader::Parsed(b_set)) => {
+                are_copies(db, (a, &a_set), (b, &b_set))
+            }
+            _ => Ok(false),
+        }
+    };
+    copies().unwrap_or(false)
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1381-1459 (quoted
 // at `seqdb::SeqidLookup::seqid_to_oids`)
 /// The ordinal id past the included ones (`SeqDb::outside_ordinal`) by which the reports read the
@@ -1425,6 +1450,10 @@ pub(crate) fn shift_ordinal_ids(hit_list: &mut BlastpHitList, start: u32) {
 /// of the input goes in whole before the final group it beats, and when the final side runs out
 /// the rest of the input is appended. Nothing is cut: the formatter keeps the first
 /// `max_target_seqs` subjects of the merged set, and outfmt 7 counts its HSPs before the cut.
+/// Neighbouring lists that `copies` names copies of one record (two OIDs, `are_copies_by_oid`) are
+/// one group on either side, whatever the values after the first list's: one profile in several
+/// volumes, made with other matrices. NCBI asks the ids alone; two different profiles whose ids
+/// match stay two groups here (`PD-LOSAT-NCBI-DEFECTS #2709`, section 11, and `#2707`, class 3).
 /// A subject whose HSPs all have score 0 has no Seq-align: it is compared with none and counts for
 /// no cut, and it stays among its volume's lists in its place, where NCBI read its id
 /// (`hit_list_to_seqalign_reads`), until the titles are read.
@@ -1443,6 +1472,7 @@ pub(crate) fn shift_ordinal_ids(hit_list: &mut BlastpHitList, start: u32) {
 pub(crate) fn merge_volume(
     hit_lists: &mut [Option<BlastpHitList>],
     volume: Vec<Option<BlastpHitList>>,
+    copies: &dyn Fn(u32, u32) -> bool,
 ) -> Option<usize> {
     let mut evalue_absent = None;
     for (query, (slot, input)) in hit_lists.iter_mut().zip(volume).enumerate() {
@@ -1465,7 +1495,7 @@ pub(crate) fn merge_volume(
                     *slot = Some(input);
                     continue;
                 }
-                if merge_align_set(final_list, input) && evalue_absent.is_none() {
+                if merge_align_set(final_list, input, copies) && evalue_absent.is_none() {
                     evalue_absent = Some(query);
                 }
             }
@@ -1496,15 +1526,19 @@ pub(crate) fn merge_evalue_absent_refusal(program: &str) -> anyhow::Error {
 /// is refused (`merge_evalue_absent_refusal`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:580-591
-fn merge_align_set(final_list: &mut BlastpHitList, mut input: BlastpHitList) -> bool {
+fn merge_align_set(
+    final_list: &mut BlastpHitList,
+    mut input: BlastpHitList,
+    copies: &dyn Fn(u32, u32) -> bool,
+) -> bool {
     final_list.hsplist_array.truncate(final_list.hsplist_count);
     input.hsplist_array.truncate(input.hsplist_count);
-    let unaligned = |list: &crate::algorithm::blastp::hsp::BlastpHspList| {
-        !crate::algorithm::blastp::hsp::list_has_seqalign(list)
-    };
+    let unaligned = |list: &BlastpHspList| !list_has_seqalign(list);
     let mut incoming = input.hsplist_array.into_iter().peekable();
     let mut at = 0usize;
     let mut evalue_absent = false;
+    // The list placed last, whose group a copy of it continues: its side and OID.
+    let mut placed: Option<(First, u32)> = None;
     loop {
         // The lists without a Seq-align before each side's next group go with it.
         let mut before = Vec::new();
@@ -1526,42 +1560,76 @@ fn merge_align_set(final_list: &mut BlastpHitList, mut input: BlastpHitList) -> 
         let count = before.len();
         final_list.hsplist_array.splice(at..at, before);
         at += count;
-        let (final_first, input_first) = (&final_list.hsplist_array[at].hsps[0], &group.hsps[0]);
+        let kept = &final_list.hsplist_array[at];
         // Only the first Seq-align of each side's current group is compared; the input appended
         // after the final side runs out is not.
-        if crate::report::serial::seqalign::seqalign_evalue_absent(final_first.e_value)
-            || crate::report::serial::seqalign::seqalign_evalue_absent(input_first.e_value)
-        {
+        let mut first = first_group(&kept.hsps[0], &group.hsps[0]);
+        // The next list of the side placed last goes with its group where it is a copy: asked
+        // only where the comparison says otherwise.
+        if let Some((side, oid)) = placed.filter(|&(side, _)| first != Some(side)) {
+            let next = match side {
+                First::Input => group.oid,
+                First::Final => kept.oid,
+            };
+            if copies(oid, next) {
+                first = Some(side);
+            }
+        }
+        let Some(first) = first else {
             evalue_absent = true;
             break;
-        }
-        // The Seq-align carries 0 for an E-value below `SMALLEST_EVALUE`, so those compare equal.
-        let (mut final_value, mut input_value) = (
-            crate::report::serial::seqalign::seqalign_evalue(final_first.e_value),
-            crate::report::serial::seqalign::seqalign_evalue(input_first.e_value),
-        );
-        if input_value == final_value {
-            // The trick of NCBI's loop: the bit scores take the e-values' places; a Seq-align
-            // without a bit score (`seqalign_bit_score_present`) leaves the e-value in its place
-            // (`GetNamedScore` does not write when the score is absent).
-            if crate::report::serial::seqalign::seqalign_bit_score_present(final_first.bit_score) {
-                input_value = final_first.bit_score;
-            }
-            if crate::report::serial::seqalign::seqalign_bit_score_present(input_first.bit_score) {
-                final_value = input_first.bit_score;
-            }
-        }
-        if input_value < final_value {
+        };
+        if first == First::Input {
             let group = incoming.next().expect("peeked");
             final_list.hsplist_array.insert(at, group);
-            at += 1;
-        } else {
-            at += 1;
         }
+        placed = Some((first, final_list.hsplist_array[at].oid));
+        at += 1;
     }
     final_list.hsplist_count = final_list.hsplist_array.len();
     final_list.hsplist_array.shrink_to_fit();
     evalue_absent
+}
+
+/// The side of a merge whose group goes first (`first_group`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum First {
+    Final,
+    Input,
+}
+
+/// The side whose group goes first, by the first Seq-align of each ([`merge_volume`]); `None`
+/// where one of them has no E-value (`seqalign_evalue_absent`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:78-92
+fn first_group(final_first: &BlastpHsp, input_first: &BlastpHsp) -> Option<First> {
+    use crate::report::serial::seqalign::{
+        seqalign_bit_score_present, seqalign_evalue, seqalign_evalue_absent,
+    };
+    if seqalign_evalue_absent(final_first.e_value) || seqalign_evalue_absent(input_first.e_value) {
+        return None;
+    }
+    // The Seq-align carries 0 for an E-value below `SMALLEST_EVALUE`, so those compare equal.
+    let (mut final_value, mut input_value) = (
+        seqalign_evalue(final_first.e_value),
+        seqalign_evalue(input_first.e_value),
+    );
+    if input_value == final_value {
+        // The trick of NCBI's loop: the bit scores take the e-values' places; a Seq-align
+        // without a bit score (`seqalign_bit_score_present`) leaves the e-value in its place
+        // (`GetNamedScore` does not write when the score is absent).
+        if seqalign_bit_score_present(final_first.bit_score) {
+            input_value = final_first.bit_score;
+        }
+        if seqalign_bit_score_present(input_first.bit_score) {
+            final_value = input_first.bit_score;
+        }
+    }
+    Some(if input_value < final_value {
+        First::Input
+    } else {
+        First::Final
+    })
 }
 
 #[cfg(test)]

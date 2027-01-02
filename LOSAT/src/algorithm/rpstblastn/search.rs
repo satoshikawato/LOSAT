@@ -33,8 +33,8 @@ use crate::algorithm::rps_search::engine::{
 use crate::algorithm::rps_search::scoring::RpsScoring;
 use crate::algorithm::rps_search::unit_scoring::UnitScoring;
 use crate::algorithm::rps_search::volumes::{
-    mask_unsupported_letters, merge_volume, report_ordinal_ids, shift_ordinal_ids, ProfileLetters,
-    RpsUnits, RpsVolumeError, RpsVolumeSet, RpsVolumeSetup,
+    are_copies_by_oid, mask_unsupported_letters, merge_volume, report_ordinal_ids,
+    shift_ordinal_ids, ProfileLetters, RpsUnits, RpsVolumeError, RpsVolumeSet, RpsVolumeSetup,
 };
 use crate::config::{ProteinScoringSpec, ScoringMatrix};
 use crate::core::blast_util::frame_to_context;
@@ -747,7 +747,8 @@ impl TranslatedRpsSearch {
                 } else {
                     // A merge that compared a Seq-align without its E-value refuses the batch
                     // after its searches of every volume (`merge_evalue_absent_refusal`).
-                    if merge_volume(&mut state.hit_lists, lists).is_some() {
+                    let copies = |a, b| are_copies_by_oid(database.x_seqdb(), a, b);
+                    if merge_volume(&mut state.hit_lists, lists, &copies).is_some() {
                         state.merge_evalue_absent = true;
                     }
                 }

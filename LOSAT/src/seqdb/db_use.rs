@@ -11,9 +11,9 @@
 //! index, the GI index, the trace-id index: two files each) is opened by a run that looks an id
 //! of its kind up, and only where the other file of the pair is there (line WQA D41): the kinds
 //! that an id list or an option's id asks ([`IdLookups::Asked`]), or those that the volume's
-//! sequences hold ([`IdLookups::Held`]: a search's hits, but not in blastn, blastp, blastx,
-//! rpsblast, rpstblastn and tblastx, which write each hit from its own record and look no id of it
-//! up ([`DbUse::OWN_RECORDS`]); `blastdbcheck`, blast_formatter). A pair
+//! sequences hold ([`IdLookups::Held`]: tblastn's hits, `blastdbcheck`, blast_formatter; every
+//! other search writes each hit from its own record and looks no id of it up
+//! ([`DbUse::OWN_RECORDS`])). A pair
 //! that has both files is one that makeblastdb wrote for a kind that the volume holds (or that an
 //! earlier run's `-logfile` completed); where only one file is there (the other is what `-logfile`
 //! would make), or where `-logfile` names a file of a complete pair that a run of the held kinds
@@ -645,9 +645,9 @@ impl DbUse {
     };
 
     /// The use of a search whose reports write each hit with the record of its own sequence, read
-    /// by ordinal id (`algorithm::common::database::read_own_header`: `blastn`, `blastp`, `blastx`,
-    /// `rpsblast`, `rpstblastn` and `tblastx`, PD-LOSAT-NCBI-DEFECTS fragments 2579, 2700, 2707 and
-    /// 2709): [`DbUse::SEQUENCES`], with a report that reaches the subjects until its options say
+    /// by ordinal id (`algorithm::common::database::read_own_header`: every search but `tblastn`,
+    /// PD-LOSAT-NCBI-DEFECTS fragments 2579, 2700, 2707 and 2709, and that of `psiblast` and
+    /// `deltablast`): [`DbUse::SEQUENCES`], with a report that reaches the subjects until its options say
     /// otherwise. It looks up the ids of its id lists alone, noted with the list
     /// ([`DbUse::note_list`]).
     const OWN_RECORDS: Self = Self {
@@ -655,8 +655,8 @@ impl DbUse {
         ..Self::SEQUENCES
     };
 
-    /// The use of a search that looks the ids of its hits up: [`DbUse::OWN_RECORDS`] and the id
-    /// indexes.
+    /// The use of a run that looks up the ids that the sequences hold (`tblastn`'s hits,
+    /// `blastdbcheck`, `blast_formatter`): [`DbUse::OWN_RECORDS`] and the id indexes.
     const SEARCH: Self = Self {
         string_index: IdLookups::Held,
         gi_index: IdLookups::Held,
@@ -664,8 +664,8 @@ impl DbUse {
         ..Self::OWN_RECORDS
     };
 
-    /// The use of `deltablast`'s domain database (`-rpsdb`, default `cdd_delta`): a search with
-    /// the four RPS files and the two CDD delta files (`.wcounts`, `.obsr`), without `-db`'s
+    /// The use of `deltablast`'s domain database (`-rpsdb`, default `cdd_delta`), whose profiles
+    /// are read by ordinal id: a search with the four RPS files and the two CDD delta files (`.wcounts`, `.obsr`), without `-db`'s
     /// filter or mask options; its domains' names are not looked up in the taxonomy name database
     /// but with `-show_domain_hits` ([`DbUse::opened_by`]). The search's first round opens it.
     pub(crate) const CDD_DELTA_SEARCH: Self = Self {
@@ -673,12 +673,11 @@ impl DbUse {
         cdd_delta: true,
         taxonomy: TaxonomyRead::None,
         in_search: true,
-        ..Self::SEARCH
+        ..Self::OWN_RECORDS
     };
 
     /// The use of `program` before its options are read: a search opens its sequence, header and
-    /// index files, the id indexes unless it is `blastn`, `blastp`, `blastx`, `rpsblast`,
-    /// `rpstblastn` or `tblastx` ([`DbUse::OWN_RECORDS`]), and the RPS files for `rpsblast` and
+    /// index files ([`DbUse::OWN_RECORDS`]), `tblastn` the id indexes too, and the RPS files for `rpsblast` and
     /// `rpstblastn`; a tool that reads the sequences in OID order [`DbUse::SEQUENCES`]; makeblastdb,
     /// which copies a database's sequences with their masks (`-input_type blastdb`), those and the masks;
     /// `blastdbcheck` the sequences and the lookups of their ids; `blast_formatter` the

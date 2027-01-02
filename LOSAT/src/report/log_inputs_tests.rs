@@ -1327,10 +1327,11 @@ fn idlist_fixtures() -> PathBuf {
 }
 
 // Line WQA D26 review r2 (H1, M1), part 2, with line WQA D41's rule (an id index is opened only
-// where the other file of its pair is there): a search looks its hits up in the id indexes whose
+// where the other file of its pair is there): tblastn looks its hits up in the id indexes whose
 // two files the volumes have (makeblastdb writes both for each kind of id that a volume holds),
 // whatever its options, so `-logfile` refuses those of a database that holds such ids, and not a
-// trace-id index of a volume that has neither of its files (g4); the id lists of an alias file
+// trace-id index of a volume that has neither of its files (n4); every other search writes each
+// hit from its own record and opens no id index for it; the id lists of an alias file
 // add the files that look their ids up, also for a tool that reads the sequences in order. A
 // version 4 volume has no LMDB file.
 #[test]
@@ -1339,9 +1340,18 @@ fn searches_and_alias_lists_refuse_the_id_indexes() {
     let db = |name: &str| dir.join(name);
     let search = db_words(&db("g4"), &["-query", "q.fa"]);
     for name in ["g4.pni", "g4.pnd", "g4.psi", "g4.psd"] {
-        assert!(refused("psiblast", &search, &db(name)), "psiblast {name}");
-        // blastp looks no hit up by its id (#2709).
-        assert!(!refused("blastp", &search, &db(name)), "blastp {name}");
+        for program in ["psiblast", "deltablast", "blastp"] {
+            assert!(!refused(program, &search, &db(name)), "{program} {name}");
+        }
+    }
+    let nucleotide = db_words(&db("n4"), &["-query", "q.fa"]);
+    for name in ["n4.nni", "n4.nnd", "n4.nsi", "n4.nsd"] {
+        let read = refused("tblastn", &nucleotide, &db(name));
+        assert!(read, "tblastn {name}");
+    }
+    for name in ["n4.nti", "n4.ntd"] {
+        let read = refused("tblastn", &nucleotide, &db(name));
+        assert!(!read, "tblastn {name}");
     }
     for name in ["g4.pti", "g4.ptd", "g4.ppi", "g4.pdb", "g4.pog", "g4.ptf"] {
         for program in ["psiblast", "blastp"] {
@@ -1350,9 +1360,10 @@ fn searches_and_alias_lists_refuse_the_id_indexes() {
     }
     let v5 = db_words(&db("g"), &["-query", "q.fa"]);
     for name in ["g.pdb", "g.pni", "g.pnd"] {
-        assert!(refused("psiblast", &v5, &db(name)), "psiblast v5 {name}");
-        let read = refused("blastp", &v5, &db(name));
-        assert_eq!(read, name == "g.pdb", "blastp v5 {name}");
+        for program in ["psiblast", "blastp"] {
+            let read = refused(program, &v5, &db(name));
+            assert_eq!(read, name == "g.pdb", "{program} v5 {name}");
+        }
     }
     for name in ["g.ptf", "g.pto", "g.pot", "g.pos"] {
         assert!(!refused("blastp", &v5, &db(name)), "blastp v5 {name}");
@@ -1974,8 +1985,9 @@ fn deltablast_db_and_rpsdb_uses_are_kept_apart() {
             &["pin", "phr", "psq", "rps", "wcounts", "obsr", "ptf", "pto"],
         );
     }
-    // The search looks the ids of its hits up in the id-index pairs that `prot_db` has.
+    // Neither the hits nor the domains are looked up by their ids, where the id indexes are there.
     write_volume_files(&dir, "prot_db", &["pni", "pnd"]);
+    write_volume_files(&dir, "cdd_sub", &["pni", "pnd"]);
     let words: Vec<OsString> = vec![
         "-db".into(),
         dir.join("prot_db").into_os_string(),
@@ -1986,7 +1998,6 @@ fn deltablast_db_and_rpsdb_uses_are_kept_apart() {
     ];
     for name in [
         "prot_db.pin",
-        "prot_db.pni",
         "prot_db.ptf",
         "prot_db.pto",
         "cdd_sub.pin",
@@ -1997,9 +2008,11 @@ fn deltablast_db_and_rpsdb_uses_are_kept_apart() {
         assert!(refused("deltablast", &words, &dir.join(name)), "{name}");
     }
     for name in [
+        "prot_db.pni",
         "prot_db.rps",
         "prot_db.wcounts",
         "prot_db.obsr",
+        "cdd_sub.pni",
         "cdd_sub.ptf",
         "cdd_sub.pto",
     ] {

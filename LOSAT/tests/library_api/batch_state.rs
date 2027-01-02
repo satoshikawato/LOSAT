@@ -2,7 +2,7 @@
 //! whose one run searches every batch. A later batch starts without the record of the run's loads
 //! (`common::database::TaxdbRun::begin_search`) and without the queries before it. A program that
 //! writes every hit with the record of the sequence that was hit reads neither, so its batches
-//! are the run's; psiblast and tblastn still read the loads.
+//! are the run's; tblastn still reads the loads.
 
 use super::columns::check_columns;
 use super::*;
@@ -39,10 +39,10 @@ fn check_in_the_child(program: Program, query: &str, db: &str, column: &str, opt
 }
 
 /// Row `db.id.prd.ms.r2.pf1`: query 1's read of T loads S, whose ids NCBI then knows, so query 2's
-/// PSSM reads S; a later batch looks the id up and reads O.
+/// PSSM reads S there, and O in a run of its own. LOSAT's PSSM reads the letters of each sequence
+/// that was hit, so the batch has the run's.
 #[test]
-#[ignore = "psiblast still reads the loads of the batches before, which a later batch lacks"]
-fn a_pssm_reads_the_sequence_that_an_earlier_batch_loaded() {
+fn a_pssm_reads_the_sequences_that_were_hit_in_every_batch() {
     in_a_child("pssm_read_child", &[("PRE_FETCH_SEQS_LIMIT", "1")]);
 }
 

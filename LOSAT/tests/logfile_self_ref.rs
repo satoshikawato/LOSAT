@@ -1984,21 +1984,46 @@ fn a_logfile_that_is_one_of_the_split_input_names_is_refused() {
     assert_eq!(out.status.code(), Some(0), "-in '- a' -logfile a: {stderr}");
     let log = String::from_utf8_lossy(&fs::read(dir.join("a")).unwrap()).into_owned();
     assert_eq!(log.matches("added 1 sequences").count(), 1, "{log}");
-    // With `-input_type blastdb`, `-` is the database of that name.
-    let build = [
-        "makeblastdb",
-        "-in",
-        "./-",
-        "-dbtype",
-        "prot",
-        "-out",
-        "./-",
-    ];
-    assert_eq!(run_in(&dir, &build, &[]).status.code(), Some(0));
-    let index = (dir.join("-.pin"), snapshot(&dir.join("-.pin")));
-    let words = [&words("-", "./-.pin")[..], &["-input_type", "blastdb"]].concat();
-    let out = run_in(&dir, &words, &[]);
-    assert_refused_and_unchanged(&out, &[(&index.0, &index.1)], "-in - -input_type blastdb");
+    // Where the name is a database's, `-` is not the standard input: the look-up finds `./-.pin`
+    // or `./-.nin`, also for the default of `-in`.
+    for (dbtype, index) in [("prot", "-.pin"), ("nucl", "-.nin")] {
+        let build = [
+            "makeblastdb",
+            "-in",
+            "./-",
+            "-dbtype",
+            dbtype,
+            "-out",
+            "./-",
+        ];
+        let letters = if dbtype == "prot" {
+            "MKTLLLTLVV"
+        } else {
+            "ACGTTGCATA"
+        };
+        fs::write(dir.join("-"), format!(">s\n{}\n", letters.repeat(6))).unwrap();
+        assert_eq!(run_in(&dir, &build, &[]).status.code(), Some(0));
+        let (path, log) = (dir.join(index), format!("./{index}"));
+        let before = snapshot(&path);
+        let mut lines = vec![
+            format!("makeblastdb -in - -input_type blastdb -dbtype {dbtype} -out o -title t"),
+            format!("makeblastdb -input_type blastdb -dbtype {dbtype} -out o -title t"),
+            format!("blastdb_aliastool -seqid_file_in a -seqid_db - -seqid_dbtype {dbtype}"),
+        ];
+        lines.extend(if dbtype == "prot" {
+            vec!["segmasker -infmt blastdb".to_string()]
+        } else {
+            vec![
+                "dustmasker -infmt blastdb".to_string(),
+                "windowmasker -mk_counts -infmt blastdb".to_string(),
+                "blastn -query a -subject a -filtering_db -".to_string(),
+            ]
+        });
+        for line in &lines {
+            let words: Vec<_> = line.split(' ').chain(["-logfile", &log]).collect();
+            assert_refused_and_unchanged(&run_in(&dir, &words, &[]), &[(&path, &before)], line);
+        }
+    }
     let _ = fs::remove_dir_all(&dir);
 }
 

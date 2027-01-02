@@ -637,7 +637,7 @@ pub(crate) fn windowmasker_read_parts<S: AsRef<OsStr>>(
     let mut convert = false;
     let mut fa_list = false;
     let mut infmt_blastdb = false;
-    let mut input: Option<OsString> = None;
+    let mut input = OsString::from("-"); // the default
     let mut ustat: Option<OsString> = None;
     let mut ids: Option<OsString> = None;
     let mut exclude_ids: Option<OsString> = None;
@@ -647,7 +647,7 @@ pub(crate) fn windowmasker_read_parts<S: AsRef<OsStr>>(
             ("convert", None) => convert = true,
             ("fa_list", Some(v)) => fa_list = parse_ncbi_bool(v),
             ("infmt", Some(v)) => infmt_blastdb = v == "blastdb",
-            ("in", Some(v)) => input = Some(v.to_os_string()),
+            ("in", Some(v)) => input = v.to_os_string(),
             ("ustat", Some(v)) => ustat = Some(v.to_os_string()),
             ("ids", Some(v)) => ids = Some(v.to_os_string()),
             ("exclude_ids", Some(v)) => exclude_ids = Some(v.to_os_string()),
@@ -658,25 +658,23 @@ pub(crate) fn windowmasker_read_parts<S: AsRef<OsStr>>(
     let mut for_out = Vec::new();
     let mut databases = Vec::new();
     let databases_for_out = mk_counts && !convert;
-    if let Some(ref raw_in) = input {
-        if mk_counts && !convert {
-            if fa_list {
-                push_non_stdin_file(&mut for_log, raw_in);
-            }
-            for entry in crate::windowmasker::counts::file_list(raw_in, fa_list) {
-                let entry_os = crate::utils::os_bytes::os_string_from_bytes(entry);
-                if infmt_blastdb {
-                    push_db_list(&mut databases, &entry_os);
-                } else {
-                    push_non_stdin_file(&mut for_log, &entry_os);
-                    push_non_stdin_file(&mut for_out, &entry_os);
-                }
-            }
-        } else if infmt_blastdb && !convert {
-            push_db_list(&mut databases, raw_in);
-        } else {
-            push_non_stdin_file(&mut for_log, raw_in);
+    if mk_counts && !convert {
+        if fa_list {
+            push_non_stdin_file(&mut for_log, &input);
         }
+        for entry in crate::windowmasker::counts::file_list(&input, fa_list) {
+            let entry_os = crate::utils::os_bytes::os_string_from_bytes(entry);
+            if infmt_blastdb {
+                push_db_list(&mut databases, &entry_os);
+            } else {
+                push_non_stdin_file(&mut for_log, &entry_os);
+                push_non_stdin_file(&mut for_out, &entry_os);
+            }
+        }
+    } else if infmt_blastdb && !convert {
+        push_db_list(&mut databases, &input);
+    } else {
+        push_non_stdin_file(&mut for_log, &input);
     }
     if !mk_counts && !convert {
         if let Some(ref u) = ustat {
@@ -731,6 +729,9 @@ fn collect_makeblastdb_inputs<S: AsRef<OsStr>>(words: &[S], inputs: &mut RunInpu
             _ => {}
         }
     });
+    if raw_in.is_empty() {
+        raw_in.push("-".into()); // the default
+    }
     let last_in = raw_in.last().cloned();
     for val in raw_in {
         if input_type_blastdb {
@@ -870,6 +871,9 @@ pub(crate) fn masker_read_parts<S: AsRef<OsStr>>(
             _ => {}
         }
     });
+    if masker_inputs.is_empty() {
+        masker_inputs.push("-".into()); // the default
+    }
     let out_first = program == "dustmasker";
     let (mut for_log, mut for_out, mut databases) = (Vec::new(), Vec::new(), Vec::new());
     for val in masker_inputs {
@@ -1380,14 +1384,14 @@ fn seqtype_slice(seqtype: SeqType) -> &'static [SeqType] {
     }
 }
 
-/// Adds the database `name` (not empty, not `-`) of `seqtypes` and `db_use` to `out`.
+/// Adds the database `name` (not empty) of `seqtypes` and `db_use` to `out`.
 fn push_named_database(
     out: &mut Vec<NamedDatabase>,
     name: &OsStr,
     seqtypes: &'static [SeqType],
     db_use: DbUse,
 ) {
-    if !name.is_empty() && name != "-" {
+    if !name.is_empty() {
         let entry = NamedDatabase {
             name: name.to_os_string(),
             seqtypes,
@@ -2281,8 +2285,8 @@ fn push_non_stdin_file(out: &mut Vec<PathBuf>, value: &OsStr) {
     }
 }
 
-/// Adds the database names `value`. `-` is a name like any other: no program reads a database from
-/// the standard input.
+/// Adds the database names `value`. `-` is not the standard input here: the look-up of a database
+/// named `-` finds `./-.pin` or `./-.nin`, though no program then opens it.
 fn push_db_list(out: &mut Vec<OsString>, value: &OsStr) {
     if !value.is_empty() {
         let os = value.to_os_string();

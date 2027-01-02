@@ -498,6 +498,7 @@ export LOSAT_X_PAIRPARMERGE=1
 export LOSAT_X_PAIRPARNA=1
 export LOSAT_X_PAIRWISEPAR=1
 export LOSAT_X_PSIARCH=1
+export LOSAT_X_PSIROWS=1
 export LOSAT_X_PSSMCELL=1
 export LOSAT_X_QGROUPPAR=1
 export LOSAT_X_QPREPPAR=1
@@ -3901,6 +3902,28 @@ Rebuilding less:
   / 0.450 s; three rounds 1.680 / 1.670 / 1.680 s and 1.690 / 1.690 / 1.690 s. Max RSS: 19,456 / 19,456 / 19,456 KiB
   and 17,408 / 17,408 / 17,408 KiB; the 995 subjects 21,504 / 21,504 / 22,528 KiB at 1.460 / 0.740 / 1.450 s (one
   pinned CPU, median of 21).
+- `LOSAT_X_PSIROWS=1` (every PSSM made from an alignment: psiblast's rounds and `-in_msa`, deltablast's rounds after
+  the first; speed; in the strict set from the pull request that added it, 2027-01-03; always on; `=0` runs NCBI's
+  loops): the two stages of `core::psi` that walked all rows at all positions. The purge of similar rows
+  (`core/psi/x_purge_planes.rs`): NCBI walks each pair of rows over the whole query, one position at a time, with a
+  state of counting or resting. A row is now a list of 64-byte blocks of 64 positions, one bit per position for
+  "aligned", "not X" and six bits of the letter; the letters of two rows are equal where no bit differs, and the counts
+  of a region (a run of positions where either row is aligned) are population counts, so a pair costs a few dozen
+  instructions per 64 positions. The header of the file says why each region's start, length, identities and purge are
+  those of the walk. The planes take one byte per cell and go before the alignment with its weights is made. The
+  sequence weights (`core/psi/x_weight_terms.rs`): NCBI counts the letters of every column of a position's block over
+  the rows aligned there, then adds to each row the term 1 / (count x distinct letters) of its letter, column by
+  column, and the next position starts again. The counts now stay with the columns: rows that enter or leave change
+  their own letters' counts, a position with the rows and the block of the one before takes its weights, and the terms
+  are made once per column and letter. Each row adds the same terms in the same order (left to right), so every sum
+  has the same bits. Neither form has a rule or a size limit. Independent of the switch, the alignment holds its cells
+  without NCBI's two extents per cell (2 bytes instead of 12; the blocks take the extents from the runs of aligned
+  cells) and takes the rows of the packed alignment instead of a copy. Tests: the unit tests beside both files compare
+  them with the loops on random alignments (purged cells and rows; sigma, match weights, gapless weights and letter
+  distributions by their bits; the extents against a walk per cell); `LOSAT/tests/psi_rows.rs` compares reports and
+  PSSM files with `=0` and reads `LOSAT_X_STATS`: `[X_STATS] PSIROWS pssms=N` (none with `=0`). Gain, both paths in one
+  process on every PSSM of three searches of three rounds (779 PSSMs, all equal): purge 15 to 25 times faster, weights
+  14 to 15 times. The whole runs: the tables of the pull request.
 - `LOSAT_X_PSSMCELL=1` (the PSSM lookup table: psiblast's searches with a PSSM (the rounds after the first, `-in_pssm`,
   `-in_msa`) and `-phi_pattern` (its empty table), deltablast, tblastn `-in_pssm`, and makeprofiledb's `.loo`; speed and
   memory; in the strict set from the pull request that added it, 2026-12-25; always on; `=0` builds dev's table):

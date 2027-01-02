@@ -300,20 +300,15 @@ fn a_display_id_of_another_batchs_query_beside_outfmt_5() {
 
 // The test above where queries of several batches match the display id, one by the id itself
 // (`pir|KCPIR7|`, which finds `pir||KCPIR7` weakly) or all weakly (the versions of
-// `gb|AAQ00001|`), in PSIBLAST, whose description lines write the title of the query that the scope
-// finds (`FoundShown::note_described`), and in BLASTN and BLASTP, whose lines write the hit's own.
-// Outfmt 0 alone asks the scope of the reporting batch; beside outfmt 5 (not in PSIBLAST, which refuses
-// the two in one search) it writes the same line, never the title of another batch's query (line
-// RG item X7-2h, review RV2H-1 B2-1), also where the run's scope does not tell the batches of
-// several weak queries and the reporting batch holds none: the description lines look the id up
-// in the reporting batch's keys and write the sequence's own title (review rv2011b M2 of line
-// RG-KB, decision KB-65-PERFMT).
+// `gb|AAQ00001|`), in PSIBLAST, BLASTN and BLASTP: outfmt 0's description line writes the hit's own
+// title, alone and beside outfmt 5 (not in PSIBLAST, which refuses the two in one search), never
+// that of a query of any batch.
 #[test]
 fn a_display_id_of_queries_of_several_batches_beside_outfmt_5() {
     const ARGS: &[&str] = &["-parse_deflines"];
     const PIR: &str = "pir|KCPIR7|";
     const GB: &str = "gb|AAQ00001|";
-    // The display id, the queries and the title in PSIBLAST's outfmt 0's description line alone.
+    // The display id and the queries.
     let cases = [
         // The id itself in an earlier batch, a weak query in the reporting one.
         (
@@ -322,7 +317,6 @@ fn a_display_id_of_queries_of_several_batches_beside_outfmt_5() {
                 ("pir|KCPIR7| earlier", false, true),
                 ("pir||KCPIR7 reporting", true, false),
             ],
-            "reporting",
         ),
         // The id itself in a later batch, a weak query in the reporting one.
         (
@@ -331,7 +325,6 @@ fn a_display_id_of_queries_of_several_batches_beside_outfmt_5() {
                 ("pir||KCPIR7 reporting", true, true),
                 ("pir|KCPIR7| later", false, false),
             ],
-            "reporting",
         ),
         // The id itself in a later batch, a weak query in an earlier one.
         (
@@ -341,7 +334,6 @@ fn a_display_id_of_queries_of_several_batches_beside_outfmt_5() {
                 ("lcl|qh", true, true),
                 ("pir|KCPIR7| later", false, false),
             ],
-            "database sequence",
         ),
         // Weak queries in an earlier batch and in the reporting one.
         (
@@ -350,7 +342,6 @@ fn a_display_id_of_queries_of_several_batches_beside_outfmt_5() {
                 ("gb|AAQ00001.1| earlier", false, true),
                 ("gb|AAQ00001.2| reporting", true, false),
             ],
-            "reporting",
         ),
         // Weak queries in the reporting batch and in a later one.
         (
@@ -359,7 +350,6 @@ fn a_display_id_of_queries_of_several_batches_beside_outfmt_5() {
                 ("gb|AAQ00001.1| reporting", true, true),
                 ("gb|AAQ00001.2| later", false, false),
             ],
-            "reporting",
         ),
         // Weak queries in an earlier batch and in a later one.
         (
@@ -369,7 +359,6 @@ fn a_display_id_of_queries_of_several_batches_beside_outfmt_5() {
                 ("lcl|qh", true, true),
                 ("gb|AAQ00001.2| later", false, false),
             ],
-            "database sequence",
         ),
     ];
     for search in DISPLAY_ID_SEARCHES
@@ -377,7 +366,7 @@ fn a_display_id_of_queries_of_several_batches_beside_outfmt_5() {
         .filter(|search| ["blastp", "blastn"].contains(&search.program))
         .chain([&PSIBLAST])
     {
-        for (display_id, queries, title) in &cases {
+        for (display_id, queries) in &cases {
             eprintln!("{} {queries:?}", search.program);
             search.judged(display_id, queries, ARGS, |argv| {
                 let (result, sinks, _) = search_refusing(argv, &[("0", false)]);
@@ -388,11 +377,7 @@ fn a_display_id_of_queries_of_several_batches_beside_outfmt_5() {
                     .skip_while(|line| !line.starts_with("Sequences producing"))
                     .nth(2)
                     .expect("outfmt 0's description line");
-                let title = match shows_own_records(search.program) {
-                    true => "database sequence",
-                    false => title,
-                };
-                assert!(line.contains(title), "outfmt 0 alone: {line}");
+                assert!(line.contains("database sequence"), "outfmt 0 alone: {line}");
                 // PSIBLAST refuses outfmt 0 and 5 in one search.
                 let beside: &[[&str; 2]] = match search.program {
                     "psiblast" => &[],

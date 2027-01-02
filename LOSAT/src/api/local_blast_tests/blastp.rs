@@ -1721,14 +1721,14 @@ fn a_format_searched_apart_in_later_rounds_gives_its_warnings_to_its_receiver() 
 
 /// Writes the protein database `path` of the FASTA text `fasta` with LOSAT's makeblastdb
 /// (`-parse_seqids`).
-fn write_protein_database(path: &Path, mut fasta: &[u8]) {
+fn write_protein_database(path: &Path, version: i32, mut fasta: &[u8]) {
     let args = crate::writedb::makeblastdb::MakedbArgs {
         input: "-".into(),
         input_type: "fasta".to_string(),
         dbtype: "prot".to_string(),
         title: Some("made by a test".into()),
         out: Some(path.as_os_str().to_os_string()),
-        blastdb_version: 5,
+        blastdb_version: version,
         max_file_sz: "1GB".into(),
         metadata_output_prefix: None,
         oid_masks: None,
@@ -1766,23 +1766,27 @@ fn write_protein_database(path: &Path, mut fasta: &[u8]) {
     assert_eq!(status, 0, "{}", String::from_utf8_lossy(&messages));
 }
 
-/// A directory of its own, `name`, with the database `z` of one record, whose title is punctuation
-/// only (LOSAT refuses it in outfmt 0), and the database list `xpP vpP z`: round 2 of the query of
-/// `pq_1.faa` finds the record, round 1 does not.
-fn round_two_title_database(name: &str) -> (PathBuf, String) {
+/// The letters of the record of [`title_database`].
+const TITLED: &str = "CRVYTNLNLYWGQHYGCCLVAWTYLVGGPGYKIEGAAWYSLCNFLSCGWVNNKKLKPWYPNILSTMRPWDRI\
+                      GSPHWGRPFYCWGQGYIFMHCAIESVMSLNKKRYDDEERHAQKSDRNDLYSVRTVKANEKDGDTGFDH";
+
+/// A directory of its own, `name`, and the database `z` in it of one record, whose title is
+/// punctuation only (LOSAT refuses it in outfmt 0), of the database version `version`.
+fn title_database(name: &str, version: i32) -> (PathBuf, String) {
     let directory = temp_path(name);
     std::fs::create_dir_all(&directory).unwrap();
-    let third = directory.join("z");
-    write_protein_database(
-        &third,
-        b">ref|NP_900001.1| , ,\nCRVYTNLNLYWGQHYGCCLVAWTYLVGGPGYKIEGAAWYSLCNFLSCGWVNNKKLKPWYPNILSTMRPWDRI\
-          GSPHWGRPFYCWGQGYIFMHCAIESVMSLNKKRYDDEERHAQKSDRNDLYSVRTVKANEKDGDTGFDH\n",
-    );
-    let database = format!(
-        "{} {}",
-        multidb_volumes(&["xpP", "vpP"]),
-        third.to_str().unwrap()
-    );
+    let database = directory.join("z");
+    let record = format!(">ref|NP_900001.1| , ,\n{TITLED}\n");
+    write_protein_database(&database, version, record.as_bytes());
+    let database = database.to_str().unwrap().to_owned();
+    (directory, database)
+}
+
+/// The database of [`title_database`] in the list `xpP vpP z`: round 2 of the query of
+/// `pq_1.faa` finds the record, round 1 does not.
+pub(super) fn round_two_title_database(name: &str) -> (PathBuf, String) {
+    let (directory, database) = title_database(name, 5);
+    let database = format!("{} {database}", multidb_volumes(&["xpP", "vpP"]));
     (directory, database)
 }
 
@@ -2517,27 +2521,25 @@ fn a_formats_receiver_holds_the_lines_of_the_saved_last_pssm() {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:283-308
-// A first format that fails alone after the PSSMs are made (outfmt 2, whose section of the first
-// query NCBI BLAST+ aborts on): the call's diagnostics hold the messages of the PSSMs' reads in
-// the run of the first format that stays, as its receiver does. The subjects of `nz_psi` that the
-// later queries hit have taxids that the damaged `taxdb.bti` is asked for: at the prefetch of
-// outfmt 2 and 6, but at the loads of outfmt 8's PSSMs (NCBI BLAST+ 2.17.0, two runs: one line
-// with outfmt 8 and with 6, exit status 134 with outfmt 2).
+// A first format that fails alone (outfmt 0, at the title of the first query's hit): the call's
+// diagnostics hold the messages of the PSSMs' reads in the run of the first format that stays, as
+// its receiver does. The subjects of `nz_psi` that the later queries hit have taxids that the
+// damaged `taxdb.bti` is asked for, at the loads of outfmt 8's PSSMs.
 #[test]
 fn the_diagnostics_hold_the_pssm_messages_of_the_first_format_that_stays() {
     let test = "the_diagnostics_hold_the_pssm_messages_of_the_first_format_that_stays";
     if !in_taxdb_child(test, "bad_magic") {
         return;
     }
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
     let queries = TempFasta(temp_path("stays_q.faa"));
-    let refused_query = std::fs::read(directory.join("of1/selfseg3.fa")).expect("selfseg3.fa");
-    let hitting = std::fs::read(directory.join("nz_psi_q.faa")).expect("nz_psi_q.faa");
+    let refused_query = format!(">z\n{TITLED}\n").into_bytes();
+    let hitting = std::fs::read("tests/db_search/nz_psi_q.faa").expect("nz_psi_q.faa");
     let second = (1..hitting.len())
         .find(|&at| hitting[at] == b'>')
         .expect("a second query");
     let query = queries.0.display().to_string();
-    let database = db_search_volumes(&["of1/selfseg3", "nz_psi"]);
+    let (directory, titled) = title_database("stays_title", 4);
+    let database = format!("{titled} {}", db_search_volumes(&["nz_psi"]));
     let file = TempFasta(temp_path("stays.pssm"));
     let pssm = file.0.display().to_string();
     let argv = [
@@ -2561,7 +2563,7 @@ fn the_diagnostics_hold_the_pssm_messages_of_the_first_format_that_stays() {
             .matches("Tax database file has wrong magic number.")
             .count()
     };
-    let formats = [("2", true), ("8", false)];
+    let formats = [("0", true), ("8", false)];
     // The query whose PSSM posts the text is an earlier one, then the last: its text and the save
     // of its file come where outfmt 8 ends, which writes no epilog (review R-2426b, L5).
     for hitting in [&hitting[..], &hitting[..second]] {
@@ -2569,7 +2571,7 @@ fn the_diagnostics_hold_the_pssm_messages_of_the_first_format_that_stays() {
         let (refused, later) = assert_marked_receivers_as_alone(&argv, &formats);
         assert!(
             refused[0].is_some() && refused[1].is_none(),
-            "{refused:?}: outfmt 2 alone fails"
+            "{refused:?}: outfmt 0 alone fails"
         );
         assert_eq!(count(&later[1]), 1, "outfmt 8's receiver");
         let _ = std::fs::remove_file(&file.0);
@@ -2583,46 +2585,47 @@ fn the_diagnostics_hold_the_pssm_messages_of_the_first_format_that_stays() {
         let saved = std::fs::read(&file.0).expect("the last query's PSSM file");
         assert!(!saved.is_empty(), "the last query's PSSM");
     }
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-288
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753
 // A first format that fails alone, for which the batch's prefetch, which asks the damaged
 // `taxdb.bti`, was made: each format's receiver holds what its own run posts, also where the first
-// one that stays does not prefetch (outfmt 8). The first is outfmt 2 of a query that NCBI BLAST+
-// aborts on after the text of its prefetch (exit status 134); LOSAT refuses it before it writes
-// anything, so its run alone posts nothing.
+// one that stays does not prefetch (outfmt 8). The first is outfmt 0, refused at the title of the
+// last query's hit.
 #[test]
 fn a_formats_receiver_holds_no_post_of_a_refused_formats_prefetch() {
     let test = "a_formats_receiver_holds_no_post_of_a_refused_formats_prefetch";
     if !in_taxdb_child(test, "bad_magic") {
         return;
     }
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
     let queries = TempFasta(temp_path("refused_q.faa"));
-    let mut records = std::fs::read(directory.join("nz_psi_q.faa")).expect("nz_psi_q.faa");
-    records.extend(std::fs::read(directory.join("of1/selfseg3.fa")).expect("selfseg3.fa"));
+    let mut records = std::fs::read("tests/db_search/nz_psi_q.faa").expect("nz_psi_q.faa");
+    records.extend(format!(">z\n{TITLED}\n").into_bytes());
     std::fs::write(&queries.0, records).expect("the queries");
     let query = queries.0.display().to_string();
-    let database = db_search_volumes(&["of1/selfseg3", "nz_psi"]);
+    let (directory, titled) = title_database("refused_title", 4);
+    let database = format!("{titled} {}", db_search_volumes(&["nz_psi"]));
     let mut failures = Vec::new();
     let program = "psiblast";
     let mut argv = vec!["losat", program, "-query", &query, "-db", &database];
     argv.extend(["-parse_deflines", "-seg", "yes", "-evalue", "1e-3"]);
     for formats in [
-        &[("2", true), ("8", false)][..],
-        &[("2", true), ("6", false)],
-        &[("2", true), ("8", true), ("6", true)],
-        &[("2", true), ("6", true), ("8", true)],
+        &[("0", true), ("8", false)][..],
+        &[("0", true), ("6", false)],
+        &[("0", true), ("8", true), ("6", true)],
+        &[("0", true), ("6", true), ("8", true)],
     ] {
         let checked = std::panic::catch_unwind(|| {
             let (refused, _) = assert_marked_receivers_as_alone(&argv, formats);
-            assert!(refused[0].is_some(), "outfmt 2 alone fails");
+            assert!(refused[0].is_some(), "outfmt 0 alone fails");
         });
         if checked.is_err() {
             failures.push(format!("{program} {formats:?}"));
         }
     }
+    std::fs::remove_dir_all(&directory).unwrap();
     assert!(failures.is_empty(), "{failures:#?}");
 }
 

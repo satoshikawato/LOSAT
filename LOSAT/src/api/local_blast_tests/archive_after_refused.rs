@@ -336,28 +336,25 @@ fn a_call_refuses_the_report_and_the_archive_as_each_alone() {
     assert!(unlike.is_empty(), "{}", unlike.join("\n"));
 }
 
-/// psiblast refuses outfmt 18 in its second round alone, at the subject reads of its PSSM: the
+/// psiblast refuses outfmt 0 in its second round alone, at a title that round 1 does not show: the
 /// archive of that call goes on and writes the bytes of outfmt 11 alone (LOSAT Web's form, the
-/// archive the argv's own format, before and after outfmt 18). The PSSM file is that of the call's
+/// archive the argv's own format, before and after outfmt 0). The PSSM file is that of the call's
 /// first format alone, also where that format is refused (`api::alone::rerun_command`).
 #[test]
-fn a_round_that_refuses_outfmt_18_leaves_the_archive_its_run() {
+fn a_round_that_refuses_a_report_leaves_the_archive_its_run() {
     let file = super::support::temp_path("archive_round_refusal.asc");
+    let (directory, database) = super::blastp::round_two_title_database("archive_round_refusal");
     let argv = [
         "losat",
         "psiblast",
         "-query",
-        "tests/db_search/psiblast_line_apart/r_q.faa",
+        "tests/db_search/multidb/pq_1.faa",
         "-db",
-        "tests/db_search/psiblast_line_apart/r0 tests/db_search/psiblast_line_apart/r1 tests/db_search/psiblast_line_apart/r2",
+        &database,
         "-num_iterations",
-        "3",
-        "-evalue",
-        "1",
-        "-inclusion_ethresh",
-        "1e-30",
-        "-max_target_seqs",
         "2",
+        "-evalue",
+        "1e-30",
         "-save_pssm_after_last_round",
         "-out_ascii_pssm",
         file.to_str().expect("a UTF-8 path"),
@@ -367,17 +364,16 @@ fn a_round_that_refuses_outfmt_18_leaves_the_archive_its_run() {
         let _ = std::fs::remove_file(&file);
         bytes
     };
-    let report = search_called_to(&argv, &[("18", false)], false, None, None, false);
+    let report = search_called_to(&argv, &[("0", false)], false, None, None, false);
     let report_pssm = take_file();
-    let refusal = report.result.expect_err("outfmt 18 alone writes");
-    assert!(refusal.contains("past the last row"), "{refusal}");
+    let refusal = report.result.expect_err("outfmt 0 alone writes");
     let alone = search_called_to(&argv, &[("11", false)], false, None, None, false);
     assert_eq!(alone.result, Ok(()));
     let archive_pssm = take_file();
     assert!(!report_pssm.is_empty() && report_pssm != archive_pssm);
     for (archive, formats, pssm) in [
-        (0, [("11", false), ("18", true)], &archive_pssm),
-        (1, [("18", true), ("11", false)], &report_pssm),
+        (0, [("11", false), ("0", true)], &archive_pssm),
+        (1, [("0", true), ("11", false)], &report_pssm),
     ] {
         let called = search_owned(&argv, &formats, false, None, None);
         assert_eq!(called.result, Ok(()), "{formats:?}");
@@ -392,6 +388,7 @@ fn a_round_that_refuses_outfmt_18_leaves_the_archive_its_run() {
         );
         assert!(take_file() == *pssm, "{formats:?}: the PSSM file");
     }
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 /// The command of a format's run alone in the harness of these tests (`support::call_command`

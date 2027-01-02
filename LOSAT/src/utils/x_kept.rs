@@ -11,32 +11,41 @@
 
 use std::cell::RefCell;
 
+/// No NCBI counterpart: the size of a kept buffer, in bytes: the arrays of a group of about 130
+/// HSPs, or 4,096 positions. Longer arrays are freed after each use, and with glibc that free
+/// gives the free memory at the top of the thread's heap back to the system: tblastx of many small
+/// groups at 16 threads had its peak RSS at 100 MiB instead of 65 with kept index arrays of 128
+/// KiB, and at 69 with kept blocks of 128 KiB. At one thread the next arrays fault those pages in
+/// again.
+pub(crate) const X_KEPT_BYTES: usize = 32 << 10;
+
 /// No NCBI counterpart: the most buffers a thread keeps in one `XKept` (the index arrays of a replay
 /// are three).
 const X_KEPT_BUFFERS: usize = 4;
 
-/// No NCBI counterpart: the buffers of one thread (a `thread_local!`) that are done, and the number
-/// of elements that each has room for.
-pub(crate) struct XKept<T>(RefCell<Vec<Vec<T>>>, usize);
+/// No NCBI counterpart: the buffers of one thread (a `thread_local!`) that are done, each with room
+/// for `X_KEPT_BYTES`.
+pub(crate) struct XKept<T>(RefCell<Vec<Vec<T>>>);
 
 impl<T> XKept<T> {
-    /// No buffer yet; each will have `bytes` bytes.
-    pub(crate) const fn new(bytes: usize) -> Self {
-        Self(RefCell::new(Vec::new()), bytes / std::mem::size_of::<T>())
+    const ELEMENTS: usize = X_KEPT_BYTES / std::mem::size_of::<T>();
+
+    pub(crate) const fn new() -> Self {
+        Self(RefCell::new(Vec::new()))
     }
 
     /// An empty buffer with room for `n` elements, when a kept buffer is that large.
     pub(crate) fn take(&self, n: usize) -> Option<Vec<T>> {
-        (n <= self.1).then(|| {
+        (n <= Self::ELEMENTS).then(|| {
             let kept = self.0.borrow_mut().pop();
-            kept.unwrap_or_else(|| Vec::with_capacity(self.1))
+            kept.unwrap_or_else(|| Vec::with_capacity(Self::ELEMENTS))
         })
     }
 
     /// Keeps `v` when it is a buffer of `take` (`v` becomes a new empty `Vec`); any other stays as it
     /// is. Returns whether `v` was one.
     pub(crate) fn give(&self, v: &mut Vec<T>) -> bool {
-        if v.capacity() != self.1 {
+        if v.capacity() != Self::ELEMENTS {
             return false;
         }
         let mut v = std::mem::take(v);

@@ -1075,13 +1075,12 @@ impl ScopeIndex {
         Held::from_le_bytes(bytes)
     }
 
-    /// Notes `held` (another index's, or [`held_by`] of a Bioseq not below one added before) for
-    /// `key`: a key that another first Bioseq has, or another index's several, holds several. The
-    /// first Bioseq of the key where it is another one.
+    /// Notes `held` ([`held_by`] of a Bioseq not below one added before) for `key`: a key that
+    /// another first Bioseq has holds several. The first Bioseq of the key where it is another one.
     fn insert(&mut self, key: u64, held: Held) -> Option<usize> {
         let mut met = None;
         let mut joined = |before: Held| {
-            if before >> 1 != held >> 1 || held & 1 == 1 {
+            if before >> 1 != held >> 1 {
                 met = Some(before >> 1);
                 before | 1
             } else {
@@ -1103,13 +1102,6 @@ impl ScopeIndex {
             pairs.push((first as usize, (held >> 1) as usize));
         }
         met.map(|first| first as usize)
-    }
-
-    /// Every key with what it holds.
-    fn entries(&self) -> impl Iterator<Item = (u64, Held)> + '_ {
-        (0..self.sorted.len())
-            .map(|at| (self.sorted[at], self.held_at(at)))
-            .chain(self.open.iter().map(|(&key, &held)| (key, held)))
     }
 
     /// Moves the open keys into the sorted part where they are at least an eighth of it (always
@@ -1502,16 +1494,6 @@ impl ScopeIndex {
             return (Some(found), false);
         }
         (self.found(weak), true)
-    }
-
-    /// Adds the Bioseqs of `other`, each numbered `offset` after its number there (`offset` not
-    /// below a Bioseq of this data source).
-    fn extend(&mut self, other: &ScopeIndex, offset: usize) {
-        self.name_kinds |= other.name_kinds;
-        self.only_name_trees |= other.only_name_trees;
-        for (key, held) in other.entries() {
-            self.insert(key, held + held_by(offset));
-        }
     }
 }
 
@@ -2851,16 +2833,8 @@ impl QueryIndex {
         self.shown.len()
     }
 
-    /// Adds the queries of `other`, numbered after these.
-    pub(crate) fn extend(&mut self, other: &QueryIndex) {
-        self.shown.extend(&other.shown, self.len);
-        self.len += other.len;
-        self.spellings.extend(other.spellings.iter().copied());
-    }
-
     /// Numbers the next query `first` (not below the number of the next query,
-    /// [`QueryIndex::add`]): the queries before it that are not added hold no ids, as where
-    /// `extend` adds an index of queries numbered from 0 after `first` queries.
+    /// [`QueryIndex::add`]): the queries before it that are not added hold no ids.
     pub(crate) fn number_next(&mut self, first: usize) {
         debug_assert!(first >= self.len);
         self.len = first;

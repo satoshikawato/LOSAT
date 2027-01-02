@@ -223,8 +223,8 @@ static const struct ArrowArray *column(const struct ArrowSchema *schema,
     exit(2);
 }
 
-/* Whether the rows are those of the tabular report: texts and integers equal, numbers as near as
- * the report's digits. Needs no more than the specification's layout of each type. */
+/* Whether the rows are those of the tabular report: texts and integers equal, numbers as the
+ * report writes them (NCBI's rules for the digits). Needs no more than the specification's layout of each type. */
 static int rows_equal(losat_session *session, const char *name, int64_t at_least) {
     static const char *const names[] = {"qaccver",  "saccver", "pident", "length",
                                         "mismatch", "gapopen", "qstart", "qend",
@@ -244,6 +244,7 @@ static int rows_equal(losat_session *session, const char *name, int64_t at_least
     losat_result_free(result); /* The rows live on. */
     int good = strcmp(schema.format, "+s") == 0 && array.length >= at_least;
     int64_t row = 0;
+    int told = 0;
     char *line_end, *field_end;
     for (char *line = strtok_r(lines, "\n", &line_end); line != NULL;
          line = strtok_r(NULL, "\n", &line_end), row++) {
@@ -263,13 +264,20 @@ static int rows_equal(losat_session *session, const char *name, int64_t at_least
                 const struct ArrowArray *values = column(&schema, &array, names[at], "g");
                 double value = ((const double *)values->buffers[1])[values->offset + row];
                 double shown = strtod(field, NULL);
-                double room = at == 2 ? 0.0005001 : at == 10 ? 0.06 * value : 0.5001;
-                good &= fabs(value - shown) <= room;
+                if (at == 2) { /* three digits after the point */
+                    good &= fabs(value - shown) <= 0.0005001;
+                } else if (at == 11) { /* whole bits, cut and not rounded, above 99.9 */
+                    good &= value > 99.9 ? floor(value) == shown : fabs(value - shown) <= 0.0500001;
+                } else if (value < 1.0e-180) {
+                    good &= strcmp(field, "0.0") == 0;
+                } else { /* at least two digits */
+                    good &= fabs(value - shown) <= 0.0500001 * value;
+                }
             } else {
                 const struct ArrowArray *values = column(&schema, &array, names[at], "l");
                 good &= ((const int64_t *)values->buffers[1])[values->offset + row] == atoll(field);
             }
-            if (!good) fprintf(out, "      row %lld, %s: %s\n", (long long)row, names[at], field);
+            if (!good && !told++) fprintf(out, "      row %lld, %s: %s\n", (long long)row, names[at], field);
             field = strtok_r(NULL, "\t", &field_end);
         }
     }

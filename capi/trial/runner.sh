@@ -14,11 +14,14 @@ trap 'rm -rf -- "$work"' EXIT
 section() { printf '\n== %s\n' "$*"; }
 
 section build
-# The library that `cargo test` has just built; the loader takes it from the program's rpath alone.
+# `cargo test` does not build a library without an rlib, so a copy from an earlier build would be tried.
+cargo build --release --manifest-path "$here/Cargo.toml" 2>&1 | tail -3
+# The loader takes the library from the program's rpath alone.
 unset LD_LIBRARY_PATH
 mkdir "$work/lib"
-cp "$release/deps/liblosat.so" "$work/lib/" || exit 1
-cp "$(ls -t "$release"/deps/liblosat*.a | head -1)" "$work/lib/liblosat.a" || exit 1
+cp "$release/liblosat.so" "$release/liblosat.a" "$work/lib/" || exit 1
+[ "$release/liblosat.so" -nt "$here/src/lib.rs" ] || echo "FAIL  the library is older than its source"
+ls -l "$release/liblosat.so"
 (cd "$here/../LOSAT" && cargo build --release --bin losat 2>&1 | tail -3)
 losat=$here/../LOSAT/target/release/losat
 [ -x "$losat" ] || losat=$(find "${CARGO_TARGET_DIR:-$here/../LOSAT}" -path '*release/losat' -type f | head -1)
@@ -85,8 +88,10 @@ command -v valgrind || echo "no valgrind here"
 section "1,000 calls"
 ./c11 loop "$work/data" 1000; echo "rc $?"
 
-section "times: 200 calls, one thread, seven rounds"
-for round in 1 2 3 4 5 6 7; do
+cpu=$(taskset -cp $$ | sed 's/.*: //; s/[,-].*//')
+section "times: 200 calls, one thread, CPU $cpu, eleven rounds"
+taskset -cp "$cpu" $$ > /dev/null
+for round in {1..11}; do
     "$binary" "$work/data/db" data/one.faa 200
     ./c11 time "$work/data/db" data/one.faa 200 report
     ./c11 time "$work/data/db" data/one.faa 200 hsps

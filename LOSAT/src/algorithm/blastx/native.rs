@@ -35,7 +35,7 @@ use std::{
 };
 
 // The NCBI-style exit error is shared with the other programs' command lines.
-pub use crate::cli::{exit_on_native_error, NativeError};
+pub use crate::cli::NativeError;
 
 // Parts of `run_inner` (the handlers of the query and formatting options, the set-up of the
 // options, the read of the `-subject` file, the open of `-db`, the archive of a query batch): a

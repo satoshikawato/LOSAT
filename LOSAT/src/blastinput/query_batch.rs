@@ -2263,9 +2263,10 @@ struct HeldIds {
 /// (`QueryScopes::with_held_by_match`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum HeldRule {
-    /// Those that NCBI's `CSeq_id::Match` takes for one, but for two of one accession and version
-    /// under other names or types (`gb|X.1|A` and `gb|X.1|B`), or of one name alone under other types
-    /// (`gb||N` and `emb||N`): each heads its own result, where NCBI heads the later one's with the
+    /// Those of one handle (`mask_handle::one_handle`) that NCBI's `CSeq_id::Match` takes for one: a
+    /// query heads its own result where an earlier one has its accession under another name, type or
+    /// kind of version (`gb|X.1|A`, `gb|X.1|B`, `gb|X|`), its name alone under another type
+    /// (`gb||N`, `emb||N`) or its PDB molecule with or without the chain, where NCBI heads it with the
     /// earlier one's id, title and length (`PD-LOSAT-NCBI-DEFECTS #2558`).
     #[default]
     OwnIds,
@@ -2279,7 +2280,7 @@ impl HeldRule {
     /// Whether two searched queries' Seq-ids match.
     fn matches(self, a: &crate::seqid::ParsedSeqId, b: &crate::seqid::ParsedSeqId) -> bool {
         crate::seqid::relation::matches(a, b)
-            && (self == Self::NcbiMatch || !Self::two_handles(a, b))
+            && (self == Self::NcbiMatch || a == b || crate::seqid::mask_handle::one_handle(a, b))
     }
 
     /// `matches` of the Seq-ids of two queries that may have none of their own (`None`).
@@ -2289,25 +2290,6 @@ impl HeldRule {
         b: Option<&crate::seqid::ParsedSeqId>,
     ) -> bool {
         a.zip(b).is_some_and(|(a, b)| self.matches(a, b))
-    }
-
-    /// Whether `a` and `b`, which `CSeq_id::Match` takes for one, are two handles of one own key (an
-    /// accession and version) or of a name alone, whose own key is its handle. Apart from `matches`,
-    /// which asks the queries of a batch one after the other: few match.
-    #[cold]
-    #[inline(never)]
-    fn two_handles(a: &crate::seqid::ParsedSeqId, b: &crate::seqid::ParsedSeqId) -> bool {
-        use crate::seqid::relation::{handle_mark, OwnKeys};
-        let name_alone = |id: &crate::seqid::ParsedSeqId| {
-            id.textseq().is_some_and(|text| text.accession.is_none())
-        };
-        if a == b {
-            false
-        } else if OwnKeys::of(a).keys() == OwnKeys::of(b).keys() {
-            handle_mark(a) != handle_mark(b)
-        } else {
-            name_alone(a) && name_alone(b)
-        }
     }
 }
 
@@ -3606,21 +3588,20 @@ impl QueryScopes {
             if is_searched {
                 let id = believed.map(|believed| &believed.best);
                 let rule = self.held.rule;
-                let candidate = other_form
-                    || (id.is_some() && meets != Some(Meets::New))
+                let candidate = (id.is_some() && meets != Some(Meets::New))
                     || (rule == HeldRule::NcbiMatch
-                        && id.is_some_and(|id| scope.may_match_before(id, before + place)));
+                        && (other_form
+                            || id.is_some_and(|id| scope.may_match_before(id, before + place))));
                 let query = first_searched + searched;
                 one_id &= believed.is_none_or(|believed| believed.ids.len() == 1);
                 // The first record of the scope with the handle of the query's Seq-id is the first
                 // query of the batch that it matches (`HeldRule::OwnIds`) where the batch has that
-                // record, one handle means a match, every record of the batch is searched and has
-                // no other id, and no earlier id is this one in another form.
+                // record, one handle means a match, and every record of the batch is searched and
+                // has no other id.
                 let repeats = match meets {
                     Some(Meets::Repeat { first: (first, _) })
                         if rule == HeldRule::OwnIds
                             && one_id
-                            && !other_form
                             && searched == place
                             && id.is_some_and(crate::seqid::relation::handle_implies_match) =>
                     {

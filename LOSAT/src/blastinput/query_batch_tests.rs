@@ -519,9 +519,10 @@ fn a_query_of_another_handle_is_searched_with_its_own_letters() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:713-719
-/// A query of an earlier query's accession and version under another name or type shows its own title
-/// and length in outfmt 5 and 13 to 16 and has a report of its own, where NCBI BLAST+ 2.17.0 shows the
-/// first query of the batch that `CSeq_id::Match` takes for it (`PD-LOSAT-NCBI-DEFECTS #2558`).
+/// A query of an earlier query's accession that is not a repeat of it (another name, type or kind of
+/// version, a PDB molecule without its chain) shows its own title and length in outfmt 5 and 13 to 16
+/// and has a report of its own, where NCBI BLAST+ 2.17.0 shows the first query of the batch that
+/// `CSeq_id::Match` takes for it (`PD-LOSAT-NCBI-DEFECTS #2558`).
 #[test]
 fn a_query_of_another_handle_shows_itself() {
     use super::QueryScopeSpan::{Batch, Run};
@@ -533,9 +534,23 @@ fn a_query_of_another_handle_shows_itself() {
             b">gb|KCW99999.1| first\nMKV\n>ref|KCW99999.1| second\nMK\n",
             b">gb||KCNA first\nMKV\n>emb||KCNA second\nMK\n",
             b">sp||KCNA first\nMKV\n>tr||KCNA second\nMK\n",
+            b">ref|NP_000001.1| first\nMKV\n>ref|NP_000001| second\nMKVL\n",
+            b">ref|NP_000001| first\nMKVL\n>ref|NP_000001.1| second\nMKV\n",
+            b">pdb|1ABC|A first\nMKV\n>pdb|1ABC| second\nMKVL\n",
         ] {
             for batch in [2, 1] {
                 assert_eq!(xml_shows(span, pair, batch), (vec![(None, false); 2], 1));
+            }
+        }
+        // Three queries of one accession, by two of whose ids `Match` takes the third for the second
+        // alone or for both: each shows itself (review 5 of #2558, R5-1).
+        for three in [
+            &b">gb|X12345.1|KCNA a\nMKV\n>gb|X12345| b\nMK\n>gb|X12345.1|KCNB c\nMKV\n"[..],
+            b">gb|X12345|KCNA a\nMKV\n>gb|X12345.1| b\nMK\n>gb|X12345|KCNB c\nMKV\n",
+            b">gb|X12345.1|KCNA a\nMKV\n>gb|X12345.1|KCNB b\nMK\n>gb|X12345| c\nMKV\n",
+        ] {
+            for batch in [3, 1] {
+                assert_eq!(xml_shows(span, three, batch), (vec![(None, false); 3], 2));
             }
         }
         // One handle, whose molecules `CSeq_id::Match` compares as written (NCBI BLAST+ 2.17.0,
@@ -569,6 +584,10 @@ fn a_held_report_by_match_joins_queries_of_other_names() {
         &b">gb|KCW99999.1|KCNA first\nMKV\n>gb|KCW99999.1|KCNB second\nMK\n"[..],
         b">gb|KCW99999.1|KCNA first\nMKV\n>dbj|KCW99999.1| second\nMK\n",
         b">gb||KCNA first\nMKV\n>emb||KCNA second\nMK\n",
+        b">ref|NP_000001.1| first\nMKV\n>ref|np_000001| second\nMKVL\n",
+        b">ref|NP_000001| first\nMKVL\n>ref|NP_000001.1| second\nMKV\n",
+        b">gb|AAB00001.1| first\nMKV\n>emb|AAB00001| second\nMKVL\n",
+        b">pdb|1ABC|A first\nMKV\n>pdb|1ABC| second\nMKVL\n",
     ] {
         assert_eq!(shows(pair, 2), (vec![(None, false), (Some(0), true)], 0));
         assert_eq!(shows(pair, 1), (vec![(None, false), (None, true)], 0));
@@ -583,6 +602,11 @@ fn a_held_report_by_match_joins_queries_of_other_names() {
           >gb|KCW99999.1|KCNB third\nMK\n";
     let first = vec![(None, false), (Some(0), true), (Some(0), true)];
     assert_eq!(shows(names, 3), (first, 0));
+    // The third matches the second, not the first: it shows the second, and leads a report.
+    let versions: &[u8] = b">ref|NP_000001.1| first\nMKV\n>ref|NP_000001| second\nMKVL\n\
+          >ref|NP_000001.2| third\nMKV\n";
+    let second = vec![(None, false), (Some(0), true), (Some(1), false)];
+    assert_eq!(shows(versions, 3), (second, 2));
 }
 
 /// The queries of a batch that outfmt 5 and 13 to 16 show as an earlier one are those that a walk
@@ -1897,55 +1921,53 @@ fn xml_shows_of(
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2413
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:713-719
 /// Probes of line RG-KB item 7c (NCBI BLAST+ 2.17.0, `-parse_deflines`, blastp, tblastn, blastx and
-/// tblastx alike): a result shows the first query of its batch whose best Seq-id matches its own,
+/// tblastx alike): a result shows the first query of its batch that has its best Seq-id,
 /// with `-db` and `-subject`, in every XML family format; with `-subject` the XML2 and JSON
-/// documents join every result whose Seq-id matches that of the held report's first, across
-/// batches too (`BATCH_SIZE` 1), and a result of another Seq-id leads the next report.
+/// documents join every result with the Seq-id of the held report's first, across batches too
+/// (`BATCH_SIZE` 1), and a result of another Seq-id leads the next report.
 #[test]
-fn xml_results_show_and_join_the_queries_whose_seq_ids_match() {
+fn xml_results_show_and_join_the_queries_of_one_seq_id() {
     use super::QueryScopeSpan::{Batch, Run};
     const NO: (Option<usize>, bool) = (None, false);
-    let vpair: &[u8] = b">ref|NP_000001.1| first\nMKV\n>ref|NP_000001| second\nMKVL\n";
+    let vpair: &[u8] = b">ref|NP_000001.1| first\nMKV\n>ref|np_000001.1| second\nMKV\n";
     for span in [Run, Batch] {
         assert_eq!(xml_shows(span, vpair, 2), (vec![NO, (Some(0), true)], 0));
         // Batches of one record: the label is the batch's own, the report is still joined.
         assert_eq!(xml_shows(span, vpair, 1), (vec![NO, (None, true)], 0));
     }
-    // Both orders, PDB chains, accession case with a version, GenBank and EMBL.
+    // GenBank and EMBL, a local id in the other case.
     for pair in [
-        &b">ref|NP_000001| second\nMKVL\n>ref|NP_000001.1| first\nMKV\n"[..],
-        b">pdb|1ABC|A first\nMKV\n>pdb|1ABC| second\nMKVL\n",
-        b">ref|NP_000001.1| first\nMKV\n>ref|np_000001| second\nMKVL\n",
-        b">gb|AAB00001.1| first\nMKV\n>emb|AAB00001| second\nMKVL\n",
+        &b">gb|AAB00001.1| first\nMKV\n>emb|AAB00001.1| second\nMKV\n"[..],
+        b">lcl|q1 first\nMKV\n>lcl|Q1 second\nMKV\n",
     ] {
         assert_eq!(xml_shows(Run, pair, 2), (vec![NO, (Some(0), true)], 0));
     }
     // Three records: the third, of another Seq-id, leads the last report (`vpair3a`); one of the
     // first's after another's shows the first and leads a report of its own (`vpair3b`).
     let vpair3a: &[u8] =
-        b">ref|NP_000001.1| first\nMKV\n>ref|NP_000001| second\nMKVL\n>ref|NP_000002.1| third\nMKV\n";
+        b">ref|NP_000001.1| first\nMKV\n>ref|np_000001.1| second\nMKV\n>ref|NP_000002.1| third\nMKV\n";
     assert_eq!(
         xml_shows(Run, vpair3a, 3),
         (vec![NO, (Some(0), true), NO], 2)
     );
     assert_eq!(xml_shows(Run, vpair3a, 1), (vec![NO, (None, true), NO], 2));
     let vpair3b: &[u8] =
-        b">ref|NP_000001.1| first\nMKV\n>ref|NP_000002.1| third\nMKV\n>ref|NP_000001| second\nMKVL\n";
+        b">ref|NP_000001.1| first\nMKV\n>ref|NP_000002.1| third\nMKV\n>ref|np_000001.1| second\nMKV\n";
     assert_eq!(
         xml_shows(Run, vpair3b, 3),
         (vec![NO, NO, (Some(0), false)], 2)
     );
     assert_eq!(xml_shows(Run, vpair3b, 1), (vec![NO, NO, NO], 2));
-    // The third matches the second, not the first (`vpair3c`): it shows the second, the first
-    // query of its batch that it matches, and leads a report of its own.
+    // The third repeats the second, not the first (`vpair3c`): it shows the second, whose report
+    // it joins.
     let vpair3c: &[u8] =
-        b">ref|NP_000001.1| first\nMKV\n>ref|NP_000001| second\nMKVL\n>ref|NP_000001.2| third\nMKV\n";
+        b">ref|NP_000001.2| first\nMKV\n>ref|NP_000001.1| second\nMKV\n>ref|np_000001.1| third\nMKV\n";
     for span in [Run, Batch] {
         assert_eq!(
             xml_shows(span, vpair3c, 3),
-            (vec![NO, (Some(0), true), (Some(1), false)], 2)
+            (vec![NO, NO, (Some(1), true)], 1)
         );
-        assert_eq!(xml_shows(span, vpair3c, 1), (vec![NO, (None, true), NO], 2));
+        assert_eq!(xml_shows(span, vpair3c, 1), (vec![NO, NO, (None, true)], 1));
     }
     // A shown query keeps its own names, the second of `vpair3c` too when the third is written
     // (NCBI: `Iteration_query-def` `second`); when a stopping run drops the third (`reports = 2`),
@@ -1966,7 +1988,7 @@ fn xml_results_show_and_join_the_queries_whose_seq_ids_match() {
     };
     assert_eq!(unshown(vpair3c, 3, 3, false), [false, false, true]);
     assert_eq!(unshown(vpair3c, 3, 3, true), [false, false, true]);
-    assert_eq!(unshown(vpair3c, 3, 2, true), [false, true]);
+    assert_eq!(unshown(vpair3c, 3, 2, true), [false, false]);
     assert_eq!(unshown(vpair3a, 3, 3, false), [false, true, false]);
     assert_eq!(unshown(vpair, 1, 2, true), [false, true]);
     assert_eq!(unshown(vpair, 1, 2, false), [false, false]);
@@ -1982,7 +2004,7 @@ fn xml_results_show_and_join_the_queries_whose_seq_ids_match() {
     // A call that starts at a later batch numbers the label and the held report's start as it
     // numbers its queries.
     let later: &[u8] = b">ref|NP_000002.1| a\nMKV\n>ref|NP_000003.1| b\nMKV\n\
-        >ref|NP_000001.1| c\nMKV\n>ref|NP_000001| d\nMKVL\n";
+        >ref|NP_000001.1| c\nMKV\n>ref|np_000001.1| d\nMKV\n";
     let records = parsed_records(later);
     let mut scopes = super::QueryScopes::new(Run, "BLASTP");
     scopes.add_batch(&records[..2], &[false; 2], 0).unwrap();
@@ -3733,7 +3755,8 @@ fn query_scope_compact_letters_preserves_small_and_overflow_lengths() {
 /// records with the run's scopes (`-parse_deflines`).
 fn scoped_batches(fasta: &[u8], batch: usize) -> super::QueryBatches {
     let records = parsed_records(fasta);
-    let mut scopes = super::QueryScopes::new(super::QueryScopeSpan::Run, "DELTABLAST");
+    let mut scopes =
+        super::QueryScopes::new(super::QueryScopeSpan::Run, "DELTABLAST").with_held_by_match(true);
     for (n, chunk) in records.chunks(batch).enumerate() {
         scopes
             .add_batch(chunk, &vec![false; chunk.len()], n * batch)

@@ -10,12 +10,17 @@ fn domain(tag: i32) -> ParsedSeqId {
 
 /// A hit of the domain `tag` with segments `(query_start, subject_start, len)`.
 fn hit(tag: i32, e_value: f64, segments: &[(i32, i32, i32)]) -> Hit {
-    hit_of_segments(domain(tag), tag as u32, e_value, segments.iter().copied())
+    hit_of_segments(
+        domain(tag),
+        (tag as u32, tag as u32),
+        e_value,
+        segments.iter().copied(),
+    )
 }
 
-/// A hit of the domain `id` (OID `oid`) with segments `(query_start, subject_start, len)`.
+/// A hit of the domain `id` (OID `oid`, a record of its own) with segments `(query_start, subject_start, len)`.
 fn id_hit(id: &ParsedSeqId, oid: u32, e_value: f64, segments: &[(i32, i32, i32)]) -> Hit {
-    hit_of_segments(id.clone(), oid, e_value, segments.iter().copied())
+    hit_of_segments(id.clone(), (oid, oid), e_value, segments.iter().copied())
 }
 
 fn genbank(accession: &str, version: Option<i32>) -> ParsedSeqId {
@@ -132,7 +137,7 @@ fn seq_ids_order_local_before_general_and_integers_before_strings() {
 fn a_hit_to_another_part_of_a_domain_is_kept_whole() {
     // The same domain, different subject ranges: both stay.
     let hits = vec![hit(1, 1e-9, &[(0, 0, 10)]), hit(1, 1e-5, &[(30, 40, 10)])];
-    let kept = remove_multiple_cd_hits(hits).expect("no tie");
+    let kept = remove_multiple_cd_hits(hits);
     assert_eq!(kept.len(), 2);
     assert_eq!(spans(&kept[1]), [(30, 40, 40, 50)]);
 }
@@ -143,12 +148,12 @@ fn a_later_hit_loses_the_query_range_of_the_better_one_on_the_same_domain_positi
     // domain columns at query 20..=30: the subject ranges intersect, but their query ranges
     // do not, so nothing is subtracted.
     let hits = vec![hit(1, 1e-9, &[(0, 0, 10)]), hit(1, 1e-5, &[(20, 0, 10)])];
-    let kept = remove_multiple_cd_hits(hits).expect("no tie");
+    let kept = remove_multiple_cd_hits(hits);
     assert_eq!(kept.len(), 2);
     assert_eq!(spans(&kept[1]), [(20, 30, 0, 10)]);
     // A worse hit inside the better one's query range, on the same domain columns, is dropped.
     let hits = vec![hit(1, 1e-9, &[(0, 0, 20)]), hit(1, 1e-5, &[(5, 5, 10)])];
-    let kept = remove_multiple_cd_hits(hits).expect("no tie");
+    let kept = remove_multiple_cd_hits(hits);
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].e_value, 1e-9);
 }
@@ -156,7 +161,7 @@ fn a_later_hit_loses_the_query_range_of_the_better_one_on_the_same_domain_positi
 #[test]
 fn hits_of_different_domains_do_not_trim_each_other() {
     let hits = vec![hit(2, 1e-5, &[(0, 0, 20)]), hit(1, 1e-9, &[(0, 0, 20)])];
-    let kept = remove_multiple_cd_hits(hits).expect("no tie");
+    let kept = remove_multiple_cd_hits(hits);
     // Sorted by domain.
     assert_eq!(kept.iter().map(|h| h.oid).collect::<Vec<_>>(), [1, 2]);
     assert_eq!(spans(&kept[0]), spans(&kept[1]));
@@ -171,20 +176,20 @@ fn hits_of_one_domain_with_one_evalue_keep_the_order_of_the_search() {
     let t1 = hit(1, 1e-5, &[(5, 5, 7)]);
     let t2 = hit(1, 1e-5, &[(20, 12, 10)]);
     let worse = hit(1, 1e-3, &[(0, 0, 10), (20, 12, 10), (40, 24, 10)]);
-    let kept = remove_multiple_cd_hits(vec![t1.clone(), t2.clone(), worse.clone()]).expect("kept");
+    let kept = remove_multiple_cd_hits(vec![t1.clone(), t2.clone(), worse.clone()]);
     assert_eq!(kept.len(), 3);
     assert_eq!(spans(&kept[0]), spans(&t1));
     assert_eq!(spans(&kept[2]), [(0, 5, 0, 5)]);
-    let kept = remove_multiple_cd_hits(vec![t2.clone(), worse.clone(), t1.clone()]).expect("kept");
+    let kept = remove_multiple_cd_hits(vec![t2.clone(), worse.clone(), t1.clone()]);
     assert_eq!(spans(&kept[0]), spans(&t2));
     assert_eq!(spans(&kept[2]), [(0, 5, 0, 5), (40, 50, 24, 34)]);
     // Tied hits with overlapping query ranges are not refused either; they too keep the search's
     // order.
     let a = hit(1, 1e-5, &[(0, 0, 20)]);
     let b = hit(1, 1e-5, &[(10, 50, 20)]);
-    let kept = remove_multiple_cd_hits(vec![a.clone(), b.clone()]).expect("kept");
+    let kept = remove_multiple_cd_hits(vec![a.clone(), b.clone()]);
     assert_eq!(kept, [a.clone(), b.clone()]);
-    let kept = remove_multiple_cd_hits(vec![b.clone(), a.clone()]).expect("kept");
+    let kept = remove_multiple_cd_hits(vec![b.clone(), a.clone()]);
     assert_eq!(kept, [b, a]);
 }
 
@@ -195,7 +200,7 @@ fn a_worse_hit_of_one_genbank_domain_inside_the_better_one_is_dropped() {
         id_hit(&gb, 1, 1e-5, &[(5, 5, 10)]),
         id_hit(&gb, 1, 1e-9, &[(0, 0, 20)]),
     ];
-    let kept = remove_multiple_cd_hits(hits).expect("one domain");
+    let kept = remove_multiple_cd_hits(hits);
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].e_value, 1e-9);
 }
@@ -209,79 +214,68 @@ fn genbank_domains_sort_by_accession_and_before_pdb_ones() {
         id_hit(&genbank("AB600003", Some(1)), 2, 1e-12, &[(0, 0, 20)]),
         id_hit(&genbank("AB600001", Some(1)), 1, 1e-6, &[(0, 0, 20)]),
     ];
-    let kept = remove_multiple_cd_hits(hits).expect("three domains");
+    let kept = remove_multiple_cd_hits(hits);
     assert_eq!(oids(&kept), [1, 2, 3]);
     assert!(kept.iter().all(|h| spans(h) == [(0, 20, 0, 20)]));
 }
 
 #[test]
-fn patent_ids_of_one_sequence_number_of_two_patents_are_refused() {
+fn patent_ids_of_one_sequence_number_of_two_patents_keep_the_databases_order() {
     // NCBI orders them by their addresses in memory.
     let hits = vec![
         id_hit(&patent(1, "5000000"), 1, 1e-6, &[(0, 0, 5)]),
         id_hit(&patent(1, "5000001"), 2, 1e-9, &[(0, 0, 5)]),
     ];
-    assert!(matches!(
-        remove_multiple_cd_hits(hits),
-        Err(CddRefusal::PatentOrder(_, _))
-    ));
+    assert_eq!(oids(&remove_multiple_cd_hits(hits)), [1, 2]);
     // One patent's sequence is one domain; other sequence numbers sort by their number.
     let hits = vec![
         id_hit(&patent(2, "5000000"), 3, 1e-9, &[(0, 0, 20)]),
-        id_hit(&patent(1, "5000000"), 2, 1e-6, &[(5, 5, 10)]),
+        id_hit(&patent(1, "5000000"), 1, 1e-6, &[(5, 5, 10)]),
         id_hit(&patent(1, "5000000"), 1, 1e-9, &[(0, 0, 20)]),
     ];
-    let kept = remove_multiple_cd_hits(hits).expect("two domains");
+    let kept = remove_multiple_cd_hits(hits);
     assert_eq!(oids(&kept), [1, 3]);
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:168-219
+/// Two profiles whose ids `CSeq_id::Match` takes for one are two domains, each with its hits whole,
+/// where NCBI trims the second one by the first (or, for ids that match but sort apart, leaves the
+/// order to its C++ library); the copies of one profile are one domain, as in NCBI.
 #[test]
-fn ids_that_match_but_sort_apart_are_refused() {
-    // `gb|AB600001|` matches `gb|AB600001.1|` (a version on one side only) but sorts before it.
-    let hits = vec![
-        id_hit(&genbank("AB600001", Some(1)), 1, 1e-9, &[(0, 0, 5)]),
-        id_hit(&genbank("AB600001", None), 2, 1e-6, &[(0, 0, 5)]),
-    ];
-    assert_eq!(
-        remove_multiple_cd_hits(hits),
-        Err(CddRefusal::IdOrder(
-            "gb|AB600001|".to_string(),
-            "gb|AB600001.1|".to_string()
-        ))
-    );
-    // A `genbank` and an `embl` id of one accession match but sort by their kind.
+fn two_profiles_of_one_id_are_two_domains_and_copies_are_one() {
+    let gb = genbank("AB600001", Some(1));
     let embl = ParsedSeqId::Embl(TextseqId {
         accession: Some(b"AB600001".to_vec()),
         version: Some(1),
         ..Default::default()
     });
-    let hits = vec![
-        id_hit(&embl, 1, 1e-9, &[(0, 0, 5)]),
-        id_hit(&genbank("AB600001", Some(1)), 2, 1e-6, &[(0, 0, 5)]),
-    ];
-    assert!(matches!(
-        remove_multiple_cd_hits(hits),
-        Err(CddRefusal::IdOrder(_, _))
-    ));
-}
-
-#[test]
-fn ids_that_sort_as_one_but_do_not_match_are_refused() {
-    // `CompareOrdered` compares a PDB molecule without case, `Match` with it.
-    let hits = vec![
-        id_hit(&pdb("1abc", "A"), 1, 1e-9, &[(0, 0, 5)]),
-        id_hit(&pdb("1ABC", "A"), 2, 1e-6, &[(0, 0, 5)]),
-    ];
-    assert!(matches!(
-        remove_multiple_cd_hits(hits),
-        Err(CddRefusal::IdOrder(_, _))
-    ));
+    for (a, b, order) in [
+        (&gb, &gb, [1, 2]),
+        (&gb, &genbank("AB600001", None), [2, 1]),
+        (&embl, &gb, [2, 1]),
+        // `CompareOrdered` compares a PDB molecule without case, `Match` with it.
+        (&pdb("1abc", "A"), &pdb("1ABC", "A"), [1, 2]),
+    ] {
+        let hits = vec![
+            id_hit(b, 2, 1e-9, &[(0, 0, 20)]),
+            id_hit(a, 1, 1e-6, &[(5, 5, 10)]),
+        ];
+        let kept = remove_multiple_cd_hits(hits.clone());
+        assert_eq!(oids(&kept), order, "{a:?} {b:?}");
+        assert!(hits.iter().all(|hit| kept.contains(hit)), "{a:?} {b:?}");
+    }
+    let copy = Hit {
+        record: 2,
+        ..id_hit(&gb, 1, 1e-6, &[(5, 5, 10)])
+    };
+    let kept = remove_multiple_cd_hits(vec![id_hit(&gb, 2, 1e-9, &[(0, 0, 20)]), copy]);
+    assert_eq!(oids(&kept), [2]);
 }
 
 #[test]
 fn a_single_hit_is_not_trimmed() {
     let hits = vec![hit(1, 1e-5, &[(0, 0, 10), (12, 11, 5)])];
-    let kept = remove_multiple_cd_hits(hits.clone()).expect("one hit");
+    let kept = remove_multiple_cd_hits(hits.clone());
     assert_eq!(kept, hits);
 }
 

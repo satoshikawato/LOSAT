@@ -4409,11 +4409,40 @@ fn a_repeats_held_report_is_made_by_the_next_query_of_another_seq_loc_id() {
     assert_eq!(held_report_maker(&batches, &searched, 1), Some(2));
     // The id the view shows (the earlier record's best) is the next query's: it would join.
     let shown = searched[1].believed().unwrap().best.clone();
-    assert!(same_held_id(&shown, &held_query_id(&searched[2])));
+    assert!(crate::blastinput::query_batch::held_ids_match(
+        &shown,
+        &held_query_id(&searched[2])
+    ));
 }
 
-/// The run's batches of `sizes` queries each of `fasta` under `-parse_deflines`, with deltablast's
-/// scopes of the run (each searched query its own input record), and their searched queries.
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
+/// The maker of a held report is the first later query that does not join it, by the one rule of the
+/// run's held reports (`query_batch::held_ids_match`): a query of the report's Seq-id joins it, one
+/// of its accession under another name, type or kind of version makes it, as it has its own report
+/// (`PD-LOSAT-NCBI-DEFECTS #2558`).
+#[test]
+fn a_held_report_is_made_by_the_first_query_that_does_not_join_it() {
+    for (second, third, maker) in [
+        ("gb|X12345.1|B", "lcl|c", Some(1)),
+        ("gb|X12345.1|", "lcl|c", Some(1)),
+        ("gb|X12345|A", "lcl|c", Some(1)),
+        ("gb|X12345.1|A", "lcl|c", Some(2)),
+        // The epilog makes the report.
+        ("gb|X12345.1|A", "gb|X12345.1|A", None),
+        ("ref|X12345.1|A", "lcl|c", Some(1)),
+    ] {
+        let fasta = format!(">gb|X12345.1|A a\nMKVLAW\n>{second} b\nMKVL\n>{third} c\nMKV\n");
+        let (batches, searched) = scoped_batches(fasta.as_bytes(), &[1, 1, 1]);
+        assert_eq!(held_report_maker(&batches, &searched, 0), maker, "{second}");
+        for query in 1..maker.unwrap_or(3) {
+            assert_eq!(batches.held_lead(query), 0, "{second} {third}");
+        }
+    }
+}
+
+/// The run's batches of `sizes` queries each of `fasta` under `-parse_deflines`, with the scopes of a
+/// deltablast run against a database in outfmt 13 to 16 (each searched query its own input record),
+/// and their searched queries.
 fn scoped_batches(
     fasta: &[u8],
     sizes: &[usize],
@@ -4462,40 +4491,41 @@ fn scoped_batches(
 /// first query whose Seq-id matches that lead's (`QueryBatches::report_query`).
 #[test]
 fn with_rounds_the_next_batch_is_refused_by_the_seq_id_of_the_trailing_runs_lead() {
-    // [lcl|x, ref|A|, ref|A.1|] [ref|A.2|] (R7c3 `qJ4`): `ref|A.2|` matches the run's lead
-    // `ref|A|`, neither the batch's first nor its last (`ref|A.1|`).
+    // [lcl|x, ref|A.1|, ref|A.1|] [ref|A.1|]: the Seq-id of the run's lead, not of the batch's
+    // first query.
     let (batches, searched) = scoped_batches(
-        b">lcl|x a\nMKV\n>ref|NP_000001| b\nMKV\n>ref|NP_000001.1| c\nMKV\n\
-          >ref|NP_000001.2| d\nMKV\n",
+        b">lcl|x a\nMKV\n>ref|NP_000001.1| b\nMKV\n>ref|NP_000001.1| c\nMKV\n\
+          >ref|NP_000001.1| d\nMKV\n",
         &[3, 1],
     );
     let error = refuse_rounds_join(&batches, &searched, 0..3, "deltablast").unwrap_err();
     assert!(
         error
             .to_string()
-            .starts_with("the query ref|NP_000001| and the first query"),
+            .starts_with("the query ref|NP_000001.1| and the first query"),
         "{error}"
     );
-    // [ref|A.1|, lcl|x] [ref|A.2|]: neither the first query nor the run's lead (`lcl|x`) matches.
-    let (batches, searched) = scoped_batches(
-        b">ref|NP_000001.1| a\nMKV\n>lcl|x b\nMKV\n>ref|NP_000001.2| c\nMKV\n",
-        &[2, 1],
-    );
-    refuse_rounds_join(&batches, &searched, 0..2, "deltablast").unwrap();
-    // [ref|A.1|, lcl|x, ref|A|] [lcl|y] (`qL1`): the run's report shows the first query (`S`),
+    // [ref|A.1|, lcl|x] [ref|A|], [ref|A.2|]: another form of the accession is another query,
+    // which NCBI joins where one has no version.
+    for next in ["ref|NP_000001|", "ref|NP_000001.2|"] {
+        let fasta = format!(">ref|NP_000001.1| a\nMKV\n>lcl|x b\nMKV\n>{next} c\nMKV\n");
+        let (batches, searched) = scoped_batches(fasta.as_bytes(), &[2, 1]);
+        refuse_rounds_join(&batches, &searched, 0..2, "deltablast").unwrap();
+    }
+    // [ref|A.1|, lcl|x, ref|A.1|] [lcl|y] (`qL1`): the run's report shows the first query (`S`),
     // whose later rounds it holds, and the next batch's query of another Seq-id makes it.
     let (batches, searched) = scoped_batches(
-        b">ref|NP_000001.1| a\nMKV\n>lcl|x b\nMKV\n>ref|NP_000001| c\nMKV\n>lcl|y d\nMKV\n",
+        b">ref|NP_000001.1| a\nMKV\n>lcl|x b\nMKV\n>ref|NP_000001.1| c\nMKV\n>lcl|y d\nMKV\n",
         &[3, 1],
     );
     refuse_rounds_join(&batches, &searched, 0..3, "deltablast").unwrap();
     assert!(batches.rounds_join(0..3));
     assert_eq!(batches.report_query(batches.held_lead(2)), 0);
     assert_eq!(held_report_maker(&batches, &searched, 2), Some(3));
-    // [ref|A.1|] [ref|A|, lcl|x] (R7c `k1`): the second batch's first query joins the report of
+    // [ref|A.1|] [ref|A.1|, lcl|x] (R7c `k1`): the second batch's first query joins the report of
     // the first batch's query, which the report shows.
     let (batches, _) = scoped_batches(
-        b">ref|NP_000001.1| a\nMKV\n>ref|NP_000001| b\nMKV\n>lcl|x c\nMKV\n",
+        b">ref|NP_000001.1| a\nMKV\n>ref|NP_000001.1| b\nMKV\n>lcl|x c\nMKV\n",
         &[1, 2],
     );
     assert_eq!(batches.held_lead(1), 0);

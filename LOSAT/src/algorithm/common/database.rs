@@ -1556,11 +1556,12 @@ pub(crate) fn x_partial_ranges(
 }
 
 /// EXPERIMENT (`LOSAT_X_BNTBRANGEPAD=<bases>`, a test knob): NCBI's 1024 of `x_partial_ranges`
-/// (both the widening and the gap), 16 to 1,048,576; a small one makes the traceback meet
-/// fences, so that the tests reach the second traceback, on the ranges of what the first can read.
+/// (both the widening and the gap), 16 to 1,048,576; a small one makes the traceback of a database's
+/// sequence meet fences, so that the tests reach the second traceback, on the ranges of what the
+/// first can read. Also the widening of what BLASTN's traceback of a `-subject` record decodes.
 /// Not below 16: the start of a gapped alignment is found by reading up to 12 bases on each side
 /// of the seed (`blast_get_start_for_gapped_alignment_nucl`), outside the kernels' fence tests.
-fn x_tb_range_pad() -> usize {
+pub(crate) fn x_tb_range_pad() -> usize {
     static PAD: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *PAD.get_or_init(|| {
         std::env::var("LOSAT_X_BNTBRANGEPAD")
@@ -5628,6 +5629,30 @@ fn into_own<'s>(
     Ok(ReportedHeader::Parsed(std::sync::Arc::new(
         std::sync::Arc::unwrap_or_clone(subject).into_own(record),
     )))
+}
+
+/// The record of the sequence `ordinal` of `db` with the definition lines `set`, by the rule of
+/// [`read_own_header`]: for a search that makes no report of it (deltablast's domains).
+pub(crate) fn own_record_of_lines<'s>(
+    db: &SeqDb,
+    (read, records): (
+        &dyn Fn(u32) -> Option<&'s crate::seqid::DeflineSet>,
+        &mut OwnRecords,
+    ),
+    ordinal: u32,
+    set: &crate::seqid::DeflineSet,
+    program: &str,
+) -> Result<u32> {
+    use std::hash::BuildHasher;
+    let length = sequence_length(db, ordinal, program)?;
+    let title = set.deflines.first().and_then(|line| line.title.as_deref());
+    let key = rustc_hash::FxBuildHasher.hash_one((set.alignment_id(), title, length));
+    records.record_of(key, ordinal, |first| {
+        Ok(
+            read(first).is_some_and(|first| crate::report::db_subject::same_lines(first, set))
+                && same_sequence_letters(db, first, ordinal, program)?,
+        )
+    })
 }
 
 /// The letters of the sequence `ordinal` of `db`.

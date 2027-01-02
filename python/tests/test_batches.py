@@ -96,7 +96,8 @@ def test_a_weak_pair_with_an_untitled_subject_is_refused_where_a_report_makes_ti
     search = Search("psiblast", parse_deflines=True, evalue=1e-3)
     records = Sequences.from_fasta(x7s7 / "v_map_q.fa"), Sequences.from_fasta(x7s7 / "v_map_s.fa")
     report = search.run(*records, outfmt="0").reports[0].bytes
-    assert b"\n>AAA00001 part A\n" in report and b"\n>AAA00001.1 unnamed protein product\n" in report
+    for heading in (b">AAA00001 part A", b">AAA00001.1 unnamed protein product"):
+        assert heading in report.splitlines()
     search = Search("tblastn", parse_deflines=True, evalue=1e-3)
     names = ("v_map_tq.fa", "v_map_tsp.fa")
     records = tuple(Sequences.from_fasta(x7s7 / name) for name in names)

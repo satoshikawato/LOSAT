@@ -64,8 +64,9 @@ Each query is searched and reported as if it were alone in its batch. The bytes 
   without letters. Nothing changes there, nor in the ids of such a record.
 - The search space in the file of `-export_search_strategy` is the one of the query with letters, NCBI's bytes.
 
-Rows: `db.phi.e1.*`, `db.phi.b.eo2.5`, `db.phi.b.tx.eo2.*`, `db.phi.b.x2.*.eo2.it1.*`, `db.phi.msg.o.0`,
-`db.phi.msg.whole.7`, `db.phi.own.*` in `LOSAT/tests/db_search_manifest/psiblast.phi.tsv`.
+Rows: `db.phi.e1.0`, `db.phi.e1.10f`, `db.phi.st.e1q3`, `db.phi.b.eo2.5`, `db.phi.b.tx.eo2.*`, `db.phi.b.x2.*.eo2.it1.*`, `db.phi.msg.o.0`,
+`db.phi.msg.whole.7`, `db.phi.own.*` in `LOSAT/tests/db_search_manifest/psiblast.phi.tsv`, `db.ps15b4.h1.gap.*` in
+`psiblast.ps15b4.tsv` and `db.hlb.ps.phi.o2.qe12.6` in `psiblast.hlb.tsv`. `db.phi.e1.pam.7` keeps NCBI's bytes.
 
 Rejected: NCBI's single report in `-outfmt` 0 to 4 without pattern statistics (a query has no report), and the rule
 for the ids of records without letters in every `psiblast` search (it changes runs without a pattern).

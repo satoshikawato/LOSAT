@@ -11,8 +11,9 @@
 
 use std::cell::RefCell;
 
-/// No NCBI counterpart: the size of the longest kept buffer, in bytes: glibc maps a buffer from this
-/// size on for itself (its first `M_MMAP_THRESHOLD`), and `x_mapped` from `X_MAPPED_FROM` on.
+/// No NCBI counterpart: the size of a kept buffer, in bytes. Every buffer has it from the start: one
+/// that grew with its users would be made again late, above the thread's other arrays, and keep what
+/// is freed below it from going back to the system. Only the pages its users write are resident.
 pub(crate) const X_KEPT_BYTES: usize = 128 << 10;
 
 /// No NCBI counterpart: the most buffers a thread keeps in one `XKept` (the index arrays of a replay
@@ -20,41 +21,28 @@ pub(crate) const X_KEPT_BYTES: usize = 128 << 10;
 const X_KEPT_BUFFERS: usize = 4;
 
 /// No NCBI counterpart: the buffers of one thread (a `thread_local!`) that are done, each with room
-/// for a power of two (`take`).
+/// for `X_KEPT_BYTES`.
 pub(crate) struct XKept<T>(RefCell<Vec<Vec<T>>>);
 
 impl<T> XKept<T> {
-    const MOST: usize = X_KEPT_BYTES / std::mem::size_of::<T>();
+    const ELEMENTS: usize = X_KEPT_BYTES / std::mem::size_of::<T>();
 
     pub(crate) const fn new() -> Self {
         Self(RefCell::new(Vec::new()))
     }
 
-    /// An empty buffer with room for `n` elements, when that is at most `X_KEPT_BYTES`: a kept one
-    /// with the room, else a new one in place of a kept one. A new one has room for a power of two,
-    /// so that lists of growing lengths do not each need their own.
+    /// An empty buffer with room for `n` elements, when a kept buffer is that large.
     pub(crate) fn take(&self, n: usize) -> Option<Vec<T>> {
-        if n > Self::MOST {
-            return None;
-        }
-        let kept = {
-            let mut kept = self.0.borrow_mut();
-            let fits = kept.iter().rposition(|v| v.capacity() >= n);
-            match fits {
-                Some(i) => Some(kept.swap_remove(i)),
-                None => {
-                    kept.pop();
-                    None
-                }
-            }
-        };
-        Some(kept.unwrap_or_else(|| Vec::with_capacity(n.next_power_of_two().min(Self::MOST))))
+        (n <= Self::ELEMENTS).then(|| {
+            let kept = self.0.borrow_mut().pop();
+            kept.unwrap_or_else(|| Vec::with_capacity(Self::ELEMENTS))
+        })
     }
 
-    /// Keeps `v` when it is at most `X_KEPT_BYTES` long (`v` becomes a new empty `Vec`); a longer one
-    /// stays as it is. Returns whether `v` was short.
+    /// Keeps `v` when it is a buffer of `take` (`v` becomes a new empty `Vec`); any other stays as it
+    /// is. Returns whether `v` was one.
     pub(crate) fn give(&self, v: &mut Vec<T>) -> bool {
-        if v.capacity() > Self::MOST {
+        if v.capacity() != Self::ELEMENTS {
             return false;
         }
         let mut v = std::mem::take(v);

@@ -678,8 +678,7 @@ pub struct PairwiseHit {
     /// `AlnMap::whole_aln_row` for a row of width 1 whose letters cannot hold `-`
     /// (`RowSequence::gap_letters` unset), else from the scan of its letters (`stored_gap_columns`
     /// there, `row_letters::shown_gap_columns`). BLASTX's search marks them column by column as it
-    /// builds the row (`row_letters::shown_subject_letter` past a shorter holder's end,
-    /// `blastx::report`). Empty when the subject holds none. BLASTN's search leaves them empty:
+    /// builds the row (`blastx::report`). Empty when the subject holds none. BLASTN's search leaves them empty:
     /// only its rows' masks read such columns, which it scans for as it places them
     /// (`blastn::pairwise::shown_rows_gaps`: a found query's letters, a shorter holder's, a
     /// `-` of the subject's own letters in the HSP's range). NCBI counts the coordinates of the rows
@@ -8864,6 +8863,15 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         rejoins(previous, s_idx)
     }
 
+    fn loaded_subject(
+        &self,
+        group: &super::x_pairwise_par::QueryGroup<'_>,
+        key: HitKey,
+        s_idx: u32,
+    ) -> u32 {
+        group.named_subject(key, s_idx, &self.report.parsed_subjects)
+    }
+
     fn head<W: crate::report::ostream::ReportWrite>(
         &self,
         writer: &mut W,
@@ -9890,6 +9898,8 @@ impl BlastxSections<'_> {
         // holds no binary definition lines (`ParsedSubject::heading_of_bioseq`), else by its
         // definition lines (`>Subject_1 s1 subject one` of a `-subject` Bioseq that holds them).
         let heading_of = |key: HitKey, s_idx: u32| {
+            // A joined hit has the names of its copy with the lowest ordinal id (`group_heading`).
+            let s_idx = group.named_subject(key, s_idx, self.database_parsed());
             // For each subject asked, those of the hits before this one too (`group_heading`).
             let record = self.found.record_in(self.database_parsed(), group, s_idx);
             match (record, self.database) {
@@ -10028,6 +10038,15 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
     fn rejoins(&self, previous: u32, s_idx: u32) -> bool {
         let (_, rejoins) = crate::report::db_subject::rank_search_joins(self.database_parsed());
         rejoins(previous, s_idx)
+    }
+
+    fn loaded_subject(
+        &self,
+        group: &super::x_pairwise_par::QueryGroup<'_>,
+        key: HitKey,
+        s_idx: u32,
+    ) -> u32 {
+        group.named_subject(key, s_idx, self.database_parsed())
     }
 
     fn head<W: crate::report::ostream::ReportWrite>(

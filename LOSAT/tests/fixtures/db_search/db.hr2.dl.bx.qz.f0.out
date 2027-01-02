@@ -1,0 +1,90 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: dlpAq.fa; dlpB.fa; dlpC.fa
+           3 sequences; 240 total letters
+
+
+
+Query= XX_000009.1 qZ
+
+Length=240
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+XX_000001.1 X protein                                                 169     6e-62
+
+
+>XX_000001.1 X protein
+Length=80
+
+ Score = 169 bits (429),  Expect = 6e-62, Method: Compositional matrix adjust.
+ Identities = 80/80 (100%), Positives = 80/80 (100%), Gaps = 0/80 (0%)
+ Frame = +1
+
+Query  1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  180
+            RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP
+Sbjct  1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  60
+
+Query  181  ELPDAAHHCSPPQDWHKMDL  240
+            ELPDAAHHCSPPQDWHKMDL
+Sbjct  61   ELPDAAHHCSPPQDWHKMDL  80
+
+
+ Score = 14.2 bits (25),  Expect = 0.64, Method: Compositional matrix adjust.
+ Identities = 5/13 (38%), Positives = 8/13 (62%), Gaps = 0/13 (0%)
+ Frame = -2
+
+Query  155  ILSTCLRSADRMV  117
+            ILS   +  D+M+
+Sbjct  41   ILSADRKQVDKMI  53
+
+
+ Score = 11.9 bits (19),  Expect = 5.1, Method: Compositional matrix adjust.
+ Identities = 3/6 (50%), Positives = 4/6 (67%), Gaps = 0/6 (0%)
+ Frame = -3
+
+Query  34  RKRYHA  17
+           R R+H 
+Sbjct  35  RMRWHT  40
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 13068
+
+
+  Database: dlpAq.fa
+    Posted date:  Nov 30, 2026  5:28 PM
+  Number of letters in database: 80
+  Number of sequences in database:  1
+
+  Database: dlpB.fa
+    Posted date:  Nov 30, 2026  3:00 PM
+  Number of letters in database: 80
+  Number of sequences in database:  1
+
+  Database: dlpC.fa
+    Posted date:  Nov 30, 2026  3:00 PM
+  Number of letters in database: 80
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

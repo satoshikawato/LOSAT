@@ -19,11 +19,32 @@ Length=450
                                                                       Score   Total  Query    E     Max
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
-P01001.1 versioned                                                    209      607    84%    2e-74  93%       
+P01001.1 versioned                                                    209      356    73%    2e-74  93%       
+P01001 unversioned                                                    147      251    57%    6e-51  96%       
 other1 other1                                                         153      153    51%    7e-54  89%       
 other0 other0                                                         111      111    34%    9e-38  94%       
 
 
+
+P01001    28   MDSTRTDLMWTCIVVCMIVVAFPMCVIPCKPFKPQHHKRHFFWYKGAPHMRNFVTQPEHC  207
+P01001.1  95                   LC.L.AMQ...E....D.......S...C..L.GTANKY.M.ME  138
+P01001.1  1                            .................................K.M  36
+P01001    68   ..P.....SL..F.....N..E.R......E.YW..MA..N.......P..AGFDAD.W.  127
+P01001    1                      ....................................E....E  42
+other1    1                                                       ........V  9
+
+P01001    208  QGTKTIDRQQMPYWFVATRACMGIPTPSVYAHRWNQQQGLDWMVMCCNASCETGGPWDLT  387
+P01001.1  139  ...D...S.V..GV.L.WF.A...D...N...A.....W..K........N......I..  198
+P01001.1  37   ..............M...............F.............C..T.K.........   95
+P01001    128  .......V.....                                                 140
+P01001    43   .................M.......                                     67
+other1    10   .A................P...L...H........................N...S....  69
+other0    1                        ..........W..I........W.................  40
+
+P01001    388  ESMKLCDPLYM  420
+P01001.1  199  ......       204
+other1    70   .R.....      76
+other0    41   ...........  51
 
 
 Lambda      K        H        a         alpha

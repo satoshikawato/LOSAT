@@ -8,8 +8,8 @@
 //! NCBI writes the second holder's letters for the subject (exit status 0; the review's probe,
 //! D/logs/tbx_stream_off/l3probe). LOSAT refuses the batch, naming that holder (OID 1), in TBLASTN,
 //! which holds its batches (`common::database::TaxdbRun::loads_at_stop`: each held batch a note of
-//! its own). BLASTN, BLASTP and TBLASTX look no accession up, as they show each hit as the record
-//! it is aligned to: they have no such stop. BLASTN is here both as it streams its reports and with
+//! its own). BLASTN, BLASTP, BLASTX and TBLASTX look no accession up, as they show each hit as the
+//! record it is aligned to: they have no such stop. BLASTN is here both as it streams its reports and with
 //! `LOSAT_X_RPTSTREAM=0`, which holds them.
 
 use std::path::Path;

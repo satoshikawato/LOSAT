@@ -6,9 +6,9 @@
 //! (`multidb/lda`). NCBI posts the batch's Seq-align title first, then stops with "DB contains no
 //! accession info." (exit status 2), in every format that prefetches (0, 3, 5, 6, 7, 10, 15, 18;
 //! frozen on ws in `rgxt76dev_lr/s1/*.nerr`); outfmt 8 does not prefetch and posts the title
-//! alone (exit status 0). LOSAT dropped the post in TBLASTN. BLASTN, BLASTP and TBLASTX show each
-//! hit as the record that it is aligned to, look no id up and have no such stop: they refuse the
-//! title, which their reports read. PSIBLAST,
+//! alone (exit status 0). LOSAT dropped the post in TBLASTN. BLASTN, BLASTP, BLASTX and
+//! TBLASTX show each hit as the record that it is aligned to, look no id up and have no such
+//! stop: they refuse the title, which their reports read. PSIBLAST,
 //! which prunes its batch after the traceback, refuses the batch: LOSAT does not know which of
 //! its traceback's titles NCBI's Seq-aligns read before the stop. With a taxonomy database that
 //! writes a text at a load that looks a taxid up (`tests/seqdb/taxdb/bad_magic`, `-outfmt` 0 and 6;

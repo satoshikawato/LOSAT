@@ -158,9 +158,9 @@ fn call_marks(
 }
 
 // PD-LOSAT-NCBI-DEFECTS, line RG-ID: the programs whose hits are their own records
-// (`input::hits_are_own_records`: BLASTN, BLASTP, RPSBLAST, TBLASTX) refuse no query for a subject
-// record that has its Seq-id with other letters, in `read_inputs` and in a search of the records of two
-// readings (`run::check_inputs`). The tests below take PSIBLAST, which still refuses it.
+// (`input::hits_are_own_records`: every one but TBLASTN, PSIBLAST and DELTABLAST) refuse no query for
+// a subject record that has its Seq-id with other letters, in `read_inputs` and in a search of the
+// records of two readings (`run::check_inputs`). The tests below take PSIBLAST, which still refuses it.
 #[test]
 fn a_program_whose_hits_are_own_records_refuses_no_query_for_a_subject_with_its_id() {
     use crate::blastinput::app::output_format::TABULAR;
@@ -175,6 +175,7 @@ fn a_program_whose_hits_are_own_records_refuses_no_query_for_a_subject_with_its_
     for (program, [subject, query]) in [
         (Program::Blastn, nucleotide),
         (Program::Blastp, protein),
+        (Program::Blastx, [protein[0], nucleotide[1]]),
         (Program::Tblastx, nucleotide),
     ] {
         let search = crate::api::validate(program, &["-parse_deflines"]).unwrap();

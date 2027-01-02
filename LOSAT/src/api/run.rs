@@ -1411,7 +1411,8 @@ pub(super) struct CallParts {
 /// (`input::subject_find_end`, the search's program's words) of the first query that the subjects
 /// find as a record with other contents, with the number of the queries before it, where it ends
 /// them (none where the program's hits are their own records), and the queries that it marks as one
-/// record with a subject and their own reading did not (`CallReading`); none where the ids of the subjects find no query
+/// record with a subject and their own reading did not (`CallReading`); none where the ids of the
+/// subjects find no query
 /// (`pssm_search::scope_of_subjects`): the ordinary call ends there. `paired`: two subjects are of
 /// one weak family (`input::subject_pair`), which the search judges in the scope of the subjects,
 /// or where they find a query, in the scope of the reading of the queries searched

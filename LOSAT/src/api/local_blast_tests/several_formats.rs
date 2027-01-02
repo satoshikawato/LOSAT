@@ -6,7 +6,8 @@
 
 use super::support::{
     assert_formats_as_alone, assert_owned_formats_as_alone, assert_rows_show_their_records,
-    fasta_own_records, read_records, search_refusing, shows_own_records, TempFasta,
+    database_own_records, fasta_own_records, read_records, search_refusing, shows_own_records,
+    TempFasta,
 };
 use crate::lib_child_support::in_child;
 
@@ -127,8 +128,9 @@ fn a_tblastn_format_after_one_without_reads_reads_its_own_loads() {
 /// off (the caller's child process): the two scopes may give a subject different records, so the
 /// shared search refuses the call (`FormatThrow::over_batches`; it wrote the run's scope's record
 /// in the table before) and the library writes each format's run alone. The same rule in TBLASTN:
-/// `tblastn::tblastn_outfmt_5_beside_a_table_writes_each_formats_own_scope`. BLASTN, BLASTP
-/// and TBLASTX show each hit's own record in every format, whatever the scope: their shared search writes both.
+/// `tblastn::tblastn_outfmt_5_beside_a_table_writes_each_formats_own_scope`. BLASTN, BLASTP, BLASTX
+/// and TBLASTX show each hit's own record in every format, whatever the scope: their shared search
+/// writes both.
 fn assert_split_outfmt_5_beside_a_table_as_alone(program: &str) {
     for queries in ["12", "21", "11"] {
         let file = split_queries(queries);
@@ -148,14 +150,21 @@ fn assert_split_outfmt_5_beside_a_table_as_alone(program: &str) {
             }
         }
         if shows_own_records(program) {
-            let own = fasta_own_records(&[
-                "tests/db_search/multidb/xnN.fa",
-                "tests/db_search/multidb/vnN.fa",
-            ]);
+            let (files, reported) = match program {
+                "blastx" => (
+                    ["xpP", "vpP"],
+                    ["gi|5201|ref|NP_100001.1|", "ref|NP_100001|"],
+                ),
+                _ => (
+                    ["xnN", "vnN"],
+                    ["gi|5201|ref|NM_100001.1|", "ref|NM_100001|"],
+                ),
+            };
+            let files = files.map(|name| format!("tests/db_search/multidb/{name}.fa"));
             assert_rows_show_their_records(
                 &[&argv[..], &["-evalue", "1e-10"]].concat(),
-                &own,
-                &["gi|5201|ref|NM_100001.1|", "ref|NM_100001|"],
+                &fasta_own_records(&files.each_ref().map(String::as_str)),
+                &reported,
             );
         }
     }
@@ -201,8 +210,8 @@ fn multidb(names: &[&str]) -> String {
 /// The calls whose first format, outfmt 8, reads no sequence, and whose later table stops at its
 /// own prefetch of a sequence whose lookup NCBI ends with an error: the call's one search ends
 /// there (`common::database::later_stop_refusal`), the library writes outfmt 8 by its run alone,
-/// and the table ends with the error of its own. BLASTN's, BLASTP's and TBLASTX's tables look no sequence up
-/// and are written ([`assert_mix2_rows`]).
+/// and the table ends with the error of its own. The tables of BLASTN, BLASTP, BLASTX and TBLASTX
+/// look no sequence up and are written ([`assert_mix2_rows`]).
 #[test]
 fn a_later_table_ends_at_the_stop_of_its_own_prefetch() {
     let nucleotide = multidb(&["na", "nnp"]);
@@ -217,16 +226,25 @@ fn a_later_table_ends_at_the_stop_of_its_own_prefetch() {
         let argv = [
             "losat", program, "-query", &query, "-db", database, "-evalue", "1e-10",
         ];
-        assert_owned_formats_as_alone(&argv, &[("8", false), ("6", !shows_own_records(program))]);
-        if shows_own_records(program) {
+        let own = shows_own_records(program);
+        assert_owned_formats_as_alone(&argv, &[("8", false), ("6", !own)]);
+        if own {
             assert_mix2_rows(&argv);
         }
     }
 }
 
 /// The rows of BLASTN's or TBLASTX's search `argv` of `mix2_q.fna` in `multidb`'s `na` and `nnp` (a database
-/// without an accession table, which ends NCBI's lookup of `na`'s ids) are the hits' own records.
-fn assert_mix2_rows(argv: &[&str]) {
+/// without an accession table, which ends NCBI's lookup of `na`'s ids), or of BLASTX's of
+/// `mix2_qcx.fna` in `pa` and `put`, are the hits' own records.
+pub(super) fn assert_mix2_rows(argv: &[&str]) {
+    if argv[1] == "blastx" {
+        let mut own = database_own_records("tests/db_search/multidb/pa");
+        // `put`, made without -parse_seqids: the first record of `ids/ids_q.faa`.
+        own.extend(fasta_own_records(&["tests/db_search/ids/ids_q.faa"]));
+        assert_rows_show_their_records(argv, &own, &["sp|P69905.2|", "qp1"]);
+        return;
+    }
     let own = fasta_own_records(&[
         "tests/db_search/multidb/na.fa",
         "tests/db_search/multidb/nnp.fa",
@@ -236,8 +254,8 @@ fn assert_mix2_rows(argv: &[&str]) {
 }
 
 /// At `PRE_FETCH_SEQS_LIMIT=2147483647` NCBI's prefetch runs for outfmt 8 too, not for the
-/// archive: its stop ends outfmt 8 alone (`FormatBatches::later_prefetch`), but in BLASTN and
-/// TBLASTX, which look no sequence up.
+/// archive: its stop ends outfmt 8 alone (`FormatBatches::later_prefetch`), but in BLASTN, BLASTP,
+/// BLASTX and TBLASTX, which look no sequence up.
 #[test]
 fn outfmt_8_after_an_archive_ends_at_its_prefetch_without_a_limit() {
     let test = "outfmt_8_after_an_archive_ends_at_its_prefetch_without_a_limit";
@@ -260,20 +278,21 @@ fn outfmt_8_after_an_archive_ends_at_its_prefetch_without_a_limit() {
         let argv = [
             "losat", program, "-query", &query, "-db", database, "-evalue", "1e-10",
         ];
-        assert_owned_formats_as_alone(&argv, &[("11", false), ("8", !shows_own_records(program))]);
-        if shows_own_records(program) {
+        let own = shows_own_records(program);
+        assert_owned_formats_as_alone(&argv, &[("11", false), ("8", !own)]);
+        if own {
             assert_mix2_rows(&argv);
         }
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:886-892
-/// Outfmt 0 looks the sequence of a description line up a second time, by the id that it shows:
-/// where that finds another sequence, LOSAT refuses the format alone (rows `db.hr1.bp.disp.0` and
-/// `db.hr1.bp.disp.pf.0` of BLASTP), and so beside another format, which is written where the
-/// formats fail alone (LOSAT Web); a library call fails with outfmt 0's error.
+/// NCBI's outfmt 0 looks the sequence of a description line up a second time, by the id that it
+/// shows, where that finds another sequence (rows `db.hr1.bp.disp.0` and `db.hr1.bp.disp.pf.0` of
+/// BLASTP). BLASTX's description lines and headings show the hit's own title, in every format and
+/// call.
 #[test]
-fn a_description_line_whose_title_another_sequence_gives_is_refused_as_alone() {
+fn a_description_line_shows_the_hits_own_title_where_its_id_gives_another_sequence() {
     let protein = read_records("tests/db_search/multidb/pq_U.faa".as_ref());
     let nucleotide: String = protein[0]
         .seq()
@@ -285,8 +304,24 @@ fn a_description_line_whose_title_another_sequence_gives_is_refused_as_alone() {
     let database = multidb(&["zhApP", "zhBpP"]);
     let argv = ["losat", "blastx", "-query", &query, "-db", &database];
     for formats in [["8", "0"], ["11", "0"], ["8", "1"], ["6", "0"], ["0", "6"]] {
-        let formats = formats.map(|outfmt| (outfmt, ["0", "1"].contains(&outfmt)));
-        assert_owned_formats_as_alone(&argv, &formats);
+        assert_owned_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
+    }
+    let own = [
+        ("zhApP", "gi|5301|ref|NP_100001.1| atitle holder A"),
+        ("zhBpP", "gi|5302|ref|NP_100001.1| btitle holder B"),
+    ]
+    .map(|(name, defline)| {
+        let database = format!("tests/db_search/multidb/{name}");
+        let letters = super::support::database_fields(&database, "%s");
+        super::support::OwnRecord::new(defline, letters.trim_end().as_bytes())
+    });
+    let reported = ["gi|5301|ref|NP_100001.1|", "gi|5302|ref|NP_100001.1|"];
+    assert_rows_show_their_records(&argv, &own, &reported);
+    for title in [
+        "\nNP_100001.1 atitle holder A ",
+        "\nNP_100001.1 btitle holder B ",
+    ] {
+        super::support::assert_pairwise_title(&argv, title);
     }
 }
 
@@ -437,7 +472,7 @@ fn a_sequence_that_no_lookup_finds_is_itself_beside_outfmt_5() {
 }
 
 /// A table of fields that read nothing of a sequence before one that reads it, in batches of one
-/// query with the prefetch off: the run's record holds what either reads (`LoadsFormat::of_all`).
+/// query with the prefetch off.
 #[test]
 fn a_blastx_table_after_one_of_query_fields_reads_its_own_loads() {
     let test = "a_blastx_table_after_one_of_query_fields_reads_its_own_loads";

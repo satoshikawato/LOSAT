@@ -957,6 +957,11 @@ const BY_FIRST: JoinedHits = JoinedHits {
     by_previous: false,
     by_first: true,
 };
+/// Of formats of both kinds in one call.
+const BY_BOTH: JoinedHits = JoinedHits {
+    by_previous: true,
+    by_first: true,
+};
 
 /// The records of a subject that every load gives itself: its own is what the reports write.
 fn listed(
@@ -1214,10 +1219,7 @@ fn a_subject_is_refused_by_the_subject_of_the_hit_that_each_format_compares_it_w
     // Not refused, and no subject has an empty handle.
     let hits = [(1, &held), (0, &first), (2, &second)];
     assert_eq!(refused(hits, BY_PREVIOUS), Ok(false));
-    assert_eq!(
-        refused(hits, BY_FIRST.or(BY_PREVIOUS)),
-        refused(hits, BY_FIRST)
-    );
+    assert_eq!(refused(hits, BY_BOTH), refused(hits, BY_FIRST));
     let error = refused(hits, BY_FIRST).unwrap_err();
     assert!(
         error.contains(
@@ -1230,7 +1232,7 @@ fn a_subject_is_refused_by_the_subject_of_the_hit_that_each_format_compares_it_w
     );
     let hits = [(0, &first), (1, &held), (2, &second)];
     assert_eq!(refused(hits, BY_FIRST), Ok(false));
-    for joined in [BY_PREVIOUS, BY_PREVIOUS.or(BY_FIRST)] {
+    for joined in [BY_PREVIOUS, BY_BOTH] {
         let error = refused(hits, joined).unwrap_err();
         assert!(
             error.contains(
@@ -2650,8 +2652,7 @@ fn the_run_scopes_are_asked_about_a_display_id_that_is_not_local() {
     let records = crate::blastinput::fasta_reader::read_all(&mut source, &mut |_| Ok(())).unwrap();
     let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTX");
     scopes.add_batch(&records, &[false], 0).unwrap();
-    let local_ids = ["Query_1"];
-    let shown = AnchoredBatchScopes::of_local_ids(&local_ids, vec![0..1]);
+    let shown = AnchoredBatchScopes::new(&records, vec![0..1]);
     let refuse = |run: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>| {
         refuse_display_ids_in_run_scopes(
             0..1,
@@ -2725,8 +2726,9 @@ fn a_display_id_beside_outfmt_5_is_judged_by_the_batch_of_the_query_it_finds() {
             crate::blastinput::fasta_reader::FastaInputSource::from_bytes(fasta.as_bytes(), config);
         crate::blastinput::fasta_reader::read_all(&mut source, &mut |_| Ok(())).unwrap()
     };
-    let local_ids = ["Query_1"; 3];
-    let shown = AnchoredBatchScopes::of_local_ids(&local_ids, vec![0..3]);
+    // The local id of each is `Query_1`.
+    let records = [read("a"), read("b"), read("c")].concat();
+    let shown = AnchoredBatchScopes::new(&records, vec![0..3]);
     // Three batches of one query each; the second reports the sequence `gb|AAQ00001` with the
     // version `version`.
     let judged = |ids: [&str; 3], version: Option<i32>, (both_spans, keys): (bool, bool)| {
@@ -3593,8 +3595,8 @@ fn what_the_reports_show_of_a_rank_is_what_its_read_reads() {
 // form): what NCBI's run reads of a subject that a query reports (`rank_read`): nothing in a batch
 // that the run does not reach, whatever its prefetch or its loads would read (the CLI test of a
 // run restricted by a taxid list,
-// `tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_run`, tells Never from SeqAligns too:
-// `SeqDb::filters_header_sets` holds there); a load where the batch's prefetch or a report's load
+// `tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_run`, tells Never
+// from SeqAligns too: `SeqDb::filters_header_sets` holds there); a load where the batch's prefetch or a report's load
 // reads it; the Seq-aligns alone where neither does.
 #[test]
 fn a_subject_of_a_batch_that_the_run_does_not_reach_is_read_by_nothing() {

@@ -385,7 +385,7 @@ fn query_blocks_do_not_change_the_archives() {
 /// NCBI BLAST+ 2.17.0 writes the archive frozen in `tests/fixtures/outfmt11/na_<name>.out` (its
 /// `-num_threads 1` run from `LOSAT/` with `env`; standard error empty).
 /// `UNSURE_FIND`: the `-subject` record `pir|AB12|` after the record `lcl|AB12|gb||AB12` in the
-/// searches other than blastn, blastp and tblastx, whose archives list every record as itself.
+/// searches other than blastn, blastp, blastx and tblastx, whose archives list every record as itself.
 struct Kept {
     name: &'static str,
     program: &'static str,
@@ -438,14 +438,6 @@ const KEPT_REFUSALS: &[Kept] = &[
             UNSURE_FIND,
         )
     },
-    kept(
-        "bx_nq_s1",
-        "blastx",
-        &[],
-        "na_nq.fna",
-        "na_s1.faa",
-        UNSURE_FIND,
-    ),
     kept(
         "tn_q_ns1",
         "tblastn",
@@ -540,32 +532,36 @@ fn blastp_writes_the_record_that_was_hit_where_a_query_has_its_id() {
     }
 }
 
-/// BLASTN and TBLASTX list each hit's own record: `lcl|AB12|gb||AB12`, then `pir|AB12|`, whose
-/// Seq-ids match. NCBI BLAST+ 2.17.0's archive (`na_bn_nq_ns1.out`, `na_tx_nq_ns1.out`) lists the
-/// first record in both places; where
-/// the second one has the name `ZZ12`, which matches no other, NCBI lists it after the first as
-/// `tests/fasta/outfmt11/na_ns1.fna` holds it (2026-12-31), and nothing else of the archive differs.
+/// BLASTN, BLASTX and TBLASTX list each hit's own record: `lcl|AB12|gb||AB12`, then `pir|AB12|`,
+/// whose Seq-ids match. NCBI BLAST+ 2.17.0's archives (`na_bn_nq_ns1.out`, `na_bx_nq_s1.out`,
+/// `na_tx_nq_ns1.out`) list the first record in both places; where the second one has the name
+/// `ZZ12`, which matches no other, NCBI lists it after the first as the subject file
+/// (`tests/fasta/outfmt11/na_s1.faa`, `na_ns1.fna`) holds it (2026-12-31, 2027-01-01), and nothing
+/// else of the archive differs.
 #[test]
-fn blastn_and_tblastx_list_a_name_alone_record_as_itself() {
-    for (program, frozen) in [("blastn", "na_bn_nq_ns1"), ("tblastx", "na_tx_nq_ns1")] {
-        let ncbi =
-            std::fs::read(engine().join(format!("tests/fixtures/outfmt11/{frozen}.out"))).unwrap();
+fn blastn_blastx_and_tblastx_list_a_name_alone_record_as_itself() {
+    for (program, frozen, subject) in [
+        ("blastn", "na_bn_nq_ns1.out", "na_ns1.fna"),
+        ("blastx", "na_bx_nq_s1.out", "na_s1.faa"),
+        ("tblastx", "na_tx_nq_ns1.out", "na_ns1.fna"),
+    ] {
+        let ncbi = std::fs::read(engine().join("tests/fixtures/outfmt11").join(frozen)).unwrap();
         let mut want =
             String::from_utf8(crate::outfmt11_blastx::expected_losat_bytes(ncbi)).unwrap();
         for (found, own) in [
-        (
-            "            local str \"AB12\",\n            genbank {\n              name \"AB12\"\n",
-            "            pir {\n              accession \"AB12\"\n",
-        ),
-        (">lcl|AB12|gb||AB12 name rec", ">pir|AB12| pir rec"),
-        ("title \"name rec\"", "title \"pir rec\""),
-    ] {
-        assert_eq!(want.matches(found).count(), 2, "{found}");
-        let second = want.rfind(found).unwrap();
-        want.replace_range(second..second + found.len(), own);
-    }
+            (
+                "            local str \"AB12\",\n            genbank {\n              name \"AB12\"\n",
+                "            pir {\n              accession \"AB12\"\n",
+            ),
+            (">lcl|AB12|gb||AB12 name rec", ">pir|AB12| pir rec"),
+            ("title \"name rec\"", "title \"pir rec\""),
+        ] {
+            assert_eq!(want.matches(found).count(), 2, "{program}: {found}");
+            let second = want.rfind(found).unwrap();
+            want.replace_range(second..second + found.len(), own);
+        }
         let query = input("na_nq.fna");
-        let subject = input("na_ns1.fna");
+        let subject = input(subject);
         let args = [
             "-query",
             &query,
@@ -576,14 +572,11 @@ fn blastn_and_tblastx_list_a_name_alone_record_as_itself() {
             "11",
         ];
         for threads in ["1", "4"] {
+            let label = format!("{program} threads {threads}");
             let output = run_program(program, &[], &args, threads);
-            assert_eq!(output.status.code(), Some(0), "{program} threads {threads}");
-            assert_eq!(
-                String::from_utf8_lossy(&output.stdout),
-                want,
-                "{program} threads {threads}"
-            );
-            assert!(output.stderr.is_empty(), "{program} threads {threads}");
+            assert_eq!(output.status.code(), Some(0), "{label}");
+            assert_eq!(String::from_utf8_lossy(&output.stdout), want, "{label}");
+            assert!(output.stderr.is_empty(), "{label}");
         }
     }
 }

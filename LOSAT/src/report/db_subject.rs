@@ -7781,6 +7781,34 @@ impl ParsedSubject {
         } else {
             return Ok(());
         };
+        if self.prints_title_word(printed) {
+            return Err(problem);
+        }
+        Ok(())
+    }
+
+    /// Whether a printed id (`printed`) of the subject, whose report over a protein database
+    /// (`protein`) or a nucleotide one shows its own record, hangs on its source, which the taxonomy
+    /// database names: the first word of a title made from the source, or whose end is rewritten
+    /// with it ([`ParsedSubject::check_printed_word`]), in the place of an id. Of a protein a title
+    /// made from the source has the same first word as one without a source.
+    pub fn printed_id_reads_source(
+        &self,
+        protein: bool,
+        printed: super::tabular::PrintedIds,
+    ) -> bool {
+        self.has_source()
+            && self.prints_title_word(printed)
+            && if protein {
+                self.title_ends_in_bracket()
+            } else {
+                self.title_from_taxonomy()
+            }
+    }
+
+    /// Whether a printed id (`printed`) is the first word of the subject Bioseq's generated title,
+    /// which `seq_id_list` puts in its place.
+    fn prints_title_word(&self, printed: super::tabular::PrintedIds) -> bool {
         // Whether the printed ids of `ids` change with the word.
         let shows_word = |ids: &[ParsedSeqId], kinds: &[TabularId]| {
             let (one, other) = (seq_id_list(ids, b"x"), seq_id_list(ids, b"y"));
@@ -7806,10 +7834,7 @@ impl ParsedSubject {
                 && self.set.deflines.iter().any(|defline| {
                     shows_word(&defline.ids, &[TabularId::Full, TabularId::Accession])
                 });
-        if subject || all {
-            return Err(problem);
-        }
-        Ok(())
+        subject || all
     }
 
     /// The first word of the subject Bioseq's generated title (`title_word` without the check
@@ -9341,8 +9366,7 @@ impl RecordHits {
 /// (by the format's index among them): each format's reports are those of its command line's run
 /// (a library search that writes several formats, `api::local_blast`), whose scope holds what that
 /// run's batches read, its reports by its own rows. A program whose reads depend on the format
-/// keeps one for the run: blastx (`RecordsParsed::hits`; its reports read the records where the
-/// format's lookups do) and blastp, psiblast and deltablast (`BlastpReports::record_hits`; each
+/// keeps one for the run: psiblast and deltablast (`BlastpReports::record_hits`; each
 /// format's reports read the rows that it shows, `report_prep::RecordReads::format_loads`, and
 /// the PSSM reads every format's). Line DBID item s7wk-pscut, combined review S1
 /// (`blastdb-ids-20261021/R/ad73/s7cmbrv/`): a later format's check in a later call missed the
@@ -10608,6 +10632,26 @@ impl PairwiseReads {
             .collect()
     }
 
+    /// [`Self::subjects`] in a program that shows every hit as its own sequence
+    /// ([`ParsedSubject::into_own`]): the subjects of a hit are copies of one record, and NCBI's
+    /// lookup loads the one of the lowest ordinal id, which names the hit
+    /// (`x_pairwise_par::QueryGroup::named_subject`). One read for each hit, at its description
+    /// line or else at its first alignment.
+    pub fn named_subjects(&self) -> Vec<usize> {
+        let mut read = vec![false; self.hits.len()];
+        let described = self.described.iter().map(|&(hit, _)| hit);
+        (described.chain(0..self.aligned))
+            .filter(|&hit| !std::mem::replace(&mut read[hit], true))
+            .filter_map(|hit| self.hits[hit].iter().min().copied())
+            .collect()
+    }
+
+    /// The subject that names each hit, as [`Self::named_subjects`], of every hit, shown or not:
+    /// those that the batch's prefetch loads, which reads every Seq-align.
+    pub fn every_named_subject(&self) -> impl Iterator<Item = usize> + '_ {
+        (self.hits.iter()).filter_map(|subjects| subjects.iter().min().copied())
+    }
+
     /// The loads of the report by its Seq-align ids, one per subject and hit: the first subject of
     /// hit `h` (`None` of a hit without subjects) at `h`, the later subjects of all hits after
     /// those, in the order of the hits; and the places of those that the description lines load,
@@ -10733,8 +10777,8 @@ impl From<Vec<Option<usize>>> for ReportKeys {
 /// in a later batch too ([`ScopeHolders::scope`]; review 2 of line DBID pfoff-4, M1). The formats
 /// of one search of a call of the library, outfmt 5 and another, take the scope of the outfmt 5
 /// run for all ([`FormatThrow::and`]) in a call of one batch, whose two scopes are one. Over
-/// several batches the two scopes may give a subject different records, so BLASTN, BLASTX, TBLASTN
-/// and TBLASTX refuse each subject that another sequence may answer for
+/// several batches the two scopes may give a subject different records, so TBLASTN refuses
+/// each subject that another sequence may answer for
 /// ([`FormatThrow::over_batches`]; the library then runs each format alone); BLASTP walks once for
 /// each answer ([`FormatAnswers`]). The call's searches by hit list size each walk with their own
 /// formats' answer ([`FormatThrow::of_search`] keeps it where the call does not refuse), each
@@ -11192,7 +11236,7 @@ impl FormatThrow {
     /// `ReportOutputs::other_outfmts`; none on the command line), else `self`. The rule is the
     /// call's in the shared search, so that the split of its formats by `-num_descriptions` and
     /// `-num_alignments` does not change it (review 3 of line DBID pfoff-3, N2), in the programs
-    /// whose formats of one search take one answer (BLASTN, BLASTX, TBLASTN and TBLASTX); the
+    /// whose formats of one search take one answer (TBLASTN); the
     /// call's refusal diverges each format that the shared search refuses so, and that format's run
     /// alone, of no other format (`other_outfmts` empty), decides it (`api::alone`,
     /// `ReportOutputs::search_formats_alone`, through which every caller of several searches
@@ -11687,11 +11731,10 @@ impl PrefetchAnswer {
 /// reports, its further ones, `CallReads::prefetched`, and those of the stopping batch,
 /// `CallReads::stop`) for which the prefetch gave another sequence, summed over the call's batches.
 /// No answer is dropped after its batch is reported: the checks of the reported subjects read
-/// every batch's answer of a subject ([`HitLoads::prefetched_batches`]; BLASTP's before the
-/// reports of its batches, BLASTN's, TBLASTN's and TBLASTX's after the walk of the call's
-/// reports), the walk notes every batch's answers before any reader after the walk reads one
-/// (so dropping a reported batch's would not lower the peak), and the record goes with the
-/// call's `HitLoads` (BLASTX: one for each batch).
+/// every batch's answer of a subject ([`HitLoads::prefetched_batches`]; psiblast's before the
+/// reports of its batches, TBLASTN's after the walk of the call's reports), the walk notes every
+/// batch's answers before any reader after the walk reads one (so dropping a reported batch's would not lower the peak), and the record goes with the
+/// call's `HitLoads`.
 #[derive(Debug, Default)]
 struct PrefetchRecord {
     one: rustc_hash::FxHashMap<u32, PrefetchAnswer>,
@@ -15253,16 +15296,6 @@ impl HitLoads {
         self.keeps_scope
     }
 
-    /// Whether the writers write another sequence's record for some subject
-    /// ([`HitLoads::writes_shown_records`]).
-    pub fn writes_any_shown(&self) -> bool {
-        self.writes_shown
-            && self
-                .written
-                .iter()
-                .any(|(key, holder)| holder.is_some() && self.writes_shown_records(*key))
-    }
-
     /// Whether NCBI's loader loaded the blob of the written holder of the subject `key` by the
     /// subject's Seq-align id (`ScopeWalk::loaded_by_loader`), so that it reads that Bioseq with
     /// the id as its target (`common::database::ShownHolders::holder_lines`), not one that the
@@ -15807,12 +15840,13 @@ impl HitLoads {
     }
 
     /// The answers of the call's record, every scope's loads merged (the per-subject answers):
-    /// those of the one scope of a call whose reports are of one query batch (BLASTX's), the throws of TBLASTN's reports, which LOSAT
-    /// takes as the same in every scope that they read (its walk leaves out a subject that the scope
-    /// finds as a query, and a found one whose lookup throws is refused before the reports,
-    /// `FoundWriters::reads_found_loads`; NCBI's differ where a load between two batches registers
-    /// the sequence: the open item hlb-throw-later of line DBID hlb), and the one answer that
-    /// [`HitLoads::record_scopes`] gives a subject whose record is the same in every scope.
+    /// those of the one scope of a call whose reports are of one query batch, the throws of
+    /// TBLASTN's reports, which LOSAT takes as the same in every scope that they read (its walk
+    /// leaves out a subject that the scope finds as a query, and a found one whose lookup throws is
+    /// refused before the reports, `FoundWriters::reads_found_loads`; NCBI's differ where a load
+    /// between two batches registers the sequence: the open item hlb-throw-later of line DBID hlb),
+    /// and the one answer that [`HitLoads::record_scopes`] gives a subject whose record is the same
+    /// in every scope.
     pub fn merged(&self) -> ScopeLoads<'_> {
         ScopeLoads {
             loads: self,

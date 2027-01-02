@@ -958,7 +958,12 @@ fn a_query_of_comment_lines_only_is_a_batch_without_a_query() {
 }
 
 /// The programs whose hits are their own records (`input::hits_are_own_records`) among `cases`.
-const OWN_RECORDS: [Program; 3] = [Program::Blastn, Program::Blastp, Program::Tblastx];
+const OWN_RECORDS: [Program; 4] = [
+    Program::Blastn,
+    Program::Blastp,
+    Program::Blastx,
+    Program::Tblastx,
+];
 
 // Line RG-XT item lib-refusal-order-fmt: under `-parse_deflines`, a query of records of two
 // readings (one `read_inputs` of the queries, one of the subjects) that a subject record finds as
@@ -968,7 +973,7 @@ const OWN_RECORDS: [Program; 3] = [Program::Blastn, Program::Blastp, Program::Tb
 // command line's run of those queries and a record that its reader fails on in that place fails,
 // and `run_batches` gives the rows of those batches, then the refusal (before: both refused the
 // records before any batch). Its search meets it after the options and the formats
-// (`tests/library_api.rs`). BLASTN, BLASTP and TBLASTX refuse no such query (the next test).
+// (`tests/library_api.rs`). BLASTN, BLASTP, BLASTX and TBLASTX refuse no such query (the next test).
 #[test]
 fn a_query_that_two_readings_refuse_ends_the_search_in_its_batch() {
     let options = ["-parse_deflines"];
@@ -979,8 +984,8 @@ fn a_query_that_two_readings_refuse_ends_the_search_in_its_batch() {
         }
         let name = case.program.name();
         let records = fasta(case.records, &case.query);
-        // A subject record of the query's id with other letters (BLASTX's and TBLASTN's: of the
-        // other molecule type).
+        // A subject record of the query's id with other letters (TBLASTN's: of the other molecule
+        // type).
         let mut query = records.clone();
         query.extend_from_slice(&fasta_named(&found, &other_letters(&case.query)));
         let mut subject = fasta_named(&["s1".to_string()], &case.subject);
@@ -1031,7 +1036,7 @@ fn a_query_that_two_readings_refuse_ends_the_search_in_its_batch() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
-// BLASTN, BLASTP and TBLASTX show each hit as the record that it is aligned to (line RG-ID), so a
+// BLASTN, BLASTP, BLASTX and TBLASTX show each hit as the record that it is aligned to (line RG-ID), so a
 // query whose id a subject record has with other contents is searched like the others: `read_inputs`
 // reads it, and the records of one reading, of two readings (one of the queries, one of the
 // subjects) and of `read_input_records` give the command line's report, whose last batch holds that

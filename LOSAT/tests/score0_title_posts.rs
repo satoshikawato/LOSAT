@@ -852,23 +852,35 @@ fn second_record(file: &str) -> String {
         .collect()
 }
 
-/// `program` in a format that goes on after a subject whose lookup throws (outfmt 15), with two
-/// equal queries, a batch each, that no prefetch loads. Each aligns `multidb/pa`'s (`na`'s) alpha
+/// The queries of [`after_a_throw`], a batch each.
+#[derive(Clone, Copy, PartialEq)]
+enum ThrowQueries {
+    One,
+    /// The same query twice.
+    Two,
+    /// (BLASTP) Three queries, of which the first aligns x257 before the globin, so that its report
+    /// loads x257, and x1 after it; the second aligns nothing; the third is that of `One`.
+    LoadedBefore,
+}
+
+/// `program` in a format that goes on after a subject whose lookup throws (outfmt 15), with
+/// `queries`, a batch each, that no prefetch loads. Each aligns `multidb/pa`'s (`na`'s) alpha
 /// globin first, whose lookup throws in the list with a database without an accession table, so its
 /// report is left out and loads neither x1, whose title posts, nor x257 of its slot, which it
 /// aligns next (x1 first). The database of x0 to x257 is made with `options`.
-/// `loaded_before` (BLASTP): three queries, of which the first aligns x257 before the globin, so
-/// that its report loads x257, and x1 after it; the second aligns nothing; the third is as above.
 fn after_a_throw(
     name: &str,
     program: &str,
     options: &[&str],
     environment: &[(&str, &str)],
-    loaded_before: bool,
+    queries: ThrowQueries,
 ) -> std::process::Output {
     let dir = scratch(&format!("losat-throw-title-{name}"));
-    let nucleotide = matches!(program, "blastn" | "tblastx");
-    let letters = if program == "blastp" { "faa" } else { "fna" };
+    let nucleotide = matches!(program, "blastn" | "tblastn" | "tblastx");
+    let letters = match program {
+        "blastp" | "psiblast" | "tblastn" => "faa",
+        _ => "fna",
+    };
     let globin = second_record(&format!("multidb/mix2_q.{letters}"));
     let both = second_record(&format!("tchar/tc_qslotu.{letters}"));
     let query = dir.join("q.fa");
@@ -876,14 +888,17 @@ fn after_a_throw(
     let (stored, unit) = if nucleotide { ("fna", 3) } else { ("faa", 1) };
     let stored = second_record(&format!("tchar/tc_qslotu.{stored}"));
     let (x1, x257) = stored.split_at(80 * unit);
-    let text = if loaded_before {
+    let text = if queries == ThrowQueries::LoadedBefore {
         // x257 (70 residues), 60 of the globin, 40 of x1: their order by score. Then 40 letters
         // that align nothing.
         let first = format!("{}{}{}", &x257[..70], &globin[..60], &x1[..40]);
         let none = "VCIHKCETRVADRMYTYTHKRTVSTITKVHRFQEPRMDIQ";
         format!(">q1\n{first}\n>q2\n{none}\n>q3\n{globin}{both}\n")
     } else {
-        format!(">q1\n{globin}{both}\n>q2\n{globin}{both}\n")
+        let count = if queries == ThrowQueries::One { 1 } else { 2 };
+        (1..=count)
+            .map(|query| format!(">q{query}\n{globin}{both}\n"))
+            .collect()
     };
     std::fs::write(&query, text).unwrap();
     let subjects: Vec<(String, &str)> = (0..258)
@@ -924,18 +939,15 @@ fn after_a_throw(
     output
 }
 
-// No load reads x1 or x257, so the second batch's Seq-aligns read x1's title from the file again:
-// one post a batch, NCBI's counts (its 2.17.0 on 2026-12-27, on the databases of its makeblastdb),
-// and its document without a report. Of the programs whose report loads the subjects one by one,
-// BLASTX alone is left here: BLASTN, BLASTP and TBLASTX look no subject up, so no lookup throws.
+// The lookup of the globin throws after the batch's Seq-aligns posted x1's title: the post, the
+// exception in LOSAT's words, and a document without the batch's report, as NCBI BLAST+ 2.17.0 writes
+// them (ws, 2027-01-02).
 #[test]
-fn a_title_posts_in_each_batch_where_no_load_follows_a_throw() {
-    let output = after_a_throw("blastx", "blastx", &[], &[], false);
-    // The post, then the exception that leaves the batch's report out, in LOSAT's words.
-    let mut want = title_post("blastx", 20, "x1 postQ?QZP");
+fn a_title_posts_before_a_lookup_that_throws_tblastn() {
+    let output = after_a_throw("tblastn_one", "tblastn", &[], &[], ThrowQueries::One);
+    let mut want = title_post("tblastn", 20, "x1 postQ?QZP");
     let throw = "DB contains no accession info.";
-    want.extend_from_slice(format!("Error: [blastx] {throw}: {throw}\n\n").as_bytes());
-    let want = want.repeat(2);
+    want.extend_from_slice(format!("Error: [tblastn] {throw}: {throw}\n\n").as_bytes());
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
         String::from_utf8_lossy(&want)
@@ -943,25 +955,31 @@ fn a_title_posts_in_each_batch_where_no_load_follows_a_throw() {
     assert_eq!(output.stderr, want);
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "{\n\"BlastOutput2\": [\n,\n]\n}\n"
+        "{\n\"BlastOutput2\": [\n]\n}\n"
     );
     assert_eq!(output.status.code(), Some(0));
 }
 
 // LOSAT refuses the second read of x1's title where a load that it does not model may read a header
-// of its slot: where x1 has a parsed Seq-id, which the lookup of another subject's may read, and in
-// BLASTN, BLASTP and TBLASTX, which look no id up, so that no subject throws and the document shows
-// the title (NCBI, whose lookup throws: 2 posts in each).
+// of its slot: where x1 has a parsed Seq-id, which the lookup of another subject's may read, in
+// PSIBLAST and TBLASTN, and in BLASTN, BLASTP, BLASTX and TBLASTX, which look no id up, so that no
+// subject throws and the document shows the title (NCBI, whose lookup throws: 2 posts in each; in
+// BLASTX's databases without `multidb/pa` and `ids/noacc_v5`, where none throws, NCBI posts x1's
+// title 6 times, 2027-01-01).
 #[test]
 fn a_title_after_a_throw_is_refused_where_a_load_may_take_its_slot() {
     for (name, program, options, sequence) in [
-        ("parsed_blastp", "blastp", &["-parse_seqids"][..], 16),
+        ("blastp", "blastp", &[][..], 16),
+        ("parsed_blastp", "blastp", &["-parse_seqids"], 16),
+        ("blastx", "blastx", &[], 16),
         ("parsed_blastx", "blastx", &["-parse_seqids"], 16),
         ("blastn", "blastn", &[], 18),
         ("parsed_blastn", "blastn", &["-parse_seqids"], 18),
         ("tblastx", "tblastx", &[], 18),
+        ("psiblast", "psiblast", &[], 16),
+        ("tblastn", "tblastn", &[], 18),
     ] {
-        let output = after_a_throw(name, program, options, &[], false);
+        let output = after_a_throw(name, program, options, &[], ThrowQueries::Two);
         let refusal = NOT_MODELLED
             .replace("sequence 1 ", &format!("sequence {sequence} "))
             .replace("BLASTN", &program.to_uppercase());
@@ -991,7 +1009,7 @@ fn a_title_is_refused_after_a_load_of_the_block_before() {
         ("loaded", &[][..]),
         ("loaded_block", &[("LOSAT_X_BPQBLOCK", "100")]),
     ] {
-        let output = after_a_throw(name, "blastp", &[], environment, true);
+        let output = after_a_throw(name, "blastp", &[], environment, ThrowQueries::LoadedBefore);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             stderr.ends_with(&format!("Error: {refusal}\n")),
@@ -1217,19 +1235,23 @@ fn ten_loads_push_a_blob_out_whatever_sequences_have_their_ids_blastn() {
     }
 }
 
-// blastx writes the record of the sequence that the lookup of `dup` gives: LOSAT refuses its title
-// where a report or the prefetch loads it. NCBI 2.17.0 on 2026-12-27: 5 posts (outfmt 0), 3 (5) and
-// 2 (the table).
+// BLASTX writes and reads the aligned sequence's own record, not that of the sequence that the lookup
+// of its id `dup` gives (`x0`'s volume, with other letters and a title that posts): its title, its
+// identities, no post. NCBI writes the same where the aligned sequence has the id `duq`, which no
+// other has (2.17.0 on 2027-01-01), and the other record's with `dup` (5 posts in outfmt 0, 3 in 5
+// and 2 in the table, 2026-12-27).
 #[test]
-fn a_title_of_the_holder_that_blastx_writes_is_refused() {
+fn blastx_reads_the_title_of_its_own_hit_not_of_the_holder_of_its_id() {
     let own = |title: &str, letters| (title.to_string(), letters);
-    let refusal = NOT_MODELLED.replace("BLASTN", "BLASTX");
     let second = [own("y0 f", "GG"), own("dup cleanD", "HCDWNNHCWKDEWWHC")];
-    // The posts of the batch's prefetch come before the refusal.
-    for (outfmt, environment, count) in [
-        ("0", &[][..], 2),
-        ("5", &[], 2),
-        ("6", &[("PRE_FETCH_SEQS_LIMIT", "0")], 0),
+    for (outfmt, environment, written) in [
+        ("0", &[][..], ">dup cleanD\n"),
+        ("5", &[], "<Hit_def>cleanD</Hit_def>"),
+        (
+            "6 qseqid sseqid pident stitle",
+            &[("PRE_FETCH_SEQS_LIMIT", "0")],
+            "Q1\tdup\t100.000\tcleanD\n",
+        ),
     ] {
         let case = Case {
             program: "blastx",
@@ -1239,16 +1261,26 @@ fn a_title_of_the_holder_that_blastx_writes_is_refused() {
             subjects: vec![own("x0 f", "GG"), own("dup zeroQZQZP", "GG")],
             queries: vec!["CATTGTGATTGGAATAATCATTGTTGGAAAGATGAATGGTGGCATTGT".into()],
         };
-        let posts = (count, 17, "zeroQ?QZP");
-        let name = format!("written_{outfmt}");
-        check_two_volumes(&name, &case, &second, &[], posts, Some(&refusal));
+        let name = format!("losat-own-title-{}-{}", &outfmt[..1], std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let (query, list) = volumes(&dir, &case, &[&second]);
+        let output = case.search(&query, &list);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{outfmt}");
+        assert_eq!(output.status.code(), Some(0), "{outfmt}");
+        assert_eq!(stdout.matches(written).count(), 1, "{outfmt}:\n{stdout}");
+        assert!(!stdout.contains("zeroQ"), "{outfmt}:\n{stdout}");
     }
 }
 
 // A title of the sequence that a lookup gives is LOSAT's refusal only where a load reads it: the
 // archive of psiblast loads nothing but the subjects that its PSSM includes, and outfmt 15 nothing
-// after a `Hit` whose lookup throws (`gnl|PIG|abc`), without the prefetch. BLASTN's load is of the
-// aligned sequence (`placed`, without the prefetch), and no subject of its throws. NCBI 2.17.0 on 2026-12-27: no post, exit 0.
+// after a `Hit` whose lookup throws (`gnl|PIG|abc`), without the prefetch. NCBI 2.17.0 on 2026-12-27:
+// no post, exit 0. BLASTN's load is of the aligned sequence (`placed`, without the prefetch), and no
+// subject of its throws. BLASTX looks nothing up: both of its `Hit`s are written, with their own
+// titles, as NCBI writes them where the two sequences have the ids `gnl|PIH|abc` and `duq`
+// (2027-01-01).
 #[test]
 fn a_title_that_no_load_reads_is_not_refused() {
     let own = |title: &str, letters| (title.to_string(), letters);
@@ -1345,12 +1377,27 @@ fn a_title_that_no_load_reads_is_not_refused() {
         let output = thrown.search(&query, &list);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(0), "{program}: {stderr}");
-        let throws = program != "blastn";
-        assert_eq!(
-            stderr.contains("Object-id.str"),
-            throws,
-            "{program}: {stderr}"
-        );
+        if program == "blastx" {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let written: Vec<&str> = (stdout.lines().map(str::trim))
+                .filter(|line| line.starts_with("\"id\": ") || line.starts_with("\"title\": "))
+                .collect();
+            let hits = [
+                "\"id\": \"gnl|PIG|abc\",",
+                "\"title\": \"thr\"",
+                "\"id\": \"dup\",",
+                "\"title\": \"cleanD\"",
+            ];
+            assert_eq!(written, hits, "{program}");
+            assert_eq!(stderr, "", "{program}");
+        } else {
+            let throws = program != "blastn";
+            assert_eq!(
+                stderr.contains("Object-id.str"),
+                throws,
+                "{program}: {stderr}"
+            );
+        }
         assert!(!stderr.contains("stored title"), "{program}: {stderr}");
         assert!(!stderr.contains("Bad char"), "{program}: {stderr}");
     }
@@ -1424,7 +1471,8 @@ fn a_subject_that_the_scope_finds_as_a_query_loads_nothing() {
         let name = format!("found_title_{program}");
         check_two_volumes(&name, &case, &second, &["Q2 Q2"], posts(0), None);
     }
-    // The translated searches: a table that reads nothing of the subject.
+    // The translated searches: a table that reads nothing of the subject, which is its own record
+    // in BLASTX and TBLASTX whatever the scope finds.
     let (_, protein, genes) = SCOPED_TBLASTN.3;
     for (program, filler, aligned, rows) in [
         ("tblastx", "NNN", genes, &["Q1"; 6][..]),

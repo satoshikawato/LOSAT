@@ -235,8 +235,8 @@ impl DisplayIdSearch {
 // title (line RG item X7-2h, review RV2H-1 B2-1). One call of both, in every program:
 // - of a later batch's query: each format as its command line alone;
 // - of an earlier batch's query: outfmt 0 refuses it (kept case 2 of that item) with words that
-//   say so, not those of a query of the batch that reports it (BLASTN, BLASTP and TBLASTX write it as
-//   alone);
+//   say so, not those of a query of the batch that reports it (BLASTN, BLASTP, BLASTX and TBLASTX
+//   write it as alone);
 // - of several queries of one earlier batch, whose batches the run's scope does not tell: each
 //   format as its command line alone, outfmt 0 writing the sequence, as NCBI's description lines
 //   do: they ask the scope of the reporting batch, which holds none of them (LOSAT looks the id
@@ -261,8 +261,7 @@ fn a_display_id_of_another_batchs_query_beside_outfmt_5() {
             &[("lcl|qz earlier", false, true), ("lcl|qh", true, false)],
             PARSE,
             |argv| {
-                // BLASTN, BLASTP and TBLASTX look no display id up among the queries: the title is the
-                // hit's own.
+                // No display id is looked up among the queries: the title is the hit's own.
                 if shows_own_records(search.program) {
                     for formats in [["0", "5"], ["5", "0"]] {
                         assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
@@ -441,13 +440,13 @@ const PSIBLAST: DisplayIdSearch = DisplayIdSearch {
     pad: (b'X', 0),
 };
 
-/// BLASTN's, BLASTP's or TBLASTX's rows and outfmt 5 of the search `argv` of two queries, a hit of the
-/// one database sequence `id` (`DisplayIdSearch::judged_with`) and a later batch's query `later` that
-/// has its id,
-/// show that sequence with its own title and letters, and the later query with its own name and
-/// length.
+/// The rows and outfmt 5 of the search `argv`, BLASTN's, BLASTP's, BLASTX's or TBLASTX's, of two
+/// queries, a hit of the one database sequence `id` (`DisplayIdSearch::judged_with`) and a later
+/// batch's query `later` that has its id, show that sequence with its own title and letters, and
+/// the later query with its own name and length.
 fn assert_seq_align_id_shown_as_itself(argv: &[&str], id: &str) {
-    let letters = drawn(argv[1] != "blastp", 11);
+    let letters = drawn(!matches!(argv[1], "blastp" | "blastx"), 11);
+    let query_length = drawn(argv[1] != "blastp", 11).len().to_string();
     let length = letters.len().to_string();
     let own = OwnRecord::new(&format!("{id} database sequence"), &letters);
     assert_rows_show_their_records(argv, &[own], &[id]);
@@ -461,13 +460,9 @@ fn assert_seq_align_id_shown_as_itself(argv: &[&str], id: &str) {
             .collect()
     };
     assert_eq!(values("Hit_def"), ["database sequence"], "{id}");
-    assert_eq!(values("Hit_len"), [length.as_str()], "{id}");
+    assert_eq!(values("Hit_len"), [length], "{id}");
     assert_eq!(values("Iteration_query-def")[1..], ["later"], "{id}");
-    assert_eq!(
-        values("Iteration_query-len")[1..],
-        [length.as_str()],
-        "{id}"
-    );
+    assert_eq!(values("Iteration_query-len")[1..], [query_length], "{id}");
 }
 
 // A database sequence whose Seq-align id, its one id, is the id of a query of a later query batch
@@ -483,9 +478,10 @@ fn assert_seq_align_id_shown_as_itself(argv: &[&str], id: &str) {
 // format as its run alone (line RG item X7-2h, review RV2H-1 B2-1, F3i). Psiblast reads one query
 // a batch, and searches outfmt 0 and 6 apart from outfmt 5 (`api::run::search_groups`): its other
 // formats here are 15 and 16, whose reports keep one batch's scope; where its reporting query is
-// found weakly (`pir||KCPIR7`) the formats write or refuse as alone as well. BLASTN and
-// TBLASTX look no sequence up by its id: every format writes the database sequence itself, and the
-// later query is searched and written as itself (`assert_seq_align_id_shown_as_itself`).
+// found weakly (`pir||KCPIR7`) the formats write or refuse as alone as well. BLASTN, BLASTP,
+// BLASTX and TBLASTX look no sequence up by its id: every format writes the database sequence
+// itself, and the later query is searched and written as itself
+// (`assert_seq_align_id_shown_as_itself`).
 #[test]
 fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
     for search in DISPLAY_ID_SEARCHES.iter().chain([&PSIBLAST]) {
@@ -611,7 +607,7 @@ fn a_generated_id_of_a_later_batchs_query_beside_outfmt_5() {
 
 // A database sequence whose Seq-align id, `gb|AAQ00001|`, NCBI BLAST+'s scope matches weakly to
 // the ids of several queries read with `-parse_deflines` (two versions of it), in every program.
-// BLASTN, BLASTP and TBLASTX write the sequence itself in every format. In the others outfmt 5
+// BLASTN, BLASTP, BLASTX and TBLASTX write the sequence itself in every format. In TBLASTN outfmt 5
 // alone keeps the run's scope, which holds them all; the other formats alone keep one batch's scope
 // and write or refuse as that batch alone finds it (line RG item X7-2h, review RV2H-2 N2): both
 // versions in the reporting batch, one in it and one in an earlier batch (its one query), none

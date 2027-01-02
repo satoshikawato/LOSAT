@@ -117,11 +117,11 @@ impl Search {
     /// [`HspRecord::subject_id`](super::HspRecord::subject_id) of a subject record, made by the
     /// function that makes those (the first two columns of the default tabular report, `qaccver`
     /// and `saccver`). Three records have other ids: a database's sequence (the id of the
-    /// database's hit list); under `-parse_deflines`, except in BLASTN, BLASTP and TBLASTX, whose
-    /// rows show every subject as itself, a subject record whose id the search finds as a query's
-    /// with other contents (the rows show that query's id and length, as the command line's do);
-    /// and, under `-parse_deflines`, a query record whose ids repeat an earlier query's (the rows
-    /// show the earlier query's id, as the command line's do).
+    /// database's hit list); under `-parse_deflines`, except in BLASTN, BLASTP, BLASTX and TBLASTX,
+    /// whose rows show every subject as itself, a subject record whose id the search finds as a
+    /// query's with other contents (the rows show that query's id and length, as the command line's
+    /// do); and, under `-parse_deflines`, a query record whose ids repeat an earlier query's (the
+    /// rows show the earlier query's id, as the command line's do).
     pub fn record_id(&self, role: Role, record: &FastaRecord) -> Id {
         Id::new(&report_id(record, role, is_protein(self.program, role)))
     }

@@ -15,45 +15,37 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::SystemTime;
 
-use crate::ncbi_windows_paths::{canonical, ncbi_paths_on_windows};
+use crate::ncbi_windows_paths::ncbi_paths_on_windows;
+use crate::support::dbfiles::{listing, names_with};
+use crate::support::reports::in_losat_words;
+use crate::support::temp::{
+    empty_home, expected_losat_bytes, expected_losat_text, SYSTEM_WIDE_REGISTRY,
+};
+use crate::support::{
+    canonical, clean, copy_tree, crate_dir, fixture, losat, scratch, LosatCommand, TempPath,
+};
 
-mod temp_support;
 mod unix_socket_support;
-use temp_support::{empty_home, SYSTEM_WIDE_REGISTRY};
-
-const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
 const NUCL_FASTA: &[u8] = b">seq1\nATGCGTACGTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAG\n";
 const PROT_FASTA: &[u8] = b">prot1\nMKTLLLTLVVVTIVCLDLGYTLKGSQATQVVGGVTGVTGVTGVTGVTGVTGVTGVTGVTG\n";
 
-fn fresh_dir(name: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("losat-d23-self-log-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
+fn fresh_dir(name: &str) -> TempPath {
+    scratch(&format!("losat-d23-self-log-{name}"))
 }
 
 fn run_in(dir: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> Output {
-    let mut cmd = Command::new(BIN);
-    in_dir(&mut cmd, dir).args(args);
-    for (k, v) in extra_env {
-        cmd.env(k, v);
-    }
+    let mut cmd = losat();
+    in_dir(&mut cmd, dir).args(args).vars(extra_env);
     cmd.output().expect("failed to execute losat")
 }
 
 /// `command` (a run of LOSAT, or a program that starts it) with `dir` as its working folder and
-/// its home ([`empty_home`]), and with no NCBI or BLAST variable of the test's environment.
+/// its home ([`empty_home`]), and without the variables of the test's environment that
+/// [`clean`] takes out.
 fn in_dir<'a>(command: &'a mut Command, dir: &Path) -> &'a mut Command {
-    command
-        .current_dir(dir)
-        .env_remove("NCBI_CONFIG_PATH")
-        .env_remove("NCBI_DONT_USE_NCBIRC")
-        .env_remove("NCBI_DONT_USE_LOCAL_CONFIG")
-        .env_remove("BLAST_USAGE_REPORT")
-        .env_remove("BLASTDB");
-    empty_home(command, dir)
+    clean(command);
+    empty_home(command.current_dir(dir), dir)
 }
 
 fn snapshot(path: &Path) -> (Vec<u8>, SystemTime) {
@@ -423,8 +415,6 @@ fn search_programs_refuse_self_referencing_logfile() {
         "blastn -version -query ver_q.fa -logfile ver_q.fa failed: {}",
         String::from_utf8_lossy(&out_ver.stderr)
     );
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -820,8 +810,6 @@ fn tools_refuse_self_referencing_logfile() {
     );
     assert_eq!(out_dust_ok.status.code(), Some(0));
     assert!(dir.join("dust.log").exists());
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // Line WQA D26 round 1: a name that the run cannot open is the run's log, as NCBI writes it. The
@@ -1000,7 +988,6 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
         &["blastdbcmd", "-db", "nd", "-info", "-logfile", "nd.nhr"],
         "blastdbcmd -info nd.nhr",
     );
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // Line WQA D35 (WQA DECISIONS 62): the taxonomy files that a run looks for along its search path
@@ -1016,7 +1003,7 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
 #[test]
 fn taxonomy_files_that_the_run_looks_for_are_refused() {
     let dir = fresh_dir("d35-taxonomy");
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let tests = crate_dir().join("tests");
     let folder = dir.join("protdb");
     fs::create_dir_all(&folder).unwrap();
     for entry in fs::read_dir(tests.join("db_search/taxfilter")).unwrap() {
@@ -1133,7 +1120,6 @@ fn taxonomy_files_that_the_run_looks_for_are_refused() {
         with_btd, with_log,
         "-subject outfmt 6 std sscinames, -logfile {btd}"
     );
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // Line WQA D35, item E2: a `-db` search at `-outfmt` 8, 9, 11 and 12 loads no subject, so it looks
@@ -1144,7 +1130,7 @@ fn taxonomy_files_that_the_run_looks_for_are_refused() {
 #[test]
 fn a_log_named_as_the_taxonomy_names_is_written_where_the_search_loads_no_subject() {
     let dir = fresh_dir("d35e2-no-subject");
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let tests = crate_dir().join("tests");
     let folder = dir.join("protdb");
     fs::create_dir_all(&folder).unwrap();
     for entry in fs::read_dir(tests.join("db_search/taxfilter")).unwrap() {
@@ -1186,7 +1172,6 @@ fn a_log_named_as_the_taxonomy_names_is_written_where_the_search_loads_no_subjec
         assert_same_run(&named, &run("run.log"), &label);
         fs::remove_file(dir.join("taxdb.bti")).unwrap();
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // Line WQA D35, item E2: BLASTN's repeat search of `-filtering_db` looks no name up, so a
@@ -1195,7 +1180,7 @@ fn a_log_named_as_the_taxonomy_names_is_written_where_the_search_loads_no_subjec
 #[test]
 fn a_log_named_as_the_taxonomy_names_is_written_by_a_repeat_filtered_subject_search() {
     let dir = fresh_dir("d35e2-filtering-db");
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let tests = crate_dir().join("tests/db_search");
     let repeats = tests.join("x16_ntaxid");
     fs::copy(tests.join("x16_ntaxid_qwarn.fna"), dir.join("q.fna")).unwrap();
     let run = |log: &str| {
@@ -1205,7 +1190,6 @@ fn a_log_named_as_the_taxonomy_names_is_written_by_a_repeat_filtered_subject_sea
         run_in(&dir, &words, &[])
     };
     assert_same_run(&run("taxdb.bti"), &run("run.log"), "-filtering_db");
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // Line WQA D35 on D26's databases (WQA DECISIONS 62, 63): the taxonomy name database is looked
@@ -1217,7 +1201,7 @@ fn a_log_named_as_the_taxonomy_names_is_written_by_a_repeat_filtered_subject_sea
 #[test]
 fn taxonomy_name_database_follows_the_databases_whose_subjects_are_reported() {
     let dir = fresh_dir("d35-taxonomy-reported");
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let tests = crate_dir().join("tests");
     let folder = dir.join("protdb");
     fs::create_dir_all(&folder).unwrap();
     let copy_from = |from: &Path, keep: &dyn Fn(&str) -> bool| {
@@ -1501,7 +1485,6 @@ fn taxonomy_name_database_follows_the_databases_whose_subjects_are_reported() {
         &[&blastp_db[..], &["-outfmt", "13", "-out", "j"]].concat(),
         "blastp outfmt 13 -out j",
     );
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // Line WQA D35 (WQA DECISIONS 62, the native open trace): a run looks for
@@ -1512,7 +1495,7 @@ fn taxonomy_name_database_follows_the_databases_whose_subjects_are_reported() {
 #[test]
 fn taxonomy_tree_is_looked_for_only_for_the_run_s_own_taxonomy_filter() {
     let dir = fresh_dir("d35-taxonomy-tree");
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let tests = crate_dir().join("tests");
     let taxfilter = tests.join("db_search/taxfilter");
     let folder = dir.join("protdb");
     fs::create_dir_all(&folder).unwrap();
@@ -1653,7 +1636,6 @@ fn taxonomy_tree_is_looked_for_only_for_the_run_s_own_taxonomy_filter() {
         &["blastdbcmd", "-db", "protdb/tfp", "-entry", "all"],
         "blastdbcmd -entry all",
     );
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // Line WQA D26 item 7 (D19b review follow-up): the entries that `windowmasker -mk_counts
@@ -1733,8 +1715,6 @@ fn windowmasker_fa_list_entries_are_refused() {
         let out = run_in(&dir, &[&words[..], &more].concat(), &[]);
         assert_refused_and_unchanged(&out, &[(&dash, &before)], &format!("-mk_counts {more:?}"));
     }
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[cfg(unix)]
@@ -1808,8 +1788,6 @@ fn symlinks_and_hardlinks_to_inputs_are_refused() {
         &[],
     );
     assert_eq!(out_dir.status.code(), Some(0));
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1199-1201
@@ -1828,8 +1806,7 @@ fn a_logfile_whose_name_as_written_is_an_input_is_refused_where_the_tool_opens_i
     fs::create_dir_all(&cwd).unwrap();
     fs::create_dir_all(data.join("x")).unwrap();
     std::os::unix::fs::symlink("../data/x", cwd.join("link")).unwrap();
-    let profile =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/makeprofiledb/in/pc.smp");
+    let profile = crate_dir().join("tests/fixtures/makeprofiledb/in/pc.smp");
     fs::copy(&profile, cwd.join("a.smp")).unwrap();
     fs::copy(&profile, data.join("b.smp")).unwrap();
     fs::write(cwd.join("l.lst"), b"a.smp ../data/b.smp\n").unwrap();
@@ -1880,7 +1857,6 @@ fn a_logfile_whose_name_as_written_is_an_input_is_refused_where_the_tool_opens_i
     assert_eq!(out.status.code(), Some(0), "dustmasker: {stderr}");
     assert_eq!(snapshot(&input), before, "dustmasker changed its input");
     assert!(cwd.join("n.fa").exists(), "dustmasker made no log");
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:844-866
@@ -1891,8 +1867,7 @@ fn a_logfile_whose_name_as_written_is_an_input_is_refused_where_the_tool_opens_i
 #[test]
 fn a_logfile_that_only_the_argument_reader_finds_is_refused_where_it_is_an_input() {
     let dir = fresh_dir("reader-name");
-    let profile =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/makeprofiledb/in/pc.smp");
+    let profile = crate_dir().join("tests/fixtures/makeprofiledb/in/pc.smp");
     fs::copy(&profile, dir.join("b.smp")).unwrap();
     fs::write(dir.join("l.lst"), b"b.smp\n").unwrap();
     fs::write(dir.join("p.fa"), PROT_FASTA).unwrap();
@@ -1921,7 +1896,6 @@ fn a_logfile_that_only_the_argument_reader_finds_is_refused_where_it_is_an_input
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "{words}: {stderr}");
     assert_eq!(snapshot(&dir.join("p.fa")), before, "{words}");
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1199-1201
@@ -1935,8 +1909,7 @@ fn a_logfile_that_is_an_input_is_refused_below_a_folder_that_the_user_may_not_se
     let dir = fresh_dir("closed-above");
     let cwd = dir.join("top/cwd");
     fs::create_dir_all(&cwd).unwrap();
-    let profile =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/makeprofiledb/in/pc.smp");
+    let profile = crate_dir().join("tests/fixtures/makeprofiledb/in/pc.smp");
     fs::copy(&profile, cwd.join("b.smp")).unwrap();
     fs::write(cwd.join("l.lst"), b"b.smp\n").unwrap();
     fs::write(cwd.join("p.fa"), PROT_FASTA).unwrap();
@@ -1953,7 +1926,9 @@ fn a_logfile_that_is_an_input_is_refused_below_a_folder_that_the_user_may_not_se
         let before = snapshot(&input);
         let script = r#"cd top/cwd && chmod 0 ../../top && exec "$@""#;
         let mut run = Command::new("sh");
-        in_dir(&mut run, &dir).args(["-c", script, "sh", BIN]);
+        in_dir(&mut run, &dir)
+            .args(["-c", script, "sh"])
+            .arg(losat().get_program());
         let out = run.args(words.split(' ')).output().unwrap();
         let mut open = Command::new("chmod");
         assert!(open
@@ -1964,7 +1939,6 @@ fn a_logfile_that_is_an_input_is_refused_below_a_folder_that_the_user_may_not_se
             .success());
         assert_refused_and_unchanged(&out, &[(&input, &before)], words);
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1019-1034
@@ -2023,7 +1997,7 @@ fn a_logfile_that_is_one_of_the_split_input_names_is_refused() {
     };
     let out = run_in(&dir, &words("a -", "./-"), &[]);
     assert_refused_and_unchanged(&out, &[(&dash.0, &dash.1)], "-in 'a -' -logfile ./-");
-    let mut command = Command::new(BIN);
+    let mut command = losat();
     let out = in_dir(&mut command, &dir)
         .args(words("- a", "a"))
         .stdin(fs::File::open(&dash.0).unwrap())
@@ -2073,7 +2047,6 @@ fn a_logfile_that_is_one_of_the_split_input_names_is_refused() {
             assert_refused_and_unchanged(&run_in(&dir, &words, &[]), &[(&path, &before)], line);
         }
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:844-871
@@ -2135,7 +2108,6 @@ fn makeblastdb_sends_its_messages_to_the_logfile_of_the_application() {
             let _ = fs::remove_file(dir.join(name));
         }
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1146-1201
@@ -2166,26 +2138,21 @@ fn makeblastdb_opens_its_log_after_the_database_names() {
         );
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(status), "{words:?}: {stderr}");
-        let message = temp_support::expected_losat_bytes(message.as_bytes().to_vec());
+        let message = expected_losat_bytes(message.as_bytes().to_vec());
         if message.ends_with(b"\n") {
             assert_eq!(out.stderr, message, "{words:?}: {stderr}");
         } else {
             assert!(out.stderr.starts_with(&message), "{words:?}: {stderr}");
         }
         assert!(out.stdout.is_empty(), "{words:?}");
-        let files: Vec<_> = fs::read_dir(&dir)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name())
-            .collect();
-        assert_eq!(files, ["w.fa"], "{words:?}");
+        assert_eq!(names_with(&dir, ""), ["w.fa"], "{words:?}");
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// Copies NCBI's strategy exports of `tests/fixtures/strategy/import/ss/` and the databases that
 /// they name (`tests/db_search/<name>.*`) into `dir`, at the paths that the strategies name.
 fn strategy_inputs(dir: &Path, strategies: &[&str], databases: &[&str]) {
-    let engine = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let engine = crate_dir();
     let db_dir = dir.join("tests/db_search");
     fs::create_dir_all(&db_dir).unwrap();
     for entry in fs::read_dir(engine.join("tests/db_search")).unwrap() {
@@ -2389,19 +2356,16 @@ fn a_logfile_naming_what_an_imported_strategy_reads_is_refused() {
         String::from_utf8_lossy(&named.stderr)
     );
     assert!(!named.stdout.is_empty());
-    let mut cmd = Command::new(BIN);
-    cmd.current_dir(&dir)
-        .args([
-            "blastp",
-            "-import_search_strategy",
-            "-",
-            "-outfmt",
-            "6",
-            "-logfile",
-            "stdin.log",
-        ])
-        .env_remove("BLASTDB")
-        .env_remove("BLAST_USAGE_REPORT");
+    let mut cmd = losat();
+    cmd.current_dir(&dir).args([
+        "blastp",
+        "-import_search_strategy",
+        "-",
+        "-outfmt",
+        "6",
+        "-logfile",
+        "stdin.log",
+    ]);
     empty_home(&mut cmd, &dir);
     cmd.stdin(fs::File::open(dir.join("blastp.db.ss")).unwrap());
     let piped = cmd.output().unwrap();
@@ -2442,8 +2406,6 @@ fn a_logfile_naming_what_an_imported_strategy_reads_is_refused() {
     assert_eq!(at_db.stdout, other.stdout);
     let appended = fs::read(&pin).unwrap()[pin_before.len()..].to_vec();
     assert_eq!(appended, fs::read(dir.join("junk.log")).unwrap());
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// Line RG-F item F2f, fix round 1: a run that imports a strategy reads of its command line only
@@ -2567,7 +2529,6 @@ fn a_logfile_naming_what_a_strategy_run_ignores_is_not_refused() {
             "{label}: {log_name}"
         );
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// Line RG-F item F2f: the library API's inputs that its argv cannot name count as the command
@@ -2663,7 +2624,6 @@ fn the_library_apis_inputs_count_as_files_the_run_reads() {
         )
         .unwrap_or_else(|error| panic!("{query_name} {subject_name}: {error:?}"));
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // NCBI blast_formatter 2.17.0 (rv3/p-fifo, 2026-11-29): `-archive` read from a pipe with
@@ -2707,20 +2667,16 @@ fn a_blast_formatter_archive_from_a_pipe_is_read_by_the_run_with_a_logfile() {
     let report = ok(&["blast_formatter", "-archive", "a.asn", "-outfmt", "6"]);
     assert!(!report.is_empty());
     let archive = fs::read(dir.join("a.asn")).unwrap();
-    let mut cmd = Command::new(BIN);
-    cmd.current_dir(&dir)
-        .args([
-            "blast_formatter",
-            "-archive",
-            "/dev/stdin",
-            "-outfmt",
-            "6",
-            "-logfile",
-            "run.log",
-        ])
-        .env_remove("NCBI_CONFIG_PATH")
-        .env_remove("BLAST_USAGE_REPORT")
-        .env_remove("BLASTDB");
+    let mut cmd = losat();
+    cmd.current_dir(&dir).args([
+        "blast_formatter",
+        "-archive",
+        "/dev/stdin",
+        "-outfmt",
+        "6",
+        "-logfile",
+        "run.log",
+    ]);
     empty_home(&mut cmd, &dir);
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -2746,7 +2702,6 @@ fn a_blast_formatter_archive_from_a_pipe_is_read_by_the_run_with_a_logfile() {
             .contains("Invalid input format"),
         "run.log"
     );
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// The file that blastdb_aliastool leaves where `-logfile` names the GI list `list` that it
@@ -2881,8 +2836,7 @@ fn a_logfile_naming_the_converted_gi_list_gets_ncbis_bytes() {
     ];
     let mut files = Vec::new();
     for (row, words, list) in &rows {
-        let dir =
-            std::env::temp_dir().join(format!("losat-d26-converted-{row}-{}", std::process::id()));
+        let dir = scratch(&format!("losat-d26-converted-{row}"));
         let fresh = || {
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(dir.join("sub")).unwrap();
@@ -2914,7 +2868,6 @@ fn a_logfile_naming_the_converted_gi_list_gets_ncbis_bytes() {
         let file = fs::read(dir.join(list)).unwrap();
         assert_eq!(file, list_over_log(&written, &log), "{label}");
         files.push((*row, file));
-        let _ = fs::remove_dir_all(&dir);
     }
     // NCBI 2.17.0 (probe cases n5p, n7 of fix-d26/r8): the 12 bytes of the list over
     // "Converted 1 ", the rest of the line after them.
@@ -2934,7 +2887,6 @@ fn a_logfile_naming_the_converted_gi_list_gets_ncbis_bytes() {
             _ => {}
         }
     }
-    let _ = fs::remove_dir_all(&base);
 }
 
 #[test]
@@ -3043,7 +2995,6 @@ fn id_isam_half_pair_and_output_db_logfile_rules() {
             fs::read(copy.join(file)).unwrap() == log,
             "half4-entry {file}: the log is the file's bytes and the two lines"
         );
-        let _ = fs::remove_dir_all(&copy);
     }
 
     // Repeat filtering (`-filtering_db h4` with `h4.nsd` absent) runs (exit status 0, no
@@ -3159,24 +3110,19 @@ fn id_isam_half_pair_and_output_db_logfile_rules() {
             log,
         );
     }
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// `tests/fixtures/logfile_id_isam`: rows of NCBI BLAST+ 2.17.0 runs frozen with the databases of
 /// `db/` (README.md of the directory).
 fn id_isam_fixture() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/logfile_id_isam")
+    fixture("logfile_id_isam")
 }
 
 /// Builds the run directory of a row of `cases.tsv`: the files of `db/<form>/`, then the row's edits
 /// (`rm:<file>`, `add:<file>=<path under db/>`, `filt:<form>` = the database files of `db/<form>/` in
 /// `f/`, `frm:<file>` = delete `f/<file>`).
 fn prepare_id_isam_row(fix: &Path, form: &str, edits: &str, run: &Path) {
-    for entry in fs::read_dir(fix.join("db").join(form)).unwrap() {
-        let entry = entry.unwrap();
-        fs::copy(entry.path(), run.join(entry.file_name())).unwrap();
-    }
+    copy_tree(&fix.join("db").join(form), run);
     if edits == "-" {
         return;
     }
@@ -3201,25 +3147,6 @@ fn prepare_id_isam_row(fix: &Path, form: &str, edits: &str, run: &Path) {
             _ => panic!("unknown edit {edit}"),
         }
     }
-}
-
-/// Every file under `dir` (relative path, bytes), to see that a refused run changed nothing.
-fn id_isam_tree(dir: &Path) -> Vec<(String, Vec<u8>)> {
-    fn walk(base: &Path, at: &Path, out: &mut Vec<(String, Vec<u8>)>) {
-        for entry in fs::read_dir(at).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                walk(base, &path, out);
-            } else {
-                let rel = path.strip_prefix(base).unwrap().display().to_string();
-                out.push((rel, fs::read(&path).unwrap()));
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(dir, dir, &mut out);
-    out.sort();
-    out
 }
 
 /// D41 (WQA DECISIONS 78) against NCBI BLAST+ 2.17.0's frozen bytes. The log takes the name of an
@@ -3282,7 +3209,7 @@ fn id_isam_logfile_rows_equal_ncbi_or_are_refused() {
             }
         };
         for n in 1..=runs {
-            let before = id_isam_tree(&run);
+            let before = listing(&run);
             let out = run_in(&run, &words, &[]);
             let label = format!("{id} run {n}");
             match class {
@@ -3323,7 +3250,7 @@ fn id_isam_logfile_rows_equal_ncbi_or_are_refused() {
                     );
                     assert!(out.stdout.is_empty(), "{label}: standard output");
                     assert!(
-                        id_isam_tree(&run) == before,
+                        listing(&run) == before,
                         "{label}: the run directory changed"
                     );
                     refused += 1;
@@ -3343,7 +3270,6 @@ fn id_isam_logfile_rows_equal_ncbi_or_are_refused() {
                 other => panic!("{id}: unknown class {other}"),
             }
         }
-        let _ = fs::remove_dir_all(&dir);
     }
     // The count keeps a row dropped from the loop (or a changed header) from passing unseen.
     assert_eq!((same, refused, own), (38, 18, 4), "runs made");
@@ -3464,7 +3390,6 @@ fn a_logfile_that_a_directory_walk_or_the_default_database_reads_is_refused() {
         assert!(stdout.lines().any(|got| got == line), "{label}: {stdout}");
     }
     assert!(new.exists(), "{label}: T/new.pal was not made");
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // Where the program's reader ends the run (NCBI 2.17.0; an argument
@@ -3549,7 +3474,6 @@ fn a_logfile_of_a_command_line_that_the_reader_ends_is_the_run_s_log() {
         );
         assert_eq!(snapshot(&path), snap, "{args:?}");
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // `-dryrun` of a program that keeps NCBI's (NCBI 2.17.0)
@@ -3612,7 +3536,6 @@ fn a_logfile_of_a_dry_run_that_reads_nothing_is_the_run_s_log() {
         );
         assert_eq!(snapshot(&path), snap, "{args:?}");
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // A -gi_file_out that the reader (NCBI 2.17.0)
@@ -3626,15 +3549,9 @@ fn a_logfile_of_a_gi_file_out_that_cannot_be_made_is_the_run_s_log() {
     fs::create_dir_all(dir.join("d")).unwrap();
     // NCBI's bytes in LOSAT's words (`losat::wording`: LOSAT's version, the error lines without
     // NCBI's exception class and code), for the standard error and the log alike.
-    let losat_words = |ncbi: &[u8]| {
-        String::from_utf8(losat::wording::losat_output_bytes(ncbi).into_owned()).unwrap()
-    };
-    let g08 = losat_words(
-        &fs::read(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/blastdb_aliastool/ncbi/G08.err"),
-        )
-        .unwrap(),
+    let g08 = expected_losat_text(
+        fs::read_to_string(crate_dir().join("tests/fixtures/blastdb_aliastool/ncbi/G08.err"))
+            .unwrap(),
     );
     let help = "Use '-help' to print detailed descriptions of command line arguments\n";
     let (usage, rest) = g08.split_at(g08.find(help).unwrap() + help.len());
@@ -3669,12 +3586,11 @@ fn a_logfile_of_a_gi_file_out_that_cannot_be_made_is_the_run_s_log() {
             format!("1\n2\n3\nError: {message}\nError:  (CArgException::eNoFile) {message}\n");
         assert_eq!(
             String::from_utf8_lossy(&fs::read(dir.join("g.txt")).unwrap()),
-            losat_words(ncbi_log.as_bytes()),
+            expected_losat_text(ncbi_log),
             "{line:?}"
         );
         assert!(!dir.join("nodir").exists(), "{line:?}");
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // Configuration load ending the run (NCBI 2.17.0): a
@@ -3781,24 +3697,8 @@ fn a_logfile_of_a_run_that_its_configuration_load_ends_is_the_run_s_log() {
             String::from_utf8_lossy(&want),
             "{args:?}"
         );
-        let mut names: Vec<_> = fs::read_dir(&dir)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name())
-            .collect();
-        names.sort();
-        assert_eq!(names, ["X.pal", "d", "q.fa"], "{args:?}");
+        assert_eq!(names_with(&dir, ""), ["X.pal", "d", "q.fa"], "{args:?}");
     }
-    let _ = fs::remove_dir_all(&dir);
-}
-
-/// The names in `dir`, sorted.
-fn dir_names(dir: &Path) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    names.sort();
-    names
 }
 
 // Row D35-ARGSTOP (NCBI 2.17.0): a search that stops at an error of its options before it reads
@@ -3815,13 +3715,9 @@ fn dir_names(dir: &Path) -> Vec<String> {
 #[test]
 fn a_logfile_of_a_search_that_stops_at_its_options_is_the_run_s_log() {
     let dir = fresh_dir("d35-argstop");
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let tests = crate_dir().join("tests");
     let tfn = tests.join("db_search/taxfilter/tfn");
-    let frozen = |case: &str| {
-        temp_support::expected_losat_bytes(
-            fs::read(tests.join(format!("fixtures/{case}.err"))).unwrap(),
-        )
-    };
+    let frozen = |case: &str| in_losat_words(&tests.join(format!("fixtures/{case}.err")));
     let query = tests.join("db_search/taxfilter/q.fna");
     let window_masker: &[&str] = &["-taxids", "9606", "-window_masker_taxid", "562"];
     let nothing: &[u8] = b"";
@@ -3892,13 +3788,12 @@ fn a_logfile_of_a_search_that_stops_at_its_options_is_the_run_s_log() {
             let mut names = vec![log.to_string(), "q.fna".to_string()];
             names.sort();
             names.dedup();
-            assert_eq!(dir_names(&dir), names, "{label}");
+            assert_eq!(names_with(&dir, ""), names, "{label}");
             if !there {
                 fs::remove_file(dir.join(log)).unwrap();
             }
         }
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // Row D35-ORD0 (NCBI 2.17.0, I-D35f): `blastdbcmd` on a version 4 volume stops at the lookup of
@@ -3909,7 +3804,7 @@ fn a_logfile_of_a_search_that_stops_at_its_options_is_the_run_s_log() {
 #[test]
 fn a_logfile_of_blastdbcmd_stopped_at_ordinal_id_zero_is_the_run_s_log() {
     let dir = fresh_dir("d35-ord0");
-    let g4 = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist/g4");
+    let g4 = crate_dir().join("tests/db_search/idlist/g4");
     let g4 = g4.to_str().unwrap();
     let ord0 = "gnl|BL_ORD_ID|0";
     let want = "Error: [blastdbcmd] Invalid choice selection: NCBI-General::Object-id.str \
@@ -3946,7 +3841,7 @@ fn a_logfile_of_blastdbcmd_stopped_at_ordinal_id_zero_is_the_run_s_log() {
             want,
             "{args:?}"
         );
-        assert_eq!(dir_names(&dir), ["ids.txt", "taxdb.bti"], "{args:?}");
+        assert_eq!(names_with(&dir, ""), ["ids.txt", "taxdb.bti"], "{args:?}");
         fs::remove_file(dir.join("taxdb.bti")).unwrap();
     }
     fs::write(dir.join("ids.txt"), format!("{ord0}\nP20106\n")).unwrap();
@@ -3986,8 +3881,11 @@ fn a_logfile_of_blastdbcmd_stopped_at_ordinal_id_zero_is_the_run_s_log() {
         &[],
     );
     assert_refused_and_unchanged(&out, &[], "-get_dups, a skipped line: -logfile taxdb.bti");
-    assert_eq!(dir_names(&dir), ["ids.txt"], "-get_dups, a skipped line");
-    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(
+        names_with(&dir, ""),
+        ["ids.txt"],
+        "-get_dups, a skipped line"
+    );
 }
 
 /// A small program of the system that, run with these arguments and given these bytes on its
@@ -4171,7 +4069,6 @@ fn a_running_executable_as_the_alias_file_is_read_as_its_open_to_write_says() {
     }
     drop(stdin);
     let _ = running.wait();
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // RL4 item access-one-form (review S54 of #2036, finding I2): the `-logfile` check asks whether
@@ -4198,9 +4095,8 @@ fn a_new_alias_file_is_read_as_the_open_with_the_run_s_capabilities_says() {
     let sub = dir.join("sub");
     fs::create_dir_all(&sub).unwrap();
     fs::set_permissions(&sub, fs::Permissions::from_mode(0o555)).unwrap();
-    let remove = || {
+    let restore = || {
         let _ = fs::set_permissions(&sub, fs::Permissions::from_mode(0o755));
-        let _ = fs::remove_dir_all(&dir);
     };
     // Linux's version (`major.minor...`): `faccessat2` came in 5.8.
     let has_faccessat2 = fs::read_to_string("/proc/sys/kernel/osrelease").is_ok_and(|release| {
@@ -4210,7 +4106,7 @@ fn a_new_alias_file_is_read_as_the_open_with_the_run_s_capabilities_says() {
     });
     if !has_faccessat2 {
         eprintln!("Linux older than 5.8 (no faccessat2): skipped");
-        remove();
+        restore();
         return;
     }
     let keeps_caps = Command::new("unshare")
@@ -4222,7 +4118,7 @@ fn a_new_alias_file_is_read_as_the_open_with_the_run_s_capabilities_says() {
         .is_ok_and(|status| status.success());
     if !keeps_caps {
         eprintln!("unshare makes no user namespace that keeps its capabilities here: skipped");
-        remove();
+        restore();
         return;
     }
     // `-dblist_file` names databases that the run opens only through the alias file that it
@@ -4259,11 +4155,11 @@ fn a_new_alias_file_is_read_as_the_open_with_the_run_s_capabilities_says() {
     let mut command = Command::new("unshare");
     in_dir(&mut command, &dir)
         .args(KEEPS_CAPS)
-        .arg(BIN)
+        .arg(losat().get_program())
         .args(words);
     let (refused_there, said) = refused(command.output().expect("failed to execute unshare"));
     assert!(refused_there, "in the namespace: {said}");
-    remove();
+    restore();
 }
 
 // RL4 item access-one-form (review 1, finding 5): the `-logfile` check asks whether the run's
@@ -4308,5 +4204,4 @@ fn an_alias_file_that_is_a_socket_is_not_written_and_its_list_is_not_read() {
         log.contains("BLASTDB alias file creation failed"),
         "the log appended to rcdb.nin: {log:?}"
     );
-    let _ = fs::remove_dir_all(&dir);
 }

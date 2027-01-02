@@ -24,25 +24,13 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-mod temp_support;
-use temp_support::{unique_dir, TempPath};
-
-/// The binary with no `LOSAT_*` variable that chooses a code path (`LOSAT_BLASTX_WORKER_LOG`
-/// stays, as in `blastn_db_search.rs`).
-fn losat() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command
-}
+use crate::support::reports::in_losat_words;
+use crate::support::{crate_dir, fixture, losat, scratch, test_file, TempPath};
 
 /// A temporary directory of its own (the tests of this file run in parallel), removed with what is
-/// in it when the value is dropped.
+/// in it when the value is dropped, kept when the test panics.
 fn temp_dir(tag: &str) -> TempPath {
-    unique_dir(&format!("losat-parse-deflines-subject-{tag}"))
+    scratch(&format!("losat-parse-deflines-subject-{tag}"))
 }
 
 const NUCLEOTIDES: &str =
@@ -1104,13 +1092,7 @@ fn blastx_reads_its_query_before_the_search_as_the_search_does() {
         let (status, stdout, stderr) = search(&bad_gi, "5", threads, Some("1"));
         let frozen = |extension: &str| {
             // NCBI's bytes in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
-            let bytes = std::fs::read(
-                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .join("tests/fixtures/outfmt16")
-                    .join(format!("prescan_badgi_blastx_5.{extension}")),
-            )
-            .unwrap();
-            losat::wording::losat_output_bytes(&bytes).into_owned()
+            in_losat_words(&fixture("outfmt16").join(format!("prescan_badgi_blastx_5.{extension}")))
         };
         let code = String::from_utf8(frozen("rc")).unwrap();
         assert_eq!(
@@ -1134,7 +1116,7 @@ fn blastx_reads_its_query_before_the_search_as_the_search_does() {
 // own; the search of all queries writes the same.
 #[test]
 fn blastp_query_anchored_writes_a_record_that_is_the_query_and_the_subject() {
-    let of1 = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/of1");
+    let of1 = test_file("db_search/of1");
     let dir = temp_dir("anchored-blocks");
     let first = std::fs::read_to_string(of1.join("qa.fa")).unwrap();
     let record = std::fs::read_to_string(of1.join("selfseg3.fa")).unwrap();
@@ -1183,7 +1165,7 @@ fn blastp_query_anchored_writes_a_record_that_is_the_query_and_the_subject() {
 /// A run of `losat ARGS` in the fixture directory `tests/db_search/of1`: the exit status, the
 /// standard output and the standard error.
 fn of1_run(args: &[&str]) -> (i32, String, String) {
-    let of1 = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/of1");
+    let of1 = test_file("db_search/of1");
     let output = losat().current_dir(&of1).args(args).output().unwrap();
     (
         output.status.code().unwrap_or(-1),
@@ -1202,7 +1184,7 @@ fn of1_run(args: &[&str]) -> (i32, String, String) {
 #[test]
 fn blastn_writes_a_subject_that_repeats_the_query_as_a_sequence_of_its_own() {
     let dir = temp_dir("blastn_repeated_record");
-    let of1 = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/of1");
+    let of1 = test_file("db_search/of1");
     let text = std::fs::read_to_string(of1.join("bself.fa")).unwrap();
     assert_eq!(text.matches("bself").count(), 1);
     let renamed = dir.path().join("bself.fa");
@@ -1258,7 +1240,7 @@ fn blastn_writes_a_subject_that_repeats_the_query_as_a_sequence_of_its_own() {
 // `db.x7.pdf0.{bn,bx,tx}.*`), where the query's id is another.
 #[test]
 fn blastn_blastx_and_tblastx_write_a_database_sequence_named_as_a_query() {
-    let frozen = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/db_search");
+    let frozen = fixture("db_search");
     // The query's section of a report of outfmt 0, without the names of the database.
     let section = |report: &str| {
         let start = report.find("Query= ").expect("the query's section");
@@ -1338,7 +1320,7 @@ fn blastn_blastx_and_tblastx_write_a_database_sequence_named_as_a_query() {
 #[test]
 fn tblastx_writes_a_subject_that_repeats_the_query_as_a_sequence_of_its_own() {
     let dir = temp_dir("tblastx_repeated_record");
-    let of1 = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/of1");
+    let of1 = test_file("db_search/of1");
     let itself: &[&str] = &["-subject", "txself.fa"];
     let rep2: &[&str] = &["-subject", "txrep2.fa", "-subject_loc", "301-600"];
     let first: &[&str] = &[rep2, &["-query_loc", "1-300"]].concat();
@@ -1409,7 +1391,7 @@ fn tblastx_writes_a_subject_that_repeats_the_query_as_a_sequence_of_its_own() {
 /// 2026-12-31, BLASTN 2027-01-01), the ids then put back.
 #[test]
 fn two_subjects_whose_ids_match_are_two_hits_of_their_own_letters() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = crate_dir();
     for (program, options) in [
         ("blastn", &["-task", "blastn", "-dust", "no"][..]),
         ("tblastx", &["-seg", "no"][..]),
@@ -1428,13 +1410,11 @@ fn two_subjects_whose_ids_match_are_two_hits_of_their_own_letters() {
                     .unwrap();
                 assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{case}");
                 assert_eq!(output.status.code(), Some(0), "{case}");
-                let frozen = root.join(format!("tests/fixtures/outfmt16/{case}.out"));
+                let frozen = fixture("outfmt16").join(format!("{case}.out"));
                 // NCBI's bytes in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
                 assert_eq!(
                     String::from_utf8_lossy(&output.stdout),
-                    String::from_utf8_lossy(&losat::wording::losat_output_bytes(
-                        &std::fs::read(frozen).unwrap()
-                    )),
+                    String::from_utf8_lossy(&in_losat_words(&frozen)),
                     "{case}"
                 );
             }
@@ -1450,7 +1430,7 @@ fn two_subjects_whose_ids_match_are_two_hits_of_their_own_letters() {
 #[test]
 fn deltablast_save_last_pssm_reads_the_found_querys_letters() {
     let dir = temp_dir("deltablast_save_last_pssm_x7");
-    let tests_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let tests_dir = crate_dir().join("tests");
     let pssm_path = dir.path().join("out.pssm");
     let output = losat()
         .current_dir(&tests_dir)
@@ -1557,7 +1537,7 @@ fn block_from(report: &str, first: &str) -> String {
 fn kept_lcase_search(program: &str, subject: &Path, outfmt: &str) -> Command {
     let mut command = losat();
     command
-        .current_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests"))
+        .current_dir(crate_dir().join("tests"))
         .args([
             program,
             "-query",
@@ -1771,7 +1751,7 @@ fn the_messages_of_a_query_read_past_its_earlier_record_are_in_ncbi_s_order() {
 /// The rows are NCBI BLAST+ 2.17.0's.
 #[test]
 fn deltablast_subject_set_rows_show_each_records_parsed_ids_for_each_query() {
-    let tests_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let tests_dir = crate_dir().join("tests");
     let dir = temp_dir("deltablast_set_ids");
     let letters: String =
         std::fs::read_to_string(tests_dir.join("db_search/x76/qpp_weak_unver_2.faa"))
@@ -1832,7 +1812,7 @@ fn deltablast_subject_set_rows_show_each_records_parsed_ids_for_each_query() {
 /// none. The rows are NCBI BLAST+ 2.17.0's.
 #[test]
 fn deltablast_subject_set_with_a_found_subject_and_two_queries_writes_ncbis_rows() {
-    let tests_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let tests_dir = crate_dir().join("tests");
     let dir = temp_dir("deltablast_set_found");
     let fixtures = tests_dir.join("db_search/x76");
     let letters = |text: &str| -> String { text.lines().skip(1).collect() };

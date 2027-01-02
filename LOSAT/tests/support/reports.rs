@@ -47,6 +47,32 @@ pub fn merged_in_file(command: &mut Command, path: &Path) -> (Option<i32>, Vec<u
     (status.code(), std::fs::read(path).unwrap())
 }
 
+/// NCBI's stop of the run where a lookup reads a database without an accession table (LOSAT's
+/// words).
+pub const NO_ACCESSION_STOP: &[u8] = b"LOSAT database error: DB contains no accession info.\n";
+
+/// NCBI BLAST+ 2.17.0's post of the title `w1 fam\xE9one` of `tc_v5` (`program`'s prefix; in
+/// LOSAT's words where they differ).
+pub fn w1_title_post(program: &str) -> Vec<u8> {
+    let mut post = format!("Error: (803.7) [{program}] Blast-def-line-set.E.title\n").into_bytes();
+    post.extend_from_slice(b"Bad char [0xE9] in string at byte 18\nw1 fam\xe9one\n");
+    post
+}
+
+/// NCBI BLAST+ 2.17.0's posts of the titles `f00 fam\xE9` to `f05 fam\xE9` of `tc_fam5`'s family
+/// A, as a batch's Seq-aligns read them in `program`.
+pub fn fam5_title_posts(program: &str) -> Vec<u8> {
+    let mut posts = Vec::new();
+    for oid in 0..6 {
+        let post = format!("Error: (803.7) [{program}] Blast-def-line-set.E.title\n");
+        posts.extend_from_slice(post.as_bytes());
+        posts.extend_from_slice(b"Bad char [0xE9] in string at byte 16\n");
+        posts.extend_from_slice(format!("f{oid:02} fam").as_bytes());
+        posts.extend_from_slice(b"\xe9\n");
+    }
+    posts
+}
+
 /// The letters of made nucleotide queries ([`many_records`]).
 pub const NUCLEOTIDES: &str = "ACGT";
 /// The letters of made protein queries ([`many_records`]).

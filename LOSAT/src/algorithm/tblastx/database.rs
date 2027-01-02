@@ -482,7 +482,8 @@ impl TblastxDatabase {
             .with_mask(crate::algorithm::common::db_mask_search::SearchMask::of(
                 mask,
             ))
-            .with_hard_starts(mask.and_then(|m| m.translated_starts().cloned())))
+            .with_hard_starts(mask.and_then(|m| m.translated_starts().cloned()))
+            .with_ascending_scans(mask.is_some_and(|m| m.translated_scans_ascend())))
     }
 }
 

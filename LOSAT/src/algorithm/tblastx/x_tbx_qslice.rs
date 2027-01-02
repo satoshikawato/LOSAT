@@ -678,6 +678,7 @@ impl<M: TbxScore> XPairPar<M> {
         let mut b = XPendBatch::new(BATCH);
 
         let seq_ranges = x_unit_seq_ranges(&chunk);
+        let ranges = XUnitRanges::new(inp, unit.f, &chunk);
         for slice in &group.slices {
             let sub = &slice.lookup;
             if sub.longest_chain <= 0 {
@@ -695,8 +696,9 @@ impl<M: TbxScore> XPairPar<M> {
                     .offset_pairs
                     .resize(offset_pairs_len, OffsetPair::default());
             }
-            // Initialize `scan_range` to range index 0, start offset, and last word position.
-            let mut scan_range: [i32; 3] = [0, seq_ranges[0].0, seq_ranges[0].1 - wordsize];
+            // Every slice scans the chunk from its start.
+            let mut ranges = ranges;
+            let mut scan_range = ranges.next_range();
             // Scan batches until the current subject offset advances past the end bound.
             while scan_range[1] <= scan_range[2] {
                 let prev_scan_left = scan_range[1];
@@ -712,6 +714,9 @@ impl<M: TbxScore> XPairPar<M> {
                 if hits == 0 && scan_range[1] == prev_scan_left {
                     // The reference's safety guard (`word_finder::scan_next_hits`).
                     break;
+                }
+                if scan_range[1] > scan_range[2] {
+                    scan_range = ranges.next_range();
                 }
                 let diag_ptr = scratch.diag.as_mut_ptr();
                 let offset_pairs_ptr = scratch.offset_pairs.as_ptr();

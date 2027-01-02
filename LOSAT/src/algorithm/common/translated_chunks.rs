@@ -102,19 +102,14 @@ pub(crate) fn unmasked_translated_chunks(frame_length: usize) -> Vec<TranslatedC
 // both mask copies enter masked_ranges before BlastSeqBlkSetSeqRanges.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:211-215
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/masksubj.inl:51-59
-fn translated_scan_ranges(
-    subject: &[u8],
-    frame: i8,
-    frame_length: usize,
-    negative_first_length: usize,
-    mask_lowercase: bool,
-) -> Vec<(i32, i32)> {
-    if !mask_lowercase || !subject.iter().any(u8::is_ascii_lowercase) {
-        return vec![(0, frame_length as i32)];
-    }
+/// The ranges in bases of a nucleotide subject with `-lcase_masking`, as NCBI holds them: the
+/// complement of its lower-case runs, each run taken once per strand, so an inverted range lies
+/// between the two; `None` for a subject without a lower-case letter. Their starts and ends never
+/// go down.
+pub(crate) fn lower_case_ranges(subject: &[u8]) -> Option<Vec<(i32, i32)>> {
+    let mut index = subject.iter().position(u8::is_ascii_lowercase)?;
     let mut nucleotide_ranges = Vec::new();
     let mut left = 0;
-    let mut index = 0;
     while index < subject.len() {
         if subject[index].is_ascii_lowercase() {
             let start = index;
@@ -131,7 +126,7 @@ fn translated_scan_ranges(
         }
     }
     nucleotide_ranges.push((left as i32, subject.len() as i32));
-    translated_frame_ranges(&nucleotide_ranges, frame, negative_first_length)
+    Some(nucleotide_ranges)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:814-830 and :79
@@ -177,20 +172,14 @@ pub(crate) fn translated_chunk_scan_ranges(
     negative_first_length: usize,
     mask_lowercase: bool,
 ) -> Result<Vec<(TranslatedChunk, Vec<(i32, i32)>)>> {
-    let soft_masked = mask_lowercase && subject.iter().any(u8::is_ascii_lowercase);
-    if !soft_masked {
+    let masked = mask_lowercase.then(|| lower_case_ranges(subject)).flatten();
+    let Some(nucleotide_ranges) = masked else {
         return unmasked_translated_chunks(frame_length)
             .into_iter()
             .map(|chunk| Ok((chunk, vec![(0, i32::try_from(chunk.length)?)])))
             .collect();
-    }
-    let frame_ranges = translated_scan_ranges(
-        subject,
-        frame,
-        frame_length,
-        negative_first_length,
-        mask_lowercase,
-    );
+    };
+    let frame_ranges = translated_frame_ranges(&nucleotide_ranges, frame, negative_first_length);
     soft_chunk_scan_ranges(&frame_ranges, frame_length)
 }
 

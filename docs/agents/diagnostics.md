@@ -568,26 +568,6 @@ and the default word size 3 is faster
 (x0.60-0.74); the Owner accepted that exchange on 2026-11-15 (Ready for review on pull request
 #1165, which named that as the answer).
 
-`LOSAT_X_SEEDBUCKET` was in the block of the round 3-4 set and was left out when the set became
-the default: it numbered the lookup hits of one chunk scan in a 32-bit counter, exact only up to
-2^32 hits per scan, which a query and a subject of a few megabases pass. It now numbers the hits
-per flush, which is exact for any number of hits, and joined the set on 2026-10-12. It graduated
-on 2026-10-22 (see its entry below): its rule, now without a variable, acts on the TBLASTX
-searches that the PAIRPAR unit path leaves to the scan loop and whose
-diagonal table has at least 2^21 cells (a query of 524 kb or more): a query of 0.9-1.05,
-1.8-2.1, 3.6-4.2 or 7.2-8.4 Mb against a subject longer than the table's spare cells
-(`x_pair_par.rs` `guard`), and on threaded Wasm also a subject of more than one chunk (more than
-15 Mb) at more than one thread. Measured there on 2026-10-12 (alternating pairs with and without
-the switch, the same output in every run; Linux x86_64 with a 36 MiB L3, node 26 for Wasm), as
-time with the switch over time without. On a quiet machine: a 1.0 Mb query against 1.0 Mb (the
-smallest table it acts on, 8 MiB) at 8 threads 0.84-1.12 natively (median 0.88 of five pairs) and
-0.77-0.98 on threaded Wasm, at one thread 0.85-1.09 natively (median 0.99) and 0.79-0.96 on
-serial Wasm; a 1.0 Mb query against 5.0 Mb 0.99 and 1.08 (native, 8 threads); a 2.0 Mb query
-against 5.0 Mb (16 MiB table) 0.62 and 0.67. With other work on the machine the scan order slows
-down more than the bucketed one: most pairs at 1.0 Mb were then between 0.40 and 0.89, single
-ones up to 1.44. A 0.6 Mb query against a 15.1 Mb subject on threaded Wasm with a 4 GiB memory:
-0.76 and 0.85 (loaded machine). The Wasm memory reaches the same size with and without it.
-
 `LOSAT_X_PAIRLUT` and `LOSAT_X_HSPINPLACE` were added after the default changed, as switches
 that were off unless set, and joined the set on 2026-10-12. Both lower the memory of TBLASTX:
 the unit path (PAIRPAR) then builds only the tables it scans with, and the HSP list
@@ -1363,27 +1343,9 @@ Same values, faster computation:
   `[X_SHADOW] BXLUT` line went (the unit tests still compare the two builders field by field).
 - BXSCAN (graduated 2026-10-22; no variable, no `LOSAT_X_BXSCANSHADOW`; always on) blastx seed loop reads the
   scanner's per-thread offset-pair buffer in place instead of a fresh buffer and a copy per subject
-  (`blastx/x_seed_scan.rs`); not in the diagnostic stages, where the reference `word_finder` runs (BLASTX has
-  no bucketed order: its seed loop is the scan-order one). The shadow and its `[X_SHADOW] BXSCAN` and
-  `[X_SHADOW] BXHITBF` lines went; the unit tests still compare the direct loop with `word_finder`.
-- SEEDBUCKET (graduated 2026-10-22; no variable, no `LOSAT_X_SEEDBUCKETSHADOW`; class conditional,
-  the name stays in `GRADUATED` for the reach table; it was in the strict set since 2026-10-12)
-  TBLASTX two-hit stage: hits buffered per diagonal range and processed range by range, HSPs
-  restored to scan order (`tblastx/x_seed_bucket.rs`). The rule stays: only for diagonal tables of
-  at least `LOSAT_X_SEEDBUCKET_MIN_CELLS` cells (default 2^21) and never in a traced or debugged
-  run; the fallback is the scan-order loop (`scan_chunk_plain`). It acts only where the PAIRPAR unit
-  path leaves a batch to the scan loop. Tuning (variables that stay): `LOSAT_X_SEEDBUCKET_MIN_CELLS`,
-  `LOSAT_X_SEEDBUCKET_CELLS` (cells per bucket), `LOSAT_X_SEEDBUCKET_BUDGET` (hits per flush;
-  values above 2^31 are read as 2^31, and memory, 12 bytes per hit reserved up front, limits a
-  real setting long before that). A test that needs the bucketed order on a small input sets
-  `LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS=1` (a gate of the unit path, which sends the batch to the scan
-  loop) and `LOSAT_X_SEEDBUCKET_MIN_CELLS=0`, and checks `[X_STATS] PAIRPAR units=0`. With `LOSAT_X_STATS=1` the line
-  `[X_STATS] SEEDBUCKET bucketed_scans=... flushes=...` tells how many scans ran in the bucketed
-  order (`LOSAT/tests/tblastx_seed_bucket.rs` uses it). The shadow (HSP lists and the whole
-  diagonal table compared with the scan-order loop on every chunk) went with the variable. BLASTX
-  keeps the scan-order loop: an opt-in
-  bucketed order for BLASTX (blastx_ap 8.4 -> 8.7 s, no gain measured) and its shadow were
-  removed, and SEEDBUCKET acts on TBLASTX only.
+  (`blastx/x_seed_scan.rs`); not in the diagnostic stages, where the reference `word_finder` runs.
+  The shadow and its `[X_SHADOW] BXSCAN` and `[X_SHADOW] BXHITBF` lines went; the unit tests still
+  compare the direct loop with `word_finder`.
 
 Rebuilding less:
 
@@ -7890,9 +7852,9 @@ Scheduling (each value computed by one thread with the original function; order 
   reference's sort and merge in the reference order (`tblastx/x_pair_par.rs`, exactness argument in
   its header). The rule stays, per batch, in this order (`decide`): the reference frame loop runs
   ("fallback: gate") with the trace, debug, diagnostics and chunk switches
-  (`LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS`, `LOSAT_TBLASTX_PARALLEL_CHUNKS` at 2+ threads, threaded Wasm
-  with a subject of more than one chunk), for `-window_size 0`, for a lower-case subject under
-  `-lcase_masking` and for a masked `-db` (`-db_soft_mask`, `-db_hard_mask`); then ("fallback:
+  (`LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS`, `LOSAT_TBLASTX_PARALLEL_CHUNKS` at 2+ threads), for `-window_size 0`, for a masked `-db` with
+  soft masks out of order or overlapping hard ones, and for a masked search with a `-threshold`
+  beyond `Int4` (`only_the_frame_loop` in `blast_engine/batch_setup.rs`); then ("fallback:
   guard") when `slack` (diagonal table size minus query length) plus twice the longest subject chunk
   reaches 2^29 (only with `-window_size` near 2^29). Otherwise the units run, at every thread
   count and query length (until #2451 a cost rule, with the switches of PAIRPARGATE and PAIRPARN1,

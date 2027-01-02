@@ -146,15 +146,15 @@ fn a_hard_masked_frame_lists_its_chunks_cut_at_the_frame() {
         )
         .collect::<Vec<_>>()
     };
-    let calls = x_db_mask_calls(&ranges, true, &frames[1], &frames);
+    let calls = x_mask_calls(&ranges, true, &frames[1], &frames);
     assert_eq!(calls[1].0.length, 270, "the frame's ranges end one past it");
     let mut state = SubjectSplitState::listed(399, &calls);
     assert_eq!(chunks(&mut state), [(0, 100, 100), (130, 269, 100)]);
-    let calls = x_db_mask_calls(&ranges, true, &frames[3], &frames);
+    let calls = x_mask_calls(&ranges, true, &frames[3], &frames);
     let mut state = SubjectSplitState::listed(400, &calls);
     assert_eq!(chunks(&mut state), [(0, 270, 100), (300, 100, 100)]);
     // With soft masks the frame's chunk is the whole frame, scanned in its ranges.
-    let calls = x_db_mask_calls(&ranges, false, &frames[0], &frames);
+    let calls = x_mask_calls(&ranges, false, &frames[0], &frames);
     assert_eq!(calls.len(), 1);
     assert_eq!((calls[0].0.offset, calls[0].0.length), (0, 400));
     assert_eq!(calls[0].1, [(0, 100), (130, 400)]);
@@ -1186,4 +1186,23 @@ fn unreadable_subjects_meet_the_average_length_check_first() {
     let oid0 = subject_setup_checks(Subjects::Unreadable, &numbers(0, 0), "TBLASTX")
         .expect_err("the read of OID 0's length fails");
     assert!(oid0.is::<SubjectsUnreadable>());
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-500 and
+// c++/src/algo/blast/core/masksubj.inl:43-58
+// The start of a chunk's scan: the first range where it holds a word, else the one word at its
+// left, or from the next range on where that word passes the letters; past the end without one.
+#[test]
+fn the_first_scan_range_is_raised_to_one_word() {
+    let start = |ranges: &[(i32, i32)], letters| x_first_scan_range(ranges, 3, letters);
+    assert_eq!(start(&[(0, 10)], 10), [0, 0, 7]);
+    assert_eq!(start(&[(4, 7), (8, 20)], 20), [0, 4, 4]);
+    for right in [2, 4, 6] {
+        assert_eq!(start(&[(4, right), (8, 20)], 20), [0, 4, 4], "{right}");
+    }
+    // The word ends with the letters, and then passes them.
+    assert_eq!(start(&[(4, 5), (8, 20)], 7), [0, 4, 4]);
+    assert_eq!(start(&[(5, 6), (2, 4), (2, 7)], 7), [2, 2, 4]);
+    let [_, from, to] = start(&[(5, 6), (6, 7)], 7);
+    assert!(from > to);
 }

@@ -109,6 +109,7 @@ fn batched_extensions_equal_scan_unit() {
             failure: &crate::algorithm::tblastx::subjects::XReadFailure::new(),
             passed: None,
             subject_besthit: false,
+            masks: XMasks::None,
         };
         // A table that units before filled, every other pair of cases near the limit of its offset;
         // the reference scan of a unit starts on a fresh one.

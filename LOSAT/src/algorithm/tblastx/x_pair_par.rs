@@ -99,6 +99,34 @@
 //!    (`get_ungapped_hsp_list`, chunk merge, frame append and sort) is the reference's code on the
 //!    same input.
 //!
+//! # Masked subjects (`XMasks`)
+//!
+//! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:221-311,478-483
+//! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-500
+//! Hard masks cut a frame into the chunks between them (`SubjectSplitState::listed`), each scanned
+//! whole. Items 1-4 speak of one chunk and of the D after it, so they hold as they stand.
+//!
+//! Soft masks keep the chunks of the whole frame and give each the ranges it scans
+//! (`x_unit_calls`); a chunk without a range is not searched. An extension reads the chunk's
+//! letters, masked or not, in both paths (item 1). Item 2 holds per range. Item 3 needs two facts:
+//! - Fewer hits: the scan gives a subset of the unmasked chunk's hits. Every distance in item 3 is
+//!   one between any two hits on two raw diagonals of a cell, or between such a hit and the end of
+//!   an extension, so it holds for every subset.
+//! - No step back: the subject offsets of a chunk's hits never fall. The ranges of `-lcase_masking`
+//!   rise (`lower_case_ranges`); those of a `-db` do for masks in the order of their start, and
+//!   other masks are a gate (`batch_setup::only_the_frame_loop`).
+//!
+//! A chunk's first range is scanned at its left even where it holds no word
+//! (`word_finder::x_first_scan_range`). Each hit of that word is the first of its cell in the
+//! chunk (two hits at one s lie less than 2^k diagonals apart), so it starts no extension and
+//! leaves `last_hit = s + D`, flag 0. Then:
+//! - the next range can start at the same left, and the word is scanned again: each of its hits has
+//!   diff 0, an overlap, which changes nothing;
+//! - the word can run past the chunk's last letter into the frame's next ones, which only the
+//!   reference reads. No later range of the chunk holds a word then, and the next D passes the
+//!   value left (item 3, stale values), so the chunk has no init HSP and no later one sees the
+//!   difference: the units leave the word out.
+//!
 //! Contexts of a multi-query batch are taken in at most `X_MAX_GROUPS` contiguous groups (without
 //! LOSAT_X_TBXFEWGROUPS, one context per group for one query). A group is one unit: inside it the diagonals of its contexts
 //! share unit cells exactly as reference cells without aliasing, and items 1-4 apply to its
@@ -220,6 +248,7 @@
 use super::*;
 use crate::algorithm::common::x_context_table::XContextTable;
 use crate::algorithm::common::x_key_walk::KeyTable;
+use crate::algorithm::tblastx::blast_aascan::determine_scanning_offsets;
 use crate::algorithm::tblastx::blast_gapalign::get_ungapped_hsp_list_into;
 use crate::algorithm::tblastx::lookup::x_pair_lut::{XPairLutGroup, XPairLutQuery};
 use crate::algorithm::tblastx::lookup::{BackboneCell, BlastAaLookupTable, AA_HITS_PER_CELL};
@@ -781,9 +810,8 @@ pub(super) struct XBatch<'a, M: TbxScore = Blosum62Score> {
     pub query_length: i32,
     pub diag_array_size: i32,
     pub subjects: crate::algorithm::tblastx::subjects::Subjects<'a>,
-    /// A trace, debug or diagnostics switch is on, the subject has lower-case letters with
-    /// `-lcase_masking`, the `-db` is masked (`-db_soft_mask`, `-db_hard_mask`), or the word finder
-    /// is the one-hit one (`-window_size 0`): they exist only in the reference loop.
+    /// Only the reference loop can search the batch (`batch_setup::only_the_frame_loop`): a trace,
+    /// debug or diagnostics switch, the one-hit word finder, or masks whose scans go back.
     pub reference_loop: bool,
     /// LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS or the parallel-chunk path is on.
     pub chunk_switches: bool,
@@ -926,28 +954,6 @@ impl XLutBatch {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:246-250
-// `chunk_switches` of the batch before the lookup build: the expression in `search_query_batch`
-// (`use_parallel_chunks`, which reads the thread request, two switches and the subject lengths
-// only) or'ed with `use_serial_scan_chunks`, as `seed_tables::scan_tables` passes it to `prepare`.
-// `prepare` decides again with `search_query_batch`'s own value and stops the run if the two
-// decisions differ for a batch with direct groups.
-fn early_chunk_switches(
-    requested_parallel: bool,
-    use_serial_scan_chunks: bool,
-    subjects: crate::algorithm::tblastx::subjects::Subjects<'_>,
-) -> bool {
-    let use_parallel_chunks = requested_parallel
-        && !use_serial_scan_chunks
-        && (std::env::var_os("LOSAT_TBLASTX_PARALLEL_CHUNKS").is_some()
-            || (cfg!(all(target_arch = "wasm32", feature = "wasm-threads"))
-                && tblastx_estimated_subject_chunk_work_items(
-                    subjects.longest_and_total().0,
-                    tblastx_max_dbseq_len_for_run(),
-                ) > 1));
-    use_serial_scan_chunks || use_parallel_chunks
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:93-97
 // Dispatch point 0 (per batch, at the lookup build): when the unit path will run for the batch,
 // the tables its units scan with are built here, one per context group, from the reference query
@@ -1012,11 +1018,8 @@ fn lut_direct<M: TbxScore>(e: &XLutEarly<'_, M>) -> Option<XLutBatch> {
         diag_array_size,
         subjects: e.subjects,
         reference_loop: e.reference_loop,
-        chunk_switches: early_chunk_switches(
-            e.requested_parallel,
-            e.use_serial_scan_chunks,
-            e.subjects,
-        ),
+        chunk_switches: e.use_serial_scan_chunks
+            || tblastx_parallel_chunks(e.requested_parallel, e.use_serial_scan_chunks),
     };
     if decide(&gates) != XDecision::Units {
         return None;
@@ -1292,6 +1295,48 @@ pub(super) struct XSubject<'a> {
     /// `-subject_besthit`: each frame's list is filtered after each chunk's merge
     /// (`frame_subject_besthit`).
     pub subject_besthit: bool,
+    /// The chunks or the scan ranges the subject's masks give.
+    pub masks: XMasks<'a>,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:221-311 (`s_GetNextSubjectChunk`:
+// the chunks of a hard-masked frame, or the ranges each chunk scans with soft masks)
+/// What the masks of a subject change for its units, by subject frame (`x_unit_calls`).
+#[derive(Clone, Copy, Default)]
+pub(super) enum XMasks<'a> {
+    /// No masks: each chunk of the whole frame, scanned whole.
+    #[default]
+    None,
+    /// Soft masks: the chunks of the whole frame that have ranges, each with its ranges.
+    Soft(&'a [MaskCalls]),
+    /// Hard masks: the frame's chunks, each scanned whole (`SubjectSplitState::listed`).
+    Hard(&'a [MaskCalls]),
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:816-831 and
+// c++/src/algo/blast/core/blast_util.c:438-453 (`BLAST_GetAllTranslations`)
+// A frame one letter shorter than its strand's first one takes that one's ranges, so its last range
+// can end on the NULLB after the frame. No lookup word holds a NULLB (a threshold that lets one is
+// a gate, `batch_setup::only_the_frame_loop`), so the range cut at the chunk's end has the same hits.
+/// The chunks of every preliminary frame of a masked subject with its ranges in bases `ranges`
+/// (`x_mask_calls`), each range cut at its chunk's end: the letters a unit scans are the chunk's.
+pub(super) fn x_unit_calls(
+    ranges: &[(i32, i32)],
+    hard: bool,
+    frames: &[OwnedFrame],
+) -> Vec<MaskCalls> {
+    frames
+        .iter()
+        .map(|frame| {
+            let mut calls = x_mask_calls(ranges, hard, frame, frames);
+            for (chunk, ranges) in &mut calls {
+                for range in ranges {
+                    range.1 = range.1.min(chunk.length as i32);
+                }
+            }
+            calls
+        })
+        .collect()
 }
 
 impl<'a> XSubject<'a> {
@@ -1882,9 +1927,66 @@ fn x_unit_width(group: &XGroup, chunk: &SubjectChunk) -> usize {
     x_unit_span(group) + chunk.length
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:259-310 and
+// c++/src/algo/blast/core/masksubj.inl:43-58
+/// The scan ranges of a unit, in the chunk's coordinates: the whole chunk, or with soft masks the
+/// chunk's ranges. The unit scans them one at a time (`next_range`), and every scan call gets a list
+/// of one range (`x_unit_seq_ranges`): NCBI takes the step to the next range inside the scan call,
+/// which put the list and that step into the function that holds the hit loop and the extensions and
+/// took registers there (the key table of the extensions' walks was read from the stack at every
+/// letter: 1.6 % more instructions in that function, without any mask). The hits and their order are
+/// NCBI's; only a batch of hits ends with its range.
+#[derive(Clone, Copy)]
+struct XUnitRanges<'a> {
+    soft: Option<&'a [(i32, i32)]>,
+    letters: usize,
+    wordsize: i32,
+    /// NCBI's `scan_range` at the start of the range given last; `None` before the first.
+    at: Option<[i32; 3]>,
+}
+
+impl<'a> XUnitRanges<'a> {
+    /// The ranges of a unit on `chunk` of the subject frame `f`.
+    #[inline(never)]
+    fn new(inp: &XSubject<'a>, f: usize, chunk: &SubjectChunk) -> Self {
+        let soft = match inp.masks {
+            XMasks::Soft(calls) => {
+                Some(x_soft_chunk(&calls[f], chunk).expect("a chunk with units has scan ranges"))
+            }
+            _ => None,
+        };
+        Self {
+            soft,
+            letters: chunk.length,
+            wordsize: inp.wordsize,
+            at: None,
+        }
+    }
+
+    /// The `scan_range` of the next range that holds a word, as the only range of a list (index 0):
+    /// the first one as `x_first_scan_range` starts the scan, the later ones by NCBI's step. Its
+    /// start is past its last word when no range is left. Out of line (no NCBI counterpart: code
+    /// placement only, see the type).
+    #[inline(never)]
+    fn next_range(&mut self) -> [i32; 3] {
+        let whole = [(0, self.letters as i32)];
+        let ranges = self.soft.unwrap_or(&whole);
+        let at = match self.at {
+            None => x_first_scan_range(ranges, self.wordsize, self.letters),
+            Some([index, _, last]) => {
+                let mut at = [index, last + 1, last];
+                determine_scanning_offsets(ranges, self.wordsize, self.wordsize, &mut at);
+                at
+            }
+        };
+        self.at = Some(at);
+        [0, at[1], at[2]]
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:281-308
-/// The scan ranges of a unit on `chunk`, in the chunk's coordinates: the unit path searches no
-/// masked subject, so the one range is the chunk.
+/// The list of ranges a scan call of a unit on `chunk` gets: one range. The call reads the list's
+/// length only, as `scan_range` stands on its one entry (`XUnitRanges::next_range`).
 #[inline(always)]
 fn x_unit_seq_ranges(chunk: &SubjectChunk) -> [(i32, i32); 1] {
     [(0, chunk.length as i32)]
@@ -2414,7 +2516,10 @@ impl<M: TbxScore> XPairPar<M> {
         units.clear();
         units.reserve(frames * self.x_group_count());
         for (f, s_frame) in inp.s_frames_preliminary.iter().enumerate() {
-            let mut split_state = SubjectSplitState::new(s_frame.aa_len);
+            let mut split_state = match inp.masks {
+                XMasks::Hard(calls) => SubjectSplitState::listed(s_frame.aa_len, &calls[f]),
+                _ => SubjectSplitState::new(s_frame.aa_len),
+            };
             loop {
                 match split_state.next_chunk(max_dbseq_len, DBSEQ_CHUNK_OVERLAP) {
                     SubjectChunkStatus::Done => break,
@@ -2427,6 +2532,13 @@ impl<M: TbxScore> XPairPar<M> {
                 // (`word_finder::begin_chunk_scan`).
                 if chunk.length < inp.wordsize as usize {
                     continue;
+                }
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-483
+                // A chunk without a soft range is not searched (SUBJECT_SPLIT_NO_RANGE).
+                if let XMasks::Soft(calls) = inp.masks {
+                    if x_soft_chunk(&calls[f], chunk).is_none() {
+                        continue;
+                    }
                 }
                 let first = self.x_unit(inp, f, k, *chunk, 0);
                 for g in 0..self.x_group_count() {
@@ -2632,6 +2744,7 @@ impl<M: TbxScore> XPairPar<M> {
         };
         let cells = XUnmasked::of(h.x_unit_lo(q_min), 0);
         let seq_ranges = x_unit_seq_ranges(&chunk);
+        let ranges = XUnitRanges::new(inp, unit0.f, &chunk);
         for (unit, sink) in chunk_units.iter().zip(sinks.iter_mut()) {
             for table in with_entries(unit.g) {
                 // NCBI sizes the offset array from the table it scans (c++/src/algo/blast/core/lookup_wrap.c:264-266).
@@ -2643,8 +2756,9 @@ impl<M: TbxScore> XPairPar<M> {
                         .offset_pairs
                         .resize(offset_pairs_len, OffsetPair::default());
                 }
-                // Initialize `scan_range` to range index 0, start offset, and last word position.
-                let mut scan_range: [i32; 3] = [0, seq_ranges[0].0, seq_ranges[0].1 - wordsize];
+                // Every table scans the chunk from its start.
+                let mut ranges = ranges;
+                let mut scan_range = ranges.next_range();
                 // Scan batches until the current subject offset advances past the end bound.
                 while scan_range[1] <= scan_range[2] {
                     if !x_unit_batch::<S, XNoProbe, XUnmasked, _, false, false, 0>(
@@ -2662,6 +2776,9 @@ impl<M: TbxScore> XPairPar<M> {
                     ) {
                         // The reference's safety guard (`word_finder::scan_next_hits`).
                         break;
+                    }
+                    if scan_range[1] > scan_range[2] {
+                        scan_range = ranges.next_range();
                     }
                 }
             }
@@ -3337,8 +3454,8 @@ impl<M: TbxScore> XPairPar<M> {
         let cells = C::of(h.x_unit_lo(group.q_min), mask);
 
         let seq_ranges = x_unit_seq_ranges(&chunk);
-        // Initialize `scan_range` to range index 0, start offset, and last word position.
-        let mut scan_range: [i32; 3] = [0, seq_ranges[0].0, seq_ranges[0].1 - wordsize];
+        let mut ranges = XUnitRanges::new(inp, unit.f, &chunk);
+        let mut scan_range = ranges.next_range();
         // Scan batches until the current subject offset advances past the end bound.
         while scan_range[1] <= scan_range[2] {
             // One batch per call (`x_unit_batch`: its own function on wasm32 only).
@@ -3357,6 +3474,9 @@ impl<M: TbxScore> XPairPar<M> {
             ) {
                 // The reference's safety guard (`word_finder::scan_next_hits`).
                 break;
+            }
+            if scan_range[1] > scan_range[2] {
+                scan_range = ranges.next_range();
             }
         }
         probe.unit_end();

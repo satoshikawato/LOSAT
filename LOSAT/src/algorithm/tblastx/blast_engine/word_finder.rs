@@ -1,12 +1,12 @@
 //! The word finder of TBLASTX's frame loop: `scan_chunk` scans one chunk of a subject frame with
 //! `scan_chunk_one_hit` (`-window_size 0`, or a negative window, which only an imported search
-//! strategy can carry: `WideOffset`), `scan_chunk_plain` (the port of NCBI's two-hit loop) or
-//! `scan_chunk_bucketed` (SEEDBUCKET's order of the same hits). Each starts the chunk with
-//! `begin_chunk_scan` and ends it with `finish_chunk_scan`; the two two-hit scans scan with
-//! `scan_next_hits` and run the two-hit test and extension of each hit with `two_hit_one_hit`. They
-//! read the subject's values (`WordFinderCx`: the batch's, with the subject's own `cutoff_scores`
-//! where NCBI computes the statistics of each subject), the subject frame's (`FrameCx`) and the
-//! chunk's (`ChunkCx`).
+//! strategy can carry: `WideOffset`), `scan_chunk_one_word` (the chunks shorter than a word of a
+//! `-db_hard_mask` subject with overlapping masks) or `scan_chunk_plain` (the port of NCBI's two-hit
+//! loop). Each ends the chunk with `finish_chunk_scan`, and the one-hit and two-hit scans start it
+//! with `begin_chunk_scan`; the two-hit scan makes its scan calls with `scan_next_hits` and runs the
+//! two-hit test and extension of each hit with `two_hit_one_hit`. They read the subject's values
+//! (`WordFinderCx`: the batch's, with the subject's own `cutoff_scores` where NCBI computes the
+//! statistics of each subject), the subject frame's (`FrameCx`) and the chunk's (`ChunkCx`).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:440-619
 //! (`s_BlastAaWordFinder_TwoHit`: the scan :502-507, the hit loop :509-608, `Blast_ExtendWordExit`
@@ -19,8 +19,7 @@
 //! ranges). The frame loop (`frame_chunks::search_subject_frames`) calls `scan_chunk` for each
 //! chunk. The helpers are the statements the scans have in common, in their order; each scan keeps
 //! what only it does (plain: the `-lcase_masking` ranges, which the one-hit scan also reads, the
-//! order check and the scan dump; bucketed: the buckets and their flushes; one-hit: its loop) and
-//! the order in which it calls them.
+//! order check and the scan dump; one-hit: its loop) and the order in which it calls them.
 
 use super::{
     adjust_tblastx_chunk_subject_offsets, advance_tblastx_diag_offset, atomic_max_i32,
@@ -180,7 +179,7 @@ impl WideOffset {
 /// `collect_hsp_saving_stats`), and the frame (`s_f_idx`, `s_frame`, its letters with and without
 /// the sentinels, and its `-lcase_masking` chunks with their ranges, `None` without lower-case
 /// letters). It also carries the subject's `WordFinderCx` (`cx`: the batch's, with the subject's
-/// `cutoff_scores`), which the four chunk scans read through it.
+/// `cutoff_scores`), which the chunk scans read through it.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:805-812 (the subject frame of
 /// the frame loop of `s_BlastSearchEngineCore`).
@@ -189,9 +188,7 @@ pub(super) struct FrameCx<'a> {
     // batch's, or their copy with the subject's own `cutoff_scores`) through this field, a
     // pointer loaded from the frame, as the closures they were made from read `word_finder_cx`
     // through their captures. Given as a parameter of its own (`&WordFinderCx`, which LLVM knows
-    // nothing writes during the call), its fields were held in registers across the scan loops,
-    // and the bucketed order spilled a register in its push loop: +0.85 % instructions on its
-    // frame-loop run, -0.32 % this way (callgrind n1, SW7 tx-6).
+    // nothing writes during the call), its fields would be held in registers across the scan loops.
     // The tx-5 helpers (`begin_chunk_scan`, `scan_next_hits`, `two_hit_one_hit`,
     // `finish_chunk_scan`) still take `cx` as a parameter; every caller passes `frame.cx`.
     pub(super) cx: &'a WordFinderCx<'a>,
@@ -211,9 +208,9 @@ pub(super) struct FrameCx<'a> {
     pub(super) x_hard_start: bool,
 }
 
-/// The chunk's values a hit reads, made once per chunk by each two-hit scan before its scan: the
-/// chunk, its letters, whether its extensions take the sentinel walks (LOSAT_X_TBXUNGAPSENT), the
-/// diagonal offset (fixed during the chunk's scan: only `begin_chunk_scan`, for a chunk shorter
+/// The chunk's values a hit reads, made once per chunk by the two-hit scan before its scan calls:
+/// the chunk, its letters, whether its extensions take the sentinel walks (LOSAT_X_TBXUNGAPSENT),
+/// the diagonal offset (fixed during the chunk's scan: only `begin_chunk_scan`, for a chunk shorter
 /// than a word, and `finish_chunk_scan` advance it), and the scores of the search's matrix.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:473 (the diagonal
@@ -318,9 +315,8 @@ pub(super) fn begin_chunk_scan<'s>(
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:502-507 (`scansub` in the scan
 /// loop of `s_BlastAaWordFinder_TwoHit`).
-// `#[inline(always)]` (SW7 DECISIONS 5): out of line, the scan it calls left the bucketed order
-// (`scan_chunk_bucketed`, then a closure), which inlines it: +0.36 % on its frame-loop run
-// (callgrind n1, SW7 tx-5).
+// `#[inline(always)]` (SW7 DECISIONS 5): the scan belongs to the loop of `scan_chunk_plain`, its
+// only caller, which is compiled once for each `S`.
 #[inline(always)]
 pub(super) fn scan_next_hits(
     cx: &WordFinderCx<'_>,
@@ -411,17 +407,15 @@ pub(super) fn scan_next_hits(
 /// new hit or is extended with the last one; an extension updates the cell, and its HSP is
 /// returned when it meets the context's cutoff (the caller saves it). The diagnostics, the
 /// HSP-saving statistics (`stats`), LOSAT_TIMING's clock and the HSP trace count on the way.
-/// `scan_chunk_plain` runs it on the hits in scan order and `scan_chunk_bucketed` bucket by bucket:
-/// it reads and writes only the hit's cell, the sequences and the matrix, so both orders give each
-/// diagonal the same sequence of states.
+/// `scan_chunk_plain` runs it on the hits in scan order. It reads and writes only the hit's cell,
+/// the sequences and the matrix.
 ///
 /// Callers pass `frame.cx` as `cx`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516-607 (the body of the hit
 /// loop of `s_BlastAaWordFinder_TwoHit`, :440-619; `s_BlastAaExtendTwoHit`, :1089)
-// `#[inline(always)]` (SW7 DECISIONS 5): without it the three call sites of each `S` (plain's hit
-// loop, the two flushes) call it out of line, and the frame-loop runs rose by up to +50.2 %
-// (callgrind n1, SW7 tx-5: 46 instructions a hit instead of 21); with it none rises.
+// `#[inline(always)]` (SW7 DECISIONS 5): called out of line, a hit takes 46 instructions instead of
+// 21 (callgrind n1, SW7 tx-5).
 #[inline(always)]
 pub(super) fn two_hit_one_hit<S: TbxScore>(
     cx: &WordFinderCx<'_>,
@@ -599,17 +593,16 @@ pub(super) fn two_hit_one_hit<S: TbxScore>(
         // A first hit before the chunk (its `last_hit + wordsize` below 0: a range of masks stored
         // out of order starts before the chunk) reads the frame's letters around the chunk as
         // NCBI's extension does (`extend_hit_two_hit_outside`); a chunk without soft masks has
-        // none. A word past the chunk's last letter (a first range raised to one word at its left,
-        // aa_ungapped.c:495-500) is never extended: it is the chunk's first word scanned, so it
-        // starts its diagonal (the cells of the chunks and subjects before lie a window or more
-        // behind it), and every later word of the chunk starts at least a word before the chunk's
-        // end, before it on that diagonal.
+        // none. So does a word past the chunk's last letter. A first range raised to one word at its
+        // left (aa_ungapped.c:495-500) gives none that is extended: it is the chunk's first word
+        // scanned, so it starts its diagonal (the cells of the chunks and subjects before lie a
+        // window or more behind it), and every later word of the chunk starts at least a word before
+        // the chunk's end, before it on that diagonal. A range that ends on the NULLB after the
+        // frame gives one where the lookup table holds every word (a threshold beyond `Int4`,
+        // `batch_setup::only_the_frame_loop`).
         let s_left_off = last_hit.wrapping_add(wordsize);
-        debug_assert!(
-            subject_offset as i32 + wordsize <= chunk.length as i32,
-            "a word past the chunk's last letter is never a second hit"
-        );
         let (hsp_q_u, hsp_qe_u, hsp_s, hsp_se, score, right_extend, s_last_off) = if s_left_off < 0
+            || subject_offset as i32 + wordsize > chunk.length as i32
         {
             crate::algorithm::tblastx::extension::extend_hit_two_hit_outside(
                 sc,
@@ -902,11 +895,51 @@ where
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-500
+/// Where the two-hit word finder starts the scan of a chunk with the ranges `seq_ranges` (at least
+/// one): the first range's index, its start offset and its last word's start offset, for the
+/// `letters` letters the scan may read. A first range shorter than a word is raised to the one word
+/// at its left (`x_raised_scan_range`).
+#[inline(always)]
+pub(super) fn x_first_scan_range(
+    seq_ranges: &[(i32, i32)],
+    wordsize: i32,
+    letters: usize,
+) -> [i32; 3] {
+    let (left, right) = seq_ranges[0];
+    if right - wordsize < left {
+        return x_raised_scan_range(seq_ranges, wordsize, letters);
+    }
+    [0, left, right - wordsize]
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:499-500,
+// c++/src/algo/blast/core/blast_util.c:1098-1101,
+// c++/src/algo/blast/core/blast_stat.c:1559-1575 and
+// c++/src/algo/blast/core/masksubj.inl:50-58
+// A first range raised to one word on the last letters of a frame's last chunk gives a word that
+// holds the frame's closing NULLB (and NCBI's next byte of its buffer of the six frames), whose
+// scores are BLAST_SCORE_MIN: no lookup word holds it, so NCBI's scan finds no hit there and goes
+// on with the later ranges. That word alone is not scanned here; the scan goes on from the next
+// range as NCBI's does. On a chunk that is not the frame's last the word holds the frame's next
+// letters: the frame loop reads them (`x_soft_scan_letters`), and the units, whose letters end with
+// the chunk, leave the word out (module doc of x_pair_par.rs, item 2).
+/// `x_first_scan_range` of a first range shorter than a word.
+#[cold]
+#[inline(never)]
+fn x_raised_scan_range(seq_ranges: &[(i32, i32)], wordsize: i32, letters: usize) -> [i32; 3] {
+    let left = seq_ranges[0].0;
+    let mut scan_range = [0, left, left];
+    if left + wordsize > letters as i32 {
+        scan_range[1] += 1;
+        determine_scanning_offsets(seq_ranges, wordsize, wordsize, &mut scan_range);
+    }
+    scan_range
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:502-516
 // This function is the reference loop: the port of the C loop above. The dispatcher
-// `scan_chunk` below chooses between it, `scan_chunk_bucketed` and `scan_chunk_one_hit`.
-// The chunk's start and end are shared by the three scans; the scan calls and the per-hit body by
-// the two two-hit scans.
+// `scan_chunk` below chooses between it, `scan_chunk_one_hit` and `scan_chunk_one_word`.
 /// Scans `chunk` of the frame with NCBI's two-hit word finder, the hits of each scan call in scan
 /// order, and returns the chunk's HSP list. The `-lcase_masking` ranges (`FrameCx::x_soft_calls`,
 /// which the one-hit scan also reads), the order check and the scan dump (LOSAT_DEBUG_SCAN_SOFF)
@@ -1009,26 +1042,9 @@ fn scan_chunk_plain<S: TbxScore>(
         if seq_ranges.is_empty() {
             continue;
         }
-        // Initialize `scan_range` to the first range's index, start offset, and last word start offset.
-        let mut scan_range: [i32; 3] = [0, seq_ranges[0].0, seq_ranges[0].1 - wordsize];
-        // Clamp the scan end up to the scan start when the first range is shorter than a word.
-        // (aa_ungapped.c:499-500: only a masked subject's first range can be so short.)
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1098-1101,
-        // c++/src/algo/blast/core/blast_stat.c:1559-1575 and
-        // c++/src/algo/blast/core/masksubj.inl:50-58
-        // A first range raised to one word on the last letters of a frame's last chunk gives a
-        // word that holds the frame's closing NULLB (and NCBI's next byte of its buffer of the
-        // six frames), whose scores are BLAST_SCORE_MIN: no lookup word holds it, so NCBI's scan
-        // finds no hit there and goes on with the later ranges. That word alone is not scanned
-        // here; the scan goes on from the next range as NCBI's does. (On a chunk that is not
-        // the frame's last the word lies in the scan's letters, `x_soft_scan_letters`.)
-        if x_soft.is_some() && scan_range[2] < scan_range[1] {
-            scan_range[2] = scan_range[1];
-            if scan_range[1] + wordsize > x_scan_letters.len() as i32 {
-                scan_range[1] += 1;
-                determine_scanning_offsets(&seq_ranges, wordsize, wordsize, &mut scan_range);
-            }
-        }
+        // Where the scan starts (`x_first_scan_range`; only a masked subject's first range can be
+        // shorter than a word).
+        let mut scan_range = x_first_scan_range(&seq_ranges, wordsize, x_scan_letters.len());
 
         // Continue scanning while the active scan range is non-empty.
         while scan_range[1] <= scan_range[2] {
@@ -1120,185 +1136,6 @@ fn scan_chunk_plain<S: TbxScore>(
     )
 }
 
-// EXPERIMENT (SEEDBUCKET, graduated on 2026-10-22: no variable): `scan_chunk_plain`
-// above is the reference loop.  This variant appends the hits of every scan call to
-// per-diagonal-range buckets and runs the same per-hit body
-// (`two_hit_one_hit`, which `scan_chunk_plain` runs per hit) bucket by
-// bucket, then puts the saved HSPs back into scan order.  See `x_seed_bucket`.
-//
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:502-516
-// This variant ports the same C loop with one change of order: the hits of a scan call are
-// grouped by range of diag_coord and processed range by range (see x_seed_bucket.rs).
-// The order of the hits within one diagonal, and so every diagonal cell state, is as in C.
-/// Scans `chunk` of the frame as `scan_chunk_plain`, with SEEDBUCKET's order of the hits (bucket
-/// by bucket of their diagonals, flushed when the buffer is full and at the chunk's end), and
-/// returns the chunk's HSP list in the order the scan order gives.
-fn scan_chunk_bucketed<S: TbxScore>(
-    frame: &FrameCx<'_>,
-    chunk: SubjectChunk,
-    offset_pairs: &mut [OffsetPair],
-    diag_array: &mut [DiagStruct],
-    diag_offset: &mut i32,
-    scan_chunk_size: Option<usize>,
-    sc: S,
-) -> TblastxChunkScanResult {
-    // The subject's values through the frame (`FrameCx::cx`: the batch's, or their copy with the
-    // subject's own `cutoff_scores`, `WordFinderCx`).
-    let cx = frame.cx;
-    let &WordFinderCx {
-        wordsize,
-        diag_mask,
-        diag_array_size,
-        tbx_sent,
-        ..
-    } = cx;
-    // The chunk's letters and its empty lists; a chunk shorter than a word ends here
-    // (`begin_chunk_scan`).
-    let ChunkStart {
-        mut init_hsps,
-        mut stats,
-        subject,
-        subject_sent,
-    } = match begin_chunk_scan(cx, frame, chunk, diag_array, diag_offset, tbx_sent) {
-        Ok(start) => start,
-        Err(short) => return short,
-    };
-
-    // NCBI subject seq_ranges are used by s_DetermineScanningOffsets (c++/src/algo/blast/core/masksubj.inl).
-    // With no subject masking, the range is [0, subject->length].
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-511,
-    // c++/src/algo/blast/core/masksubj.inl:43-58
-    let base_seq_ranges: [(i32, i32); 1] = [(0, chunk.length as i32)];
-    let scan_interiors = tblastx_scan_interiors(chunk.length, scan_chunk_size);
-    let mut buckets = crate::algorithm::tblastx::x_seed_bucket::SeedBuckets::new(
-        diag_array_size as u32,
-        diag_mask as u32,
-    );
-    let x_bucket_budget = crate::algorithm::tblastx::x_seed_bucket::budget();
-    // Per-flush positions of the HSPs the current flush has saved.
-    let mut seq_keys: Vec<u32> = Vec::new();
-    // What a hit reads of this chunk (`ChunkCx`), once per chunk: the
-    // diagonal offset does not change during the chunk's scan.
-    let chunk_cx = ChunkCx {
-        chunk,
-        subject,
-        subject_sent,
-        diag_offset: *diag_offset,
-        sc,
-        // Without soft masks (`scan_chunk` takes this scan only then) every hit and its
-        // extension lie in the chunk.
-        x_around: ChunkLetters {
-            letters: subject,
-            lead: 0,
-            length: chunk.length,
-        },
-    };
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-516,588-591
-    // One flush: the buffered hits go through the per-hit body of `scan_chunk_plain`
-    // (`two_hit_one_hit`) bucket by bucket, then the HSPs this flush saved
-    // (the tail of `init_hsps`, each with `seq`, the hit's position within the flush)
-    // are put back into scan order, the order in which the C loop saves them. The body
-    // reads and writes only diag_array[diag_coord], the sequences and the matrix, so
-    // applying it bucket by bucket gives each diagonal the same sequence of states. The
-    // flushes follow each other in scan order, so `init_hsps` is in scan order after
-    // every flush. The macro is expanded at the two flushes below (each its own
-    // instance of `SeedBuckets::flush`).
-    macro_rules! x_flush {
-        () => {{
-            let x_flush_start = init_hsps.len();
-            buckets.flush(|query_offset, subject_offset, seq| {
-                if let Some(init) = two_hit_one_hit(
-                    cx,
-                    frame,
-                    &chunk_cx,
-                    diag_array,
-                    &mut stats,
-                    query_offset,
-                    subject_offset,
-                ) {
-                    init_hsps.push(init);
-                    seq_keys.push(seq);
-                }
-            });
-            crate::algorithm::tblastx::x_seed_bucket::restore_flush_order(
-                &mut init_hsps,
-                x_flush_start,
-                &mut seq_keys,
-            );
-        }};
-    }
-    for (interior_start, interior_end) in scan_interiors.into_iter() {
-        let seq_ranges = clip_tblastx_seq_ranges_for_scan_interior(
-            &base_seq_ranges,
-            interior_start,
-            interior_end,
-            wordsize as usize,
-            subject.len(),
-        );
-        if seq_ranges.is_empty() {
-            continue;
-        }
-        // Initialize `scan_range` to the first range's index, start offset, and last word start offset.
-        let mut scan_range: [i32; 3] = [0, seq_ranges[0].0, seq_ranges[0].1 - wordsize];
-
-        // Continue scanning while the active scan range is non-empty.
-        while scan_range[1] <= scan_range[2] {
-            let prev_scan_left = scan_range[1];
-            // One scan call (`scan_next_hits`); `None` ends the scan.
-            let Some(hits) = scan_next_hits(
-                cx,
-                frame,
-                subject,
-                &seq_ranges,
-                offset_pairs,
-                &mut scan_range,
-                prev_scan_left,
-            ) else {
-                break;
-            };
-
-            // The hits of this scan call are appended to the buckets and
-            // processed, bucket by bucket, when the buffer is full.
-            //
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-516
-            // The C loop processes each offset pair here. This loop only appends the pairs to buckets,
-            // in scan order (a buffered hit keeps its position, which is used to restore that order).
-            let offset_pairs_ptr = offset_pairs.as_ptr();
-            for i in 0..hits as usize {
-                // SAFETY: i < hits, and hits <= offset_array_size (checked by scan)
-                let pair = unsafe { &*offset_pairs_ptr.add(i) };
-                buckets.push(pair.q_off, pair.s_off);
-            }
-            if buckets.flush_due(x_bucket_budget) {
-                // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-516
-                // The buffered hits are processed when the budget is reached (a bucket at a time).
-                x_flush!();
-            }
-        }
-    }
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-516
-    // The remaining hits are processed at the end of the subject chunk.
-    x_flush!();
-    // The saved HSPs are in scan order here, as in C: every flush restored its own. The
-    // score sort of `finish_chunk_scan` (sort_init_hsps_by_score_ncbi,
-    // with its NCBI reference) is stable, so the order of comparator-equal HSPs
-    // matters.
-
-    // The chunk's end (`finish_chunk_scan`): the diagonal offset advanced
-    // past the chunk, the init HSPs sorted by score and converted to the chunk's HSP
-    // list.
-    finish_chunk_scan(
-        cx,
-        frame,
-        chunk,
-        init_hsps,
-        stats,
-        diag_array,
-        diag_offset,
-        get_ungapped_hsp_list,
-    )
-}
-
 /// The one-hit extension of the word at batch offset `query_offset` (in context `ctx_idx`, `ctx`)
 /// and `subject_offset` of the chunk's letters `subject`, on the query batch, from where its first
 /// pass on the context alone stopped (`again`: a walk ended at the context's end where NCBI's could
@@ -1338,10 +1175,9 @@ fn one_hit_in_batch<S: TbxScore>(
 // `last_hit` set after every extension, also one below the cutoff. The extension is
 // `s_BlastAaExtendOneHit` with the search's scores (`extension::extend_hit_one_hit`, on
 // the two-hit extension's walks), on the context's letters and the chunk's, as the
-// two-hit extensions read them. The
-// unit path and `scan_chunk_bucketed` are two-hit only: a batch of window 0 is a
-// `reference_loop` one for `x_pair_par::decide`, and `scan_chunk` takes this function
-// for every chunk.
+// two-hit extensions read them. The unit path is two-hit only: a batch of window 0 is a
+// `reference_loop` one for `x_pair_par::decide`, and `scan_chunk` takes this function for
+// every chunk.
 //
 // A negative window (`-window_size` of an imported strategy; `WIDE`) takes the same word finder
 // (`BlastAaWordFinder` takes the one-hit one for any window of 0 or less: `multiple_hits` is
@@ -1770,17 +1606,9 @@ fn scan_chunk_one_word<S: TbxScore>(
     )
 }
 
-// EXPERIMENT (SEEDBUCKET): the scan order (`scan_chunk_plain`) or the bucketed order
-// (`scan_chunk_bucketed`, only for tables of at least LOSAT_X_SEEDBUCKET_MIN_CELLS
-// cells).
-//
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:502-516
-// Dispatch point of SEEDBUCKET: `scan_chunk_plain` (the port of the C loop), or
-// `scan_chunk_bucketed` for a table of at least the minimum cells. A traced or debugged
-// run always uses `scan_chunk_plain`.
 /// Scans `chunk` of the frame with the search's word finder and returns the chunk's HSP list: the
-/// one-hit one for `-window_size 0` or a negative window, else the two-hit one in the scan order or
-/// SEEDBUCKET's.
+/// one-hit one for `-window_size 0` or a negative window, else the two-hit one
+/// (`scan_chunk_one_word` for a chunk shorter than a word where hard masks overlap).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:200-236 (`BlastAaWordFinder`,
 /// called as `aux_struct->WordFinder`, c++/src/algo/blast/core/blast_engine.c:494-498)
@@ -1796,11 +1624,7 @@ pub(super) fn scan_chunk<S: TbxScore>(
     // The subject's values through the frame (`FrameCx::cx`: the batch's, or their copy with the
     // subject's own `cutoff_scores`, `WordFinderCx`).
     let cx = frame.cx;
-    let &WordFinderCx {
-        window,
-        scan_debug_range,
-        ..
-    } = cx;
+    let &WordFinderCx { window, .. } = cx;
     let &FrameCx { x_soft_calls, .. } = frame;
     // The one-hit word finder (`-window_size 0`, and a negative window) has a loop of its own,
     // compiled out of line (`out_of_line`) so that this function keeps the two-hit scan's code.
@@ -1869,30 +1693,13 @@ pub(super) fn scan_chunk<S: TbxScore>(
     if frame.x_hard_start && chunk.ncbi_length < cx.wordsize {
         return scan_chunk_one_word(frame, chunk, offset_pairs, diag_array, diag_offset, sc);
     }
-    // The debug/trace paths exist only in the reference loop.
-    let x_debugging = scan_debug_range.is_some() || trace_hsp_target().is_some();
-    if crate::algorithm::tblastx::x_seed_bucket::bucketed(diag_array.len())
-        && !x_debugging
-        && x_soft_calls.is_none()
-    {
-        scan_chunk_bucketed(
-            frame,
-            chunk,
-            offset_pairs,
-            diag_array,
-            diag_offset,
-            scan_chunk_size,
-            sc,
-        )
-    } else {
-        scan_chunk_plain(
-            frame,
-            chunk,
-            offset_pairs,
-            diag_array,
-            diag_offset,
-            scan_chunk_size,
-            sc,
-        )
-    }
+    scan_chunk_plain(
+        frame,
+        chunk,
+        offset_pairs,
+        diag_array,
+        diag_offset,
+        scan_chunk_size,
+        sc,
+    )
 }

@@ -649,7 +649,8 @@ impl<M: TbxScore> XPairPar<M> {
         };
 
         let seq_ranges = x_unit_seq_ranges(&chunk);
-        let mut scan_range: [i32; 3] = [0, seq_ranges[0].0, seq_ranges[0].1 - wordsize];
+        let mut ranges = XUnitRanges::new(inp, unit.f, &chunk);
+        let mut scan_range = ranges.next_range();
         while scan_range[1] <= scan_range[2] {
             let prev_scan_left = scan_range[1];
             let hits = group.scan(
@@ -662,6 +663,9 @@ impl<M: TbxScore> XPairPar<M> {
             );
             if hits == 0 && scan_range[1] == prev_scan_left {
                 break;
+            }
+            if scan_range[1] > scan_range[2] {
+                scan_range = ranges.next_range();
             }
             let diag_ptr = scratch.diag.as_mut_ptr();
             let offset_pairs_ptr = scratch.offset_pairs.as_ptr();

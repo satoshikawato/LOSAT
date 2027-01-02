@@ -61,7 +61,6 @@ mod x_scan_bf;
 pub(crate) mod x_aascan_bf;
 pub(crate) mod x_scan_byte;
 // EXPERIMENT (LOSAT_X_TBXBOARD): units and link groups handed out by one board per search.
-pub mod x_seed_bucket;
 pub(crate) mod x_work_board;
 
 pub use args::TblastxArgs;

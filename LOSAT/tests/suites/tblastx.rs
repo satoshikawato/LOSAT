@@ -66,8 +66,6 @@ mod tblastx_resolve;
 mod tblastx_run_engine;
 #[path = "../tblastx_search_timing.rs"]
 mod tblastx_search_timing;
-#[path = "../tblastx_seed_bucket.rs"]
-mod tblastx_seed_bucket;
 #[path = "../tblastx_seed_compact.rs"]
 mod tblastx_seed_compact;
 #[path = "../tblastx_seed_release.rs"]
@@ -82,5 +80,7 @@ mod tblastx_store;
 mod tblastx_subject_next;
 #[path = "../tblastx_ungap_sent.rs"]
 mod tblastx_ungap_sent;
+#[path = "../tblastx_soft_units.rs"]
+mod tblastx_soft_units;
 #[path = "../tblastx_unit_gate.rs"]
 mod tblastx_unit_gate;

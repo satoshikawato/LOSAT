@@ -331,6 +331,7 @@ fn slices_check<M: TbxScore>(sc: M, seed: u64) {
             failure: &crate::algorithm::tblastx::subjects::XReadFailure::new(),
             passed: None,
             subject_besthit: false,
+            masks: XMasks::None,
         };
         // A table that units before filled, every other pair of cases near the limit of its offset;
         // the reference scan of a unit starts on a fresh one.
@@ -591,6 +592,7 @@ fn a_kept_scratch_gives_the_init_hsps_of_a_fresh_one() {
             failure: &crate::algorithm::tblastx::subjects::XReadFailure::new(),
             passed: None,
             subject_besthit: false,
+            masks: XMasks::None,
         };
         let near_limit = case % 2 == 1;
         // `x_scan_in_order`'s table covers every group: the used table is wider than any unit's.

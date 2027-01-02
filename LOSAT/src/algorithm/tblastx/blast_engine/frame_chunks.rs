@@ -18,9 +18,9 @@ use super::word_finder::{self, WordFinderCx};
 use super::{
     merge_tblastx_subject_chunk_hits, sort_ungapped_hits_by_score_ncbi,
     tblastx_max_dbseq_len_for_run, tblastx_scan_chunk_size_for_run,
-    ungapped_hits_is_sorted_by_score_ncbi, x_db_mask_calls, x_soft_subject_calls, DiagStruct,
-    OffsetPair, OneHitChunkMerge, OwnedFrame, SubjectChunk, SubjectChunkStatus, SubjectSplitState,
-    Subjects, TblastxChunkScanResult, TbxScore, UngappedHit, DBSEQ_CHUNK_OVERLAP,
+    ungapped_hits_is_sorted_by_score_ncbi, x_hard_masked, x_mask_calls, DiagStruct, OffsetPair,
+    OneHitChunkMerge, OwnedFrame, SubjectChunk, SubjectChunkStatus, SubjectSplitState, Subjects,
+    TblastxChunkScanResult, TbxScore, UngappedHit, DBSEQ_CHUNK_OVERLAP,
     TWO_HIT_CHUNK_MERGE_IS_DEFINED,
 };
 use crate::algorithm::tblastx::lookup::BlastAaLookupTable;
@@ -35,22 +35,19 @@ use {
 };
 
 /// The subject's values the frame loop reads, made per subject by `process_subject` under the names
-/// it reads them by: the search's subjects and whether they may have lower-case letters
-/// (`-lcase_masking`), how the chunks are searched (LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS, the parallel
-/// chunks, the search's threads; the size of the parallel chunks' offset arrays in builds with
-/// threads), the batch's lookup table as the subject's seed stage lends it (`lookup_ref`, borrowed
-/// from `x_seed_stage`: the struct is a temporary of the call, so the borrow ends before the
-/// stage), the subject's index and length, its preliminary and listed frames, and whether it
-/// collects the HSP-saving statistics.
+/// it reads them by: the search's subjects and this one's ranges where it is masked, how the chunks
+/// are searched (LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS, the parallel chunks, the search's threads; the
+/// size of the parallel chunks' offset arrays in builds with threads), the batch's lookup table as
+/// the subject's seed stage lends it (`lookup_ref`, borrowed from `x_seed_stage`: the struct is a
+/// temporary of the call, so the borrow ends before the stage), the subject's index and length, its
+/// preliminary and listed frames, and whether it collects the HSP-saving statistics.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:702-855 (what
 /// `s_BlastSearchEngineCore` reads of the subject in its frame loop, :804-855).
 pub(super) struct SubjectScan<'a> {
     pub(super) subjects: Subjects<'a>,
-    pub(super) x_soft_subjects: bool,
-    /// A masked `-db` search (`-db_soft_mask`, `-db_hard_mask`; series NP, M4b PR 2): the
-    /// subject's ranges in bases (`subject_prep::SubjectFrames::x_db_mask`).
-    pub(super) x_db_mask: Option<&'a [(i32, i32)]>,
+    /// A masked subject's ranges in bases (`subject_prep::SubjectFrames::x_mask_ranges`).
+    pub(super) x_mask_ranges: Option<&'a [(i32, i32)]>,
     /// Whether this `-db_soft_mask` subject has a chunk whose scan reads letters before it
     /// (`scan_lead` above zero, series NP, M4b-T3): all six frames run their chunks in order on
     /// the worker's single diagonal table initialized to NCBI's one-thread start.
@@ -89,7 +86,7 @@ pub(super) struct SubjectSums<'s> {
     pub(super) combined_ungapped_hits: &'s mut Vec<UngappedHit>,
 }
 
-/// The frame loop of a subject: for each preliminary frame, its `-lcase_masking` ranges and its
+/// The frame loop of a subject: for each preliminary frame, its masks' ranges or chunks and its
 /// `word_finder::FrameCx`, the search of its chunks with the word finder (`search_frame_chunks`
 /// with `word_finder::scan_chunk`), and the append of the frame's list to the subject's. The
 /// worker's `offset_pairs`, `diag_array` and `diag_offset` carry over from frame to frame, as
@@ -119,8 +116,7 @@ pub(super) fn search_subject_frames<S: TbxScore>(
     } = cx;
     let &SubjectScan {
         subjects,
-        x_soft_subjects,
-        x_db_mask,
+        x_mask_ranges,
         x_lead_subject,
         x_hard_start,
         use_serial_scan_chunks,
@@ -164,24 +160,19 @@ pub(super) fn search_subject_frames<S: TbxScore>(
         let mut frame_ungapped_hits: Vec<UngappedHit> = Vec::new();
         let mut split_state = SubjectSplitState::new(s_aa_len);
         let max_dbseq_len = tblastx_max_dbseq_len_for_run();
-        // `-lcase_masking`: the scan ranges of this frame's chunks, `None` for a subject
-        // without lower-case letters. A masked `-db` search: with `-db_soft_mask` the scan ranges
+        // A masked subject: with soft masks (`-lcase_masking`, `-db_soft_mask`) the scan ranges
         // of the frame's chunks, with `-db_hard_mask` its chunks, each scanned whole
         // (`SubjectSplitState::listed`).
-        let x_soft_calls = match x_db_mask {
+        let x_soft_calls = match x_mask_ranges {
             Some(ranges) => {
-                let hard = matches!(subjects, Subjects::Stream(stream)
-                    if stream.mask().is_some_and(|mask| mask.hard()));
-                let calls = x_db_mask_calls(ranges, hard, s_frame, s_frames_preliminary);
+                let hard = x_hard_masked(subjects);
+                let calls = x_mask_calls(ranges, hard, s_frame, s_frames_preliminary);
                 if hard {
                     split_state = SubjectSplitState::listed(s_aa_len, &calls);
                     None
                 } else {
                     Some(calls)
                 }
-            }
-            None if x_soft_subjects => {
-                x_soft_subject_calls(subjects, s_idx, s_frame, s_frames_preliminary)
             }
             None => None,
         };

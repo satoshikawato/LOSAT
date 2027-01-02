@@ -21,8 +21,10 @@ use super::x_pair_par;
 use super::x_search_timing::XLap;
 use super::x_seed_release::XSeedStage;
 use super::{
-    GeneticCode, OwnedFrame, QueryContext, Result, Subjects, TbxScore, UngappedHit, XStage,
+    x_hard_masked, GeneticCode, OwnedFrame, QueryContext, Result, Subjects, TbxScore, UngappedHit,
+    XStage,
 };
+use crate::algorithm::common::translated_chunks::lower_case_ranges;
 use crate::algorithm::tblastx::subjects::{XKept, XReadFailure};
 use crate::algorithm::tblastx::x_work_board::XTaker;
 use crate::algorithm::tblastx::x_work_board::{XBatch, XBoard};
@@ -39,15 +41,17 @@ pub(super) struct SubjectFrames {
     pub(super) s_frames_preliminary_owned: Option<Vec<OwnedFrame>>,
     pub(super) x_kept: XKept,
     pub(super) x_letter_frames_later: bool,
-    /// A `-db` search with `-db_soft_mask` or `-db_hard_mask` (series NP, M4b PR 2): the
-    /// subject's ranges in bases (`XDbStream::mask_ranges`), from which its frames' scan ranges
-    /// or hard chunks follow (`frame_chunks::search_subject_frames`); `None` otherwise.
-    pub(super) x_db_mask: Option<Vec<(i32, i32)>>,
+    /// A masked subject's ranges in bases, from which its frames' scan ranges or hard chunks follow
+    /// (`x_mask_calls`): in a `-db` search with `-db_soft_mask` or `-db_hard_mask` (series NP, M4b
+    /// PR 2) `XDbStream::mask_ranges`, with `-lcase_masking` those of a subject with a lower-case
+    /// letter (`lower_case_ranges`); `None` otherwise.
+    pub(super) x_mask_ranges: Option<Vec<(i32, i32)>>,
 }
 
 /// The preliminary frames of subject `s_idx` (`Subjects::x_preliminary_frames`, the genetic code
 /// `db_code`, made on the threads of the search pool `pool`); `None` for a subject shorter than
-/// `wordsize * 3 + 2` bases, which is not searched. They take the memory of `frames_kept`, the
+/// `wordsize * 3 + 2` bases, which is not searched. With `lcase_masking` the letters of a FASTA
+/// subject are read for its lower-case runs. The frames take the memory of `frames_kept`, the
 /// frames of the worker's last subject.
 /// A read of a `-db` subject that fails is the error.
 ///
@@ -57,6 +61,7 @@ pub(super) struct SubjectFrames {
 /// shorter subject).
 pub(super) fn subject_frames(
     subjects: Subjects<'_>,
+    lcase_masking: bool,
     s_idx: usize,
     db_code: &GeneticCode,
     wordsize: i32,
@@ -103,8 +108,11 @@ pub(super) fn subject_frames(
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:315-320, 393-402
     // In a masked search every fetched sequence carries the complement of its masks.
-    let x_db_mask = match subjects {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:813-826
+    // So does a FASTA subject with `-lcase_masking`; a `-db` subject has no case.
+    let x_mask_ranges = match subjects {
         Subjects::Stream(stream) => stream.mask_ranges(s_idx, s_len)?,
+        Subjects::Fasta(records) if lcase_masking => lower_case_ranges(records[s_idx].seq()),
         _ => None,
     };
     Ok(Some(SubjectFrames {
@@ -113,16 +121,20 @@ pub(super) fn subject_frames(
         s_frames_preliminary_owned,
         x_kept,
         x_letter_frames_later,
-        x_db_mask,
+        x_mask_ranges,
     }))
 }
 
 /// What the unit path of a subject reads, made per subject by `process_subject` under the names
-/// it reads them by: the subject's frames (the preliminary ones, and the ones its HSP lists
-/// index), the batch's contexts with their cutoffs and X-drops, the window and word size, the
-/// subject's index and length, the search pool, the batch on the board and the batch pipe's
-/// seed-stage end, and whether the batch's lookup table is PAIRLUT's stub.
+/// it reads them by: the search's subjects, this one's ranges where it is masked and its frames (the
+/// preliminary ones, and the ones its HSP lists index), the batch's contexts with their cutoffs and
+/// X-drops, the window and word size, the subject's index and length, the search pool, the batch on
+/// the board and the batch pipe's seed-stage end, and whether the batch's lookup table is PAIRLUT's
+/// stub.
 pub(super) struct UnitPathArgs<'a> {
+    pub(super) subjects: Subjects<'a>,
+    /// A masked subject's ranges in bases (`SubjectFrames::x_mask_ranges`).
+    pub(super) x_mask_ranges: Option<&'a [(i32, i32)]>,
     pub(super) s_frames_preliminary: &'a [OwnedFrame],
     pub(super) s_frames_listed: &'a [OwnedFrame],
     pub(super) contexts_ref: &'a [QueryContext],
@@ -169,6 +181,8 @@ pub(super) fn run_unit_path<'a, S: TbxScore>(
     combined_ungapped_hits: &mut Vec<UngappedHit>,
 ) -> &'a [OwnedFrame] {
     let &UnitPathArgs {
+        subjects,
+        x_mask_ranges,
         s_frames_preliminary,
         s_frames_listed,
         contexts_ref,
@@ -212,6 +226,15 @@ pub(super) fn run_unit_path<'a, S: TbxScore>(
     let x_pair_par_stub = x_pair_par_ref.is_some_and(|x| x.stub());
     let s_frames_preliminary: &[OwnedFrame] = match x_pair_par_ref {
         Some(x) => {
+            // The chunks and scan ranges of a masked subject's frames (`x_pair_par::XMasks`).
+            let calls = x_mask_ranges.map_or_else(Vec::new, |ranges| {
+                x_pair_par::x_unit_calls(ranges, x_hard_masked(subjects), s_frames_preliminary)
+            });
+            let masks = match x_mask_ranges {
+                None => x_pair_par::XMasks::None,
+                Some(_) if x_hard_masked(subjects) => x_pair_par::XMasks::Hard(&calls),
+                Some(_) => x_pair_par::XMasks::Soft(&calls),
+            };
             let x_subject = x_pair_par::XSubject {
                 s_frames_preliminary,
                 s_frames: s_frames_listed,
@@ -225,6 +248,7 @@ pub(super) fn run_unit_path<'a, S: TbxScore>(
                 failure: x_read_failure,
                 passed: None,
                 subject_besthit,
+                masks,
             };
             x_lap.lap(XStage::Prepare);
             let x_units = x.run_subject_units(&x_subject, parallel_pool, x_taker);

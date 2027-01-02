@@ -1,0 +1,18 @@
+
+                                          Tax BLAST report                                          
+
+Query= YP_009220649.1 DNA polymerase [White spot syndrome virus]
+
+Length=2351
+
+                                           Organism Report                                           
+Accession                                 Description                                Score E-value 
+
+                                Escherichia coli () [enterobacteria]                                
+ 103       f103 DNA polymerase [White spot syndrome virus] residues 1101-1290          351   2e-115  
+
+                                   Homo sapiens (human) [primates]                                   
+ 101       f101 TK-TMK, chimeric thymidine and thymidylate kinase [White spot syndr... 17.8  4.3     
+
+                                Mus musculus (house mouse) [rodents]                                
+ 102       f102 ribonucleotide reductase large subunit [White spot syndrome virus] ... 17.4  5.3     

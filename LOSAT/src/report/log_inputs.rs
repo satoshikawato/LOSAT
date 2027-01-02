@@ -35,6 +35,7 @@ use crate::report::archive::read::import::{
     imports_strategies, kept_input, strategy_reads, KeptDatabase, MbIndexRequest, StrategyReads,
 };
 use crate::report::run_files::OpenFiles;
+use crate::seqdb::alias::split_quoted;
 use crate::seqdb::find::{find, Found};
 use crate::seqdb::{DbUse, EntryReach, SearchPath, SeqDb, SeqType, TaxonomyRead};
 use crate::utils::os_bytes::{os_str_bytes, path_of_bytes};
@@ -734,8 +735,9 @@ fn collect_makeblastdb_inputs<S: AsRef<OsStr>>(words: &[S], inputs: &mut RunInpu
         if input_type_blastdb {
             inputs.add_db(&val);
         } else {
-            for part in split_quoted_os(&val) {
-                inputs.add_non_stdin(&part);
+            // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1019-1020,1032-1034
+            for name in split_quoted(&os_str_bytes(&val), false) {
+                inputs.add_non_stdin(path_of_bytes(name).as_os_str());
             }
         }
     }
@@ -2299,38 +2301,6 @@ fn trim_ascii_spaces(value: &OsStr) -> OsString {
     let bytes = crate::ncbi_str::truncate_spaces(value.as_encoded_bytes());
     // SAFETY: `truncate_spaces` trims only ASCII whitespace bytes from the ends of `value`.
     unsafe { OsStr::from_encoded_bytes_unchecked(bytes) }.to_os_string()
-}
-
-/// Splits space-separated tokens with optional double quotes (as NCBI splits `-db` and
-/// `makeblastdb -in`), preserving non-UTF-8 bytes.
-fn split_quoted_os(value: &OsStr) -> Vec<OsString> {
-    let bytes = value.as_encoded_bytes();
-    let mut parts = Vec::new();
-    let mut current: Vec<u8> = Vec::new();
-    let mut in_quotes = false;
-    let mut at = 0;
-    while at < bytes.len() {
-        match bytes[at] {
-            b'"' => in_quotes = !in_quotes,
-            b' ' | b'\t' if !in_quotes => {
-                if !current.is_empty() {
-                    // SAFETY: `current` contains verbatim slices from `bytes` split only at ASCII
-                    // `"` / `' '` / `'\t'`.
-                    let os = unsafe {
-                        OsString::from_encoded_bytes_unchecked(std::mem::take(&mut current))
-                    };
-                    parts.push(os);
-                }
-            }
-            b => current.push(b),
-        }
-        at += 1;
-    }
-    if !current.is_empty() {
-        // SAFETY: as above.
-        parts.push(unsafe { OsString::from_encoded_bytes_unchecked(current) });
-    }
-    parts
 }
 
 #[cfg(test)]

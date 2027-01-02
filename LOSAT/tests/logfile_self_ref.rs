@@ -1918,6 +1918,54 @@ fn a_logfile_that_is_an_input_is_refused_below_a_folder_that_the_user_may_not_se
     let _ = fs::remove_dir_all(&dir);
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1019-1020,1032-1034
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1803
+// The names of `-in` end at a space and at a double quote, not at a tab, and no name joins a quoted
+// part with the text beside it: `a"b c"` is the files `a` and `b c`.
+#[test]
+fn a_logfile_that_is_one_of_the_split_input_names_is_refused() {
+    let dir = fresh_dir("split-names");
+    let fasta = |name: &str| format!(">from_{name}\n{}", "MKTLLLTLVVVTIVCLDLGYTLKGSQ\n");
+    // `-in`, the files that the build reads, and a file beside them that is no input.
+    let mut rows = vec![
+        ("a b", vec!["a", "b"], "a b"),
+        ("\"a b\" c", vec!["a b", "c"], "a"),
+        ("a\"b c\"", vec!["a", "b c"], "ab c"),
+        ("\"b c\"a", vec!["b c", "a"], "b ca"),
+    ];
+    // Windows allows no tab in a file's name.
+    if cfg!(unix) {
+        rows.push(("a\tb", vec!["a\tb"], "a"));
+    }
+    for (input, read, beside) in rows {
+        for name in read.iter().chain([&beside]) {
+            fs::write(dir.join(name), fasta(name)).unwrap();
+        }
+        let before: Vec<_> = read.iter().map(|name| snapshot(&dir.join(name))).collect();
+        let run = |log: &str| {
+            let words = ["makeblastdb", "-in", input, "-dbtype", "prot", "-out", "o"];
+            run_in(&dir, &[&words[..], &["-logfile", log]].concat(), &[])
+        };
+        for (name, before) in read.iter().zip(&before) {
+            let label = format!("-in {input:?} -logfile {name:?}");
+            assert_refused_and_unchanged(&run(name), &[(&dir.join(name), before)], &label);
+        }
+        let label = format!("-in {input:?} -logfile {beside:?}");
+        let out = run(beside);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{label}: {stderr}");
+        let log = String::from_utf8_lossy(&fs::read(dir.join(beside)).unwrap()).into_owned();
+        let added = log.matches("added 1 sequences").count();
+        assert_eq!(added, read.len(), "{label}: {log}");
+        for (name, before) in read.iter().zip(&before) {
+            assert_eq!(&snapshot(&dir.join(name)), before, "{label}: {name:?}");
+            fs::remove_file(dir.join(name)).unwrap();
+        }
+        fs::remove_file(dir.join(beside)).unwrap();
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:844-871
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1199-1201
 // makeblastdb's messages go where the application's `-logfile` says (the standard error where the

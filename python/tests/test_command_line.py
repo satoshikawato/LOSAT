@@ -402,7 +402,7 @@ def test_an_exception_has_the_command_lines_exit_status(losat_exit, tmp_path):
         Search("blastp").run(*inputs, outfmt="99")
 
     def no_number():
-        Search("blastp", evalue="abc")
+        Search.from_argv("blastp", ["-evalue", "abc"])
 
     def no_tool_database():
         pylosat.blastdbcmd("-db", missing, "-info")

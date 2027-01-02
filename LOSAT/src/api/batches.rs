@@ -313,9 +313,9 @@ pub struct Batches<'a> {
 /// format: the same HSPs, statistics, search messages and diagnostics, except that a later call
 /// does not see the queries of the calls before, so it refuses a `-subject` record found as one of
 /// them (`-parse_deflines`, line RG-XT item X7-6; not in BLASTN, BLASTP, BLASTX and TBLASTX, whose
-/// hits are their own records). PSIBLAST, DELTABLAST and TBLASTN may also refuse a database sequence
-/// whose Seq-id another sequence of the database has, as a later call does not know which of them the
-/// calls before loaded (`common::database::TaxdbRun::note_calls_before`).
+/// hits are their own records). Nor does it see, in PSIBLAST, DELTABLAST and TBLASTN, which database
+/// sequences those calls loaded: where two sequences of the database share an id, a later batch can
+/// have other HSPs or fail (`common::database::TaxdbRun::note_calls_before`).
 /// Against a database, without `-parse_deflines`, a later call may not recognise a sequence that has
 /// the id LOSAT generates for one of its queries (`lcl|Query_2`): PSIBLAST and DELTABLAST then compare
 /// the sequence itself, not the query, and TBLASTN does not refuse it.

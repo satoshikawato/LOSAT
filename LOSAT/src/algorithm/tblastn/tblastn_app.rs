@@ -2082,7 +2082,7 @@ fn posts_from_failed<T>(
     from_failed
 }
 
-/// LOSAT's refusals of the `-subject` records whose ids `-parse_deflines` read
+/// LOSAT's refusals of the `-subject` records with ids of their own
 /// (`records_parsed`, by subject index) in outfmt 0 to 4, each such format's (`FormatRefusal`).
 fn refuse_parsed_records(
     records_parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
@@ -3284,8 +3284,8 @@ fn search(
             is_html: args.html,
             title_decodes: super::database::title_decodes(database, reported.as_ref()),
         };
-        // The records of a subject set whose ids `-parse_deflines` read, by subject index, each its
-        // own hit whatever its id.
+        // The records of a subject set with ids of their own, by subject index, each its own hit
+        // whatever its id.
         let records_parsed = if args.subject_ids_read() && reported.is_none() {
             crate::report::db_subject::own_records(crate::report::db_subject::parsed_records(
                 subjects

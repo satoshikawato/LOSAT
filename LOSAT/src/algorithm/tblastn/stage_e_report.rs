@@ -35,7 +35,7 @@ use crate::utils::seg::SegParams;
 /// The subject set as the reports name it.
 pub(super) enum ShownSubjects<'a> {
     /// `-subject`: `User specified sequence set (Input: PATH)`; the records are the whole set,
-    /// and `parsed` the ones whose ids `-parse_deflines` read (empty without the option).
+    /// and `parsed` the ones with ids of their own (`ImportRun::subject_ids_read`; else empty).
     Fasta {
         path: &'a Path,
         parsed: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
@@ -123,8 +123,8 @@ impl ShownSubjects<'_> {
         }
     }
 
-    /// The reported database sequences with parsed Seq-ids by rank, or the records whose ids
-    /// `-parse_deflines` read by index (empty without them).
+    /// The reported database sequences with parsed Seq-ids by rank, or the records with ids of
+    /// their own by index (empty without them).
     pub(super) fn parsed_subjects(
         &self,
     ) -> &[Option<Arc<crate::report::db_subject::ParsedSubject>>] {
@@ -146,7 +146,7 @@ impl ShownSubjects<'_> {
 
 impl<'a> ShownSubjects<'a> {
     /// The reported database sequence of rank `rank` when it has parsed Seq-ids, or the record
-    /// of index `rank` whose ids `-parse_deflines` read.
+    /// of index `rank` when it has ids of its own.
     pub(super) fn parsed_subject(
         &self,
         rank: usize,

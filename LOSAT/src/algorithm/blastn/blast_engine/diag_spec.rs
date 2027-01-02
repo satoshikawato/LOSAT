@@ -380,7 +380,7 @@ struct SpecBucket {
     used: u32,
     before: u32,
     /// The one-thread chain has at least so many cells at the open run's start, whatever its history
-    /// (`u32::MAX`: the chunk notes nothing more, `note_nothing`).
+    /// before the stretch (`Spec::had`; `u32::MAX`: the chunk notes nothing more, `note_nothing`).
     sure: u32,
     /// Of an open run that needs its notes (else `i32::MIN`), from its first noted insert on: a hit that
     /// a level below `stale_below` rejects is noted, and an insert below `lost` is one that the
@@ -392,7 +392,8 @@ struct SpecBucket {
 /// The words of a note (module doc, "The replay"): a hit's diagonal, its `s_off_pos`, the level it
 /// writes when it is not rejected, and what it is (`REJECTED`, `SAVED`, `EXTENDED`, of the first
 /// search's hit). `RUN` starts a run: its first word is the most cells that a run without notes wrote
-/// since the one before it (`SpecBucket::before`). `CELL` is a cell that the run had made before its first
+/// since the one before it (`SpecBucket::before`), its second one the cells that the notes take the
+/// one-thread chain to have at the chunk's start (`Spec::had`; 0 in the `RUN` that ends the notes). `CELL` is a cell that the run had made before its first
 /// noted insert, with its diagonal and its level: these follow the `RUN`, in the order of their ranks.
 type Note = [u32; 4];
 const RUN: u32 = 1;
@@ -449,8 +450,9 @@ impl HitWrites {
 
 impl SpecBucket {
     /// The bucket whose chain is one cell, of `one` for its level, when it gets a second one, of `level`:
-    /// no run of it was closed.
-    fn of_two(one: i32, level: i32) -> Self {
+    /// no run of it was closed. `had`: the cells that the stretch's earlier chunks made there
+    /// (`Spec::had`).
+    fn of_two(one: i32, level: i32, had: u32) -> Self {
         Self {
             made: 2,
             reach: 0,
@@ -460,7 +462,7 @@ impl SpecBucket {
             needs_notes: false,
             used: 2,
             before: 0,
-            sure: 0,
+            sure: had,
             stale_below: i32::MIN,
             lost: i32::MIN,
         }
@@ -551,6 +553,11 @@ pub(super) struct Spec {
     /// The bytes that the notes of the stretch's chunks before this one left of the room of all chunks
     /// so far, this one's included.
     stretch_room: usize,
+    /// The most cells that a chunk of the stretch before this one made in each bucket (0 for one cell):
+    /// the one-thread chain has as many at this chunk's start (module doc, "The replay"). `any_had`:
+    /// one of them is not 0.
+    had: Vec<u32>,
+    any_had: bool,
     /// The letters that the extensions of rejected hits may still walk for the notes: the chunk's
     /// length, and those that its own extensions walk (`note_walked`).
     walk: u64,
@@ -576,6 +583,8 @@ impl Spec {
             notes: vec![Vec::new(); DIAGHASH_NUM_BUCKETS],
             room: None,
             stretch_room: FIXED_BYTES,
+            had: vec![0; DIAGHASH_NUM_BUCKETS],
+            any_had: false,
             walk: 0,
             closed_level: i32::MIN,
             stale_below: i32::MIN,
@@ -677,7 +686,7 @@ impl Spec {
     /// starts, without a note.
     fn begin_bucket(&mut self, bucket: usize, one: i32, level: i32) {
         self.several[bucket / u64::BITS as usize] |= 1 << (bucket % u64::BITS as usize);
-        self.buckets[bucket] = SpecBucket::of_two(one, level);
+        self.buckets[bucket] = SpecBucket::of_two(one, level, self.had[bucket]);
         if self.room.is_none() {
             self.buckets[bucket].note_nothing();
         }
@@ -715,7 +724,7 @@ impl Spec {
         if notes.is_empty() {
             notes.push(word as u32);
         }
-        notes.extend([b.before, 0, 0, RUN]);
+        notes.extend([b.before, self.had[bucket], 0, RUN]);
         notes.extend((0..b.used as usize).flat_map(|at| {
             let cell = cells.cell(bucket, at);
             [cell.diag as u32, 0, cell.level as u32, CELL]
@@ -786,8 +795,10 @@ impl Spec {
             let mut notes = std::mem::take(&mut self.notes[bucket]);
             let &mut SpecBucket { made, reach, .. } = b;
             self.found.asks |= reach != 0;
-            // (Only runs that do not count in the reach have notes with a reach of 0.)
-            if reach == 0 {
+            // (Only runs that do not count in the reach have notes then. One of the sequence's chunks
+            // passes by its length: module doc, "The replay".)
+            let had = std::mem::replace(&mut self.had[bucket], self.had[bucket].max(made));
+            if reach <= had {
                 notes.clear();
             } else if self.room.is_some() {
                 debug_assert!(!notes.is_empty(), "a run that counts has a question");
@@ -808,6 +819,7 @@ impl Spec {
                 },
             );
         }
+        self.any_had = true;
         words[start + 1] = (words.len() - start - 2) as u32;
         // (What is handed over is at most what `spend` counted, which is at most the room.)
         self.stretch_room = self.stretch_room.saturating_sub(note_bytes);
@@ -863,7 +875,12 @@ impl OneThreadChain {
             notes.as_chunks::<{ std::mem::size_of::<Note>() / 4 }>().0
         {
             if kind == RUN {
-                let before = diag;
+                let (before, had) = (diag, s_off);
+                if len < had {
+                    // (The notes leave out questions that a chain of `had` cells answers.)
+                    X_DROPPED.fetch_add(1, Ordering::Relaxed);
+                    return None;
+                }
                 self.begin(self.len().max(before));
                 continue;
             }
@@ -1538,6 +1555,9 @@ impl DiagHashTable {
     pub(super) fn spec_stretch_begin(&mut self) {
         if let Some(spec) = self.spec.as_deref_mut() {
             spec.stretch_room = FIXED_BYTES;
+            if std::mem::take(&mut spec.any_had) {
+                spec.had.fill(0);
+            }
         }
     }
 
@@ -1686,6 +1706,7 @@ impl DiagHashTable {
         spec.take_buckets(from, |bucket| bucket % parts == part);
         spec.room = from.room.map(|room| room / parts);
         spec.walk = from.walk / parts as u64;
+        spec.had.copy_from_slice(&from.had);
         spec.closed_level = from.closed_level;
         spec.stale_below = from.stale_below;
         spec.counts = ChunkCounts::default();
@@ -1723,6 +1744,8 @@ impl DiagHashTable {
                 notes: from.notes.clone(),
                 room: from.room,
                 stretch_room: from.stretch_room,
+                had: from.had.clone(),
+                any_had: from.any_had,
                 walk: from.walk,
                 closed_level: from.closed_level,
                 stale_below: from.stale_below,

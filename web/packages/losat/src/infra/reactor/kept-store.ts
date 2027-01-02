@@ -15,13 +15,14 @@
 // WebKit ends a worker only once its wait returns (thread-host.ts).
 //
 // Reads in order are read ahead, as an OS does: a page that follows a kept one is read with twice the pages that the
-// read before took, at most MOST_AHEAD, and one that follows a page being read with the most at once. A page elsewhere is
-// read alone. The threads of a search take a database's blocks in turn, so the read-ahead belongs to the place in the file
-// (AHEAD of the page before), not to a thread. A thread that would wait for a page of a read in order reads the pages
-// after it meanwhile (`readOn`): the more threads wait, the more reads of the Blobs run side by side, which is what makes
-// them fast (Chromium: one worker reads 0.3 GB/s in pieces of 1 MiB, 16 workers 1.3 GB/s). They read at most a quarter
-// of what the store begins with ahead (one read for each thread), so that the letters read ahead are still kept when their
-// read comes, also beside the reads of an index.
+// read before took, at most MOST_AHEAD, and one that follows a page being read with the most at once. A page elsewhere
+// is read alone, and so is one that was read ahead and went before its use (the index of a database's sequences is read
+// far more slowly than the sequences). The threads of a search take a database's blocks in turn, so the read-ahead
+// belongs to the place in the file (AHEAD of the page before), not to a thread. A thread that would wait for a page of
+// a read in order reads the pages after it meanwhile (`readOn`): the more threads wait, the more reads of the Blobs run
+// side by side, which is what makes them fast (Chromium: one worker reads 0.3 GB/s in pieces of 1 MiB, 16 workers 1.3
+// GB/s). They read at most a quarter of what the store begins with ahead (one read for each thread), so that the
+// letters read ahead are still kept when their read comes, also beside the reads of an index.
 //
 // Memory. A run begins with KEEP_BYTES for each of its threads. A page that must make room is one that no thread used
 // lately (`frame`, the clock algorithm). A page that was used, went and is read again shows that more memory would have
@@ -52,8 +53,8 @@ export const AHEAD_BYTES = 2 * 1024 * 1024;
  * What all of the threads' time is worth in memory (`grow`), a choice: with one thread, which begins with 8 MiB, a database
  * of 250 MiB is kept where reading it again takes 3 % of the time. It is more than a browser takes, as each read of a Blob
  * takes about 6 KiB of Chromium's own process, which it does not give back during the search: one thread that searches
- * Swiss-Prot with 250 proteins takes 2.2 GiB there with 76,000 reads, and 1.7 GiB with the 15,000 that are left when it
- * keeps what it read.
+ * Swiss-Prot with 250 proteins takes 2.2 GiB there with 76,000 reads, and 1.7 GiB with 15,000, when it keeps more of what
+ * it read.
  */
 const WORTH_BYTES = 8 * 1024 * 1024 * 1024;
 /** The longest wait before a thread looks again (thread-host.ts). */
@@ -83,10 +84,11 @@ const HEAD_INTS = 12;
 // Then the first page of each file and the number of pages, then the pages' words, then the frames' words, then the bytes.
 
 /**
- * A page's word: 0 for one never kept, given up, or gone before a read used it; FILLING while a thread reads it; the
- * frame plus 1; -2 less GONE when it went.
+ * A page's word: 0 for one never kept, or given up; FILLING while a thread reads it; the frame plus 1; UNUSED when it was
+ * read ahead and went before a read used it; -3 less GONE when it went after a use.
  */
 const FILLING = -1;
+const UNUSED = -2;
 const COUNT = 0x3fffffff;
 
 /**
@@ -222,7 +224,7 @@ export class KeptStore {
         const alone = page > 0 && this.aheadOf(first, page) === 1;
         if (alone || !this.readOn(first, page + 1, size, read)) this.wait(first + page);
       } else if (this.claim(first + page)) {
-        const ahead = this.aheadOf(first, page);
+        const ahead = word === UNUSED ? 1 : this.aheadOf(first, page);
         const stop = this.claimTo(first, page + 1, Math.max(pagesOf(end), Math.min(pagesOf(size), page + ahead)));
         const data = this.fill(first, page, stop, pagesOf(end), ahead, size, read);
         const length = Math.min(end - at, data.length - from);
@@ -263,9 +265,9 @@ export class KeptStore {
     const { ints } = this;
     const word = Atomics.load(ints, pageAt);
     if (word > 0 || word === FILLING || Atomics.compareExchange(ints, pageAt, word, FILLING) !== word) return false;
-    if (word !== 0) {
+    if (word < UNUSED) {
       // The page was kept and used: it would still be, with at most a frame more for each page that went since.
-      const since = (Atomics.load(ints, GONE) - (-2 - word)) & COUNT;
+      const since = (Atomics.load(ints, GONE) - (-3 - word)) & COUNT;
       if (since <= this.frames - ints[START]!) {
         this.again++;
         this.room = Math.max(this.room, Atomics.load(ints, LIMIT) + since - ints[START]!);
@@ -387,7 +389,7 @@ export class KeptStore {
       }
       if (Atomics.load(ints, frame + PAGE) === 0 || Atomics.compareExchange(ints, frame + PINS, 0, -1) !== 0) continue;
       const unused = Atomics.load(ints, frame + USES) < 0;
-      Atomics.store(ints, Atomics.load(ints, frame + PAGE), unused ? 0 : -2 - (Atomics.add(ints, GONE, 1) & COUNT));
+      Atomics.store(ints, Atomics.load(ints, frame + PAGE), unused ? UNUSED : -3 - (Atomics.add(ints, GONE, 1) & COUNT));
       return index;
     }
     return -1;

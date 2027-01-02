@@ -100,6 +100,17 @@ for (const shared of [false, true]) {
       expect(t.reads.at(-1)).toEqual([0, 247, 263]);
     });
 
+    it('reads a page alone that it read ahead and that went before its use', () => {
+      const sizes = [60 * P, 3000 * P];
+      const t = threadOf(makeStore(sizes, 1, shared), sizes);
+      t.touch(0, 0, 8);
+      expect(t.take()).toEqual([[0, 0, 1], [0, 1, 3], [0, 3, 7], [0, 7, 15]]);
+      t.touch(1, 0, 600);
+      t.take();
+      t.touch(0, 8, 16);
+      expect(t.take()).toEqual([[0, 8, 9], [0, 9, 10], [0, 10, 11], [0, 11, 12], [0, 12, 13], [0, 13, 14], [0, 14, 15], [0, 15, 17]]);
+    });
+
     it('keeps what it kept at its start of a file read once, and more as it reads again what went, up to all of it', () => {
       const pages = 4 * (KEEP_BYTES / P);
       const sizes = [pages * P];

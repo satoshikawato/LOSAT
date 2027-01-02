@@ -73,8 +73,8 @@
 <Iteration_hits>
 <Hit>
   <Hit_num>1</Hit_num>
-  <Hit_id>ref|XP_000061.1|</Hit_id>
-  <Hit_def>lx first line &gt;ref|NP_100001.1| lx second line</Hit_def>
+  <Hit_id>ref|NP_100001.1|</Hit_id>
+  <Hit_def>ptitle 1 of the protein set</Hit_def>
   <Hit_accession>NP_100001</Hit_accession>
   <Hit_len>140</Hit_len>
   <Hit_hsps>
@@ -89,13 +89,13 @@
       <Hsp_hit-to>140</Hsp_hit-to>
       <Hsp_query-frame>1</Hsp_query-frame>
       <Hsp_hit-frame>0</Hsp_hit-frame>
-      <Hsp_identity>7</Hsp_identity>
-      <Hsp_positive>18</Hsp_positive>
+      <Hsp_identity>140</Hsp_identity>
+      <Hsp_positive>140</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>140</Hsp_align-len>
       <Hsp_qseq>MKCESRLSLVWDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLSTTRPWGRQQEGHWGRPAYCWDRIRDYMHNAIESEHVLEKKKGPDESREAQKMDRNPLYSVRFGKAIEDDKDTPFDH</Hsp_qseq>
-      <Hsp_hseq>WGDIRLNGTGGAKGEASSTAMWGHDMVRWAYPLMNRALLYQIYKHGYAWWWHAFIFENRSLHNWGMFPVPMPSANVTDEAREITMMFQEKKEPNSWMCPDRKPPIWGGVCPMQSNFCAGLDLYILCGYLESTKPNLTKGT</Hsp_hseq>
-      <Hsp_midline>            +   +    W        Y +   A  +   K    W  +  +            P                   ++            +                     +  G       +     </Hsp_midline>
+      <Hsp_hseq>MKCESRLSLVWDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLSTTRPWGRQQEGHWGRPAYCWDRIRDYMHNAIESEHVLEKKKGPDESREAQKMDRNPLYSVRFGKAIEDDKDTPFDH</Hsp_hseq>
+      <Hsp_midline>MKCESRLSLVWDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLSTTRPWGRQQEGHWGRPAYCWDRIRDYMHNAIESEHVLEKKKGPDESREAQKMDRNPLYSVRFGKAIEDDKDTPFDH</Hsp_midline>
     </Hsp>
   </Hit_hsps>
 </Hit>

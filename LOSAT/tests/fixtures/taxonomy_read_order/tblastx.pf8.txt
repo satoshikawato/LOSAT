@@ -1,0 +1,157 @@
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "tblastx",
+          data int 5
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "ndup_at (two databases, parsed Seq-ids)",
+          data bool TRUE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type diags,
+      segs std {
+        {
+          dim 2,
+          ids {
+            local str "Query_1",
+            genbank {
+              accession "EEN00005",
+              version 1
+            }
+          },
+          loc {
+            int {
+              from 0,
+              to 659,
+              strand plus,
+              id local str "Query_1"
+            },
+            int {
+              from 0,
+              to 659,
+              strand plus,
+              id genbank {
+                accession "EEN00005",
+                version 1
+              }
+            }
+          },
+          scores {
+            {
+              id str "score",
+              value int 1313
+            },
+            {
+              id str "blast_score",
+              value int 1313
+            },
+            {
+              id str "e_value",
+              value real { 167969613901626, 10, -191 }
+            },
+            {
+              id str "bit_score",
+              value real { 604527980406336, 10, -12 }
+            },
+            {
+              id str "num_ident",
+              value int 220
+            },
+            {
+              id str "num_positives",
+              value int 220
+            },
+            {
+              id str "hsp_percent_coverage",
+              value real { 338333333333333, 10, -13 }
+            }
+          }
+        }
+      }
+    },
+    {
+      type diags,
+      segs std {
+        {
+          dim 2,
+          ids {
+            local str "Query_1",
+            genbank {
+              accession "EEN00005",
+              version 1
+            }
+          },
+          loc {
+            int {
+              from 0,
+              to 659,
+              strand plus,
+              id local str "Query_1"
+            },
+            int {
+              from 0,
+              to 659,
+              strand plus,
+              id genbank {
+                accession "EEN00005",
+                version 1
+              }
+            }
+          },
+          scores {
+            {
+              id str "score",
+              value int 1313
+            },
+            {
+              id str "blast_score",
+              value int 1313
+            },
+            {
+              id str "e_value",
+              value real { 167969613901626, 10, -191 }
+            },
+            {
+              id str "bit_score",
+              value real { 604527980406336, 10, -12 }
+            },
+            {
+              id str "num_ident",
+              value int 220
+            },
+            {
+              id str "num_positives",
+              value int 220
+            },
+            {
+              id str "hsp_percent_coverage",
+              value real { 338333333333333, 10, -13 }
+            }
+          }
+        }
+      }
+    }
+  }
+}

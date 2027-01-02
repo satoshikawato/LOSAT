@@ -1,4 +1,4 @@
-ref|XP_000001.1|	ref|XP_000001.1|	N/A	420	9.88e-93
+ref|XP_000001.1|	ref|XP_000001.1|	alpha protein [Homo sapiens]	137	9.88e-93
 ref|XP_000001.1|	gi|9002|emb|CAA90002.1|	first defline without a gi	137	3.13e-91
 ref|XP_000001.1|	gi|123456|ref|NP_000002.1|	gi plus ref protein	137	3.13e-91
 ref|XP_000001.1|	ref|XP_910001.1|	long title number 01 with many words so that it is longer than sixty characters in total	137	2.07e-89

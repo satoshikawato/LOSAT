@@ -16,6 +16,7 @@ put them next to each other, and NCBI's description table and alignments join th
 - `nv6` (nucleotide) and `nq.fna`: `pv6.fa` and `psort_q.faa` back-translated with one codon per residue, for the rows of
   BLASTX (`nq.fna` against `pv6`), TBLASTN (`psort_q.faa` against `nv6`) and BLASTN (`nq.fna` against `nv6`), whose
   `-sorthits 2` joins the two pdb records as BLASTP's does (`blastx.d63pv.tsv`, `tblastn.d63pv.tsv`, `blastn.d63pv.tsv`).
+  LOSAT's BLASTX writes them as two hits, each with its own record (`PD-LOSAT-NCBI-DEFECTS #2707`).
 
 - `nv8` (nucleotide): `pv7.fa` back-translated as `nv6`, with codon 57 of `gb|JHT00002.1|` (bases 169-171) set to the query's
   (`nq.fna` bases 619-621), for the rows of TBLASTX (`nq.fna` against `nv8`, `tblastx.d63pv.tsv`): JHT's best TBLASTX alignment

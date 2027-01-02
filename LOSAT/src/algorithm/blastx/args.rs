@@ -1138,9 +1138,7 @@ impl BlastxArgs {
         // An `-import_search_strategy` was imported by the caller (`import::apply`), before the
         // run. `IdScope` is only needed for `-subject` searches (query-vs-subject sharing and
         // `-subject` query-repeat checks); skipping it on `-db` avoids unused per-query hashing and
-        // map growth. A query that the scope finds a subject record by is resolved where the loop
-        // takes its batch (`native::SubjectRecords::resolve`, line RG-XT item X7-6), not refused at
-        // its read.
+        // map growth.
         self.id_scope = (self.parse_deflines && self.db.is_none())
             .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
         super::native::run(&self, settings)

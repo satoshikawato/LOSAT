@@ -2041,7 +2041,7 @@ impl SubjectFound {
     ) -> crate::report::archive::requests::FoundQueries<'a> {
         crate::report::archive::requests::FoundQueries {
             archived: found.map_or(&[], |found| found.finds.archived()),
-            records: crate::report::archive::requests::FoundRecords::From(input, 0),
+            records: crate::report::archive::requests::FoundRecords(input, 0),
         }
     }
 

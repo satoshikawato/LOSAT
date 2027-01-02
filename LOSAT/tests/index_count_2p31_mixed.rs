@@ -279,8 +279,8 @@ const F3: (&str, u64) = ("gb|FIL00003.1| filler 3", 55);
 const F4: (&str, u64) = ("gb|FIL00004.1| filler 4", 66);
 
 /// NCBI's warning of the read of O's header (803.10).
-const UTF8_WARNING: &str = "Warning: (803.10) [blastp] CObjectIStreamAsnBinary: UTF8String data \
-                            for VisibleString member Blast-def-line-set.E.title, ASN.1 \
+const UTF8_WARNING: &str = "Warning: (803.10) [psiblast] CObjectIStreamAsnBinary: UTF8String \
+                            data for VisibleString member Blast-def-line-set.E.title, ASN.1 \
                             specification may need an update\n";
 
 /// NCBI's `6 std stitle` line of S of a database of 3 sequences and 720 letters.
@@ -330,13 +330,16 @@ fn unheld_db(
     std::fs::write(dir.join("q.faa"), format!(">q0\n{}\n", seeded_protein(11))).unwrap();
 }
 
-/// blastp `-outfmt "6 std stitle"` of the query S against `db/db`: NCBI's rc 0, its lines `hits`
-/// and its warning of the read of O's header, which the lookup of S's Seq-align id makes.
+/// psiblast `-outfmt "6 std stitle"` of the query S against `db/db`: NCBI's rc 0, its lines `hits`
+/// and its warning of the read of O's header, which the lookup of S's Seq-align id makes. Not
+/// blastp, which writes each hit as its own record and looks no id up (PD-LOSAT-NCBI-DEFECTS,
+/// line RG-ID; NCBI 2.17.0's psiblast writes the same lines and warning as its blastp on
+/// these databases, review 2 of PR 2709, N3, 2027-01-01).
 fn assert_warns(dir: &Path, hits: &str, what: &str) {
     let search = losat_in(
         dir,
         &[
-            "blastp",
+            "psiblast",
             "-db",
             "db/db",
             "-query",

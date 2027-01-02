@@ -167,8 +167,9 @@ impl<'s, E: Encoder> ArchiveOut<'s, E> {
 
     /// Runs `write` with the encoder and a function that hands the encoder's final bytes to
     /// the sink once enough have gathered (`FLUSH_BYTES`; the writers call it after each element
-    /// of a long list); after a failed hand-on it drops them (`Encoder::drop_final`: NCBI's
-    /// stream writes nothing more, and the rest of the document holds no more memory than before).
+    /// of a long list and between the parts of a long OCTET STRING); after a failed hand-on it
+    /// drops them (`Encoder::drop_final`: NCBI's stream writes nothing more, and the rest of the
+    /// document holds no more memory than before).
     pub fn write_with<R>(&mut self, write: impl FnOnce(&mut E, &mut dyn FnMut(&mut E)) -> R) -> R {
         let ArchiveOut {
             enc,
@@ -278,7 +279,8 @@ pub(crate) trait RequestSource {
     fn queries(&self) -> QueryList;
     /// The PSSM, the Seq-loc or the Bioseq `index` of the queries (`queries` their list). A value
     /// that nests to any depth (one read from a file) is written by the writer that calls
-    /// `hand_on`, the request's `flush`, inside it (`asn_types::write::ValueWriter::write`).
+    /// `hand_on`, the request's `flush`, inside it (`asn_types::write::ValueWriter::write`), and
+    /// so is a long `Seq-data` of octets (`encoder::write_octets`).
     fn write_query<E: Encoder>(
         &self,
         enc: &mut E,
@@ -414,7 +416,8 @@ pub(crate) fn write_ka_block<E: Encoder>(enc: &mut E, block: &KaBlock) {
 /// Writes the `body` member of a `Blast4-request`: the `queue-search` request of `request`. The
 /// archive (`write_archive_document`) and the search strategy file
 /// (`strategy::StrategyExport::write_request`) share it, as NCBI builds both with
-/// `CExportStrategy`; `flush` hands the encoder's final bytes on after each element of a list.
+/// `CExportStrategy`; `flush` hands the encoder's final bytes on after each element of a list and
+/// between the parts of a long OCTET STRING.
 pub(crate) fn write_request_body<E: Encoder, R: RequestSource>(
     enc: &mut E,
     flush: &mut dyn FnMut(&mut E),
@@ -579,7 +582,7 @@ impl RequestSource for BatchRequest<'_> {
         match self.batch.queries {
             RequestQueries::Bioseqs(queries) => match (list, &queries[index].seq_loc) {
                 (QueryList::SeqLocs(_), Some(loc)) => write_seq_loc(enc, loc),
-                _ => write_bioseq(enc, &queries[index]),
+                _ => write_bioseq(enc, &queries[index], hand_on),
             },
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:555-560
             // The object that the application read (`x_Process_Pssm` takes the application's
@@ -622,12 +625,12 @@ impl RequestSource for BatchRequest<'_> {
             at(index).or_else(|| at(listed))
         };
         match (query, &self.request.subjects) {
-            (Some(at), _) => write_bioseq(enc, &found[at].1),
+            (Some(at), _) => write_bioseq(enc, &found[at].1, hand_on),
             (None, Some(bioseqs)) => {
                 debug_assert_eq!(bioseqs.len(), self.batch.subjects.len());
                 write_read(enc, V::new(named::BIOSEQ, &bioseqs[listed]), hand_on);
             }
-            (None, None) => write_bioseq(enc, &self.batch.subjects[listed]),
+            (None, None) => write_bioseq(enc, &self.batch.subjects[listed], hand_on),
         }
     }
 
@@ -696,8 +699,9 @@ impl RequestSource for BatchRequest<'_> {
 // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
 /// A value of a file as read (a query or subject Bioseq, a Seq-loc, the PSSM), written by the
 /// one writer of blast_formatter's Seq-aligns too, which calls `hand_on` (the request's `flush`)
-/// before a step once the encoder holds `FLUSH_BYTES`: a value nested to any depth is handed on
-/// while it is written, not held whole.
+/// before a step, and between the parts of an OCTET STRING, once the encoder holds `FLUSH_BYTES`:
+/// a value nested to any depth or with a long `Seq-data` of octets is handed on while it is
+/// written, not held whole.
 pub(crate) fn write_read<E: Encoder>(enc: &mut E, value: V<'_>, hand_on: &mut dyn FnMut(&mut E)) {
     ValueWriter::new().write(enc, value.ty, value.value, FLUSH_BYTES, hand_on);
 }

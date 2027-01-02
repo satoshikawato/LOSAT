@@ -1172,7 +1172,7 @@ fn matching_runs_tell_a_query_whose_ids_can_match_an_earlier_one() {
         text(None, Some(b"X"), Some(2)),
     );
     let (g5, g6) = (ParsedSeqId::Gi(5), ParsedSeqId::Gi(6));
-    let mut matching = MatchingRuns::default();
+    let mut matching = MatchingRuns::new(told());
     // Runs of distinct ids: nothing shared.
     for id in [&x1, &g5, &g6] {
         matching.note(id);
@@ -1215,10 +1215,15 @@ fn matching_runs_tell_a_query_whose_ids_can_match_an_earlier_one() {
     );
 }
 
+/// The ids tell the hits.
+fn told() -> &'static HitIds {
+    Box::leak(Box::default())
+}
+
 /// The runs of the Seq-align ids `ids` of one query as the plan forms them: each Seq-align's run
 /// and how the runs' ids `Match`.
-fn runs_of(ids: &[ParsedSeqId]) -> (Vec<u32>, IdMatches) {
-    let mut matching = MatchingRuns::default();
+fn runs_of(ids: &[ParsedSeqId]) -> (Vec<u32>, IdMatches<'_>) {
+    let mut matching = MatchingRuns::new(told());
     let mut s_idxs: Vec<u32> = Vec::new();
     for (at, id) in ids.iter().enumerate() {
         let s_idx = match at.checked_sub(1) {
@@ -1282,7 +1287,10 @@ fn a_sort_s_hits_stand_only_where_reading_them_again_changes_none() {
     // Whether some order of the ids is read again as other hits than the sort's.
     let regroups = |ids: &[ParsedSeqId]| {
         let (s_idxs, matches) = runs_of(ids);
-        let read_ids: Vec<(u32, ParsedSeqId)> = (0u32..).zip(ids.iter().cloned()).collect();
+        let read_ids: Vec<SeqAlignIds> = (0u32..)
+            .zip(ids.iter().cloned())
+            .map(SeqAlignIds::from)
+            .collect();
         let mut changed = false;
         for order in orders(ids.len()) {
             let scores: Vec<HspScores> = order
@@ -1350,7 +1358,9 @@ fn seq_align_ids_match_compares_each_hsp_s_own_id() {
         })
     };
     let config = crate::report::pairwise::PairwiseConfig {
-        seq_align_ids: vec![(0, text(Some(1))), (2, text(None)), (3, text(Some(2)))],
+        seq_align_ids: [(0, text(Some(1))), (2, text(None)), (3, text(Some(2)))]
+            .map(SeqAlignIds::from)
+            .to_vec(),
         ..Default::default()
     };
     let matching = |config: &crate::report::pairwise::PairwiseConfig, a, b| {
@@ -1575,8 +1585,8 @@ fn the_lookups_without_the_prefetch_follow_the_sorted_hits() {
         // The table of two hits, the alignments of one.
         let set = aligns.iter().copied();
         let order = match sort {
-            Some(sort) => sorted_read_hits(set, sort, false, (2, 1)),
-            None => LookupOrder::unsorted(set, (2, 1)),
+            Some(sort) => sorted_read_hits(set, sort, false, (2, 1), told()),
+            None => LookupOrder::unsorted(set, (2, 1), told()),
         };
         let expected = (!table.is_empty()).then(|| LookupOrder {
             table: table.iter().map(|&i| (i, id(i))).collect(),
@@ -1664,7 +1674,7 @@ fn blastn_described_punctuation_query_title_stops_at_end_without_refusal() {
     let oid = || crate::seqdb::Oid::of_unrestricted(0);
     let (nucl_value, nucl_count) = parse_query_bioseqs(&[query_seq("kcd8", ", ,", false)]);
     let nucl_queries = query_entries_of(&nucl_value, nucl_count);
-    let nucl_scope = ScopeBioseqs::new(&nucl_queries, &[], &LoaderRun::default(), false);
+    let nucl_scope = ScopeBioseqs::new(&nucl_queries, &[], &LoaderRun::default(), true, false);
     let mut nucl_subject = kcd8_gi_subject();
     described_by_query(&mut nucl_subject, &nucl_scope, None).unwrap();
     assert!(nucl_subject.described_by_other());
@@ -1676,7 +1686,7 @@ fn blastn_described_punctuation_query_title_stops_at_end_without_refusal() {
 
     let (prot_value, prot_count) = parse_query_bioseqs(&[query_seq("kcd8", ", ,", true)]);
     let prot_queries = query_entries_of(&prot_value, prot_count);
-    let prot_scope = ScopeBioseqs::new(&prot_queries, &[], &LoaderRun::default(), false);
+    let prot_scope = ScopeBioseqs::new(&prot_queries, &[], &LoaderRun::default(), true, false);
     let mut prot_subject = kcd8_gi_subject();
     described_by_query(&mut prot_subject, &prot_scope, None).unwrap();
     let err = check_pairwise_parsed(&prot_subject, HitLoad::Loaded, true, false, oid, PROGRAM)
@@ -1701,7 +1711,7 @@ fn described_by_query_takes_the_first_query_bioseq_of_a_display_id() {
         query_seq("KCD8", "second", true),
     ]);
     let queries = query_entries_of(&value, count);
-    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), true, false);
     let mut subject = kcd8_gi_subject();
     described_by_query(&mut subject, &scope, None).unwrap();
     assert!(subject.described_by_other());
@@ -1729,28 +1739,19 @@ fn the_writer_reads_the_other_rows_kept_for_its_query() {
     assert!(of_query::<Vec<(SeqKey, bool)>>(&[], 0).is_none());
 }
 
-/// The query rows of the other molecule than the subjects' or the section's rows' that the
-/// pre-pass keeps for a query (`validate_object_hits`) reach its section's writer
-/// (`of_query`): the query-anchored report of a BLASTP archive whose Seq-align's query id
-/// names a nucleotide query sequence, and of a BLASTN archive whose names a protein one, gives
-/// NCBI's bytes (the rows `l2q_bpng2_1` and `l2q_bnpg1_1` of tests/blast_formatter/cases.tsv, with
-/// LOSAT's version statement; NCBI BLAST+ 2.17.0).
+/// A nucleotide query in a BLASTP archive, or a protein one in a BLASTN archive, is not the
+/// sequence that was aligned: refused.
 #[test]
-fn the_rows_of_the_other_molecule_kept_for_a_query_reach_its_section() {
+fn a_query_of_the_other_molecule_is_refused() {
     let rows = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter");
-    for (archive, row) in [("l2q_bpng2", "l2q_bpng2_1"), ("l2q_bnpg1", "l2q_bnpg1_1")] {
+    for archive in ["l2q_bpng2", "l2q_bnpg1"] {
         let bytes = std::fs::read(format!("{rows}/in/{archive}.asn")).unwrap();
-        let line: Vec<std::ffi::OsString> = ["-archive", "-", "-outfmt", "1"]
-            .iter()
-            .map(Into::into)
-            .collect();
+        let line = ["-archive", "-", "-outfmt", "1"].map(std::ffi::OsString::from);
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let status = super::super::run_with(&line, &mut &bytes[..], &mut out, &mut err);
-        assert_eq!((status, err.as_slice()), (0, &b""[..]), "{row}");
-        // NCBI's bytes with LOSAT's version statement (`crate::wording`).
-        let ncbi = std::fs::read(format!("{rows}/ncbi/{row}.out")).unwrap();
-        let ncbi = crate::wording::losat_output_bytes(&ncbi);
-        assert!(out == *ncbi, "{row}:\n{}", String::from_utf8_lossy(&out));
+        let err = String::from_utf8(err).unwrap();
+        assert_eq!((status, out.len()), (1, 0), "{err}");
+        assert!(err.contains("does not hold the sequence of "), "{err}");
     }
 }
 
@@ -1780,7 +1781,7 @@ fn described_by_query_takes_the_title_of_the_whole_query_bioseq() {
         );
         let (value, count) = parse_query_bioseqs(&[seq]);
         let queries = query_entries_of(&value, count);
-        let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
+        let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), true, false);
         let mut subject = kcd8_gi_subject();
         described_by_query(&mut subject, &scope, None).unwrap();
         assert_eq!(subject.description_protein(!protein), protein);
@@ -1833,7 +1834,7 @@ fn a_subject_title_is_judged_only_where_the_report_shows_the_subject() {
     assert!(posts.is_empty(), "{posts:?}");
     let value = value.expect("a Bioseq");
     let subjects = [Bioseq::of(V::new(named::BIOSEQ, &value))];
-    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
+    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false, false);
     let mut sources = [SubjectSource::Bioseq(0)];
     let lines = LinesRead {
         heading: true,
@@ -1913,7 +1914,7 @@ fn a_subject_bioseq_that_holds_binary_definition_lines_shows_its_subject_id() {
         .iter()
         .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
         .collect::<Vec<_>>();
-    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
+    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false, false);
     let mut sources = [SubjectSource::Bioseq(0), SubjectSource::Bioseq(1)];
     // The report of `-num_descriptions 0` reads the lines for the heading alone.
     let lines = LinesRead {
@@ -2012,7 +2013,7 @@ fn the_heading_of_own_lines_is_that_of_the_line_where_it_is_written() {
         assert!(posts.is_empty(), "{posts:?}");
         let value = value.expect("a Bioseq");
         let subjects = [Bioseq::of(V::new(named::BIOSEQ, &value))];
-        let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
+        let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false, false);
         let mut sources = [SubjectSource::Bioseq(0)];
         let lines = LinesRead {
             heading: true,
@@ -2480,8 +2481,8 @@ fn a_hit_that_only_the_table_shows_is_read_at_its_first_seq_align() {
             .collect();
         let aligns = crate::report::serial::seqalign_read::read_set(&set, false).into_iter();
         let order = match sort {
-            Some(sort) => sorted_read_hits(aligns, sort, false, counts),
-            None => LookupOrder::unsorted(aligns, counts),
+            Some(sort) => sorted_read_hits(aligns, sort, false, counts, told()),
+            None => LookupOrder::unsorted(aligns, counts, told()),
         };
         assert_eq!(
             order.map(|order| order.reads()),
@@ -2497,7 +2498,7 @@ fn a_hit_that_only_the_table_shows_is_read_at_its_first_seq_align() {
             hits: None,
             hsps: None,
         };
-        let hits = ReadHits::of_query(&set, (false, false), (sort, false), false, (5, 1));
+        let hits = ReadHits::of_query(&set, false, (sort, false), false, (5, 1), told());
         assert!(hits.order.is_none());
         assert_eq!(hits.unread_from, unread_from, "{kind}");
     }
@@ -2528,7 +2529,8 @@ fn sorted_read_hits_compare_the_seq_scores_that_the_sort_compares() {
             .collect();
         let aligns = crate::report::serial::seqalign_read::read_set(&set, false);
         assert_eq!(
-            sorted_read_hits(aligns.into_iter(), sort, false, (1, 1)).map(|order| order.reads()),
+            sorted_read_hits(aligns.into_iter(), sort, false, (1, 1), told())
+                .map(|order| order.reads()),
             Some(read),
             "seq_percent_identity {seq:?}"
         );
@@ -2572,7 +2574,7 @@ fn sorted_read_hits_reads_every_hit_where_no_more_than_shown_stand() {
             .collect();
         let aligns = crate::report::serial::seqalign_read::read_set(&set, false);
         assert_eq!(
-            sorted_read_hits(aligns.into_iter(), sort, false, (shown, shown))
+            sorted_read_hits(aligns.into_iter(), sort, false, (shown, shown), told())
                 .map(|order| order.reads()),
             Some(vec![true; read]),
             "{ids:?} {shown}"
@@ -2616,7 +2618,7 @@ fn sorted_read_hits_skip_a_hit_whose_values_only_unread_parts_hold() {
         ),
     ] {
         assert_eq!(
-            sorted_read_hits(aligns.iter().copied(), sort, false, (1, 1))
+            sorted_read_hits(aligns.iter().copied(), sort, false, (1, 1), told())
                 .map(|order| order.reads()),
             read,
             "{sort:?}"
@@ -3017,7 +3019,7 @@ fn display_end_is_none_where_every_row_reads() {
     let (value, count) =
         parse_query_bioseqs(&[nucleotide("whole", 240, 240), nucleotide("cut", 1500, 400)]);
     let queries = query_entries_of(&value, count);
-    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), true, false);
     let letters = LetterCache::new(PAIRWISE_FORMATS);
     let pair = PairDenseg::new(&[100, 100], [120], [Strand::Plus, Strand::Plus], [1, 1]);
     let denseg = Denseg::pair(
@@ -3106,7 +3108,7 @@ fn display_end_is_the_block_of_an_insertion_whose_read_throws() {
         raw("c2300", 3200, 2300),
     ]);
     let queries = query_entries_of(&value, count);
-    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), true, false);
     let letters = LetterCache::new(PAIRWISE_FORMATS);
     let pair = PairDenseg::new(
         &[0, 0, -1, 100, 100, 2000],
@@ -3187,7 +3189,7 @@ fn a_read_past_a_packed_seq_data_is_refused_where_the_display_makes_it() {
         crate::blast_formatter::tabular::read_bioseq_map(bioseq(1), "a query Bioseq"),
         Err(LetterEnd::Refusal(_))
     ));
-    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), true, false);
     let letters = LetterCache::new(PAIRWISE_FORMATS);
     let end = |starts: &[i64], lens: &[u32], codes: GeneticCodes| {
         let pair = PairDenseg::new(
@@ -3381,7 +3383,7 @@ fn a_skipped_seq_align_reads_its_local_subject_s_definition_lines_only_from_its_
          seq-data iupacaa \"ACDE\" } }"
         .to_string()]);
     let queries = query_entries_of(&value, count);
-    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), true, false);
     let sources = [SubjectSource::Query(0)];
     let shown = [SourceShown {
         title: SubjectTitle::Text(Arc::from(&b""[..])),

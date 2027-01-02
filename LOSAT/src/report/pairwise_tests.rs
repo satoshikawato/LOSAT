@@ -3887,7 +3887,7 @@ fn the_modelled_section_group_reads_its_hits_again_by_the_seq_align_ids() {
         hits: Some(1),
         hsps: None,
     };
-    let ids = [(0, id(b"A")), (1, id(b"B")), (2, id(b"A"))];
+    let ids = [(0, id(b"A")), (1, id(b"B")), (2, id(b"A"))].map(SeqAlignIds::from);
     let none = |_: u32, _: u32| false;
     let joined = blastp_report_group(
         (sort, false),
@@ -4668,7 +4668,7 @@ fn skipped_alignment_lines_name_each_seq_align_id_where_held() {
     // `ab`, `AB`, `ab` (row 6hd_l81_0); a report that holds no ids names the subject's.
     use crate::seqid::model::ObjectId;
     let local = |text: &[u8]| crate::seqid::ParsedSeqId::Local(ObjectId::Str(text.to_vec()));
-    let held = [(0u32, local(b"ab")), (1, local(b"AB")), (2, local(b"ab"))];
+    let held = [(0u32, local(b"ab")), (1, local(b"AB")), (2, local(b"ab"))].map(SeqAlignIds::from);
     let lines = |align_ids: AlignIds<'_>| {
         let mut out = Vec::new();
         for hsp in 0..3 {
@@ -4685,7 +4685,7 @@ fn skipped_alignment_lines_name_each_seq_align_id_where_held() {
     );
     assert_eq!(lines(AlignIds::NONE), line("subject").repeat(3));
     // A stretch of equal ids is held once, by its first HSP.
-    let stretch = [(0u32, local(b"ab")), (2, local(b"AB"))];
+    let stretch = [(0u32, local(b"ab")), (2, local(b"AB"))].map(SeqAlignIds::from);
     assert_eq!(
         lines(AlignIds(&stretch)),
         [line("ab"), line("ab"), line("AB")].concat()

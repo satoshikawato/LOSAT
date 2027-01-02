@@ -126,7 +126,7 @@ pub struct PairwiseConfig {
     /// Seq-align's own id). Empty for its other queries and for every search, where each subject's
     /// id is its Seq-aligns' and the display compares the ids of the subjects
     /// (`QuerySections::rejoins`, by `SortReread::same_ids`).
-    pub(crate) seq_align_ids: Vec<(u32, crate::seqid::ParsedSeqId)>,
+    pub(crate) seq_align_ids: Vec<SeqAlignIds>,
     /// Whether a sort's hits of the query stand as they are (`SortReread::Stands`):
     /// `blast_formatter`'s queries whose ids join and part none (`IdMatches::regroup`). False for
     /// every search, whose hits are read again by the subjects (`QuerySections::rejoins`), which
@@ -187,17 +187,36 @@ impl Default for PairwiseConfig {
     }
 }
 
+/// The Seq-align id of a stretch of a query's HSPs (`PairwiseConfig::seq_align_ids`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SeqAlignIds {
+    /// The first HSP, by index in the query's hits.
+    pub(crate) first: u32,
+    pub(crate) id: crate::seqid::ParsedSeqId,
+    /// The number of the record that the id names where the ids alone do not tell the records
+    /// apart (`blast_formatter::own_record::HitIds`), else 0.
+    pub(crate) record: u32,
+}
+
+#[cfg(test)]
+impl From<(u32, crate::seqid::ParsedSeqId)> for SeqAlignIds {
+    fn from((first, id): (u32, crate::seqid::ParsedSeqId)) -> Self {
+        SeqAlignIds {
+            first,
+            id,
+            record: 0,
+        }
+    }
+}
+
 /// Whether the Seq-align ids of the query's HSPs `a` and `b` (by index in its hits) of `ids`
-/// (`PairwiseConfig::seq_align_ids`) `Match` (`CSeq_id::Match`, which `compare` finds the same):
-/// false where either has none.
-pub(crate) fn seq_align_ids_match(
-    ids: &[(u32, crate::seqid::ParsedSeqId)],
-    a: HspIndex,
-    b: HspIndex,
-) -> bool {
+/// (`PairwiseConfig::seq_align_ids`) are of one hit: they `Match` (`CSeq_id::Match`, which
+/// `compare` finds the same) and name one record. False where either has none.
+pub(crate) fn seq_align_ids_match(ids: &[SeqAlignIds], a: HspIndex, b: HspIndex) -> bool {
     use crate::seqid::defline_set::{compare, Sic};
     let ids = AlignIds(ids);
-    matches!((ids.of(a), ids.of(b)), (Some(a), Some(b)) if compare(a, b) == Sic::Yes)
+    matches!((ids.held(a), ids.held(b)), (Some(a), Some(b))
+        if a.record == b.record && compare(&a.id, &b.id) == Sic::Yes)
 }
 
 impl PairwiseConfig {
@@ -2022,7 +2041,7 @@ fn write_heading_lines<W: Write>(
 /// sequence parsed as `gb|AB000011.1|`). None for a search, whose Seq-aligns are made of their
 /// subjects' ids.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct AlignIds<'a>(&'a [(u32, crate::seqid::ParsedSeqId)]);
+pub(crate) struct AlignIds<'a>(&'a [SeqAlignIds]);
 
 impl<'a> AlignIds<'a> {
     /// No ids held (a search's report), for the tests: the report's own come of its
@@ -2032,8 +2051,12 @@ impl<'a> AlignIds<'a> {
 
     /// The Seq-align id of the HSP `hsp` (by index in the query's hits), where held.
     pub(crate) fn of(self, hsp: HspIndex) -> Option<&'a crate::seqid::ParsedSeqId> {
-        let after = self.0.partition_point(|&(first, _)| first as usize <= hsp);
-        after.checked_sub(1).map(|at| &self.0[at].1)
+        self.held(hsp).map(|held| &held.id)
+    }
+
+    fn held(self, hsp: HspIndex) -> Option<&'a SeqAlignIds> {
+        let after = self.0.partition_point(|held| held.first as usize <= hsp);
+        after.checked_sub(1).map(|at| &self.0[at])
     }
 }
 
@@ -5667,6 +5690,15 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         rejoins(previous, s_idx)
     }
 
+    fn loaded_subject(
+        &self,
+        group: &super::x_pairwise_par::QueryGroup<'_>,
+        key: HitKey,
+        s_idx: u32,
+    ) -> u32 {
+        group.named_subject(key, s_idx, self.parsed_subjects)
+    }
+
     fn head<W: crate::report::ostream::ReportWrite>(
         &self,
         writer: &mut W,
@@ -5738,12 +5770,12 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:606-611
         // The table follows `x_InitDeflineTable` (`write_blastn_description_table`): the
         // subject's highest bit score and that HSP's E-value, and the protein title of the
-        // record read (by subject index), as TBLASTN's.
+        // record read (by subject index), as TBLASTN's. A hit of several copies of a record has
+        // the names of the one that its heading shows (`group_heading`).
+        let named = |key| group.named_subject(key, group.description_subject(key), parsed);
         write_description_table(
             writer,
-            (group.described(report.num_descriptions), &|key| {
-                group.description_subject(key)
-            }),
+            (group.described(report.num_descriptions), &named),
             group.subject_order.len() <= report.num_descriptions,
             &group.subject_hits,
             GivenRows::of(self.config, &group.subject_hit_indices),
@@ -5755,7 +5787,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
                         .subject_titles
                         .get(&key)
                         .map_or(&[][..], Vec::as_slice),
-                    group.description_subject(key),
+                    named(key),
                 );
                 subject_description_label(
                     title,
@@ -10093,18 +10125,12 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
             .map(EmptyRowsStop::RowRange);
         // The lines and records of the subjects as this query's report reads them, a found
         // query's in its subject's place (line RG item X7-3, `FoundRecords`).
-        let labels = self.labels_of(
-            q_idx,
-            descriptions
-                .iter()
-                .map(|&key| group.description_subject(key)),
-        );
         let parsed = self.found.parsed_of(self.database_parsed(), q_idx);
+        let described = |key| group.named_subject(key, group.description_subject(key), &parsed);
+        let labels = self.labels_of(q_idx, descriptions.iter().map(|&key| described(key)));
         write_subject_summary_table_with_sum_n(
             writer,
-            (descriptions, &|key| {
-                group.named_subject(key, group.description_subject(key), &parsed)
-            }),
+            (descriptions, &described),
             order.len() <= self.options.num_descriptions,
             grouped,
             given,

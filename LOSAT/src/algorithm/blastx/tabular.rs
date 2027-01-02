@@ -1059,20 +1059,7 @@ fn write_blastx_tax_report(
     };
     // The copies of a database record that follow each other are one hit, with the names of the one
     // that NCBI's lookup gives first.
-    if matches!(shown, ShownSubjects::Database { .. }) {
-        for hsps in tax_queries
-            .iter_mut()
-            .filter_map(|query| query.hsps.as_mut())
-        {
-            let hits = hsps.chunk_by_mut(|a, b| {
-                crate::report::db_subject::rank_joins_in_hit(parsed, a.subject, b.subject)
-            });
-            for hit in hits {
-                let named = hit.iter().map(|hsp| hsp.subject).min().unwrap_or(0);
-                hit.iter_mut().for_each(|hsp| hsp.subject = named);
-            }
-        }
-    }
+    crate::report::tax_report::name_joined_hits(&mut tax_queries, parsed);
     let plain = |s_idx: usize| match shown {
         ShownSubjects::Fasta { .. } => TaxPlain::Record {
             local_id: subjects[s_idx].internal_id.as_bytes(),

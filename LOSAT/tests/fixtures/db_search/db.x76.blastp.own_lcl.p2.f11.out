@@ -46,21 +46,18 @@ PWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW"
               data {
                 {
                   label str "DefLine",
-                  data str ">lcl|kco1 q own_lcl pos2"
+                  data str ">lcl|kco1 kc12c own_lcl subject"
                 }
               }
             },
-            title "q own_lcl pos2"
+            title "kc12c own_lcl subject"
           },
           inst {
             repr raw,
             mol aa,
-            length 320,
-            seq-data ncbieaa "QFSPMAFKTTLWDPVSGESIAFAVCDNNGDDNKVESTYDFERATQLHQ
-IWSNNTPHAFQMCQSLNRKITGTSVPGRHLDPGAIGRIIGRRDSGDSQEGDNPDSEDHRVATSHNRREESTCIPPRGQ
-DNLPPTQFWCKRPKTAIYVMFQELDEYSSMDLQNQSRIEFFSRFKKPKGNMIDIWTIDSVTQVVKILLTKQRTEIIDA
-PFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSWIFGCVIWQKHWYSMNVFRNNPW
-GLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW"
+            length 120,
+            seq-data ncbieaa "IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYE
+MRWEYFTAICSWIFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW"
           }
         },
         {

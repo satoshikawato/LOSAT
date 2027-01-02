@@ -19,7 +19,7 @@ are errors, and a conversion needs no edit besides the file.
 pseudorandom numbers of the unit tests. A file of unit tests below `LOSAT/src/` (`*_tests.rs`,
 `tests.rs`, `tests_*.rs`, or a file in a directory of such a name) fails here when it holds more
 steps of a generator than in the base commit (the same path, or the path it was renamed from). Counted
-are the spellings that the repository has had: a xorshift (`x ^= x << 13` or `25`, `x = x ^ (x << 13)`),
+are the usual spellings: a xorshift (`x ^= x << 13` or `25`, `x = x ^ (x << 13)`),
 a linear congruential step (`.wrapping_mul(M).wrapping_add(number)`, M one of the usual multipliers) and
 SplitMix64's (`>> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9)`). A generator that the base commit has may
 stay where it is.

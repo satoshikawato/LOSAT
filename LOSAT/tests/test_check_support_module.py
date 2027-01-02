@@ -106,6 +106,7 @@ class SupportModuleTests(unittest.TestCase):
     def test_a_new_generator_in_a_unit_test_file_fails_in_every_spelling(self) -> None:
         spellings = (
             XORSHIFT, "self.0 ^= self.0 << 13;\n", "seed ^= seed >> 12;\n    seed ^= seed << 25;\n", "x = x ^ (x << 13);\n",
+            "let x = x ^ (x << 13);\n",
             "state = state\n    .wrapping_mul(6_364_136_223_846_793_005)\n    .wrapping_add(1);\n",
             "s = s.wrapping_mul(1103515245).wrapping_add(12_345);\n",
             "s = s.wrapping_mul(1_664_525_u32).wrapping_add(1_013_904_223);\n",
@@ -133,8 +134,8 @@ class SupportModuleTests(unittest.TestCase):
 
     def test_hashes_comments_product_code_and_the_owner_are_no_generators(self) -> None:
         repo = self.make({"src/a_tests.rs": SHARED})
-        repo.write({"src/a_tests.rs": "// s ^= s << 13;\n/* s ^= s\n << 13; */\nlet h = h.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(x);\n"
-                                      "mask ^= other << 13;\nmask ^= k << 13;\nself.state ^= state << 13;\n"
+        repo.write({"src/a_tests.rs": "// s ^= s << 13;\n/* let a = 1;\n s ^= s << 13; */\nlet h = h.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(x);\n"
+                                      "mask ^= other << 13;\nmask ^= k << 13;\nmask = k ^ (k << 13);\nself.state ^= state << 13;\n"
                                       "let r = Random::xorshift(0xBF58_476D_1CE4_E5B9);\nlet k = (w << 13) | 1;\n",
                     "src/product.rs": XORSHIFT, "src/utils/random_tests.rs": XORSHIFT})
         result = repo.check()

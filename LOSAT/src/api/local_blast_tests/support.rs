@@ -204,21 +204,9 @@ pub(super) fn run_formats_with(
     let mut diagnostics = Vec::new();
     {
         let mut outputs = ReportOutputs {
-            other_outfmts: &[],
-            html_posts: None,
-            formats: formats
-                .iter()
-                .zip(sinks.iter_mut())
-                .map(|(outfmt, sink)| FormatOutput {
-                    outfmt: outfmt.as_bytes(),
-                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                    sink: OutputSink::Writer(sink),
-                })
-                .collect(),
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
             hits: hits.then_some(&mut on_hits as _),
             observer: if observe { Some(&mut observer) } else { None },
+            ..ReportOutputs::several(formats, &mut sinks, &mut diagnostics)
         };
         search(&mut outputs).expect("run_local");
     }
@@ -238,6 +226,80 @@ pub(super) fn run_formats_with(
         hits,
         ranges: observer.ranges,
         subjects: observer.subjects,
+    }
+}
+
+/// `search` refuses each of `outfmts` beside format 6 before it writes anything.
+pub(super) fn assert_refused_before_searching(
+    outfmts: &[&str],
+    search: impl Fn(&mut ReportOutputs<'_>) -> anyhow::Result<()>,
+) {
+    for &outfmt in outfmts {
+        let formats = ["6", outfmt];
+        let (mut reports, mut diagnostics) = ([Vec::<u8>::new(), Vec::new()], Vec::new());
+        let result = search(&mut ReportOutputs::several(
+            &formats,
+            &mut reports,
+            &mut diagnostics,
+        ));
+        assert!(result.is_err(), "outfmt {outfmt:?} must be rejected");
+        assert!(
+            reports.iter().all(Vec::is_empty) && diagnostics.is_empty(),
+            "nothing is written when a requested format is invalid"
+        );
+    }
+}
+
+/// `search`, called with a run's options and outputs, refuses formats that need different hit list
+/// sizes and runs formats of one size together.
+///
+/// NCBI derives the hit list size per output format (c++/src/algo/blast/blastinput/blast_args.cpp:2894-2973): with
+/// `-num_descriptions 3` it is 250 for outfmt 0 and 500 for outfmt 6. One run searches once,
+/// so formats that need different hit list sizes are refused before anything is written
+/// (`blastinput/report_counts.rs`), while formats of one hit list size still share a run.
+pub(super) fn assert_formats_need_one_hit_list_size(
+    search: impl Fn(&[&str], &mut ReportOutputs<'_>) -> anyhow::Result<()>,
+) {
+    let attempt = |formats: &[&str], extra: &[&str]| {
+        let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
+        let mut diagnostics = Vec::new();
+        let result = search(
+            extra,
+            &mut ReportOutputs::several(formats, &mut sinks, &mut diagnostics),
+        );
+        (result, sinks)
+    };
+    for (formats, extra) in [
+        (&["0", "6"][..], &["-num_descriptions", "3"][..]),
+        (&["6", "0"][..], &["-num_descriptions", "3"][..]),
+        (&["0", "6"][..], &["-num_alignments", "3"][..]),
+        (
+            &["0", "6", "7"][..],
+            &["-num_descriptions", "3", "-num_alignments", "2"][..],
+        ),
+    ] {
+        let (result, sinks) = attempt(formats, extra);
+        let error = format!("{:#}", result.expect_err("different hit list sizes"));
+        assert!(
+            error.contains("need different hit list sizes"),
+            "{formats:?} {extra:?}: {error}"
+        );
+        // The option warnings of the first format may precede the refusal (BLASTP's
+        // `check_options`, as the CLI writes a warning before an options error), so the
+        // diagnostics are not checked; no report bytes are written.
+        assert!(
+            sinks.iter().all(Vec::is_empty),
+            "{formats:?} {extra:?}: nothing is written"
+        );
+    }
+    // The same formats without these options, or with one hit list size, run together.
+    for extra in [&[][..], &["-max_target_seqs", "3"][..]] {
+        let (result, sinks) = attempt(&["0", "6"], extra);
+        result.unwrap_or_else(|error| panic!("{extra:?}: {error:#}"));
+        assert!(
+            !sinks[0].is_empty(),
+            "{extra:?}: outfmt 0 writes its header"
+        );
     }
 }
 

@@ -52,7 +52,7 @@ use crate::report::db_subject::{
     handle_key, pass_pieces, DisplayFound, HandleKey, HitLoad, IdKeys, LoadsBefore, ParsedSubject,
     ScopeWalk, NO_LINE,
 };
-use crate::report::defline::BioseqTitles;
+use crate::report::defline::{replace_local_ids, BioseqTitles};
 use crate::report::query_anchored::aln_vec::{letter_range, translation, AlnMap};
 use crate::report::query_anchored::{display_reads, DisplayRead, GroupEnd};
 use crate::report::serial::asn_types::read::SeqIdsRead;
@@ -4587,24 +4587,6 @@ pub(super) enum TitlesRead<'a> {
 struct ReplacedLocals {
     subject: Arc<ParsedSubject>,
     all: Option<Arc<ParsedSubject>>,
-}
-
-/// The ids `ids` of a Bioseq titled `title` after `s_ReplaceLocalId` with the flag `keep`: each
-/// local id a local `Str` id of `report::defline::replaced_local_text` of its text.
-fn replace_local_ids(ids: &[ParsedSeqId], title: &[u8], keep: bool) -> Vec<ParsedSeqId> {
-    ids.iter()
-        .map(|id| match id {
-            ParsedSeqId::Local(local) => {
-                let text = match local {
-                    ObjectId::Str(text) => std::borrow::Cow::Borrowed(text.as_slice()),
-                    ObjectId::Id(n) => std::borrow::Cow::Owned(n.to_string().into_bytes()),
-                };
-                let replaced = crate::report::defline::replaced_local_text(&text, title, keep);
-                ParsedSeqId::Local(ObjectId::Str(replaced.to_vec()))
-            }
-            other => other.clone(),
-        })
-        .collect()
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:522-532

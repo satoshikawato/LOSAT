@@ -14,9 +14,7 @@ use super::support::{
     search_refusing, temp_path, with_padded_first_record, OwnRecord, Run, TempFasta,
 };
 use crate::algorithm::blastx::BlastxArgs;
-use crate::api::local_blast::{
-    run_local_blastx, with_run_pool, FormatOutput, FormatRefusal, OutputSink, ReportOutputs,
-};
+use crate::api::local_blast::{run_local_blastx, with_run_pool, OutputSink, ReportOutputs};
 use crate::blastinput::fasta_reader::{FastaRecord, ReaderConfig};
 use crate::cli::{try_parse_from, Cli, Commands};
 
@@ -60,23 +58,7 @@ fn try_run(
     let mut sinks = vec![Vec::new(); formats.len()];
     let mut diagnostics = Vec::new();
     let result = {
-        let mut outputs = ReportOutputs {
-            other_outfmts: &[],
-            html_posts: None,
-            formats: formats
-                .iter()
-                .zip(sinks.iter_mut())
-                .map(|(outfmt, sink)| FormatOutput {
-                    outfmt: outfmt.as_bytes(),
-                    refusal: FormatRefusal::FailsCall,
-                    sink: OutputSink::Writer(sink),
-                })
-                .collect(),
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
-            hits: None,
-            observer: None,
-        };
+        let mut outputs = ReportOutputs::several(formats, &mut sinks, &mut diagnostics);
         run_local_blastx(
             blastx_args(&inputs.query, &inputs.subject, extra),
             queries,
@@ -432,19 +414,8 @@ fn hand_set_values_are_refused_as_ncbis_api_or_losat_refuses_them() {
         set(&mut args);
         let (mut sink, mut diagnostics) = (Vec::new(), Vec::new());
         let result = {
-            let mut outputs = ReportOutputs {
-                other_outfmts: &[],
-                html_posts: None,
-                formats: vec![FormatOutput {
-                    outfmt: b"6",
-                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                    sink: OutputSink::Writer(&mut sink),
-                }],
-                diagnostics: &mut diagnostics,
-                later_warnings: None,
-                hits: None,
-                observer: None,
-            };
+            let mut outputs =
+                ReportOutputs::single("6", OutputSink::Writer(&mut sink), &mut diagnostics);
             run_local_blastx(
                 args,
                 &queries,
@@ -463,19 +434,8 @@ fn hand_set_values_are_refused_as_ncbis_api_or_losat_refuses_them() {
     args.task = "blastz".into();
     let (mut sink, mut diagnostics) = (Vec::new(), Vec::new());
     let result = {
-        let mut outputs = ReportOutputs {
-            other_outfmts: &[],
-            html_posts: None,
-            formats: vec![FormatOutput {
-                outfmt: b"6",
-                refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                sink: OutputSink::Writer(&mut sink),
-            }],
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
-            hits: None,
-            observer: None,
-        };
+        let mut outputs =
+            ReportOutputs::single("6", OutputSink::Writer(&mut sink), &mut diagnostics);
         super::support::search_database_alone(
             crate::cli::Commands::Blastx(args),
             &queries,

@@ -4,8 +4,9 @@
 use std::io::Read;
 
 use crate::seqmasks_io::fasta_reader::{seq_map_exception, MaskFastaReader, MaskReadError};
+use crate::seqmasks_io::run::{read_failure, Failure};
 
-use super::work::{Failure, Record, SequenceSource};
+use super::work::{Record, SequenceSource};
 
 /// The reader of `input`, or the failure of its first read (NCBI's line reader reads its first
 /// buffer in the constructor).
@@ -34,7 +35,7 @@ impl<R: Read> SequenceSource for FastaSource<R> {
                 MaskReadError::OutOfMemory => Failure::Std("std::bad_alloc".to_string()),
                 MaskReadError::Std(what) => Failure::Std(what),
                 // A record NCBI's reader crashes on (`ReadError::PackOverflow`).
-                MaskReadError::Refused(what) => Failure::Refused(super::work::unsupported(&what)),
+                MaskReadError::Refused(what) => Failure::Unsupported(what),
                 MaskReadError::SeqMap { error, .. } => Failure::Ncbi(seq_map_exception(error)),
             })?;
         Ok(record.map(|record| Record {
@@ -46,9 +47,4 @@ impl<R: Read> SequenceSource for FastaSource<R> {
             texts: Vec::new(),
         }))
     }
-}
-
-/// A failed read of `-in`: the `std::ios_base::failure` of NCBI's stream.
-fn read_failure(error: std::io::Error) -> Failure {
-    crate::seqmasks_io::run::read_failure(error, super::PROGRAM)
 }

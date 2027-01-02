@@ -582,7 +582,10 @@ fn run_inner(
         .as_ref()
         .map(|database| database.pairwise_database_masked(options.db_mask.as_ref()));
     let no_reported = ReportedSubjects::default();
-    let records_parsed = if args.parse_deflines {
+    let records_parsed = if crate::report::archive::read::import::ImportRun::subject_ids_read(
+        args.import.as_ref(),
+        args.parse_deflines,
+    ) {
         report::RecordsParsed::of(&subjects, args.show_gis, args.app().name(), |parsed| {
             if options.pairwise_view().is_some() {
                 crate::report::db_subject::check_pairwise_records(parsed, true, args.app().name())

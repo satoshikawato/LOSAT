@@ -1,5 +1,5 @@
 //! NCBI's `objtools/seqmasks_io` (`c++/src/objtools/seqmasks_io/`): the input and output of
-//! the masking programs (dustmasker, segmasker; windowmasker later).
+//! the masking programs (dustmasker, segmasker, windowmasker, convert2blastmask).
 //!
 //! `fasta_reader` reads FASTA input (`CMaskFastaReader`), `bdb_reader` a BLAST database
 //! (`CMaskBDBReader`); `run` holds the parts of the programs' runs around them. A tool hands

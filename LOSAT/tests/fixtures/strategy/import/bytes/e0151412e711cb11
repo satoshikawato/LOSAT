@@ -1,0 +1,298 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "subjects": [
+          "s1",
+          "AB000001.1",
+          "gi|12",
+          "s4"
+        ]
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "qp1",
+            "query_title": "query protein one",
+            "query_len": 140,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "s1",
+                    "title": "subject alpha"
+                  }
+                ],
+                "len": 137,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 255.758,
+                    "score": 652,
+                    "evalue": 9.27595e-94,
+                    "identity": 125,
+                    "positive": 128,
+                    "query_from": 1,
+                    "query_to": 140,
+                    "hit_from": 1,
+                    "hit_to": 137,
+                    "align_len": 140,
+                    "gaps": 3,
+                    "qseq": "MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPCNLWICWIPKEMATPGWWNTDTLHMSEMGLWMHKYPKCMCVMVRPTDQSLRHWKIMHDANFEKLKIFHYMVGHGRTASEG",
+                    "hseq": "MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHP---WICWIPKEQQTPGWWKTDTLHMAEMGLWMHKYPKCMCVMVRYTDQSLRHWEINTDANFEKLKILHHMVGHGRTASEG",
+                    "midline": "MWMEHSVLKA FAV RKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHP   WICWIPKE  TPGWW TDTLHM+EMGLWMHKYPKCMCVMVR TDQSLRHW+I  DANFEKLKI H+MVGHGRTASEG"
+                  }
+                ]
+              },
+              {
+                "num": 2,
+                "description": [
+                  {
+                    "id": "gi|12|gb|AB000002.1|",
+                    "accession": "AB000002",
+                    "title": "subject gamma"
+                  }
+                ],
+                "len": 102,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 194.512,
+                    "score": 493,
+                    "evalue": 4.67549e-70,
+                    "identity": 95,
+                    "positive": 96,
+                    "query_from": 1,
+                    "query_to": 104,
+                    "hit_from": 1,
+                    "hit_to": 101,
+                    "align_len": 104,
+                    "gaps": 3,
+                    "qseq": "MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPCNLWICWIPKEMATPGWWNTDTLHMSEMGLWMHKYPKCMCVMVR",
+                    "hseq": "MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHP---WICWIPKEQQTPGWWKTDTLHMAEMGLWMHKYPKCMCVMVR",
+                    "midline": "MWMEHSVLKA FAV RKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHP   WICWIPKE  TPGWW TDTLHM+EMGLWMHKYPKCMCVMVR"
+                  }
+                ]
+              },
+              {
+                "num": 3,
+                "description": [
+                  {
+                    "id": "gb|AB000001.1|",
+                    "accession": "AB000001",
+                    "title": "subject beta"
+                  }
+                ],
+                "len": 142,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 188.348,
+                    "score": 477,
+                    "evalue": 4.93607e-67,
+                    "identity": 100,
+                    "positive": 106,
+                    "query_from": 2,
+                    "query_to": 140,
+                    "hit_from": 2,
+                    "hit_to": 142,
+                    "align_len": 143,
+                    "gaps": 6,
+                    "qseq": "WMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWP----ANMSWKVLMKYEFSSDIHPCNLWICWIPKEMATPGWWNTDTLHMSEMGLWMHKYPKCMCVMVRPTDQSLRHWKIMHDANFEKLKIFHYMVGHGRTASEG",
+                    "hseq": "WMEHSVLKADQLQLRKVMDDPKIRDGPMAVMKVWESYCFILHSIANMSAHVLMKYEFQSGIHPCNQWTCWIPKYMAVPGWCPTDTLHVSEMGLWMHCEP--MCHMVRETTHALRHWKINEICNFEKLKAFPYQVPMGRAANEG",
+                    "midline": "WMEHSVLKA+   LRKVMDDPKIRDGPMAVMK WE+YC+     ANMS  VLMKYEF S IHPCN W CWIPK MA PGW  TDTLH+SEMGLWMH  P  MC MVR T  +LRHWKI    NFEKLK F Y V  GR A+EG"
+                  }
+                ]
+              },
+              {
+                "num": 4,
+                "description": [
+                  {
+                    "id": "s4",
+                    "title": "unnamed protein product"
+                  }
+                ],
+                "len": 107,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 132.88,
+                    "score": 333,
+                    "evalue": 1.09812e-45,
+                    "identity": 71,
+                    "positive": 76,
+                    "query_from": 36,
+                    "query_to": 140,
+                    "hit_from": 1,
+                    "hit_to": 107,
+                    "align_len": 109,
+                    "gaps": 6,
+                    "qseq": "ENYCWP----ANMSWKVLMKYEFSSDIHPCNLWICWIPKEMATPGWWNTDTLHMSEMGLWMHKYPKCMCVMVRPTDQSLRHWKIMHDANFEKLKIFHYMVGHGRTASEG",
+                    "hseq": "ESYCFILHSIANMSAHVLMKYEFQSGIHPCNQWTCWIPKYMAVPGWCPTDTLHVSEMGLWMHCEP--MCHMVRETTHALRHWKINEICNFEKLKAFPYQVPMGRAANEG",
+                    "midline": "E+YC+     ANMS  VLMKYEF S IHPCN W CWIPK MA PGW  TDTLH+SEMGLWMH  P  MC MVR T  +LRHWKI    NFEKLK F Y V  GR A+EG"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 23,
+              "eff_space": 46332,
+              "kappa": 0.041,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          }
+        ]
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "subjects": [
+          "s1",
+          "AB000001.1",
+          "gi|12",
+          "s4"
+        ]
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "qp2",
+            "query_title": "unrelated protein (no hits expected)",
+            "query_len": 45,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "s1",
+                    "title": "subject alpha"
+                  }
+                ],
+                "len": 137,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 12.6974,
+                    "score": 21,
+                    "evalue": 2.65032,
+                    "identity": 4,
+                    "positive": 4,
+                    "query_from": 33,
+                    "query_to": 38,
+                    "hit_from": 35,
+                    "hit_to": 40,
+                    "align_len": 6,
+                    "gaps": 0,
+                    "qseq": "WCNYFW",
+                    "hseq": "WENYCW",
+                    "midline": "W NY W"
+                  },
+                  {
+                    "num": 2,
+                    "bit_score": 12.3122,
+                    "score": 20,
+                    "evalue": 3.29744,
+                    "identity": 3,
+                    "positive": 5,
+                    "query_from": 24,
+                    "query_to": 32,
+                    "hit_from": 1,
+                    "hit_to": 9,
+                    "align_len": 9,
+                    "gaps": 0,
+                    "qseq": "LWKEHLTFQ",
+                    "hseq": "MWMEHSVLK",
+                    "midline": "+W EH   +"
+                  }
+                ]
+              },
+              {
+                "num": 2,
+                "description": [
+                  {
+                    "id": "gi|12|gb|AB000002.1|",
+                    "accession": "AB000002",
+                    "title": "subject gamma"
+                  }
+                ],
+                "len": 102,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 12.3122,
+                    "score": 20,
+                    "evalue": 2.71565,
+                    "identity": 3,
+                    "positive": 5,
+                    "query_from": 24,
+                    "query_to": 32,
+                    "hit_from": 1,
+                    "hit_to": 9,
+                    "align_len": 9,
+                    "gaps": 0,
+                    "qseq": "LWKEHLTFQ",
+                    "hseq": "MWMEHSVLK",
+                    "midline": "+W EH   +"
+                  },
+                  {
+                    "num": 2,
+                    "bit_score": 12.3122,
+                    "score": 20,
+                    "evalue": 3.08124,
+                    "identity": 4,
+                    "positive": 4,
+                    "query_from": 33,
+                    "query_to": 39,
+                    "hit_from": 35,
+                    "hit_to": 41,
+                    "align_len": 7,
+                    "gaps": 0,
+                    "qseq": "WCNYFWT",
+                    "hseq": "WENYCWP",
+                    "midline": "W NY W "
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 14,
+              "eff_space": 13392,
+              "kappa": 0.041,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

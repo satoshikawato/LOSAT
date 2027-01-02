@@ -22,41 +22,17 @@
 //! NCBI's bytes: the local NCBI BLAST+ 2.17.0 and ws (`rgxt76dev_u12`).
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
-fn losat() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command
-        .env_remove("BLASTDB")
-        .env_remove("BATCH_SIZE")
-        .env_remove("PRE_FETCH_SEQS_LIMIT");
-    command
-}
-
-fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "losat-run-end-batch-refusals-{tag}-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search")
-}
+use crate::support::reports::{fam5_title_posts, w1_title_post, NO_ACCESSION_STOP as STOP};
+use crate::support::{db_search_list, losat, scratch, test_file};
 
 /// The records `records` (counted from 0) of each of `files` (paths under `tests/db_search/`), in
 /// one query file.
 fn query(dir: &Path, name: &str, files: &[(&str, std::ops::Range<usize>)]) -> PathBuf {
     let mut text = String::new();
     for (file, records) in files {
-        let all = std::fs::read_to_string(fixtures().join(file)).unwrap();
+        let all = std::fs::read_to_string(test_file("db_search").join(file)).unwrap();
         for record in all
             .split('>')
             .skip(1)
@@ -73,15 +49,6 @@ fn query(dir: &Path, name: &str, files: &[(&str, std::ops::Range<usize>)]) -> Pa
     let path = dir.join(name);
     std::fs::write(&path, text).unwrap();
     path
-}
-
-/// The `-db` list of the databases `names` (paths under `tests/db_search/`).
-fn db_list(names: &[&str]) -> String {
-    names
-        .iter()
-        .map(|name| fixtures().join(name).display().to_string())
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 /// `program` with the query `query`, the list `db`, the environment `env` and `-outfmt` `outfmt`
@@ -101,7 +68,14 @@ fn run(
         .arg(program)
         .arg("-query")
         .arg(query)
-        .args(["-db", &db_list(db), "-num_threads", "1", "-evalue", "1e-10"]);
+        .args([
+            "-db",
+            &db_search_list(db),
+            "-num_threads",
+            "1",
+            "-evalue",
+            "1e-10",
+        ]);
     if program == "tblastx" {
         command.args(["-max_hsps", "1"]);
     }
@@ -131,17 +105,6 @@ fn check(cell: &str, (output, got): (Output, Vec<u8>), stderr: &[u8], written: &
     assert_eq!(output.status.code(), Some(status), "{cell}");
 }
 
-/// NCBI's stop of the run where a lookup reads a database without an accession table (LOSAT's
-/// words).
-const STOP: &[u8] = b"LOSAT database error: DB contains no accession info.\n";
-
-/// NCBI BLAST+ 2.17.0's post of the title `w1 fam\xE9one` of `tc_v5` (`program`'s prefix).
-fn w1_post(program: &str) -> Vec<u8> {
-    let mut post = format!("Error: (803.7) [{program}] Blast-def-line-set.E.title\n").into_bytes();
-    post.extend_from_slice(b"Bad char [0xE9] in string at byte 18\nw1 fam\xe9one\n");
-    post
-}
-
 /// LOSAT's refusal of z1's Seq-id (`tc_v5z`'s OID 0, database sequence `sequence` of the list).
 fn z1_refusal(sequence: usize, program: &str) -> String {
     format!(
@@ -166,7 +129,7 @@ const MIX2_U_ROW: &[u8] = b"mix2_u\tqp1\t100.000\t140\t0\t0\t1\t140\t1\t140\t6.0
 /// `blastp_refuses_the_title_read_of_a_batch_the_run_reaches`.
 #[test]
 fn psiblast_drops_the_title_read_refusal_of_a_batch_after_the_run_ends() {
-    let dir = temp_dir("psiblast-kb");
+    let dir = scratch("losat-run-end-batch-refusals-psiblast-kb");
     let mz = query(
         &dir,
         "mz.faa",
@@ -184,7 +147,6 @@ fn psiblast_drops_the_title_read_refusal_of_a_batch_after_the_run_ends() {
         b"mix2_u\t140\nmix2_c\t140\n",
         2,
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// The same batch where NCBI's run reaches it: outfmt 8 neither prefetches nor loads a reported
@@ -194,7 +156,7 @@ fn psiblast_drops_the_title_read_refusal_of_a_batch_after_the_run_ends() {
 /// prefetch, `6 qseqid slen` of the load, and w1's stop in the first batch), and refuses it too.
 #[test]
 fn blastp_refuses_the_title_read_of_a_batch_the_run_reaches() {
-    let dir = temp_dir("blastp-kb-reached");
+    let dir = scratch("losat-run-end-batch-refusals-blastp-kb-reached");
     let mz = query(
         &dir,
         "mz.faa",
@@ -225,7 +187,7 @@ fn blastp_refuses_the_title_read_of_a_batch_the_run_reaches() {
         b"",
         1,
     );
-    let qv5z = fixtures().join("tchar/tc_qv5z.faa");
+    let qv5z = test_file("db_search/tchar/tc_qv5z.faa");
     let w1_list = ["tchar/tc_fam5_p", "tchar/tc_v5_p", "tchar/tc_v5z_p"];
     let output = run(&dir, "blastp", &qv5z, &w1_list, (BATCH_1, "6"));
     check(
@@ -244,7 +206,6 @@ fn blastp_refuses_the_title_read_of_a_batch_the_run_reaches() {
         b"",
         1,
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// The two tests above through BLASTP's blocks of whole query batches (`LOSAT_X_BPQBLOCK`: a block
@@ -261,7 +222,7 @@ fn blastp_refuses_a_batch_in_query_blocks_after_the_reports_before_it() {
     const U: (&str, std::ops::Range<usize>) = ("multidb/mix2_qc.faa", 0..1);
     const C: (&str, std::ops::Range<usize>) = ("multidb/mix2_qc.faa", 1..2);
     const Z1: (&str, std::ops::Range<usize>) = ("tchar/tc_qv5z.faa", 1..2);
-    let dir = temp_dir("blastp-blocks");
+    let dir = scratch("losat-run-end-batch-refusals-blastp-blocks");
     let ucz = query(&dir, "ucz.faa", &[U, C, Z1]);
     let uzc = query(&dir, "uzc.faa", &[U, Z1, C]);
     let list = ["multidb/pa", "ids/noacc_v5", "tchar/tc_v5z_p"];
@@ -313,7 +274,6 @@ fn blastp_refuses_a_batch_in_query_blocks_after_the_reports_before_it() {
             }
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// The twin of K-N in psiblast: with the prefetch off LOSAT refuses a reported title with a byte
@@ -323,7 +283,7 @@ fn blastp_refuses_a_batch_in_query_blocks_after_the_reports_before_it() {
 /// alone: psiblast's (always `TitleReads::Reports`) need the run's end there.
 #[test]
 fn psiblast_checks_the_reported_titles_of_the_batches_the_run_reaches() {
-    let dir = temp_dir("psiblast-kn");
+    let dir = scratch("losat-run-end-batch-refusals-psiblast-kn");
     let ma = query(
         &dir,
         "ma.faa",
@@ -340,7 +300,6 @@ fn psiblast_checks_the_reported_titles_of_the_batches_the_run_reaches() {
             2,
         );
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// BLASTP shows each hit's own record and looks no Seq-id up (#2709), so its run goes on where
@@ -354,7 +313,7 @@ fn psiblast_checks_the_reported_titles_of_the_batches_the_run_reaches() {
 /// (the same multiset) and the posts of the last (`BATCH_SIZE=1 PRE_FETCH_SEQS_LIMIT=0`).
 #[test]
 fn blastp_goes_on_past_the_lookup_that_ends_ncbis_run_and_checks_the_titles_it_reads() {
-    let dir = temp_dir("blastp-kn");
+    let dir = scratch("losat-run-end-batch-refusals-blastp-kn");
     let ma = query(
         &dir,
         "ma.faa",
@@ -366,15 +325,7 @@ fn blastp_goes_on_past_the_lookup_that_ends_ncbis_run_and_checks_the_titles_it_r
         rows.push_str(&format!("mix2_c\t{length}\n"));
     }
     rows.push_str(&"qa\t60\n".repeat(6));
-    let posts: Vec<u8> = (0..6)
-        .flat_map(|number| {
-            let mut post = b"Error: (803.7) [blastp] Blast-def-line-set.E.title\n".to_vec();
-            post.extend_from_slice(b"Bad char [0xE9] in string at byte 16\n");
-            post.extend_from_slice(format!("f0{number} fam").as_bytes());
-            post.extend_from_slice(b"\xe9\n");
-            post
-        })
-        .collect();
+    let posts = fam5_title_posts("blastp");
     let output = run(&dir, "blastp", &ma, &list, (BATCH_1_OFF, "6 qseqid slen"));
     check("blastp slen", output, &posts, rows.as_bytes(), 0);
     let refusal = "Error: database sequence 15 has a stored title with a byte outside ' ' to '~' \
@@ -382,7 +333,6 @@ fn blastp_goes_on_past_the_lookup_that_ends_ncbis_run_and_checks_the_titles_it_r
                    definition line); this is not supported by LOSAT's BLASTP\n";
     let output = run(&dir, "blastp", &ma, &list, (BATCH_1_OFF, "6 qseqid nident"));
     check("blastp nident", output, refusal.as_bytes(), b"", 1);
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// TBLASTX shows each hit's own record and looks no Seq-id up, so its run goes on where NCBI's ends:
@@ -397,7 +347,7 @@ fn blastp_goes_on_past_the_lookup_that_ends_ncbis_run_and_checks_the_titles_it_r
 /// that it is a hit of (the records of `na.fa` and `nnp.fa`), and the posts of the third's titles.
 #[test]
 fn tblastx_goes_on_past_the_lookup_that_ends_ncbis_run_to_a_refused_batch() {
-    let dir = temp_dir("tblastx-kx");
+    let dir = scratch("losat-run-end-batch-refusals-tblastx-kx");
     let title = |sequence: usize, words: &str| {
         format!(
             "Error: database sequence {sequence} has a stored title with a byte outside ' ' to \
@@ -414,15 +364,6 @@ fn tblastx_goes_on_past_the_lookup_that_ends_ncbis_run_to_a_refused_batch() {
     ] {
         rows.push_str(&format!("ENST00000320868.9\t{length}\n"));
     }
-    let fam_posts: Vec<u8> = (0..6)
-        .flat_map(|number| {
-            let mut post = b"Error: (803.7) [tblastx] Blast-def-line-set.E.title\n".to_vec();
-            post.extend_from_slice(b"Bad char [0xE9] in string at byte 16\n");
-            post.extend_from_slice(format!("f0{number} fam").as_bytes());
-            post.extend_from_slice(b"\xe9\n");
-            post
-        })
-        .collect();
     // The third query, its database, the refusal of both tables, or that of `nident` with the
     // third query's rows of `slen` and their posts.
     let cells = [
@@ -439,12 +380,12 @@ fn tblastx_goes_on_past_the_lookup_that_ends_ncbis_run_to_a_refused_batch() {
         (
             ("ma.fna", ("tchar/tc_qaba.fna", 0..1), "tchar/tc_fam5_n"),
             title(17, shown),
-            Some(("qa\t180\n".repeat(6), fam_posts)),
+            Some(("qa\t180\n".repeat(6), fam5_title_posts("tblastx"))),
         ),
         (
             ("mw.fna", ("tchar/tc_qv5.fna", 0..1), "tchar/tc_v5_n"),
             title(17, shown),
-            Some(("qv5\t210\n".to_string(), w1_post("tblastx"))),
+            Some(("qv5\t210\n".to_string(), w1_title_post("tblastx"))),
         ),
     ];
     for ((name, third, db), refusal, written) in cells {
@@ -461,14 +402,13 @@ fn tblastx_goes_on_past_the_lookup_that_ends_ncbis_run_to_a_refused_batch() {
             }
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// The same batch where NCBI's run reaches it: outfmt 8 loads no reported subject (NCBI writes z1's
 /// Seq-align with its id's posts, exit status 0); LOSAT's refusal, before any byte.
 #[test]
 fn tblastx_refuses_a_batch_the_run_reaches() {
-    let dir = temp_dir("tblastx-kx-reached");
+    let dir = scratch("losat-run-end-batch-refusals-tblastx-kx-reached");
     let mz = query(
         &dir,
         "mz.fna",
@@ -483,5 +423,4 @@ fn tblastx_refuses_a_batch_the_run_reaches() {
         b"",
         1,
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }

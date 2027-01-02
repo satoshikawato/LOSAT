@@ -13,9 +13,9 @@ use crate::ncbi_app::Diag;
 use crate::seqid::label::both_version;
 use crate::seqid::rank::{find_best, text_score};
 use crate::seqid::ParsedSeqId;
+use crate::seqmasks_io::run::Failure;
 
 use super::counts::{post_after_output, GenomeInput};
-use super::work::Failure;
 
 /// The length of a sample.
 const SAMPLE_LENGTH: usize = 100;

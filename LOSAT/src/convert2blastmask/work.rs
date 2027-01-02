@@ -11,21 +11,13 @@ use crate::ncbi_app::Diag;
 use crate::seqdb::mask::FilterProgram;
 use crate::seqid::model::{ObjectId, ParsedSeqId};
 use crate::seqid::rank::{best_rank_score, find_best};
-use crate::seqmasks_io::run::{file_failure, finish, report, serial_write_failure, Failure};
+use crate::seqmasks_io::run::{
+    file_failure, finish, read_failure, report, serial_write_failure, Failure,
+};
 use crate::seqmasks_io::writer::{MaskInfoWriter, MaskWriter, Serial};
 use crate::writedb::fasta_source::reader::{
     out_of_range_what, pack_overflow_what, FastaReader, ReadError, ReaderFlags,
 };
-
-/// LOSAT's refusal of `what` (a noun phrase).
-fn unsupported(what: &str) -> String {
-    crate::seqmasks_io::run::unsupported(what, super::PROGRAM)
-}
-
-/// A failed read of `-in`: the `std::ios_base::failure` of NCBI's stream, which leaves `Run`.
-fn read_failure(error: std::io::Error) -> Failure {
-    crate::seqmasks_io::run::read_failure(error, super::PROGRAM)
-}
 
 /// `CConvert2BlastMaskApplication::Run` on `args`; the exit status.
 ///
@@ -41,7 +33,7 @@ pub(super) fn run(
     out: &mut dyn Write,
     diag: &mut Diag,
 ) -> i32 {
-    report(run_masks(args, stdin, out, diag), diag)
+    report(run_masks(args, stdin, out, diag).map(|()| 0), diag)
 }
 
 // No NCBI counterpart: LOSAT Web's check of the words (line NP WW4c; line NP WW4f, 2026-11-28).
@@ -56,7 +48,7 @@ pub(super) fn check(
     out: &mut dyn Write,
     diag: &mut Diag,
 ) -> i32 {
-    report(opened(args, stdin, out).map(drop), diag)
+    report(opened(args, stdin, out).map(|_| 0), diag)
 }
 
 /// The body of `Run`'s `try` block, and the writer's destruction after it.
@@ -83,19 +75,12 @@ fn run_masks(
         while let Some(record) = reader.next_sequence()? {
             if !record.mask.is_empty() {
                 writer.print_id(&record.best_id, &record.mask, &mut out)?;
-                serial_write_failure::<Failure>(&out, outfmt, super::PROGRAM)?;
+                serial_write_failure(&out, outfmt)?;
             }
         }
         Ok(())
     })();
-    finish(
-        MaskWriter::MaskInfo(writer),
-        &mut out,
-        diag,
-        result,
-        outfmt,
-        super::PROGRAM,
-    )
+    finish(MaskWriter::MaskInfo(writer), &mut out, diag, result, outfmt)
 }
 
 /// `x_GetWriter`: makes a `CMaskWriterBlastDbMaskInfo` from `output`, `format`, a 0, the program
@@ -147,7 +132,7 @@ fn opened<'a, 'o>(
     )?;
     let out = args.output_file("out", out).map_err(file_failure)?;
     if let Some(reason) = out.refusal() {
-        return Err(Failure::Refused(unsupported(reason)));
+        return Err(Failure::Unsupported(reason.to_string()));
     }
     Ok((reader, out))
 }
@@ -214,7 +199,7 @@ impl<'a> MaskFromFasta<'a> {
                 ReadError::Ncbi(exception) => Failure::Caught(*exception),
                 ReadError::OutOfMemory => Failure::Std("std::bad_alloc".to_string()),
                 ReadError::OutOfRange { pos, size } => Failure::Std(out_of_range_what(pos, size)),
-                ReadError::PackOverflow => Failure::Refused(unsupported(&pack_overflow_what())),
+                ReadError::PackOverflow => Failure::Unsupported(pack_overflow_what()),
             }
         })?;
         let best_id = if parses_ids {

@@ -1,0 +1,14 @@
+# BLASTN 2.17.0+
+# Query: lcl|qn1 query nucleotide one
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 4 hits found
+lcl|qn1	subject	92.706	425	25	2	31	453	46	466	4.55e-178	608
+lcl|qn1	AB000002.1	92.615	325	18	2	31	353	46	366	3.75e-134	462
+lcl|qn1	AB000001.1	86.364	418	48	4	36	450	452	41	1.05e-129	448
+lcl|qn1	s4	84.366	339	44	4	36	371	333	1	1.85e-92	324
+# BLASTN 2.17.0+
+# Query: lcl|qn2 unrelated nucleotide (no hits expected)
+# Database: User specified sequence set (Input: )
+# 0 hits found
+# BLAST processed 2 queries

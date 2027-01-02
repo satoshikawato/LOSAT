@@ -47,6 +47,38 @@ pub fn merged_in_file(command: &mut Command, path: &Path) -> (Option<i32>, Vec<u
     (status.code(), std::fs::read(path).unwrap())
 }
 
+/// NCBI's stop of the run where a lookup reads a database without an accession table (LOSAT's
+/// words).
+pub const NO_ACCESSION_STOP: &[u8] = b"LOSAT database error: DB contains no accession info.\n";
+
+/// NCBI BLAST+ 2.17.0's post, by `program`, of the title `title`, whose byte 0xE9 (`?`) is at
+/// `byte`.
+pub fn title_post(program: &str, byte: usize, title: &str) -> Vec<u8> {
+    let (before, after) = title.split_once('?').unwrap();
+    let mut post = format!(
+        "Error: (803.7) [{program}] Blast-def-line-set.E.title\n\
+         Bad char [0xE9] in string at byte {byte}\n{before}"
+    )
+    .into_bytes();
+    post.push(0xe9);
+    post.extend_from_slice(after.as_bytes());
+    post.push(b'\n');
+    post
+}
+
+/// The post of the title of `w1` in `tc_v5` ([`title_post`]).
+pub fn w1_title_post(program: &str) -> Vec<u8> {
+    title_post(program, 18, "w1 fam?one")
+}
+
+/// The posts of the titles of `tc_fam5`'s family A, as a batch's Seq-aligns read them in `program`
+/// ([`title_post`]).
+pub fn fam5_title_posts(program: &str) -> Vec<u8> {
+    (0..6)
+        .flat_map(|oid| title_post(program, 16, &format!("f{oid:02} fam?")))
+        .collect()
+}
+
 /// The letters of made nucleotide queries ([`many_records`]).
 pub const NUCLEOTIDES: &str = "ACGT";
 /// The letters of made protein queries ([`many_records`]).

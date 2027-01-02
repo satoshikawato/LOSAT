@@ -188,8 +188,9 @@ pub(super) fn read_subjects(
     // record's messages as it is read, and each is given its BLASTX form as it is read.
     let subjects = match subject_file {
         Some(subject_file) => {
-            let mut source = fasta_reader::FastaInputSource::from_file(
-                subject_file,
+            let mut source = crate::report::archive::read::import::ImportRun::subject_source(
+                args.import.as_ref(),
+                args.parse_deflines,
                 fasta_reader::ReaderConfig::subject(
                     args.program().refusal,
                     true,
@@ -198,8 +199,8 @@ pub(super) fn read_subjects(
                 .with_record_files(crate::api::input::RecordFiles::new(
                     archive.is_some(),
                     strategy.is_some(),
-                ))
-                .with_parse_deflines(args.parse_deflines),
+                )),
+                |config| fasta_reader::FastaInputSource::from_file(subject_file, config),
             );
             source.set_id_scope(id_scope.clone());
             fasta_reader::read_subjects_upper(

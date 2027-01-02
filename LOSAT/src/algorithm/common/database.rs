@@ -12119,14 +12119,17 @@ impl RowLookups {
         use crate::blastinput::app::ReportFormat;
         if table.is_some_and(|spec| spec.looks_up_every_taxid()) {
             RowLookups::Every
-        } else if table.is_some_and(|spec| spec.has_singular_names()) {
-            RowLookups::Taxids
-        } else if matches!(
-            report,
-            Some(
-                ReportFormat::Json | ReportFormat::Xml2 | ReportFormat::JsonS | ReportFormat::Xml2S
+        } else if table.is_some_and(|spec| spec.has_singular_names())
+            || matches!(
+                report,
+                Some(
+                    ReportFormat::Json
+                        | ReportFormat::Xml2
+                        | ReportFormat::JsonS
+                        | ReportFormat::Xml2S
+                )
             )
-        ) {
+        {
             RowLookups::Taxids
         } else {
             RowLookups::None

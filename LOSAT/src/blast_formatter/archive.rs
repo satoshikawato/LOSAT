@@ -1062,9 +1062,11 @@ impl<'r, 'o> Run<'r, 'o> {
         let alignments = search.results.alignments();
         let ids_tell = HitIds::default();
         let iteration = Self::iteration(self.psi_step, search_options.program);
-        // The hits of a `-subject` object are shown with its own records, so their letters are
-        // read by the genetic codes of its own search. NCBI keeps the first search's: a TBLASTN
-        // search after a BLASTP one has code 0, whose exception ends the report.
+        // The hits of a `-subject` object are shown with its own records, so they are read by the
+        // options of its own search. NCBI keeps the first search's: a TBLASTN search after a
+        // BLASTP one has genetic code 0, whose exception ends the report, a TBLASTX search after
+        // a gapped one keeps its HSPs joined, and a protein search after a BLASTN one counts no
+        // positives.
         let own_options = match request.subject {
             Subject::Database(_) => None,
             _ => archive_request(request).ok(),

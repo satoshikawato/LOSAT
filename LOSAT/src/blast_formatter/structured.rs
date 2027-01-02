@@ -22,7 +22,7 @@ use super::archive::{
     cerr_line, check_queries, invalid_archive, is_serial_exception, post_line, prune_seqalign_len,
     psi_round, stop_error, Output,
 };
-use super::formatter_options::FormatterOptions;
+use super::formatter_options::{gapped_search, matrix_name, FormatterOptions};
 use super::own_record::{
     holds_part, letters_of, one_query, round_query, HitIds, Hits, JoinQuery, LastQuery, QueryPlace,
     UserQueries,
@@ -291,6 +291,8 @@ struct HeldIter<'n> {
     len: i32,
     stats: XmlStats,
     masks: Vec<QueryMask>,
+    /// The matrix of its search where it is not the document's (`DocHead::own_matrix`).
+    own_matrix: Option<FormattingMatrix>,
     result: ResultSet,
     hits: Vec<HeldHit<'n>>,
     /// The HSPs and rows of `hits`.
@@ -372,6 +374,27 @@ impl DocHead {
             pssm: matches!(args.queries, Queries::Pssm(_)),
             hit_ids: args.hit_ids,
         }
+    }
+
+    /// The matrix by which the HSPs of the object of `args` count their positives where it is not
+    /// the document's: that of a later `-subject` search of its own options
+    /// (`ObjectInputs::searched`), which NCBI counts by the first search's.
+    fn own_matrix(&self, args: &ObjectArgs<'_>) -> Result<Option<FormattingMatrix>> {
+        if std::ptr::eq(args.options, args.searched) {
+            return Ok(None);
+        }
+        let Some(name) = matrix_name(args.searched) else {
+            return Ok(None);
+        };
+        let name = String::from_utf8_lossy(&name);
+        if self.matrix_name.as_deref() == Some(&*name) {
+            return Ok(None);
+        }
+        let (matrix, unknown) = formatting_matrix(Some(&name), false);
+        if unknown {
+            return Err(unsupported_score_matrix());
+        }
+        Ok(matrix)
     }
 
     fn update_matrix(&mut self, matrix: &[u8]) {
@@ -466,7 +489,7 @@ pub(super) struct ObjectArgs<'a> {
     pub(super) masks: &'a [Vec<MaskRange<'a>>],
     pub(super) settings: &'a ApplicationSettings,
     pub(super) options: &'a BuiltOptions,
-    /// The options of the object's genetic codes (`tabular::ObjectInputs::searched`).
+    /// The options by which the object's Seq-aligns are read (`tabular::ObjectInputs::searched`).
     pub(super) searched: &'a BuiltOptions,
     pub(super) database: Option<&'a SeqDb>,
     pub(super) taxdb: &'a TaxdbRun,
@@ -809,6 +832,7 @@ impl Document {
         if let Some(matrix) = results.search_stats(service).matrix {
             self.head.update_matrix(&matrix);
         }
+        let own_matrix = self.head.own_matrix(args)?;
 
         // Prefetch: runs per object after prolog (`blast_formatter.cpp:455`).
         let prefetch_limit = prefetch_seqs_limit()?;
@@ -899,7 +923,7 @@ impl Document {
         // Each block's query is the sequence that NCBI's scope gives, at its result set's turn
         // (`QueryLookups::block_query`, after the loads before it), for the location of the query
         // of the result (`ScopeBioseqs::row_query`).
-        let ungapped = !self.head.formatter.gapped;
+        let ungapped = !gapped_search(inputs.searched);
         let scope_inputs = ScopeInputs {
             format: STRUCTURED_FORMATS,
             ..inputs.scope()
@@ -1231,6 +1255,7 @@ impl Document {
                         len: q_stale.len,
                         stats: obj_stats,
                         masks: q_masks,
+                        own_matrix: own_matrix.clone(),
                         result,
                         hits: hits.into_iter().map(HeldHit::into_owned).collect(),
                         data,
@@ -1253,6 +1278,7 @@ impl Document {
                     len: q_stale.len,
                     stats: obj_stats,
                     masks: q_masks,
+                    own_matrix: own_matrix.clone(),
                     result,
                     hits,
                     data,
@@ -1290,6 +1316,10 @@ impl Document {
             let mut carry = PartCarry::default();
             self.buf.clear();
             let run = self.head.xml_run();
+            let run = XmlRun {
+                positives: own_matrix.as_ref().or(run.positives),
+                ..run
+            };
             let written = self.writer.query(&run, &xml_query, &mut self.buf, |sink| {
                 for HitGroup {
                     subject: src_idx,
@@ -1420,6 +1450,7 @@ impl Document {
                     len: q_stale.len,
                     stats: obj_stats,
                     masks: Vec::new(),
+                    own_matrix: None,
                     // An Error object's result has no alignments: the trim keeps its empty set.
                     result: ResultSet::Searched,
                     hits: Vec::new(),
@@ -1629,6 +1660,7 @@ fn write_held(
         len,
         stats,
         masks,
+        own_matrix,
         result,
         mut hits,
         data,
@@ -1652,7 +1684,11 @@ fn write_held(
     // written before the throw is caught, so no part is handed on before it.
     let in_parts = !hits.iter().any(HeldHit::throws);
     buf.clear();
-    let written = writer.query(run, &xml_query, buf, |sink| {
+    let run = XmlRun {
+        positives: own_matrix.as_ref().or(run.positives),
+        ..*run
+    };
+    let written = writer.query(&run, &xml_query, buf, |sink| {
         // The posts of the making, at the report's start, before its first part.
         let pos = sink.position();
         for h in &mut hits {

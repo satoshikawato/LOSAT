@@ -817,3 +817,35 @@ fn a_report_holds_the_searches_of_an_equal_query() {
         [vec![title; 4]]
     );
 }
+
+// Two archives in one file, the second a `-subject` search of another program: NCBI looks for its
+// records in the first one's list and writes its hits without letters. Its own records are read by
+// its own options (genetic codes, matrix, ungapped HSPs one by one): the report of both holds the
+// rows of each.
+#[test]
+fn a_later_search_of_another_program_is_read_by_its_own_options() {
+    let rows = |text: &str, format: &str| -> Vec<String> {
+        let report = report_of(text, format);
+        let row = |line: &&str| {
+            ["qseq", "hseq", "midline", "positive"]
+                .iter()
+                .any(|&key| line.contains(key))
+        };
+        report.lines().filter(row).map(str::to_owned).collect()
+    };
+    let mut unlike = Vec::new();
+    for first in ["bp_subject", "6hd_split"] {
+        for later in ["tn_subj", "bx_subj", "tx_subj", "bfstr_tx_mix"] {
+            let (one, two) = (archive(first), archive(later));
+            let both = one.clone() + &two;
+            for format in ["5", "15", "16"] {
+                let each = [rows(&one, format), rows(&two, format)].concat();
+                let (_, _, err) = formatted(&both, format);
+                if each.is_empty() || !err.is_empty() || rows(&both, format) != each {
+                    unlike.push(format!("{first} {later} {format}: {err}"));
+                }
+            }
+        }
+    }
+    assert!(unlike.is_empty(), "{unlike:#?}");
+}

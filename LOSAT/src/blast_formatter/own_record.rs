@@ -16,6 +16,7 @@ use std::ops::Range;
 use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
+use super::formatter_options::gapped_search;
 use super::refusals::Refusal;
 use super::tabular::{
     bioseq_aa, genetic_codes, map_sequence, object_queries, prefetch_object, prefetches,
@@ -466,7 +467,10 @@ pub(super) fn prove(
     hits: Hits,
 ) -> Result<HitIds> {
     let first_object = inputs.loaders.first_object();
-    let (ungapped, codes) = (!inputs.formatter.gapped, genetic_codes(inputs.searched));
+    let (ungapped, codes) = (
+        !gapped_search(inputs.searched),
+        genetic_codes(inputs.searched),
+    );
     // NCBI reference (598d8ae6): c++/include/algo/blast/api/sseqloc.hpp:79-95
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:800-810
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1462-1464

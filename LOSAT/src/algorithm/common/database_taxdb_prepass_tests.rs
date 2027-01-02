@@ -65,6 +65,35 @@ fn db_search(name: &str, taxdb: Option<&Path>, cwd: &Path) -> SeqDb {
     SeqDb::open_in(path.to_str().unwrap().as_bytes(), SeqType::Protein, &search).unwrap()
 }
 
+/// `ParsedSubject::fetched_with_scope` of a report that reads the subject's Bioseq, and its taxids
+/// with `taxonomy`, where no query's scope finds the subject's id.
+fn fetched(
+    subject: &crate::report::db_subject::ParsedSubject,
+    taxonomy: bool,
+    load: crate::report::db_subject::HitLoad,
+) -> std::result::Result<(), String> {
+    let reads = crate::report::db_subject::BioseqReads { taxonomy };
+    subject.fetched_with_scope(reads, load, false)
+}
+
+/// The header of the sequence `ordinal` as a reader with NCBI's data loader gives it: with what the
+/// lookup of its Seq-align id finds (`read_header_of_id` of that id).
+fn read_header(
+    headers: &HeaderReader<'_>,
+    ordinal: u32,
+    query: usize,
+    program: &str,
+) -> Result<ReportedHeader> {
+    reported_header(
+        headers,
+        headers.db.read_header(ordinal),
+        ordinal,
+        (query, None),
+        false,
+        program,
+    )
+}
+
 #[test]
 fn a_reported_sequence_whose_seq_align_id_finds_another_record_first() {
     // tests/db_search/ids/make_ids.py (line DBID N1): the second database of an alias holds
@@ -88,7 +117,7 @@ fn a_reported_sequence_whose_seq_align_id_finds_another_record_first() {
             panic!("{name}: a sequence with parsed Seq-ids");
         };
         match (
-            subject.fetched(false, crate::report::db_subject::HitLoad::Loaded),
+            fetched(&subject, false, crate::report::db_subject::HitLoad::Loaded),
             want,
         ) {
             (Ok(()), None) => {}
@@ -186,7 +215,7 @@ fn a_later_volume_whose_isam_does_not_open_is_not_read_where_the_lookup_returns_
             }
             (got, _) => panic!("{list} {ordinal}: {got:?}"),
         }
-        let fetched = subject.fetched(false, crate::report::db_subject::HitLoad::Loaded);
+        let fetched = fetched(&subject, false, crate::report::db_subject::HitLoad::Loaded);
         match instead {
             None => assert!(fetched.is_ok(), "{list} {ordinal}: {fetched:?}"),
             Some(_) => assert!(
@@ -311,7 +340,11 @@ fn the_same_record_with_other_taxids_is_shown_apart_by_the_reports_of_taxids_onl
         };
         for (taxonomy, want) in [(false, &without), (true, &with)] {
             match (
-                subject.fetched(taxonomy, crate::report::db_subject::HitLoad::Loaded),
+                fetched(
+                    &subject,
+                    taxonomy,
+                    crate::report::db_subject::HitLoad::Loaded,
+                ),
                 want,
             ) {
                 (Ok(()), None) => {}
@@ -411,7 +444,7 @@ fn a_seq_align_id_of_any_kind_is_left_to_the_lookup() {
         };
         assert!(!subject.unfetchable(), "{name} {ordinal}");
         match (
-            subject.fetched(false, crate::report::db_subject::HitLoad::Loaded),
+            fetched(&subject, false, crate::report::db_subject::HitLoad::Loaded),
             want,
         ) {
             (Ok(()), Ok(None)) => assert!(!subject.empty_handle(), "{name} {ordinal}"),
@@ -453,7 +486,7 @@ fn a_seq_align_id_of_any_kind_is_left_to_the_lookup() {
             _ => panic!("{name} {ordinal}: a sequence with parsed Seq-ids"),
         };
         let (subject, before) = (parsed(ordinal), parsed(other));
-        let first = subject.fetched(false, crate::report::db_subject::HitLoad::Loaded);
+        let first = fetched(&subject, false, crate::report::db_subject::HitLoad::Loaded);
         if first.is_err() {
             differ.push(format!("{name} {ordinal} read first: {first:?}"));
         }
@@ -464,7 +497,7 @@ fn a_seq_align_id_of_any_kind_is_left_to_the_lookup() {
             (crate::report::db_subject::HitLoad::Shown(shown), Some(holder))
                 if shown.holder().map(|holder| holder.ordinal()) == Some(holder) =>
             {
-                let error = subject.fetched(false, load).unwrap_err();
+                let error = fetched(&subject, false, load).unwrap_err();
                 let words = format!("which database sequence {holder} also holds");
                 if !error.contains(&words) {
                     differ.push(format!("{name} {ordinal} after {other}: {error}"));
@@ -539,7 +572,7 @@ fn the_prefetch_reads_a_subject_by_its_seq_align_id_as_ncbis_loader_does() {
     }
     // `pdb|1ABC|A` of pshare_c and `pdb|1abc|A` of pshare_d, prefetched together: the bulk load
     // gives one the other's blob, whose definition lines do not hold its id, and NCBI stops
-    // there (exit 2; `ScopeWalk::bulk`).
+    // there (exit 2; `ScopeWalk::bulk_in_order`).
     {
         use crate::report::db_subject::{HitLoad, LoadsBefore, ScopeWalk};
         let db = db_search("ids/pshare_cd", None, &cwd);
@@ -552,11 +585,13 @@ fn the_prefetch_reads_a_subject_by_its_seq_align_id_as_ncbis_loader_does() {
                 },
             )
             .into();
-        let loads = ScopeWalk::new(LoadsBefore::none(), Some(false)).bulk(
-            parsed
-                .iter()
-                .map(|(ordinal, subject)| (*ordinal as usize, &**subject)),
-        );
+        let loads = ScopeWalk::new(LoadsBefore::none(), Some(false))
+            .bulk_in_order(
+                parsed
+                    .iter()
+                    .map(|(ordinal, subject)| (*ordinal as usize, &**subject)),
+            )
+            .1;
         let shown: Vec<_> = parsed
             .iter()
             .filter(|(ordinal, _)| matches!(loads[&(*ordinal as usize)], HitLoad::Shown(_)))
@@ -1694,7 +1729,6 @@ fn a_weak_match_is_shown_where_ncbi_reads_the_holder_one_by_one_before() {
             .collect();
         let after = |before: &[u32], subject: u32| {
             let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
-            walk.enter(Some(0));
             for &other in before {
                 walk.load(&subjects[other as usize]);
             }
@@ -1711,12 +1745,14 @@ fn a_weak_match_is_shown_where_ncbi_reads_the_holder_one_by_one_before() {
                 !matches!(first, HitLoad::Shown(_)),
                 "{name} {subject}: {first:?}"
             );
-            let bulk = ScopeWalk::new(LoadsBefore::none(), Some(false)).bulk(
-                subjects
-                    .iter()
-                    .enumerate()
-                    .map(|(key, subject)| (key, &**subject)),
-            );
+            let bulk = ScopeWalk::new(LoadsBefore::none(), Some(false))
+                .bulk_in_order(
+                    subjects
+                        .iter()
+                        .enumerate()
+                        .map(|(key, subject)| (key, &**subject)),
+                )
+                .1;
             assert!(
                 !matches!(bulk.get(&(subject as usize)), Some(HitLoad::Shown(_))),
                 "{name} {subject}: {:?}",
@@ -1734,8 +1770,7 @@ fn a_weak_match_is_shown_where_ncbi_reads_the_holder_one_by_one_before() {
                         "{name} {subject}"
                     );
                     assert_eq!(shown.by(), ShownBy::Weak, "{name} {subject}");
-                    let error = subjects[subject as usize]
-                        .fetched(false, HitLoad::Shown(shown))
+                    let error = fetched(&subjects[subject as usize], false, HitLoad::Shown(shown))
                         .unwrap_err();
                     assert!(
                         error
@@ -1784,17 +1819,13 @@ fn a_stored_ordinal_id_of_another_number_is_not_fetched() {
             (ReportedHeader::Stored(_), Ok(true)) => {}
             (ReportedHeader::Parsed(subject), Ok(false)) => {
                 assert!(
-                    subject
-                        .fetched(false, crate::report::db_subject::HitLoad::Loaded)
-                        .is_ok(),
+                    fetched(&subject, false, crate::report::db_subject::HitLoad::Loaded).is_ok(),
                     "{name} {ordinal}"
                 )
             }
             (ReportedHeader::Parsed(subject), Err((id, true))) => {
                 assert!(
-                    subject
-                        .fetched(false, crate::report::db_subject::HitLoad::Loaded)
-                        .is_ok()
+                    fetched(&subject, false, crate::report::db_subject::HitLoad::Loaded).is_ok()
                         && subject.scope_finds_none_of_other()
                         && subject.alignment_fasta() == id.as_bytes(),
                     "{name} {ordinal}: {}",
@@ -1802,8 +1833,7 @@ fn a_stored_ordinal_id_of_another_number_is_not_fetched() {
                 )
             }
             (ReportedHeader::Parsed(subject), Err((id, false))) => {
-                let error = subject
-                    .fetched(false, crate::report::db_subject::HitLoad::Loaded)
+                let error = fetched(&subject, false, crate::report::db_subject::HitLoad::Loaded)
                     .unwrap_err();
                 assert!(
                     error.contains(&format!("the Seq-align id {id},")),
@@ -1815,9 +1845,9 @@ fn a_stored_ordinal_id_of_another_number_is_not_fetched() {
     }
     // Line RG-KB item 12i-b: in `pord_vx` the lookup of `gnl|BL_ORD_ID|6` of sequence 3 gives
     // sequence 6, whose header holds only its ordinal id (`bioseq_lines`: its line
-    // `gnl|BL_ORD_ID|6`). NCBI's data loader keeps it and its Bioseq holds the id, so the
-    // reports write it for sequence 3 (the holder; the subject's own record refuses, above), and
-    // its record is read by its line. `gnl|BL_ORD_ID|6` of `pord_v5` alone gives no sequence.
+    // `gnl|BL_ORD_ID|6`). NCBI's data loader keeps it and its Bioseq holds the id, and
+    // its lines are read by that id (the subject's own record refuses, above). `gnl|BL_ORD_ID|6` of
+    // `pord_v5` alone gives no sequence.
     for (name, holder) in [("ids/pord_vx", Some(6)), ("ids/pord_v5", None)] {
         let db = db_search(name, None, &cwd);
         let headers = HeaderReader::new(&db, false);
@@ -1837,11 +1867,7 @@ fn a_stored_ordinal_id_of_another_number_is_not_fetched() {
         assert_eq!(resolution.gives_keys.is_some(), holder.is_some(), "{name}");
         if let Some(holder) = holder {
             assert!(subject.lookup_gives_holder(db.sequence(holder)), "{name}");
-            let record = sequence_record(&db, holder, "BLASTP").unwrap();
-            assert_eq!(record.alignment_fasta(), b"gnl|BL_ORD_ID|6", "{name}");
-            // The walk of a pairwise report reads the same lines for the holder that no report
-            // names (`holder_lines`): its description line writes the holder's title.
-            let lines = holder_lines(&db, db.sequence(holder)).expect(name);
+            let lines = bioseq_lines(&db, holder).expect(name);
             let mut id = Vec::new();
             crate::seqid::label::fasta(&lines.deflines[0].ids[0], &mut id);
             assert_eq!(id, b"gnl|BL_ORD_ID|6", "{name}");
@@ -2985,7 +3011,8 @@ fn a_subject_that_a_query_hides_counts_in_the_map_of_its_batch() {
 /// (`PrefetchQueries::finds`, by the batch's queries in the numbering of the found view), and its
 /// id still counts in the batch's map ([`prefetched_subjects`]). The dual record of
 /// `pdbchain/pdbdual`, whose Bioseq's build throws (it stops a batch that reaches it), noted as
-/// found by query 1's scope (`FoundShown::note_generated`), in a scope that does not hide it.
+/// found by query 1's scope (`FoundShown::note`: `pdb|1AB1|A`, its own id), in a scope that does not
+/// hide it.
 #[test]
 fn a_subject_that_the_batch_scope_finds_as_a_query_is_left_out_of_its_prefetch() {
     let cwd = empty_cwd("pfwfound");
@@ -3004,8 +3031,49 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_is_left_out_of_its_prefetch()
         )
         .expect("the dual record");
     let stopping = PrefetchSubject::unflipped(ordinal, Some(&*parsed));
+    let believed = |text: &str| {
+        crate::blastinput::fasta_reader::believed::BelievedIds::new(
+            crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+                .unwrap()
+                .into_iter()
+                .flatten()
+                .collect(),
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        )
+    };
+    let holders = [
+        believed("gb|AAQ00009.1|"),
+        believed("pdb|1AB1|A"),
+        believed("gb|AAQ00001.1|"),
+        believed("gb||NAMEA_HUMAN"),
+        believed("pir||AB12"),
+    ];
+    let record = |h: usize| {
+        holders
+            .get(h)
+            .map(|believed| crate::report::query_bioseq::QueryRecordRef {
+                believed: Some(believed),
+                local_id: "",
+                title: b"q",
+                length: 3,
+                letters: &[],
+                source: None,
+            })
+    };
     let mut seen = crate::report::query_bioseq::FoundShown::default();
-    seen.note_generated((1, ordinal), None, true);
+    let keys = parsed.reported_keys();
+    assert_eq!(
+        seen.note(
+            1,
+            ordinal,
+            (keys, parsed.alignment_id()),
+            0..5,
+            0..5,
+            record,
+            true
+        ),
+        Ok(())
+    );
     let none = crate::seqid::relation::QueryIndex::default;
     let plain = PrefetchQueries::new(1, Some(1), &none);
     assert!(!plain.finds(ordinal));
@@ -3037,59 +3105,12 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_is_left_out_of_its_prefetch()
         assert!(!batch_stops(&db, batch(others), &finding));
         assert!(batch_stops(&db, batch(others), &other_batch));
     }
-    // Review 1 of line RG item X7-2a-2, reviewer B2's N4 (updated for line RG item X7-2b): a find
-    // by the `-parse_deflines` query's own id (`FoundShown::note` of the dual record's keys, which
-    // query 1, `pdb|1AB1|A`, holds) or a weak find where NCBI's exact pair rule holds
-    // (`gb|AAQ00001|` for query 2's `gb|AAQ00001.1|`) hides the subject as the generated find does.
+    // Review 1 of line RG item X7-2a-2, reviewer B2's N4 (updated for line RG item X7-2b): a weak
+    // find where NCBI's exact pair rule holds (`gb|AAQ00001|` for query 2's `gb|AAQ00001.1|`) hides
+    // the subject as the find by the query's own id does.
     // Weak keys where NCBI's pair rule does not take the query (a name with a release for query 3's
     // without, or a different accession with that name) are not noted, so the prefetch reaches the
     // subject and stops.
-    let believed = |text: &str| {
-        crate::blastinput::fasta_reader::believed::BelievedIds::new(
-            crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
-                .unwrap()
-                .into_iter()
-                .flatten()
-                .collect(),
-            crate::report::archive::bioseq::SeqLocStrand::Unknown,
-        )
-    };
-    let holders = [
-        believed("gb|AAQ00009.1|"),
-        believed("pdb|1AB1|A"),
-        believed("gb|AAQ00001.1|"),
-        believed("gb||NAMEA_HUMAN"),
-        believed("pir||AB12"),
-    ];
-    let record = |h: usize| {
-        holders
-            .get(h)
-            .map(|believed| crate::report::query_bioseq::QueryRecordRef {
-                believed: Some(believed),
-                local_id: "",
-                title: b"q",
-                length: 3,
-                letters: &[],
-                source: None,
-            })
-    };
-    let mut own = crate::report::query_bioseq::FoundShown::default();
-    let keys = parsed.reported_keys();
-    assert_eq!(
-        own.note(
-            1,
-            ordinal,
-            (keys, parsed.alignment_id()),
-            0..5,
-            0..5,
-            record,
-            true
-        ),
-        Ok(())
-    );
-    let own_finding = plain.finding(own.numbered_from(0), 1..3);
-    assert!(own_finding.finds(ordinal));
-    assert!(!batch_stops(&db, batch(200), &own_finding));
     let weak_ok_id = believed("gb|AAQ00001|").ids.into_iter().next().unwrap();
     let weak_ok_keys = crate::seqid::relation::ReportedKeys::of(&weak_ok_id, None);
     let mut weak_ok = crate::report::query_bioseq::FoundShown::default();
@@ -3482,71 +3503,12 @@ fn xml2_beside_the_first_format_repeats_no_text_of_the_run() {
     assert!(notes_nc.open.is_empty());
 }
 
-#[test]
-fn one_by_one_query_reads_stops_at_throw_and_collapses_joined_copies() {
-    use crate::report::db_subject::{
-        AfterThrow, FormatThrow, HitLoads, LoadsBefore, ParsedSubject, RunThrow,
-    };
-    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
-    use crate::seqid::model::ParsedSeqId;
-
-    let cwd = empty_cwd("one_by_one_query_reads");
-    let throwing_db = db_search("t5/ppig1", None, &cwd);
-    let headers = HeaderReader::new(&throwing_db, false);
-    let ReportedHeader::Parsed(throwing) = read_header(&headers, 0, 0, "BLASTP").unwrap() else {
-        panic!("t5/ppig1 sequence 0 must be a parsed subject");
-    };
-    let make_gi = |gi: i64| {
-        ParsedSubject::new(DeflineSet::from(vec![BlastDefline {
-            ids: vec![ParsedSeqId::Gi(gi)],
-            ..BlastDefline::default()
-        }]))
-        .unwrap()
-    };
-    // Subjects: 0 = gi|1, 1 = gi|1 (adjacent copy of 0), 2 = throwing (t5/ppig1), 3 = gi|3.
-    let subjects = [make_gi(1), make_gi(1), (*throwing).clone(), make_gi(3)];
-    let parsed = |rank: usize| Some(&subjects[rank]);
-
-    // Query 0 hits [0, 1, 2(throws), 3]; Query 1 hits [3], so run-wide `loads.reached(3)` is
-    // true even though Query 0 stopped at rank 2 under `AfterThrow::EndsReport`.
-    let loads = HitLoads::of(
-        LoadsBefore::default(),
-        FormatThrow::Writes(RunThrow::every_row(AfterThrow::EndsReport)),
-        [
-            (true, vec![Some(0), Some(1), Some(2), Some(3)]),
-            (true, vec![Some(3)]),
-        ],
-        parsed,
-        |_, _| 1,
-    );
-    assert!(loads.reached(3));
-    assert!(loads.thrown(2).is_some());
-
-    // XML2/JSON (`joins_copies = true`, `ends_on_throw = true`): collapses adjacent copy 1 and
-    // stops at throwing rank 2 without a phantom read of rank 3.
-    assert_eq!(
-        one_by_one_query_reads([0, 1, 2, 3], parsed, loads.merged(), true, true),
-        vec![0, 2]
-    );
-    // BLAST XML (`joins_copies = true`, `ends_on_throw = false`): collapses adjacent copy 1 and
-    // continues to rank 3.
-    assert_eq!(
-        one_by_one_query_reads([0, 1, 2, 3], parsed, loads.merged(), true, false),
-        vec![0, 2, 3]
-    );
-    // Tabular (`joins_copies = false`, `ends_on_throw = false`): reads every reached entry.
-    assert_eq!(
-        one_by_one_query_reads([0, 1, 2, 3], parsed, loads.merged(), false, false),
-        vec![0, 1, 2, 3]
-    );
-}
-
 // A program that shows every hit as its own sequence: two sequences with the same definition lines
 // and other letters (records 0 and 1) are two `Hit`s, each read; the copies of record 1, one
 // `Hit`, are read once, as the copy of the lowest ordinal id, wherever it stands in the hit list.
 #[test]
 fn copy_reads_read_each_own_record_once_as_its_first_copy() {
-    use crate::report::db_subject::{HitLoads, ParsedSubject};
+    use crate::report::db_subject::ParsedSubject;
     use crate::seqid::defline_set::{BlastDefline, DeflineSet};
     use crate::seqid::model::ParsedSeqId;
 
@@ -3565,16 +3527,6 @@ fn copy_reads_read_each_own_record_once_as_its_first_copy() {
     assert_eq!(reads(&[3, 1, 2, 0], CopyReads::AtHit), [1, 0]);
     assert_eq!(reads(&[3, 0, 2], CopyReads::AtHit), [3, 0, 2]);
     assert_eq!(reads(&[3, 1, 2, 0], CopyReads::Each), [3, 1, 2, 0]);
-    // BLASTP's XML and JSON read a `Hit` at its first subject in the hit list.
-    let loads = HitLoads::default();
-    let at_first = one_by_one_query_reads(
-        [3, 1, 2],
-        |rank| subjects.get(rank),
-        loads.merged(),
-        true,
-        false,
-    );
-    assert_eq!(at_first, [3]);
     // A copy is loaded where another query's hit, or another hit of the query, is named by it.
     let loaded = |queries: &[&[usize]]| {
         let queries = queries.iter().map(|ranks| ranks.iter().copied());
@@ -3835,11 +3787,13 @@ fn the_shared_check_takes_a_holder_of_the_subjects_volume_with_its_taxids() {
             },
         )
         .into();
-    let loads = ScopeWalk::new(LoadsBefore::none(), Some(false)).bulk(
-        parsed
-            .iter()
-            .map(|(ordinal, subject)| (*ordinal as usize, &**subject)),
-    );
+    let loads = ScopeWalk::new(LoadsBefore::none(), Some(false))
+        .bulk_in_order(
+            parsed
+                .iter()
+                .map(|(ordinal, subject)| (*ordinal as usize, &**subject)),
+        )
+        .1;
     let shown: Vec<_> = parsed
         .iter()
         .filter(|(ordinal, _)| matches!(loads[&(*ordinal as usize)], HitLoad::Shown(_)))
@@ -4060,15 +4014,11 @@ fn the_holder_writer_takes_a_prefetch_that_loads_nothing_as_no_lookup() {
 }
 
 #[test]
-fn the_holder_writer_writes_a_holder_of_another_volume_than_losats_load_without_a_taxdb() {
-    // Line DBID item pcnc, review 2, S1: F1 through `ShownHolders::shown` (rows
-    // `db.hr2.bp.f1.*`, `tests/db_search/pcnc`). X (ordinal 2, `pc`) has the Seq-align id
-    // gi|9001, whose lookup gives Y (ordinal 0, `pa`): LOSAT's prefetch loads Y's blob. NCBI's
-    // places give H (ordinal 1, `pb`, whose line 1 holds gi|9001), in another volume. No
-    // taxonomy database is found, so no load writes a text, and NCBI BLAST+ 2.17.0 writes H's
-    // record. The writer before review 1 refused it: a load of another sequence than the subject,
-    // in another volume than the holder's.
-    use crate::report::db_subject::HitLoads;
+fn a_load_of_another_volume_than_the_holders_does_not_differ_without_a_taxdb() {
+    // Line DBID item pcnc, review 2, S1: F1 (`tests/db_search/pcnc`). X (ordinal 2, `pc`) has the
+    // Seq-align id gi|9001, whose lookup gives Y (ordinal 0, `pa`): LOSAT's prefetch loads Y's
+    // blob. NCBI's places give H (ordinal 1, `pb`, whose line 1 holds gi|9001), in another volume.
+    // No taxonomy database is found, so no load writes a text and the two loads do not differ.
     let cwd = empty_cwd("holder_writer_f1");
     let search = SearchPath::new(&cwd, None, None);
     let list: Vec<String> = ["pa", "pb", "pc"]
@@ -4093,28 +4043,16 @@ fn the_holder_writer_writes_a_holder_of_another_volume_than_losats_load_without_
         .expect("pcnc: LOSAT's prefetch loads a blob for X");
     assert_ne!(blob, 2);
     assert_ne!(db.volume_index(blob).ok(), db.volume_index(1).ok());
-    let loads = HitLoads::writing_holder(0, crate::seqdb::DbSequence::of_unrestricted(1), 1);
+    let held = db.defline_set(1).unwrap();
+    let texts = LookupTexts::of(&db);
     let run = TaxdbRun::default();
     for lookups in [
         PrefetchLookups::unknown(&run),
         PrefetchLookups::after_prefetch(&run),
     ] {
-        let holders = ShownHolders::new(
-            &db,
-            (crate::blastinput::app::Program::Blastp, None),
-            "BLASTP",
-            lookups,
-        );
-        let shown = holders
-            .shown(
-                loads.merged(),
-                0,
-                (2, &*subject),
-                (HolderTables::default(), Default::default()),
-                Default::default(),
-            )
-            .unwrap();
-        assert_eq!(shown.map(|bioseq| bioseq.ordinal()), Some(1));
+        assert!(!lookups
+            .load_differs(&db, texts, (2, &*subject), &held, "BLASTP")
+            .unwrap());
     }
 }
 

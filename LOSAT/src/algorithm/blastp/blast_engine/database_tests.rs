@@ -398,7 +398,7 @@ fn the_first_header_of_each_volume_is_read_at_the_formatter() {
         let database = BlastpDatabase::open(&name, &settings, program)
             .unwrap_or_else(|error| panic!("{program}: {error:#}"));
         let headers = shared::HeaderReader::new(&database.db, false);
-        shared::read_header(&headers, 0, 3, program).unwrap();
+        shared::read_header_without_lookup(&headers, 0, 3, program).unwrap();
         let read = headers.first_utf8().expect("the UTF8String read").clone();
         assert_eq!(
             read,
@@ -420,7 +420,7 @@ fn the_first_header_of_each_volume_is_read_at_the_formatter() {
         assert!(read.post(&database.db, Some("blastp")).is_none());
         // Once posted, a reader names no member again.
         let again = shared::HeaderReader::new(&database.db, false);
-        shared::read_header(&again, 0, 0, program).unwrap();
+        shared::read_header_without_lookup(&again, 0, 0, program).unwrap();
         assert!(again.first_utf8().is_none());
     }
     std::fs::remove_dir_all(&dir).unwrap();

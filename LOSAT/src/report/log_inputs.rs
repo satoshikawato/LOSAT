@@ -2281,8 +2281,10 @@ fn push_non_stdin_file(out: &mut Vec<PathBuf>, value: &OsStr) {
     }
 }
 
+/// Adds the database names `value`. `-` is a name like any other: no program reads a database from
+/// the standard input.
 fn push_db_list(out: &mut Vec<OsString>, value: &OsStr) {
-    if !value.is_empty() && value != "-" {
+    if !value.is_empty() {
         let os = value.to_os_string();
         if !out.contains(&os) {
             out.push(os);

@@ -1984,6 +1984,21 @@ fn a_logfile_that_is_one_of_the_split_input_names_is_refused() {
     assert_eq!(out.status.code(), Some(0), "-in '- a' -logfile a: {stderr}");
     let log = String::from_utf8_lossy(&fs::read(dir.join("a")).unwrap()).into_owned();
     assert_eq!(log.matches("added 1 sequences").count(), 1, "{log}");
+    // With `-input_type blastdb`, `-` is the database of that name.
+    let build = [
+        "makeblastdb",
+        "-in",
+        "./-",
+        "-dbtype",
+        "prot",
+        "-out",
+        "./-",
+    ];
+    assert_eq!(run_in(&dir, &build, &[]).status.code(), Some(0));
+    let index = (dir.join("-.pin"), snapshot(&dir.join("-.pin")));
+    let words = [&words("-", "./-.pin")[..], &["-input_type", "blastdb"]].concat();
+    let out = run_in(&dir, &words, &[]);
+    assert_refused_and_unchanged(&out, &[(&index.0, &index.1)], "-in - -input_type blastdb");
     let _ = fs::remove_dir_all(&dir);
 }
 

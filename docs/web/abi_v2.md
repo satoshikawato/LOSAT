@@ -74,8 +74,24 @@ read more than once), always with `len` > 0 and `offset + len` within the length
 is never read. Any other result says that the host could not read the input: the export stops reading, returns `-1` with
 the error `the host could not read the input`, whatever it made of the bytes before, keeps no handle and emits nothing, and
 the instance goes on. The host then reports its own error (the file's), never that text. The module asks for a window at a
-time and holds one window of each input; of the text it keeps besides only the line being read (a record whose letters are
-on one line is one line) and the deflines that the archive needs (§5, stream 13).
+time and holds one window of each input; of the text it keeps besides only the line being read and the deflines that the
+archive needs (§5, stream 13). A long line of letters (from between 1 and 2 MiB on; a record whose letters are on one line is
+one line) is read where the letters of its record are kept, and becomes letters there. So a record takes about its own
+length, however its letters lie on lines, and the records of an input together about the input's length and that of the runs
+that gap lines (`>?100`) stand for. Three kinds take more while they are read: a record whose runs do not fit in what is left
+of the module's block for the input's bytes (they are longer than the bytes still to come, or earlier runs have used that
+room) takes twice its length; a first line of letters without a defline before it is kept a second time until its end; and in
+an input with a CR alone among lines that end in LF or CR LF, or a LF alone among lines that end in CR, every line behind it
+is read into a buffer of its own, which doubles as it grows, beside the letters.
+
+`register` reads one record of up to 2.147 billion letters (a defline, then the letters on one line), the longest that was
+tried. A run needs memory beside the letters, and the module has 4 GiB for both. With one nucleotide subject and a query
+of 600 nucleotides (for TBLASTN their translation, 200 amino acids), a run of BLASTN and its archive completes for a
+subject of up to 1.9 billion letters, TBLASTX for 1.4 billion and TBLASTN for 1.3 billion (Node, 2027-01-02), in the
+serial module and in the threaded one on 4 threads. In the serial module 1.91, 1.5 and 1.4 billion letters stop them. In
+the threaded one the three runs take 4,038 to 4,086 of the 4,096 MiB: a longer query or more threads leave less room. On 8
+threads the three complete too; on 16 and on 32 BLASTN stops at 1.9 billion letters, and TBLASTX and TBLASTN complete. A
+run that gets no more memory ends in a trap (§4), and the instance is lost.
 
 The bytes of an input must be the same at every read of a call: the module may read parts of the text more than once. A
 read that fails because the file changed is a read that the host could not make (`FileReaderSync` in Chromium, and in

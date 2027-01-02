@@ -156,6 +156,8 @@ with search.open_session(pylosat.Database("db")) as session:
         query = pylosat.Sequences.from_pairs([(hit.subject_id, seq)])
 ```
 
+The runnable notebook [repeated_searches.ipynb](https://github.com/satoshikawato/LOSAT/blob/main/python/examples/repeated_searches.ipynb) compares NCBI BLAST+'s `blastp`, the `losat` command, `Search.run`, a `Session`, and one call with all queries on independent and stepwise protein searches.
+
 ## Tools
 
 ```python

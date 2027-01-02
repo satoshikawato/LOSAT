@@ -65,7 +65,7 @@ pub(super) fn alias_file_test(
         crate::ncbi_app::files::read_text_file(path_from_bytes(file.path)).unwrap_or_default();
     let mut reader = LineReader::new(FastaStream::from_bytes(&bytes));
     loop {
-        faults += keyword_line(log, &prefix, &file.dir, reader.next_line(), &mut values)?;
+        faults += keyword_line(log, &prefix, &file.dir, reader.next_line(()), &mut values)?;
         if reader.at_eof() {
             break;
         }

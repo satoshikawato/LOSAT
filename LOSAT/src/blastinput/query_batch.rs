@@ -2049,6 +2049,8 @@ pub(crate) struct QueryScopes {
     /// The searched queries of the batches added that repeat an earlier record's ids in a batch
     /// that NCBI searches (`RepeatQuery`), ascending; empty in a run without them.
     repeats: Vec<(usize, RepeatQuery)>,
+    /// With `views_applied`: the letters that came with `repeats` (`BatchScope::Repeats`).
+    first_letters: Vec<std::sync::Arc<[u8]>>,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652
@@ -2737,6 +2739,26 @@ pub(crate) fn repeat_views(
     Some(views)
 }
 
+/// The whole letters of the earlier record whose ids the searched query `query` repeats
+/// (`QueryScopes::repeat`; `None`: it repeats none): of the run's input records `records`, or in a
+/// call of one batch of a run, whose records are the batch's alone, those that came with the repeat
+/// (`BatchScope::Repeats`).
+pub(crate) fn repeat_first_letters<'r>(
+    scopes: Option<&'r QueryScopes>,
+    records: &'r [FastaRecord],
+    query: usize,
+) -> Option<&'r [u8]> {
+    let scopes = scopes?;
+    let at = (scopes.repeats)
+        .binary_search_by_key(&query, |&(searched, _)| searched)
+        .ok()?;
+    if scopes.views_applied {
+        return scopes.first_letters.get(at).map(|letters| &letters[..]);
+    }
+    let first = records.get(scopes.repeats[at].1.first_input);
+    first.map(FastaRecord::seq)
+}
+
 /// `repeat_views` where the program adds the views batch by batch: the repeats of the searched
 /// queries `queries` set up in `views` (by searched query: a copy of the searched records
 /// `searched`, made at the first batch with a repeat), each from its own input record of
@@ -3089,7 +3111,14 @@ pub(crate) fn refused_batch_error(
 #[derive(Clone, Debug)]
 pub(crate) enum BatchScope {
     Refusal(ScopeRefusal),
-    Repeats(Vec<(usize, RepeatQuery)>),
+    Repeats {
+        /// By the call's searched query, ascending. `RepeatQuery::first_input` counts in the run's
+        /// input records, which the call does not hold.
+        repeats: Vec<(usize, RepeatQuery)>,
+        /// The whole letters of the earlier record of each of `repeats`, for a program that reads
+        /// them after the views (psiblast: `repeat_first_letters`); empty for the others.
+        first_letters: Vec<std::sync::Arc<[u8]>>,
+    },
 }
 
 impl QueryScopes {
@@ -3120,6 +3149,7 @@ impl QueryScopes {
             first_end: 0,
             after_calls: false,
             repeats: Vec::new(),
+            first_letters: Vec::new(),
         }
     }
 
@@ -3170,12 +3200,16 @@ impl QueryScopes {
             Some(BatchScope::Refusal(refusal)) => {
                 self.refusals_ahead = std::iter::once((0, refusal.into())).collect();
             }
-            Some(BatchScope::Repeats(repeats)) if !repeats.is_empty() => {
+            Some(BatchScope::Repeats {
+                repeats,
+                first_letters,
+            }) if !repeats.is_empty() => {
                 self.repeats = repeats;
+                self.first_letters = first_letters;
                 self.views_applied = true;
                 self.read_ahead = true;
             }
-            Some(BatchScope::Repeats(_)) | None => {}
+            Some(BatchScope::Repeats { .. }) | None => {}
         }
         self
     }
@@ -3206,8 +3240,8 @@ impl QueryScopes {
     /// XML): each batch keeps the keys of its records' ids alone, the scope of one batch
     /// (`batch_keys_of`) that two readers ask: the maker of an outfmt 13 to 16 report that NCBI
     /// makes after it drops its queries (`report::blast_xml2::queries_dropped`: psiblast and
-    /// deltablast against a database; a psiblast library call, which writes outfmt 5 with them
-    /// from one search; review 31 of line RG item X7-2c, C2-1; `of_query_batch`), and the
+    /// deltablast against a database; a library call of theirs writes outfmt 5 with them from one
+    /// search; review 31 of line RG item X7-2c, C2-1; `of_query_batch`), and the
     /// description lines (outfmt 0 to 4) of a database search beside outfmt 5
     /// (`outfmts_describe_beside_xml`), which look a display id up in the reporting batch's scope
     /// alone (`common::database::DisplayIdScope`; review rv2011b M2 of line RG-KB). Other calls,
@@ -4830,16 +4864,17 @@ pub(crate) fn read_query_batches(
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:468
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_impl.cpp:88-92
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:636-649
-/// psiblast's query batches (`read_query_batches` with a batch size of 1): a batch holds one
-/// query with letters and the queries without letters before it. Each batch is a `CPsiBlast` of
-/// its own, which takes exactly one query: a batch of several (a query without letters and the
-/// next) stops the run with `BLAST engine error: PSI-BLAST only accepts one protein sequence as
-/// query` (exit 3). A batch of one query without letters (the last records, or a `-query_loc`
-/// interval that starts just past its record's end) crashes NCBI 2.17.0's psiblast (SIGSEGV);
-/// LOSAT rejects it there. A query whose Karlin-Altschul parameters cannot be computed stops the
-/// run at its batch too (`blast_engine.rs` `search_after_formatter`). The query splitter of the
-/// batch's search (`CPsiBlast::Run`, after the constructor's check) stops the first batch where it
-/// cannot convert `CHUNK_SIZE` or `OVERLAP_CHUNK_SIZE` (`app::check_query_split_environment`).
+/// psiblast's query batches (`read_query_batches` with psiblast's batch size of 1, or the one batch
+/// of a call of `api::run_batches`): a batch holds one query with letters and the queries without
+/// letters before it. Each batch is a `CPsiBlast` of its own, which takes exactly one query: a
+/// batch of several (a query without letters and the next) stops the run with `BLAST engine error:
+/// PSI-BLAST only accepts one protein sequence as query` (exit 3). A batch of one query without
+/// letters (the last records, or a `-query_loc` interval that starts just past its record's end)
+/// crashes NCBI 2.17.0's psiblast (SIGSEGV); LOSAT rejects it there. A query whose Karlin-Altschul
+/// parameters cannot be computed stops the run at its batch too (`blast_engine.rs`
+/// `search_after_formatter`). The query splitter of the batch's search (`CPsiBlast::Run`, after the
+/// constructor's check) stops the first batch where it cannot convert `CHUNK_SIZE` or
+/// `OVERLAP_CHUNK_SIZE` (`app::check_query_split_environment`).
 ///
 /// With `-phi_pattern` and one round (`phi_local`) NCBI searches each batch with `CLocalBlast`, not
 /// `CPsiBlast`: a batch of a query without letters and the next is PHI-BLAST's search of the
@@ -4854,6 +4889,7 @@ pub(crate) fn read_psiblast_query_batches(
     searched: &[FastaRecord],
     input: &crate::blastinput::seq_range::QueryInput,
     reading: QueryReading,
+    batch_size: u32,
     mut query_scopes: Option<QueryScopes>,
     phi: PsiblastPhi,
 ) -> QueryBatches {
@@ -4865,7 +4901,7 @@ pub(crate) fn read_psiblast_query_batches(
         searched,
         input,
         reading,
-        1,
+        batch_size,
         &|batch| {
             match phi {
                 PsiblastPhi::Local => {

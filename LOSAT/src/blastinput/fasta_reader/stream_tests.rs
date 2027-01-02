@@ -72,7 +72,7 @@ fn lines_of<R: Read>(stream: &mut FastaStream<R>) -> Vec<Vec<u8>> {
     let mut lines = Vec::new();
     let mut line = Vec::new();
     while !stream.at_eof() {
-        stream.advance(&mut line);
+        stream.advance(&mut line, ());
         lines.push(line.clone());
     }
     lines

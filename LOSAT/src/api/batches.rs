@@ -154,7 +154,10 @@ fn batch_sizes(inputs: Inputs<'_>, start: &mut CallStart<'_>) -> anyhow::Result<
         )?),
         // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:468-468
         Commands::Psiblast(_) => BatchSizes::Fixed(1),
-        Commands::Deltablast(_) | Commands::Makedb(_) | Commands::Rpsbproc(_) => {
+        Commands::Deltablast(args) => BatchSizes::Fixed(
+            crate::algorithm::blastp::args::deltablast_query_batch_size(args.num_iterations > 1)?,
+        ),
+        Commands::Makedb(_) | Commands::Rpsbproc(_) => {
             unreachable!("Program::parse admits the search programs only")
         }
     })
@@ -290,8 +293,8 @@ pub struct Batches<'a> {
     start_messages: Vec<u8>,
     /// Whether the call is a dry run: one batch of no query, with the start's messages.
     dry_run: bool,
-    /// The run's numbers of psiblast's `-save_each_pssm` files, which go on over the batches as
-    /// over the command line's (`PsiblastArgs::pssm_versions`).
+    /// The run's numbers of psiblast's and deltablast's `-save_each_pssm` files, which go on over
+    /// the batches as over the command line's (`PsiblastArgs::pssm_versions`).
     pssm_versions: crate::algorithm::psiblast::pssm::PssmVersions,
     /// The columns that the caller asked for (`with_columns`).
     columns: Option<Box<BatchColumns>>,
@@ -303,35 +306,40 @@ pub struct Batches<'a> {
 
 /// Searches the queries one of NCBI's query batches at a time and returns the batches as an
 /// iterator; the search happens in the iterator's `next`. The batches are those of the command
-/// line (by default 10,000 letters for BLASTP, RPSBLAST and RPSTBLASTN, 20,000 for TBLASTN, 10,002
-/// for BLASTX and TBLASTX, and for BLASTN a size that follows the extensions of the batch before),
+/// line (by default 10,000 letters for BLASTP, DELTABLAST, RPSBLAST and RPSTBLASTN, 20,000 for
+/// TBLASTN, 10,002 for BLASTX and TBLASTX, and for BLASTN a size that follows the extensions of the
+/// batch before; one query for PSIBLAST, and for DELTABLAST with `-num_iterations` above 1),
 /// so the records of the batches, one after the other, are those of `run_collect` with a tabular
 /// format: the same HSPs, statistics, search messages and diagnostics, except that a later call
 /// does not see the queries of the calls before, so it refuses a `-subject` record found as one of
 /// them (`-parse_deflines`, line RG-XT item X7-6; not in BLASTN, BLASTP, BLASTX and TBLASTX, whose
-/// hits are their own records). Nor does it see, in PSIBLAST and TBLASTN, which database sequences
-/// those calls loaded: where two sequences of the database share an id, a later batch can have
-/// other HSPs or fail.
+/// hits are their own records). Nor does it see, in PSIBLAST, DELTABLAST and TBLASTN, which database
+/// sequences those calls loaded: where two sequences of the database share an id, a later batch can
+/// have other HSPs or fail (`common::database::TaxdbRun::note_calls_before`).
+/// Against a database, without `-parse_deflines`, a later call may not recognise a sequence that has
+/// the id LOSAT generates for one of its queries (`lcl|Query_2`): PSIBLAST and DELTABLAST then compare
+/// the sequence itself, not the query, and TBLASTN does not refuse it.
 ///
 /// A caller reports progress between batches (`Batch::query_indices`), and stops the search by not
 /// asking for the next batch. A batch that fails gives its error (`Error::Search`) and ends the
 /// iterator: the batches before it stand, as the reports that the command line has written by
-/// then do. Where a PSSM save of psiblast's run failed and the command line's run goes on (an
-/// `-out_ascii_pssm` file that does not open or write, an `-out_pssm` file that fails only at its
-/// close), the batches go on too, and that error (`Error::Search`, `BLAST failed to write output`)
-/// follows the last one, as the command line ends such a run with exit status 6 after its reports;
-/// not where a later batch fails or ends the run without a message, as there. A caller that stops
-/// before the iterator's end does not get it. A batch in which the run ends with exit status 0 and no message (a database header
-/// record that ends before NCBI's read enters its elements, which NCBI's search programs take as
-/// the end of the run) is the last: it has no HSPs and carries its diagnostics (with the first
-/// batch, the run's own), what the command line writes to its standard error up to that end. A
-/// batch is searched by one `run_local` call, each with its own thread pool of `-num_threads`
-/// threads. Of a database, the batches read the one that the call opened (`api::held`; for its
-/// first batch, or for the size of that batch where BLASTN's application reads the database for
-/// it), as the command line's batches read its run's one opening. They read one taxonomy database too: what NCBI writes once
-/// per run about its files (a wrong magic number, a count that does not fit the size) comes with
-/// the first batch that looks a taxid up, and LOSAT's warning of a `taxdb.btd` shorter than
-/// `taxdb.bti` says with the first batch that looks the last entry's taxid up.
+/// then do. Where a PSSM save of psiblast's or deltablast's run failed and the command line's run
+/// goes on (an `-out_ascii_pssm` file that does not open or write, an `-out_pssm` file that fails
+/// only at its close), the batches go on too, and that error (`Error::Search`, `BLAST failed to
+/// write output`) follows the last one, as the command line ends such a run with exit status 6
+/// after its reports; not where a later batch fails or ends the run without a message, as there. A
+/// caller that stops before the iterator's end does not get it. A batch in which the run ends with
+/// exit status 0 and no message (a database header record that ends before NCBI's read enters its
+/// elements, which NCBI's search programs take as the end of the run) is the last: it has no HSPs
+/// and carries its diagnostics (with the first batch, the run's own), what the command line writes
+/// to its standard error up to that end. A batch is searched by one `run_local` call, each with its
+/// own thread pool of `-num_threads` threads. Of a database, the batches read the one that the call
+/// opened (`api::held`; for its first batch, or for the size of that batch where BLASTN's
+/// application reads the database for it), as the command line's batches read its run's one
+/// opening. They read one taxonomy database too: what NCBI writes once per run about its files (a
+/// wrong magic number, a count that does not fit the size) comes with the first batch that looks a
+/// taxid up, and LOSAT's warning of a `taxdb.btd` shorter than `taxdb.bti` says with the first
+/// batch that looks the last entry's taxid up.
 ///
 /// What a batch that fails wrote before its error is [`Batches::failed_diagnostics`];
 /// [`run_batches_written`] gives what the call wrote before an error of its start.
@@ -541,7 +549,8 @@ fn run_scopes(
 /// `Batches` holds the run's full `inputs.query`, so every repeat of the batch (same-batch and
 /// cross-batch alike) is viewed from its earlier record before the single-batch `run_local` call,
 /// matching `run_collect` and the CLI byte-for-byte. Returns `(None, Vec::new())` when no repeat
-/// crosses a batch boundary, avoiding any per-batch copy.
+/// crosses a batch boundary, avoiding any per-batch copy. The third part: for psiblast, whose later
+/// rounds read them, the whole letters of each repeat's earlier record (`BatchScope::Repeats`).
 fn cross_batch_repeat_views(
     scopes: &crate::blastinput::query_batch::QueryScopes,
     all_queries: &[FastaRecord],
@@ -553,6 +562,7 @@ fn cross_batch_repeat_views(
 ) -> (
     Option<Vec<FastaRecord>>,
     Vec<(usize, crate::blastinput::query_batch::RepeatQuery)>,
+    Vec<Arc<[u8]>>,
 ) {
     use crate::api::Program;
     use crate::blastinput::query_batch::QueryScopes;
@@ -564,7 +574,7 @@ fn cross_batch_repeat_views(
         .iter()
         .any(|&(_, repeat)| repeat.first_input < range.start)
     {
-        return (None, Vec::new());
+        return (None, Vec::new(), Vec::new());
     }
     let nucleotide = matches!(
         program,
@@ -577,15 +587,19 @@ fn cross_batch_repeat_views(
         .collect();
     let mut viewed = all_queries[range.clone()].to_vec();
     let mut local_repeats = Vec::with_capacity(repeats.len());
+    let mut first_letters = Vec::new();
     for &(abs_query, repeat) in repeats {
         let local_query = abs_query - first_searched;
         let local_input = local_ordinals[local_query];
         if let Some(first) = all_queries.get(repeat.first_input) {
             repeat.set_up_view(&mut viewed[local_input], first, nucleotide);
+            if program == Program::Psiblast {
+                first_letters.push(Arc::from(first.seq()));
+            }
         }
         local_repeats.push((local_query, repeat));
     }
-    (Some(viewed), local_repeats)
+    (Some(viewed), local_repeats, first_letters)
 }
 
 /// NCBI's count of the query records into the batches under `-parse_deflines`
@@ -616,12 +630,27 @@ fn program_name(search: &Search) -> &'static str {
         Program::Tblastn => "TBLASTN",
         Program::Tblastx => "TBLASTX",
         Program::Psiblast => "PSIBLAST",
+        Program::Deltablast => "DELTABLAST",
         Program::Rpsblast => "RPSBLAST",
         Program::Rpstblastn => "RPSTBLASTN",
     }
 }
 
 impl Batches<'_> {
+    /// The queries whose PSSM files the next batch checks: the command line checks those of all its
+    /// queries once, before its first query batch is searched (`check_psiblast_pssm_files`), so the
+    /// first batch checks the run's, where the command line does.
+    fn pssm_check(&self) -> crate::algorithm::psiblast::pssm::PssmCheckScope {
+        use crate::algorithm::psiblast::pssm::PssmCheckScope;
+        if self.searched_one {
+            PssmCheckScope::Checked
+        } else {
+            PssmCheckScope::Run {
+                queries: self.lengths.len(),
+            }
+        }
+    }
+
     /// How many queries the call searches (the records of the inputs, up to a query of records of
     /// two readings that the call refuses, `run::CallQueries`; or the one sequence of a PSSM or
     /// alignment file, `Inputs::pssm`, `Inputs::msa`): with `Batch::query_indices`, how far the
@@ -722,8 +751,8 @@ impl Batches<'_> {
     }
 
     /// The records of the next batch, and whether the batch reached its size. A batch size of 0
-    /// reads no record: the rest goes to the program, which fails as the command line fails (no
-    /// batch follows either way).
+    /// reads no record: the rest goes to the program, which takes that size itself (`search_batch`
+    /// sets no `one_query_batch`) and fails as the command line fails (no batch follows either way).
     fn next_range(&mut self) -> (Range<usize>, bool) {
         let start = self.next_query;
         let query = self.inputs.query;
@@ -795,24 +824,25 @@ impl Batches<'_> {
                 _ => None,
             }
         };
-        let (viewed_queries, scope_repeats) = if !batch_reader_error && scope_refusal.is_none() {
-            self.run_scopes.as_ref().map_or_else(
-                || (None, Vec::new()),
-                |scopes| {
-                    cross_batch_repeat_views(
-                        scopes,
-                        self.inputs.query,
-                        &self.skipped,
-                        range.clone(),
-                        first_searched,
-                        batch_searched,
-                        self.search.program(),
-                    )
-                },
-            )
-        } else {
-            (None, Vec::new())
-        };
+        let (viewed_queries, repeats, first_letters) =
+            if !batch_reader_error && scope_refusal.is_none() {
+                self.run_scopes.as_ref().map_or_else(
+                    || (None, Vec::new(), Vec::new()),
+                    |scopes| {
+                        cross_batch_repeat_views(
+                            scopes,
+                            self.inputs.query,
+                            &self.skipped,
+                            range.clone(),
+                            first_searched,
+                            batch_searched,
+                            self.search.program(),
+                        )
+                    },
+                )
+            } else {
+                (None, Vec::new(), Vec::new())
+            };
         self.searched_before += batch_searched;
         let call_inputs = Inputs {
             id_scope: self.call.scope.as_ref().or(self.inputs.id_scope),
@@ -835,11 +865,14 @@ impl Batches<'_> {
         };
         let batch_scope = match scope_refusal {
             Some(refusal) => Some(BatchScope::Refusal(refusal)),
-            None if !scope_repeats.is_empty() => Some(BatchScope::Repeats(scope_repeats)),
+            None if !repeats.is_empty() => Some(BatchScope::Repeats {
+                repeats,
+                first_letters,
+            }),
             None => None,
         };
-        // A size of 0, which reads no record (`next_range`), is the program's to read: it fails as
-        // its run does.
+        // The call searches its records as the one batch that this cut made (`one_query_batch`). A size
+        // of 0 cut none (`next_range`): the program reads its own size then, and fails as its run does.
         let one_query_batch = self.sizes.current() != 0;
         match &mut command {
             Commands::Blastn(args) => {
@@ -848,11 +881,12 @@ impl Batches<'_> {
                 args.batch_scope = batch_scope;
             }
             Commands::Blastp(args) => {
-                args.one_query_batch = true;
+                args.one_query_batch = one_query_batch;
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
             }
             Commands::Tblastn(args) => {
+                args.one_query_batch = one_query_batch;
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
             }
@@ -862,36 +896,37 @@ impl Batches<'_> {
                 args.batch_scope = batch_scope;
             }
             Commands::Psiblast(args) => {
-                use crate::algorithm::psiblast::pssm::PssmCheckScope;
+                args.one_query_batch = one_query_batch;
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
                 args.pssm_versions = self.pssm_versions.clone();
-                // The command line checks the PSSM files of all its queries once, before its first
-                // query batch is searched (`check_psiblast_pssm_files`): the first batch checks the
-                // run's, where the command line does.
-                args.pssm_check = if self.searched_one {
-                    PssmCheckScope::Checked
-                } else {
-                    PssmCheckScope::Run {
-                        queries: self.lengths.len(),
-                    }
-                };
+                args.pssm_check = self.pssm_check();
             }
             // BLASTX's messages show the record's own id; its prefetch's stop asks whether the
             // call comes after others (`common::database::TaxdbRun::note_calls_before`).
             Commands::Blastx(args) => {
+                args.one_query_batch = one_query_batch;
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
             }
             // Their database search asks no scope of the run's queries (`batch_count`).
             Commands::Rpsblast(args) => {
+                args.one_query_batch = one_query_batch;
                 args.first_query_ordinal = range.start;
             }
             Commands::Rpstblastn(args) => {
+                args.one_query_batch = one_query_batch;
                 args.first_query_ordinal = range.start;
             }
-            // deltablast is refused by `Program::parse`.
-            Commands::Deltablast(_) | Commands::Makedb(_) | Commands::Rpsbproc(_) => {}
+            // As psiblast's.
+            Commands::Deltablast(args) => {
+                args.one_query_batch = one_query_batch;
+                args.first_query_ordinal = range.start;
+                args.batch_scope = batch_scope;
+                args.pssm_versions = self.pssm_versions.clone();
+                args.pssm_check = self.pssm_check();
+            }
+            Commands::Makedb(_) | Commands::Rpsbproc(_) => {}
         }
         let ordinals = searched_queries(query_range, inputs);
         let mut diagnostics = CountingWriter::new();

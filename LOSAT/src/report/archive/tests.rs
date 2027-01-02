@@ -693,7 +693,7 @@ fn an_archive_of_a_dbsize_of_minus_two_to_the_63_writes_its_digits() {
         let batch = BatchArchive {
             request: writer::RequestInputs {
                 queries: writer::RequestQueries::Bioseqs(&[]),
-                subjects: &[],
+                subjects: None,
                 listed_subjects: crate::report::db_subject::ArchiveListing::own(),
                 found_subjects: &[],
                 required: None,
@@ -835,7 +835,7 @@ fn the_posts_of_an_archive_s_replaced_bytes_are_dropped_after_it_or_kept_where_i
     let batch = BatchArchive {
         request: writer::RequestInputs {
             queries: writer::RequestQueries::Bioseqs(&queries),
-            subjects: &[],
+            subjects: None,
             listed_subjects: crate::report::db_subject::ArchiveListing::own(),
             found_subjects: &[],
             required: None,
@@ -951,7 +951,7 @@ fn deltablast_pssm_round_keeps_saved_messages_and_posts_without_reset() {
     let make_batch = |number: i32, takes_messages: bool| BatchArchive {
         request: writer::RequestInputs {
             queries: writer::RequestQueries::Bioseqs(&queries),
-            subjects: &[],
+            subjects: None,
             listed_subjects: crate::report::db_subject::ArchiveListing::own(),
             found_subjects: &[],
             required: None,
@@ -1088,7 +1088,7 @@ fn write_archive_restores_messages_on_site_and_pieces_errors() {
     let batch = BatchArchive {
         request: writer::RequestInputs {
             queries: writer::RequestQueries::Bioseqs(&queries),
-            subjects: &[],
+            subjects: None,
             listed_subjects: crate::report::db_subject::ArchiveListing::own(),
             found_subjects: &[],
             required: None,
@@ -1212,7 +1212,7 @@ fn a_psiblast_round_writes_its_step_and_composition_mode() {
         let batch = BatchArchive {
             request: writer::RequestInputs {
                 queries: writer::RequestQueries::Bioseqs(&[]),
-                subjects: &[],
+                subjects: None,
                 listed_subjects: crate::report::db_subject::ArchiveListing::own(),
                 found_subjects: &[],
                 required: None,
@@ -1287,7 +1287,7 @@ fn a_later_deltablast_round_leaves_the_messages_for_the_error_archive() {
         let batch = BatchArchive {
             request: writer::RequestInputs {
                 queries: writer::RequestQueries::Bioseqs(&[]),
-                subjects: &[],
+                subjects: None,
                 listed_subjects: crate::report::db_subject::ArchiveListing::own(),
                 found_subjects: &[],
                 required: None,
@@ -1635,7 +1635,7 @@ fn a_failed_write_of_a_round_s_archive_passes_its_bytes_in_small_steps() {
     let batch = BatchArchive {
         request: writer::RequestInputs {
             queries: writer::RequestQueries::Bioseqs(&[]),
-            subjects: &[],
+            subjects: None,
             listed_subjects: crate::report::db_subject::ArchiveListing::own(),
             found_subjects: &[],
             required: None,

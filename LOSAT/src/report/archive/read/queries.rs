@@ -161,9 +161,13 @@ const WIDTH: u32 = 70;
 /// `>` and its title as `CFastaOstream` writes it; with `parse_deflines`, `lcl|Subject_<i + 1>`
 /// before that text (the reader parses the id). The archive of the run writes the Bioseqs
 /// themselves, as the strategy holds them (`archive::ArchiveRequest::subjects`), not the records
-/// read from this text. Other ids are not modelled. The text goes into `text`.
+/// read from this text. NCBI searches the Bioseqs' own letters, as the program reads a subject's
+/// (`protein`): the errors of that read are NCBI's (`check_setup_letters`), and letters that the
+/// reader of this text would read in another way are refused (`check_subject_letters`). Other ids
+/// are not modelled. The text goes into `text`.
 pub fn render_subjects(
     bioseqs: &[V<'_>],
+    protein: bool,
     parse_deflines: bool,
     mut text: Text,
 ) -> Result<Rendered, RenderError> {
@@ -206,14 +210,22 @@ pub fn render_subjects(
                     text.extend(b"\n")?;
                 }
                 (None, false) => {
-                    text.extend(b">")?;
-                    text.extend(written.strip_prefix(b" ").unwrap_or(written))?;
+                    let title = written.strip_prefix(b" ").unwrap_or(written);
+                    // `>?` starts a gap line: after a space, which the reader skips, it is a title.
+                    text.extend(if title.starts_with(b"?") { b"> " } else { b">" })?;
+                    text.extend(title)?;
                 }
                 (None, true) => text.extend(&stream.line)?,
             }
         }
         // The letters' errors come before the refusal of the id, as when the id was read from
         // the whole record.
+        check_setup_letters(bioseq, protein)?;
+        check_subject_letters(
+            &sequence_map(sequence.inst, sequence.length)?,
+            sequence.length,
+            protein,
+        )?;
         sequence.write(&mut text)?;
         if written.is_none() {
             return Err(RenderError::Unsupported(
@@ -977,30 +989,21 @@ impl LetterSink for Lines<'_> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:502-521
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:1162-1207
 /// The read of a subject Bioseq by the search setup of NCBI's formatter in its scan mode
-/// (`SetupSubjects_OMF`: `GetBlastSequence` of the location of the subject `asker`, as many
-/// letters as it declares, in the Bioseq `found` that its scope finds for the location's Seq-id:
-/// `asker` itself, or an earlier one of the same Seq-id; the letters from the first, in NCBI4na
-/// for a search of nucleotide subjects, in NCBIstdaa for one of proteins, `protein`): the throws
-/// of the found one's sequence map (`seq_vector::SeqMap`), a location of 0 letters
-/// (`SubjectSetup::Empty`, the setup's warning; the found one's map is not made for it unless it
-/// has 0 letters too), the exceptions of the read of the location's letters (`letters_in`: where
-/// the found one ends before them, `cannot locate segment at <its length>`; its fills, from the
-/// first letter, are the setup's: `of6_slen_short` of agent E3, 2026-11-27, `reference out of
+/// (`SetupSubjects_OMF`: `GetBlastSequence` of the location of the whole subject `bioseq`; the
+/// letters from the first, in NCBI4na for a search of nucleotide subjects, in NCBIstdaa for one of
+/// proteins, `protein`): the throws of its sequence map (`seq_vector::SeqMap`), a location of 0
+/// letters (`SubjectSetup::Empty`, the setup's warning), the exceptions of the read of its letters
+/// (`letters_in`; its fills, from the first letter, are the setup's: `of6_slen_short` of agent E3, 2026-11-27, `reference out of
 /// range of Seq-inst data: 1024`; a coding that does not convert, `of6_c_*`: `Incompatible
 /// sequence codings: 8 -> 4`), then for a protein the residues past NCBIstdaa's 28 codes
 /// (`invalid_residues`, `of6_s_*`).
 pub(crate) fn check_setup_letters(
-    asker: Bioseq<'_>,
-    found: Bioseq<'_>,
+    bioseq: Bioseq<'_>,
     protein: bool,
 ) -> Result<SubjectSetup, RenderError> {
-    let asked = asker.length();
-    if asked == Some(0) && found.length() != asked {
-        return Ok(SubjectSetup::Empty);
-    }
-    let map = seq_vector::SeqMap::of(found)?;
+    let map = seq_vector::SeqMap::of(bioseq)?;
     // A location of `kInvalidSeqPos` letters is as long as the Bioseq that it is read from.
-    let length = match asked.map(seq_length).transpose()? {
+    let length = match bioseq.length().map(seq_length).transpose()? {
         Some(length) if length != INVALID_SEQ_POS => length,
         _ => map.length()?,
     };
@@ -1089,6 +1092,60 @@ fn invalid_residues(pieces: &[Piece<'_>], length: u32) -> Result<(), RenderError
         INVALID_RESIDUES,
         message,
     )))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_encoding.c:36-55
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:502-521
+/// Refuses the letters of a subject's map `pieces` up to `length` (which `check_setup_letters` has
+/// read) that the FASTA reader leaves out or reads as another letter than NCBI's search of the
+/// Bioseq: a protein's gaps (`-`, NCBIstdaa 0, a piece without data, which the text has as `X`), a
+/// nucleotide's NCBI4na 0 (which the text has as `N`, as a piece without data, which NCBI reads as
+/// `N` too), and an IUPACna byte other than the 15 letters (`U`, lower case and the others, which
+/// NCBI reads as `N`; every printable one compared with NCBI BLAST+ 2.17.0, 2027-01-01).
+fn check_subject_letters(
+    pieces: &[Piece<'_>],
+    length: u32,
+    protein: bool,
+) -> Result<(), RenderError> {
+    let mut left = length;
+    for piece in pieces {
+        let needed = piece.length().min(left);
+        left -= needed;
+        let gap = match *piece {
+            _ if needed == 0 => false,
+            Piece::Gap(_) => protein,
+            Piece::Data(data, _) => {
+                let (bytes, per_byte) = data_bytes(data);
+                let bytes = &bytes[..u64::from(needed).div_ceil(per_byte) as usize];
+                match coding(data) {
+                    NCBIEAA => bytes.contains(&b'-'),
+                    NCBISTDAA => bytes.contains(&0),
+                    NCBI4NA => (0..needed as usize)
+                        .any(|i| bytes[i / 2] & if i % 2 == 0 { 0xf0 } else { 0x0f } == 0),
+                    IUPACNA => {
+                        let read = |byte: &u8| {
+                            matches!(byte, b'A'..=b'D' | b'G' | b'H' | b'K' | b'M' | b'N')
+                                || matches!(byte, b'R'..=b'T' | b'V' | b'W' | b'Y')
+                        };
+                        if let Some(&letter) = bytes.iter().find(|byte| !read(byte)) {
+                            return Err(RenderError::Unsupported(format!(
+                                "a subject with the letter `{}`",
+                                letter.escape_ascii()
+                            )));
+                        }
+                        false
+                    }
+                    _ => false,
+                }
+            }
+        };
+        if gap {
+            return Err(RenderError::Unsupported(
+                "a subject with a gap letter".into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The letters that `append_letters` writes of the sequence map `pieces` up to `length` where
@@ -1306,7 +1363,7 @@ fn far_pointer() -> RenderError {
 
 /// `Seq-inst.repr` values.
 const REPR_NOT_SET: i64 = 0;
-pub(super) const REPR_VIRTUAL: i64 = 1;
+const REPR_VIRTUAL: i64 = 1;
 const REPR_SEG: i64 = 3;
 const REPR_MAP: i64 = 7;
 

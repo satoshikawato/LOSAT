@@ -28,7 +28,8 @@ Length=320
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
 JHT00002.1 record two                                                 216      372    61%    2e-72  82%       
-1ABC record one again                                                 216      534    47%    2e-72  82%       
+1ABC record one again                                                 216      267    47%    2e-72  82%       
+1ABC_A record one                                                     216      267    47%    2e-72  82%       
 
 
 

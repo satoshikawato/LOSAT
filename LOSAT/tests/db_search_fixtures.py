@@ -91,7 +91,8 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   overflow banks, past which NCBI writes outside its array of bank pointers and crashes (SIGABRT, exit 134), with the
   near row the same file with `BATCH_SIZE=1`, each query's table fitting in NCBI's banks: LOSAT searches to the end and
   writes the bytes NCBI writes with `BATCH_SIZE=1`; the rows `db.xs.*.qbank.S.6`, whose one query needs exactly 1025 banks
-  and which NCBI survives, are plain `ncbi` rows).
+  and which NCBI survives, are plain `ncbi` rows; exception #2724: BLASTP unified P-values, where a query takes the
+  values of the next one, with the near row the same queries in one query chunk, a copy row).
   The row has no frozen stdout or stderr of its own; `freeze` does not run NCBI for it and copies ROW_ID's columns
   (`near_row`), and for a row with PSSM files (the same `files` kind as ROW_ID's) ROW_ID's `side_sha256` and frozen
   PSSM files under the row's own names (`copy_near_pssm`; none when ROW_ID froze none: of the kinds `pssm-asn` and
@@ -100,6 +101,9 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
 - a `ncbi` row whose `covers` cell has a part ` | ncbi-own: SIDE`: two of its sequences have ids that match, and the
   frozen bytes are NCBI's run of the same search with ids that meet nothing, the old ids put back (ncbi_own.py;
   `freeze_own`). `own-proof` runs plain `ncbi` rows this way and compares with their frozen bytes.
+- a `ncbi` row whose `covers` cell has a part ` | ncbi-changed: TEXT`: the frozen bytes are NCBI's run of the row after
+  the change that TEXT names, for a row that the judge above cannot run; `freeze` keeps them (`changed_input`). A
+  `losat-rejection` row can have it beside `ncbi-first: N bytes`: its stdout is the first N bytes of that run.
 - a `ncbi` row whose `covers` cell has a part ` | ncbi-pident` (`counted_row`): NCBI's `nident`, the only column of the
   alignment, is a 0 that is no count; stdout is compared with NCBI's run with `pident` as a further, last column,
   <row_id>.pident.out, without that column (`counted_stdout`); <row_id>.out stays NCBI's run of the row. The SHA-256 of
@@ -166,27 +170,25 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   Every other row is compared on Windows with NCBI's bytes in the form that its code writes there (`windows_text`).
 - a `ncbi` row whose `covers` cell has `ncbi-copies: PATH [NAME=VALUE ...]` (up to a ` | ` or the end; a "copy row",
   `copies_cell`): the expectation is made from NCBI's run on the oracle query file PATH (relative to LOSAT/) in place
-  of the row's query file. In PATH each query that ends a query batch of LOSAT's run (`query_batches`) is followed by
-  a copy of itself (its residues under an id that starts with `COPY`: `>COPY`, `>COPY2`), and only the copies end the
-  oracle run's batches (`copy_oracle_problems` checks both files). With unified P-values (`blastp -comp_based_stats
-  1u`, `2u`, `3u`) NCBI BLAST+ 2.17.0 adjusts a query's E-values with the values of the next query of its batch and,
-  for a batch's last query, with bytes past its array that change from run to run; in the oracle run each original
-  query's next query is itself or its copy, so its report is NCBI's with its own values where LOSAT's run has no next
-  query. The `NAME=VALUE` words (BATCH_SIZE, CHUNK_SIZE or OVERLAP_CHUNK_SIZE: `COPY_ENV_NAMES`) are the oracle
+  of the row's query file. In PATH each query is followed by a copy of itself (its residues under an id that starts
+  with `COPY`: `>COPY`, `>COPY2`), in the same batch of the oracle run, whose batches without the copies are those of
+  LOSAT's run (`query_batches`; `copy_oracle_problems` checks both files). With unified P-values (`blastp
+  -comp_based_stats 1u`, `2u`, `3u`) NCBI BLAST+ 2.17.0 adjusts a query's E-values with the values of the next query
+  of its batch and, for a batch's last query, with bytes past its array that change from run to run; LOSAT uses the
+  query's own (PD-LOSAT-NCBI-DEFECTS). In the oracle run the next query of each original query is its copy, whose
+  values are the query's own, so its report is NCBI's with its own values. The `NAME=VALUE` words (BATCH_SIZE, CHUNK_SIZE or OVERLAP_CHUNK_SIZE: `COPY_ENV_NAMES`) are the oracle
   run's environment in place of the row's own words of those names. Each batch of both runs is searched in one
   chunk (`query_chunks`: the copy would move the split of a longer batch, and the split can change the preliminary
   hits). `freeze` runs NCBI
-  `-num_threads 1` on PATH, which must exit 0 with a stderr that names no copy (`COPY`: a warning of the arguments,
-  such as NCBI's advice to examine 5 or more matches under a smaller hit list, is the row's own and is frozen as
-  <row_id>.err), keeps its whole stdout unchanged as <row_id>.copies.out (the evidence) and writes as <row_id>.out
+  `-num_threads 1` on PATH, which must exit 0, freezes its stderr as <row_id>.err without the copies'
+  warnings (`cut_copies_stderr`: a query without a residue to score; the original queries are counted again), keeps its whole stdout unchanged as <row_id>.copies.out (the evidence) and writes as <row_id>.out
   (with the row's hash and size cells; rc 0) the cut of it by a fixed rule per output format
   (`cut_copies`): outfmt 6, the lines whose first field starts with `COPY`; outfmt 7, each copy's block (its `# BLASTP
   2.17.0+` line up to the next such line or the final line), and the number of the final line `# BLAST processed N
-  queries` lowered by the copies (the one NCBI byte that the rule rewrites); outfmt 0, each copy's report (its `Query=
-  COPY` line up to the next `Query= ` line or, for the last query, up to the final `  Database: ` block); outfmt 5, the
-  copy's `<Iteration>` element, a copy that is the oracle file's last query only (the iteration numbers of later
-  queries would change). The copies' own reports are a batch's last query's, which change from run to run: a later
-  freeze keeps the frozen whole output when its cut is the new run's cut. A copy row is a BLASTP row of outfmt 0, 5, 6
+  queries` lowered by the copies; outfmt 0, each copy's report (its `Query=
+  COPY` line up to the next `Query= ` line or, for the last query, up to the final `  Database: ` block); outfmt 5, each
+  copy's `<Iteration>` element, with the numbers of the iterations kept counted again (`<Iteration_iter-num>`,
+  `<Iteration_query-ID>` and `<Iteration_message>`). The report of a copy that ends a batch changes from run to run: a later freeze keeps the frozen whole output when its cut is the new run's cut. A copy row is a BLASTP row of outfmt 0, 5, 6
   or 7 with the default fields; the loader refuses any other. A hit list that fills does not limit a copy row
   (`-max_target_seqs`, `-num_descriptions` and `-num_alignments` are allowed): NCBI's composition-based redo takes the
   matches in the order of their queries and ends the remaining ones early (`BlastCompo_EarlyTermination`) only while
@@ -1096,6 +1098,19 @@ def losat_end(row: dict[str, str], rc: int, out: bytes, err: bytes) -> tuple[int
     return rc, with_empty_archive_message(out), err + text, None
 
 
+def changed_input(row: dict[str, str]) -> str | None:
+    """The TEXT of a ` | ncbi-changed: TEXT` part of the covers cell (up to the next ` | `), or None without one: the
+    frozen bytes are NCBI's run of the row after the change of its inputs, or with the difference, that TEXT names
+    (README.md of the manifest). `freeze` keeps such a row as it is, since NCBI's run of the row writes other bytes."""
+    for part in row["covers"].split(" | ")[1:]:
+        name, _, text = part.strip().partition(" ")
+        if name == "ncbi-changed:":
+            if text.strip():
+                return text.strip()
+            raise SystemExit(f"{row.get('row_id')}: 'ncbi-changed:' names no change")
+    return None
+
+
 def under_valgrind(row: dict[str, str]) -> bool:
     """Whether the frozen bytes of `row` are NCBI's run under valgrind (a ` | ncbi-valgrind` part of its covers
     cell): rows where NCBI's native run reads past its buffers or uses uninitialised memory (the module's docstring,
@@ -1188,8 +1203,8 @@ def rejection_side_problems(row: dict[str, str], written, first_diff) -> list[st
     return problems + ([f"unexpected files {written.stray}"] if written.stray else [])
 
 
-# Copy rows (`ncbi-copies:`): NCBI's run on a query file in which each query that ends a query batch of LOSAT's run
-# is followed by a copy of itself, cut to the reports of the original queries.
+# Copy rows (`ncbi-copies:`): NCBI's run on a query file in which each query is followed by a copy of itself, cut to
+# the reports of the original queries.
 COPY_PREFIX = "COPY"
 COPY_OUTFMTS = ("0", "5", "6", "7")
 # NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:86-88, 135-137
@@ -1286,10 +1301,10 @@ def copy_oracle_problems(row: dict[str, str]) -> list[str]:
     """Why the oracle file of a copy row cannot stand for its query file (an empty list when it can): the row is a
     BLASTP `ncbi` row of outfmt 0, 5, 6 or 7 with the default fields and a query file of its own; no query id of the
     row starts with `COPY`; the oracle's records without the copies are the row's records (deflines and residues);
-    each copy has a new id and the residues of the original query before it; each batch of the oracle run (its
-    BATCH_SIZE: the row's, replaced by the cell's words) ends with a copy and holds no other, and without its copy is
-    a batch of LOSAT's run; each batch of both runs is searched in one chunk (`query_chunks`, with the run's
-    CHUNK_SIZE and OVERLAP_CHUNK_SIZE); with outfmt 5 the one copy is the last query. The lengths are the residues of
+    each original query is followed by one copy, which has a new id and its residues; each batch of the oracle run
+    (its BATCH_SIZE: the row's, replaced by the cell's words) ends with a copy and without its copies is a batch of
+    LOSAT's run; each batch of both runs is searched in one chunk (`query_chunks`, with the run's
+    CHUNK_SIZE and OVERLAP_CHUNK_SIZE). The lengths are the residues of
     the FASTA records (`fasta_records`), which are NCBI's lengths for plain FASTA files of letters only."""
     oracle_path, words = copies_cell(row)
     problems = []
@@ -1313,14 +1328,17 @@ def copy_oracle_problems(row: dict[str, str]) -> list[str]:
     for index in copies:
         if index == 0 or index - 1 in copies or oracle[index][1] != oracle[index - 1][1]:
             problems.append(f"the copy {record_id(oracle[index][0])} does not follow a query with its residues")
+    for index, (defline, _) in enumerate(oracle):
+        if index not in copies and index + 1 not in copies:
+            problems.append(f"no copy follows the query {record_id(defline)}")
     original_index = {index: number for number, index in
                       enumerate(index for index in range(len(oracle)) if index not in copies)}
     env = row_env(row, {})
     own = query_batches([len(residues) for _, residues in originals], batch_size(env))
     batches = query_batches([len(residues) for _, residues in oracle], batch_size({**env, **words}))
     for batch in batches:
-        if batch[-1] not in copies or any(index in copies for index in batch[:-1]):
-            problems.append(f"the oracle batch of queries {batch} does not end with its one copy")
+        if batch[-1] not in copies:
+            problems.append(f"the oracle batch of queries {batch} does not end with a copy")
     if [[original_index[index] for index in batch if index not in copies] for batch in batches] != own:
         problems.append(f"the oracle batches without the copies are not LOSAT's batches {own}")
     for run, records, run_batches, run_env in (("oracle", oracle, batches, {**env, **words}),
@@ -1330,8 +1348,6 @@ def copy_oracle_problems(row: dict[str, str]) -> list[str]:
             if query_chunks(length, run_env) > 1:
                 problems.append(f"the {run} batch of queries {batch} ({length} residues) is searched in "
                                 f"{query_chunks(length, run_env)} chunks; a copy row's batches are searched in one")
-    if row["outfmt"] == "5" and copies != [len(oracle) - 1]:
-        problems.append("with outfmt 5 the one copy is the oracle's last query")
     return problems
 
 
@@ -1392,16 +1408,41 @@ def iteration_is_copy(lines: list[bytes]) -> bool:
     return is_copy(names[0])
 
 
+_MESSAGE = b"  <Iteration_message>"
+_ITERATION_NUMBERS = re.compile(rb"(  <Iteration_(?:iter-num>|query-ID>Query_))(\d+)(</Iteration_(?:iter-num|query-ID)>\n)")
+
+
+def numbered_iteration(lines: list[bytes], number: int) -> list[bytes]:
+    """An outfmt 5 `<Iteration>` element (its lines) as the iteration `number` of its document: the numbers of its
+    `<Iteration_iter-num>` and of its `<Iteration_query-ID>` (`Query_N`), which must both be there and equal, and each
+    `Query_N` of its `<Iteration_message>` (a warning of the query). ValueError where another `Query_M` stands in the
+    message, or `Query_N` in any other line."""
+    found = [match for match in map(_ITERATION_NUMBERS.fullmatch, lines) if match is not None]
+    if len(found) != 2 or found[0].group(2) != found[1].group(2):
+        raise ValueError("an outfmt 5 <Iteration> without its number and its query id Query_N")
+    old, changed = found[0].group(2), []
+    for line in lines:
+        if _ITERATION_NUMBERS.fullmatch(line) is not None:
+            line = _ITERATION_NUMBERS.sub(rb"\g<1>%d\g<3>" % number, line)
+        elif old in (ids := re.findall(rb"\bQuery_(\d+)", line)) or ids and line.startswith(_MESSAGE):
+            if not line.startswith(_MESSAGE) or set(ids) != {old}:
+                raise ValueError(f"an outfmt 5 <Iteration> names a query where the cut does not count it: {line[:200]!r}")
+            line = re.sub(rb"\bQuery_\d+", b"Query_%d" % number, line)
+        changed.append(line)
+    return changed
+
+
 def cut_copies(data: bytes, outfmt: str, copies: int) -> bytes:
     """NCBI's whole output `data` of a copy row's oracle run without the reports of its `copies` copies (queries
     whose id starts with `COPY`), by the rule of the output format (`copy_oracle_problems` allows 0, 5, 6 and 7):
 
     - 6: the lines whose first field starts with `COPY` are left out.
     - 7: each copy's block (`outfmt7_blocks`) is left out, and the final line `# BLAST processed N queries` gets
-      the number of the blocks kept: the one byte of NCBI's that a rule writes.
+      the number of the blocks kept.
     - 0: each copy's report (`outfmt0_reports`: its `Query= COPY` line up to the next `Query= ` line or, for the
       last query, up to the final `  Database: ` block) is left out.
-    - 5: the last `<Iteration>` element, which must be the copy's and the only copy's, is left out.
+    - 5: each copy's `<Iteration>` element is left out, and the elements kept are numbered from 1 again
+      (`numbered_iteration`).
 
     ValueError where the output does not have that shape or another number of copies."""
     lines = output_lines(data)
@@ -1422,11 +1463,34 @@ def cut_copies(data: bytes, outfmt: str, copies: int) -> bytes:
     if outfmt == "5":
         iterations = outfmt5_iterations(lines)
         flags = [iteration_is_copy(lines[start:end]) for start, end in iterations]
-        if copies != 1 or flags != [False] * (len(flags) - 1) + [True]:
-            raise ValueError(f"outfmt 5: the copy must be the last of {len(flags)} iterations and the only one")
-        start, end = iterations[-1]
-        return b"".join(lines[:start] + lines[end:])
+        if sum(flags) != copies:
+            raise ValueError(f"outfmt 5: {sum(flags)} copy iterations for {copies} copies")
+        kept = [span for span, copy in zip(iterations, flags) if not copy]
+        numbered = [line for number, (start, end) in enumerate(kept, 1)
+                    for line in numbered_iteration(lines[start:end], number)]
+        return b"".join(lines[:iterations[0][0]] + numbered + lines[iterations[-1][1]:])
     raise ValueError(f"no cut rule for outfmt {outfmt!r}")
+
+
+_QUERY_WARNING = re.compile(rb"(Warning: \[blastp\] Query_)(\d+)( .*\n)")
+
+
+def cut_copies_stderr(data: bytes) -> bytes:
+    """NCBI's standard error of a copy row's oracle run without the copies' warnings (each even query, as
+    `copy_oracle_problems` asks: `Warning: [blastp] Query_N TITLE: ...`), the original queries counted again. Any other
+    line (a warning of the arguments) is the row's own. ValueError where such a line names a copy."""
+    kept = []
+    for line in output_lines(data):
+        warning = _QUERY_WARNING.fullmatch(line)
+        if warning is not None:
+            number = int(warning.group(2))
+            if number % 2 == 0:
+                continue
+            line = b"%s%d%s" % (warning.group(1), (number + 1) // 2, warning.group(3))
+        if COPY_PREFIX.encode() in line:
+            raise ValueError(f"a line of standard error names a copy: {line[:200]!r}")
+        kept.append(line)
+    return b"".join(kept)
 
 
 def subjects_per_query(data: bytes, outfmt: str) -> list[int]:
@@ -1561,10 +1625,9 @@ def copy_row_problems(row: dict[str, str]) -> list[str]:
 
 
 def freeze_copies(row: dict[str, str], ncbi_bin: str, env: dict[str, str]) -> None:
-    """`freeze` of a copy row: NCBI `-num_threads 1` on the oracle file with the oracle's variables (exit 0 and a
-    stderr that names no copy, else the freeze stops), its whole stdout as <row_id>.copies.out, its cut
-    (`cut_copies`) as <row_id>.out and its stderr, a warning of the arguments that NCBI writes for the row's own
-    query file too, as <row_id>.err, with the row's cells (rc 0); it prints the number of subjects of each query of
+    """`freeze` of a copy row: NCBI `-num_threads 1` on the oracle file with the oracle's variables (exit 0, else
+    the freeze stops), its whole stdout as <row_id>.copies.out, its cut (`cut_copies`) as <row_id>.out and the cut of
+    its stderr (`cut_copies_stderr`) as <row_id>.err, with the row's cells (rc 0); it prints the number of subjects of each query of
     the whole output (`subjects_per_query`, the copies' included), which shows a full hit list."""
     problems = copy_oracle_problems(row)
     if problems:
@@ -1572,12 +1635,12 @@ def freeze_copies(row: dict[str, str], ncbi_bin: str, env: dict[str, str]) -> No
     oracle_path, words = copies_cell(row)
     command = [str(Path(ncbi_bin) / row["program"]), *search_argv({**row, "query": oracle_path}), "-num_threads", "1"]
     run = run_search(command, row, cwd=ENGINE, timeout=TIMEOUT, env={**row_env(row, env), **words})
-    if run.returncode != 0 or COPY_PREFIX.encode() in run.stderr:
+    if run.returncode != 0:
         raise SystemExit(f"{row['row_id']}: NCBI's oracle run exited {run.returncode} with stderr "
-                         f"{run.stderr.decode(errors='replace')[:200]!r}; a copy row needs exit 0 and a stderr that "
-                         f"names no copy")
+                         f"{run.stderr.decode(errors='replace')[:200]!r}; a copy row needs exit 0")
     try:
         out = cut_copies(run.stdout, row["outfmt"], copy_count(row))
+        err = cut_copies_stderr(run.stderr)
     except ValueError as error:
         raise SystemExit(f"{row['row_id']}: {error}") from None
     # The copies' own reports are those of a batch's last query, which NCBI computes with bytes past its array
@@ -1590,12 +1653,12 @@ def freeze_copies(row: dict[str, str], ncbi_bin: str, env: dict[str, str]) -> No
     if not kept:
         whole.write_bytes(run.stdout)
     (FROZEN / f"{row['row_id']}.out").write_bytes(out)
-    if run.stderr:
-        (FROZEN / f"{row['row_id']}.err").write_bytes(run.stderr)
+    if err:
+        (FROZEN / f"{row['row_id']}.err").write_bytes(err)
     else:
         (FROZEN / f"{row['row_id']}.err").unlink(missing_ok=True)
     row.update(rc="0", stdout_sha256=sha256(out), stdout_bytes=str(len(out)),
-               stderr_sha256=sha256(run.stderr) if run.stderr else "")
+               stderr_sha256=sha256(err) if err else "")
     print(f"{row['row_id']}\tcopies={oracle_path}\twhole={len(run.stdout)}{' (frozen whole kept)' if kept else ''}"
           f"\tstdout={len(out)}\tsubjects={subjects_per_query(run.stdout, row['outfmt'])}")
 
@@ -1809,6 +1872,9 @@ def freeze(args: argparse.Namespace) -> int:
             continue
         command = [str(ncbi_bin / row["program"]), *search_argv(row), "-num_threads", "1"]
         own_stdout = bool(row["stdout_bytes"]) and not near_row_id(row)
+        if row["kind"] in ("ncbi", "losat-rejection") and not near_row_id(row) and changed_input(row) is not None:
+            print(f"{row['row_id']}\tkept: NCBI's run of a changed input ({changed_input(row)})")
+            continue
         if row["kind"] == "losat-rejection" and xinclude.wants_files(row) and not near_row_id(row):
             rejection_files(row, command, env)
             continue
@@ -2116,7 +2182,8 @@ def own_inputs(row: dict[str, str], side: str, ncbi_bin: Path, env: dict[str, st
 
 def freeze_own(row: dict[str, str], ncbi_bin: Path, env: dict[str, str]) -> None:
     """The freeze of an `ncbi-own` row: the files and cells of any `ncbi` row, from NCBI's run with new ids."""
-    if copies_cell(row) is not None or under_valgrind(row) or device_mode(row) or near_row_id(row):
+    if (copies_cell(row) is not None or under_valgrind(row) or device_mode(row) or near_row_id(row)
+            or changed_input(row) is not None):
         raise SystemExit(f"{row['row_id']}: an ncbi-own row has no other marker of its NCBI run")
     side = ncbi_own.own_side(row)
     try:
@@ -2177,7 +2244,7 @@ def own_proof(args: argparse.Namespace) -> int:
     rows = [row for row in read_manifest()[1]
             if selected(row, args) and row["kind"] == "ncbi" and not near_row_id(row) and copies_cell(row) is None
             and not under_valgrind(row) and not device_mode(row) and ncbi_own.own_side(row) is None
-            and mem_gib(row) is None and (names is None or row["row_id"] in names)]
+            and changed_input(row) is None and mem_gib(row) is None and (names is None or row["row_id"] in names)]
     tasks = [(row, Path(os.path.abspath(args.ncbi_bin))) for row in rows]
     counts: dict[tuple[str, str], int] = {}
     # Forked workers (from Python 3.14 not the default) have the paths that `--rows-dir` set.
@@ -2204,7 +2271,7 @@ def one_thread_record(row: dict[str, str]) -> bool:
 def threads_contract(row: dict[str, str]) -> str | None:
     """Why `row` has no N-thread freeze (`freeze_threads`), or None: the rows other than an `ncbi` row of its own run
     (a near row compares with its near row's freezes, `frozen_id`), the copy rows (the cut of a frozen whole
-    output, `freeze_copies`), the rows frozen under valgrind or on a failing device, the `-subject` rows (NCBI runs
+    output, `freeze_copies`), the rows frozen under valgrind, of a changed input or on a failing device, the `-subject` rows (NCBI runs
     them on one thread, `IGNORED_THREADS`), the rows of rpsblast and rpstblastn, whose output is NCBI's `-num_threads 1` at every thread count (docs/manual/src/programs/rpsblast.md,
     rpstblastn.md: NCBI's multi-thread runs can differ from it), and the rows recorded with `ncbi-threads: 1`
     (`one_thread_record`: NCBI's N-thread run ends by a signal or changes from run to run)."""
@@ -2214,6 +2281,8 @@ def threads_contract(row: dict[str, str]) -> str | None:
         return "a copy row"
     if ncbi_own.own_side(row) is not None:
         return "an ncbi-own row"
+    if changed_input(row) is not None:
+        return "an ncbi-changed row"
     if under_valgrind(row):
         return "frozen under valgrind"
     if device_mode(row):

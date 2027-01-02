@@ -26,32 +26,38 @@ txself self record with repeats on both strands                       127     5e
 For reading frame +1 of query sequence:
 
 txself  1    KTAAPEWSALLVCIIAHDMQKLNHTWFSHGTEIKKDDGYETSHVAPG*LT  150
+txself  1    ...............................................*..  150
 txself  285  R.S...........................H......APQW.          410
 txself  387  .DD..Q..                                            410
 
 For reading frame +2 of query sequence:
 
 txself  2    RLRLLNGRRY*FV*LRTICKS*IIPGSVMGPKSRKMTATKHLT*HRDS*  148
+txself  2    ..........*..*.......*.....................*....*  148
 txself  301       ...HSSSALS.M..R.L..L..R.DTR*.RT.              396
 
 For reading frame +3 of query sequence:
 
 txself  3    DCGS*MVGAISLYNCARYAKVKSYLVQSWDRNQER*RLRNISRSTGIVD  149
+txself  3    ....*..............................*.............  149
 txself  302       ...TPR.HYR.*..EA*....LA.T.DK.                 388
 
 For reading frame -1 of query sequence:
 
 txself  148  STIPVLREMFRSRHLS*FRSHD*TRYDLTFAYRAQLYKLIAPTIQEPQS  2
+txself  148  ................*.....*..........................  2
 txself  378                    .V.AR.K..*AS..H.R*CRRGV...R      298
 
 For reading frame -2 of query sequence:
 
 txself  150  CQLSRCYVRCFVAVIFLDFGPMTEPGMI*LLHIVRNYTN**RRPFRSRSL  1
+txself  150  ............................*..........**.........  1
 txself  395               .VL.YLVS.R..S..K....M.DNADEEC...       300
 
 For reading frame -3 of query sequence:
 
 txself  149  VNYPGAT*DVS*PSSFLISVP*LNQV*FNFCISCAIIQTNSADHSGAAV  3
+txself  149  .......*...*.........*....*......................  3
 txself  394               ...F..C.CE...*LS.......M..R.......L.  287
 
 

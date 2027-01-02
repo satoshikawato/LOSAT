@@ -16,6 +16,8 @@ from pathlib import Path
 CHECKER = Path(__file__).with_name("check_support_module.py")
 OLD = 'fn run() { std::process::Command::new(env!("CARGO_BIN_EXE_losat")); }\n'
 NEW = "fn run() { crate::support::losat(); }\n"
+XORSHIFT = "fn next(s: &mut u64) -> u64 { *s ^= *s << 13; *s ^= *s >> 7; *s ^= *s << 17; *s }\n"
+SHARED = "fn draw() { Random::xorshift(7).below(4); }\n"
 GIT = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
        "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
 
@@ -39,7 +41,7 @@ class Repo:
 
     def write(self, files: dict[str, str]) -> None:
         for name, text in files.items():
-            path = self.root / "LOSAT/tests" / name
+            path = self.root / ("LOSAT" if name.startswith("src/") else "LOSAT/tests") / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
 
@@ -100,6 +102,44 @@ class SupportModuleTests(unittest.TestCase):
         self.assertEqual(repo.check().returncode, 0)
         repo.write({"moved/a3.rs": OLD})
         self.assertEqual(repo.check().returncode, 1)
+
+    def test_a_new_generator_in_a_unit_test_file_fails_in_every_spelling(self) -> None:
+        spellings = (
+            XORSHIFT, "self.0 ^= self.0 << 13;\n", "seed ^= seed >> 12;\n    seed ^= seed << 25;\n", "x = x ^ (x << 13);\n",
+            "let x = x ^ (x << 13);\n",
+            "state = state\n    .wrapping_mul(6_364_136_223_846_793_005)\n    .wrapping_add(1);\n",
+            "s = s.wrapping_mul(1103515245).wrapping_add(12_345);\n",
+            "s = s.wrapping_mul(1_664_525_u32).wrapping_add(1_013_904_223);\n",
+            *(f"s = s.wrapping_mul({m}).wrapping_add(1);\n"
+              for m in ("0x5851_F42D_4C95_7F2D", "0x41C6_4E6D", "0x19660D", "22_695_477", "69_069")),
+            "z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);\n")
+        for text in spellings:
+            repo = self.make({"src/a/old_tests.rs": SHARED})
+            names = ("src/a/new_tests.rs", "src/a/tests.rs", "src/a/tests_b.rs", "src/b_tests/case.rs")
+            repo.write(dict.fromkeys(names, text))
+            result = repo.check()
+            self.assertEqual(result.returncode, 1, text)
+            for name in names:
+                self.assertIn(f"LOSAT/{name}: has a generator", result.stderr, text)
+
+    def test_a_generator_of_the_base_stays_and_a_second_one_fails(self) -> None:
+        repo = self.make({"src/a_tests.rs": XORSHIFT, "src/b_tests.rs": XORSHIFT})
+        self.assertEqual(repo.check().returncode, 0)
+        repo.write({"src/b_tests.rs": SHARED})
+        self.assertEqual(repo.check().returncode, 0)
+        repo.git("mv", "LOSAT/src/a_tests.rs", "LOSAT/src/moved_tests.rs")
+        self.assertEqual(repo.check().returncode, 0)
+        repo.write({"src/moved_tests.rs": XORSHIFT * 2})
+        self.assertEqual(repo.check().returncode, 1)
+
+    def test_hashes_comments_product_code_and_the_owner_are_no_generators(self) -> None:
+        repo = self.make({"src/a_tests.rs": SHARED})
+        repo.write({"src/a_tests.rs": "// s ^= s << 13;\n/* let a = 1;\n s ^= s << 13; */\nlet h = h.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(x);\n"
+                                      "mask ^= other << 13;\nmask ^= k << 13;\nmask = k ^ (k << 13);\nself.state ^= state << 13;\n"
+                                      "let r = Random::xorshift(0xBF58_476D_1CE4_E5B9);\nlet k = (w << 13) | 1;\n",
+                    "src/product.rs": XORSHIFT, "src/utils/random_tests.rs": XORSHIFT})
+        result = repo.check()
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_no_suites_or_an_unreadable_base_is_an_error(self) -> None:
         repo = self.make({"a.rs": OLD}, suites=False)

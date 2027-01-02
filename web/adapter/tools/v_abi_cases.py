@@ -387,22 +387,16 @@ FOUND_QUERY_PROGRAMS = ("blastn", "blastp", "blastx", "tblastn", "tblastx", "psi
 # 7, the search's own -outfmt is 6 and stream 0 fails alone beside them (`FOUND_QUERY_OWN_6`); where it refuses all
 # three, the search fails as the CLI's run of outfmt 0 fails (`FOUND_QUERY_FAILS`). Every other search writes outfmt 0,
 # its own. v_abi.js stops at a search whose CLI run of its own -outfmt fails or succeeds otherwise ("native ...
-# failed"), which names the search to move when LOSAT's refusals change.
+# failed"), which names the search to move when LOSAT's refusals change. BLASTN, BLASTP, BLASTX and TBLASTX write every
+# hit with its own record (#2700, #2709, #2707, #2579), so they have no such refusal.
 FOUND_QUERY_OWN_6 = {
-    "blastn.disp_several", "blastp.disp_several", "blastx.disp.p1", "blastx.disp.p2", "blastx.qloc_nohit",
-    "blastx.qloc_skip", "blastx.weak_pir.p2.num_descriptions.2.num_alignments.1", "tblastn.disp.p1",
-    "tblastn.disp.p2", "tblastn.qloc_nohit", "tblastn.weak_pir.p2.num_descriptions.2.num_alignments.1",
-    "tblastx.disp.p1", "tblastx.gen", "tblastx.own_lcl.p1", "tblastx.own_lcl.p2",
-    "tblastx.own_lcl.p2.num_descriptions.1", "tblastx.own_lcl.p2.num_descriptions.2.num_alignments.1",
-    "tblastx.own_pdb.p1", "tblastx.own_ref.p2", "tblastx.qeqs", "tblastx.syn", "tblastx.weak_alone.p1",
-    "tblastx.weak_name.p2", "tblastx.weak_pir.p2", "tblastx.weak_unver.p2",
+    "tblastn.disp.p1", "tblastn.disp.p2", "tblastn.qloc_nohit",
+    "tblastn.weak_pir.p2.num_descriptions.2.num_alignments.1",
 }
 FOUND_QUERY_FAILS = {
-    "blastp.qloc", "blastp.several", "blastp.weak_superset", "blastx.order.p1", "blastx.own_lcl.p1",
-    "blastx.own_nonbest.p1", "blastx.qloc", "blastx.skip_lcl.p1", "blastx.weak_pir.p1", "blastx.weak_pir.p2",
-    "blastx.weak_pir.p2.num_descriptions.1", "blastx.weak_unver.p2", "psiblast.hid_later", "psiblast.phi",
+    "psiblast.hid_later", "psiblast.phi",
     "tblastn.own_lcl.p1", "tblastn.own_nonbest.p1", "tblastn.own_ref.p1", "tblastn.qloc", "tblastn.weak_pir.p1",
-    "tblastn.weak_pir.p2", "tblastn.weak_pir.p2.num_descriptions.1", "tblastx.short", "tblastx.wk_short",
+    "tblastn.weak_pir.p2", "tblastn.weak_pir.p2.num_descriptions.1",
 }
 
 # Found-query searches of other hit list sizes (`found_queries`): the base search's name -> the options added.

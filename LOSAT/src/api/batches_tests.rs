@@ -246,6 +246,61 @@ fn queries_without_a_record_are_one_call() {
     assert!(batches.next().is_none());
 }
 
+/// Checks that the batches of each program, one sequence against itself or its like, end as the
+/// whole run: with its error, or with its records where the program is in `searching`.
+#[cfg(not(target_arch = "wasm32"))]
+fn check_batches_end_as_the_run(programs: &[Program], searching: &[Program]) {
+    let protein = [FastaRecord::new("p", b"p", PROTEIN)];
+    let letters: Vec<u8> = PROTEIN
+        .iter()
+        .flat_map(|&letter| [0, 1, 3].map(|shift| b"ACGT"[usize::from(letter >> shift & 3)]))
+        .collect();
+    let nucleotide = [FastaRecord::new("n", b"n", &letters)];
+    for &program in programs {
+        let (query, subject) = match program {
+            Program::Blastp => (&protein, &protein),
+            Program::Blastx => (&nucleotide, &protein),
+            Program::Tblastn => (&protein, &nucleotide),
+            _ => (&nucleotide, &nucleotide),
+        };
+        let search = validate(program, &[]).unwrap();
+        let inputs = Inputs::new(query, subject);
+        let whole = run_collect(&search, inputs, &["6"]).map(|outcome| outcome.hsps);
+        let batches: Result<Vec<Batch>, Error> = run_batches(&search, inputs).unwrap().collect();
+        let batches = batches.map(|all| {
+            let records = all.into_iter().flat_map(|batch| batch.hsps);
+            records.collect::<Vec<_>>()
+        });
+        assert_eq!(batches, whole, "{program:?}");
+        assert_eq!(whole.is_ok(), searching.contains(&program), "{program:?}");
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:136-137
+/// A `BATCH_SIZE` of 0 reads no query: the batches end with the run's error, but BLASTN's, whose
+/// application takes 0 as no size.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_batch_size_of_zero_ends_the_batches_as_the_run() {
+    let test = "a_batch_size_of_zero_ends_the_batches_as_the_run";
+    if crate::lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "0")]) {
+        use Program::{Blastn, Blastp, Blastx, Tblastn, Tblastx};
+        check_batches_end_as_the_run(&[Blastn, Blastp, Blastx, Tblastn, Tblastx], &[Blastn]);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-272
+/// A `CHUNK_SIZE` of 1000 leaves BLASTN's batches no letters (the size less 1000): they end with
+/// the run's error.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_chunk_size_that_leaves_no_batch_size_ends_the_batches_as_the_run() {
+    let test = "a_chunk_size_that_leaves_no_batch_size_ends_the_batches_as_the_run";
+    if crate::lib_child_support::in_child(module_path!(), test, &[("CHUNK_SIZE", "1000")]) {
+        check_batches_end_as_the_run(&[Program::Blastn], &[]);
+    }
+}
+
 // Line WQA D48 with line RG-T item W2i (merge of 2026-12-07): the end of the batches after their
 // last is the run's end (`end_run`: psiblast's `-out_ascii_pssm` stream, which fails at
 // `/dev/full`), then the end of its posts to the file of `-logfile` (`log_end`: a post of the
@@ -327,5 +382,24 @@ fn the_database_of_a_call_closes_with_its_last_batch() {
         }
         assert_eq!(held, [true, false], "{threads} threads");
         assert!(batches.next().is_none());
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-378
+/// deltablast's round 1 begins every result of a batch before it reports the first
+/// (`FormatObserver::round_result`): the events of each go to its own part.
+#[test]
+fn a_batch_files_the_events_of_each_result_under_its_part() {
+    let mut observer = BatchObserver {
+        diagnostics: Arc::default(),
+        queries_begin: None,
+        extensions: None,
+        parts: Parts::new(false),
+    };
+    observer.round_begin(0, 1, 0);
+    observer.round_begin(1, 1, 0);
+    for query in [0, 1] {
+        observer.round_result(query, 1, 0);
+        assert_eq!(observer.parts.current(), query);
     }
 }

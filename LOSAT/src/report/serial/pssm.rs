@@ -19,7 +19,7 @@
 use super::asn_types::table::named;
 use super::asn_types::write::ValueWriter;
 use super::asn_types::Value;
-use super::encoder::Encoder;
+use super::encoder::{write_octets, Encoder};
 use crate::report::archive::writer::FLUSH_BYTES;
 
 /// `PssmWithParameters`.
@@ -742,7 +742,7 @@ fn write_query<E: Encoder>(enc: &mut E, query: &PssmQuery, hand_on: &mut dyn FnM
                     SeqData::Iupacna(_) | SeqData::Iupacaa(_) | SeqData::Ncbieaa(_) => {
                         enc.string_store(letters)
                     }
-                    _ => enc.octets(letters),
+                    _ => write_octets(enc, letters, hand_on),
                 }
                 enc.end_named();
                 enc.end_variant();

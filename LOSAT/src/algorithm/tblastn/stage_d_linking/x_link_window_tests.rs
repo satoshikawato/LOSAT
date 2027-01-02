@@ -10,8 +10,6 @@ use std::cell::Cell;
 thread_local! {
     /// `Some(false)`: the linking calls of this test thread test NCBI's whole window.
     pub(super) static X_FORCE: Cell<Option<bool>> = const { Cell::new(None) };
-    /// `Some(on)`: `LOSAT_X_TBNLINKSETS` of the linking calls of this test thread.
-    pub(super) static X_SETS: Cell<Option<bool>> = const { Cell::new(None) };
     /// Heads of this test thread whose candidates were chosen (`[0]`) and whose whole window
     /// was taken (`[1]`), sets brought in by the lookup (`[2]`), and those of them whose first
     /// HSP lies in the window, not met by the lookup (`[3]`).
@@ -139,10 +137,10 @@ fn repeats(
     out
 }
 
-/// The linked list of `input`: NCBI's whole window (`sets` = `None`), or the chosen
-/// candidates with `LOSAT_X_TBNLINKSETS` on or off.
+/// The linked list of `input`: from the chosen candidates, or from NCBI's whole window
+/// (`chosen` = false).
 fn link_with(
-    sets: Option<bool>,
+    chosen: bool,
     input: &[(usize, GappedHsp)],
     contexts: usize,
     subject_nt: i32,
@@ -163,8 +161,7 @@ fn link_with(
         };
         contexts
     ];
-    X_FORCE.set(Some(sets.is_some()));
-    X_SETS.set(sets);
+    X_FORCE.set(Some(chosen));
     let linked = link_preliminary_hsps(
         input,
         &vec![400; contexts],
@@ -176,13 +173,11 @@ fn link_with(
     )
     .unwrap();
     X_FORCE.set(None);
-    X_SETS.set(None);
     linked
 }
 
-/// Links `input` the three ways and compares the chosen candidates' lists (switch on and off)
-/// with the whole window's: order, sets, numbers, E-value bits, best E-value. Returns the
-/// HSPs in sets.
+/// Links `input` both ways and compares the chosen candidates' list with the whole window's:
+/// order, sets, numbers, E-value bits, best E-value. Returns the HSPs in sets.
 fn check(
     input: &[(usize, GappedHsp)],
     contexts: usize,
@@ -191,23 +186,20 @@ fn check(
     label: &str,
 ) -> usize {
     let subject_nt = subject_aa * 3 + 2;
-    let expected = link_with(None, input, contexts, subject_nt, link);
-    for sets in [true, false] {
-        let actual = link_with(Some(sets), input, contexts, subject_nt, link);
-        let label = format!("{label}, LOSAT_X_TBNLINKSETS {sets}");
+    let expected = link_with(false, input, contexts, subject_nt, link);
+    let actual = link_with(true, input, contexts, subject_nt, link);
+    assert_eq!(
+        actual.best_evalue.to_bits(),
+        expected.best_evalue.to_bits(),
+        "{label}"
+    );
+    assert_eq!(actual.hsps.len(), expected.hsps.len(), "{label}");
+    for (a, e) in actual.hsps.iter().zip(&expected.hsps) {
         assert_eq!(
-            actual.best_evalue.to_bits(),
-            expected.best_evalue.to_bits(),
+            (a.context, a.hsp, a.num, a.evalue.to_bits(), a.source_index),
+            (e.context, e.hsp, e.num, e.evalue.to_bits(), e.source_index),
             "{label}"
         );
-        assert_eq!(actual.hsps.len(), expected.hsps.len(), "{label}");
-        for (a, e) in actual.hsps.iter().zip(&expected.hsps) {
-            assert_eq!(
-                (a.context, a.hsp, a.num, a.evalue.to_bits(), a.source_index),
-                (e.context, e.hsp, e.num, e.evalue.to_bits(), e.source_index),
-                "{label}"
-            );
-        }
     }
     expected.hsps.iter().filter(|hsp| hsp.num > 1).count()
 }
@@ -215,9 +207,8 @@ fn check(
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1482-1488 (s_LinkedHSPSetsAdmissible)
 // The chosen candidates give NCBI's links: on random lists and on lists of repeat copies
 // (many small sets over the whole subject, several contexts) the linked list (order, sets,
-// numbers, E-value bits, best E-value) is the one of the whole window, with
-// `LOSAT_X_TBNLINKSETS` on and off, for several sizes, contexts and intron lengths; heads take
-// both paths and the lookup brings sets in.
+// numbers, E-value bits, best E-value) is the one of the whole window, for several sizes,
+// contexts and intron lengths; heads take both paths and the lookup brings sets in.
 #[test]
 fn x_chosen_candidates_give_the_links_of_the_whole_window() {
     let mut random = Random::xorshift_star(0x9E37_79B9_7F4A_7C15);

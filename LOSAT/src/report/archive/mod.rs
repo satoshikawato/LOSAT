@@ -1111,7 +1111,9 @@ impl crate::report::serial::encoder::Encoder for PssmGaps {
     fn boolean(&mut self, _: bool) {}
     fn visible_str(&mut self, _: &[u8]) {}
     fn real(&mut self, _: f64) {}
-    fn octets(&mut self, _: &[u8]) {}
+    fn octets_part(&mut self, value: &[u8], _: usize) -> usize {
+        value.len()
+    }
     fn null(&mut self) {}
     /// A list element stated as `NULL` is no gap (`PssmGaps`).
     fn null_element(&mut self, _: &str) {}

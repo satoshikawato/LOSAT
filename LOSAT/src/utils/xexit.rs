@@ -20,9 +20,7 @@
 pub(crate) const NAMES: &[&str] = &[
     "LOSAT_TIMING",
     "LOSAT_X_BNTBRANGELOG",
-    "LOSAT_X_BXDIAGSHADOW",
     "LOSAT_X_BXSUBJFLOWSHADOW",
-    "LOSAT_X_BXUNGAPSENTSHADOW",
     "LOSAT_X_REACH",
     "LOSAT_X_STATS",
 ];
@@ -66,7 +64,6 @@ pub(crate) fn write() {
     crate::algorithm::tblastn::x_subject_store_print_summary();
     crate::algorithm::tblastn::x_scan_bf_print_summary();
     crate::algorithm::tblastn::x_scan_byte_print_summary();
-    crate::algorithm::tblastn::x_lut_lean_print_summary();
     crate::algorithm::tblastn::x_link_window_print_summary();
     crate::algorithm::tblastn::x_link_ctx_print_summary();
     crate::algorithm::blastn::x_subject_store_print_summary();

@@ -501,6 +501,9 @@ pub struct DeltaOptions {
     /// The domain search's arguments: rpsblast's on `-rpsdb`, with the E-value of the domain
     /// search and the query's lower-case masking.
     pub domain: Box<BlastpArgs>,
+    /// What the searches of the run share of the domain search (`blast_engine::DomainRun`): the
+    /// settings of the run's start and the held domain database.
+    pub(crate) domain_run: super::blast_engine::DomainRun,
 }
 
 impl BlastpArgs {
@@ -915,6 +918,16 @@ pub struct ResolvedBlastpArgs {
 }
 
 impl ResolvedBlastpArgs {
+    /// Whether the call writes every hit with the record of the sequence that it is aligned to
+    /// (`report::db_subject::ParsedSubject::into_own`; `PD-LOSAT-NCBI-DEFECTS`), and two sequences
+    /// as two hits: blastp and rpsblast. psiblast and deltablast still write what NCBI BLAST+
+    /// 2.17.0's lookup by the Seq-id gives, deltablast also in its domain search and sections, which
+    /// are rpsblast's calls (`RpsSearch::domain_search`).
+    pub(crate) fn shows_own_records(&self) -> bool {
+        !self.app.is_psi()
+            && (self.rps_search.as_deref()).is_none_or(|search| !search.domain_search)
+    }
+
     /// Program name for LOSAT's refusal messages, the program the user ran: `"DELTABLAST"` in
     /// `deltablast`'s domain search (`RpsSearch::domain_search`, an rpsblast call) and in the
     /// domain sections of `-show_domain_hits`, which report its arguments
@@ -1078,22 +1091,32 @@ impl ResolvedBlastpArgs {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:213-218
     /// The matrix name as typed for the reports (outfmt 5 `<Parameters_matrix>` and its score
     /// matrix lookup): deltablast's `-matrix` for a domain section of `-show_domain_hits`
-    /// (`domain_formatter`), the search's otherwise.
+    /// (`domain_formatter`), the last volume's for rpsblast (`RpsSearch::shown`), the search's
+    /// otherwise.
     pub(crate) fn shown_matrix_name(&self) -> &str {
-        self.domain_formatter
-            .as_deref()
-            .map_or(self.matrix_name.as_str(), |formatter| {
-                formatter.matrix_name.as_str()
-            })
+        match (self.domain_formatter.as_deref(), self.rps_search.as_deref()) {
+            (Some(formatter), _) => &formatter.matrix_name,
+            (None, Some(rps)) => &rps.shown.name,
+            (None, None) => &self.matrix_name,
+        }
+    }
+
+    /// The gap costs (existence, extension) that the reports show with `shown_matrix_name`.
+    pub(crate) fn shown_gap_costs(&self) -> (i32, i32) {
+        match (self.domain_formatter.as_deref(), self.rps_search.as_deref()) {
+            (Some(formatter), _) => (formatter.gap_open, formatter.gap_extend),
+            (None, Some(rps)) => (rps.shown.spec.gap_open, rps.shown.spec.gap_extend),
+            (None, None) => (self.scoring.gap_open, self.scoring.gap_extend),
+        }
     }
 
     /// `shown_matrix_name` in bytes: a name that is not UTF-8 is printed as typed in the pairwise
     /// report's epilog. (A domain section's is one of the tables, a gapped search's.)
     pub(crate) fn shown_matrix_bytes(&self) -> &[u8] {
-        match self.domain_formatter.as_deref() {
-            Some(formatter) => formatter.matrix_name.as_bytes(),
-            None => &self.matrix_bytes,
+        if self.domain_formatter.is_some() || self.rps_search.is_some() {
+            return self.shown_matrix_name().as_bytes();
         }
+        &self.matrix_bytes
     }
 
     /// The matrix of an ungapped search as `common::unknown_matrix::batch_error` takes it.
@@ -1896,6 +1919,7 @@ impl BlastpArgs {
             delta: self.delta.clone().map(|options| {
                 std::sync::Arc::new(super::blast_engine::DeltaRun::new(
                     options,
+                    self.first_query_ordinal,
                     self.lcase_masking,
                     old_fsc,
                 ))

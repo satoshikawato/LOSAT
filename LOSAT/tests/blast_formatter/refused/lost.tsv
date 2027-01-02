@@ -1,0 +1,1242 @@
+# name<TAB>kind<TAB>cause, read from the archive: rows that LOSAT refuses because the archive does not hold the aligned sequence (LostSequence), does not tell the query of each hit (HitsOutOfOrder), or NCBI writes the ids of the hit before (NotCovered); PD-LOSAT-NCBI-DEFECTS #2577. ncbi/ keeps NCBI's bytes
+of6_two_ids	LostSequence	hit 2: no record has exactly the subject id sp|P0E7A1.1|E7A1_TEST|E7A1_TEST||; sp|P0E7A1.1|E7A1_TEST|E7A1_TEST|reviewed| is only like it
+of7_two_ids	LostSequence	hit 2: no record has exactly the subject id sp|P0E7A1.1|E7A1_TEST|E7A1_TEST||; sp|P0E7A1.1|E7A1_TEST|E7A1_TEST|reviewed| is only like it
+of6_loc_bn2	LostSequence	query 1 is the location gb|AB000012.1| of 200 letters, the record of that id has 400
+of7_loc_bn2	LostSequence	query 1 is the location gb|AB000012.1| of 200 letters, the record of that id has 400
+of6_loc_bn2_all	LostSequence	query 1 is the location gb|AB000012.1| of 200 letters, the record of that id has 400
+of7_loc_bn2_pd	LostSequence	query 1 is the location gb|AB000012.1| of 200 letters, the record of that id has 400
+of7_ver_subj2	LostSequence	hit 1: no record has exactly the subject id dbj|AB000033|; dbj|AB000033.1| is only like it
+of7_ver_subj2_pd	LostSequence	hit 1: no record has exactly the subject id dbj|AB000033|; dbj|AB000033.1| is only like it
+pw0_two_ids	LostSequence	hit 2: no record has exactly the subject id sp|P0E7A1.1|E7A1_TEST|E7A1_TEST||; sp|P0E7A1.1|E7A1_TEST|E7A1_TEST|reviewed| is only like it
+pw0_two_ids_show_gis	LostSequence	hit 2: no record has exactly the subject id sp|P0E7A1.1|E7A1_TEST|E7A1_TEST||; sp|P0E7A1.1|E7A1_TEST|E7A1_TEST|reviewed| is only like it
+qa1_two_ids	LostSequence	hit 2: no record has exactly the subject id sp|P0E7A1.1|E7A1_TEST|E7A1_TEST||; sp|P0E7A1.1|E7A1_TEST|E7A1_TEST|reviewed| is only like it
+qa2_two_ids	LostSequence	hit 2: no record has exactly the subject id sp|P0E7A1.1|E7A1_TEST|E7A1_TEST||; sp|P0E7A1.1|E7A1_TEST|E7A1_TEST|reviewed| is only like it
+qa3_two_ids	LostSequence	hit 2: no record has exactly the subject id sp|P0E7A1.1|E7A1_TEST|E7A1_TEST||; sp|P0E7A1.1|E7A1_TEST|E7A1_TEST|reviewed| is only like it
+qa4_two_ids	LostSequence	hit 2: no record has exactly the subject id sp|P0E7A1.1|E7A1_TEST|E7A1_TEST||; sp|P0E7A1.1|E7A1_TEST|E7A1_TEST|reviewed| is only like it
+of6_t_huge12_ids	NotCovered	hit 2 is of lcl|Subject_1, a record with the made-up length 4294967295, which NCBI cannot read; NCBI writes the ids, titles or taxonomy of the hit before in its row
+of6_t_huge1_all	NotCovered	hit 2 is of lcl|Subject_1, a record with the made-up length 4294967295, which NCBI cannot read; NCBI writes the ids, titles or taxonomy of the hit before in its row
+of6_l_huge1x2_ids	NotCovered	hit 2 is of lcl|Subject_1, a record with the made-up length 4294967295, which NCBI cannot read; NCBI writes the ids, titles or taxonomy of the hit before in its row
+of18_two_ids	LostSequence	hit 2: no record has exactly the subject id sp|P0E7A1.1|E7A1_TEST|E7A1_TEST||; sp|P0E7A1.1|E7A1_TEST|E7A1_TEST|reviewed| is only like it
+of18_two_ids_html	LostSequence	hit 2: no record has exactly the subject id sp|P0E7A1.1|E7A1_TEST|E7A1_TEST||; sp|P0E7A1.1|E7A1_TEST|E7A1_TEST|reviewed| is only like it
+of11_loc_bn2	LostSequence	query 1 is the location gb|AB000012.1| of 200 letters, the record of that id has 400
+of11_loc_subjl_lcl	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+refused_located_11_ord	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are gnl|BL_ORD_ID|0)
+refused_located_11_lcl	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+refused_tabular_locations_ord	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are gnl|BL_ORD_ID|0)
+of11_loc_db_lcl	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+of11_loc_db_lcl_bin	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+of11_loc_db_lcl_xml	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+of11_loc_db_gnl	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are gnl|X|s1)
+of11_loc_db_md	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s9)
+of11_loc_db_md1	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+of11_loc_db_tx	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+of11_loc_db_two	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1, lcl|s2)
+of11_loc_db_int	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+of11_loc_db_whole	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s3)
+of11_loc_db_mix	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are gb|AB000012.1|, lcl|s1)
+of11_loc_db_l1024	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|len_1024)
+of11_loc_db_l1025	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|len_1025)
+of11_loc_db_l65536	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|len_65536)
+of11_loc_db_l65537	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|len_65537)
+of11_loc_db_l131073	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|len_131073)
+of11_loc_db_lens	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|len_1025, lcl|len_1024)
+of11_loc_db_p	HitsOutOfOrder	hit 1 is of the query sp|P0E1A2.1|E1A2_TEST, an id that no query has (the queries are lcl|p1)
+of11_loc_db_p3	HitsOutOfOrder	hit 1 is of the query sp|P0E1A2.1|E1A2_TEST, an id that no query has (the queries are lcl|p3)
+of11_loc_db_pl1025	HitsOutOfOrder	hit 1 is of the query sp|P0E1A2.1|E1A2_TEST, an id that no query has (the queries are lcl|pl1025)
+of11_loc_db_pl65537	HitsOutOfOrder	hit 1 is of the query sp|P0E1A2.1|E1A2_TEST, an id that no query has (the queries are lcl|pl65537)
+of11_loc_db_l65537_bin	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|len_65537)
+of11_loc_db_l65537_xml	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|len_65537)
+of11_loc_db_l1025_xml	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|len_1025)
+of11_loc_db_p_bin	HitsOutOfOrder	hit 1 is of the query sp|P0E1A2.1|E1A2_TEST, an id that no query has (the queries are lcl|p1)
+of11_loc_db_tx_xml	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+of6_loc_subjl_mix_s1_q9_r	HitsOutOfOrder	the hits are of the queries 2, 1 in this order, not in that of the queries
+of6_loc_subjl_mix_s1_q9_s2	LostSequence	hit 3 (lcl|s2, lcl|s3): the archive counts 200 identical letters, the records of these ids give 195
+of10_loc_subjl_mix_q9_s2_q8	LostSequence	hit 2 (lcl|s2, lcl|s2): the archive counts 390 identical letters, the records of these ids give 400
+of6_loc_subjl_dup_q9	HitsOutOfOrder	queries 1 and 2 have one id, lcl|q9: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+of6_loc_subjl_dup_q9_s1_q9	HitsOutOfOrder	queries 1 and 3 have one id, lcl|q9: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+of7_loc_subjl_dup_s1	HitsOutOfOrder	queries 1 and 2 have one id, lcl|s1: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+of6_loc_subjl_dup_s1_qseq	HitsOutOfOrder	queries 1 and 2 have one id, lcl|s1: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+of11_loc_subjl_dup_s1	HitsOutOfOrder	queries 1 and 2 have one id, lcl|s1: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+of6_loc_subjl_dup_s1_q9_s1	HitsOutOfOrder	queries 1 and 3 have one id, lcl|s1: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+of6_loc_db_dup_s1	HitsOutOfOrder	queries 1 and 2 have one id, lcl|s1: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+of10_loc_db_dup_s1_gb_s1	HitsOutOfOrder	queries 1 and 3 have one id, lcl|s1: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+of7_loc_db_dup_gb	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1|: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+of11_loc_db_dup_gb	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1|: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+of6_loc_db_dup_gb_s1_gb_qseq	HitsOutOfOrder	queries 1 and 3 have one id, gb|AB000011.1|: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+of6_loc_db_ver	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+of6_loc_db_ver_c_s	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+of6_loc_db_ver_d_qseq	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.2|)
+of6_loc_db_ver_e_s	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+of6_loc_db_ver_e_sp0	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+of7_loc_db_ver_f	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+of6_loc_db_ver_g_s	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+of6_loc_db_ver_g_qseq	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+of7_loc_db_ver_g	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+of6_loc_db_ver_h_s	HitsOutOfOrder	hit 2 is of the query gb|AB000011.2|, an id that no query has (only like gb|AB000011.1|)
+of6_loc_db_ids_s	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+of6_loc_db_ids_b_s	LostSequence	query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+of6_loc_subjl_ids_s	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+of10_loc_subjl_ids_b	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+of6_loc_db_dup_tax_tg	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1|: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+of6_loc_db_dup_tax_6c	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1|: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+of7_loc_db_two_tax_7m	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+of11_loc_db_dup_tax_11c	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1|: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+of7_loc_db_unv_p	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+of7_loc_db_unv_p_p0	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+of6_loc_db_unv_p_s	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+of6_loc_db_unv_p_qseq	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+of6_loc_db_rowtax_c	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+of7_loc_db_rowtax_c	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+of6_loc_db_rowtax_c_p0	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+of6_loc_db_rowtax_tx_g	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+of6_loc_db_rowtax_tx_b_p0	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+of7_loc_db_rowtax	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+of6_loc_db_v2u_s	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+of6_loc_db_v2u_b_qseq	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+of7_loc_db_v2u_c	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (only like gb|AB000011.2|)
+of7_loc_db_uv2_b	HitsOutOfOrder	hit 2 is of the query gb|AB000011.1|, an id that no query has (only like gb|AB000011|)
+of6_loc_db_v2u_t_tx_c	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+of11_loc_db_v2u	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+of11_loc_db_v2u_b	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+of11_loc_db_v2u_c	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (only like gb|AB000011.2|)
+of11_loc_db_v2u_t	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+of6_loc_subjl_ids_all	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+of6_loc_subjl_ids_all_p	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+loc_bn2_0	LostSequence	query 1 is the location gb|AB000012.1| of 200 letters, the record of that id has 400
+loc_bn2_0p0	LostSequence	query 1 is the location gb|AB000012.1| of 200 letters, the record of that id has 400
+loc_bn2_1	LostSequence	query 1 is the location gb|AB000012.1| of 200 letters, the record of that id has 400
+loc_bn2_3	LostSequence	query 1 is the location gb|AB000012.1| of 200 letters, the record of that id has 400
+loc_db_dup_gb_0	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1|: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+loc_db_dup_gb_0p0	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1|: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+loc_db_dup_gb_1	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1|: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+loc_db_dup_gb_3	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1|: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+loc_db_dup_tax_0	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1|: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+loc_db_dup_tax_0p0	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1|: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+loc_db_dup_tax_1	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1|: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+loc_db_dup_tax_3	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1|: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+loc_db_gnl_0	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are gnl|X|s1)
+loc_db_gnl_0p0	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are gnl|X|s1)
+loc_db_gnl_1	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are gnl|X|s1)
+loc_db_gnl_3	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are gnl|X|s1)
+loc_db_lcl_0	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+loc_db_lcl_0p0	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+loc_db_lcl_1	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+loc_db_lcl_3	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+loc_db_mix_0	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are gb|AB000012.1|, lcl|s1)
+loc_db_mix_0p0	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are gb|AB000012.1|, lcl|s1)
+loc_db_mix_1	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are gb|AB000012.1|, lcl|s1)
+loc_db_mix_3	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are gb|AB000012.1|, lcl|s1)
+loc_db_p_0	HitsOutOfOrder	hit 1 is of the query sp|P0E1A2.1|E1A2_TEST, an id that no query has (the queries are lcl|p1)
+loc_db_p_0p0	HitsOutOfOrder	hit 1 is of the query sp|P0E1A2.1|E1A2_TEST, an id that no query has (the queries are lcl|p1)
+loc_db_p_1	HitsOutOfOrder	hit 1 is of the query sp|P0E1A2.1|E1A2_TEST, an id that no query has (the queries are lcl|p1)
+loc_db_p_3	HitsOutOfOrder	hit 1 is of the query sp|P0E1A2.1|E1A2_TEST, an id that no query has (the queries are lcl|p1)
+loc_db_rowtax_0	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+loc_db_rowtax_0p0	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+loc_db_rowtax_1	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+loc_db_rowtax_3	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+loc_db_two_0	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1, lcl|s2)
+loc_db_two_0p0	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1, lcl|s2)
+loc_db_two_1	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1, lcl|s2)
+loc_db_two_3	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1, lcl|s2)
+loc_db_tx_0	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+loc_db_tx_0p0	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+loc_db_tx_1	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+loc_db_tx_3	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+loc_db_v2u_0	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+loc_db_v2u_0p0	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+loc_db_v2u_1	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+loc_db_v2u_3	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+loc_db_ver_0	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+loc_db_ver_0p0	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+loc_db_ver_1	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+loc_db_ver_3	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+e6_oth_a_0	HitsOutOfOrder	hit 2 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_a_0h	HitsOutOfOrder	hit 2 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_a_0p0	HitsOutOfOrder	hit 2 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_a_1	HitsOutOfOrder	hit 2 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_a_2	HitsOutOfOrder	hit 2 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_a_3	HitsOutOfOrder	hit 2 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_a_4	HitsOutOfOrder	hit 2 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_a_6	HitsOutOfOrder	hit 2 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_b_0	HitsOutOfOrder	hit 3 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_b_0h	HitsOutOfOrder	hit 3 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_b_0p0	HitsOutOfOrder	hit 3 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_b_1	HitsOutOfOrder	hit 3 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_b_2	HitsOutOfOrder	hit 3 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_b_3	HitsOutOfOrder	hit 3 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_b_4	HitsOutOfOrder	hit 3 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_b_6	HitsOutOfOrder	hit 3 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_c_0	HitsOutOfOrder	hit 1 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_c_0h	HitsOutOfOrder	hit 1 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_c_0p0	HitsOutOfOrder	hit 1 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_c_1	HitsOutOfOrder	hit 1 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_c_2	HitsOutOfOrder	hit 1 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_c_3	HitsOutOfOrder	hit 1 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_c_4	HitsOutOfOrder	hit 1 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_c_6	HitsOutOfOrder	hit 1 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_d_0	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+e6_oth_d_0h	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+e6_oth_d_0p0	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+e6_oth_d_1	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+e6_oth_d_2	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+e6_oth_d_3	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+e6_oth_d_4	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+e6_oth_d_6	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+e6_oth_e_0	HitsOutOfOrder	hit 1 is of the query gb|AB000013.2|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_e_0h	HitsOutOfOrder	hit 1 is of the query gb|AB000013.2|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_e_0p0	HitsOutOfOrder	hit 1 is of the query gb|AB000013.2|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_e_1	HitsOutOfOrder	hit 1 is of the query gb|AB000013.2|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_e_2	HitsOutOfOrder	hit 1 is of the query gb|AB000013.2|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_e_3	HitsOutOfOrder	hit 1 is of the query gb|AB000013.2|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_e_4	HitsOutOfOrder	hit 1 is of the query gb|AB000013.2|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_e_6	HitsOutOfOrder	hit 1 is of the query gb|AB000013.2|, an id that no query has (the queries are gb|AB000011.1|)
+e6_oth_s_0	HitsOutOfOrder	hit 2 is of the query lcl|s2, an id that no query has (the queries are lcl|s1)
+e6_oth_s_0h	HitsOutOfOrder	hit 2 is of the query lcl|s2, an id that no query has (the queries are lcl|s1)
+e6_oth_s_0p0	HitsOutOfOrder	hit 2 is of the query lcl|s2, an id that no query has (the queries are lcl|s1)
+e6_oth_s_1	HitsOutOfOrder	hit 2 is of the query lcl|s2, an id that no query has (the queries are lcl|s1)
+e6_oth_s_2	HitsOutOfOrder	hit 2 is of the query lcl|s2, an id that no query has (the queries are lcl|s1)
+e6_oth_s_3	HitsOutOfOrder	hit 2 is of the query lcl|s2, an id that no query has (the queries are lcl|s1)
+e6_oth_s_4	HitsOutOfOrder	hit 2 is of the query lcl|s2, an id that no query has (the queries are lcl|s1)
+e6_oth_s_6	HitsOutOfOrder	hit 2 is of the query lcl|s2, an id that no query has (the queries are lcl|s1)
+e6_rl9_a_0	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+e6_rl9_a_0h	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+e6_rl9_a_0p0	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+e6_rl9_a_1	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+e6_rl9_a_2	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+e6_rl9_a_3	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+e6_rl9_a_4	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+e6_rl9_a_6	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+e6_rl9_s_0	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+e6_rl9_s_0h	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+e6_rl9_s_0p0	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+e6_rl9_s_1	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+e6_rl9_s_2	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+e6_rl9_s_3	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+e6_rl9_s_4	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+e6_rl9_s_6	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+e6_mix_a_0	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+e6_mix_a_0h	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+e6_mix_a_0p0	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+e6_mix_a_1	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+e6_mix_a_2	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+e6_mix_a_3	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+e6_mix_a_4	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+e6_mix_a_6	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+e6_mix_d_0	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+e6_mix_d_0h	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+e6_mix_d_0p0	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+e6_mix_d_1	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+e6_mix_d_2	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+e6_mix_d_3	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+e6_mix_d_4	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+e6_mix_d_6	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+e6_one_b_0	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+e6_one_b_0h	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+e6_one_b_0p0	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+e6_one_b_1	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+e6_one_b_2	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+e6_one_b_3	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+e6_one_b_4	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+e6_one_b_6	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+e6_one_d_0	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+e6_one_d_0h	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+e6_one_d_0p0	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+e6_one_d_1	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+e6_one_d_2	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+e6_one_d_3	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+e6_one_d_4	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+e6_one_d_6	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+e6_unr_b_0	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+e6_unr_b_0h	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+e6_unr_b_0p0	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+e6_unr_b_1	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+e6_unr_b_2	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+e6_unr_b_3	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+e6_unr_b_4	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+e6_unr_b_6	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+e6_unr_d_0	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+e6_unr_d_0h	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+e6_unr_d_0p0	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+e6_unr_d_1	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+e6_unr_d_2	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+e6_unr_d_3	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+e6_unr_d_4	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+e6_unr_d_6	HitsOutOfOrder	hit 2 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+subjl_ids_0	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+subjl_ids_0_p	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+subjl_ids_1	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+subjl_ids_2	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+subjl_ids_3	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+subjl_ids_4	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+subjl_ids_b_0	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+subjl_ids_b_0_p	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+subjl_ids_b_1	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+subjl_ids_b_2	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+subjl_ids_b_3	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+subjl_ids_b_4	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+of6_loc_db_rqa_tx_c	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+of6_loc_db_rqa_tx_c_p0	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+of7_loc_db_rqa_c	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+of7_loc_db_rqa_c_p0	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+of6_loc_db_rqa2_tx_c	HitsOutOfOrder	hit 2 is of the query gb|AB000011.1|, an id that no query has (only like gb|AB000011|)
+of6_loc_db_rqa2_tx_c_p0	HitsOutOfOrder	hit 2 is of the query gb|AB000011.1|, an id that no query has (only like gb|AB000011|)
+of7_loc_db_rqa2_c	HitsOutOfOrder	hit 2 is of the query gb|AB000011.1|, an id that no query has (only like gb|AB000011|)
+of7_loc_db_rqa2_c_p0	HitsOutOfOrder	hit 2 is of the query gb|AB000011.1|, an id that no query has (only like gb|AB000011|)
+of6_loc_db_rqb_tx_c	LostSequence	hit 2: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+of6_loc_db_rqb_tx_c_p0	LostSequence	hit 2: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+of7_loc_db_rqb_c	LostSequence	hit 2: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+of7_loc_db_rqb_c_p0	LostSequence	hit 2: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+of6_loc_db_rql2_tx_c	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+of6_loc_db_rql2_tx_c_p0	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+of7_loc_db_rql2_c_p0	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+of6_loc_db_rql2q_tx_c_p0	LostSequence	hit 3 (gb|AB000011.1|, gi|900012): the archive counts 200 identical letters, the record of that gi gives 51
+of7_loc_db_rql2q_c_p0	LostSequence	hit 3 (gb|AB000011.1|, gi|900012): the archive counts 200 identical letters, the record of that gi gives 51
+of6_loc_2db_g	LostSequence	hit 2 (gb|AB000011.1|, gi|900011): the archive counts 390 identical letters, the record of that gi gives 400
+of7_loc_2db_g	LostSequence	hit 2 (gb|AB000011.1|, gi|900011): the archive counts 390 identical letters, the record of that gi gives 400
+of6_loc_2db_g_p0	LostSequence	hit 2 (gb|AB000011.1|, gi|900011): the archive counts 390 identical letters, the record of that gi gives 400
+of7_loc_2db_g_p0	LostSequence	hit 2 (gb|AB000011.1|, gi|900011): the archive counts 390 identical letters, the record of that gi gives 400
+of6_loc_2db_f	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+of7_loc_2db_f	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+of6_loc_2db_h1g2	LostSequence	hit 2 (gb|AB000011.1|, gb|AB000011.1|): the archive counts 390 identical letters, the records of these ids give 400
+of6_loc_2db_h1g2_p0	LostSequence	hit 2 (gb|AB000011.1|, gb|AB000011.1|): the archive counts 390 identical letters, the records of these ids give 400
+of7_loc_2db_h1g2	LostSequence	hit 2 (gb|AB000011.1|, gb|AB000011.1|): the archive counts 390 identical letters, the records of these ids give 400
+of7_loc_2db_h1g2_p0	LostSequence	hit 2 (gb|AB000011.1|, gb|AB000011.1|): the archive counts 390 identical letters, the records of these ids give 400
+of6_loc_2db_h1g2_txc_p0	LostSequence	hit 2 (gb|AB000011.1|, gb|AB000011.1|): the archive counts 390 identical letters, the records of these ids give 400
+of7_loc_2db_h1g2_txc_p0	LostSequence	hit 2 (gb|AB000011.1|, gb|AB000011.1|): the archive counts 390 identical letters, the records of these ids give 400
+of6_loc_2db_m2n	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+of6_loc_2db_m2n_p0	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+of7_loc_2db_m2n	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+of6_loc_2db_h1g2_lc	LostSequence	hit 2: no record has exactly the subject id gb|ab000011.1|; gb|AB000011.1| is only like it
+of6_loc_2db_h1g2_lc_p0	LostSequence	hit 2: no record has exactly the subject id gb|ab000011.1|; gb|AB000011.1| is only like it
+of6_loc_2db_h1g2_emb	LostSequence	hit 2: no record has exactly the subject id emb|AB000011.1|; gb|AB000011.1| is only like it
+of6_loc_2db_h1g2_emb_p0	LostSequence	hit 2: no record has exactly the subject id emb|AB000011.1|; gb|AB000011.1| is only like it
+of6_loc_2db_h1g2_lc_ids	LostSequence	hit 2: no record has exactly the subject id gb|ab000011.1|; gb|AB000011.1| is only like it
+of6_loc_db_mixalt_e2_sall_p0	LostSequence	hit 1: no record has exactly the query id emb|AB000011.1|; gb|AB000011.1| is only like it
+of6_m3_gg	LostSequence	hit 2 (gb|AB000011.1|, gb|AB000011.1|): the archive counts 390 identical letters, the records of these ids give 400
+of6_m3_gg_p0	LostSequence	hit 2 (gb|AB000011.1|, gb|AB000011.1|): the archive counts 390 identical letters, the records of these ids give 400
+of7_m3_gg	LostSequence	hit 2 (gb|AB000011.1|, gb|AB000011.1|): the archive counts 390 identical letters, the records of these ids give 400
+of7_m3_gg_p0	LostSequence	hit 2 (gb|AB000011.1|, gb|AB000011.1|): the archive counts 390 identical letters, the records of these ids give 400
+of6_m3_gg_h	LostSequence	hit 2 (gb|AB000011.1|, gb|AB000011.1|): the archive counts 390 identical letters, the records of these ids give 400
+of6_m3_gg_h_p0	LostSequence	hit 2 (gb|AB000011.1|, gb|AB000011.1|): the archive counts 390 identical letters, the records of these ids give 400
+of7_m3_gx	LostSequence	hit 2 (gb|AB000011.1|, gb|AB000011.1|): the archive counts 390 identical letters, the records of these ids give 400
+of7_m3_xg	LostSequence	a later object: hit 2 (gb|AB000011.1|, gb|AB000011.1|): the archive counts 390 identical letters, the records of these ids give 400
+pw0_l4_y_a_nd0	LostSequence	hit 1: no record has exactly the subject id gb|AAA00001|; gb|AAA00001.1| is only like it
+pw0_l4_y_a_nd0_html	LostSequence	hit 1: no record has exactly the subject id gb|AAA00001|; gb|AAA00001.1| is only like it
+pw0_l4_y_b_nd0	LostSequence	hit 4: no record has exactly the subject id gb|AAA00001|; gb|AAA00001.1| is only like it
+pw0_l4_y_rev_nd0	LostSequence	hit 2: no record has exactly the subject id gb|AAA00001|; gb|AAA00001.1| is only like it
+pw0_r4_skip_nd0	LostSequence	hit 1: no record has exactly the subject id gb|AAA00001.1|; gb|AAA00001.1|NAME is only like it
+pw0_r4_hsp_sh1_hs1_nd0	LostSequence	hit 1: no record has exactly the subject id gb|NAME|NAME
+kbx73_bn_ownref2_np_0	LostSequence	query 1 is the location ref|NM_912002.1| of 960 letters, the record of that id has 360
+kbx73_bn_ownref2_np_0h	LostSequence	query 1 is the location ref|NM_912002.1| of 960 letters, the record of that id has 360
+kbx73_bn_ownref2_np_0g	LostSequence	query 1 is the location ref|NM_912002.1| of 960 letters, the record of that id has 360
+kbx73_bn_ownref2_pd_0	LostSequence	query 1 is the location ref|NM_912002.1| of 960 letters, the record of that id has 360
+kbx73_bn_ownref2_pd_0h	LostSequence	query 1 is the location ref|NM_912002.1| of 960 letters, the record of that id has 360
+kbx73_bn_ownref2_pd_0g	LostSequence	query 1 is the location ref|NM_912002.1| of 960 letters, the record of that id has 360
+kbx73_bn_ownref2s_np_0	LostSequence	query 1 is the location ref|NM_912002.1| of 960 letters, the record of that id has 360
+kbx73_bn_ownref2s_np_0h	LostSequence	query 1 is the location ref|NM_912002.1| of 960 letters, the record of that id has 360
+kbx73_bn_ownref2s_pd_0h	LostSequence	query 1 is the location ref|NM_912002.1| of 960 letters, the record of that id has 360
+u1d_rp_i_0	HitsOutOfOrder	queries 1 and 2 have one id, lcl|u1 (equal records): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+u1d_rp_i_6c	HitsOutOfOrder	queries 1 and 2 have one id, lcl|u1 (equal records): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+u1d_rt_i_6c	HitsOutOfOrder	queries 1 and 2 have one id, lcl|u1 (equal records): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+u1d_dl_i_0	HitsOutOfOrder	queries 1 and 2 have one id, lcl|u1 (equal records): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+u1d_dl_i_5	HitsOutOfOrder	queries 1 and 2 have one id, lcl|u1 (equal records): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+u1d_dl_i_6c	HitsOutOfOrder	queries 1 and 2 have one id, lcl|u1 (equal records): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+u1d_dl_i3_0	HitsOutOfOrder	queries 1 and 3 have one id, lcl|u1 (equal records): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+u1d_dl_i3_6c	HitsOutOfOrder	queries 1 and 3 have one id, lcl|u1 (equal records): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+u1d_bn_i_db_17	HitsOutOfOrder	queries 1 and 2 have one id, lcl|u1 (equal records): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+u1d_bn_i_db_17_sr	HitsOutOfOrder	queries 1 and 2 have one id, lcl|u1 (equal records): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+u1d_bn_i_db_18	HitsOutOfOrder	queries 1 and 2 have one id, lcl|u1 (equal records): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+u1d_bn_i3_db_17	HitsOutOfOrder	queries 1 and 3 have one id, lcl|u1 (equal records): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+u1d_bn_i3_db_17_sr	HitsOutOfOrder	queries 1 and 3 have one id, lcl|u1 (equal records): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+u1d_bn_i3_db_18	HitsOutOfOrder	queries 1 and 3 have one id, lcl|u1 (equal records): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+u1d_bn_i_subj_17	HitsOutOfOrder	queries 1 and 2 have one id, lcl|u1 (equal records): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+u1d_bn_i_subj_17_sr	HitsOutOfOrder	queries 1 and 2 have one id, lcl|u1 (equal records): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+u1d_bn_i_subj_18	HitsOutOfOrder	queries 1 and 2 have one id, lcl|u1 (equal records): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+u1d_bn_i3_subj_17	HitsOutOfOrder	queries 1 and 3 have one id, lcl|u1 (equal records): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+u1d_bn_i3_subj_17_sr	HitsOutOfOrder	queries 1 and 3 have one id, lcl|u1 (equal records): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+u1d_bn_i3_subj_18	HitsOutOfOrder	queries 1 and 3 have one id, lcl|u1 (equal records): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+pw0_d64tbx_gi_i90_p7	LostSequence	query 2 is the location gb|AB000011.1| of 210 letters, the record of that id has 217
+qa2_d64tbx_gi_i90_p7	LostSequence	query 2 is the location gb|AB000011.1| of 210 letters, the record of that id has 217
+e6_tbn_x_0	LostSequence	query 1 is the location sp|P0E1A2.1|E1A2_TEST of 40 amino acids, the record of that id is a nucleotide sequence of 400 letters
+e6_tbn_x_0p0	LostSequence	query 1 is the location sp|P0E1A2.1|E1A2_TEST of 40 amino acids, the record of that id is a nucleotide sequence of 400 letters
+e6_tbn_x_1	LostSequence	query 1 is the location sp|P0E1A2.1|E1A2_TEST of 40 amino acids, the record of that id is a nucleotide sequence of 400 letters
+e6_tbn_x_3	LostSequence	query 1 is the location sp|P0E1A2.1|E1A2_TEST of 40 amino acids, the record of that id is a nucleotide sequence of 400 letters
+l5_e6_oth_a_13	HitsOutOfOrder	hit 2 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+l5_e6_oth_a_14	HitsOutOfOrder	hit 2 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+l5_e6_oth_a_15	HitsOutOfOrder	hit 2 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+l5_e6_oth_a_16	HitsOutOfOrder	hit 2 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+l5_e6_oth_a_17	HitsOutOfOrder	hit 2 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+l5_e6_oth_a_18	HitsOutOfOrder	hit 2 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+l5_e6_oth_a_5	HitsOutOfOrder	hit 2 is of the query gb|AB000012.1|, an id that no query has (the queries are gb|AB000011.1|)
+l5_e6_oth_s_13	HitsOutOfOrder	hit 2 is of the query lcl|s2, an id that no query has (the queries are lcl|s1)
+l5_e6_oth_s_14	HitsOutOfOrder	hit 2 is of the query lcl|s2, an id that no query has (the queries are lcl|s1)
+l5_e6_oth_s_15	HitsOutOfOrder	hit 2 is of the query lcl|s2, an id that no query has (the queries are lcl|s1)
+l5_e6_oth_s_16	HitsOutOfOrder	hit 2 is of the query lcl|s2, an id that no query has (the queries are lcl|s1)
+l5_e6_oth_s_17	HitsOutOfOrder	hit 2 is of the query lcl|s2, an id that no query has (the queries are lcl|s1)
+l5_e6_oth_s_18	HitsOutOfOrder	hit 2 is of the query lcl|s2, an id that no query has (the queries are lcl|s1)
+l5_e6_oth_s_5	HitsOutOfOrder	hit 2 is of the query lcl|s2, an id that no query has (the queries are lcl|s1)
+l5_e6_rl9_a_13	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+l5_e6_rl9_a_14	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+l5_e6_rl9_a_15	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+l5_e6_rl9_a_16	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+l5_e6_rl9_a_17	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+l5_e6_rl9_a_18	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+l5_e6_rl9_a_5	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+l5_loc_db_dup_gb_13	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1|: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l5_loc_db_dup_gb_14	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1|: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l5_loc_db_dup_gb_15	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1|: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l5_loc_db_dup_gb_16	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1|: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l5_loc_db_dup_gb_17	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1|: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l5_loc_db_dup_gb_18	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1|: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l5_loc_db_dup_gb_5	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1|: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l5_loc_db_lcl_13	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+l5_loc_db_lcl_14	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+l5_loc_db_lcl_15	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+l5_loc_db_lcl_16	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+l5_loc_db_lcl_17	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+l5_loc_db_lcl_18	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+l5_loc_db_lcl_5	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+l5_loc_db_two_13	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1, lcl|s2)
+l5_loc_db_two_14	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1, lcl|s2)
+l5_loc_db_two_15	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1, lcl|s2)
+l5_loc_db_two_16	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1, lcl|s2)
+l5_loc_db_two_17	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1, lcl|s2)
+l5_loc_db_two_18	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1, lcl|s2)
+l5_loc_db_two_5	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1, lcl|s2)
+l5_loc_db_tx_13	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+l5_loc_db_tx_14	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+l5_loc_db_tx_15	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+l5_loc_db_tx_16	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+l5_loc_db_tx_17	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+l5_loc_db_tx_18	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+l5_loc_db_tx_5	HitsOutOfOrder	hit 1 is of the query gb|AB000011.1|, an id that no query has (the queries are lcl|s1)
+l5_loc_subjl_dup_s1_13	HitsOutOfOrder	queries 1 and 2 have one id, lcl|s1: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l5_loc_subjl_dup_s1_14	HitsOutOfOrder	queries 1 and 2 have one id, lcl|s1: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l5_loc_subjl_dup_s1_15	HitsOutOfOrder	queries 1 and 2 have one id, lcl|s1: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l5_loc_subjl_dup_s1_16	HitsOutOfOrder	queries 1 and 2 have one id, lcl|s1: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l5_loc_subjl_dup_s1_17	HitsOutOfOrder	queries 1 and 2 have one id, lcl|s1: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l5_loc_subjl_dup_s1_18	HitsOutOfOrder	queries 1 and 2 have one id, lcl|s1: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l5_loc_subjl_dup_s1_5	HitsOutOfOrder	queries 1 and 2 have one id, lcl|s1: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l5_loc_db_rqa2_5	HitsOutOfOrder	hit 2 is of the query gb|AB000011.1|, an id that no query has (only like gb|AB000011|)
+l5_loc_db_rqa2_13	HitsOutOfOrder	hit 2 is of the query gb|AB000011.1|, an id that no query has (only like gb|AB000011|)
+l5_loc_db_rqa2_14	HitsOutOfOrder	hit 2 is of the query gb|AB000011.1|, an id that no query has (only like gb|AB000011|)
+l5_loc_db_rqa2_15	HitsOutOfOrder	hit 2 is of the query gb|AB000011.1|, an id that no query has (only like gb|AB000011|)
+l5_loc_db_rqa2_16	HitsOutOfOrder	hit 2 is of the query gb|AB000011.1|, an id that no query has (only like gb|AB000011|)
+l5_loc_db_uv2_b_5	HitsOutOfOrder	hit 2 is of the query gb|AB000011.1|, an id that no query has (only like gb|AB000011|)
+l5_loc_db_uv2_b_13	HitsOutOfOrder	hit 2 is of the query gb|AB000011.1|, an id that no query has (only like gb|AB000011|)
+l5_loc_db_uv2_b_14	HitsOutOfOrder	hit 2 is of the query gb|AB000011.1|, an id that no query has (only like gb|AB000011|)
+l5_loc_db_uv2_b_15	HitsOutOfOrder	hit 2 is of the query gb|AB000011.1|, an id that no query has (only like gb|AB000011|)
+l5_loc_db_uv2_b_16	HitsOutOfOrder	hit 2 is of the query gb|AB000011.1|, an id that no query has (only like gb|AB000011|)
+l5_loc_db_unv_p_17	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+l5_loc_db_v2u_17	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+l5_loc_db_v2u_t_17	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+l5_loc_db_ver_d_17	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.2|)
+l5_e6_one_d_17	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+l5_loc_subjl_ids_13	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+l5_loc_subjl_ids_14	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+l5_loc_subjl_ids_15	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+l5_loc_subjl_ids_16	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+l5_loc_subjl_ids_b_13	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+l5_loc_subjl_ids_b_14	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+l5_loc_subjl_ids_b_15	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+l5_loc_subjl_ids_b_16	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+l5_loc_subjl_ids_13_pd	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+l5_loc_subjl_ids_14_pd	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+l5_loc_subjl_ids_15_pd	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+l5_loc_subjl_ids_16_pd	LostSequence	query 1 is the location lcl|s1, by which no search of NCBI names the record of that id (its best id is gb|AB000011.1|); query 2 is the location gb|AB000011.1| of 200 letters, the record of that id has 400
+l5_loc_db_unv_p_17sqsr	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+l5_loc_db_v2u_17sqsr	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+l5_loc_db_v2u_t_17sqsr	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+l5_loc_db_ver_d_17sqsr	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.2|)
+l5_e6_one_d_17sqsr	LostSequence	hit 1: no record has exactly the query id gb|AB000011|; gb|AB000011.1| is only like it
+l5_loc_db_pa1_5	LostSequence	hit 4 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+l5_loc_db_pa1_13	LostSequence	hit 4 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+l5_loc_db_pa1_14	LostSequence	hit 4 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+l5_loc_db_pa1_15	LostSequence	hit 4 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+l5_loc_db_pa1_16	LostSequence	hit 4 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+l5_loc_db_pa1_18	LostSequence	hit 4 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+l5_loc_db_pa1_16pd	LostSequence	hit 4 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+l5_loc_db_pa2_5	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+l5_loc_db_pa2_13	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+l5_loc_db_pa2_14	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+l5_loc_db_pa2_15	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+l5_loc_db_pa2_16	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+l5_loc_db_pa2_18	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+l5_loc_db_pa2_16pd	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+l5_loc_db_av3_17	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+l5_loc_db_av3_17sqsr	LostSequence	hit 1 (gb|AB000011.2|, gb|AB000011.1|): the archive counts 400 identical letters, the records of these ids give 390
+l5_loc_db_av4_17	HitsOutOfOrder	queries 2 and 4 have one id, gb|AB000012.1|: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l5_loc_db_av4_17sqsr	HitsOutOfOrder	queries 2 and 4 have one id, gb|AB000012.1|: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l5_loc_db_av4_5	HitsOutOfOrder	queries 2 and 4 have one id, gb|AB000012.1|: nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l5_l2_aa_0	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l5_l2_aa_0h	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l5_l2_aa_1	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l5_l2_aa_2	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l5_l2_aa_3	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l5_l2_aa_4	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l5_l2_aa_5	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l5_l2_aa_6	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l5_l2_aa_6c	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l5_l2_aa_7	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l5_l2_aa_7c	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l5_l2_aa_10	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l5_l2_aa_10c	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l5_l2_aa_13	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l5_l2_aa_14	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l5_l2_aa_15	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l5_l2_aa_16	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l5_l2_aa_17	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l5_l2_aa_17sqsr	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l5_l2_aa_18	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_sev_0	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sev_0h	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sev_1	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sev_2	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sev_3	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sev_4	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sev_5	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sev_6	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sev_6c	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sev_7	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sev_7c	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sev_8	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sev_9	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sev_10	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sev_10c	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sev_12	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sev_13	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sev_14	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sev_15	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sev_16	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sev_17	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sev_17sqsr	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sev_18	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sevn_0	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sevn_0h	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sevn_1	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sevn_2	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sevn_3	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sevn_4	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sevn_5	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sevn_6	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sevn_6c	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sevn_7	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sevn_7c	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sevn_8	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sevn_9	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sevn_10	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sevn_10c	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sevn_12	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sevn_13	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sevn_14	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sevn_15	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sevn_16	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sevn_17	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sevn_17sqsr	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sevn_18	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_bpn_0	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn_0h	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn_1	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn_2	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn_3	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn_4	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn_5	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn_6	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn_6c	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn_7	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn_7c	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn_10	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn_10c	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn_13	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn_14	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn_15	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn_16	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn_18	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn1_0	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn1_0h	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn1_1	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn1_2	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn1_3	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn1_4	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn1_5	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn1_6	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn1_6c	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn1_7	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn1_7c	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn1_10	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn1_10c	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn1_13	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn1_14	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn1_15	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn1_16	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpn1_18	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng1_0	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng1_0h	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng1_1	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng1_2	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng1_3	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng1_4	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng1_5	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng1_6	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng1_6c	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng1_7	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng1_7c	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng1_10	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng1_10c	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng1_13	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng1_14	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng1_15	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng1_16	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng1_18	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng2_0	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng2_0h	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng2_1	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng2_2	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng2_3	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng2_4	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng2_5	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng2_6	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng2_6c	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng2_7	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng2_7c	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng2_10	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng2_10c	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng2_13	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng2_14	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng2_15	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng2_16	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng2_18	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng3_0	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng3_0h	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng3_1	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng3_2	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng3_3	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng3_4	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng3_5	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng3_6	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng3_6c	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng3_7	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng3_7c	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng3_10	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng3_10c	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng3_13	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng3_14	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng3_15	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng3_16	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bpng3_18	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bnpg1_0	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg1_0h	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg1_1	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg1_2	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg1_3	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg1_4	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg1_5	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg1_6	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg1_6c	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg1_7	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg1_7c	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg1_10	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg1_10c	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg1_13	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg1_14	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg1_15	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg1_16	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg1_17	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg1_17sqsr	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg1_18	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg2_0	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg2_0h	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg2_1	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg2_2	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg2_3	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg2_4	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg2_5	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg2_6	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg2_6c	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg2_7	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg2_7c	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg2_10	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg2_10c	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg2_13	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg2_14	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg2_15	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg2_16	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg2_17	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg2_17sqsr	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg2_18	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg3_0	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg3_0h	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg3_1	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg3_2	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg3_3	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg3_4	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg3_5	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg3_6	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg3_6c	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg3_7	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg3_7c	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg3_10	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg3_10c	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg3_13	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg3_14	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg3_15	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg3_16	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg3_17	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg3_17sqsr	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnpg3_18	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_aa_db1m_1	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_aa_db1m_2	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_aa_db1m_3	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_aa_db1m_4	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_aa_db1m20x_1	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_aa_db1m20x_2	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_aa_db1m20x_3	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_aa_db1m20x_4	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_rw1_0	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_rw1_5	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_rw1_6c	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_rw1_15	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_rw1_17	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_rw1_18	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_rw2_0	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+l2q_rw2_5	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+l2q_rw2_6c	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+l2q_rw2_15	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+l2q_rw2_17	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+l2q_rw2_18	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+l2q_p4_0	HitsOutOfOrder	queries 1 and 2 have one id, dbj|AB000033.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_p4_5	HitsOutOfOrder	queries 1 and 2 have one id, dbj|AB000033.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_p4_6c	HitsOutOfOrder	queries 1 and 2 have one id, dbj|AB000033.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_p4_15	HitsOutOfOrder	queries 1 and 2 have one id, dbj|AB000033.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_p4_17	HitsOutOfOrder	queries 1 and 2 have one id, dbj|AB000033.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_p4_18	HitsOutOfOrder	queries 1 and 2 have one id, dbj|AB000033.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_p2_5	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_p5_5	HitsOutOfOrder	queries 1 and 2 have one id, dbj|AB000033.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_p5_15	HitsOutOfOrder	queries 1 and 2 have one id, dbj|AB000033.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_p3_0	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_p3_5	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_p3_15	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_p3_16	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_p3_17	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_p3_18	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_m1_0	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_m1_5	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_m1_15	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_m1_16	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_m1_17	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_m1_18	HitsOutOfOrder	queries 1 and 2 have one id, gb|AB000011.1| (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_lc4_0	HitsOutOfOrder	queries 1 and 2 have one id, lcl|123 (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_lc4_5	HitsOutOfOrder	queries 1 and 2 have one id, lcl|123 (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_lc4_6c	HitsOutOfOrder	queries 1 and 2 have one id, lcl|123 (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_lc4_15	HitsOutOfOrder	queries 1 and 2 have one id, lcl|123 (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_lc4_17	HitsOutOfOrder	queries 1 and 2 have one id, lcl|123 (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_lc4_18	HitsOutOfOrder	queries 1 and 2 have one id, lcl|123 (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_pt2_0	HitsOutOfOrder	hit 1 is of the query pat|{seqid 1,cit {country "US",id app-number "123"}}, an id that no query has (the queries are pat|{seqid 1,cit {country "US",id number "123"}}, pat|{seqid 1,cit {country "US",id app-number "999"}})
+l2q_pt2_5	HitsOutOfOrder	hit 1 is of the query pat|{seqid 1,cit {country "US",id app-number "123"}}, an id that no query has (the queries are pat|{seqid 1,cit {country "US",id number "123"}}, pat|{seqid 1,cit {country "US",id app-number "999"}})
+l2q_pt2_6c	HitsOutOfOrder	hit 1 is of the query pat|{seqid 1,cit {country "US",id app-number "123"}}, an id that no query has (the queries are pat|{seqid 1,cit {country "US",id number "123"}}, pat|{seqid 1,cit {country "US",id app-number "999"}})
+l2q_pt2_15	HitsOutOfOrder	hit 1 is of the query pat|{seqid 1,cit {country "US",id app-number "123"}}, an id that no query has (the queries are pat|{seqid 1,cit {country "US",id number "123"}}, pat|{seqid 1,cit {country "US",id app-number "999"}})
+l2q_pt2_17	HitsOutOfOrder	hit 1 is of the query pat|{seqid 1,cit {country "US",id app-number "123"}}, an id that no query has (the queries are pat|{seqid 1,cit {country "US",id number "123"}}, pat|{seqid 1,cit {country "US",id app-number "999"}})
+l2q_pt2_18	HitsOutOfOrder	hit 1 is of the query pat|{seqid 1,cit {country "US",id app-number "123"}}, an id that no query has (the queries are pat|{seqid 1,cit {country "US",id number "123"}}, pat|{seqid 1,cit {country "US",id app-number "999"}})
+l2q_pt3_0	HitsOutOfOrder	queries 1 and 2 have one id, pat|{seqid 1,cit {country "US",id number "123"}} (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_pt3_5	HitsOutOfOrder	queries 1 and 2 have one id, pat|{seqid 1,cit {country "US",id number "123"}} (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_pt3_6c	HitsOutOfOrder	queries 1 and 2 have one id, pat|{seqid 1,cit {country "US",id number "123"}} (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_pt3_15	HitsOutOfOrder	queries 1 and 2 have one id, pat|{seqid 1,cit {country "US",id number "123"}} (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_pt3_17	HitsOutOfOrder	queries 1 and 2 have one id, pat|{seqid 1,cit {country "US",id number "123"}} (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_pt3_18	HitsOutOfOrder	queries 1 and 2 have one id, pat|{seqid 1,cit {country "US",id number "123"}} (two sequences): nothing tells whose a hit is, and NCBI's search writes the first record in both places
+l2q_sh1_0	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_sh1_1	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_sh1_2	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_sh1_3	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_sh1_4	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_sh3_0	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_sh3_1	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_sh3_2	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_sh3_3	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_sh3_4	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_t1_0	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_t1_1	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_t1_2	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_t1_3	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_t1_4	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_t2b_0	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_t2b_1	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_t2b_2	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_t2b_3	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_t2b_4	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_t2c_0	HitsOutOfOrder	the hits are of the queries 2, 1 in this order, not in that of the queries
+l2q_t2c_1	HitsOutOfOrder	the hits are of the queries 2, 1 in this order, not in that of the queries
+l2q_t2c_2	HitsOutOfOrder	the hits are of the queries 2, 1 in this order, not in that of the queries
+l2q_t2c_3	HitsOutOfOrder	the hits are of the queries 2, 1 in this order, not in that of the queries
+l2q_t2c_4	HitsOutOfOrder	the hits are of the queries 2, 1 in this order, not in that of the queries
+l2q_t2d_0	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_t2d_1	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_t2d_2	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_t2d_3	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_t2d_4	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bt1_0	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bt1_1	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bt1_2	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bt1_3	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bt1_4	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bt2b_0	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bt2b_1	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bt2b_2	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bt2b_3	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bt2b_4	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bt2c_0	HitsOutOfOrder	the hits are of the queries 2, 1 in this order, not in that of the queries
+l2q_bt2c_1	HitsOutOfOrder	the hits are of the queries 2, 1 in this order, not in that of the queries
+l2q_bt2c_2	HitsOutOfOrder	the hits are of the queries 2, 1 in this order, not in that of the queries
+l2q_bt2c_3	HitsOutOfOrder	the hits are of the queries 2, 1 in this order, not in that of the queries
+l2q_bt2c_4	HitsOutOfOrder	the hits are of the queries 2, 1 in this order, not in that of the queries
+l2q_bt2d_0	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bt2d_1	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bt2d_2	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bt2d_3	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bt2d_4	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_u5_0	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_u5_1	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_u5_2	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_u5_3	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_u5_4	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bu5_0	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bu5_1	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bu5_2	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bu5_3	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bu5_4	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_u1_1	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_u1_2	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_u1_3	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_u1_4	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_u2_1	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_u2_2	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_u2_3	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_u2_4	LostSequence	the record of query 2 (gb|AB000011.1|) is a protein sequence, which blastn does not take: another one stands in its place
+l2q_bnn_0	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bnn_0h	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bnn_1	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bnn_2	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bnn_3	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bnn_4	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bnn_5	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bnn_6	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bnn_6c	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bnn_7	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bnn_7c	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bnn_10	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bnn_10c	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bnn_13	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bnn_14	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bnn_15	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+l2q_bnn_16	LostSequence	the record of query 2 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+6hd_l81_0	LostSequence	hit 2 (gb|AB000014.1|, lcl|AB): the archive counts 390 identical letters, the record lcl|ab that the id finds gives 400
+6hd_la_b_0h	LostSequence	hit 1 is of ref|NM_000001.1| (an id edited by hand), by which no search of NCBI names the record of that id (its best id is gb|AB000001.1|), and that record is the query's too: nothing tells that it was the one aligned
+6hd_la_b_0	LostSequence	hit 1 is of ref|NM_000001.1| (an id edited by hand), by which no search of NCBI names the record of that id (its best id is gb|AB000001.1|), and that record is the query's too: nothing tells that it was the one aligned
+a11_p3_0	LostSequence	hit 1: no record has exactly the subject id gb|LOCUS3|LOCUS3; emb|LOCUS3|LOCUS3 is only like it
+a11_p3_5	LostSequence	hit 1: no record has exactly the subject id gb|LOCUS3|LOCUS3; emb|LOCUS3|LOCUS3 is only like it
+a11_p3_6	LostSequence	hit 1: no record has exactly the subject id gb|LOCUS3|LOCUS3; emb|LOCUS3|LOCUS3 is only like it
+a11_p3_0h	LostSequence	hit 1: no record has exactly the subject id gb|LOCUS3|LOCUS3; emb|LOCUS3|LOCUS3 is only like it
+a11_pub_0	LostSequence	hit 1: no record has exactly the subject id gb|LOCUSZ|LOCUSZ; emb|LOCUSZ|LOCUSZ is only like it
+a11_pub_6	LostSequence	hit 1: no record has exactly the subject id gb|LOCUSZ|LOCUSZ; emb|LOCUSZ|LOCUSZ is only like it
+a11_n3_0	LostSequence	hit 1: no record has exactly the subject id gb|LOCUS3|LOCUS3; emb|LOCUS3|LOCUS3 is only like it
+a11_n3_5	LostSequence	hit 1: no record has exactly the subject id gb|LOCUS3|LOCUS3; emb|LOCUS3|LOCUS3 is only like it
+a11_n3_6	LostSequence	hit 1: no record has exactly the subject id gb|LOCUS3|LOCUS3; emb|LOCUS3|LOCUS3 is only like it
+a11_x3_0	LostSequence	hit 1: no record has exactly the subject id gb|LOCUS3|LOCUS3; emb|LOCUS3|LOCUS3 is only like it
+a11_x3_6	LostSequence	hit 1: no record has exactly the subject id gb|LOCUS3|LOCUS3; emb|LOCUS3|LOCUS3 is only like it
+a11_tn3_0	LostSequence	hit 1: no record has exactly the subject id gb|LOCUS3|LOCUS3; emb|LOCUS3|LOCUS3 is only like it
+a11_tn3_6	LostSequence	hit 1: no record has exactly the subject id gb|LOCUS3|LOCUS3; emb|LOCUS3|LOCUS3 is only like it
+a11_ps3_0	LostSequence	hit 1: no record has exactly the subject id gb|LOCUS3|LOCUS3; emb|LOCUS3|LOCUS3 is only like it
+a11_ps3_5	LostSequence	hit 1: no record has exactly the subject id gb|LOCUS3|LOCUS3; emb|LOCUS3|LOCUS3 is only like it
+a11_ps3_6	LostSequence	hit 1: no record has exactly the subject id gb|LOCUS3|LOCUS3; emb|LOCUS3|LOCUS3 is only like it
+a11v_s_v4_0	LostSequence	hit 2: no record has exactly the subject id gb|LOCUSV|; gb|LOCUSV.1| is only like it
+a11v_s_v4_5	LostSequence	hit 2: no record has exactly the subject id gb|LOCUSV|; gb|LOCUSV.1| is only like it
+a11v_s_v4_15	LostSequence	hit 2: no record has exactly the subject id gb|LOCUSV|; gb|LOCUSV.1| is only like it
+a11v_s_v4_6	LostSequence	hit 2: no record has exactly the subject id gb|LOCUSV|; gb|LOCUSV.1| is only like it
+a11v_s_ve_0	LostSequence	hit 2: no record has exactly the subject id gb|LOCUSV|; emb|LOCUSV.2| is only like it
+a11v_s_ve_5	LostSequence	hit 2: no record has exactly the subject id gb|LOCUSV|; emb|LOCUSV.2| is only like it
+a11v_s_ve_15	LostSequence	hit 2: no record has exactly the subject id gb|LOCUSV|; emb|LOCUSV.2| is only like it
+a11v_s_ve_6	LostSequence	hit 2: no record has exactly the subject id gb|LOCUSV|; emb|LOCUSV.2| is only like it
+a11v_n_v4_0	LostSequence	hit 2: no record has exactly the subject id gb|LOCUSV|; gb|LOCUSV.1| is only like it
+a11v_n_v4_5	LostSequence	hit 2: no record has exactly the subject id gb|LOCUSV|; gb|LOCUSV.1| is only like it
+a11v_n_v4_15	LostSequence	hit 2: no record has exactly the subject id gb|LOCUSV|; gb|LOCUSV.1| is only like it
+a11v_n_v4_6	LostSequence	hit 2: no record has exactly the subject id gb|LOCUSV|; gb|LOCUSV.1| is only like it
+a11v_n_v4_17	LostSequence	hit 2: no record has exactly the subject id gb|LOCUSV|; gb|LOCUSV.1| is only like it
+a11_x9_0	LostSequence	hit 4: no record has exactly the subject id gb|AB000001.1|LOCN
+a11_x9_0h	LostSequence	hit 4: no record has exactly the subject id gb|AB000001.1|LOCN
+a11_x9_0d1	LostSequence	hit 4: no record has exactly the subject id gb|AB000001.1|LOCN
+a11_x9_0a1	LostSequence	hit 4: no record has exactly the subject id gb|AB000001.1|LOCN
+a11_x9_0m1	LostSequence	hit 4: no record has exactly the subject id gb|AB000001.1|LOCN
+a11_x9_1	LostSequence	hit 4: no record has exactly the subject id gb|AB000001.1|LOCN
+a11_x9_0s4	LostSequence	hit 4: no record has exactly the subject id gb|AB000001.1|LOCN
+kbd4c_tn_mix_0	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+kbd4c_tn_mix_1	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+kbd4c_tn_mix_3	HitsOutOfOrder	hit 1 is of the query gb|AB000011|, an id that no query has (only like gb|AB000011.1|)
+wkf_a1l_0	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; pir|AB12|AB12 is only like it
+wkf_a1l_6c	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; pir|AB12|AB12 is only like it
+wkf_a1l_15	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; pir|AB12|AB12 is only like it
+wkf_a1l_18	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; pir|AB12|AB12 is only like it
+wkf_a3l_0	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+wkf_a3l_6c	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+wkf_a3l_15	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+wkf_a3l_18	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+wkf_c1l_0	LostSequence	hit 1: no record has exactly the subject id pir|PIRW1|; pir|PIRW1|PIRW1 is only like it
+wkf_c1l_6c	LostSequence	hit 1: no record has exactly the subject id pir|PIRW1|; pir|PIRW1|PIRW1 is only like it
+wkf_c1l_15	LostSequence	hit 1: no record has exactly the subject id pir|PIRW1|; pir|PIRW1|PIRW1 is only like it
+wkf_c1l_18	LostSequence	hit 1: no record has exactly the subject id pir|PIRW1|; pir|PIRW1|PIRW1 is only like it
+wkf_e2l_0	LostSequence	hit 1: no record has exactly the subject id gb|AB000012|; gb|AB000012.1| is only like it
+wkf_e2l_6c	LostSequence	hit 1: no record has exactly the subject id gb|AB000012|; gb|AB000012.1| is only like it
+wkf_e2l_15	LostSequence	hit 1: no record has exactly the subject id gb|AB000012|; gb|AB000012.1| is only like it
+wkf_e2l_18	LostSequence	hit 1: no record has exactly the subject id gb|AB000012|; gb|AB000012.1| is only like it
+wkf_m1l_0	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+wkf_m1l_6c	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+wkf_m1l_15	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+wkf_m1l_18	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+wkf_m2l_0	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; pir|AB12|AB12 is only like it
+wkf_m2l_6c	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; pir|AB12|AB12 is only like it
+wkf_m2l_15	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; pir|AB12|AB12 is only like it
+wkf_m2l_18	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; pir|AB12|AB12 is only like it
+wkf_p1l_0	LostSequence	hit 1: no record has exactly the subject id prf|AB12|; prf|AB12|AB12 is only like it
+wkf_p1l_6c	LostSequence	hit 1: no record has exactly the subject id prf|AB12|; prf|AB12|AB12 is only like it
+wkf_p1l_15	LostSequence	hit 1: no record has exactly the subject id prf|AB12|; prf|AB12|AB12 is only like it
+wkf_p1l_18	LostSequence	hit 1: no record has exactly the subject id prf|AB12|; prf|AB12|AB12 is only like it
+wkf_r2s_6	LostSequence	hit 1: no record has exactly the query id pir|AB12|; pir|AB12|AB12 is only like it
+6j_bn_g	NotCovered	hit 2 is of gnl|SRA|srahit, which finds no sequence in the database; NCBI writes the ids, titles or taxonomy of the hit before in its row
+6j_bnt_g7	NotCovered	the fourth hit finds no sequence in the database; NCBI writes the ids, titles or taxonomy of the hit before in its row ("plain hit")
+6j_bnf_g10	NotCovered	hit 2 is of lcl|m2, which finds no sequence in the database; NCBI writes the ids, titles or taxonomy of the hit before in its row
+kbd4c_tn_n1_0	LostSequence	hit 1: no record has exactly the query id sp|P0E1A2.1|E1A2_TEST; sp|P0E1A2.1| is only like it
+kbd4c_tn_n1_1	LostSequence	hit 1: no record has exactly the query id sp|P0E1A2.1|E1A2_TEST; sp|P0E1A2.1| is only like it
+kbd4c_tn_n1_2	LostSequence	hit 1: no record has exactly the query id sp|P0E1A2.1|E1A2_TEST; sp|P0E1A2.1| is only like it
+kbd4c_tn_n1_3	LostSequence	hit 1: no record has exactly the query id sp|P0E1A2.1|E1A2_TEST; sp|P0E1A2.1| is only like it
+kbd4c_tn_n1_4	LostSequence	hit 1: no record has exactly the query id sp|P0E1A2.1|E1A2_TEST; sp|P0E1A2.1| is only like it
+kbd4c_tn_n2_0	LostSequence	hit 1: no record has exactly the query id sp|P0E1A2.1|E1A2_TEST; sp|P0E1A2.1| is only like it
+kbd4c_tn_n2_1	LostSequence	hit 1: no record has exactly the query id sp|P0E1A2.1|E1A2_TEST; sp|P0E1A2.1| is only like it
+kbd4c_tn_n2_2	LostSequence	hit 1: no record has exactly the query id sp|P0E1A2.1|E1A2_TEST; sp|P0E1A2.1| is only like it
+kbd4c_tn_n2_3	LostSequence	hit 1: no record has exactly the query id sp|P0E1A2.1|E1A2_TEST; sp|P0E1A2.1| is only like it
+kbd4c_tn_n2_4	LostSequence	hit 1: no record has exactly the query id sp|P0E1A2.1|E1A2_TEST; sp|P0E1A2.1| is only like it
+e6_bx_x_0	LostSequence	query 1 is the location gb|AB000011.1| of 400 letters, the record of that id has 133
+e6_bx_x_0p0	LostSequence	query 1 is the location gb|AB000011.1| of 400 letters, the record of that id has 133
+e6_bx_x_1	LostSequence	query 1 is the location gb|AB000011.1| of 400 letters, the record of that id has 133
+e6_bx_x_3	LostSequence	query 1 is the location gb|AB000011.1| of 400 letters, the record of that id has 133
+kbd4c_tn_n1r_1	HitsOutOfOrder	hit 1 is of the query lcl|other, an id that no query has (the queries are sp|P0E1A2.1|E1A2_TEST)
+kbd4c_tn_n1r_3	HitsOutOfOrder	hit 1 is of the query lcl|other, an id that no query has (the queries are sp|P0E1A2.1|E1A2_TEST)
+kb12id_n_s1_0	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+kb12id_n_s1_0h	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+kb12id_n_s1_1	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+kb12id_n_s1_2	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+kb12id_n_s1_3	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+kb12id_n_s1_4	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+kb12id_n_s1_5	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+kb12id_n_s1_6	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+kb12id_n_s1_6c	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+kb12id_n_s1_7	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+kb12id_n_s1_7c	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+kb12id_n_s1_10	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+kb12id_n_s1_10c	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+kb12id_n_s1_13	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+kb12id_n_s1_14	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+kb12id_n_s1_15	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+kb12id_n_s1_16	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+kb12id_n_s1_18	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+kb12id_n_s1_np0	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+kb12id_n_s1_np5	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+kb12id_n_s1_np6	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+alnmix_p106_1	LostSequence	the record of query 1 (lcl|Query_1) is a nucleotide sequence, which blastp does not take: another one stands in its place
+alnmix_p106_2	LostSequence	the record of query 1 (lcl|Query_1) is a nucleotide sequence, which blastp does not take: another one stands in its place
+alnmix_p106_3	LostSequence	the record of query 1 (lcl|Query_1) is a nucleotide sequence, which blastp does not take: another one stands in its place
+alnmix_p106_4	LostSequence	the record of query 1 (lcl|Query_1) is a nucleotide sequence, which blastp does not take: another one stands in its place
+alnmix_p129_1	LostSequence	the record of query 1 (lcl|Query_1) is a nucleotide sequence, which blastp does not take: another one stands in its place
+alnmix_p19_1	LostSequence	the record of query 1 (lcl|Query_1) is a nucleotide sequence, which blastp does not take: another one stands in its place
+alnmix_p167_1	LostSequence	the record of query 1 (lcl|Query_1) is a nucleotide sequence, which blastp does not take: another one stands in its place
+alnmix_n458_1	LostSequence	the record of query 1 (lcl|Query_1) is a protein sequence, which blastn does not take: another one stands in its place
+alnmix_n209_1	LostSequence	the record of query 1 (lcl|Query_1) is a protein sequence, which blastn does not take: another one stands in its place
+alnmix_nend_1	LostSequence	the record of query 1 (lcl|Query_1) is a protein sequence, which blastn does not take: another one stands in its place
+alnmix_m437_1	LostSequence	the record of query 1 (lcl|Query_1) is a protein sequence, which blastn does not take: another one stands in its place
+alnmix_m437_4	LostSequence	the record of query 1 (lcl|Query_1) is a protein sequence, which blastn does not take: another one stands in its place
+alnmix_m717_1	LostSequence	the record of query 1 (lcl|Query_1) is a protein sequence, which blastn does not take: another one stands in its place
+alnmix_m717_4	LostSequence	the record of query 1 (lcl|Query_1) is a protein sequence, which blastn does not take: another one stands in its place
+alnmix_g13700_1	LostSequence	the record of query 1 (lcl|Query_1) is a protein sequence, which blastn does not take: another one stands in its place
+alnmix_g5733_1	LostSequence	the record of query 1 (lcl|Query_1) is a protein sequence, which blastn does not take: another one stands in its place
+alnmix_g9911_1	LostSequence	the record of query 1 (lcl|Query_1) is a protein sequence, which blastn does not take: another one stands in its place
+alnmix_off36_1	LostSequence	the record of query 1 (lcl|Query_1) is a protein sequence, which blastn does not take: another one stands in its place
+alnmix_off53_1	LostSequence	the record of query 1 (lcl|Query_1) is a protein sequence, which blastn does not take: another one stands in its place
+6i_qx_1	LostSequence	query 1 is the location dbj|AB000012.1| of 500 letters, the record of that id has 150
+6i_qx_0h	LostSequence	query 1 is the location dbj|AB000012.1| of 500 letters, the record of that id has 150
+6i_bxp_0	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bxp_0h	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bxp_1	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bxp_1h	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bxp_2	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bxp_3	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bxp_4	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bxp171_1	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 171
+6i_bxp171_1h	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 171
+6i_qu_0	LostSequence	query 1 is the location dbj|AB000012.1| of 500 letters, the record of that id has 150
+6i_qu_0h	LostSequence	query 1 is the location dbj|AB000012.1| of 500 letters, the record of that id has 150
+6i_qu_1	LostSequence	query 1 is the location dbj|AB000012.1| of 500 letters, the record of that id has 150
+6i_qu_1h	LostSequence	query 1 is the location dbj|AB000012.1| of 500 letters, the record of that id has 150
+6i_qu_2	LostSequence	query 1 is the location dbj|AB000012.1| of 500 letters, the record of that id has 150
+6i_qu_3	LostSequence	query 1 is the location dbj|AB000012.1| of 500 letters, the record of that id has 150
+6i_qu_4	LostSequence	query 1 is the location dbj|AB000012.1| of 500 letters, the record of that id has 150
+6i_qua_0	LostSequence	query 1 is the location dbj|AB000012.1| of 500 letters, the record of that id has 150
+6i_qua_1	LostSequence	query 1 is the location dbj|AB000012.1| of 500 letters, the record of that id has 150
+6i_qua_2	LostSequence	query 1 is the location dbj|AB000012.1| of 500 letters, the record of that id has 150
+6i_qua_3	LostSequence	query 1 is the location dbj|AB000012.1| of 500 letters, the record of that id has 150
+6i_qua_4	LostSequence	query 1 is the location dbj|AB000012.1| of 500 letters, the record of that id has 150
+6i_bxu_0	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bxu_0h	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bxu_1	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bxu_1h	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bxu_2	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bxu_3	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bxu_4	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bxua_0	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bxua_1	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bxua_1h	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bxua_2	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bxua_3	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bxua_4	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_qfu_0	LostSequence	a row of hit 1 (dbj|AB000012.1| from 95 to 400 on both sides): the archive counts 89 identical letters, the record of that id against itself gives 102
+6i_qfu_1	LostSequence	a row of hit 1 (dbj|AB000012.1| from 95 to 400 on both sides): the archive counts 89 identical letters, the record of that id against itself gives 102
+6i_qfu_2	LostSequence	a row of hit 1 (dbj|AB000012.1| from 95 to 400 on both sides): the archive counts 89 identical letters, the record of that id against itself gives 102
+6i_bsh_bx_0	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bsh_bx_0h	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bsh_bx_1	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bsh_bx_1h	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bsh_bx_2	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bsh_bx_3	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bsh_bx_4	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bsh_bx_5	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bsh_bx_6	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bsh_bx_7	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bsh_bx61_0	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 61
+6i_bsh_bx61_0h	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 61
+6i_bsh_bx61_1	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 61
+6i_bsh_bx61_1h	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 61
+6i_bsh_bx61_2	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 61
+6i_bsh_bx61_3	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 61
+6i_bsh_bx61_4	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 61
+6i_bsh_bx61_5	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 61
+6i_bsh_bx61_6	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 61
+6i_bsh_bx61_7	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 61
+6i_bsh_bx62_0	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 62
+6i_bsh_bx62_0h	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 62
+6i_bsh_bx62_1	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 62
+6i_bsh_bx62_1h	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 62
+6i_bsh_bx62_2	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 62
+6i_bsh_bx62_3	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 62
+6i_bsh_bx62_4	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 62
+6i_bsh_bx62_5	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 62
+6i_bsh_bx62_6	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 62
+6i_bsh_bx62_7	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 62
+6i_bsh_bxu_0	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bsh_bxu_1	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bsh_bxu61_0	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 61
+6i_bsh_bxu61_1	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 61
+6i_bsh_bxu62_0	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 62
+6i_bsh_bxu62_1	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 62
+6i_bsh_bxp_0	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bsh_bxp_1	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bsh_tx_0	LostSequence	query 1 is the location dbj|AB000012.1| of 500 letters, the record of that id has 150
+6i_bsh_tx_1	LostSequence	query 1 is the location dbj|AB000012.1| of 500 letters, the record of that id has 150
+6i_bsh_asc60_0	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bsh_asc60_1	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bsh_asc60_1h	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bsh_asc60_2	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bsh_asc60_3	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bsh_asc60_4	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 60
+6i_bsh_asc61_0	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 61
+6i_bsh_asc61_1	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 61
+6i_bsh_asc61_1h	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 61
+6i_bsh_asc61_2	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 61
+6i_bsh_asc61_3	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 61
+6i_bsh_asc61_4	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 61
+6i_bsh_asc62_1	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 62
+6i_bsh_bxp61_1	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 61
+6i_bsh_bxp61_1h	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 61
+6i_bsh_bxp61_2	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 61
+6i_bsh_bxp61_3	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 61
+6i_bsh_bxp61_4	LostSequence	query 1 is the location ref|XP_000001.1| of 500 letters, the record of that id has 61
+6i_bpnoth_0	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+6i_bpnoth_1	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+6i_bpnoth_1h	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+6i_bpnoth_2	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+6i_bpnoth_3	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+6i_bpnoth_4	LostSequence	the record of query 1 (gb|AB000011.1|) is a nucleotide sequence, which blastp does not take: another one stands in its place
+6i_tnloc_0	LostSequence	query 1 is the location sp|P0E1A2.1|E1A2_TEST of 70 letters, the record of that id has 240
+6i_tnloc_1	LostSequence	query 1 is the location sp|P0E1A2.1|E1A2_TEST of 70 letters, the record of that id has 240
+6i_tnloc_1h	LostSequence	query 1 is the location sp|P0E1A2.1|E1A2_TEST of 70 letters, the record of that id has 240
+6i_tnloc_2	LostSequence	query 1 is the location sp|P0E1A2.1|E1A2_TEST of 70 letters, the record of that id has 240
+6i_tnloc_3	LostSequence	query 1 is the location sp|P0E1A2.1|E1A2_TEST of 70 letters, the record of that id has 240
+6i_tnloc_4	LostSequence	query 1 is the location sp|P0E1A2.1|E1A2_TEST of 70 letters, the record of that id has 240
+6i_v_sA_1	LostSequence	hit 2 (gb|AB000011|, gb|AB000011.1|): the archive counts 21 identical letters, the records of these ids give 3
+pw0_l4_y_mid_nd0	LostSequence	hit 2: no record has exactly the subject id gb|AAA00001|; gb|AAA00001.1| is only like it
+pw0_l4_y_mid_nd0_html	LostSequence	hit 2: no record has exactly the subject id gb|AAA00001|; gb|AAA00001.1| is only like it
+x_r4_skipn_nd0	LostSequence	hit 1: no record has exactly the subject id gb|NAME|NAME
+pw0_rv_v1x_sh2	LostSequence	hit 4: no record has exactly the subject id gb|AAA00001|; gb|AAA00001.1| is only like it
+pw0_rv_v1x_sh2_na3	LostSequence	hit 4: no record has exactly the subject id gb|AAA00001|; gb|AAA00001.1| is only like it
+qa1_rv_v1x_sh2	LostSequence	hit 4: no record has exactly the subject id gb|AAA00001|; gb|AAA00001.1| is only like it
+pw0_rv_split	LostSequence	hit 2: no record has exactly the subject id gb|AAA00001|; gb|AAA00001.1| is only like it
+pw0_rv_split_sp1	LostSequence	hit 2: no record has exactly the subject id gb|AAA00001|; gb|AAA00001.1| is only like it
+pw0_rv_split_sp1_na1	LostSequence	hit 2: no record has exactly the subject id gb|AAA00001|; gb|AAA00001.1| is only like it
+pw0_rv_split_sh1_sp1	LostSequence	hit 2: no record has exactly the subject id gb|AAA00001|; gb|AAA00001.1| is only like it
+pw0_rv_split_sp1_nd0	LostSequence	hit 2: no record has exactly the subject id gb|AAA00001|; gb|AAA00001.1| is only like it
+qa1_rv_split_sp1	LostSequence	hit 2: no record has exactly the subject id gb|AAA00001|; gb|AAA00001.1| is only like it
+pw0_rv_c13v_sp1	LostSequence	hit 1: no record has exactly the subject id gb|AAA00001|; gb|AAA00001.1| is only like it
+pw0_rv_c13v_x2_sp1_nd0	LostSequence	hit 1: no record has exactly the subject id gb|AAA00001|; gb|AAA00001.1| is only like it
+pw0_rv_c13v_x2_sp1	LostSequence	hit 1: no record has exactly the subject id gb|AAA00001|; gb|AAA00001.1| is only like it
+d63r3_e_rf	LostSequence	the record of query 1 (lcl|Query_1) is a nucleotide sequence, which blastp does not take: another one stands in its place
+d63r3_e_rf_sh1	LostSequence	the record of query 1 (lcl|Query_1) is a nucleotide sequence, which blastp does not take: another one stands in its place
+d63r3_h_case	LostSequence	the record of query 1 (lcl|Query_1) is a nucleotide sequence, which blastp does not take: another one stands in its place
+d63r3_h_case_sh1	LostSequence	the record of query 1 (lcl|Query_1) is a nucleotide sequence, which blastp does not take: another one stands in its place
+d63r3_b_oth_nd0	LostSequence	the record of query 1 (lcl|Query_1) is a nucleotide sequence, which blastp does not take: another one stands in its place
+d63r3_b_oth_nd0_html	LostSequence	the record of query 1 (lcl|Query_1) is a nucleotide sequence, which blastp does not take: another one stands in its place
+mix_oa_0	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+mix_oa_1	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+mix_oa_2	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+mix_oa_3	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+mix_oa_4	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+mix_oa_0a1	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+mix_oa_1a1	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+mix_oa_1a2	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+mix_ao_1	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+mix_ao_1a1	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+mix_ao1_0	HitsOutOfOrder	the hits are of the queries 2, 1 in this order, not in that of the queries
+mix_ao1_1	HitsOutOfOrder	the hits are of the queries 2, 1 in this order, not in that of the queries
+mix_ao1_3	HitsOutOfOrder	the hits are of the queries 2, 1 in this order, not in that of the queries
+mix_ao1_1a1	HitsOutOfOrder	the hits are of the queries 2, 1 in this order, not in that of the queries
+mix_ao1_2a1	HitsOutOfOrder	the hits are of the queries 2, 1 in this order, not in that of the queries
+mix_ao1_3a1	HitsOutOfOrder	the hits are of the queries 2, 1 in this order, not in that of the queries
+mix_ao1_1a2	HitsOutOfOrder	the hits are of the queries 2, 1 in this order, not in that of the queries
+mix_na_0	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+mix_na_1	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+mix_na_1a1	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+mix_na_2a1	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+mix_na_3a1	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+mix_na_4a1	HitsOutOfOrder	the hits are of the queries 1, 2, 1 in this order, not in that of the queries
+pig_rps_0	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pig_rps_5	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pig_rps_6	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pig_rps_15	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pig_rps_16	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pig_rps_18	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pig_bp_0	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pig_bp_5	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigo_aaa_qab_0	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigo_aaa_qab_5	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigo_aaa_qab_15	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigo_aaa_qab_18	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigo_aaa_qba_0	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigo_aaa_qba_15	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigo_zzz_qab_0	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigo_zzz_qab_5	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigo_zzz_qab_15	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigo_zzz_qab_18	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigo_zzz_qba_0	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigo_zzz_qba_15	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigo_aaa_qm_0	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigo_aaa_qm_5	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigo_aaa_qm_6	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigo_aaa_qm_7	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigo_aaa_qm_15	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigo_aaa_qm_18	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+piglim_rps_0_0	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+piglim_rps_0_5	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+piglim_rps_0_6	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+piglim_rps_0_15	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+piglim_rps_1_0	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+piglim_aaa_qab_0_0	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+piglim_aaa_qab_0_15	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+piglim_aaa_qm_0_6	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigf_rps_pident	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigf_rps_slen	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigf_aaa_qm_pident	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigf_aaa_qm_sseq	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigf_aaa_qm_btop	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigf_aaa_qm_slen	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigf_aaa_qm_sseqid	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigf_aaa_qm_lens	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigf_aaa_qm_10	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+piglimf_aaa_qm_0_slen	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+piglimf_aaa_qm_0_pident	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigt_p_qs	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("plus", 153 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigt_m_qs	NotCovered	hit 2 is of gnl|PIG|xyz, which the database holds ("minus", 153 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigt_p_slen	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("plus", 153 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigt_m_slen	NotCovered	hit 2 is of gnl|PIG|xyz, which the database holds ("minus", 153 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigt_m_sframe	NotCovered	hit 2 is of gnl|PIG|xyz, which the database holds ("minus", 153 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigt_m_10	NotCovered	hit 2 is of gnl|PIG|xyz, which the database holds ("minus", 153 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigt_p_0	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("plus", 153 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+piglimt_m_0_qs	NotCovered	hit 2 is of gnl|PIG|xyz, which the database holds ("minus", 153 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigs_bn1_17	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("plus", 153 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigs_bn1_17sq	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("plus", 153 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigs_bn1_17sr	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("plus", 153 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigs_bn2_17	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("plus", 153 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigs_bn2_17sq	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("plus", 153 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigs_bn2_17sr	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("plus", 153 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigs_bn3_17	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("plus", 153 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigs_bn3_17sq	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("plus", 153 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigs_bn3_17sr	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("plus", 153 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigs_bn1_0_17	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("plus", 153 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigs_bn3_0_17sr	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("plus", 153 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigj_rps_13	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigj_rps_14	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigj_qm_13	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigj_qm_14	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigj_qab_13	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigj_qab_14	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigo_aaa_qm_0_gis	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigt_p_3	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("plus", 153 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigt_p_0h	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("plus", 153 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigx_0	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigx_0h	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigx_3	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigu_0	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigl_dl_0_16	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("plus", 153 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigl_ids_0	NotCovered	hit 2 is of gnl|PIG|xyz, which the database holds ("second", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigl_unread_0_slen	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("other", 28 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigl_ac_0_slen	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds ("other", 28 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigl_rowac_sseqid	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds (28 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigl_rowac_fmt0	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds (28 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigl_rowac_fmt5	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds (28 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigl_late_0_fmt0	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds (28 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigl_sam_late_0_17	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds (94 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigl_line_0_slen	NotCovered	hit 2 is of gnl|PIG|abc; NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigl_unr_0_sh3	NotCovered	hit 4 is of gnl|PIG|abc, which the database holds (28 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigl_axl_0_d3a2	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds (28 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+pigl_axl_0h_d3a2	NotCovered	hit 2 is of gnl|PIG|abc, which the database holds (28 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+ownrec_equal_0	LostSequence	two unlike -subject records have the id gb|AAA00001.1| of both hits and the same number of letters like the query's; NCBI's search wrote the second in both places
+ownrec_equal_6	LostSequence	two unlike -subject records have the id gb|AAA00001.1| of both hits and the same number of letters like the query's; NCBI's search wrote the second in both places
+ownrec_equal_15	LostSequence	two unlike -subject records have the id gb|AAA00001.1| of both hits and the same number of letters like the query's; NCBI's search wrote the second in both places
+ownrec_batch_0	LostSequence	the second object's -subject list holds the query lcl|contig_1 of the first object (50 letters) in the place of the -subject sequence of that id; the hit counts 36 identical letters, that record has 3
+ownrec_batch_6	LostSequence	the second object's -subject list holds the query lcl|contig_1 of the first object (50 letters) in the place of the -subject sequence of that id; the hit counts 36 identical letters, that record has 3
+ownrec_batch_15	LostSequence	the second object's -subject list holds the query lcl|contig_1 of the first object (50 letters) in the place of the -subject sequence of that id; the hit counts 36 identical letters, that record has 3
+scope_first_6	LostSequence	hit 1: no record has exactly the subject id dbj|AB000007.1|; ref|AB000007.1| is only like it
+scope_before_6	LostSequence	hit 1 (gi|12, gb|AB000007|NMX): the archive counts 99 identical letters, the records of these ids give 103
+scope_location_10	LostSequence	query 1 is the location lcl|ab, by which no search of NCBI names the record of that id (its best id is another one); hit 1 (lcl|ab, emb|P12345|): the archive counts 99 identical letters, the records of these ids give 103
+scope_later_6	LostSequence	hit 1: no record has exactly the subject id dbj|AB000007.1|; ref|AB000007.1| is only like it
+scope_later_tie_6	LostSequence	hit 1 (gi|12, gb|AB000007|NMX): the archive counts 99 identical letters, the records of these ids give 103
+scope_Pa_6	LostSequence	two unlike -subject records have the id gb|AB000001.1| of hit 2, "s1 subject one" and, as its second id, "s2 subject two": the archive does not tell which was aligned
+scope_Pa_6p0	LostSequence	two unlike -subject records have the id gb|AB000001.1| of hit 2, "s1 subject one" and, as its second id, "s2 subject two": the archive does not tell which was aligned
+scope_Rn_6p	LostSequence	query 2 is the location ref|XP_000002.1|, by which no search of NCBI names the record of that id (its best id is gb|AB000001.1|NAMEX); hit 2 (gb|AB000003.1|, gb|AB000001.1|NAMEX): the archive counts 99 identical letters, the records of these ids give 105
+scope_Ql_L7	LostSequence	hit 2: no record has exactly the query id pir|AB12|; gb|AB12|AB12 is only like it
+scope_S_gp_6	LostSequence	hit 1: no record has exactly the subject id pir|AB12|; gb|AB12|AB12 is only like it
+scope_slen_6p	LostSequence	hit 2: no record has exactly the subject id gb|AB000001|; gb|AB000001.1| is only like it
+scope_unread_6	LostSequence	hit 2: no record has exactly the subject id dbj|NAMEY|NAMEY; sp||NAMEY|NAMEY|reviewed| is only like it
+scope_release_6	LostSequence	hit 3: no record has exactly the subject id prf|NAMEX|NAMEX
+scope_local_6	LostSequence	query 1 is the location lcl|5, by which no search of NCBI names the record of that id (its best id is the Swiss-Prot one); hit 1 (lcl|5, gnl|Y|7): the archive counts 99 identical letters, the records of these ids give 103
+scope_order_6	LostSequence	hit 1: no record has exactly the subject id gb|ABCDE7|; emb|ABCDE7.1| is only like it
+scope_located_6	LostSequence	hit 1: no record has exactly the subject id gb|ABCDE7|NAMEY; emb|ABCDE7.1| is only like it
+scope_giim_6	LostSequence	hit 1 (lcl|q1, bbs|5): the archive counts 119 identical letters, the first of the records of that id gives 117
+subjsetup_obj2_5	LostSequence	hit 1 (lcl|q1, gb|AB000021.1|): the archive counts 99 identical letters, the records of these ids give 105
+subjsetup_obj2_6	LostSequence	hit 1 (lcl|q1, gb|AB000021.1|): the archive counts 99 identical letters, the records of these ids give 105
+d74_nm_1	LostSequence	hit 1: no record has exactly the subject id gb|AB000001.1|; gb|AB000001.1|NM is only like it
+d74_ca_0s3na	LostSequence	hit 1: no record has exactly the subject id gb|AB000001|; gb|AB000001.1| is only like it
+d74_cb_0s3na	LostSequence	hit 3: no record has exactly the subject id gb|AB000001|; gb|AB000001.1| is only like it
+d74_j2q_0	LostSequence	hit 2: no record has exactly the subject id gb|AB000001|; gb|AB000001.1| is only like it
+d74_tl_0_f15	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+d74_tl_f15	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+d74_tl_0_f16	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+d74_tl_0_f5	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+d74_tlb_0_f15	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+d74_tlb_f15	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+d74_tlw_0_f15	NotCovered	hit 1 is of gnl|PIG|abc, which the database holds ("dpig A", 22 letters by blastdbcmd); NCBI's lookup throws on a PIG id that is a text (CObject_id::GetId), and its report leaves the hit out or writes the hit before's values
+d75_ln021_11	LostSequence	query 1 is the location lcl|s4 of 120 letters, the record of that id has 400
+d75_lp182_11	LostSequence	query 1 is the location lcl|s1 of 120 letters, the record of that id has 400

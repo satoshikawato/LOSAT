@@ -158,7 +158,6 @@ pub(super) fn x_scan(
 pub(super) fn x_set_subject_row_masks(
     hits: &mut [PairwiseHit],
     kept: &std::collections::HashMap<(u32, u32), Vec<(i32, i32)>>,
-    pairs: &crate::seqid::relation::RowPairs,
     mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
 ) {
     use crate::report::query_anchored::LocRow;
@@ -174,22 +173,6 @@ pub(super) fn x_set_subject_row_masks(
         let mut letters = std::mem::take(row).into_bytes();
         // A stored `-` is a residue of the subject (`PairwiseHit::subject_stored_gaps`, in order).
         let stored = &hit.subject_stored_gaps;
-        // Where the rows' Seq-ids match, `x_FillLocList` tries the query's row first: its
-        // nucleotides from the first to the last, three a residue, on the strand of its ends
-        // (`LocRow::of_ends`): the search writes a minus frame's ends down from the high end
-        // (`query_endpoints`), so their direction is the frame's sign.
-        let query = hit
-            .query_seq
-            .as_deref()
-            .filter(|row| !row.is_empty() && pairs.matches(hit.hit.q_idx, hit.hit.s_idx))
-            .map(|row| {
-                LocRow::of_ends(
-                    row.as_bytes(),
-                    move |column: usize| row.as_bytes()[column] != b'-',
-                    (hit.hit.q_start, hit.hit.q_end),
-                    3,
-                )
-            });
         masks.set_row(
             1,
             0,
@@ -199,7 +182,7 @@ pub(super) fn x_set_subject_row_masks(
                 (hit.hit.s_start, hit.hit.s_end),
                 1,
             ),
-            query,
+            None::<LocRow<'_, fn(usize) -> bool>>,
             runs.iter().map(|&(from, to)| (from as u32, to as u32, 0)),
         );
         masks.lower_row(1, &mut letters);

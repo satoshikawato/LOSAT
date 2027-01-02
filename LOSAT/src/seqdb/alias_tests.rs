@@ -603,7 +603,7 @@ fn database_lookup_files_hold_the_volume_and_gi_mask_files() {
 }
 
 // Line WQA D41: the missing file of a half id-index pair (`v.nni` beside `v.nnd`) is one that a
-// search opens only where the volume's sequences hold GIs, which only its headers tell. The check
+// run that looks up the ids its volumes hold (here `blastdbcheck`) opens only where the volume's sequences hold GIs, which only its headers tell. The check
 // leaves it unread (`PendingRead::Headers`) and reads the headers only for a `-logfile` that names
 // it: LOSAT Web's start of a run without `-logfile`, or with one that names another file, reads
 // no header and does not count the file; one that names it reads the headers (these do not read:
@@ -617,8 +617,8 @@ fn the_headers_of_a_half_id_index_pair_are_read_only_for_a_logfile_that_names_it
     }
     let base = dir.as_os_str().as_encoded_bytes();
     let name = [base, b"/v"].concat();
-    let search = DbUse::of_program("blastn");
-    let split = super::database_files(&name, SeqType::Nucleotide, Some(base), search);
+    let check = DbUse::of_program("blastdbcheck");
+    let split = super::database_files(&name, SeqType::Nucleotide, Some(base), check);
     let nni = os_path(&[base, b"/v.nni"].concat());
     assert!(
         matches!(
@@ -629,7 +629,7 @@ fn the_headers_of_a_half_id_index_pair_are_read_only_for_a_logfile_that_names_it
         split.pending
     );
     let files = |log: Option<&[u8]>| {
-        database_lookup_files(&name, SeqType::Nucleotide, Some(base), search, log)
+        database_lookup_files(&name, SeqType::Nucleotide, Some(base), check, log)
     };
     let other_dir = [base, b"/o/v.nnd"].concat();
     let has = crate::utils::test_dir::lists_file;
@@ -648,7 +648,7 @@ fn the_headers_of_a_half_id_index_pair_are_read_only_for_a_logfile_that_names_it
     // A pair with both files is counted without the headers, and stays so for every `-logfile`
     // where the headers do not read (every kind held).
     std::fs::write(dir.join("v.nni"), b"x").unwrap();
-    let complete = super::database_files(&name, SeqType::Nucleotide, Some(base), search);
+    let complete = super::database_files(&name, SeqType::Nucleotide, Some(base), check);
     assert!(
         has(&complete.found, &dir.join("v.nni")),
         "{:?}",
@@ -664,10 +664,10 @@ fn the_headers_of_a_half_id_index_pair_are_read_only_for_a_logfile_that_names_it
 }
 
 // DECISIONS 163: a file of a complete id-index pair that a `-logfile` names is no input of a
-// search where the volume's headers hold no id of its kind (the log of an earlier run completed
+// `blastdbcheck` run where the volume's headers hold no id of its kind (the log of an earlier run completed
 // the pair); every other file of the pair, and the pair for a `-logfile` that names another file
 // or none (LOSAT Web staging), stays counted. `n4` holds GIs, `nogi4` does not (its ids are
-// `gnl|x|..`), both with a string pair; the GI pair of `nogi4` is the one that `n4` has.
+// `ref|NC_..`), both with a string pair; the GI pair of `nogi4` is the one that `n4` has.
 #[test]
 fn a_complete_id_index_pair_is_no_input_for_a_logfile_that_names_a_kind_the_headers_lack() {
     use super::database_lookup_files;
@@ -689,11 +689,11 @@ fn a_complete_id_index_pair_is_no_input_for_a_logfile_that_names_a_kind_the_head
         .unwrap();
     }
     let base = dir.as_os_str().as_encoded_bytes();
-    let search = DbUse::of_program("blastn");
+    let check = DbUse::of_program("blastdbcheck");
     let files = |form: &str, log: Option<&[u8]>| -> Vec<String> {
         let name = [base, b"/", form.as_bytes(), b"/db"].concat();
         let mut got: Vec<String> =
-            database_lookup_files(&name, SeqType::Nucleotide, Some(base), search, log)
+            database_lookup_files(&name, SeqType::Nucleotide, Some(base), check, log)
                 .into_iter()
                 .map(|file| String::from_utf8(file).unwrap())
                 .map(|file| file_name(&file).to_owned())
@@ -739,8 +739,9 @@ fn a_complete_id_index_pair_is_no_input_for_a_logfile_that_names_a_kind_the_head
 
 // Line WQA D26 rounds 1 and 2: the files of a database that a run can open follow its program and
 // its options (`DbUse`): a search of the sequences opens the volume's index, header and sequence
-// files, the LMDB file and the id indexes whose two files the volume has (string, GI and trace ids;
-// line WQA D41); the LMDB lookup files of an id list or
+// files and the LMDB file, and where it looks the ids of its hits up (not `blastn`, `blastp`,
+// `blastx`, `rpsblast`, `rpstblastn` and `tblastx`) the id indexes whose two files the volume has
+// (string, GI and trace ids; line WQA D41); the LMDB lookup files of an id list or
 // a taxonomy filter only with that option, the IPG index only with an IPG list, the column files
 // and GI-mask files only with a mask option, the RPS files only for the RPS searches; a name that
 // none of these can open is not a file the run reads. The volumes here are no real volumes: their
@@ -789,7 +790,7 @@ fn database_files_follow_what_the_run_asks_for() {
     ] {
         assert!(!has(&plain, name), "{name} in {plain:?}");
     }
-    // The lookups of a search's hits open complete id-index pairs that a volume has, without
+    // The lookups of the ids that a volume holds open complete id-index pairs that it has, without
     // counting absent pairs (e.g. a volume with `.nsi`/`.nsd` and no `.nti`/`.ntd` does not count
     // `.nti`/`.ntd`).
     for (base, exts) in [("x", ["nsi", "nsd"]), ("y", ["nni", "nnd"])] {
@@ -797,17 +798,32 @@ fn database_files_follow_what_the_run_asks_for() {
             std::fs::write(dir.join(format!("{base}.{ext}")), b"x").unwrap();
         }
     }
-    let strings = files(b"x", SeqType::Nucleotide, DbUse::of_program("blastn"));
+    let strings = files(b"x", SeqType::Nucleotide, DbUse::of_program("blastdbcheck"));
     for name in ["x.nsi", "x.nsd"] {
         assert!(has(&strings, name), "{name} in {strings:?}");
     }
     for name in ["x.nti", "x.ntd", "x.nni", "x.nnd"] {
         assert!(!has(&strings, name), "{name} in {strings:?}");
     }
-    let gis = files(b"y", SeqType::Nucleotide, DbUse::of_program("blastn"));
+    let gis = files(b"y", SeqType::Nucleotide, DbUse::of_program("blastdbcheck"));
     assert!(has(&gis, "y.nni") && has(&gis, "y.nnd"), "{gis:?}");
     for name in ["y.nsi", "y.nsd", "y.nti", "y.ntd"] {
         assert!(!has(&gis, name), "{name} in {gis:?}");
+    }
+    // BLASTN and TBLASTX, as BLASTX and RPSTBLASTN, write a hit from its own record: no id index.
+    for program in ["blastn", "tblastx"] {
+        for (base, exts) in [("x", ["nsi", "nsd"]), ("y", ["nni", "nnd"])] {
+            let own = files(
+                base.as_bytes(),
+                SeqType::Nucleotide,
+                DbUse::of_program(program),
+            );
+            assert!(has(&own, &format!("{base}.nsq")), "{program} {own:?}");
+            for ext in exts {
+                let name = format!("{base}.{ext}");
+                assert!(!has(&own, &name), "{program} {name} in {own:?}");
+            }
+        }
     }
     // A mask option (R-D26r3 M1, traced): the masks of a database whose alias files name GI
     // masks are those GI-mask files and the GI of each OID (`.nog`), never its volumes' columns;
@@ -2713,7 +2729,10 @@ fn alias_files_that_name_each_other_by_other_spellings_end_every_walk() {
     use super::super::SearchPath;
     use super::{database_lookup_files, list_volume_paths, LocalCopy};
     const RECURSIVE: &str = "Illegal configuration: DB alias files are mutually recursive.";
-    let dir = crate::utils::test_dir::TempDir::unique("alias-ring");
+    let made = crate::utils::test_dir::TempDir::unique("alias-ring");
+    // The directory by its real path: macOS's temporary directory is under a symbolic link, and
+    // there the list holds a file twice, by the name given and by the name with the links followed.
+    let dir = crate::utils::test_dir::ncbi_dir(&made);
     std::fs::create_dir_all(dir.join("sub")).unwrap();
     std::fs::create_dir_all(dir.join("away")).unwrap();
     let write = |name: &str, dblist: &str| {

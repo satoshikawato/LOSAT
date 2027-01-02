@@ -14,6 +14,10 @@ pub(crate) mod search_seed;
 // encoder).
 #[cfg(test)]
 mod x_scan_bf_tests;
+// Readers of NCBI's frozen trace files for the unit tests of the stages. No NCBI counterpart: test
+// plumbing.
+#[cfg(test)]
+mod trace_tests;
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1072,1084-1086:
 // Translates compressed subject nucleotide frames via `BLAST_TranslateCompressedSequence`.
 // The subject frames read from tables.
@@ -103,9 +107,6 @@ pub use crate::algorithm::tblastx::x_aascan_bf::print_summary as x_scan_bf_print
 // EXPERIMENT (LOSAT_X_TBNSCANBYTE): the summary line `main` prints at exit. No NCBI counterpart: it
 // prints counters and changes no value NCBI computes.
 pub use crate::algorithm::tblastx::x_scan_byte::print_summary as x_scan_byte_print_summary;
-// LOSAT_X_TBNLUTLEAN: the summary line `main` prints at exit (the tables TBLASTN built lean or with
-// chains). No NCBI counterpart: it prints counters and changes no value NCBI computes.
-pub use crate::algorithm::tblastx::lookup::x_tbn_lut_print_summary as x_lut_lean_print_summary;
 // The summary line of the linking lookup that `main` prints at exit. No NCBI counterpart: it
 // prints counters and changes no value NCBI computes.
 pub use stage_d_linking::x_link_ctx_print_summary;

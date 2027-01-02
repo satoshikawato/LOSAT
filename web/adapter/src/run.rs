@@ -1737,7 +1737,8 @@ fn store(
 }
 
 impl FormatObserver for RangeRecorder {
-    fn round_begin(&mut self, query: usize, round: u32) {
+    // The subject is 0 in psiblast's rounds (deltablast's `-subject` records alone have others).
+    fn round_begin(&mut self, query: usize, round: u32, _subject: usize) {
         if self.rounds {
             self.parts.push(RecordedPart::new(query, Some(round)));
             self.current = self.parts.len() - 1;
@@ -2503,7 +2504,6 @@ fn same_hsp(a: &PairwiseHit, a_s_idx: u32, b: &PairwiseHit, b_s_idx: u32) -> boo
         && a.positives == b.positives
         && a.gaps == b.gaps
         && a.subject_length == b.subject_length
-        && a.subject_title == b.subject_title
         && a.comp_adjust_method == b.comp_adjust_method
         && a.sum_n == b.sum_n
 }
@@ -4501,15 +4501,15 @@ pub(crate) mod tests {
 
     // Decision D-53-1 (WUX-3 W1 review round 2, Medium-B, 2026-12-16): a `-subject` record that the
     // engine finds as a query under `-parse_deflines` is shown as that query in every row of the run
-    // (the find is resolved once per run, from its first query batch; NCBI's bytes of
-    // db.x76.blastn.weak_first: the third batch's query shows `gb|KCW91004|` as `KCW91004.1`). The
-    // run reports it (*found*, §9) with the id that every row shows, and each other record keeps the
-    // *inputs* `shown_id`: over every row of NCBI's frozen tabular outputs of LOSAT/tests/
+    // (the find is resolved once per run, from its first query batch), but in BLASTN, BLASTP, BLASTX
+    // and TBLASTX, whose rows show each record as itself and whose runs report none. The run reports
+    // it (*found*, §9) with the id that every row shows, and each other record keeps the *inputs*
+    // `shown_id`: over every row of NCBI's frozen tabular outputs of LOSAT/tests/
     // db_search_manifest/*.x76.tsv that LOSAT Web runs (one query batch: no `BATCH_SIZE`), each HSP
     // record's query and subject show the row's `qaccver` and `saccver`. Decision D-53-2 (WUX-3 W1
     // review round 3, Low-C, 2026-12-17): the response also gives the found subject's letters that
-    // every output shows for it, the found query's (`Length=960` of NCBI's
-    // db.x76.blastn.own_lcl.p2.f0 for the record lcl|kco1 of 360): in the run of the same inputs
+    // every output shows for it, the found query's (320 of db.x76.psiblast.weak_unver.p2.f6 for the
+    // record gb|KCW91004| of 120): in the run of the same inputs
     // with `-outfmt "6 saccver slen"`, each row of a found subject shows its `shown_id` and `length`.
     #[test]
     fn found_subjects_are_shown_as_their_found_query() {
@@ -4517,7 +4517,9 @@ pub(crate) mod tests {
         let read = |path: &str| std::fs::read(format!("{root}/{path}")).unwrap();
         let (mut rows, mut found_rows, mut changed) = (0, 0, 0);
         let (mut slen_rows, mut lengthened) = (0, 0);
-        for program in ["blastn", "blastp", "blastx", "tblastn", "tblastx"] {
+        for program in [
+            "blastn", "blastp", "blastx", "psiblast", "tblastn", "tblastx",
+        ] {
             let manifest = std::fs::read_to_string(format!(
                 "{root}/tests/db_search_manifest/{program}.x76.tsv"
             ))
@@ -4549,7 +4551,7 @@ pub(crate) mod tests {
                     .map(|rest| rest[..rest.find(',').unwrap()].parse().unwrap())
                     .collect();
                 assert_eq!(subject_lengths.len(), subject_ids.len(), "{id}");
-                // A record that LOSAT refuses (BLASTP's query and subject of one Seq-id) runs no
+                // A record that LOSAT refuses (a query and a subject of one Seq-id) runs no
                 // search.
                 let streams = match try_registered_streams(&words, &query, &subject) {
                     Err(error) if error.contains("is not supported by LOSAT's") => continue,
@@ -4560,6 +4562,9 @@ pub(crate) mod tests {
                 )));
                 assert!(streams.get(&6) == Some(&ncbi), "{id}: stream 6");
                 let found = found_subjects(&streams);
+                if ["blastn", "blastp", "blastx", "tblastx"].contains(&program) {
+                    assert!(found.is_empty(), "{id}: each record is itself");
+                }
                 found_rows += usize::from(!found.is_empty());
                 for (index, shown, _) in &found {
                     changed += usize::from(subject_ids[*index] != *shown);
@@ -4610,11 +4615,9 @@ pub(crate) mod tests {
                 rows += 1;
             }
         }
-        // BLASTN's rows at least (the other programs refuse such records on this branch, LOSAT's
-        // refusal, and run them where the engine finds them): weak_unver (`gb|KCW91004|` shown as
-        // `KCW91004.1`) and gen (`Subject_1` shown as the found query's) change the subject's shown
-        // id; qeqs finds the subject by its own id.
-        // weak_unver's found query has 960 letters, the record 360.
+        // PSIBLAST's rows at least: weak_unver (`gb|KCW91004|` shown as `KCW91004.1`, 320 letters for
+        // 120) and gen (`Subject_1` shown as the found query's) change the subject's shown id;
+        // own_lcl finds the subject by its own id.
         eprintln!(
             "{rows} rows, {found_rows} with finds, {changed} shown ids changed, {slen_rows} slen rows of found subjects, {lengthened} with the found query's letters"
         );

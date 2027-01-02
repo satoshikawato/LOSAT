@@ -355,7 +355,9 @@ def test_records_of_other_options_are_refused(tmp_path):
 
 def test_one_reading_and_two_with_parse_deflines(tmp_path, command_line):
     # A subject of the query's id and other letters: the command line searches it, and so does a
-    # search of the records of one reading. The records of two readings are refused.
+    # search of the records of one reading. Blastp writes each hit as its own record (#2709), so
+    # the records of two readings are searched too; psiblast, which still finds the query in the
+    # subject, refuses them.
     paths = tmp_path / "query.faa", tmp_path / "subject.faa"
     paths[0].write_text(f">lcl|a one\n{PROTEIN}\n")
     paths[1].write_text(f">lcl|a two\n{PROTEIN}MKV\n>lcl|b\n{PROTEIN}\n")
@@ -367,7 +369,11 @@ def test_one_reading_and_two_with_parse_deflines(tmp_path, command_line):
     assert outcome == search.run(*inputs, outfmt="6")
     assert outcome.reports[0].bytes == stdout != b""
     for records in ((read.query, inputs[1]), (search.read(inputs[0]).query, read.subject)):
-        assert type(error_of(lambda: search.run(*records, outfmt="6"))) is SearchError
+        assert search.run(*records, outfmt="6").reports[0].bytes
+    psiblast = Search("psiblast", parse_deflines=True)
+    read = psiblast.read(*inputs)
+    for records in ((read.query, inputs[1]), (psiblast.read(inputs[0]).query, read.subject)):
+        assert type(error_of(lambda: psiblast.run(*records, outfmt="6"))) is SearchError
 
 
 def test_what_a_search_does_not_take():

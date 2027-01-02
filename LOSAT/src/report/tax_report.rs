@@ -865,12 +865,9 @@ impl TaxSubjects for SubjectTable<'_> {
         {
             return true;
         }
-        match (self.parsed(previous), self.parsed(subject)) {
-            (Some(a), Some(b)) => {
-                crate::report::db_subject::joined_in_reports(a.alignment_id(), b.alignment_id())
-            }
-            _ => false,
-        }
+        use crate::report::db_subject::{in_one_hit, joined_in_tax_report};
+        (self.parsed(previous).zip(self.parsed(subject)))
+            .is_some_and(|(a, b)| in_one_hit(a, b).unwrap_or_else(|| joined_in_tax_report(a, b)))
     }
 
     fn refused(&self, subject: usize, reason: &str) -> anyhow::Error {
@@ -1222,6 +1219,26 @@ pub struct TaxQuery<'a> {
     pub title: &'a [u8],
     pub length: usize,
     pub hsps: Option<Vec<TaxHsp>>,
+}
+
+/// In a program that shows every hit as its own sequence (`ParsedSubject::own_record`; `parsed`: its
+/// subjects): the copies of a record that follow each other among the HSPs of `queries` are one hit,
+/// with the names of one of them (`db_subject::named_in_hit`). Nothing in the other programs.
+pub fn name_joined_hits(
+    queries: &mut [TaxQuery<'_>],
+    parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
+) {
+    let own = |subject: usize| parsed.get(subject)?.as_ref()?.own_record();
+    for hsps in queries.iter_mut().filter_map(|query| query.hsps.as_mut()) {
+        for hit in hsps.chunk_by_mut(|a, b| {
+            own(a.subject).is_some_and(|record| own(b.subject) == Some(record))
+        }) {
+            let subjects = hit.iter().map(|hsp| hsp.subject);
+            if let Some(named) = crate::report::db_subject::named_in_hit(parsed, subjects) {
+                hit.iter_mut().for_each(|hsp| hsp.subject = named);
+            }
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:997-1019

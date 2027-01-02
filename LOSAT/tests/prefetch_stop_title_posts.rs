@@ -6,15 +6,16 @@
 //! (`multidb/lda`). NCBI posts the batch's Seq-align title first, then stops with "DB contains no
 //! accession info." (exit status 2), in every format that prefetches (0, 3, 5, 6, 7, 10, 15, 18;
 //! frozen on ws in `rgxt76dev_lr/s1/*.nerr`); outfmt 8 does not prefetch and posts the title
-//! alone (exit status 0). LOSAT dropped the post in BLASTP and TBLASTN and wrote it twice in BLASTN
-//! and TBLASTX (its Seq-align post and the post of the prefetch's own load, which NCBI does not
-//! reach). PSIBLAST,
+//! alone (exit status 0). LOSAT dropped the post in TBLASTN. BLASTN, BLASTP, BLASTX and
+//! TBLASTX show each hit as the record that it is aligned to, look no id up and have no such
+//! stop: they refuse the title, which their reports read. PSIBLAST,
 //! which prunes its batch after the traceback, refuses the batch: LOSAT does not know which of
 //! its traceback's titles NCBI's Seq-aligns read before the stop. With a taxonomy database that
 //! writes a text at a load that looks a taxid up (`tests/seqdb/taxdb/bad_magic`, `-outfmt` 0 and 6;
 //! NCBI 2.17.0 on ws, `rgxt76dev_lr/p4`), NCBI writes the same: the stop comes before the batch's
-//! loads; BLASTN, TBLASTN and TBLASTX refused, their check of the loads' title posts asking loads
-//! after the stop.
+//! loads; TBLASTN refused, its check of the loads' title posts asking loads
+//! after the stop (BLASTN and TBLASTX, without a stop, refuse there; BLASTN posts the title first,
+//! as NCBI does before a taxonomy text where no prefetch stops: ws 2027-01-01).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -138,28 +139,93 @@ fn check(program: &str, query: (&Path, &[&str]), db: &str, dir: &Path) {
     }
 }
 
+/// BLASTP, as TBLASTX below, looks no id up and has no such stop: it refuses the title in the
+/// formats that read it (0, 5, 6 and 18), and outfmt 8 posts it alone, as NCBI does (NCBI
+/// BLAST+ 2.17.0 on this laptop, 2027-01-01: the post of outfmt 8, exit status 0; its stop in the
+/// other formats comes from the lookup of the hit's id, #2709 class 5, which LOSAT does not copy).
 #[test]
-fn blastp_posts_the_stopping_batch_seq_align_title_before_the_stop() {
+fn blastp_has_no_stop_and_refuses_the_title_that_posts() {
     let dir = temp_dir("blastp");
     let query = query(&dir, "q.faa", &["multidb/mix2_q.faa", "tchar/tc_qv5.faa"]);
-    check("blastp", (&query, &[]), &list(""), &dir);
+    let bad_magic = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/bad_magic");
+    let db = list("");
+    let refusal = "Error: database sequence 3 has a stored title with a byte outside ' ' to '~' \
+                   (NCBI BLAST+ shows it as '#' and writes an error message each time it reads the \
+                   definition line)";
+    let program = "; this is not supported by LOSAT's BLASTP\n";
+    for (outfmt, taxdb) in [
+        ("0", None),
+        ("5", None),
+        ("6", None),
+        ("18", None),
+        ("0", Some(bad_magic.as_path())),
+        ("6", Some(bad_magic.as_path())),
+    ] {
+        let output = run(&dir, "blastp", (&query, &[]), (&db, taxdb), outfmt);
+        let cell = format!("-outfmt {outfmt} BLASTDB {taxdb:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.starts_with(refusal), "{cell}: {stderr}");
+        assert!(stderr.ends_with(program), "{cell}: {stderr}");
+        assert_eq!(stderr.lines().count(), 1, "{cell}: {stderr}");
+        assert_eq!(output.status.code(), Some(1), "{cell}");
+    }
+    let output = run(&dir, "blastp", (&query, &[]), (&db, None), "8");
+    assert_eq!(output.stderr, post("blastp"));
+    assert_eq!(output.status.code(), Some(0));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// BLASTN and TBLASTX go on where NCBI's lookup of an id ends its run, and refuse the title in the formats
+/// that read it (0, 5, 6 and 18), as in a list without such a lookup; outfmt 8 posts it alone, as
+/// NCBI does. Where a load writes a taxonomy text, BLASTN's refusal comes after the post of the
+/// batch's Seq-aligns, the first message of NCBI's run without a stop.
 #[test]
-fn blastn_posts_the_stopping_batch_seq_align_title_once_before_the_stop() {
-    let dir = temp_dir("blastn");
-    let query = query(&dir, "q.fna", &["multidb/mix2_q.fna", "tchar/tc_qv5.fna"]);
-    check("blastn", (&query, &[]), &list("n"), &dir);
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn tblastx_posts_the_stopping_batch_seq_align_title_once_before_the_stop() {
-    let dir = temp_dir("tblastx");
-    let query = query(&dir, "q.fna", &["multidb/mix2_q.fna", "tchar/tc_qv5.fna"]);
-    check("tblastx", (&query, &["-max_hsps", "1"]), &list("n"), &dir);
-    std::fs::remove_dir_all(&dir).unwrap();
+fn blastn_and_tblastx_have_no_stop_and_refuse_the_title_that_posts() {
+    for (name, extra) in [("blastn", &[][..]), ("tblastx", &["-max_hsps", "1"])] {
+        let dir = temp_dir(name);
+        let query = query(&dir, "q.fna", &["multidb/mix2_q.fna", "tchar/tc_qv5.fna"]);
+        let bad_magic = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/bad_magic");
+        let bad_magic = Some(bad_magic.as_path());
+        let (db, input) = (list("n"), (query.as_path(), extra));
+        let refusal =
+            "Error: database sequence 3 has a stored title with a byte outside ' ' to '~' \
+                   (NCBI BLAST+ shows it as '#' and writes an error message each time it reads the \
+                   definition line)";
+        let program = format!(
+            "; this is not supported by LOSAT's {}\n",
+            name.to_uppercase()
+        );
+        let load = ", in a query batch whose prefetch LOSAT does not model: a load of the batch's \
+                prefetch writes a text of the run's taxonomy database";
+        // BLASTN has posted the batch's Seq-align title when it asks its loads.
+        let posted = match name {
+            "blastn" => post(name),
+            _ => Vec::new(),
+        };
+        for (outfmt, taxdb, start) in [
+            ("0", None, format!("{refusal}{program}")),
+            ("5", None, format!("{refusal}{program}")),
+            ("6", None, format!("{refusal}{program}")),
+            ("18", None, format!("{refusal}{program}")),
+            ("0", bad_magic, format!("{refusal}{load}")),
+            ("6", bad_magic, format!("{refusal}{load}")),
+        ] {
+            let output = run(&dir, name, input, (&db, taxdb), outfmt);
+            let cell = format!("{name} -outfmt {outfmt} BLASTDB {taxdb:?}");
+            let before = if taxdb.is_some() { &posted[..] } else { b"" };
+            let stderr = output.stderr.strip_prefix(before);
+            let stderr = stderr.unwrap_or_else(|| panic!("{cell}: {output:?}"));
+            let stderr = String::from_utf8_lossy(stderr);
+            assert!(stderr.starts_with(&start), "{cell}: {stderr}");
+            assert!(stderr.ends_with(&program), "{cell}: {stderr}");
+            assert_eq!(stderr.lines().count(), 1, "{cell}: {stderr}");
+            assert_eq!(output.status.code(), Some(1), "{cell}");
+        }
+        let output = run(&dir, name, input, (&db, None), "8");
+        assert_eq!(output.stderr, post(name), "{name}");
+        assert_eq!(output.status.code(), Some(0), "{name}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 #[test]
@@ -239,7 +305,9 @@ fn psiblast_refuses_a_stopping_batch_whose_traceback_reports_a_posting_title() {
 /// traceback, PR #2201, review 24 N7) is read where NCBI makes the batch's Seq-aligns, before the
 /// stop: one post, then the stop, also in the programs that cut the lists after the traceback
 /// (NCBI 2.17.0, frozen on 2026-12-26). A query of `head`, then of `ldp`'s letters, on
-/// `multidb/lda multidb/ldp` and a database whose x1 has the title and the letters `x1`.
+/// `multidb/lda multidb/ldp` and a database whose x1 has the title and the letters `x1`. BLASTP is
+/// not here since #2709: it looks no id up, has no stop, and posts the title and writes its rows
+/// (`score0_title_posts.rs` has its case).
 #[test]
 fn the_title_of_a_subject_with_score_0_alone_posts_before_the_stop() {
     const G: (&str, &str) = ("GGGSSSAGGSGAAG", "AGAGAGAGGGAGGAAGGGGGGGGGTCNVQVHV");
@@ -249,8 +317,7 @@ fn the_title_of_a_subject_with_score_0_alone_posts_before_the_stop() {
     let rounds = ["-num_iterations", "2"];
     let domains = ["-rpsdb", rpsdb.to_str().unwrap()];
     for (program, (head, x1), extra) in [
-        ("blastp", G, &[][..]),
-        ("psiblast", G, &[]),
+        ("psiblast", G, &[][..]),
         ("psiblast", G, &rounds),
         ("deltablast", K, &domains),
     ] {
@@ -278,12 +345,7 @@ fn the_title_of_a_subject_with_score_0_alone_posts_before_the_stop() {
         let multidb = fixtures().join("multidb");
         let list = format!("{0}/lda {0}/ldp {1}", multidb.display(), db.display());
         // The formats 6 and 0 cut the lists after the traceback, 18 does not.
-        let formats = if program == "blastp" {
-            &["6", "0"][..]
-        } else {
-            &["6", "0", "18"]
-        };
-        for outfmt in formats {
+        for outfmt in ["6", "0", "18"] {
             let options = [&["-evalue", "1e6", "-seg", "no"], extra].concat();
             let output = losat()
                 .args([program, "-query"])
@@ -749,7 +811,8 @@ fn tblastn_refuses_the_title_reads_of_a_batch_that_the_run_reaches() {
 /// in `tc_fam5_n tc_v5_n`; the prefetch loads the subjects of A before the stop at w1's lookup,
 /// and LOSAT does not model what such a load posts in a database with parsed Seq-ids (NCBI posts
 /// them and stops, exit status 2; ws probe `rgxt76dev_u10/p3`, cell `tn_s1_6t`, and the
-/// local NCBI BLAST+ 2.17.0 for TBLASTX's).
+/// local NCBI BLAST+ 2.17.0 for TBLASTX's). TBLASTX reads each hit's own record and has no such
+/// stop: it refuses the title of A alone.
 #[test]
 fn a_prefetch_stop_after_a_posting_load_is_refused() {
     let dir = temp_dir("stop-after-posting-load");
@@ -765,12 +828,18 @@ fn a_prefetch_stop_after_a_posting_load_is_refused() {
         std::fs::write(&query, format!("{two}>qas famA then w1\n{a}{w1}\n")).unwrap();
         let db = ["tchar/tc_fam5_n", "tchar/tc_v5_n"];
         let output = tchar_run(&dir, program, (&query, extra), &db, (&[], ROWS));
+        let prefetch = match program {
+            "tblastx" => "",
+            _ => {
+                ", in a query batch whose prefetch LOSAT does not model: the prefetch loads it \
+                 before its stop, and LOSAT does not model what such a load posts in a database \
+                 with parsed Seq-ids"
+            }
+        };
         let stderr = format!(
             "Error: database sequence 0 has a stored title with a byte outside ' ' to '~' (NCBI \
              BLAST+ shows it as '#' and writes an error message each time it reads the definition \
-             line), in a query batch whose prefetch LOSAT does not model: the prefetch loads it \
-             before its stop, and LOSAT does not model what such a load posts in a database with \
-             parsed Seq-ids; this is not supported by LOSAT's {}\n",
+             line){prefetch}; this is not supported by LOSAT's {}\n",
             program.to_ascii_uppercase()
         );
         check_cell(program, output, stderr.as_bytes(), b"", 1);

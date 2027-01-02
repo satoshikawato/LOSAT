@@ -101,6 +101,8 @@ mod library_examples;
 mod library_html_posts;
 #[path = "../library_out_taxdb.rs"]
 mod library_out_taxdb;
+#[path = "../library_record_rows.rs"]
+mod library_record_rows;
 #[path = "../library_resolve.rs"]
 mod library_resolve;
 #[path = "../library_rps.rs"]
@@ -229,6 +231,8 @@ mod rps_cell_check;
 mod rps_pair;
 #[path = "../rps_pipeline.rs"]
 mod rps_pipeline;
+#[path = "../rps_ranges.rs"]
+mod rps_ranges;
 #[path = "../rps_score_check.rs"]
 mod rps_score_check;
 #[path = "../rps_seg_once.rs"]

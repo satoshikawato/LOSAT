@@ -1,0 +1,51 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: txr_n (parsed Seq-ids); txr_sn (parsed Seq-ids)
+           6 sequences; 3,885 total letters
+
+
+
+Query= qn
+
+Length=750
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value   N
+
+Error: [tblastx] Error: Tax database file has wrong magic number.
+AAA00001.1 a_title                                                    578     4e-169  1
+BBB00001.1 b_title                                                    463     2e-134  1
+FFF00001.1 f_frag                                                     126     4e-33   1
+DDD00001.1 decoy                                                      17.6    2.7     1
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 265164
+
+
+  Database: txr_n (parsed Seq-ids)
+    Posted date:  Nov 13, 2026  2:44 PM
+  Number of letters in database: 2,250
+  Number of sequences in database:  3
+
+  Database: txr_sn (parsed Seq-ids)
+    Posted date:  Nov 13, 2026  9:29 PM
+  Number of letters in database: 1,635
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

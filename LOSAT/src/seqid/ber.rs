@@ -1452,6 +1452,16 @@ pub fn decode_full_set_in(record: &[u8], set: &mut DeflineSet) -> Result<(), Ber
     Ok(())
 }
 
+/// Room for exactly one more value in a list of none or one that is full, before its next `push`:
+/// most records have one definition line, where `push` would first make room for four. A longer list
+/// grows as `push` lets it, by doubling (`DeflineSet::release_unused` cuts it where the set is kept).
+#[inline]
+fn reserve_next<T>(list: &mut Vec<T>) {
+    if list.len() == list.capacity() && list.len() < 2 {
+        list.reserve_exact(1);
+    }
+}
+
 /// `CObjectIStream::Read` of the root `Blast-def-line-set` (cited at `decode_full_set`), written
 /// over `deflines`.
 fn read_set<P: PostSink>(
@@ -1462,6 +1472,7 @@ fn read_set<P: PostSink>(
     ber.posts.push_frame(Frame::Root);
     let result = read_container(ber, Frame::SetArray, |ber| {
         if count == deflines.len() {
+            reserve_next(deflines);
             deflines.push(BlastDefline::default());
         }
         decode_defline(ber, &mut deflines[count])?;
@@ -1619,7 +1630,9 @@ const BLAST_DEF_LINE: Class = Class {
 };
 
 /// Decodes one `Blast-def-line` over `defline`, whose title, Seq-id list and Seq-id strings keep
-/// their buffers (`IdStrings`).
+/// their buffers (`IdStrings`). A Seq-id list without a buffer gets one of exactly one or two ids,
+/// as nearly all lines have: its first id waits for the second, or for the end of the list, so that
+/// neither needs a reallocation. A longer list grows by doubling (`DeflineSet::release_unused`).
 fn decode_defline<P: PostSink>(
     ber: &mut Reader<'_, P>,
     defline: &mut BlastDefline,
@@ -1646,17 +1659,33 @@ fn decode_defline<P: PostSink>(
                 let ids = &mut defline.ids;
                 let mut strings = IdStrings::default();
                 let mut count = 0;
+                let mut first = None;
                 read_container(ber, Frame::Array, |ber| {
                     match ids.get_mut(count) {
                         Some(place) => {
                             strings.keep(std::mem::replace(place, ParsedSeqId::Gi(0)));
                             *place = decode_seq_id(ber, &mut strings)?;
                         }
-                        None => ids.push(decode_seq_id(ber, &mut strings)?),
+                        None => {
+                            let id = decode_seq_id(ber, &mut strings)?;
+                            if count == 0 && ids.capacity() == 0 {
+                                first = Some(id);
+                            } else {
+                                if let Some(first) = first.take() {
+                                    ids.reserve_exact(2);
+                                    ids.push(first);
+                                }
+                                ids.push(id);
+                            }
+                        }
                     }
                     count += 1;
                     Ok(())
                 })?;
+                if let Some(only) = first {
+                    ids.reserve_exact(1);
+                    ids.push(only);
+                }
                 ids.truncate(count);
                 defline.replaced_id_bytes = strings.replaced;
             }
@@ -1846,7 +1875,7 @@ impl IdStrings {
                 mol, rel, chain_id, ..
             }) => {
                 put(mol);
-                match rel {
+                match rel.map(|date| *date) {
                     Some(Date::Str(value)) => put(value),
                     Some(Date::Std(date)) => {
                         if let Some(season) = date.season {
@@ -2034,7 +2063,7 @@ fn decode_pdb_seq_id<P: PostSink>(
         match member {
             0 => mol = strings.read(ber)?,
             1 => chain = Some(ber.int()?),
-            2 => rel = Some(decode_date(ber, strings)?),
+            2 => rel = Some(Box::new(decode_date(ber, strings)?)),
             _ => chain_id = Some(strings.read(ber)?),
         }
         Ok(())

@@ -77,10 +77,10 @@
 //! the next window (`coverages`). Where `InsertSubjectScores` throws, the query's coverage is the
 //! exception, with which each of its pieces ends before any row (the calling thread writes only
 //! the first piece's end: the run ends there). Before the report, `SubjectRows::of` reads on the
-//! pool the values of each distinct subject of the report's lists once (and once for each query
-//! whose report shows a query Bioseq for it, `seen_at`): whether every lookup of their rows finds
-//! what it asks (`SubjectValues::finds_every_lookup`), and the bytes of the subject's fields in a
-//! row with the posts of the row's lookups (the pieces' estimates, `RowFields`).
+//! pool the values of each distinct subject of the report's lists once: whether every lookup of
+//! their rows finds what it asks (`SubjectValues::finds_every_lookup`), and the bytes of the
+//! subject's fields in a row with the posts of the row's lookups (the pieces' estimates,
+//! `RowFields`).
 //!
 //! Why the bytes are those of the serial writer: the parts of a query in the pieces, in order,
 //! are the parts of the one part `WHOLE` that the serial writer writes for it (the header and
@@ -101,15 +101,14 @@
 //! fallback holds, not a rule on sizes, threads or options. For both writers: a format observer
 //! (`FormatProbe`, which marks every row as it is written; the Web adapter). For the default
 //! fields: the BLASTN trace (`tracing::enabled`; it logs rows in the serial order); a subject
-//! whose load throws or whose id fails, and a `-db` HSP starting left of its query's record (the
-//! serial writer writes such rows as the failed lookup leaves them, or stops, `write_query_rows`,
-//! which carries the result set's rows from one to the next). For a field list: a subject whose
-//! lookups do not all find what they ask (`SubjectRows::of` gives `None`): its rows show the
-//! values of the last subject found before it, or stop (`report::tabular::TabularRows`), which a
-//! piece that starts after its query's first row does not have; and a run in which some subject's
-//! load throws (`TabularSubjects::any_throws`), whose values are of the query that shows it. The
-//! sizes `ROWS_PER_THREAD`, `ROW_BYTES`, `PIECE_BYTES`, `WINDOW_BYTES`, `PIECE_COST` and
-//! `HEADER_BYTES` and the estimates of `RowParts` only size pieces and windows.
+//! whose id fails, and a `-db` HSP starting left of its query's record (the serial writer writes
+//! such rows as the failed lookup leaves them, or stops, `write_query_rows`, which carries the
+//! result set's rows from one to the next). For a field list: a subject whose lookups do not all
+//! find what they ask (`SubjectRows::of` gives `None`): its rows show the values of the last
+//! subject found before it, or stop (`report::tabular::TabularRows`), which a piece that starts
+//! after its query's first row does not have. The sizes `ROWS_PER_THREAD`, `ROW_BYTES`,
+//! `PIECE_BYTES`, `WINDOW_BYTES`, `PIECE_COST` and `HEADER_BYTES` and the estimates of `RowParts`
+//! only size pieces and windows.
 //!
 //! Memory: the formatted bytes of one window (`WINDOW_BYTES` x threads, less `PIECE_COST` and the
 //! posts at its queries' starts and ends for each of its pieces, plus one piece: about 4.4 MiB at
@@ -137,7 +136,7 @@
 //! the window's last piece. Every piece but the report's last reaches `PIECE_BYTES` with its posts
 //! at its queries' starts and ends (a piece runs on from one query to the next; Owner-delegated
 //! 2026-12-25, a row of the same file), so that a window holds at most four pieces a thread and
-//! one more, and `PIECE_COST` (544 B on a 64-bit target) is less than 1.5 % of what each counts:
+//! one more, and `PIECE_COST` (504 B on a 64-bit target) is less than 1.5 % of what each counts:
 //! queries of few rows share their pieces, and what such a query holds besides its rows' bytes
 //! are its posts, 32 B at its end (its flush, `POST_BYTES`) and, where the report has warnings,
 //! 32 at its start, which its piece's estimate counts and `PieceLines::new` reserves exactly (in
@@ -241,7 +240,7 @@ const PIECE_BYTES: usize = WINDOW_BYTES / 4;
 /// beyond their estimate (31 at most); 32, the least chunk of the ends of its writes
 /// (`CutBuffer::of_writes`: a few bytes for a piece of one row or none); and 16, the chunk of its
 /// posts beyond their bytes (`PieceLines::new` reserves those of its queries' starts and ends
-/// exactly). 544 bytes on a 64-bit target: 2 x 64 + 336 + 32 + 32 + 16. It only sizes windows.
+/// exactly). 504 bytes on a 64-bit target: 2 x 64 + 296 + 32 + 32 + 16. It only sizes windows.
 const PIECE_COST: usize =
     2 * std::mem::size_of::<Piece>() + std::mem::size_of::<io::Result<PieceLines>>() + 32 + 32 + 16;
 
@@ -293,7 +292,6 @@ pub(crate) fn write_output<W: ReportWrite>(
     writer: &mut W,
     query_ids: &[&[u8]],
     subject_ids: &[SubjectId],
-    loads: &crate::report::db_subject::HitLoads,
     output_format: BlastnOutputFormat,
     query_titles: &[Cow<'_, [u8]>],
     subject_title: &[u8],
@@ -304,13 +302,12 @@ pub(crate) fn write_output<W: ReportWrite>(
     left_of_record: Option<(&crate::blastinput::seq_range::Placements, bool)>,
 ) -> io::Result<Option<crate::report::tabular::RowStop>> {
     match pool {
-        // The serial writer writes the rows of subjects whose load throws or whose id fails, the
-        // rows that stop (`write_output_blastn_hitlists_to_writer`), and reports with a `-db` HSP
-        // starting left of its query record.
+        // The serial writer writes the rows of subjects whose id fails, the rows that stop
+        // (`write_output_blastn_hitlists_to_writer`), and reports with a `-db` HSP starting left
+        // of its query record.
         Some(pool)
             if probe.is_none()
                 && !super::tracing::enabled()
-                && !loads.any_throws()
                 && !subject_ids.iter().any(Option::is_none)
                 && left_of_record.is_none() =>
         {
@@ -342,7 +339,6 @@ pub(crate) fn write_output<W: ReportWrite>(
                 writer,
                 query_ids,
                 subject_ids,
-                loads,
                 output_format,
                 query_titles,
                 subject_title,
@@ -370,8 +366,7 @@ pub(crate) fn write_tabular(
     // The serial writer writes the reports that a format observer marks row by row, and those
     // with a subject whose lookups do not all find what they ask: such a subject's rows show the
     // values of the last subject found before it, or stop (`report::tabular::TabularRows`), which
-    // a piece that starts after its query's first row does not have. So it writes those of a run in
-    // which some subject's load throws, whose values are of the query that shows it.
+    // a piece that starts after its query's first row does not have.
     let warns = warnings.is_some();
     let pooled = pool
         .filter(|_| probe.is_none())
@@ -399,25 +394,20 @@ struct SubjectRows {
     /// The subjects of the report's HSP lists, by index, each once.
     subjects: Vec<u32>,
     /// The bytes of the fields of each of `subjects` in a row (`TabularLines::subject_bytes`)
-    /// and of the post of the row's lookups where it posts them (`PieceLines::lookup_bytes`);
-    /// the most of its values', where some query's report shows a query's Bioseq for it.
+    /// and of the post of the row's lookups where it posts them (`PieceLines::lookup_bytes`).
     bytes: Vec<usize>,
 }
 
 impl SubjectRows {
-    /// The subjects of `hit_lists`' HSP lists, looked at on `pool`: once for their own values
-    /// (`TabularSubjects::values`, where a query's report shows them), and once for each query
-    /// whose report shows instead the query Bioseq that NCBI's scope finds for the subject
-    /// (`TabularSubjects::seen_at`, `values_for`); `None` where a lookup of the rows of one of
-    /// them does not find what it asks (`SubjectValues::finds_every_lookup`; a subject whose
-    /// values are refused does not), or where some subject's load throws
-    /// (`TabularSubjects::any_throws`). These are the values that each list's rows show
-    /// (`values_for` of the list's query and subject, `TabularLines::write_query_lines`), each
-    /// the same for every query whose report shows a subject's own values, so the answer is
-    /// that of every list's. Where `warns` (the report has warnings, `PieceSink::warns`) and the
-    /// rows look taxids up (`BlastnTabular::names`), each row of a subject posts its lookups
-    /// (`PieceSink::lookups`; every row of a subject found sets it, `sets_subject`), and the
-    /// subject's bytes count them (`PieceLines::lookup_bytes`), so that the estimate grows with
+    /// The subjects of `hit_lists`' HSP lists, looked at on `pool` once each for their values
+    /// (`TabularSubjects::values`); `None` where a lookup of the rows of one of them does not
+    /// find what it asks (`SubjectValues::finds_every_lookup`; a subject whose values are refused
+    /// does not). These are the values that each list's rows show (`values_for` of the list's
+    /// query and subject, `TabularLines::write_query_lines`), the same for every query, so the
+    /// answer is that of every list's. Where `warns` (the report has warnings, `PieceSink::warns`)
+    /// and the rows look taxids up (`BlastnTabular::names`), each row of a subject posts its
+    /// lookups (`PieceSink::lookups`; every row of a subject found sets it, `sets_subject`), and
+    /// the subject's bytes count them (`PieceLines::lookup_bytes`), so that the estimate grows with
     /// the subject's taxids as the posts do.
     fn of(
         pool: &SearchPool<'_>,
@@ -425,44 +415,19 @@ impl SubjectRows {
         hit_lists: &[Option<BlastnHitList>],
         warns: bool,
     ) -> Option<SubjectRows> {
-        if tab.subjects.any_throws() {
-            return None;
-        }
-        // The subjects whose rows show their own values, and the (subject, query) pairs whose
-        // rows show a query's Bioseq (none where no scope finds one, `seen_at`).
-        let (mut own, mut seen) = (Vec::new(), Vec::new());
-        for q_idx in 0..hit_lists.len() {
-            for first in lists_of(hit_lists, q_idx)
-                .iter()
-                .filter_map(|list| list.hsps.first())
-            {
-                match tab.subjects.seen_at(q_idx, first.s_idx as usize) {
-                    Some(_) => seen.push((first.s_idx, Some(q_idx))),
-                    None => own.push(first.s_idx),
-                }
-            }
-        }
-        own.sort_unstable();
-        own.dedup();
-        let mut asks: Vec<(u32, Option<usize>)> =
-            own.into_iter().map(|s_idx| (s_idx, None)).collect();
-        if !seen.is_empty() {
-            asks.append(&mut seen);
-            asks.sort_unstable();
-            asks.dedup();
-        }
+        let mut asks: Vec<u32> = (0..hit_lists.len())
+            .flat_map(|q_idx| lists_of(hit_lists, q_idx))
+            .filter_map(|list| list.hsps.first().map(|hsp| hsp.s_idx))
+            .collect();
+        asks.sort_unstable();
+        asks.dedup();
         let version = report_version();
         let lines = TabularLines::new(tab, &version);
         let (spec, program) = (tab.spec, tab.app.name());
         let posts = warns && tab.names.is_some();
-        let made = map(pool, &asks, &|&(s_idx, seen): &(u32, Option<usize>)| {
-            let values = match seen {
-                Some(q_idx) => tab
-                    .subjects
-                    .values_for(q_idx, s_idx as usize, spec, program),
-                // No load throws (above), so these are the same for every query.
-                None => tab.subjects.values(0, s_idx as usize, spec, program),
-            };
+        let made = map(pool, &asks, &|&s_idx: &u32| {
+            // A subject's values are the same for every query.
+            let values = tab.subjects.values(0, s_idx as usize, spec, program);
             values
                 .ok()
                 .filter(|values| values.finds_every_lookup())
@@ -479,15 +444,9 @@ impl SubjectRows {
             subjects: Vec::new(),
             bytes: Vec::new(),
         };
-        for (&(s_idx, _), bytes) in asks.iter().zip(made) {
-            let bytes = bytes?;
-            match (rows.subjects.last(), rows.bytes.last_mut()) {
-                (Some(&last), Some(most)) if last == s_idx => *most = (*most).max(bytes),
-                _ => {
-                    rows.subjects.push(s_idx);
-                    rows.bytes.push(bytes);
-                }
-            }
+        for (s_idx, bytes) in asks.into_iter().zip(made) {
+            rows.subjects.push(s_idx);
+            rows.bytes.push(bytes?);
         }
         Some(rows)
     }

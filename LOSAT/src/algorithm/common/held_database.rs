@@ -23,6 +23,10 @@
 //!   search stands for a run of its own, as with a fresh opening. In a later query batch of the run
 //!   they do not: there the held database differs from a fresh opening on purpose, as the command
 //!   line writes them once ([`TaxdbRun::begin_search`]);
+//! - a database that took state of another one of its run (deltablast's domain database takes
+//!   `-db`'s) has its own again before it is given back ([`SeqDb::end_sharing`],
+//!   [`TaxdbRun::end_sharing`]), so that its next search starts again what is its own alone, and
+//!   takes `-db`'s anew;
 //! - its name is the opening's: a search of another `-db` value drops what is held and opens its
 //!   own ([`HeldDatabase::hold_for`]). One run searches with one application, one list and one
 //!   mask;
@@ -265,8 +269,9 @@ impl<D: SearchDatabase> HeldDatabase<D> {
     }
 
     /// Takes the database back after its search ([`HeldDatabase::search_opened`]), for the run's
-    /// later searches.
-    fn give_back(&mut self, database: D) {
+    /// later searches. deltablast's domain database comes back where its search ends, without that
+    /// function (`blastp::blast_engine::DeltaRun`).
+    pub(crate) fn give_back(&mut self, database: D) {
         if let Some(opened) = self.opened.as_mut() {
             opened.database = Some(database);
         }

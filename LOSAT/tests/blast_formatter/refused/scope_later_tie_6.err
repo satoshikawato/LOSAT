@@ -1,1 +1,1 @@
-Error: the tabular output formats (6, 7, 10 and 20) of a BLAST archive with a subject id that names no -subject Bioseq of the request, or several are not supported by LOSAT's BLAST_FORMATTER
+Error: the archive does not hold the sequence of gb|AB000007|NMX that was aligned (another sequence, or none, is stored under that id); run the search again with the wanted -outfmt

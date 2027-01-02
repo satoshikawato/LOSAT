@@ -17,70 +17,16 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::Path;
+use std::process::Output;
 
 use crate::library_examples::example_binary;
-
-mod temp_support;
-use temp_support::{empty_home, SYSTEM_WIDE_REGISTRY};
-
-const BIN: &str = env!("CARGO_BIN_EXE_losat");
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "losat-toolkit-dryrun-{name}-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    let inputs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/outfmt11");
-    for name in [
-        "arch_bp_q.faa",
-        "arch_bp_s.faa",
-        "arch_bx_q.fna",
-        "arch_bx_s.faa",
-        "arch_tbn_q.faa",
-        "arch_tbn_s.fna",
-        "arch_tbx_q.fna",
-        "arch_tbx_s.fna",
-    ] {
-        fs::copy(inputs.join(name), dir.join(name)).unwrap();
-    }
-    dir
-}
-
-/// `losat <words>` in `dir` with an environment of NCBI's probes (`env -i PATH HOME`) and `envs`.
-fn run_in(dir: &Path, words: &[&str], envs: &[(&str, &str)]) -> Output {
-    run_binary_in(Path::new(BIN), dir, words, envs)
-}
+use crate::support::temp::SYSTEM_WIDE_REGISTRY;
+use crate::support::toolkit::{inputs_dir, run_binary_in, run_in};
 
 /// `run_in` through the library API: `examples/library_command_line <words>`.
 fn library_in(dir: &Path, words: &[&str], envs: &[(&str, &str)]) -> Output {
     run_binary_in(&example_binary("library_command_line"), dir, words, envs)
-}
-
-/// `run_in` of `binary` (the command line, or the library's example).
-fn run_binary_in(binary: &Path, dir: &Path, words: &[&str], envs: &[(&str, &str)]) -> Output {
-    let mut command = Command::new(binary);
-    command.env_clear().env("PATH", "/usr/bin:/bin");
-    empty_home(&mut command, "/nonexistent");
-    command
-        .envs(envs.iter().copied())
-        .current_dir(dir)
-        .args(words)
-        .stdin(std::process::Stdio::null());
-    // The `--all-features` build's BLASTX diagnostic probe needs its log (as in CI).
-    if let Some(log) = std::env::var_os("LOSAT_BLASTX_WORKER_LOG") {
-        command.env("LOSAT_BLASTX_WORKER_LOG", log);
-    }
-    // An instrumented build (cargo llvm-cov, the nightly coverage jobs) writes its profile where
-    // this names it, in the target directory; without it the profile is a `default_*.profraw` in
-    // `dir`, a file the run would seem to have made.
-    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
-        command.env("LLVM_PROFILE_FILE", profile);
-    }
-    command.output().unwrap()
 }
 
 /// The words of each program's run in the probes (the RPS programs' database is never opened;
@@ -165,7 +111,7 @@ fn words_of<'a>(
 /// entries, make NCBI write `DryRun`'s `Info` post).
 #[test]
 fn a_dry_run_reads_the_arguments_and_runs_nothing() {
-    let dir = scratch("nothing");
+    let dir = inputs_dir("losat-toolkit-dryrun-nothing");
     let before = names(&dir);
     for (index, (program, words)) in RUNS.iter().enumerate() {
         let mut cases: Vec<(Vec<&str>, Vec<(&str, &str)>)> = vec![
@@ -310,14 +256,13 @@ fn a_dry_run_reads_the_arguments_and_runs_nothing() {
             let _ = fs::remove_file(dir.join("o"));
         }
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// NCBI BLAST+ 2.17.0 (probe `dry_log`): the `-logfile` file is made as without `-dryrun`, and
 /// stays empty.
 #[test]
 fn a_dry_run_makes_the_logfile() {
-    let dir = scratch("log");
+    let dir = inputs_dir("losat-toolkit-dryrun-log");
     for (program, words) in RUNS {
         let run = run_in(
             &dir,
@@ -352,7 +297,6 @@ fn a_dry_run_makes_the_logfile() {
         );
         fs::remove_file(dir.join("log.txt")).unwrap();
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// NCBI BLAST+ 2.17.0 (probes `dry_argerr`, `dry_unk`, `dry_badtask`, `dry_incompat`,
@@ -362,7 +306,7 @@ fn a_dry_run_makes_the_logfile() {
 /// LOSAT too: every program's reader is NCBI's (line RG item K4i).
 #[test]
 fn argument_errors_are_reported_as_without_dryrun() {
-    let dir = scratch("argerr");
+    let dir = inputs_dir("losat-toolkit-dryrun-argerr");
     for (program, words) in RUNS {
         let mut errors: Vec<&[&str]> =
             vec![&["-bogus"], &["-outfmt", "6", "-outfmt", "6"], &["word"]];
@@ -443,7 +387,6 @@ fn argument_errors_are_reported_as_without_dryrun() {
         &[],
     );
     assert_eq!(dry.status.code(), Some(1), "{dry:?}");
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// NCBI's text in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
@@ -458,7 +401,7 @@ fn section_report() -> String {
 /// as without `-dryrun`.
 #[test]
 fn the_configuration_help_and_version_come_as_without_dryrun() {
-    let dir = scratch("conf");
+    let dir = inputs_dir("losat-toolkit-dryrun-conf");
     // The library's run of `words`: the command line's failure `cli` (exit status 1).
     let library_fails_as = |words: &[&str], cli: &Output| {
         let library = library_in(&dir, words, &[]);
@@ -544,7 +487,6 @@ fn the_configuration_help_and_version_come_as_without_dryrun() {
             );
         }
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// NCBI BLAST+ 2.17.0 (E1b probes `makeblastdb.taxid_hex` and `makeblastdb.taxid_16`, and the
@@ -552,7 +494,7 @@ fn the_configuration_help_and_version_come_as_without_dryrun() {
 /// is 16 (every file of the database the same bytes as with `-taxid 16`).
 #[test]
 fn a_hexadecimal_taxid_is_the_same_taxid() {
-    let dir = scratch("taxid");
+    let dir = inputs_dir("losat-toolkit-dryrun-taxid");
     // One database name in two directories: the LMDB file holds the name.
     for (sub, taxid) in [("hex", "0x10"), ("dec", "16")] {
         fs::create_dir_all(dir.join(sub)).unwrap();
@@ -587,5 +529,4 @@ fn a_hexadecimal_taxid_is_the_same_taxid() {
             "{file}"
         );
     }
-    let _ = fs::remove_dir_all(&dir);
 }

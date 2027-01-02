@@ -1,5 +1,6 @@
 use super::*;
 use crate::common::Hit;
+use crate::utils::random_tests::Random;
 
 fn hsp(q_idx: u32, s_idx: u32, raw_score: i32, e_value: f64, offset: usize) -> TblastxHsp {
     TblastxHsp {
@@ -52,19 +53,13 @@ fn rows_keep_the_seqalign_identities_of_their_hsps() {
         &hits,
         Some(&identities),
         &queries,
-        &subjects,
         SubjectLetters::Records(&subjects),
-        Default::default(),
         &[TblastxQueryStats::default()],
         &code,
         &code,
         &placements,
         &[],
-        (
-            &placements,
-            crate::blastinput::seq_range::KeptSearched::none(),
-        ),
-        Default::default,
+        &placements,
         None,
     );
     let counts: Vec<(usize, i64)> = rows
@@ -101,15 +96,7 @@ fn display_table_gives_the_residues_of_the_scan() {
         );
     }
     let letters = b"ACGTUNXRYMKSWBDHVacgtunxry-*";
-    let mut state = 0x9e37_79b9_7f4a_7c15u64;
-    let sequence: Vec<u8> = (0..61)
-        .map(|_| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            letters[(state % letters.len() as u64) as usize]
-        })
-        .collect();
+    let sequence = Random::xorshift(0x9e37_79b9_7f4a_7c15).picks(letters, 61);
     let mut codes = 0;
     for id in 0..=255u8 {
         let Ok(code) = GeneticCode::try_from_id(id) else {
@@ -195,17 +182,11 @@ fn engine_counts_read_the_hard_masked_letters() {
     let query = b"GCT".repeat(10);
     let shown = Arc::new(PackedNucleotide::from_subject_letters(&subject).expect("letters"));
     let engine = Arc::new(mask_nucleotide_store(&shown, &[(0, 2)]));
-    let stores = [ReportedStore {
-        shown,
-        engine,
-        held: false,
-    }];
+    let stores = [ReportedStore { shown, engine }];
     let lengths = [subject.len() as u32];
     let subjects = SubjectLetters::Database {
         lengths: &lengths,
-        own_lengths: &[],
         stores: &stores,
-        bioseqs: &[],
     };
     let records = [FastaRecord::new("q", b"q", &query)];
     let mut hsp = hsp(0, 0, 10, 1.0, 0);
@@ -309,103 +290,6 @@ fn displayed_counts_equal_the_counts_of_the_rows() {
     }
     // Not all identities, and some positives that are not identities.
     assert!(mismatched > 0 && positive > 0, "{mismatched} {positive}");
-}
-
-// The rows are ASCII letters (uppercase and the lowercase of the masks): the String keeps
-// the row; any other byte gives the text of `from_utf8_lossy`.
-// Line RG item X7-2b (`found_rows_into`): the subject row of a sequence whose Bioseq the scope
-// finds as a query is the translation of that query's letters over the HSP's subject range, as
-// the rows of the sequence's own letters where they are the same; past the found query's end a
-// plus-strand codon shows the gap character and a minus-strand slice reads nothing.
-#[test]
-fn found_rows_translate_the_found_query_letters() {
-    let (query_code, db_code) = (GeneticCode::from_id(1), GeneticCode::from_id(4));
-    let subject: Vec<u8> = (0..120u32)
-        .map(|i| b"ACGTACGTRYNACGT"[(i * 7 + i / 5) as usize % 15])
-        .collect();
-    let query: Vec<u8> = (0..120u32)
-        .map(|i| b"ACGTACGTN"[(i * 11 + i / 4) as usize % 9])
-        .collect();
-    let records = [FastaRecord::new("s", b"s", &subject)];
-    let letters = SubjectLetters::Records(&records);
-    // An HSP of 10 residues at `offset` of `frame`, in the record coordinates of the 120 bases.
-    let placed = |frame: i8, offset: usize| {
-        let mut hsp = hsp(0, 0, 10, 1.0, 0);
-        hsp.subject_frame = frame;
-        hsp.hit.sort_subject_offset = offset;
-        hsp.hit.sort_subject_end = offset + 10;
-        let first = 3 * offset + usize::from(frame.unsigned_abs()) - 1;
-        let (low, high) = if frame > 0 {
-            (first, first + 30)
-        } else {
-            (120 - first - 30, 120 - first)
-        };
-        (hsp.hit.s_start, hsp.hit.s_end) = if frame > 0 {
-            (low + 1, high)
-        } else {
-            (high, low + 1)
-        };
-        hsp
-    };
-    let mut window = Vec::new();
-    let (mut rows, mut found) = ((Vec::new(), Vec::new()), (Vec::new(), Vec::new()));
-    for frame in [1i8, 2, 3, -1, -2, -3] {
-        for offset in [0, 13, 29] {
-            let hsp = placed(frame, offset);
-            letters.rows_into(
-                &hsp,
-                &query,
-                &query_code,
-                &db_code,
-                &mut window,
-                &mut rows.0,
-                &mut rows.1,
-            );
-            found_rows_into(
-                &hsp,
-                &query,
-                &subject,
-                &query_code,
-                &db_code,
-                &mut found.0,
-                &mut found.1,
-            );
-            assert_eq!(found, rows, "frame {frame} offset {offset}");
-        }
-    }
-    // A found query of the first 100 bases.
-    let short = &subject[..100];
-    for (frame, offset, kept) in [(1i8, 29, 4), (-1, 0, 0), (-1, 29, 10)] {
-        let hsp = placed(frame, offset);
-        letters.rows_into(
-            &hsp,
-            &query,
-            &query_code,
-            &db_code,
-            &mut window,
-            &mut rows.0,
-            &mut rows.1,
-        );
-        found_rows_into(
-            &hsp,
-            &query,
-            short,
-            &query_code,
-            &db_code,
-            &mut found.0,
-            &mut found.1,
-        );
-        assert_eq!(found.0, rows.0, "frame {frame} offset {offset}");
-        assert_eq!(
-            found.1[..kept],
-            rows.1[..kept],
-            "frame {frame} offset {offset}"
-        );
-        assert!(
-            found.1[kept..].iter().all(|&residue| residue == b'-'),
-            "frame {frame} offset {offset}"
-        );
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_filter.c:925-931: a minus-frame run starts one
@@ -535,13 +419,8 @@ fn lowercase_query_row_full_scan(
 fn mask_seek_lowercases_the_letters_of_the_full_scan() {
     // Ranges in any order, overlapping, empty (start after end) or outside the row, on rows
     // of both frame signs, of a residue for each codon of their range (TBLASTX's rows).
-    let mut state = 0x2545_f491_4f6c_dd1du64;
-    let mut next = |bound: i32| -> i32 {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        (state % bound as u64) as i32
-    };
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
+    let mut next = |bound: i32| random.below(bound);
     // One `HspMasks` for every row, as the rows' builders keep one.
     let mut row_masks = crate::report::query_anchored::HspMasks::default();
     for _ in 0..2000 {
@@ -832,103 +711,4 @@ fn only_a_field_list_a_delimiter_and_10_and_20_take_the_shared_writer() {
             other => panic!("{outfmt}: {other:?}"),
         }
     }
-}
-
-/// Line RG item X7-2h, review RV2H-1 F2: each format's writer answers alone whether it translates
-/// the found query's rows (`translates_found_rows`): the tables that read the rows and BLAST XML,
-/// XML2 and JSON; not the pairwise and query-anchored reports, a table without a row field, the
-/// organism report, the Seq-annots, the archive (of a `-db` or a `-subject` search) or SAM.
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908,970-986
-// The tables that read the alignment's rows, where a found query's Bioseq that ends inside a
-// plus-strand HSP throws (probe `x72b/txprobe11` `own.*`: default 6 and 7, `sseq`, `pident`,
-// `nident`, `qseq` throw; `qstart`, `length gaps`, `sframe` and the organism report do not).
-#[test]
-fn each_formats_writer_says_whether_it_translates_the_found_querys_rows() {
-    for (outfmt, translates) in [
-        ("6", true),
-        ("7", true),
-        ("10", true),
-        ("20 qseqid sseqid pident", true),
-        ("6 qseqid sseqid pident", true),
-        ("6 qseqid sseqid sseq", true),
-        ("6 qseqid sseqid qseq", true),
-        ("6 qseqid sseqid nident", true),
-        ("6 qseqid sseqid nident qstart", true),
-        ("6 qseqid sseqid btop", true),
-        ("6 qseqid sseqid positive ppos mismatch", true),
-        ("5", true),
-        ("13", true),
-        ("14", true),
-        ("15", true),
-        ("16", true),
-        ("6 qseqid sseqid qstart qend sstart send", false),
-        ("6 qseqid sseqid length gaps", false),
-        ("6 qseqid sseqid sframe", false),
-        ("6 qseqid sseqid stitle slen evalue", false),
-        ("18", false),
-        ("0", false),
-        ("1", false),
-        ("8", false),
-        ("9", false),
-        ("11", false),
-        ("17", false),
-    ] {
-        for subject_records in [false, true] {
-            assert_eq!(
-                translates_found_rows(&output_format(outfmt).found_writer(subject_records)),
-                translates,
-                "{outfmt} (-subject {subject_records})"
-            );
-        }
-    }
-}
-
-/// The formats whose reports make a title for a `-subject` record without one.
-#[test]
-fn the_formats_that_make_titles_are_pinned() {
-    for number in (0..=18).chain([20]) {
-        let writer = output_format(number.to_string()).found_writer(true);
-        assert_eq!(
-            writer.makes_titles(),
-            matches!(number, 0..=5 | 13..=16 | 18),
-            "{number}"
-        );
-    }
-}
-
-/// Line RG-XT item X7-6: a `-subject` search's finds are read by the subject index, a `-db`
-/// search's by the reported sequence's ordinal id (`FoundIds::of_pair`); none where none is noted.
-#[test]
-fn found_ids_read_a_subject_search_by_subject_index() {
-    use crate::report::pairwise::ReportedFinds;
-    use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
-    let mut seen = FoundShown::default();
-    let record = QueryRecordRef {
-        believed: None,
-        local_id: "Query_1",
-        title: b"query one",
-        length: 179,
-        letters: &[],
-        source: None,
-    };
-    seen.note_generated((0, 2), Some(record), false);
-    let subjects = FoundIds::of(ReportedFinds::new(seen.numbered_from(0), None, &[]));
-    assert!(subjects.any());
-    assert_eq!(subjects.of_pair(0, 2).map(FoundBioseq::length), Some(179));
-    assert!(subjects.of_pair(0, 1).is_none());
-    assert!(subjects.of_pair(1, 2).is_none());
-    let database = FoundIds::of(ReportedFinds::new(
-        seen.numbered_from(0),
-        Some(&[5, 9, 2]),
-        &[],
-    ));
-    assert_eq!(database.of_pair(0, 2).map(FoundBioseq::length), Some(179));
-    assert!(database.of_pair(0, 0).is_none());
-    assert!(database.of_pair(0, 3).is_none());
-    assert!(!FoundIds::of(ReportedFinds::new(
-        FoundShown::default().numbered_from(0),
-        None,
-        &[]
-    ))
-    .any());
 }

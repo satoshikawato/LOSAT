@@ -14,6 +14,7 @@ use super::header::{decode_defline_set, decode_defline_taxids, holds_a_seqid};
 use super::index::IndexFile;
 use super::*;
 use crate::core::blast_encoding::{encode_iupac_to_blastna, iupacna_to_ncbi4na};
+use crate::utils::random_tests::Random;
 use crate::utils::test_dir::ncbi_dir;
 
 /// NCBIstdaa: the residue at position `i` has the code `i`
@@ -1795,15 +1796,8 @@ fn a_large_file_of_distinct_keys_is_read_without_a_search_per_line() {
 #[test]
 fn a_file_of_random_bytes_as_an_alias_file_names_no_database() {
     let dir = temp_dir("alias-random");
-    let mut state = 0x2545_f491_4f6c_dd1du64;
-    let bytes: Vec<u8> = (0..65_536)
-        .map(|_| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            (state >> 24) as u8
-        })
-        .collect();
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
+    let bytes: Vec<u8> = (0..65_536).map(|_| (random.next() >> 24) as u8).collect();
     let bytes: Vec<u8> = [b"#\x00\r".as_slice(), &bytes].concat();
     std::fs::write(dir.join("junk.nal"), &bytes).unwrap();
     let name = dir.join("junk");
@@ -4314,10 +4308,8 @@ fn open_probe() {
 // at `isam::index_exists`): `IndexExists` is `CFile::Exists` of both files, `IsFile`.
 /// Review 4 of line DBID loadord, H1: a directory in place of a file of a version 4 volume's
 /// string ISAM (`.psi`, `.psd`) or PIG ISAM (`.ppi`, `.ppd`) is no ISAM, as NCBI's `IndexExists`
-/// says: the lookup finds nothing in the volume, with no error, and the search's gate
-/// (`isams_may_fail_to_open`, which asks the lookup's own open) says that no lookup can stop on
-/// it. An index file that is a regular file and does not open (mode 000) is NCBI's `Could not
-/// open input file` at the lookup, and the gate says so.
+/// says: the lookup finds nothing in the volume, with no error. An index file that is a regular
+/// file and does not open (mode 000) is NCBI's `Could not open input file` at the lookup.
 #[test]
 fn a_directory_in_place_of_an_isam_file_is_no_isam() {
     use super::damaged_files_tests::{copy_fixtures, name};
@@ -4341,7 +4333,6 @@ fn a_directory_in_place_of_an_isam_file_is_no_isam() {
     let intact = TempDir::unique("damaged-isamdir");
     copy_fixtures(&intact, &source, &["pmg"]);
     let db = SeqDb::open(&name(&intact, "pmg"), SeqType::Protein).unwrap();
-    assert!(!db.isams_may_fail_to_open());
     assert_eq!(lookups(&db), (Ok(vec![0]), Ok(Some(Some(0)))));
     for ext in ["psi", "psd", "ppi", "ppd"] {
         let dir = TempDir::unique("damaged-isamdir");
@@ -4351,7 +4342,6 @@ fn a_directory_in_place_of_an_isam_file_is_no_isam() {
         std::fs::create_dir(&file).unwrap();
         std::fs::write(file.join("placeholder"), b"").unwrap();
         let db = SeqDb::open(&name(&dir, "pmg"), SeqType::Protein).unwrap();
-        assert!(!db.isams_may_fail_to_open(), "{ext}");
         let (string, pig) = lookups(&db);
         if ext.starts_with("ps") {
             assert_eq!((string, pig), (Ok(Vec::new()), Ok(Some(Some(0)))), "{ext}");
@@ -4372,7 +4362,6 @@ fn a_directory_in_place_of_an_isam_file_is_no_isam() {
             continue;
         }
         let db = SeqDb::open(&name(&dir, "pmg"), SeqType::Protein).unwrap();
-        assert!(db.isams_may_fail_to_open(), "{ext}");
         let (string, pig) = lookups(&db);
         let failed = if ext == "psi" {
             string.unwrap_err()

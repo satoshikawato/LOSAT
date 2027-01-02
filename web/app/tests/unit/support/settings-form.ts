@@ -1,22 +1,16 @@
 // One search form for the tests of settings files and "Edit Search" (line WPUB, S15B): the draft with the data layer, the
 // coordinator (so that its runs are the real snapshots) and SearchSettingsFiles, on the fake engine.
-import { sha256Hex } from 'losat';
 import type { InputRole, RegistryFile, StrategyFile } from 'losat/domain';
 import type { EngineRunRequest, StartResult, ValidationResult } from 'losat/ports';
 import { expect } from 'vitest';
-import { Coordinator } from '../../../src/application/coordinator';
-import { SearchDraft, type DraftSource } from '../../../src/application/draft';
+import type { DraftSource } from '../../../src/application/draft';
 import { isToolRun } from '../../../src/application/run-kept';
 import { SearchSettingsFiles } from '../../../src/application/search-settings';
 import type { RunSnapshot } from '../../../src/domain/run';
-import { DataService } from '../../../src/infra/data/data-service';
-import { MemoryBlockStore } from '../../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../../src/infra/fake/fake-engine';
-import { FakeAccessionFetcher } from '../../../src/infra/fake/fake-fetcher';
-import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../../src/infra/fake/fake-fasta';
 import type { DatabaseMemory, DatabaseSlot, RememberedDatabase } from '../../../src/ports/db-memory';
-import { NodeInflater } from './node-inflater';
 import { runEnd } from './run-end';
+import { testCoordinator, testData, testDraft } from './services';
 
 export interface SettingsFormOptions {
   /** `file`: the file of the argv's -conffile or -import_search_strategy that the form gives the engine, if it does. */
@@ -30,16 +24,7 @@ export interface SettingsFormOptions {
 }
 
 export function settingsForm(options: SettingsFormOptions = {}) {
-  let token = 0;
-  const data = new DataService({
-    session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-    scanner: new FakeScanner(),
-    inflater: new NodeInflater(),
-    checker: new FakeInputChecker(),
-    letters: new FakeLetterReader(),
-    digest: sha256Hex,
-    newToken: () => `token-${++token}`,
-  });
+  const data = testData();
   const engine = new FakeEngine();
   const validated: Array<readonly string[]> = [];
   const validate = engine.validate.bind(engine);
@@ -55,15 +40,7 @@ export function settingsForm(options: SettingsFormOptions = {}) {
     engineRuns.push(request);
     return run(request, output, onPhase);
   };
-  let id = 0;
-  const coordinator = new Coordinator({
-    engine,
-    data,
-    downloader: { save: () => undefined },
-    now: () => 1_700_000_000_000,
-    newRunId: () => `run-${++id}`,
-    digest: sha256Hex,
-  });
+  const coordinator = testCoordinator({ engine, data, now: () => 1_700_000_000_000 });
   const remembered: Partial<Record<DatabaseSlot, RememberedDatabase>> = {};
   const databaseMemory: DatabaseMemory = {
     read: (slot) => remembered[slot],
@@ -72,17 +49,7 @@ export function settingsForm(options: SettingsFormOptions = {}) {
       else remembered[slot] = value;
     },
   };
-  const draft = new SearchDraft({
-    engine,
-    data,
-    enqueueAll: (requests, signal) => coordinator.enqueueAll(requests, signal),
-    runInput: (revisionIds) => coordinator.runInput(revisionIds),
-    digest: sha256Hex,
-    fetcher: new FakeAccessionFetcher(),
-    databaseMemory,
-    now: () => 0,
-    debounceMs: 0,
-  });
+  const draft = testDraft({ engine, data, coordinator, databaseMemory });
   const saved: Array<{ readonly name: string; readonly bytes: Uint8Array; readonly mime: string }> = [];
   const files = new SearchSettingsFiles({
     draft,

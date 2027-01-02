@@ -129,66 +129,31 @@ pub(crate) struct RequestPolicy {
 /// `SubjectFinds::archived` (the record's subject index, the query's number in the scope, which is
 /// its input record's) and the input records `R` that hold those queries (the readers' records,
 /// BLASTX's own: `RequestRecord`). The default holds none (an ordinary run, `-db`).
-pub(crate) struct FoundQueries<'a, R = crate::blastinput::fasta_reader::FastaRecord> {
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FoundQueries<'a> {
     pub archived: &'a [(u32, usize)],
-    pub records: FoundRecords<'a, R>,
+    pub records: FoundRecords<'a>,
 }
 
-impl<R> Clone for FoundQueries<'_, R> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
+/// The input records that hold the queries of `FoundQueries::archived`, by their numbers: the
+/// input records from the number `.1` on (a run's, a call's or a batch's).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FoundRecords<'a>(
+    pub &'a [crate::blastinput::fasta_reader::FastaRecord],
+    pub usize,
+);
 
-impl<R> Copy for FoundQueries<'_, R> {}
-
-impl<R> Default for FoundQueries<'_, R> {
-    fn default() -> Self {
-        FoundQueries {
-            archived: &[],
-            records: FoundRecords::default(),
-        }
-    }
-}
-
-/// The input records that hold the queries of `FoundQueries::archived`, by their numbers.
-pub(crate) enum FoundRecords<'a, R = crate::blastinput::fasta_reader::FastaRecord> {
-    /// The input records from the number `.1` on (a run's, a call's or a batch's).
-    From(&'a [R], usize),
-    /// Input records kept apart, by number ascending (BLASTN's records of the batches taken out of
-    /// a store that a later batch's finds read, `TakenFindRecords::related`; BLASTX's of the run's
-    /// first batch, `SubjectRecords::archived_queries`).
-    Kept(&'a [(usize, R)]),
-}
-
-impl<R> Clone for FoundRecords<'_, R> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<R> Copy for FoundRecords<'_, R> {}
-
-impl<R> Default for FoundRecords<'_, R> {
-    fn default() -> Self {
-        FoundRecords::From(&[], 0)
-    }
-}
-
-impl<'a, R> FoundRecords<'a, R> {
+impl<'a> FoundRecords<'a> {
     /// The input record numbered `item`, `None` where these records do not hold it.
-    pub(crate) fn get(self, item: usize) -> Option<&'a R> {
-        match self {
-            FoundRecords::From(records, first) => records.get(item.checked_sub(first)?),
-            FoundRecords::Kept(kept) => kept
-                .binary_search_by_key(&item, |&(at, _)| at)
-                .ok()
-                .map(|at| &kept[at].1),
-        }
+    pub(crate) fn get(
+        self,
+        item: usize,
+    ) -> Option<&'a crate::blastinput::fasta_reader::FastaRecord> {
+        self.0.get(item.checked_sub(self.1)?)
     }
 }
 
-impl<'a, R: RequestRecord + 'a> FoundQueries<'a, R> {
+impl<'a> FoundQueries<'a> {
     /// `requests` with the found queries' Bioseqs in their records' places.
     pub(crate) fn requests(self, requests: RunRequests<'a>) -> RunRequests<'a> {
         requests.with_found(self.archived, |item| self.records.get(item))

@@ -126,7 +126,7 @@ pub(super) fn write_epilog_warning(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
 /// The fields that make `SetFields` read the alignment (`SetCounts`) whatever the engine's count
 /// of identities; `nident` does in NCBI only when that count is above 0, in LOSAT always
-/// (`TabularSpec::shows_counts`) but for a holder's letters (`TabularSpec::keeps_engine_count`).
+/// (`TabularSpec::shows_counts`).
 const COUNTS_FIELDS: [TabularField; 16] = [
     TabularField::QueryStart,
     TabularField::QueryEnd,
@@ -204,45 +204,16 @@ impl SubjectValues<'_> {
     }
 }
 
-/// The values of the subject `subject` (rank or index `oid`) of a report of `shown`, in the
-/// report of the reader batch's query `query`; `slen` is the length of the record, also with
-/// `-subject_loc`. The `sall*` of a record are made only for a report that shows them
-/// (`all_deflines`, `TabularNeeds::all_deflines`). A database sequence that NCBI's scope finds as
-/// a query of its batch shows that query's Bioseq (`ReportedSubjects::seen_of`,
-/// `report::query_bioseq`): the query's ids, no title (`N/A`), the query record's length, no
-/// taxonomy.
+/// The values of the subject `subject` (rank or index `oid`) of a report of `shown`; `slen` is the
+/// length of the record, also with `-subject_loc`. The `sall*` of a record are made only for a
+/// report that shows them (`all_deflines`, `TabularNeeds::all_deflines`).
 fn subject_values<'a>(
     shown: &'a ShownSubjects<'_>,
     subject: &'a FastaRecord,
-    (oid, query): (usize, usize),
+    oid: usize,
     no_taxonomy: &'a TabularTaxonomy,
     all_deflines: bool,
 ) -> SubjectValues<'a> {
-    let found = match shown {
-        ShownSubjects::Database { reported, .. } => reported.seen_of(query, oid),
-        // A `-subject` record that the scope finds as a query of its batch (line RG-XT item X7-6).
-        ShownSubjects::Fasta { seen, .. } => {
-            u32::try_from(oid).ok().and_then(|oid| seen.of(query, oid))
-        }
-    };
-    if let Some(bioseq) = found {
-        let [id, accession, accession_version] = bioseq.tabular_ids();
-        return SubjectValues {
-            id: std::borrow::Cow::Borrowed(id.as_slice()),
-            accession: accession.as_slice(),
-            accession_version: accession_version.as_slice(),
-            gi: bioseq.gi(),
-            all_ids: if all_deflines {
-                std::borrow::Cow::Borrowed(bioseq.all_ids())
-            } else {
-                std::borrow::Cow::Borrowed(&[])
-            },
-            titles: None,
-            length: bioseq.length(),
-            taxonomy: no_taxonomy,
-            failed: None,
-        };
-    }
     match shown {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:560-565
         // A FASTA subject has no definition lines: its `sall*` are its own ids (the first
@@ -311,28 +282,6 @@ fn subject_values<'a>(
         // A database sequence: the default report's ids (`ReportedSubjects::tabular_ids`), with
         // parsed Seq-ids the ids and titles of each definition line, else its one stored title.
         ShownSubjects::Database { reported, .. } => {
-            // A subject whose load throws where the query's batch has its prefetch off
-            // (`report::db_subject::HitLoads::thrown`): NCBI reads none of its own values.
-            if let (Some(exception), Some(parsed)) =
-                (reported.loads().thrown(oid), reported.parsed_subject(oid))
-            {
-                return SubjectValues {
-                    id: std::borrow::Cow::Borrowed(&[]),
-                    accession: &[],
-                    accession_version: &[],
-                    gi: 0,
-                    all_ids: std::borrow::Cow::Borrowed(&[]),
-                    titles: None,
-                    // No domain database in blastx's scope.
-                    length: parsed.thrown_length(subject.placement().length, None),
-                    taxonomy: no_taxonomy,
-                    failed: Some(FailedValues::thrown(
-                        parsed,
-                        exception,
-                        parsed.throw_keeps_length(),
-                    )),
-                };
-            }
             // No ids where the lookup fails (`ReportedSubjects::tabular_ids`).
             let found = reported.tabular_ids(oid);
             let [id, accession, accession_version] = found.unwrap_or([""; 3]);
@@ -620,13 +569,8 @@ pub(super) fn write_blastx_tabular(
                         continue;
                     }
                     let subject = &subjects[list.oid];
-                    let values = subject_values(
-                        shown,
-                        subject,
-                        (list.oid, batch.query_ordinal + qidx),
-                        &no_taxonomy,
-                        needs.all_deflines,
-                    );
+                    let values =
+                        subject_values(shown, subject, list.oid, &no_taxonomy, needs.all_deflines);
                     // The subject's Seq-loc as its Seq-align shows it (`SubjectLoc::of_list`).
                     let loc = loc.of_list(list, options.gapped);
                     // The subject's `qcovhsp` rule: its rows only divide.
@@ -716,7 +660,7 @@ pub(super) fn write_blastx_tabular(
                         Some(kept) if table.fails(&tabular_subject) => Some(subject_values(
                             shown,
                             &subjects[kept],
-                            (kept, batch.query_ordinal + qidx),
+                            kept,
                             &no_taxonomy,
                             needs.all_deflines,
                         )),
@@ -944,14 +888,6 @@ pub(super) fn write_blastx_tabular(
                             };
                             (row, &tabular_query, &tabular_subject)
                         };
-                        // Another record's letters are not counted where NCBI counts none.
-                        let row = if spec
-                            .keeps_engine_count(row.engine_ident, || shown.reads_holder(list.oid))
-                        {
-                            row.closed()
-                        } else {
-                            row
-                        };
                         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1102-1108
                         // One printed row is one HSP; the probe marks it without changing it.
                         if let Some(probe) = probe.as_deref_mut() {
@@ -1075,7 +1011,7 @@ fn write_blastx_tax_report(
     // RPSTBLASTN's merged lists of several volumes are read whole (`BatchResults::shown_lists`
     // is the cut of the other reports).
     let repeats = crate::blastinput::query_batch::repeat_slice_from(query_scopes);
-    let tax_queries: Vec<TaxQuery<'_>> = batches
+    let mut tax_queries: Vec<TaxQuery<'_>> = batches
         .iter()
         .flat_map(|batch| {
             batch.queries.iter().enumerate().map(move |(qidx, lists)| {
@@ -1121,6 +1057,9 @@ fn write_blastx_tax_report(
         ShownSubjects::Fasta { parsed, .. } => &parsed.subjects,
         ShownSubjects::Database { reported, .. } => reported.parsed(),
     };
+    // The copies of a database record that follow each other are one hit, with the names of the one
+    // that NCBI's lookup gives first.
+    crate::report::tax_report::name_joined_hits(&mut tax_queries, parsed);
     let plain = |s_idx: usize| match shown {
         ShownSubjects::Fasta { .. } => TaxPlain::Record {
             local_id: subjects[s_idx].internal_id.as_bytes(),
@@ -1147,33 +1086,17 @@ fn write_blastx_tax_report(
         ShownSubjects::Database { reported, .. } => reported.tabular_names(),
         ShownSubjects::Fasta { .. } => subject_names.as_ref(),
     };
-    let loads = match shown {
-        ShownSubjects::Database { reported, .. } => Some(reported.loads()),
-        ShownSubjects::Fasta { .. } => None,
-    };
-    // A database sequence that the scope finds as a query of its batch: the query's line
-    // (`ReportedSubjects::seen_of`, by the query of the reader batch).
-    let ordinals: Vec<usize> = batches
-        .iter()
-        .flat_map(|batch| (0..batch.queries.len()).map(move |qidx| batch.query_ordinal + qidx))
-        .collect();
-    let seen = |q_idx: usize, s_idx: usize| match shown {
-        ShownSubjects::Database { reported, .. } => reported.seen_of(*ordinals.get(q_idx)?, s_idx),
-        ShownSubjects::Fasta { seen, .. } => {
-            seen.of(*ordinals.get(q_idx)?, u32::try_from(s_idx).ok()?)
-        }
-    };
     let report = report_batch(
         &tax_queries,
         parsed,
         plain,
         true,
-        loads,
+        None,
         names,
         program,
         Some(options.app_name()),
         options.is_html,
-        Some(&seen),
+        None,
         &[],
         None,
     )?;

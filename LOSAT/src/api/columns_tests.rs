@@ -351,30 +351,38 @@ fn a_tab_in_an_id_or_a_title_moves_no_value() {
     }
 }
 
-/// A database sequence that has the generated id of the query is shown as the query: every id of
-/// it is then the first word of the query's title, which may hold a tab.
+/// In PSI-BLAST, a database sequence that has the generated id of the query is shown as the query:
+/// every id of it is then the first word of the query's title, which may hold a tab. BLASTP shows
+/// it as itself (PD-LOSAT-NCBI-DEFECTS #2709), as NCBI BLAST+ 2.17.0 does where the sequence has
+/// another id (`lcl|Zuery_1` in a copy of the database, 2027-01-02: that id in both fields).
 #[test]
 fn a_tab_of_a_query_shown_as_the_subject_moves_no_value() {
     let bytes = std::fs::read("tests/db_search/of1/qid_q1.fa").unwrap();
     let read = read_fasta(Program::Blastp, Role::Query, &bytes).unwrap();
     let query = [FastaRecord::new("Query_1", b"q\tr one", read[0].seq())];
-    let search = validate(Program::Blastp, &[]).unwrap();
     let inputs = Inputs::database(&query, "tests/db_search/of1/qid");
-    let whole = run_collect(&search, inputs, &["6 sallseqid"]).unwrap();
-    assert!(whole.reports[0].bytes.starts_with(b"q\tr\n"));
-    for names in [
-        &["sallseqid"][..],
-        &["sallacc"],
-        &["sallseqid", "staxid", "qcovs"],
-        &["sallseqid", "qseqid", "sallacc"],
+    for (program, shown) in [
+        (Program::Psiblast, &b"q\tr"[..]),
+        (Program::Blastp, &b"Query_1"[..]),
     ] {
-        let mut batches = run_batches(&search, inputs)
-            .unwrap()
-            .with_columns(Columns::parse(names).unwrap());
-        assert!(!batches.next().unwrap().unwrap().hsps.is_empty());
-        let values = batches.take_columns().unwrap();
-        for name in names.iter().filter(|name| name.starts_with("sall")) {
-            assert_eq!(text(name, &values)[0], b"q\tr", "{names:?} {name}");
+        let search = validate(program, &[]).unwrap();
+        let whole = run_collect(&search, inputs, &["6 sallseqid"]).unwrap();
+        let first = whole.reports[0].bytes.split(|&byte| byte == b'\n').next();
+        assert_eq!(first, Some(shown), "{program}");
+        for names in [
+            &["sallseqid"][..],
+            &["sallacc"],
+            &["sallseqid", "staxid", "qcovs"],
+            &["sallseqid", "qseqid", "sallacc"],
+        ] {
+            let mut batches = run_batches(&search, inputs)
+                .unwrap()
+                .with_columns(Columns::parse(names).unwrap());
+            assert!(!batches.next().unwrap().unwrap().hsps.is_empty());
+            let values = batches.take_columns().unwrap();
+            for name in names.iter().filter(|name| name.starts_with("sall")) {
+                assert_eq!(text(name, &values)[0], shown, "{program} {names:?} {name}");
+            }
         }
     }
 }
@@ -470,4 +478,60 @@ fn a_dry_run_has_columns_without_values() {
     );
     assert!(batches.next().is_none());
     assert!(batches.take_columns().is_none());
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-378
+/// deltablast's round 1 begins every result of a query batch before the rows of the first
+/// (`FormatObserver::round_result`): each value stands at the record of its own row, in the order
+/// of the records.
+#[test]
+fn the_rows_of_results_that_began_before_go_to_their_own_records() {
+    struct Results(crate::api::parts::Parts);
+    impl FormatObserver for Results {
+        fn hsp_begin(&mut self, _format: usize, _hsp: HspIndex) {}
+        fn hsp_end(&mut self, _format: usize, _hsp: HspIndex) {}
+        fn round_begin(&mut self, query: usize, round: u32, subject: usize) {
+            self.0.round_begin(query, round, subject);
+        }
+        fn round_result(&mut self, query: usize, round: u32, subject: usize) {
+            self.0.round_result(query, round, subject);
+        }
+    }
+    let record = FastaRecord::new("Query_1", b"q", PROTEIN);
+    let report = report_of(&["sskingdom"], Program::Blastp, &record, None);
+    let columns = Columns::parse(["sskingdom"]).unwrap();
+    let cut = |lengths: &[(usize, usize)]| {
+        let mut writers = report.writers();
+        let mut rows = RowRanges::new(&writers);
+        let mut results = Results(crate::api::parts::Parts::new(false));
+        let mut observer = ColumnObserver {
+            batch: &mut results,
+            part: |results| results.0.current(),
+            rows: &mut rows,
+        };
+        let mut write = |observer: &mut ColumnObserver<'_, Results>, values: &[&str]| {
+            for (hsp, value) in values.iter().enumerate() {
+                observer.hsp_begin(0, hsp);
+                let row = format!("q\ts\t1\t2\t3\t4\t5\t6\t7\t8\t9\t10\t{value}\n");
+                writers[0].write_all(row.as_bytes()).unwrap();
+                observer.hsp_end(0, hsp);
+            }
+        };
+        observer.round_begin(0, 1, 0);
+        observer.round_begin(1, 1, 0);
+        observer.round_result(0, 1, 0);
+        write(&mut observer, &["q0 r1"]);
+        observer.round_result(1, 1, 0);
+        write(&mut observer, &["q1 r1", "q1 r1, its second"]);
+        observer.round_begin(0, 2, 0);
+        write(&mut observer, &["q0 r2"]);
+        let hsps = lengths.iter().map(|&(_, length)| length).sum();
+        report.cut(&columns, writers, rows, hsps, lengths)
+    };
+    let values = cut(&[(0, 1), (2, 1), (1, 2)]).unwrap();
+    let wanted = ["q0 r1", "q0 r2", "q1 r1", "q1 r1, its second"];
+    assert_eq!(text("sskingdom", &values), wanted.map(str::as_bytes));
+    // A part with rows and no records.
+    let error = cut(&[(0, 1), (2, 1)]).unwrap_err().to_string();
+    assert!(error.contains("not a row for each HSP"), "{error}");
 }

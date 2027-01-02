@@ -167,15 +167,14 @@ fn a_database_search_gives_the_same_report_at_every_thread_count() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// Line RG-KB item dbsm: the NCBI-frozen rows `db.x73.bn.dbsm.*`
-// (`tests/db_search_manifest/blastn.x73.tsv`, `tests/db_search/kbx73/dbsm1`, `dbsm2`): a query
-// found as the masked database's record, whose subject row shows the found letters and then `-`
-// past their end at positions that the Seq-align's row holds (on the minus strand, rows `a2m`,
-// `-` in every column). NCBI places a stored DUST mask there (`-db_soft_mask`), so `-html` draws
-// its font tag on those `-` columns. The db_search rows run on ws only; here each runs at one and
-// four threads and writes the bytes that NCBI froze.
+// The NCBI-frozen rows `db.x73.bn.dbsm.*` (`tests/db_search_manifest/blastn.x73.tsv`,
+// `tests/db_search/kbx73/dbsm1`, `dbsm2`): a query of the same id as the masked database's record
+// and of other length. The record's row shows its own letters with its own stored DUST masks
+// (`-db_soft_mask`) in lower case, also beyond the query's length and on the minus strand (`a2m`).
+// The db_search rows run on ws only; here each runs at one and four threads and writes the bytes
+// that NCBI froze.
 #[test]
-fn a_found_rows_database_masks_past_its_letters_are_ncbis() {
+fn a_record_with_the_querys_id_shows_its_own_database_masks() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let manifest =
         std::fs::read_to_string(root.join("tests/db_search_manifest/blastn.x73.tsv")).unwrap();
@@ -227,19 +226,18 @@ fn a_found_rows_database_masks_past_its_letters_are_ncbis() {
         }
         rows += 1;
     }
-    assert_eq!(rows, 6);
+    assert_eq!(rows, 3);
     let _ = std::fs::remove_dir_all(home);
 }
 
-// LOSAT_X_BNDECODE (`src/seqdb/volume.rs` `x_blastna_by_byte`): a database sequence's BLASTNA
-// letters made four bases per stored byte give the reports of the decode one base at a time
-// (`LOSAT_X_BNDECODE=0`), for the whole decode of the preliminary search and, with
-// `LOSAT_X_BNTBRANGE=0`, of the traceback, and for the traceback's decode of ranges (the default
-// for a sequence of 1 MiB or more). The database is EDL933 (5.5 Mb, 2,466 ambiguity runs of 11
+// A database sequence's BLASTNA letters (`src/seqdb/volume.rs` `x_nucleotide_blastna_of`,
+// `x_nucleotide_blastna_ranges_in`): the traceback's decode of ranges (the default for a sequence
+// of 1 MiB or more), from the file or from the sequence read whole, gives the report of its whole
+// decode (`LOSAT_X_BNTBRANGE=0`). The database is EDL933 (5.5 Mb, 2,466 ambiguity runs of 11
 // codes, as makeblastdb stores them); the queries are its letters around 24 of those runs, the
 // runs written as `A`, so the alignments cross them and `sseq` prints their codes.
 #[test]
-fn the_by_byte_decode_gives_the_reports_of_the_decode_by_base() {
+fn the_decode_of_the_ranges_gives_the_report_of_the_whole_decode() {
     let dir = temp_dir("decode");
     let (letters, db) = edl933(&dir);
     let runs: Vec<usize> = letters
@@ -292,8 +290,8 @@ fn the_by_byte_decode_gives_the_reports_of_the_decode_by_base() {
     let search = |vars: &[(&str, &str)]| search_with(vars, &[], "1");
     let mut reports = Vec::new();
     for whole in [&[][..], &[("LOSAT_X_BNTBRANGE", "0")][..]] {
-        let by_byte = search(whole);
-        let rows = String::from_utf8(by_byte.clone()).unwrap();
+        let report = search(whole);
+        let rows = String::from_utf8(report.clone()).unwrap();
         assert!(rows.lines().count() >= 24, "{whole:?}: {rows}");
         let sseq: String = rows
             .lines()
@@ -303,13 +301,7 @@ fn the_by_byte_decode_gives_the_reports_of_the_decode_by_base() {
             sseq.bytes().any(|letter| !b"ACGT-".contains(&letter)),
             "{whole:?}: no ambiguity code in sseq"
         );
-        let mut off = whole.to_vec();
-        off.push(("LOSAT_X_BNDECODE", "0"));
-        assert!(
-            search(&off) == by_byte,
-            "{whole:?}: LOSAT_X_BNDECODE=0 differs"
-        );
-        reports.push(by_byte);
+        reports.push(report);
     }
     // The ranges (the default: EDL933 is longer than the 1 Mi bases of `x_tb_range_min`) decode
     // the runs already read; the whole decode of `LOSAT_X_BNTBRANGE=0` gives the same report.

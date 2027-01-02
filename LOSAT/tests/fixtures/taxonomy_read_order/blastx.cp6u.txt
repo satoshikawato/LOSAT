@@ -1,0 +1,5 @@
+Error: [blastx] Error: Tax database file has wrong magic number.
+ndq	EEE00005.1	100.000	220	0	0	1	660	1	220	1.37e-174	466
+ndq	EEE00005.1	42.857	14	8	0	54	13	5	18	0.083	19.6
+ndq	EEE00005.1	100.000	220	0	0	1	660	1	220	1.37e-174	466
+ndq	EEE00005.1	42.857	14	8	0	54	13	5	18	0.083	19.6

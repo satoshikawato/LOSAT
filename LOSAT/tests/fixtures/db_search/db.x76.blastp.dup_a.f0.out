@@ -27,11 +27,11 @@ Length=160
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-KCDUP01.1 q finds S1                                                  256     7e-94
+KCDUP01.1 dup first                                                   256     7e-94
 
 
->KCDUP01.1 q finds S1
-Length=160
+>KCDUP01.1 dup first
+Length=120
 
  Score = 256 bits (654),  Expect = 7e-94, Method: Compositional matrix adjust.
  Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)

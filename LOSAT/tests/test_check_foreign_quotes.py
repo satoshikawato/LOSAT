@@ -297,19 +297,15 @@ class StatementTest(unittest.TestCase):
         text = self.CITE + '// SFormatSpec("length", "Alignment length", eAlignmentLength),\n// Keep the length the source gives, and use\n'
         self.assertEqual(self.quoted(text), [2])
 
-    def test_code_after_a_citation_is_cut(self) -> None:
+    def test_code_after_a_citation_is_quoted(self) -> None:
         text = "// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2-3: opt.SetDust(true);\nfn f() {}\n"
         lines = text.split("\n")
         found = checker.check_text("x", lines, "slash", TABLE)
         self.assertEqual([f.kind for f in found], ["QUOTE"])
-        self.assertEqual(
-            checker.fix_lines(list(lines), "slash", found)[0],
-            "// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2-3",
-        )
         prose = "// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2-3 (blastn: 50, megablast: 6)\n"
         self.assertEqual(checker.check_text("x", [prose], "slash", TABLE), [])
 
-    def test_c_statements_in_backticks_are_quoted_and_left_to_the_writer(self) -> None:
+    def test_c_statements_in_backticks_are_quoted(self) -> None:
         for span in (
             "if (r < 1) return 0.;",
             "Int4 new_cutoff = 1;",
@@ -322,9 +318,6 @@ class StatementTest(unittest.TestCase):
         ):
             text = f"// Uncited prose: `{span}` and more.\nfn f() {{}}\n"
             self.assertEqual(self.quoted(text), [1], span)
-            lines = text.split("\n")
-            found = checker.check_text("x", lines, "slash", TABLE)
-            self.assertEqual(checker.fix_lines(list(lines), "slash", found), lines, span)
         # A span that goes on to the next comment line is found at its first line.
         two_lines = "// NCBI's loop (`case eBinaryASN: return\n// TestFormatBinaryAsn( mode );`).\n"
         self.assertEqual(self.quoted(two_lines), [1])
@@ -354,7 +347,7 @@ class StatementTest(unittest.TestCase):
             if f.source == checker.INLINE_EXPRESSION
         ]
 
-    def test_c_and_cxx_expressions_in_backticks_are_quoted_and_left_to_the_writer(self) -> None:
+    def test_c_and_cxx_expressions_in_backticks_are_quoted(self) -> None:
         # The Rust below reads into `text`, so `buffer` and `str` are the cited code's names.
         code = "fn read(text: &mut Vec<u8>, count: usize) { let length = count; }\n"
         for span in (
@@ -378,9 +371,6 @@ class StatementTest(unittest.TestCase):
             # Marks, and a statement's name foreign to the file under a citation, decide even
             # when LOSAT's code elsewhere has the names.
             self.assertEqual(self.expressions(text, losat=self.LOSAT), [f"`{span}`"], span)
-            lines = text.split("\n")
-            found = checker.check_text("x.rs", lines, "slash", TABLE)
-            self.assertEqual(checker.fix_lines(list(lines), "slash", found), lines, span)
         # A mark of C or C++ decides without a citation, in Python too.
         self.assertEqual(self.expressions("// NCBI's `m_Pos += n` here.\n"), ["`m_Pos += n`"])
         self.assertEqual(
@@ -411,7 +401,7 @@ class StatementTest(unittest.TestCase):
             "LOSAT_X_BPQBLOCK=1",
             "NCBI C++ Exception:",
             "Query= ",
-            "[X_STATS] TBNLUTLEAN lean= chain=",
+            "[X_STATS] BPGAP fast= not_taken=",
             "0x7f",
         ):
             text = self.CITE + f"// The reader: `{span}` first.\n" + code
@@ -525,12 +515,6 @@ class StatementTest(unittest.TestCase):
             '           *chunk_size = length;"""\n    return 1\n'
         )
         self.assertEqual(self.quoted(text, "python"), [6, 7])
-        lines = text.split("\n")
-        found = checker.check_text("x", lines, "python", TABLE)
-        fixed = "\n".join(checker.fix_lines(list(lines), "python", found))
-        self.assertNotIn("chunk", fixed.split("blast_hits.c")[1])
-        self.assertIn('"""\n    return 1', fixed)
-        self.assertEqual(checker.python_code(fixed), checker.python_code(text))
 
 
 class SettingSpanTest(unittest.TestCase):
@@ -617,10 +601,6 @@ class UnbacktickedCodeTest(unittest.TestCase):
             self.assert_flagged(line, 1, line)
             found = checker.check_text("x.rs", (self.CITE + line).split("\n"), "slash", TABLE)
             self.assertEqual([f.line for f in found if f.kind == "QUOTE"], [2], line)
-            # Unbackticked quotes are left to the writer by `--fix` (when not cited CODE_LINE_RE).
-            lines = line.split("\n")
-            found_uncited = checker.check_text("x.rs", lines, "slash", TABLE)
-            self.assertEqual(checker.fix_lines(list(lines), "slash", found_uncited), lines, line)
 
     def test_common_unbackticked_c_statement_and_expression_forms_fail(self) -> None:
         for line in (
@@ -1453,13 +1433,10 @@ class UnbacktickedCodeTest(unittest.TestCase):
                 )
 
 
-class FixTest(unittest.TestCase):
-    def fixed(self, text: str, style: str = "slash") -> str:
-        lines = text.split("\n")
-        found = checker.check_text("x", lines, style, TABLE)
-        return "\n".join(checker.fix_lines(list(lines), style, found))
+class MixedTextTest(unittest.TestCase):
+    """What the check finds in mixed texts and in comments after code."""
 
-    def test_fix_removes_quotes_and_pins_labels_and_is_idempotent(self) -> None:
+    def test_quotes_and_unpinned_labels_are_found(self) -> None:
         text = (
             "    // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:1379-1381\n"
             "    // ```c\n    // qsort(a, n, sizeof(BlastHSP*), cmp);\n    // ```\n"
@@ -1467,75 +1444,42 @@ class FixTest(unittest.TestCase):
             "    // NCBI reference (2.17.0): c++/src/algo/blast/core/blast_hits.c:20:\n    // x = y;\n"
             "    let x = 1;\n"
         )
-        want = (
+        self.assertEqual(
+            sorted((line, kind) for kind, line, _ in pinned(text)), [(1, "PIN"), (2, "QUOTE"), (7, "PIN"), (8, "QUOTE")]
+        )
+        corrected = (
             "    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1379-1381\n"
             "    //\n    // The sort is stable.\n"
             "    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:20:\n"
             "    let x = 1;\n"
         )
-        once = self.fixed(text)
-        self.assertEqual(once, want)
-        self.assertEqual(self.fixed(once), once)
-        self.assertEqual(pinned(once), [])
+        self.assertEqual(pinned(corrected), [])
 
-    def test_fix_writes_the_path_of_a_base_name_and_keeps_code(self) -> None:
+    def test_a_label_by_base_name_and_an_unclosed_fence_are_found(self) -> None:
         text = (
             "// NCBI reference: blast_hits.c:2-3 `Blast_HSPListSortByScore`\n"
             "// ```c\n// qsort(a, n, s, cmp);\nfn f() {}\n"
         )
-        lines = text.split("\n")
-        found = checker.check_text("x", lines, "slash", TABLE)
-        fixed = checker.fix_lines(list(lines), "slash", found, checker.base_names(TABLE))
-        self.assertEqual(
-            "\n".join(fixed),
-            "// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2-3"
-            " `Blast_HSPListSortByScore`\nfn f() {}\n",
-        )
+        self.assertEqual(sorted((line, kind) for kind, line, _ in pinned(text)), [(1, "PIN"), (2, "QUOTE")])
 
-    def test_a_comment_after_code_is_pinned_and_checked(self) -> None:
+    def test_a_fence_in_a_docstring_and_an_unclosed_markdown_fence_are_found(self) -> None:
+        cite = "NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2\n"
+        docstring = f'def f():\n    """Doc.\n    {cite}    ```c\n    int x;\n    """\n    return 1\n'
+        self.assertEqual([(line, kind) for kind, line, _ in pinned(docstring, "python")], [(4, "QUOTE")])
+        markdown = f"{cite}```c\nx;\n\nMore prose.\n"
+        self.assertEqual([(line, kind) for kind, line, _ in pinned(markdown, "text")], [(2, "QUOTE")])
+
+    def test_a_comment_after_code_is_checked(self) -> None:
         text = "    pub x: i32, // NCBI reference: blast_hits.c:2 (blastn: 50)\n"
         self.assertEqual([f.kind for f in checker.check_text("x", [text], "slash", TABLE)], ["PIN"])
-        fixed = checker.fix_lines([text], "slash", checker.check_text("x", [text], "slash", TABLE), checker.base_names(TABLE))
-        self.assertEqual(
-            fixed, ["    pub x: i32, // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2 (blastn: 50)\n"]
-        )
         late = "    pub x: i32, // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:6000\n"
         self.assertEqual([f.kind for f in checker.check_text("x", [late], "slash", TABLE)], ["REF"])
         self.assertEqual(checker.check_text("x", ['let u = "http://a"; // ok\n'], "slash", TABLE), [])
+        # A comment after Python code is not a line of the comment above it.
+        cite = "# NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2\n"
+        self.assertEqual(pinned(cite + "x = 1  # default:\n", "python"), [])
 
-    def test_fix_keeps_a_docstrings_quotes(self) -> None:
-        text = (
-            'def f():\n    """Doc.\n'
-            "    NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:10-20\n"
-            '    ```c\n    int x;\n    """\n    return 1\n'
-        )
-        fixed = self.fixed(text, "python")
-        self.assertIn('    """\n    return 1', fixed)
-        self.assertNotIn("int x;", fixed)
-        self.assertEqual(checker.python_code(fixed), checker.python_code(text))
-
-    def test_fix_leaves_an_unclosed_markdown_fence(self) -> None:
-        text = "NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2\n```c\nx;\n\nMore prose.\n"
-        self.assertEqual(self.fixed(text, "text"), text)
-
-    def test_fix_keeps_code_strings_and_line_endings(self) -> None:
-        quote = "// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2\r\n// ```c\r\n// x;\r\n// ```\r\n"
-        in_string = 'let s = r#"\n// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2\n// ```c\n// x;\n// ```\n"#;\n'
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "a.rs").write_bytes((quote + "fn f() {}\r\n").encode())
-            (root / "b.rs").write_bytes(in_string.encode())
-            changed, refused = checker.fix(root)
-            self.assertEqual((changed, refused), (1, ["b.rs"]))
-            self.assertEqual(
-                (root / "a.rs").read_bytes(),
-                b"// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2\r\nfn f() {}\r\n",
-            )
-            self.assertEqual((root / "b.rs").read_bytes(), in_string.encode())
-
-    def test_fix_pins_trailing_comment_without_touching_string_literal(self) -> None:
-        # ②e: `--fix` must touch only the comment portion of a line, never string literals before it.
-        names = checker.base_names(TABLE)
+    def test_a_label_in_a_string_before_a_comment_is_not_read(self) -> None:
         lit = '"NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:2"'
         unpinned = "NCBI reference: blast_hits.c:2"
         pinned_ref = "NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2"
@@ -1547,20 +1491,9 @@ class FixTest(unittest.TestCase):
             ("x.rs", "slash", f"let msg = {lit};", "//"),
         )
         for rel, style, lhs, marker in cases:
-            line = f"{lhs}  {marker} {unpinned}"
-            want = f"{lhs}  {marker} {pinned_ref}"
-            suffix = Path(rel).suffix
-            found = checker.check_text(rel, [line], style, TABLE)
+            found = checker.check_text(rel, [f"{lhs}  {marker} {unpinned}"], style, TABLE)
             self.assertEqual([f.kind for f in found], ["PIN"], rel)
-            fixed = checker.fix_lines([line], style, found, names, suffix=suffix)
-            self.assertEqual(fixed, [want], rel)
-            self.assertEqual(checker.check_text(rel, fixed, style, TABLE), [], rel)
-
-    def test_fix_drops_a_blank_line_left_before_code(self) -> None:
-        text = "// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2\n//\n// ```c\n// x;\n// ```\nfn f() {}\n"
-        self.assertEqual(
-            self.fixed(text), "// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2\nfn f() {}\n"
-        )
+            self.assertEqual(checker.check_text(rel, [f"{lhs}  {marker} {pinned_ref}"], style, TABLE), [], rel)
 
 
 class MainTest(unittest.TestCase):

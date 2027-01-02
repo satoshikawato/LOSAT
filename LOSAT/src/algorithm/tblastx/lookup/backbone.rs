@@ -102,8 +102,8 @@ pub(crate) fn ideal_karlin_params_of(matrix: ScoringMatrix) -> KarlinParams {
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_aalookup.h:53-67
 /// NCBI AaLookupBackboneCell. A cell of more than `AA_HITS_PER_CELL` hits keeps the cursor of its
 /// run in the overflow array in `entries[0]` (low 32 bits) and `entries[1]` (high 32 bits), read
-/// and written only by [`BackboneCell::cursor`], [`BackboneCell::set_cursor`] and
-/// [`XCell::x_cursor_at`]. NCBI's cursor and its count of overflow entries are `Int4`, which a
+/// and written only by [`BackboneCell::cursor`], [`BackboneCell::x_cursor_from`],
+/// [`BackboneCell::set_cursor`] and [`XCell::x_cursor_at`]. NCBI's cursor and its count of overflow entries are `Int4`, which a
 /// table of 2^31 overflow entries or more overflows (signed overflow; NCBI BLAST+ 2.17.0 crashes):
 /// an 8 GiB overflow array, for example `-threshold 3e9`, whose `Int4` `INT_MIN` makes every word
 /// a neighbour of every position. LOSAT's cursor holds any position of the array, in the cell's
@@ -159,6 +159,12 @@ impl BackboneCell {
         } else {
             both.rotate_left(32)
         }) as usize
+    }
+
+    /// The cursor of a cell of more than `AA_HITS_PER_CELL` hits from its first two entries.
+    #[inline(always)]
+    pub(crate) fn x_cursor_from(first: u32, second: u32) -> usize {
+        (u64::from(second) << 32 | u64::from(first)) as usize
     }
 
     /// Sets the cursor of a cell of more than `AA_HITS_PER_CELL` hits (`entries[0]` and
@@ -1352,24 +1358,12 @@ pub(crate) fn x_lookup_table_for_profile_in(
         bounds,
         false,
     );
-    // Dispatch point (LOSAT_X_TBNLUTLEAN, in the strict set): the same table without chains, every
-    // temporary freed by the build (`x_lut_direct::x_build_lean`; 4-letter words, whose backbone
-    // index is wider than its 16 bits: the joint builder, `x_full_wide_table`, on `pool`'s threads
-    // when it has two or more, as the lean build's lists; item X2e of line RG); in diagnostics
-    // mode, whose prints read the chains, and with `=0`, the chain builder.
-    let prepared = if x_tbn_lut_lean() {
-        match x_table_without_chains(prepared, threshold, matrix, word_length, pool) {
-            Ok(table) => {
-                x_count_tbn_lut(0);
-                return table;
-            }
-            Err(prepared) => prepared,
-        }
-    } else {
-        prepared
-    };
-    x_count_tbn_lut(1);
-    build_lookup_from_prepared(prepared, threshold, matrix, word_length).0
+    // No table holds chains, and every temporary is freed by the build; the chain builder runs in
+    // diagnostics mode only, whose prints read the chains.
+    match x_table_without_chains(prepared, threshold, matrix, word_length, pool) {
+        Ok(table) => table,
+        Err(prepared) => build_lookup_from_prepared(prepared, threshold, matrix, word_length).0,
+    }
 }
 
 // No NCBI counterpart: which LOSAT builder makes a table without chains (the table is the
@@ -1397,45 +1391,6 @@ fn x_table_without_chains(
             x_full_wide_table(prepared, threshold, matrix, word_length, pool.threads())
         }),
         None => x_full_wide_table(prepared, threshold, matrix, word_length, 1),
-    }
-}
-
-// No NCBI counterpart (memory only; the table is the one `build_lookup_from_prepared` builds):
-// LOSAT_X_TBNLUTLEAN, in the strict set (on unless `LOSAT_X_TBNLUTLEAN=0`).
-/// Whether TBLASTN builds its lookup tables with `x_lut_direct::x_build_lean`.
-fn x_tbn_lut_lean() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBNLUTLEAN"))
-}
-
-// No NCBI counterpart: LOSAT_X_STATS counters; they do not change any value NCBI computes.
-/// TBLASTN tables built without chains (`[0]`: `x_build_lean`, or the joint builder for 4-letter
-/// words) and by the chain builder (`[1]`).
-static X_TBN_LUT_BUILDS: [std::sync::atomic::AtomicU64; 2] =
-    [const { std::sync::atomic::AtomicU64::new(0) }; 2];
-
-/// Counts one TBLASTN table built without chains (`which` 0) or by the chain builder (1) for the
-/// `[X_STATS] TBNLUTLEAN` line (`LOSAT_X_STATS` set).
-fn x_count_tbn_lut(which: usize) {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *ON.get_or_init(|| std::env::var_os("LOSAT_X_STATS").is_some()) {
-        X_TBN_LUT_BUILDS[which].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    }
-}
-
-/// The `[X_STATS] TBNLUTLEAN lean= chain=` line (printed by `main` at exit) with `LOSAT_X_STATS`,
-/// when TBLASTN built any table (the counters count only with `LOSAT_X_STATS`; the test here is
-/// the one `utils/xexit.rs` asks of every report).
-// No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
-pub fn x_tbn_lut_print_summary() {
-    if std::env::var_os("LOSAT_X_STATS").is_none() {
-        return;
-    }
-    let [lean, chain] = X_TBN_LUT_BUILDS
-        .each_ref()
-        .map(|c| c.load(std::sync::atomic::Ordering::Relaxed));
-    if lean + chain > 0 {
-        crate::report::ostream::diag_line!("[X_STATS] TBNLUTLEAN lean={lean} chain={chain}");
     }
 }
 

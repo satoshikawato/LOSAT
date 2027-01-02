@@ -88,7 +88,10 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Bl
     let path = tests.join("db_search").join(name);
     let db = SeqDb::open_in(path.to_str().unwrap().as_bytes(), SeqType::Protein, &search).unwrap();
     BlastxDatabase {
-        formatter_reads: shared::FormatterReads::filled(false, db.statistics().unwrap()),
+        formatter_reads: shared::FormatterReads::filled(
+            db.has_parsed_seqids().unwrap(),
+            db.statistics().unwrap(),
+        ),
         db,
         name: name.as_bytes().to_vec(),
         taxdb: shared::TaxdbRun::default(),
@@ -210,6 +213,83 @@ fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
     assert_eq!(reads.hits, [vec![0, 1]]);
 }
 
+/// The title of a reported sequence with parsed Seq-ids is its record's, not a copy.
+#[test]
+fn a_title_with_parsed_seqids_is_the_records() {
+    let titles = ReportedSubjects::read_titles(
+        &open("prot_ids_v4"),
+        &one_query(&[(0, 50), (2, 40)]),
+        true,
+        (false, Default::default()),
+        Default::default(),
+    )
+    .unwrap();
+    assert_eq!(titles.parsed.len(), 2);
+    for (oid, record) in &titles.parsed {
+        let title = titles.listed[oid].as_deref().expect("a reported title");
+        assert!(!title.is_empty());
+        assert!(std::ptr::eq(title, record.first_title()));
+    }
+}
+
+/// The messages of the prefetch of [`one_query`]'s batch.
+fn prefetch_text(database: &BlastxDatabase, lists: &[(usize, i32)]) -> String {
+    let longest = database.x_check_stores().unwrap();
+    let stream = super::super::x_db_stream::XStreamDb::new(&database.db, longest);
+    let mut batches = one_query(lists);
+    let titles = ReportedSubjects::read_titles(
+        database,
+        &batches,
+        true,
+        (false, Default::default()),
+        Default::default(),
+    )
+    .unwrap();
+    let reported = ReportedSubjects::for_batch(
+        database,
+        Subjects::Stream(super::super::x_db_stream::XStream {
+            db: &stream,
+            block: None,
+        }),
+        &mut batches,
+        titles,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        crate::report::tabular::PrintedIds::default(),
+        false,
+        (usize::MAX, false),
+    )
+    .unwrap();
+    // The titles by rank are the only ones: the records hold none.
+    assert_eq!(reported.stored_titles().len(), reported.records().len());
+    assert!(reported.records().iter().all(|it| it.title.is_empty()));
+    let scope = crate::seqid::relation::QueryIndex::default;
+    let messages = reported.batch_prefetch(
+        database,
+        &batches,
+        true,
+        None,
+        &shared::PrefetchQueries::new(0, Some(0), &scope),
+    );
+    String::from_utf8(messages.unwrap().text()).unwrap()
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-788
+// NCBI BLAST+ 2.17.0 looks up `gnl|PIG|x001` (`t5/ppig1` 0) by its Seq-id, the lookup throws, and its
+// prefetch writes `Error pre-fetching sequence data`. BLASTX reads the hit's own record by its place in
+// the database and has nothing to warn of.
+#[test]
+fn the_prefetch_warns_of_no_hit_that_a_lookup_by_id_does_not_find() {
+    let cwd = crate::utils::test_dir::temp_dir();
+    let database = open_with_taxdb("t5/ppig1", None, &cwd);
+    assert!(database.parsed_seqids());
+    assert_eq!(prefetch_text(&database, &[(0, 50)]), "");
+}
+
 // DBID item T: a batch's prefetch looks up the sequences that its reports show (an HSP with a
 // Seq-align), once per volume and taxid over the batches of a run, and opens the taxonomy
 // database at the run's first lookup; nothing without `taxdb.bti`. `x16_taxid_99990` (two
@@ -223,73 +303,23 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
         std::thread::current().id()
     ));
     std::fs::create_dir_all(&cwd).unwrap();
-    let text = |database: &BlastxDatabase, lists: &[(usize, i32)]| -> String {
-        let longest = database.x_check_stores().unwrap();
-        let stream = super::super::x_db_stream::XStreamDb::new(&database.db, longest);
-        let mut batches = one_query(lists);
-        let titles = ReportedSubjects::read_titles(
-            database,
-            &batches,
-            true,
-            (false, Default::default()),
-            Default::default(),
-        )
-        .unwrap();
-        let reported = ReportedSubjects::for_batch(
-            database,
-            Subjects::Stream(super::super::x_db_stream::XStream {
-                db: &stream,
-                block: None,
-            }),
-            &mut batches,
-            titles,
-            true,
-            false,
-            false,
-            false,
-            false,
-            false,
-            crate::algorithm::common::database::JoinedHits::default(),
-            false,
-            crate::report::tabular::PrintedIds::default(),
-            false,
-            crate::report::db_subject::ReportRead {
-                one_by_one: false,
-                batch: Some(0),
-                prefetch_fails: false,
-            },
-            (usize::MAX, false),
-            (crate::report::db_subject::FormatThrow::Unread, None),
-            crate::algorithm::common::database::HolderTables::default(),
-            &shared::PrefetchQueries::new(0, Some(0), &crate::seqid::relation::QueryIndex::default),
-        )
-        .unwrap();
-        let scope = crate::seqid::relation::QueryIndex::default;
-        let messages = reported.batch_prefetch(
-            database,
-            &batches,
-            true,
-            &shared::PrefetchQueries::new(0, Some(0), &scope),
-        );
-        String::from_utf8(messages.unwrap().text()).unwrap()
-    };
     let database = open_with_taxdb("x16_taxid_99990", Some("offset_last_past_end"), &cwd);
     assert!(database.taxdb_found());
     // A sequence whose HSPs have no Seq-align is not fetched: the taxonomy database is not
     // opened.
-    assert_eq!(text(&database, &[(0, 0)]), "");
+    assert_eq!(prefetch_text(&database, &[(0, 0)]), "");
     let warned = crate::seqdb::taxdb::tests::short_btd_fixture("blastx");
-    assert_eq!(text(&database, &[(0, 0), (1, 50)]), warned);
+    assert_eq!(prefetch_text(&database, &[(0, 0), (1, 50)]), warned);
     // Once a run: nothing in a later batch.
-    assert_eq!(text(&database, &[(0, 50), (1, 50)]), "");
+    assert_eq!(prefetch_text(&database, &[(0, 50), (1, 50)]), "");
     let database = open_with_taxdb("x16_taxid", Some("bad_magic"), &cwd);
     assert_eq!(
-        text(&database, &[(1, 50), (0, 40)]),
+        prefetch_text(&database, &[(1, 50), (0, 40)]),
         "Error: [blastx] Error: Tax database file has wrong magic number.\n"
     );
     let database = open_with_taxdb("x16_taxid", None, &cwd);
     assert!(!database.taxdb_found());
-    assert_eq!(text(&database, &[(0, 50), (1, 40)]), "");
+    assert_eq!(prefetch_text(&database, &[(0, 50), (1, 40)]), "");
     std::fs::remove_dir_all(&cwd).unwrap();
 }
 
@@ -331,25 +361,15 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
             }),
             &mut batches,
             titles,
-            true,
             false,
             false,
             false,
             false,
             false,
-            crate::algorithm::common::database::JoinedHits::default(),
             false,
             crate::report::tabular::PrintedIds::default(),
             false,
-            crate::report::db_subject::ReportRead {
-                one_by_one: false,
-                batch: Some(0),
-                prefetch_fails: false,
-            },
             (usize::MAX, false),
-            (crate::report::db_subject::FormatThrow::Unread, None),
-            crate::algorithm::common::database::HolderTables::default(),
-            &shared::PrefetchQueries::new(0, Some(0), &crate::seqid::relation::QueryIndex::default),
         )
         .unwrap();
         for hsp in batches
@@ -371,7 +391,11 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
                 false,
                 crate::algorithm::common::database::RowLookups::None,
                 None,
-                (usize::MAX, false, false, false),
+                (usize::MAX, false),
+                crate::algorithm::common::database::CopyReads::AtFirstRow {
+                    ids: crate::report::tabular::PrintedIds::of(None),
+                    protein: true,
+                },
             )
             .unwrap();
         [

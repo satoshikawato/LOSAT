@@ -1,14 +1,16 @@
 use super::*;
-use crate::algorithm::rps_search::scan::{scan_subject, RpsBuckets, MAX_SCAN_HITS};
+use crate::algorithm::rps_search::scan::{
+    s_place, word_count, RpsBuckets, RpsDiagonals, RpsWordList,
+};
 use crate::seqdb::rps::tests::write_wide_volume;
-use crate::seqdb::rps::{RPS_BACKBONE_SIZE, RPS_GROUP_BUCKETS};
+use crate::seqdb::rps::RPS_BACKBONE_SIZE;
 use crate::utils::test_dir::TempDir;
 
 /// The rows of `write_wide_volume`'s two profiles, and their lengths.
 const ROWS: usize = 140_102;
 const LENGTHS: [u32; 2] = [140_000, 100];
-/// The first entry of the second group of buckets.
-const G1: i32 = 2 + RPS_GROUP_BUCKETS as i32 * 2048;
+/// The first entry of the bucket 64.
+const G1: i32 = 2 + 64 * 2048;
 
 /// The words of the subjects below: `[1, 2, 3]` is `A`, its rotations `B` and `C`, `[4, 4, 4]` is `D`.
 const A: usize = 1 << 10 | 2 << 5 | 3;
@@ -40,12 +42,28 @@ fn marked(marks: &CheckedMarks) -> Vec<usize> {
         .collect()
 }
 
-/// Every hit of a scan of `subject`, as (row of the word's first letter, query offset).
+/// Every hit of a scan of `subject` in NCBI's order, as (row of the word's first letter, query
+/// offset).
 fn scanned(table: &RpsTable<'_>, subject: &[u8]) -> Vec<(u32, u32)> {
-    let mut buckets = RpsBuckets::new(ROWS, Default::default());
-    let mut offset = 0;
-    scan_subject(table, subject, &mut offset, &mut buckets, MAX_SCAN_HITS);
-    buckets.drain(table, subject)
+    let words = word_count(subject.len());
+    let all = RpsDiagonals {
+        first: 1 - words as i32,
+        width: 0,
+        every: None,
+    };
+    let mut list = RpsWordList::default();
+    list.make(table, subject, 0..words, ROWS, all, &mut { usize::MAX });
+    let mut buckets = RpsBuckets::default();
+    buckets.open(0..ROWS);
+    buckets.fill(table.overflow, &mut list, 0, (0, u32::MAX), usize::MAX);
+    let mut hits = Vec::new();
+    buckets.drain(|block| {
+        for &entry in block.entries {
+            let s = block.s_base + s_place(entry);
+            hits.push((block.query_offset(entry, s, 0), s));
+        }
+    });
+    hits
 }
 
 #[test]
@@ -69,8 +87,8 @@ fn the_words_asked_are_those_of_the_scan() {
 #[test]
 fn a_cell_is_checked_once_in_the_run() {
     let dir = TempDir::unique("rps-cell-once");
-    let grouped: &[i32] = &[10, 20, 30, G1, G1 + 4];
-    let base = write_wide_volume(&dir, &[(A, &[7]), (C, grouped), (D, &[9, 10])]);
+    let ascending: &[i32] = &[10, 20, 30, G1, G1 + 4];
+    let base = write_wide_volume(&dir, &[(A, &[7]), (C, ascending), (D, &[9, 10])]);
     let marks = CheckedMarks::new(RPS_BACKBONE_SIZE);
     let files = RpsVolumeFiles::open(&base, &LENGTHS).unwrap();
     let table = check(&files, Some(&marks)).table_for(WITH_A).unwrap();
@@ -120,14 +138,14 @@ fn a_bad_cell_is_refused_where_it_is_met() {
     check(&files, None).table_for(WITH_A).unwrap();
 }
 
-// A cell whose hits are not in groups in order, met after other subjects got the file's table:
-// theirs does not change, the later one gets the regrouped copy, and the hits of each bucket come
-// in the order of the cell. A bad cell beside it is refused still.
+// A cell whose hits are not ascending, met after other subjects got the file's table: theirs does
+// not change, the later one gets the sorted copy, and `file_table` keeps the order of the cell. A
+// bad cell beside it is refused still.
 #[test]
-fn an_ungrouped_cell_met_late_gives_its_scan_the_regrouped_table() {
+fn an_unordered_cell_met_late_gives_its_scan_the_sorted_table() {
     let dir = TempDir::unique("rps-cell-late");
-    let ungrouped: &[i32] = &[G1 + 5, 12, 10, G1 + 3, 11];
-    let base = write_wide_volume(&dir, &[(A, &[G1, G1 + 1]), (B, ungrouped), (D, &[1])]);
+    let unordered: &[i32] = &[G1 + 5, 12, 10, G1 + 3, 11];
+    let base = write_wide_volume(&dir, &[(A, &[G1, G1 + 1]), (B, unordered), (D, &[1])]);
     let marks = CheckedMarks::new(RPS_BACKBONE_SIZE);
     // (Twice: a volume mapped again finds the cell again.)
     for _ in 0..2 {
@@ -142,13 +160,23 @@ fn an_ungrouped_cell_met_late_gives_its_scan_the_regrouped_table() {
         assert_eq!(
             scanned(&late, WITH_ABC),
             [
-                (q(12), 1),
                 (q(10), 1),
                 (q(11), 1),
+                (q(12), 1),
                 (q(G1), 0),
                 (q(G1 + 1), 0),
-                (q(G1 + 5), 1),
                 (q(G1 + 3), 1),
+                (q(G1 + 5), 1),
+            ]
+        );
+        assert_eq!(
+            scanned(&check.file_table(), &WITH_ABC[1..]),
+            [
+                (q(12), 0),
+                (q(10), 0),
+                (q(11), 0),
+                (q(G1 + 5), 0),
+                (q(G1 + 3), 0)
             ]
         );
         // The same copy for the next scan that has the word, the file's table for one that has not.
@@ -162,7 +190,7 @@ fn an_ungrouped_cell_met_late_gives_its_scan_the_regrouped_table() {
     }
 }
 
-// Threads that ask together get the tables and the refusals of one thread, and one regrouped copy.
+// Threads that ask together get the tables and the refusals of one thread, and one sorted copy.
 #[test]
 #[cfg_attr(
     not(feature = "parallel"),
@@ -170,8 +198,8 @@ fn an_ungrouped_cell_met_late_gives_its_scan_the_regrouped_table() {
 )]
 fn several_threads_get_the_answers_of_one() {
     let dir = TempDir::unique("rps-cell-threads");
-    let ungrouped: &[i32] = &[G1 + 5, 12, 10, G1 + 3, 11];
-    let base = write_wide_volume(&dir, &[(A, &[G1, G1 + 1]), (B, ungrouped), (D, &[1])]);
+    let unordered: &[i32] = &[G1 + 5, 12, 10, G1 + 3, 11];
+    let base = write_wide_volume(&dir, &[(A, &[G1, G1 + 1]), (B, unordered), (D, &[1])]);
     for _ in 0..20 {
         let files = RpsVolumeFiles::open(&base, &LENGTHS).unwrap();
         let marks = CheckedMarks::new(RPS_BACKBONE_SIZE);

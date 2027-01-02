@@ -1,5 +1,6 @@
 use super::*;
 use crate::seqdb::exercise_tests::{read_sqlite, tax_tree, TREE_TAXIDS};
+use crate::utils::random_tests::Random;
 use std::path::{Path, PathBuf};
 
 fn sorted(db: &TaxonomySqlite<'_, impl ReadAt + ?Sized>, taxid: i32) -> Vec<i32> {
@@ -404,22 +405,16 @@ fn an_entry_is_three_integers() {
 /// Damaged files give an error or a result, never a panic or a hang.
 #[test]
 fn damaged_files_never_panic() {
-    let mut seed: u64 = 0x1234_5678_9abc_def0;
-    let mut random = move || {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        seed as usize
-    };
+    let mut random = Random::xorshift(0x1234_5678_9abc_def0);
     let tree = tax_tree();
     let mut opens = 0;
     for round in 0..400 {
         let mut file = tree.clone();
         for _ in 0..=round % 6 {
             // Mostly the index: its page headers and cell pointers, then any byte.
-            let page = random() % (tree.len() / PAGE_SIZE - 1) + 1;
-            let span = if random() % 2 == 0 { 64 } else { PAGE_SIZE };
-            file[page * PAGE_SIZE + random() % span] = random() as u8;
+            let page = random.below(tree.len() / PAGE_SIZE - 1) + 1;
+            let span = if random.below(2) == 0 { 64 } else { PAGE_SIZE };
+            file[page * PAGE_SIZE + random.below(span)] = random.next() as u8;
         }
         opens += usize::from(read_sqlite(&file, &TREE_TAXIDS));
     }

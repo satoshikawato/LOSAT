@@ -26,12 +26,12 @@
               "num": 1,
               "description": [
                 {
-                  "id": "gb|KCW91006.1|KCNAMEF",
-                  "accession": "KCW91006",
-                  "title": "q weak_alone pos1"
+                  "id": "gb||KCNAMEF",
+                  "accession": "KCNAMEF",
+                  "title": "kc12c weak_alone subject"
                 }
               ],
-              "len": 480,
+              "len": 360,
               "hsps": [
                 {
                   "num": 1,

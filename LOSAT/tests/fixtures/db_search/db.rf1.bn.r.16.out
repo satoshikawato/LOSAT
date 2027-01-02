@@ -3,4 +3,108 @@
     xmlns="http://www.ncbi.nlm.nih.gov"
     xmlns:xs="http://www.w3.org/2001/XMLSchema-instance"
     xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_specs/schema_alt/NCBI_BlastOutput2.xsd"
-></BlastXML2>
+>
+<BlastOutput2>
+  <report>
+    <Report>
+      <program>blastn</program>
+      <version>BLASTN 2.17.0+</version>
+      <reference>Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000), &quot;A greedy algorithm for aligning DNA sequences&quot;, J Comput Biol 2000; 7(1-2):203-14.</reference>
+      <search-target>
+        <Target>
+          <db>tests/db_search/multidb/n3p tests/db_search/multidb/n3u</db>
+        </Target>
+      </search-target>
+      <params>
+        <Parameters>
+          <expect>1e-10</expect>
+          <sc-match>1</sc-match>
+          <sc-mismatch>-2</sc-mismatch>
+          <gap-open>0</gap-open>
+          <gap-extend>0</gap-extend>
+          <filter>L;m;</filter>
+        </Parameters>
+      </params>
+      <results>
+        <Results>
+          <search>
+            <Search>
+              <query-id>Query_1</query-id>
+              <query-title>pfo_r a query whose report shows pf3p&apos;s hit</query-title>
+              <query-len>450</query-len>
+              <query-masking>
+                <Range>
+                  <from>213</from>
+                  <to>221</to>
+                </Range>
+              </query-masking>
+              <hits>
+                <Hit>
+                  <num>1</num>
+                  <description>
+                    <HitDescr>
+                      <id>ref|XM_810001.1|</id>
+                      <accession>XM_810001</accession>
+                      <title>rf-1 pf3p&apos;s letters back-translated</title>
+                    </HitDescr>
+                  </description>
+                  <len>450</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>311.357</bit-score>
+                      <score>168</score>
+                      <evalue>5.85634e-89</evalue>
+                      <identity>176</identity>
+                      <query-from>271</query-from>
+                      <query-to>450</query-to>
+                      <query-strand>Plus</query-strand>
+                      <hit-from>1</hit-from>
+                      <hit-to>180</hit-to>
+                      <hit-strand>Plus</hit-strand>
+                      <align-len>180</align-len>
+                      <gaps>0</gaps>
+                      <qseq>ATGCGTATTCCGAATATTCAAACCCTGACCGTTATTCATGATTGGTGGCTGAATTGTCATGCTTCTTATTATACCTGGTTTCGTTATAATGTTACCAAAGTTGATCAACAAGCTTGTTGTGAAGAAGAATATCCGCCGATTCGTCGTTTTCCGTGGTGGCATGAAGAACTGGGTCCGTAT</qseq>
+                      <hseq>ATGCGTATTCCGTGGATTCAAACCCTGACCGTTATTCATGATTGGTGGCTGAATTGTCATGCTTCTTATTATACCTGGTTTCGTTATAATGTTACCAAAGTTGATCAACAAGCTTGTTGTGAAGAAGAAAATCCGCCGATTCGTCGTTTTCCGTGGTGGCATGAAGAACTGGGTCCGTAT</hseq>
+                      <midline>||||||||||||   |||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||| ||||||||||||||||||||||||||||||||||||||||||||||||||</midline>
+                    </Hsp>
+                    <Hsp>
+                      <num>2</num>
+                      <bit-score>300.278</bit-score>
+                      <score>162</score>
+                      <evalue>1.26768e-85</evalue>
+                      <identity>174</identity>
+                      <query-from>1</query-from>
+                      <query-to>180</query-to>
+                      <query-strand>Plus</query-strand>
+                      <hit-from>271</hit-from>
+                      <hit-to>450</hit-to>
+                      <hit-strand>Plus</hit-strand>
+                      <align-len>180</align-len>
+                      <gaps>0</gaps>
+                      <qseq>ATTTGGGTTTGTGGTACCGAATATGTTGGTCATGCTGAAAAAATGCAACATAATCCGACCTTTAATCAACCGTGGCGTCTGTCTGCTCATTGTGATTATGCTCAATCTATGTGGCAAAAACCGATGACCTCTGAATGTGAAGAACTGATGTGGGATATGGTTAAACATATGTTTATTGTT</qseq>
+                      <hseq>ATTTGGGTTTGTGGTACCGAATATGTTGTTCATGCTGAAAAAATGCAACATAATCCGACCTTTAATCAACCGTGGCGTCTGTCTGCTCATTGTGATTATGCTCAATCTATGTGGCAACGTCCGATGACCTCTGAATGTGAAGAACTGATGTGGGATACCGTTAAACATATGTTTATTGTT</hseq>
+                      <midline>|||||||||||||||||||||||||||| ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||   |||||||||||||||||||||||||||||||||||||  |||||||||||||||||||||</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+              </hits>
+              <stat>
+                <Statistics>
+                  <db-num>2</db-num>
+                  <db-len>735</db-len>
+                  <hsp-len>11</hsp-len>
+                  <eff-space>313007</eff-space>
+                  <kappa>0.46</kappa>
+                  <lambda>1.28</lambda>
+                  <entropy>0.85</entropy>
+                </Statistics>
+              </stat>
+            </Search>
+          </search>
+        </Results>
+      </results>
+    </Report>
+  </report>
+</BlastOutput2>
+</BlastXML2>

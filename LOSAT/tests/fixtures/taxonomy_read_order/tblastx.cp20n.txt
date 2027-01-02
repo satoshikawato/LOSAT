@@ -1,0 +1,3 @@
+qseqid,sseqid
+ndq,gb|EEN00005.1|
+ndq,gb|EEN00005.1|

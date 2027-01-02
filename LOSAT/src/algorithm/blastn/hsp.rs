@@ -150,18 +150,6 @@ impl BlastnOutputFormat {
         }
     }
 
-    /// What the format does with a subject whose lookup throws where its batch's prefetch is off,
-    /// with `-html` where `html`: `report::db_subject::FormatThrow::of` of its format and field
-    /// list, the one answer of every program.
-    pub(crate) fn format_throw(&self, html: bool) -> crate::report::db_subject::FormatThrow {
-        crate::report::db_subject::FormatThrow::of(
-            self.report_format(),
-            self.tabular_spec(),
-            crate::blastinput::app::Program::Blastn,
-            html,
-        )
-    }
-
     /// Whether the format writes the same where every load of a subject with a positive taxid
     /// throws: `report::db_subject::unchanged_by_load_throws` of its format and field list.
     pub(crate) fn unchanged_by_load_throws(&self) -> bool {
@@ -225,8 +213,8 @@ impl BlastnOutputFormat {
         }
     }
 
-    /// What the report shows of a reported sequence that NCBI's scope finds as a query
-    /// (`report::query_bioseq::FoundWriter`, line RG item X7).
+    /// The format as `report::query_bioseq` names the writers, by what they read of a sequence
+    /// (`reads_aligned_rows` of the run: whether a report reads the aligned strings).
     pub(crate) fn found_writer(self) -> crate::report::query_bioseq::FoundWriter<'static> {
         use crate::report::query_bioseq::FoundWriter;
         match self {
@@ -243,8 +231,8 @@ impl BlastnOutputFormat {
             BlastnOutputFormat::Xml2(_) => FoundWriter::Structured,
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:90-96
             // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:181-233
-            // The scope's Bioseq of the subject gives `@SQ LN:` (`SR`) or the target's trailing
-            // hard clip and, with `SQ`, SEQ's letters (without `SR`).
+            // The subject gives `@SQ LN:` (`SR`) or the target's trailing hard clip and, with
+            // `SQ`, SEQ's letters (without `SR`).
             BlastnOutputFormat::Sam(spec) => FoundWriter::Sam {
                 target_letters: spec.sequence && !spec.subject_as_reference,
             },
@@ -286,28 +274,6 @@ impl BlastnOutputFormat {
             | BlastnOutputFormat::Xml2(_)
             | BlastnOutputFormat::Archive => true,
         }
-    }
-
-    /// Whether the report reads the letters of a query that NCBI's scope finds for a reported
-    /// sequence (by a generated id, or its own under `-parse_deflines`) beyond
-    /// `reads_query_letters`: SAM's SEQ of the target (`SQ` without `SR`), which NCBI reads from
-    /// that query's Bioseq, as LOSAT's SAM does (line RG item X7-2b, `sam::add_blastn_sam`).
-    /// Only a database with parsed Seq-ids (`x_query_drop::Rule::found_queries`; review 2 of X7-1,
-    /// S2), or `-subject` records read under `-parse_deflines` (line RG-XT item X7-6, whose batch
-    /// keeps the letters of the queries found alone: `x_query_drop::BatchQueries::Held`), can hold
-    /// such a sequence.
-    pub(crate) fn reads_found_letters(self) -> bool {
-        matches!(self, BlastnOutputFormat::Sam(spec) if spec.sequence && !spec.subject_as_reference)
-    }
-
-    /// Whether the report reads a query's letters after the search (`reads_query_letters`), or,
-    /// where the database or the `-subject` records can hold a sequence that NCBI's scope finds as
-    /// a query (`found_queries`), that query's letters (`reads_found_letters`): the one rule of the
-    /// letters that a run keeps for its reports, the query records' (`x_query_drop::Rule::acts`)
-    /// and the found queries' Bioseqs' (`report::shown_bioseq::FoundBioseq::letters`, which a run
-    /// whose reports read none makes without letters: X7-2b P4-2).
-    pub(crate) fn reads_letters(self, found_queries: bool) -> bool {
-        self.reads_query_letters() || (found_queries && self.reads_found_letters())
     }
 }
 
@@ -428,25 +394,6 @@ impl BlastnHsp {
         } else {
             start
         }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637
-    /// How far the HSP's subject range in the subject's record (its reported offsets, lowest
-    /// `min(s_start, s_end)`) lies past its searched offsets (`internal_s_offset_0`): the start of
-    /// the subject's `-subject_loc` interval once `run::shift_to_records` has moved the reported
-    /// offsets to the record, else 0 (`adjust_blastn_offsets` makes the reported offsets from the
-    /// searched ones), also 0 for a pair that `-subject_loc`'s remap keeps at the searched
-    /// coordinates (`Placements::remap_offset`, line WUX item D-59-3). A Bioseq that the rows read
-    /// whole in the subject's place (a found query's, `pairwise::found_rows_into`) is read at the
-    /// searched offsets plus this shift: at the Seq-align's coordinates (line WUX item D-59-1).
-    #[inline]
-    pub fn subject_record_shift(&self) -> usize {
-        let record_start = self.s_start.min(self.s_end);
-        debug_assert!(
-            record_start > self.internal_s_offset_0,
-            "a BLASTN HSP's reported subject start lies before its searched offset"
-        );
-        record_start.saturating_sub(1 + self.internal_s_offset_0)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1126-1129
@@ -587,19 +534,6 @@ pub struct HitList<L> {
 
 /// The hit list of a query's final HSP lists.
 pub type BlastnHitList = HitList<BlastnHspList>;
-
-/// No NCBI counterpart: reads LOSAT_X_BNHLGROW once. It is a strict-set switch: on unless it is
-/// `0`. With it a hit list's array is not reserved to NCBI's array size (`kStartValue` = 100
-/// lists, then doubled) when a list comes; it grows as lists come (`HitList::x_room_for_one`),
-/// up to that size. NCBI's array holds pointers (800 bytes for 100), LOSAT's holds the lists
-/// (40 bytes each, preliminary and final), so a search of many short queries with few subjects
-/// each kept about 4 KB per query. It changes no value NCBI computes: the array's capacity is
-/// read by nothing but `push`.
-#[inline(always)]
-fn x_bnhlgrow() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNHLGROW"))
-}
 
 pub type BlastnHspCompare = fn(&BlastnHsp, &BlastnHsp) -> Ordering;
 
@@ -855,20 +789,16 @@ impl<L: HitListEntry> HitList<L> {
             let next = self.hsplist_current.saturating_mul(2);
             self.hsplist_current = next.min(self.hsplist_max);
         }
-        // EXPERIMENT (LOSAT_X_BNHLGROW): the array is not reserved to `hsplist_current` here;
-        // `x_room_for_one` grows it as the lists come.
-        if self.hsplist_array.capacity() < self.hsplist_current && !x_bnhlgrow() {
-            self.hsplist_array
-                .reserve(self.hsplist_current - self.hsplist_array.capacity());
-        }
+        // The array is not reserved to this size: `x_room_for_one` grows it as the lists come.
         true
     }
 
-    /// No NCBI counterpart (LOSAT_X_BNHLGROW): room for one more list in a full array below
-    /// `hsplist_current`, NCBI's array size: doubled from 4, never past that size. Without the
-    /// switch `grow_hsplist_array` has reserved `hsplist_current` lists, so no such array is full.
-    /// An array filled by its owner without `update` (its `hsplist_current` stays 0) is left to
-    /// `push`, as before.
+    /// No NCBI counterpart: room for one more list in a full array below `hsplist_current`, NCBI's
+    /// array size: doubled from 4, never past that size. NCBI's array holds pointers (800 bytes
+    /// for its first 100), this one the lists (40 bytes each), so an array of NCBI's size would
+    /// keep about 4 KB for every short query with few subjects. Nothing but `push` reads the
+    /// capacity. An array filled by its owner without `update` (its `hsplist_current` stays 0) is
+    /// left to `push`.
     #[inline]
     fn x_room_for_one(&mut self) {
         let len = self.hsplist_array.len();
@@ -1030,7 +960,6 @@ pub fn write_output_blastn_hitlists_to_writer<W: crate::report::ostream::ReportW
     writer: &mut W,
     query_ids: &[&[u8]],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
-    loads: &crate::report::db_subject::HitLoads,
     output_format: BlastnOutputFormat,
     query_titles: &[Cow<'_, [u8]>],
     subject_title: &[u8],
@@ -1062,7 +991,6 @@ pub fn write_output_blastn_hitlists_to_writer<W: crate::report::ostream::ReportW
             hit_list_opt.as_ref(),
             query_ids,
             subject_ids,
-            loads,
             output_format,
             query_titles,
             subject_title,
@@ -1103,8 +1031,7 @@ pub fn write_output_blastn_hitlists_to_writer<W: crate::report::ostream::ReportW
 /// (`x_tab_par.rs`) formats pieces of queries into buffers with `write_query_header` and
 /// `write_hsp_rows`, the two parts of this function, on the search's pool, where no row can stop.
 /// A row where NCBI has no result (`report::tabular::TabularRows::default_stop`: a subject whose
-/// id fails, or whose load throws at the query's first row) is written up to its stop, and its
-/// `RowStop` returned.
+/// id fails) is written up to its stop, and its `RowStop` returned.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:828-832
 #[allow(clippy::too_many_arguments)]
@@ -1114,7 +1041,6 @@ pub(crate) fn write_query_rows<W: Write>(
     hit_list_opt: Option<&BlastnHitList>,
     query_ids: &[&[u8]],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
-    loads: &crate::report::db_subject::HitLoads,
     output_format: BlastnOutputFormat,
     query_titles: &[Cow<'_, [u8]>],
     subject_title: &[u8],
@@ -1144,46 +1070,12 @@ pub(crate) fn write_query_rows<W: Write>(
         let Some(first) = hsp_list.hsps.first() else {
             continue;
         };
-        // The subject's load throws where the query's batch has its prefetch off
-        // (`report::db_subject::HitLoads`): each row is written as the catch leaves it
-        // (`TabularRows::write_thrown_default`).
-        let thrown = loads.thrown(first.s_idx as usize).is_some();
         // The subject's lookups that fail at its rows' `saccver` (`TabularRows::default_stop`).
         let failure = crate::algorithm::common::tabular::default_failure(
             subject_ids,
-            thrown,
+            false,
             first.s_idx as usize,
         );
-        if thrown {
-            for hsp in &hsp_list.hsps {
-                let query_id = query_ids
-                    .get(hsp.q_idx as usize)
-                    .map_or(&b"unknown"[..], |id| id.as_ref());
-                if let Some((written, stop)) =
-                    rows.default_stop(query_id, failure, hsp.s_idx as usize)
-                {
-                    writer.write_all(&written)?;
-                    return Ok(Some(stop));
-                }
-                if let Some(probe) = probe.as_mut() {
-                    writer.flush()?;
-                    probe.begin(*hsp_index);
-                }
-                rows.write_thrown_default(
-                    writer,
-                    query_id,
-                    |kept| crate::algorithm::common::tabular::printed_id(subject_ids, kept),
-                    hsp.e_value,
-                    hsp.bit_score,
-                )?;
-                if let Some(probe) = probe.as_mut() {
-                    writer.flush()?;
-                    probe.end(*hsp_index);
-                }
-                *hsp_index += 1;
-            }
-            continue;
-        }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-838
         // Every row of BLASTN's tables reads its subject: the first loads it.
         read(hsp_list.oid, writer)?;

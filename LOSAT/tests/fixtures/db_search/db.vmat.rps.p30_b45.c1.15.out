@@ -1,0 +1,643 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "rpsblast",
+      "version": "RPSBLAST 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "mat2v"
+      },
+      "params": {
+        "matrix": "BLOSUM45",
+        "expect": 1000,
+        "gap_open": 14,
+        "gap_extend": 2,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_1",
+          "query_title": "allx a query of X only",
+          "query_len": 60,
+          "hits": [
+          ],
+          "stat": {
+            "db_num": 2,
+            "db_len": 370,
+            "hsp_len": 0,
+            "eff_space": 0,
+            "kappa": -1,
+            "lambda": -1,
+            "entropy": -1
+          },
+          "message": "No hits found"
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "rpsblast",
+      "version": "RPSBLAST 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "mat2v"
+      },
+      "params": {
+        "matrix": "BLOSUM45",
+        "expect": 1000,
+        "gap_open": 14,
+        "gap_extend": 2,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_2",
+          "query_title": "oj_tk TK-TMK with an O at 30 and a J at 60",
+          "query_len": 398,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|CDD|101",
+                  "accession": "101",
+                  "title": "f101 TK-TMK, chimeric thymidine and thymidylate kinase [White spot syndrome virus] residues 1-190"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 360.599,
+                  "score": 840,
+                  "evalue": 1.81939e-111,
+                  "identity": 188,
+                  "positive": 188,
+                  "query_from": 1,
+                  "query_to": 190,
+                  "hit_from": 1,
+                  "hit_to": 190,
+                  "align_len": 190,
+                  "gaps": 0,
+                  "qseq": "MQLILSHHLTMAGRVELVTGPMFAGKSTYOKNIYQQENGGNKHCLFVKHSLETRYGCGTJTIVTHAGEVIEGCTTVSSIKELISVLPEVVDVILIDEGQFFTDLVLVNRLADKGKRIVIAALDGTSDQQMFSPIHKLLPYTNSIVKLASKCMICKIDTKEAPFTVRFGNDNDNNVICVGGAEMYAAACRD",
+                  "hseq": "MQLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEVIEGCTTVSSIKELISVLPEVVDVILIDEGQFFTDLVLVNRLADKGKRIVIAALDGTSDQQMFSPIHKLLPYTNSIVKLASKCMICKIDTKEAPFTVRFGNDNDNNVICVGGAEMYAAACRD",
+                  "midline": "MQLILSHHLTMAGRVELVTGPMFAGKSTY KNIYQQENGGNKHCLFVKHSLETRYGCGT TIVTHAGEVIEGCTTVSSIKELISVLPEVVDVILIDEGQFFTDLVLVNRLADKGKRIVIAALDGTSDQQMFSPIHKLLPYTNSIVKLASKCMICKIDTKEAPFTVRFGNDNDNNVICVGGAEMYAAACRD"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 17.0358,
+                  "score": 30,
+                  "evalue": 1.08244,
+                  "identity": 11,
+                  "positive": 17,
+                  "query_from": 200,
+                  "query_to": 237,
+                  "hit_from": 11,
+                  "hit_to": 44,
+                  "align_len": 38,
+                  "gaps": 4,
+                  "qseq": "NKGKLVVLEGGDRCGKSTQAKLLLTNKNSPLYGGEYMC",
+                  "hseq": "MAGRVELVTGPMFAGKSTYLKNIYQQEN----GGNKHC",
+                  "midline": "  G++ ++ G    GKST  K +   +N    GG   C"
+                },
+                {
+                  "num": 3,
+                  "bit_score": 14.4909,
+                  "score": 24,
+                  "evalue": 5.94401,
+                  "identity": 4,
+                  "positive": 10,
+                  "query_from": 290,
+                  "query_to": 316,
+                  "hit_from": 50,
+                  "hit_to": 76,
+                  "align_len": 27,
+                  "gaps": 0,
+                  "qseq": "VMDRYYYSGIVFSLARGVDTVEWCSAS",
+                  "hseq": "SLETRYGCGTGTIVTHAGEVIEGCTTV",
+                  "midline": " ++  Y  G    +    + +E C+  "
+                },
+                {
+                  "num": 4,
+                  "bit_score": 7.70442,
+                  "score": 8,
+                  "evalue": 831.621,
+                  "identity": 3,
+                  "positive": 3,
+                  "query_from": 317,
+                  "query_to": 322,
+                  "hit_from": 96,
+                  "hit_to": 101,
+                  "align_len": 6,
+                  "gaps": 0,
+                  "qseq": "DEGLPQ",
+                  "hseq": "DEGQFF",
+                  "midline": "DEG   "
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gnl|CDD|102",
+                  "accession": "102",
+                  "title": "f102 ribonucleotide reductase large subunit [White spot syndrome virus] residues 301-480"
+                }
+              ],
+              "len": 180,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 18.9401,
+                  "score": 52,
+                  "evalue": 0.147512,
+                  "identity": 10,
+                  "positive": 17,
+                  "query_from": 216,
+                  "query_to": 244,
+                  "hit_from": 106,
+                  "hit_to": 140,
+                  "align_len": 35,
+                  "gaps": 6,
+                  "qseq": "STQAKLLLTNKNSPLY--GGEYMCFPD----RSSH",
+                  "hseq": "VVKARALFDQINSARIETGTPYVCFKDTINRKSNQ",
+                  "midline": "  +A+ L+   NS     G  Y+CF D    +S++"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 14.7202,
+                  "score": 37,
+                  "evalue": 3.54354,
+                  "identity": 5,
+                  "positive": 8,
+                  "query_from": 355,
+                  "query_to": 365,
+                  "hit_from": 108,
+                  "hit_to": 118,
+                  "align_len": 11,
+                  "gaps": 0,
+                  "qseq": "RARALFLDLAN",
+                  "hseq": "KARALFDQINS",
+                  "midline": "+ARALF  + +"
+                },
+                {
+                  "num": 3,
+                  "bit_score": 14.7202,
+                  "score": 37,
+                  "evalue": 3.86356,
+                  "identity": 5,
+                  "positive": 11,
+                  "query_from": 228,
+                  "query_to": 247,
+                  "hit_from": 83,
+                  "hit_to": 102,
+                  "align_len": 20,
+                  "gaps": 0,
+                  "qseq": "SPLYGGEYMCFPDRSSHTGK",
+                  "hseq": "SDVHGEEFKALYEKYEAEGK",
+                  "midline": "S ++G E+  + ++    GK"
+                },
+                {
+                  "num": 4,
+                  "bit_score": 14.4389,
+                  "score": 36,
+                  "evalue": 5.28553,
+                  "identity": 3,
+                  "positive": 4,
+                  "query_from": 87,
+                  "query_to": 93,
+                  "hit_from": 29,
+                  "hit_to": 35,
+                  "align_len": 7,
+                  "gaps": 0,
+                  "qseq": "PEVVDVI",
+                  "hseq": "LDVKDFI",
+                  "midline": " +V D I"
+                },
+                {
+                  "num": 5,
+                  "bit_score": 13.5949,
+                  "score": 33,
+                  "evalue": 8.76561,
+                  "identity": 2,
+                  "positive": 6,
+                  "query_from": 169,
+                  "query_to": 177,
+                  "hit_from": 159,
+                  "hit_to": 167,
+                  "align_len": 9,
+                  "gaps": 0,
+                  "qseq": "NDNDNNVIC",
+                  "hseq": "SDSEETAVC",
+                  "midline": "+D++   +C"
+                },
+                {
+                  "num": 6,
+                  "bit_score": 13.3136,
+                  "score": 32,
+                  "evalue": 11.511,
+                  "identity": 5,
+                  "positive": 10,
+                  "query_from": 31,
+                  "query_to": 54,
+                  "hit_from": 91,
+                  "hit_to": 110,
+                  "align_len": 24,
+                  "gaps": 4,
+                  "qseq": "KNIYQQENGGNKHCLFVKHSLETR",
+                  "hseq": "KALYEKYEAEGK----GKEVVKAR",
+                  "midline": "K +Y++     K     K  ++ R"
+                },
+                {
+                  "num": 7,
+                  "bit_score": 11.3443,
+                  "score": 25,
+                  "evalue": 48.1367,
+                  "identity": 3,
+                  "positive": 4,
+                  "query_from": 153,
+                  "query_to": 158,
+                  "hit_from": 128,
+                  "hit_to": 133,
+                  "align_len": 6,
+                  "gaps": 0,
+                  "qseq": "ICKIDT",
+                  "hseq": "VCFKDT",
+                  "midline": "+C  DT"
+                },
+                {
+                  "num": 8,
+                  "bit_score": 11.063,
+                  "score": 24,
+                  "evalue": 64.3664,
+                  "identity": 12,
+                  "positive": 16,
+                  "query_from": 5,
+                  "query_to": 40,
+                  "hit_from": 112,
+                  "hit_to": 144,
+                  "align_len": 36,
+                  "gaps": 3,
+                  "qseq": "LSHHLTMAGRVELVTGPMFAGKSTYOKNIYQQENGG",
+                  "hseq": "LFDQINSA-RIETGT-PYVCFKDTINRK-SNQENVG",
+                  "midline": "L  ++  A R+E  T P    K T  +    QEN G"
+                },
+                {
+                  "num": 9,
+                  "bit_score": 10.7817,
+                  "score": 23,
+                  "evalue": 71.0637,
+                  "identity": 3,
+                  "positive": 6,
+                  "query_from": 349,
+                  "query_to": 358,
+                  "hit_from": 58,
+                  "hit_to": 67,
+                  "align_len": 10,
+                  "gaps": 0,
+                  "qseq": "TNSIQERARA",
+                  "hseq": "SDLFMERVKA",
+                  "midline": "++   ER +A"
+                },
+                {
+                  "num": 10,
+                  "bit_score": 10.219,
+                  "score": 21,
+                  "evalue": 111.999,
+                  "identity": 3,
+                  "positive": 4,
+                  "query_from": 308,
+                  "query_to": 314,
+                  "hit_from": 132,
+                  "hit_to": 138,
+                  "align_len": 7,
+                  "gaps": 0,
+                  "qseq": "DTVEWCS",
+                  "hseq": "DTINRKS",
+                  "midline": "DT+   S"
+                },
+                {
+                  "num": 11,
+                  "bit_score": 9.93772,
+                  "score": 20,
+                  "evalue": 153.631,
+                  "identity": 2,
+                  "positive": 3,
+                  "query_from": 379,
+                  "query_to": 382,
+                  "hit_from": 144,
+                  "hit_to": 147,
+                  "align_len": 4,
+                  "gaps": 0,
+                  "qseq": "GTIE",
+                  "hseq": "GIIK",
+                  "midline": "G I+"
+                },
+                {
+                  "num": 12,
+                  "bit_score": 9.65639,
+                  "score": 19,
+                  "evalue": 165.165,
+                  "identity": 13,
+                  "positive": 16,
+                  "query_from": 98,
+                  "query_to": 140,
+                  "hit_from": 87,
+                  "hit_to": 127,
+                  "align_len": 43,
+                  "gaps": 2,
+                  "qseq": "GQFFTDLVLVNRLADKGKRIVIAALDGTSDQQMFSPIHKLLPY",
+                  "hseq": "GEEFKALYEKYEAEGKGKEVVKAR--ALFDQINSARIETGTPY",
+                  "midline": "G+ F  L        KGK +V A      DQ   + I    PY"
+                },
+                {
+                  "num": 13,
+                  "bit_score": 9.37506,
+                  "score": 18,
+                  "evalue": 201.196,
+                  "identity": 1,
+                  "positive": 4,
+                  "query_from": 153,
+                  "query_to": 158,
+                  "hit_from": 166,
+                  "hit_to": 171,
+                  "align_len": 6,
+                  "gaps": 0,
+                  "qseq": "ICKIDT",
+                  "hseq": "VCNLAS",
+                  "midline": "+C + +"
+                },
+                {
+                  "num": 14,
+                  "bit_score": 9.09374,
+                  "score": 17,
+                  "evalue": 265.166,
+                  "identity": 2,
+                  "positive": 3,
+                  "query_from": 88,
+                  "query_to": 90,
+                  "hit_from": 154,
+                  "hit_to": 156,
+                  "align_len": 3,
+                  "gaps": 0,
+                  "qseq": "EVV",
+                  "hseq": "EIV",
+                  "midline": "E+V"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 2,
+            "db_len": 370,
+            "hsp_len": 9,
+            "eff_space": 136928,
+            "kappa": 0.11,
+            "lambda": 0.294,
+            "entropy": 0.61
+          }
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "rpsblast",
+      "version": "RPSBLAST 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "mat2v"
+      },
+      "params": {
+        "matrix": "BLOSUM45",
+        "expect": 1000,
+        "gap_open": 14,
+        "gap_extend": 2,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_3",
+          "query_title": "rr_part ribonucleotide reductase residues 281-520",
+          "query_len": 240,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|CDD|102",
+                  "accession": "102",
+                  "title": "f102 ribonucleotide reductase large subunit [White spot syndrome virus] residues 301-480"
+                }
+              ],
+              "len": 180,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 353.436,
+                  "score": 1241,
+                  "evalue": 7.21478e-131,
+                  "identity": 180,
+                  "positive": 180,
+                  "query_from": 21,
+                  "query_to": 200,
+                  "hit_from": 1,
+                  "hit_to": 180,
+                  "align_len": 180,
+                  "gaps": 0,
+                  "qseq": "IFNVSVKKVSQGGDKRRGAAAIYISDWHLDVKDFIDCRKNAGNEDLRTRDLFPAIWVSDLFMERVKAGKNWSLMCPHECPGLSDVHGEEFKALYEKYEAEGKGKEVVKARALFDQINSARIETGTPYVCFKDTINRKSNQENVGIIKSSNLCTEIVQYSDSEETAVCNLASIAVNKFVKY",
+                  "hseq": "IFNVSVKKVSQGGDKRRGAAAIYISDWHLDVKDFIDCRKNAGNEDLRTRDLFPAIWVSDLFMERVKAGKNWSLMCPHECPGLSDVHGEEFKALYEKYEAEGKGKEVVKARALFDQINSARIETGTPYVCFKDTINRKSNQENVGIIKSSNLCTEIVQYSDSEETAVCNLASIAVNKFVKY",
+                  "midline": "IFNVSVKKVSQGGDKRRGAAAIYISDWHLDVKDFIDCRKNAGNEDLRTRDLFPAIWVSDLFMERVKAGKNWSLMCPHECPGLSDVHGEEFKALYEKYEAEGKGKEVVKARALFDQINSARIETGTPYVCFKDTINRKSNQENVGIIKSSNLCTEIVQYSDSEETAVCNLASIAVNKFVKY"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gnl|CDD|101",
+                  "accession": "101",
+                  "title": "f101 TK-TMK, chimeric thymidine and thymidylate kinase [White spot syndrome virus] residues 1-190"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 20.0048,
+                  "score": 37,
+                  "evalue": 0.0825552,
+                  "identity": 10,
+                  "positive": 13,
+                  "query_from": 200,
+                  "query_to": 228,
+                  "hit_from": 131,
+                  "hit_to": 158,
+                  "align_len": 29,
+                  "gaps": 1,
+                  "qseq": "YSPIPSLRPYVDYREMKRVVKIMTRNLDK",
+                  "hseq": "FSPIHKLLPYTNSIV-KLASKCMICKIDT",
+                  "midline": "+SPI  L PY +    K   K M   +D "
+                },
+                {
+                  "num": 2,
+                  "bit_score": 11.9459,
+                  "score": 18,
+                  "evalue": 19.0426,
+                  "identity": 4,
+                  "positive": 5,
+                  "query_from": 197,
+                  "query_to": 201,
+                  "hit_from": 46,
+                  "hit_to": 50,
+                  "align_len": 5,
+                  "gaps": 0,
+                  "qseq": "FVKYS",
+                  "hseq": "FVKHS",
+                  "midline": "FVK+S"
+                },
+                {
+                  "num": 3,
+                  "bit_score": 11.9459,
+                  "score": 18,
+                  "evalue": 20.1391,
+                  "identity": 16,
+                  "positive": 31,
+                  "query_from": 122,
+                  "query_to": 187,
+                  "hit_from": 113,
+                  "hit_to": 177,
+                  "align_len": 69,
+                  "gaps": 7,
+                  "qseq": "KGKEVVKARAL---FDQINSARIETGTPYVCFKDTINRKSNQENVGIIKSSNLCTEIVQYSDSEETAVC",
+                  "hseq": "KGKRIVIA-ALDGTSDQQMFSPIHKLLPYT---NSIVKLASKCMICKIDTKEAPFTVRFGNDNDNNVIC",
+                  "midline": "KGK +V A AL    DQ   + I    PY    ++I + +++  +  I +      +   +D++   +C"
+                },
+                {
+                  "num": 4,
+                  "bit_score": 11.5218,
+                  "score": 17,
+                  "evalue": 31.5173,
+                  "identity": 7,
+                  "positive": 15,
+                  "query_from": 165,
+                  "query_to": 209,
+                  "hit_from": 134,
+                  "hit_to": 163,
+                  "align_len": 45,
+                  "gaps": 15,
+                  "qseq": "IIKSSNLCTEIVQYSDSEETAVCNLASIAVNKFVKYSPIPSLRPY",
+                  "hseq": "IHKLLPYTNSIVKLA--SKCMICKIDT-------KEAP------F",
+                  "midline": "I K       IV+ +   +  +C + +       K +P      +"
+                },
+                {
+                  "num": 5,
+                  "bit_score": 11.0976,
+                  "score": 16,
+                  "evalue": 34.9239,
+                  "identity": 5,
+                  "positive": 8,
+                  "query_from": 112,
+                  "query_to": 135,
+                  "hit_from": 105,
+                  "hit_to": 128,
+                  "align_len": 24,
+                  "gaps": 0,
+                  "qseq": "ALYEKYEAEGKGKEVVKARALFDQ",
+                  "hseq": "VLVNRLADKGKRIVIAALDGTSDQ",
+                  "midline": " L  +   +GK   +       DQ"
+                },
+                {
+                  "num": 6,
+                  "bit_score": 10.6735,
+                  "score": 15,
+                  "evalue": 52.6516,
+                  "identity": 5,
+                  "positive": 12,
+                  "query_from": 62,
+                  "query_to": 95,
+                  "hit_from": 124,
+                  "hit_to": 154,
+                  "align_len": 34,
+                  "gaps": 3,
+                  "qseq": "GNEDLRTRDLFPAIWVSDLFMERVKAGKNWSLMC",
+                  "hseq": "GTSD---QQMFSPIHKLLPYTNSIVKLASKCMIC",
+                  "midline": "G  D   + +F  I     +   +    +  ++C"
+                },
+                {
+                  "num": 7,
+                  "bit_score": 10.6735,
+                  "score": 15,
+                  "evalue": 59.9982,
+                  "identity": 4,
+                  "positive": 9,
+                  "query_from": 15,
+                  "query_to": 34,
+                  "hit_from": 147,
+                  "hit_to": 169,
+                  "align_len": 23,
+                  "gaps": 3,
+                  "qseq": "LMAFLQIFNVSVKKV---SQGGD",
+                  "hseq": "LASKCMICKIDTKEAPFTVRFGN",
+                  "midline": "L +   I  +  K+     + G+"
+                },
+                {
+                  "num": 8,
+                  "bit_score": 9.82518,
+                  "score": 13,
+                  "evalue": 85.5275,
+                  "identity": 5,
+                  "positive": 7,
+                  "query_from": 227,
+                  "query_to": 240,
+                  "hit_from": 112,
+                  "hit_to": 125,
+                  "align_len": 14,
+                  "gaps": 0,
+                  "qseq": "DKVIDVNFYAVDKT",
+                  "hseq": "DKGKRIVIAALDGT",
+                  "midline": "DK   +   A+D T"
+                },
+                {
+                  "num": 9,
+                  "bit_score": 8.97688,
+                  "score": 11,
+                  "evalue": 172.175,
+                  "identity": 2,
+                  "positive": 2,
+                  "query_from": 65,
+                  "query_to": 68,
+                  "hit_from": 103,
+                  "hit_to": 106,
+                  "align_len": 4,
+                  "gaps": 0,
+                  "qseq": "DLRT",
+                  "hseq": "DLVL",
+                  "midline": "DL  "
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 2,
+            "db_len": 370,
+            "hsp_len": 8,
+            "eff_space": 82128,
+            "kappa": 0.11,
+            "lambda": 0.294,
+            "entropy": 0.61
+          }
+        }
+      }
+    }
+  }
+]
+}

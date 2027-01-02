@@ -1,0 +1,14 @@
+@HD	VN:1.2	GO:query
+@SQ	SN:1AB8_È	LN:660
+@SQ	SN:1AB7_A	LN:660
+@SQ	SN:1ABB_A	LN:660
+@SQ	SN:1ABA_A	LN:660
+@SQ	SN:1AB9_A	LN:660
+@SQ	SN:1ab6_A	LN:660
+@PG	ID:0	VN:2.17.0+	CL:/home/kawato/micromamba/bin/blastn -db tests/db_search/pdbchain/pdbnnorm -query tests/db_search/pdbchain/q_pdb1ab1.fna -outfmt 17 SR -num_threads 1 	PN:blastn
+Query_1	0	1AB8_È	1	255	660M	*	0	0	*	*	AS:i:654	EV:f:0	NM:i:0	PI:f:99.70	BS:f:1208.83
+Query_1	0	1AB7_A	1	255	660M	*	0	0	*	*	AS:i:654	EV:f:0	NM:i:0	PI:f:99.70	BS:f:1208.83
+Query_1	0	1ABB_A	1	255	660M	*	0	0	*	*	AS:i:651	EV:f:0	NM:i:0	PI:f:99.55	BS:f:1203.29
+Query_1	0	1ABA_A	1	255	660M	*	0	0	*	*	AS:i:651	EV:f:0	NM:i:0	PI:f:99.55	BS:f:1203.29
+Query_1	0	1AB9_A	1	255	660M	*	0	0	*	*	AS:i:651	EV:f:0	NM:i:0	PI:f:99.55	BS:f:1203.29
+Query_1	0	1ab6_A	1	255	660M	*	0	0	*	*	AS:i:651	EV:f:0	NM:i:0	PI:f:99.55	BS:f:1203.29

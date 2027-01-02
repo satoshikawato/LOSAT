@@ -14,7 +14,7 @@ import { useKeepFocus } from './useKeepFocus';
 const props = defineProps<{ files: FastaFiles; place: string }>();
 /** The focus was on Cancel, which left: the parent moves it to its download button (WA2-AX-04). */
 const emit = defineEmits<{ 'focus-lost': [] }>();
-const root = ref<HTMLElement>();
+const root = ref<HTMLElement | null>(null);
 /** The items of a list that are shown; the rest are counted. */
 const LISTED = 20;
 

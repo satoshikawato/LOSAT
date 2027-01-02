@@ -701,7 +701,7 @@ fn a_batch_loads_its_seq_aligns_subjects_or_what_its_reports_read() {
         .collect()
     };
     assert_eq!(
-        walk(None, XmlCuts::NONE),
+        walk(None, XmlCuts::of(false, &|_| false)),
         [
             (0..2, vec![2, 1], Prefetched),
             (2..4, vec![0, 3], Prefetched)
@@ -711,7 +711,7 @@ fn a_batch_loads_its_seq_aligns_subjects_or_what_its_reports_read() {
     // The prefetch off (limit 2: batch 0..2 has 3 Seq-aligns, 2..4 has 3): each query's
     // report reads, by query.
     assert_eq!(
-        walk(Some(2), XmlCuts::NONE),
+        walk(Some(2), XmlCuts::of(false, &|_| false)),
         [
             (0..1, vec![2], Read(Never)),
             (1..2, vec![1], Read(Never)),
@@ -744,8 +744,11 @@ fn a_batch_loads_its_seq_aligns_subjects_or_what_its_reports_read() {
     };
     assert_eq!(spans(Prefetched, XmlCuts::of(true, &cut), 1..3), [1..3]);
     assert_eq!(spans(Read(Every), XmlCuts::of(true, &cut), 1..4), [3..4]);
-    assert_eq!(spans(Read(Every), XmlCuts::NONE, 1..3), [1..2, 2..3]);
-    assert_eq!(spans(Read(Never), XmlCuts::NONE, 2..2), []);
+    assert_eq!(
+        spans(Read(Every), XmlCuts::of(false, &|_| false), 1..3),
+        [1..2, 2..3]
+    );
+    assert_eq!(spans(Read(Never), XmlCuts::of(false, &|_| false), 2..2), []);
 }
 
 /// The subjects of the database `name` of `tests/db_search/ids` by ordinal id.
@@ -952,6 +955,11 @@ const BY_PREVIOUS: JoinedHits = JoinedHits {
 };
 const BY_FIRST: JoinedHits = JoinedHits {
     by_previous: false,
+    by_first: true,
+};
+/// Of formats of both kinds in one call.
+const BY_BOTH: JoinedHits = JoinedHits {
+    by_previous: true,
     by_first: true,
 };
 
@@ -1211,10 +1219,7 @@ fn a_subject_is_refused_by_the_subject_of_the_hit_that_each_format_compares_it_w
     // Not refused, and no subject has an empty handle.
     let hits = [(1, &held), (0, &first), (2, &second)];
     assert_eq!(refused(hits, BY_PREVIOUS), Ok(false));
-    assert_eq!(
-        refused(hits, BY_FIRST.or(BY_PREVIOUS)),
-        refused(hits, BY_FIRST)
-    );
+    assert_eq!(refused(hits, BY_BOTH), refused(hits, BY_FIRST));
     let error = refused(hits, BY_FIRST).unwrap_err();
     assert!(
         error.contains(
@@ -1227,7 +1232,7 @@ fn a_subject_is_refused_by_the_subject_of_the_hit_that_each_format_compares_it_w
     );
     let hits = [(0, &first), (1, &held), (2, &second)];
     assert_eq!(refused(hits, BY_FIRST), Ok(false));
-    for joined in [BY_PREVIOUS, BY_PREVIOUS.or(BY_FIRST)] {
+    for joined in [BY_PREVIOUS, BY_BOTH] {
         let error = refused(hits, joined).unwrap_err();
         assert!(
             error.contains(
@@ -1584,7 +1589,7 @@ fn the_check_of_the_sort_reads_no_hsp_where_no_handle_is_empty() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
 // Line DBID item pdbblank, reviews 2 (S2) and 3 (S-a) (rows db.kb12i.blastp.pv4.f0s1 to f0s4, and
-// db.id.blastn.look.all.0s2): an empty Bioseq handle whose lookup gives another sequence first is
+// db.kb12i.blastn.nv4.f0s1): an empty Bioseq handle whose lookup gives another sequence first is
 // written as any subject, and with -sorthits 1 to 4 refused where the sort puts it next to a hit
 // whose Seq-align id matches its own, which NCBI then shows with it as one hit. Where the sort
 // keeps the two apart (pv4's -sorthits 1 and 3: pdb|1ABC|, gb|JHT00002.1|, pdb|1ABC|A) and where no
@@ -2647,8 +2652,7 @@ fn the_run_scopes_are_asked_about_a_display_id_that_is_not_local() {
     let records = crate::blastinput::fasta_reader::read_all(&mut source, &mut |_| Ok(())).unwrap();
     let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTX");
     scopes.add_batch(&records, &[false], 0).unwrap();
-    let local_ids = ["Query_1"];
-    let shown = AnchoredBatchScopes::of_local_ids(&local_ids, vec![0..1]);
+    let shown = AnchoredBatchScopes::new(&records, vec![0..1]);
     let refuse = |run: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>| {
         refuse_display_ids_in_run_scopes(
             0..1,
@@ -2722,8 +2726,9 @@ fn a_display_id_beside_outfmt_5_is_judged_by_the_batch_of_the_query_it_finds() {
             crate::blastinput::fasta_reader::FastaInputSource::from_bytes(fasta.as_bytes(), config);
         crate::blastinput::fasta_reader::read_all(&mut source, &mut |_| Ok(())).unwrap()
     };
-    let local_ids = ["Query_1"; 3];
-    let shown = AnchoredBatchScopes::of_local_ids(&local_ids, vec![0..3]);
+    // The local id of each is `Query_1`.
+    let records = [read("a"), read("b"), read("c")].concat();
+    let shown = AnchoredBatchScopes::new(&records, vec![0..3]);
     // Three batches of one query each; the second reports the sequence `gb|AAQ00001` with the
     // version `version`.
     let judged = |ids: [&str; 3], version: Option<i32>, (both_spans, keys): (bool, bool)| {
@@ -3590,9 +3595,8 @@ fn what_the_reports_show_of_a_rank_is_what_its_read_reads() {
 // form): what NCBI's run reads of a subject that a query reports (`rank_read`): nothing in a batch
 // that the run does not reach, whatever its prefetch or its loads would read (the CLI test of a
 // run restricted by a taxid list,
-// `tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_run`, and the rows
-// `db.runend.bp.nva.6s` and `db.runend.tx.nvw.6s` tell Never from SeqAligns too:
-// `SeqDb::filters_header_sets` holds there); a load where the batch's prefetch or a report's load
+// `tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_run`, tells Never
+// from SeqAligns too: `SeqDb::filters_header_sets` holds there); a load where the batch's prefetch or a report's load
 // reads it; the Seq-aligns alone where neither does.
 #[test]
 fn a_subject_of_a_batch_that_the_run_does_not_reach_is_read_by_nothing() {
@@ -3850,4 +3854,78 @@ fn file_order_reads_take_each_listed_id_once_in_ascending_order() {
     assert!(room <= sorted.len() * 4, "{room}");
     assert_eq!(super::ascending_distinct(many), sorted);
     assert!(super::ascending_distinct(std::iter::empty()).is_empty());
+}
+
+/// The subject of the one definition line `id` with the title `title`.
+fn one_line_subject(id: &str, title: &str) -> crate::report::db_subject::ParsedSubject {
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    crate::report::db_subject::ParsedSubject::new(DeflineSet {
+        deflines: vec![BlastDefline {
+            title: Some(title.as_bytes().to_vec()),
+            ids: vec![loader_test_id(id)],
+            ..BlastDefline::default()
+        }],
+        utf8: false,
+    })
+    .unwrap()
+}
+
+/// Copies of one record (the same definition lines and letters) are one hit, in whatever order the
+/// run reads them; sequences with the same lines and other letters, or the same letters and other
+/// lines, are two hits, though their Seq-ids match (`read_own_header`).
+#[test]
+fn only_copies_of_one_record_are_one_hit() {
+    use crate::report::db_subject::{joined_in_tax_report, joins_in_hit, rejoins_in_hit};
+    let db = loader_test_db(&["multidb/cpYXg", "multidb/pU"]);
+    let same = |a, b| same_sequence_letters(&db, a, b, "tblastx").unwrap();
+    assert!(same(0, 1) && !same(0, 2), "the letters of the fixture");
+    // The titles of a run that reads the sequences `read` in this order.
+    let run = |read: &[(u32, &str)]| {
+        let (mut titles, mut records) = (std::collections::BTreeMap::new(), OwnRecords::default());
+        for &(ordinal, title) in read {
+            let subject = std::sync::Arc::new(one_line_subject("gb|E00001.1|", title));
+            let read = |first: u32| titled_parsed(&titles, first as usize);
+            let title = into_own(&db, (&read, &mut records), ordinal, subject, "tblastx").unwrap();
+            titles.insert(ordinal, title);
+        }
+        titles
+    };
+    let joined = |titles: &std::collections::BTreeMap<u32, ReportedHeader>, a: usize, b: usize| {
+        let (a, b) = (titled_parsed(titles, a), titled_parsed(titles, b));
+        let (a, b) = (a.unwrap(), b.unwrap());
+        let joined = joins_in_hit(a, b);
+        assert_eq!(rejoins_in_hit(a, b), joined);
+        // The organism report gets the copies that follow each other as one subject; it joins none.
+        assert!(!joined_in_tax_report(a, b));
+        joined
+    };
+    for order in [[0, 1, 2], [0, 2, 1], [2, 1, 0]] {
+        let titles = run(&order.map(|ordinal| (ordinal, "one")));
+        assert!(joined(&titles, 0, 1), "{order:?}: a copy");
+        assert!(!joined(&titles, 0, 2), "{order:?}: other letters");
+        assert!(!joined(&titles, 1, 2), "{order:?}: other letters");
+    }
+    assert!(
+        !joined(&run(&[(0, "one"), (1, "two")]), 0, 1),
+        "other lines"
+    );
+}
+
+/// The records of a run are found without comparing its sequences with each other: thousands of
+/// contigs without a title compare nothing, and a copy is compared with its record alone.
+#[test]
+fn a_sequence_is_compared_with_its_own_record_alone() {
+    const CONTIGS: u32 = 3_000;
+    let mut records = OwnRecords::default();
+    let mut compared = 0;
+    for ordinal in 0..2 * CONTIGS {
+        let contig = ordinal % CONTIGS;
+        let subject = one_line_subject(&format!("lcl|contig_{contig}"), "");
+        let record = records.record_of(record_key(&subject, 300), ordinal, |first| {
+            compared += 1;
+            Ok(first == contig)
+        });
+        assert_eq!(record.unwrap(), contig);
+    }
+    assert_eq!(compared, CONTIGS);
 }

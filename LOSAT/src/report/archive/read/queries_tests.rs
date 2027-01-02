@@ -1022,7 +1022,7 @@ fn the_setup_reads_a_subject_whole_and_a_row_its_letters() {
             .item(0)
             .expect("one entry");
         let bioseq = Bioseq::of(entry.choice().1);
-        let setup = match check_setup_letters(bioseq, bioseq, protein) {
+        let setup = match check_setup_letters(bioseq, protein) {
             Ok(SubjectSetup::Read) => "ok".to_string(),
             Ok(SubjectSetup::Empty) => "empty".to_string(),
             Err(RenderError::Exception(e)) => String::from_utf8_lossy(e.get_msg()).into_owned(),
@@ -1151,7 +1151,7 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
         )
     };
     let text = format!(
-        "Bioseq-set ::= {{ seq-set {{ {}, {}, {}, {}, {}, {}, {}, {} }} }}",
+        "Bioseq-set ::= {{ seq-set {{ {}, {}, {}, {}, {}, {}, {}, {}, {} }} }}",
         seq(
             1,
             &format!(
@@ -1171,6 +1171,8 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
         seq(6, &format!("{}title \"sn6 a\"", user(r">sn6 a\rb"))),
         seq(7, &format!("{}title \"sn7 a\"", user(r">sn7 a\nb"))),
         seq(8, &format!("{}title \"sn8 a\"", user(r">sn8 a\0b"))),
+        // `>?` would be a gap line.
+        seq(9, &format!("{}title \"?100 a\"", user(">?100 a"))),
     );
     let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
     assert!(posts.is_empty(), "{posts:?}");
@@ -1182,7 +1184,7 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
         .map(|entry| entry.choice().1)
         .collect();
     let lines = |parse_deflines: bool| {
-        bytes(render_subjects(&bioseqs, parse_deflines, Text::held()).expect("the subjects"))
+        bytes(render_subjects(&bioseqs, false, parse_deflines, Text::held()).expect("the subjects"))
     };
     let own = [
         &b">sn1 a->b, back\\slash and \"q\"  "[..],
@@ -1193,7 +1195,7 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
         String::from_utf8_lossy(&text),
         format!(
             "{}\nACGT\n{}\nACGT\n>sn3 a_c\nACGT\n>sn4 its own\nACGT\n>sn5 aqb\nACGT\n>sn6 a\nACGT\n\
-             >sn7 a\nACGT\n>sn8 a\nACGT\n",
+             >sn7 a\nACGT\n>sn8 a\nACGT\n> ?100 a\nACGT\n",
             String::from_utf8_lossy(own[0]),
             String::from_utf8_lossy(own[1])
         )
@@ -1208,7 +1210,8 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
          >lcl|Subject_5 sn5 aqb\nACGT\n\
          >lcl|Subject_6 sn6 a\nACGT\n\
          >lcl|Subject_7 sn7 a\nACGT\n\
-         >lcl|Subject_8 sn8 a\nACGT\n"
+         >lcl|Subject_8 sn8 a\nACGT\n\
+         >lcl|Subject_9 ?100 a\nACGT\n"
     );
     // The reader reads each record's id and title from the line written for it.
     let mut source = crate::blastinput::fasta_reader::FastaInputSource::from_bytes(
@@ -1223,7 +1226,8 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
         .iter()
         .map(|record| (record.believed().map(|ids| &ids.ids[..]), &record.title[..]))
         .collect();
-    assert_eq!(read.len(), 8);
+    assert_eq!(read.len(), 9);
+    assert_eq!(read[8].1, b"?100 a");
     assert_eq!(read[0].1, b"sn1 a->b, back\\slash and \"q\"");
     assert_eq!(read[1].1, b"sn2 tab");
     assert_eq!(read[2].1, b"sn3 a_c");
@@ -1328,8 +1332,9 @@ fn a_ranged_subject_of_a_parse_deflines_export_is_read_from_its_line() {
              >lcl|Subject_3 sr:5-60\tsr:5-60\nACGT\n>lcl|Subject_4 sr:5-60\tsr:5-60\nACGT\n",
         ),
     ] {
-        let rendered =
-            bytes(render_subjects(&bioseqs, parse_deflines, Text::held()).expect("the subjects"));
+        let rendered = bytes(
+            render_subjects(&bioseqs, false, parse_deflines, Text::held()).expect("the subjects"),
+        );
         assert_eq!(String::from_utf8_lossy(&rendered), read_text);
         let mut source = FastaInputSource::from_bytes(
             &rendered,
@@ -1353,9 +1358,9 @@ fn a_ranged_subject_of_a_parse_deflines_export_is_read_from_its_line() {
 /// The refusals of a Bioseq that the one writer of queries and subjects (`FastaOstream`) makes
 /// name the part they refuse: a query of the strategy's query set (`render_queries`), a subject
 /// of its subject Bioseqs (`render_subjects`; probe `blastn.more` of line WPUB, 2026-12-21: a
-/// subject with a comment descriptor was refused as "a query's"). A refusal of the letters, which
-/// the formatter's setup of a subject also reads (`check_setup_letters`), names neither, as the
-/// formatter's own map of a Bioseq does not (`seq_vector`). A query's own descriptors that a
+/// subject with a comment descriptor was refused as "a query's"). A refusal of the sequence map,
+/// which the formatter's setup of a subject also reads (`check_setup_letters`), names neither, as
+/// the formatter's own map of a Bioseq does not (`seq_vector`). A query's own descriptors that a
 /// subject's title refuses are read as NCBI's title generator reads them (`query_title`, the
 /// `D58.*` rows): such a query is written (`None`).
 #[test]
@@ -1377,12 +1382,57 @@ fn a_refusal_names_the_query_or_the_subject_it_refuses() {
         };
         (
             refused(render_queries(set, Text::held())),
-            refused(render_subjects(&[entry.choice().1], false, Text::held())),
+            refused(render_subjects(
+                &[entry.choice().1],
+                bioseq.contains("mol aa"),
+                false,
+                Text::held(),
+            )),
         )
     };
     let id = "id { local str \"Subject_1\" }";
     let raw = "inst { repr raw, mol na, length 4, seq-data iupacna \"ACGT\" }";
     for (bioseq, query, subject) in [
+        // Letters that the FASTA reader leaves out of a subject or reads as another (NCBI searches
+        // the Bioseq's own).
+        (
+            format!("{id}, inst {{ repr raw, mol aa, length 4, seq-data ncbieaa \"MK-L\" }}"),
+            None,
+            "a subject with a gap letter",
+        ),
+        (
+            format!("{id}, inst {{ repr raw, mol aa, length 2, seq-data ncbistdaa '0C00'H }}"),
+            None,
+            "a subject with a gap letter",
+        ),
+        (
+            format!(
+                "{id}, inst {{ repr delta, mol aa, length 5, ext delta {{ literal {{ length 4, \
+                 seq-data ncbieaa \"MKLV\" }}, literal {{ length 1 }} }} }}"
+            ),
+            None,
+            "a subject with a gap letter",
+        ),
+        (
+            format!("{id}, inst {{ repr raw, mol na, length 4, seq-data ncbi4na '1802'H }}"),
+            None,
+            "a subject with a gap letter",
+        ),
+        (
+            format!("{id}, inst {{ repr raw, mol na, length 4, seq-data iupacna \"AC*T\" }}"),
+            None,
+            "a subject with the letter `*`",
+        ),
+        (
+            format!("{id}, inst {{ repr raw, mol na, length 4, seq-data iupacna \"ACgT\" }}"),
+            None,
+            "a subject with the letter `g`",
+        ),
+        (
+            format!("{id}, inst {{ repr raw, mol na, length 4, seq-data iupacna \"ACGU\" }}"),
+            None,
+            "a subject with the letter `U`",
+        ),
         (
             format!("{id}, descr {{ comment \"c\" }}, {raw}"),
             None,
@@ -1414,5 +1464,84 @@ fn a_refusal_names_the_query_or_the_subject_it_refuses() {
             (query.map(str::to_string), Some(subject.to_string())),
             "{bioseq}"
         );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:870-916
+/// The errors of NCBI's search for a strategy's subject whose letters it does not read: a letter
+/// that is no residue of NCBIstdaa (a `*` is one in ncbieaa and none in IUPACaa), a subject of the
+/// other molecule than the program searches, data shorter than the sequence. What the reader of
+/// the text and NCBI read alike is written.
+#[test]
+fn a_strategys_subject_whose_letters_ncbi_does_not_read_is_ncbis_error() {
+    let rendered = |protein: bool, inst: &str| {
+        let text = format!(
+            "Bioseq-set ::= {{ seq-set {{ seq {{ id {{ local str \"Subject_1\" }}, inst {{ {inst} \
+             }} }} }} }}"
+        );
+        let (value, _) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+        let value = value.unwrap_or_else(|error| panic!("{error:?}"));
+        let entry = V::new(named::BIOSEQ_SET, &value)
+            .field(member::bioseq_set::SEQ_SET)
+            .item(0)
+            .expect("one entry");
+        render_subjects(&[entry.choice().1], protein, false, Text::held()).map(|_| ())
+    };
+    let aa =
+        |length: usize, data: &str| format!("repr raw, mol aa, length {length}, seq-data {data}");
+    let residues = "Invalid residues found at positions";
+    for (protein, inst, message) in [
+        (true, aa(4, "iupacaa \"MK#L\""), format!("{residues} 2")),
+        (true, aa(4, "iupacaa \"MKL*\""), format!("{residues} 3")),
+        (true, aa(4, "ncbieaa \"mKL*\""), format!("{residues} 0")),
+        (
+            true,
+            aa(4, "ncbistdaa '0C0A1C0B'H"),
+            format!("{residues} 2"),
+        ),
+        (
+            true,
+            aa(9, "ncbieaa \"MK#L\""),
+            "reference out of range of Seq-inst data: 9".to_string(),
+        ),
+        (
+            false,
+            aa(4, "ncbieaa \"ACGT\""),
+            "Incompatible sequence codings: 8 -> 4".to_string(),
+        ),
+        (
+            true,
+            "repr raw, mol na, length 4, seq-data iupacna \"ACGT\"".to_string(),
+            "Incompatible sequence codings: 1 -> 10".to_string(),
+        ),
+    ] {
+        match rendered(protein, &inst) {
+            Err(RenderError::Exception(exception)) => {
+                assert_eq!(
+                    String::from_utf8_lossy(exception.get_msg()),
+                    message,
+                    "{inst}"
+                )
+            }
+            other => panic!("{inst}: {other:?}"),
+        }
+    }
+    for (protein, inst) in [
+        (true, aa(4, "ncbieaa \"MKL*\"")),
+        (true, "repr virtual, mol aa, length 0".to_string()),
+        (
+            false,
+            // The last half byte is past the length.
+            "repr raw, mol na, length 3, seq-data ncbi4na '18F0'H".to_string(),
+        ),
+        (
+            false,
+            "repr delta, mol na, length 9, ext delta { literal { length 4, seq-data iupacna \
+             \"ACGT\" }, literal { length 5 } }"
+                .to_string(),
+        ),
+    ] {
+        let written = rendered(protein, &inst);
+        assert!(written.is_ok(), "{inst}: {written:?}");
     }
 }

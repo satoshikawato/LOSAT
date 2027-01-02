@@ -456,9 +456,10 @@ fn pool_threads() -> Option<usize> {
 }
 
 /// No NCBI counterpart: whether LOSAT_TIMING is set (read once). The dc-megablast stages time
-/// themselves and count when it is; a chunk of a search on one thread or of a task of the pool, one
-/// of many (LOSAT_X_BNDCONE), does not read the environment again and writes no shared counter
-/// (but when its map gets its first buckets or doubles them, `x_dc_latest.rs`).
+/// themselves and count when it is; a chunk of a search on one thread, of a task of the pool, one
+/// of many, or of several subjects on one table (LOSAT_X_BNDCONE), does not read the environment
+/// again and writes no shared counter (but when its map gets its first buckets or doubles them,
+/// `x_dc_latest.rs`).
 fn timing_env() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("LOSAT_TIMING").is_some())
@@ -513,9 +514,10 @@ fn owner_chunk(
 /// asked before it builds `Inputs`: always for a discontiguous table (`disc::run` decides with
 /// its own switches), else `run`'s tests for a contiguous table (`owner_chunk` and a pool of two
 /// threads or more), so a chunk that `run` would send back at once (every chunk of a database
-/// search: one thread has no pool, and a pool searches the subjects in parallel) costs neither
-/// the inputs nor the call. Such a chunk records the reference side of LOSAT_X_PAIRPAR here, as
-/// `run` recorded it, when the run records (`ScanBatch::x_reach_recording`: a test, no call).
+/// search: one thread has no pool, and a pool searches the subjects in parallel, or in order on
+/// one thread, `ScanBatch::one_table`) costs neither the inputs nor the call. Such a chunk records
+/// the reference side of LOSAT_X_PAIRPAR here, as `run` recorded it, when the run records
+/// (`ScanBatch::x_reach_recording`: a test, no call).
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 pub(super) fn wants(
@@ -1094,9 +1096,9 @@ fn fold_t<const PT: bool, const TRACK: bool>(
         let diag = s_ext_start as isize - q_ext_start as isize;
         let (last_hit, _hit_saved) = {
             // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): the same decisions without the walk
-            // of a bucket below the bound. (A one-hit table keeps no memo, LOSAT_X_DIAGLV2.)
+            // of a bucket below the bound.
             let (level, _hit_len, hit_saved) = if x_lv {
-                diag_hash.retrieve_below::<false>(
+                diag_hash.retrieve_below(
                     diag as i32,
                     &x_lv_seeds,
                     s_ext_start + diag_offset as usize,
@@ -1166,7 +1168,7 @@ fn fold_t<const PT: bool, const TRACK: bool>(
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
         // (`hit_ready` is still 1 in one-hit mode; the reference keeps this test.)
         if !hit_ready {
-            part::insert_t::<PT, false, false, TRACK>(
+            part::insert_t::<PT, false, TRACK>(
                 diag_hash,
                 out,
                 x_key,
@@ -1238,7 +1240,7 @@ fn fold_t<const PT: bool, const TRACK: bool>(
         if !(off_found || ungapped_score >= cutoff_score) {
             hit_ready = false;
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
-            part::insert_t::<PT, false, false, TRACK>(
+            part::insert_t::<PT, false, TRACK>(
                 diag_hash,
                 out,
                 x_key,
@@ -1266,7 +1268,7 @@ fn fold_t<const PT: bool, const TRACK: bool>(
         }
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
-        part::insert_t::<PT, false, false, TRACK>(
+        part::insert_t::<PT, false, TRACK>(
             diag_hash,
             out,
             x_key,
@@ -1843,10 +1845,6 @@ fn copy_hash(h: &DiagHashTable) -> DiagHashTable {
         offset: h.offset,
         window: h.window,
         max_level: h.max_level.clone(),
-        x_last: h.x_last.clone(),
-        x_memo_left: h.x_memo_left,
-        #[cfg(debug_assertions)]
-        x_last_fresh: h.x_last_fresh,
         spec: None,
         handed_over: None,
     }

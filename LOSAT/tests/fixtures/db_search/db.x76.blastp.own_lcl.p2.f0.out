@@ -28,7 +28,7 @@ Length=320
 Sequences producing significant alignments:                          (Bits)  Value
 
 kcb0 kc12c own_lcl better                                             420     5e-154
-kco1 q own_lcl pos2                                                   263     4e-93 
+kco1 kc12c own_lcl subject                                            263     4e-93 
 
 
 >kcb0 kc12c own_lcl better
@@ -54,19 +54,19 @@ Query  181  WTIDSVTQVVKILLTKQRTE  200
 Sbjct  181  WTIDSVTQVVKILLTKQRTE  200
 
 
->kco1 q own_lcl pos2
-Length=320
+>kco1 kc12c own_lcl subject
+Length=120
 
  Score = 263 bits (671),  Expect = 4e-93, Method: Compositional matrix adjust.
- Identities = 3/120 (3%), Positives = 17/120 (14%), Gaps = 0/120 (0%)
+ Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
 
 Query  201  IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSW  260
-                    T      + +   F++              D       +++           
-Sbjct  1    QFSPMAFKTTLWDPVSGESIAFAVCDNNGDDNKVESTYDFERATQLHQIWSNNTPHAFQM  60
+            IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSW
+Sbjct  1    IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSW  60
 
 Query  261  IFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW  320
-                              +       + ++    +      +              +   
-Sbjct  61   CQSLNRKITGTSVPGRHLDPGAIGRIIGRRDSGDSQEGDNPDSEDHRVATSHNRREESTC  120
+            IFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW
+Sbjct  61   IFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW  120
 
 
 

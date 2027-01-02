@@ -19,7 +19,7 @@ Length=960
 Sequences producing significant alignments:                          (Bits)  Value
 
 kcb1kc12c own_ref better                                              1109    0.0  
-ref|NM_912002.1|q own_ref pos2                                        665     0.0  
+ref|NM_912002.1|kc12c own_ref subject                                 665     0.0  
 
 
 >kcb1 kc12c own_ref better
@@ -70,36 +70,36 @@ Query  541  TTCGCTTGGCCGCTGTGCCGTTTCTTCACCGAAGACTGCGCTGGTCGTCTGATGTGCCAG  600
 Sbjct  541  TTCGCTTGGCCGCTGTGCCGTTTCTTCACCGAAGACTGCGCTGGTCGTCTGATGTGCCAG  600
 
 
->NM_912002.1 q own_ref pos2
-Length=960
+>NM_912002.1 kc12c own_ref subject
+Length=360
 
  Score = 665 bits (360),  Expect = 0.0
- Identities = 100/360 (28%), Gaps = 0/360 (0%)
+ Identities = 360/360 (100%), Gaps = 0/360 (0%)
  Strand=Plus/Plus
 
 Query  601  CGTGGTCAGGCTATGAAACGTTACGAAGTTGGTGTTGACATGTTCCTGCACAAAATGATC  660
-                   |    |     |                  | ||   || ||     |  | |
-Sbjct  1    TACATGAAATGCACCTGGCACCTGTGCAACATGCACAAAATCAACCCGCCGTTCAAAACC  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    CGTGGTCAGGCTATGAAACGTTACGAAGTTGGTGTTGACATGTTCCTGCACAAAATGATC  60
 
 Query  661  TGGATGCACAAAGACATCGAATGGGACCGTTGGACCGCTAAAATGATGACCATGCACTAC  720
-            ||| |  || |   ||  |    | ||     ||            | |   |    |  
-Sbjct  61   TGGGTTGACTACACCAAAGCTCCGTACAACCAGAAATACCGTCACGTTATGGTTGTTTGG  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TGGATGCACAAAGACATCGAATGGGACCGTTGGACCGCTAAAATGATGACCATGCACTAC  120
 
 Query  721  ACCGGTTGCGAACGTTGGTGCGAAAACACCATGGGTAAAACCGCTTGCTACACCGTTAAC  780
-                         ||    |    | | |   || ||    | |      |   | |   
-Sbjct  121  CTGCCGATGACCGGTGTTCGTTGCATCTCTTGGGTTATCTTCACCGAAACCGTTGGTCGT  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  ACCGGTTGCGAACGTTGGTGCGAAAACACCATGGGTAAAACCGCTTGCTACACCGTTAAC  180
 
 Query  781  GCTATGAAACAGCTGGAAGTTATGAACAACTGGCTGCTGTCTGACTACATCCAGAACTCT  840
-            |||      ||     | |      |       |             |   |||     |
-Sbjct  181  GCTGACGTTCACACCCACGAATCTCAGTCTGAACGTGACCAGATGATCGCTCAGGGTCGT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  GCTATGAAACAGCTGGAAGTTATGAACAACTGGCTGCTGTCTGACTACATCCAGAACTCT  240
 
 Query  841  GACCGTTGCGTTTGCTTCATGGGTAACGACTTCTCTATGGAAATGACCAAAATCAAATGG  900
-               |     |    |  |  | ||   || | | || ||   |    | |   |     |
-Sbjct  241  CCGCAGGCTGAACACCACTGGCGTCTGGAATACGCTCTGTGGAAATACGACTGCCGTCTG  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  GACCGTTGCGTTTGCTTCATGGGTAACGACTTCTCTATGGAAATGACCAAAATCAAATGG  300
 
 Query  901  GACTGGCACATCATCTACCTGCCGCGTCGTGAATACTTCCGTCTGCGTATCTACACCGGT  960
-                |   || |          | |  |     |||| ||  | |      | ||  |  
-Sbjct  301  CGTGGTATCACCTCTCCGTGCTCTCCGCTGCCGTACTACCCGCAGGACGGTTGCATGGAC  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  GACTGGCACATCATCTACCTGCCGCGTCGTGAATACTTCCGTCTGCGTATCTACACCGGT  360
 
 
 

@@ -1390,8 +1390,6 @@ const FAILED_LOOKUP_UNSET_TAXID: &str = "NCBI BLAST+ prints an uninitialised sta
 /// `row_stop_refusal`).
 const FAILED_LOOKUP_EMPTY_HANDLE_SEQ: &str = "NCBI BLAST+ stops with an alignment exception (exit 255) when reading the subject's sequence in its row";
 
-const EMPTY_HANDLE_REFERENCE_NULL_POINTER: &str = "NCBI BLAST+ stops with a null pointer exception (exit 255) at the @SQ line of the subject as a SAM reference (SR), which reads the length of the subject's Bioseq that its load did not give, and reports the addresses of its own binary";
-
 const FAILED_LOOKUP_EMPTY_HANDLE_FRAME: &str = "NCBI BLAST+ stops with a null pointer exception (exit 255) when reading the minus-strand subject frame in its row";
 
 /// The reason of `failed_lookup_stop` for the `sallacc` of a subject with a definition line
@@ -1436,9 +1434,6 @@ pub enum RowRefusal {
     /// The null pointer of `sallacc` at a definition line without a Seq-id
     /// (`LookupFailure::lineless`).
     LinelessAccession,
-    /// The null pointer of the `@SQ` line of a SAM reference (`SR`) whose Bioseq handle is
-    /// empty (`report::sam::EmptyHandle`).
-    EmptyHandleReference,
 }
 
 impl RowRefusal {
@@ -1449,7 +1444,6 @@ impl RowRefusal {
             Self::UnsetTaxId => FAILED_LOOKUP_UNSET_TAXID,
             Self::EmptyHandleFrame => FAILED_LOOKUP_EMPTY_HANDLE_FRAME,
             Self::LinelessAccession => LINELESS_ACCESSION_NULL_POINTER,
-            Self::EmptyHandleReference => EMPTY_HANDLE_REFERENCE_NULL_POINTER,
         }
     }
 }
@@ -2744,6 +2738,30 @@ impl<'a> TabularWriter<'a> {
     /// (`TabularRows::last_found`, the `kept` of `row`).
     pub fn fails(&self, subject: &TabularSubject<'_>) -> bool {
         !self.sets_subject(subject)
+    }
+
+    /// Whether the row of `subject`, whose lookup fails, shows values that a row of `rows` before
+    /// it set (`FailedStage`, `kept_by_failed_row`): the titles and the taxonomy of the last hit
+    /// found, its id where `SetSubjectId` was not reached, and in `sall*` the ids of the rows
+    /// before. No row of a list without those fields, and no first row, does.
+    pub fn keeps_hit_before(&self, rows: &TabularRows, subject: &TabularSubject<'_>) -> bool {
+        let Some(stage) = self.spec.failed_stage(subject.lookup) else {
+            return false;
+        };
+        let (spec, found) = (self.spec, rows.last_found.is_some());
+        let id_kept = stage == FailedStage::Bioseq && !rows.subject_id_emptied;
+        (found && spec.fields.iter().any(|&field| kept_by_failed_row(field)))
+            || (found
+                && id_kept
+                && spec.has_any(&[
+                    SubjectSeqId,
+                    SubjectGi,
+                    SubjectAccession,
+                    SubjectAccessionVersion,
+                ]))
+            || ((found || rows.failed_ids.is_some())
+                && stage != FailedStage::SubjectIds
+                && spec.has_any(&[SubjectAllSeqIds, SubjectAllGis, SubjectAllAccessions]))
     }
 
     /// One row (`SetFields` then `Print`) of the result set whose formatter state is `rows`,

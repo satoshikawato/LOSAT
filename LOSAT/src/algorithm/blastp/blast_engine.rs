@@ -2241,21 +2241,6 @@ impl BlastpReport {
             })
     }
 
-    /// Whether NCBI prefetches the subjects that each query batch reports before the batch's
-    /// reports (outfmt 0 to 7 and 13 to 18, 10 and 20 as 6 and 7; with
-    /// `PRE_FETCH_SEQS_LIMIT=2147483647` also 8, 9 and 12, and psiblast's / multi-round
-    /// deltablast's archive 11, `database::prefetches_subjects`): as the call's first
-    /// report, the posts of that prefetch go with the query warnings. The archive of the other
-    /// applications fetches nothing; the XML2 and JSON `Hit`s write only the texts of their own
-    /// lookups (`database::RowLookups::Taxids`). At the call's limit `limit`
-    /// (`BlastpReports::prefetch_limit`), which every reader of the call's prefetch takes.
-    fn prefetches_subjects(self, archive_after_prefetch: bool, limit: Option<i32>) -> bool {
-        crate::algorithm::common::database::prefetches_subjects_at(
-            Some(self.prefetch_format(archive_after_prefetch)),
-            limit,
-        )
-    }
-
     /// Whether the report reads the sequence that NCBI's formatters find by a subject's Seq-align
     /// id: every one but the Seq-annots, the archive and a table of fields that read nothing of
     /// the subject (`report::tabular::reads_subject`).
@@ -2307,36 +2292,6 @@ impl BlastpReport {
             }
             _ => std::borrow::Cow::Borrowed(outfmt),
         }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:296-310
-    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:391-395,521-524,571-574
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:409-445
-    /// Whether the call's reports `formats` resolve the subjects' Seq-align ids in NCBI's scope
-    /// (`common::database::ParsedShown::resolves_subject`), where a query of the batch that holds
-    /// such an id takes the subject's place (`ListedTitles::refuse_ids_of_queries`): a report
-    /// reads their Bioseqs, or the batches' prefetch loads them (the first format's, unless the
-    /// call's `PRE_FETCH_SEQS_LIMIT`, `limit`, turns it off for every batch: 0 for a domain section
-    /// with rounds, which NCBI formats with no prefetch, `BlastpReports::prefetch_limit`; review 6
-    /// of line DBID item dlzpdb, row `db.dlz.x7.ql.pd.it2.f6e`). psiblast's and deltablast's rounds
-    /// read the aligned letters of the subjects from that scope for a PSSM, whatever the format,
-    /// where the call can make one (`psi_reads`, `psi_reads_scope`; review 3 of line RG-KB item
-    /// 12, F1).
-    fn resolve_subjects(
-        formats: &[BlastpReport],
-        app: BlastpApp,
-        archive_after_prefetch: bool,
-        (psi_reads, limit): (bool, Option<i32>),
-    ) -> bool {
-        (app.is_psi() && psi_reads)
-            || formats.iter().any(|format| format.reads_subjects())
-            || (formats
-                .first()
-                .is_some_and(|format| format.prefetches_subjects(archive_after_prefetch, limit))
-                && !crate::algorithm::common::database::prefetch_always_off_at(
-                    report_prep::prefetch_format(archive_after_prefetch, formats),
-                    limit,
-                ))
     }
 
     /// Whether the call reads its subjects' letters from NCBI's scope for a PSSM: psiblast's
@@ -11234,15 +11189,10 @@ struct DomainResults<'a> {
     moved_lengths: Option<crate::stats::setup::ContextEffLengths>,
     /// `-db`, whose loader NCBI's scope asks after the domain database's for a subject's
     /// Seq-align id (`ListedTitles::section_shown`), where the scope has a domain loader of its
-    /// own (`DeltaRun::scope_domain`), with the run's answers of the two loaders
-    /// (`delta_hooks::DomainSide::answers`); `None` where `-rpsdb` names `-db` (one loader).
-    scope_next: Option<(
-        &'a database::BlastpDatabase,
-        &'a std::sync::Mutex<database::LoaderAnswers>,
-    )>,
+    /// own (`DeltaRun::scope_domain`); `None` where `-rpsdb` names `-db` (one loader).
+    scope_next: Option<&'a database::BlastpDatabase>,
     /// NCBI formats the section before its batch's `-db` results are prefetched (with rounds,
-    /// `deltablast_app.cpp:405-417`; with one round after them, 364-375): the `-db` `Hit`s of the
-    /// report that its arrival makes are made before that prefetch (`HeldCarry::made_first`).
+    /// `deltablast_app.cpp:405-417`; with one round after them, 364-375).
     before_prefetch: bool,
     /// Whether the section's query is in its batch's trailing joined run
     /// (`QueryBatches::dropped_run`): no later section of the batch makes the XML2 or JSON report
@@ -11552,24 +11502,6 @@ struct RunRecords {
     /// deltablast's `-show_domain_hits` sections, of the same scope, add their domain database's
     /// sequences (by Seq-align id, apart from the `-db` sequences of the same ordinals).
     first_reports: std::sync::Mutex<crate::report::query_bioseq::FirstReports>,
-}
-
-impl RunRecords {
-    /// The records of a run of the `-subject` records `subjects` (none for `-db`) and the outputs
-    /// `outputs`.
-    fn of_run(subjects: &[FastaRecord], outputs: &ReportOutputs<'_>) -> Self {
-        let believed = subjects.iter().map(FastaRecord::believed);
-        let listing = crate::report::db_subject::ArchiveListing::of_run(
-            believed.clone(),
-            outputs.writes_archive(),
-        );
-        RunRecords {
-            hits: std::sync::Mutex::default(),
-            refusable: crate::report::db_subject::reads_refusable(believed, &listing),
-            listing,
-            first_reports: std::sync::Mutex::default(),
-        }
-    }
 }
 
 impl BlastpReports<'_> {
@@ -15389,8 +15321,7 @@ fn prefetch_call<'a>(
     };
     let next = reports
         .domain_results
-        .and_then(|results| results.scope_next)
-        .map(|(main, _)| main);
+        .and_then(|results| results.scope_next);
     let own_ordinals = listed_titles
         .as_ref()
         .map_or(&[][..], database::ListedTitles::ordinals);

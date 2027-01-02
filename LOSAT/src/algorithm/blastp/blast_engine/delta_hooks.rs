@@ -83,9 +83,6 @@ struct HeldDomain {
     /// The batches before one can open none, and a session's call before is another run
     /// ([`DomainRun::begin_run`]).
     opened_in_run: bool,
-    /// What the run has shown so far for the ids that its scope asked for ([`DomainSide::answers`]),
-    /// for its next query batch, whose asks join those of the batches before; no other search's.
-    answers: database::LoaderAnswers,
     /// `-show_domain_hits`: what the run opened for its report (`DeltaRun::open_shown_database`).
     shown: Option<ShownDomain>,
 }
@@ -127,7 +124,6 @@ impl DomainRun {
     pub(crate) fn begin_run(&self) {
         let mut held = self.held();
         held.opened_in_run = false;
-        held.answers = Default::default();
         held.shown = None;
     }
 
@@ -296,7 +292,6 @@ impl Drop for DeltaRun {
         if let Ok(DomainSide {
             mut database,
             shares_db,
-            answers,
             ..
         }) = side
         {
@@ -305,9 +300,6 @@ impl Drop for DeltaRun {
             }
             let mut held = self.options.domain_run.held();
             held.database.give_back(database);
-            held.answers = answers
-                .into_inner()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
     }
 }
@@ -323,10 +315,6 @@ pub(super) struct DomainSide {
     /// `.wcounts` and `.obsr`, opened by the first query's PSSM (`x_FillHitsData`), after the
     /// domain search whether it found a domain or not.
     files: Mutex<Option<Arc<CdProfileFiles>>>,
-    /// `-show_domain_hits` where the scope has a loader of the domain database's own
-    /// (`DeltaRun::scope_domain`): the sequences shown for the Seq-align ids asked through the
-    /// run, by handle (`database::LoaderAnswers`).
-    answers: Mutex<database::LoaderAnswers>,
     /// The room for the files that the domain search opens while the threads run, made once,
     /// after LOSAT's refusal of several volumes (`DeltaRun::cdd_domains`).
     room: std::sync::Once,
@@ -342,12 +330,6 @@ impl DomainSide {
     /// (`DeltaRun::cdd_domains`) after their first volume's set-up (`DeltaRun::batch_set_up`).
     pub(super) fn several_volumes(&self) -> bool {
         self.database.seqdb().volumes().len() > 1
-    }
-
-    /// The sequences shown for the Seq-align ids that the scope's loaders were asked for
-    /// (`database::LoaderAnswers`).
-    pub(super) fn answers(&self) -> &Mutex<database::LoaderAnswers> {
-        &self.answers
     }
 }
 
@@ -773,8 +755,6 @@ impl DeltaRun {
                     .load(std::sync::atomic::Ordering::Relaxed),
         );
         held.opened_in_run = true;
-        // The batches before asked NCBI's loaders, which keep what they found through the run.
-        let answers = Some(std::mem::take(&mut held.answers)).filter(|_| goes_on);
         drop(held);
         // NCBI reference (598d8ae6): c++/src/serial/objistrasnb.cpp:307-308
         // NCBI's warning of a UTF8String header comes once per process, of `-db`'s reads or of
@@ -803,7 +783,6 @@ impl DeltaRun {
             database,
             shares_db: main_database.is_some(),
             files: Mutex::new(None),
-            answers: Mutex::new(answers.unwrap_or_default()),
             room: std::sync::Once::new(),
         })
     }

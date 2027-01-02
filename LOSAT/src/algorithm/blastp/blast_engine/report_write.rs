@@ -1405,17 +1405,6 @@ pub(super) fn epilog_query(args: &ResolvedBlastpArgs) -> (bool, bool) {
     (args.psi_search.is_none(), true)
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-562
-/// Whether the epilog makes the run's held report in the scope of its last query batch
-/// (`CallReads::epilog_in_scope`): where NCBI's formatter did not drop the queries there
-/// (`xml2_query_dropped` of `epilog_query`), as for psiblast's PSSM query, which is added to
-/// the scope outside the loop of queries that resets it. The one rule of the epilog's walks (a
-/// call's, `report_prep`, and the rounds', `psi_round::write_round_epilogs`); the reset itself
-/// follows the loop (`scope_reset_after_batch`).
-pub(super) fn epilog_scope_kept(args: &ResolvedBlastpArgs, database: bool) -> bool {
-    !xml2_query_dropped(args, database, epilog_query(args))
-}
-
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513,533-559
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
 /// Whether the scope is reset after each batch of the run's queries (`ResetScopeHistory`,

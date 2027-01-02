@@ -1651,12 +1651,8 @@ struct DomainCall<'d> {
     gapped_k: Option<&'d [f64]>,
     /// The query's moved effective lengths of that search (`DeltaRun::cdd_domains`).
     moved_lengths: Option<crate::stats::setup::ContextEffLengths>,
-    /// `-db`, whose loader the scope asks after the domain database's, and the run's answers of
-    /// the two loaders (`DomainResults::scope_next`).
-    scope_next: Option<(
-        &'d super::database::BlastpDatabase,
-        &'d std::sync::Mutex<super::database::LoaderAnswers>,
-    )>,
+    /// `-db`, whose loader the scope asks after the domain database's (`DomainResults::scope_next`).
+    scope_next: Option<&'d super::database::BlastpDatabase>,
     /// The XML2 and JSON documents that the run's calls continue (`RoundsRun::xml2_carries`): the
     /// section joins its query's held report before the query's rounds, as NCBI's formatter
     /// holds it (`PrintOneResultSet` of the domain result, deltablast_app.cpp:371-375).
@@ -2372,54 +2368,7 @@ fn search_delta_batch(
     let mut domain_held = Vec::with_capacity(sections * ids.len());
     // `-db`, whose loader the scope asks after a domain loader of its own.
     let scope_side = delta.scope_domain();
-    // The batch's asks of the scope's two loaders (`LoaderAnswers::next_batch`): NCBI resets the
-    // scope after each batch but with outfmt 5, makes the batch's last report in the next batch's
-    // scope with outfmt 13 to 16 (and in the batch's own only through a load of the batch, its
-    // prefetch or a PSSM's read, `LoaderAnswers::entry`), and with rounds formats the domain
-    // sections first.
-    if let Some(side) = scope_side.as_deref() {
-        let keeps_scope =
-            (outputs.formats.iter()).any(|format| super::blastp_is_xml(format.outfmt));
-        let last_report = super::database::LastReport::of(
-            (outputs.formats.iter())
-                .map(|format| crate::report::db_subject::FormatThrow::is_xml2(format.outfmt)),
-        );
-        let joined = batches.held_lead(batch_queries.end - 1) < batch_queries.start;
-        let mut answers = side.answers().lock().expect("deltablast's loader answers");
-        answers.next_batch(!one_round, keeps_scope, last_report, joined);
-        // Whether NCBI's run of each format of the call alone, its other searches' too, goes on
-        // after a domain section `Hit` whose `-db` load throws (`ListedTitles::section_shown`):
-        // each format's own answer, not the call's of them together. A pairwise report in an
-        // archive reads its subjects (`section_in_archive`).
-        answers.catch_sections(
-            (outputs.formats.iter())
-                .map(|format| format.outfmt)
-                .chain(outputs.other_outfmts.iter().map(|outfmt| outfmt.as_bytes()))
-                .map(|outfmt| {
-                    let pairwise = super::section_in_archive(outfmt, one_round);
-                    let outfmt = if pairwise { b"0".as_slice() } else { outfmt };
-                    crate::report::db_subject::FormatThrow::of_outfmt(
-                        outfmt,
-                        crate::blastinput::app::Program::Blastp,
-                        args.app.request_kind(),
-                        args.html.is_some(),
-                    )
-                }),
-            !one_round || plan.save_last,
-        );
-        // No line, no lookup: with `-num_descriptions 0` the reports have none.
-        let mains = args.num_descriptions > 0
-            && (outputs.formats.iter())
-                .any(|format| crate::report::db_subject::FormatThrow::describes(format.outfmt));
-        let archive = args.num_descriptions > 0
-            && (outputs.formats.iter())
-                .any(|format| super::section_in_archive(format.outfmt, one_round));
-        answers.note_describes(mains || archive, mains);
-    }
-    let scope_next = scope_side
-        .as_deref()
-        .zip(subject_source.database())
-        .map(|(side, main)| (main, side.answers()));
+    let scope_next = scope_side.as_deref().and(subject_source.database());
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:366-369
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:741-749
     // With one round NCBI prefetches the batch's domain results as one set, which counts the

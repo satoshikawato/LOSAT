@@ -853,9 +853,7 @@ fn written_finds_follow_each_programs_rule() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
 // The scope is reset after each batch of FASTA queries whatever the search
 // (`report_write::scope_reset_after_batch`): psiblast `-phi_pattern` resets it after each FASTA
-// query, as NCBI's loop of queries does (the reset comes before NCBI's epilog), so the value of
-// `epilog_scope_kept` pinned here for `-phi_pattern` is not read (no held report; with
-// `-num_iterations 2` or more, two FASTA queries are refused); only psiblast's PSSM query of
+// query, as NCBI's loop of queries does (the reset comes before NCBI's epilog); only psiblast's PSSM query of
 // `-in_pssm` or `-in_msa`, added to the scope outside that loop, is never reset.
 #[test]
 fn the_scope_is_reset_after_each_fasta_query_of_a_phi_pattern_search_too() {
@@ -865,10 +863,7 @@ fn the_scope_is_reset_after_each_fasta_query_of_a_phi_pattern_search_too() {
         args.app = app;
         args.psi_search = pssm_query.then(|| psi_search_with(None));
         args.phi_report = phi_pattern.then_some(None);
-        (
-            report_write::scope_reset_after_batch(&args),
-            report_write::epilog_scope_kept(&args, true),
-        )
+        report_write::scope_reset_after_batch(&args)
     };
     for (name, app, pssm_query, phi_pattern, expected) in [
         (
@@ -876,23 +871,17 @@ fn the_scope_is_reset_after_each_fasta_query_of_a_phi_pattern_search_too() {
             BlastpApp::Psiblast,
             false,
             true,
-            (true, true),
+            true,
         ),
-        ("psiblast", BlastpApp::Psiblast, false, false, (true, false)),
+        ("psiblast", BlastpApp::Psiblast, false, false, true),
         (
             "psiblast -in_pssm or -in_msa",
             BlastpApp::Psiblast,
             true,
             false,
-            (false, true),
-        ),
-        (
-            "deltablast",
-            BlastpApp::Deltablast,
             false,
-            false,
-            (true, false),
         ),
+        ("deltablast", BlastpApp::Deltablast, false, false, true),
     ] {
         assert_eq!(case(app, pssm_query, phi_pattern), expected, "{name}");
     }
@@ -4699,40 +4688,6 @@ fn a_domain_sections_prefetch_is_the_batchs_with_one_round_and_none_with_rounds(
     for limit in [None, Some(1), Some(i32::MAX)] {
         assert_eq!(reports.prefetch_limit(limit), Some(0));
     }
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
-/// The check of the scope's finds of a call whose formats read nothing of the subjects
-/// (`BlastpReport::resolve_subjects`) runs only where the call's prefetch loads them at the
-/// call's limit, the one that its prefetch reads (`BlastpReports::prefetch_limit`): a domain
-/// section with rounds, which NCBI formats with no prefetch, takes the limit 0, also where the
-/// run's limit prefetches (review 6 of line DBID item dlzpdb, row `db.dlz.x7.ql.pd.it2.f6e`).
-#[test]
-fn a_call_whose_formats_read_no_subject_resolves_them_only_where_its_own_limit_prefetches() {
-    use crate::algorithm::blastp::tabular::custom_tabular_spec;
-    let app = BlastpApp::Rpsblast;
-    let fields = BlastpReport::CustomTabular(
-        custom_tabular_spec("6 qseqid evalue bitscore", app).expect("a field list"),
-    );
-    assert!(!fields.reads_subjects());
-    let resolves = |limit| BlastpReport::resolve_subjects(&[fields], app, false, (false, limit));
-    assert!(resolves(None));
-    assert!(resolves(Some(1)));
-    assert!(!resolves(Some(0)));
-    let mut reports = BlastpReports::prelim_only(false);
-    reports.domain_results = Some(DomainResults {
-        lists: &[],
-        gapped_k: None,
-        moved_lengths: None,
-        scope_next: None,
-        before_prefetch: true,
-        batch_last: true,
-        db_arrivals: &[],
-        prefetch: DomainPrefetch::None,
-        db_read: None,
-    });
-    assert!(!resolves(reports.prefetch_limit(None)));
-    assert!(!resolves(reports.prefetch_limit(Some(1))));
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369

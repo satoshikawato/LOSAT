@@ -106,41 +106,6 @@ fn the_keep_holds_the_longest_table_and_gives_it_out_zeroed() {
     }
 }
 
-// The chains' array is `len` zeros whoever writes them: `calloc`, or the pool over memory that held
-// other values (freed just before, so the allocator can serve it again), on both sides of the size
-// from which the allocator maps its blocks.
-#[test]
-fn chains_are_zeros_whoever_writes_them() {
-    let check = |len: usize, later: bool, on_pool: bool| {
-        drop(std::hint::black_box(vec![7u32; len]));
-        let chains = chains(len, later, on_pool);
-        assert_eq!(chains.len(), len);
-        assert!(
-            chains.iter().all(|&link| link == 0),
-            "{len} later {later} on_pool {on_pool}"
-        );
-    };
-    for len in [0, 1, 3 * ZERO_CHUNK + 5] {
-        check(len, false, false);
-        check(len, true, false);
-    }
-    #[cfg(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    ))]
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(4)
-        .build()
-        .unwrap()
-        .install(|| {
-            let mapped = X_MAPPED_BYTES / std::mem::size_of::<u32>();
-            for len in [0, 1, ZERO_CHUNK, 3 * ZERO_CHUNK + 5, mapped - 1, mapped] {
-                check(len, false, true);
-                check(len, true, true);
-            }
-        });
-}
-
 // After the loop's last preliminary stage the keep frees its table (`release`); a release
 // of an empty keep frees nothing, and a later build allocates its table as the first build.
 #[test]
@@ -343,6 +308,53 @@ fn chains_after_a_csr_of_4_12_cells_are_the_fresh_build() {
         .unwrap_or(0)
         + 1;
     assert_same(&built, &fresh, 1 << 24, next_pos_len, "chains after a CSR");
+}
+
+// The chains of 1 MiB or more, of a contiguous and of a discontiguous table, have the capacity that
+// glibc maps whatever it freed before (`x_mapped_zeros`), on a fresh table and on a kept one.
+#[test]
+fn long_chains_have_the_mapped_capacity() {
+    let mut rng = Lcg(0x6b65_6572);
+    let query: Vec<u8> = (0..400_000).map(|_| rng.below(4) as u8).collect();
+    let check = |chains: &Vec<u32>, what: &str| {
+        assert!(chains.len() >= query.len(), "{what}");
+        assert_eq!(
+            chains.capacity(),
+            crate::utils::x_mapped::x_mapped_capacity(chains.len(), 4),
+            "{what}"
+        );
+    };
+    let keep = Arc::new(Keep::default());
+    for batch in 0..2 {
+        // Reading order: 4-byte chains (LOSAT_X_MB24's are the newest-first tables').
+        let built = build_mb_lookup(
+            &[&query],
+            &[0],
+            12,
+            12,
+            &[Vec::new()],
+            None,
+            0,
+            1_000_000,
+            true,
+            Some(&keep),
+            true,
+            None,
+        );
+        check(&built.next_pos, &format!("contiguous, batch {batch}"));
+    }
+    let built = super::super::build_disc_mb_lookup(
+        &[&query],
+        &[0],
+        11,
+        18,
+        super::super::DiscWordType::TwoTemplates,
+        &[Vec::new()],
+        query.len(),
+    );
+    check(&built.mb_lookup.next_pos, "discontiguous");
+    let disc = built.disc().expect("discontiguous table");
+    check(&disc.next_pos2, "the second template");
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1262

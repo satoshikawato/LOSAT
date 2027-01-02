@@ -26,10 +26,14 @@ fn zeros_have_their_length_and_the_mapped_capacity() {
         X_MAPPED_FROM + 5000,
         40 << 20,
     ] {
-        let zeros = x_mapped_zeros(length);
+        let zeros: Vec<u8> = x_mapped_zeros(length);
         assert_eq!(zeros.len(), length);
         assert!(zeros.iter().all(|&b| b == 0));
         assert_eq!(zeros.capacity(), x_mapped_capacity(length, 1));
+        let zeros: Vec<u32> = x_mapped_zeros(length / 4);
+        assert_eq!(zeros.len(), length / 4);
+        assert!(zeros.iter().all(|&b| b == 0));
+        assert_eq!(zeros.capacity(), x_mapped_capacity(length / 4, 4));
     }
 }
 

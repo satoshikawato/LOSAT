@@ -8,6 +8,7 @@ use crate::core::blast_encoding::{
     encode_iupac_to_blastna, encode_subject_ncbi2na_packed, COMPRESSION_RATIO,
 };
 use crate::utils::dust::MaskedInterval;
+use crate::utils::x_mapped::x_mapped_zeros;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1090-1091
 // EXPERIMENT (PAIRPAR, graduated on 2026-10-22: no variable): the megablast table filled by the
@@ -1691,19 +1692,16 @@ fn build_mb_lookup(
         None if x_csr_layout => (Vec::new(), false),
         None => (vec![0u32; x_table_words], false),
     };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:979
+    // The chains of every batch in a mapped block (`x_mapped_zeros`): its zeros are the system's, and
+    // its pages go back when the batch drops the table. A block of glibc's heap would be cleared by
+    // `calloc` on this thread and stay resident after the batch.
     let mut next_pos = if x_csr_layout {
         Vec::new()
+    } else if x_h24 {
+        x_mapped_zeros(x_mb_narrow::words_for(max_query_offset + 1))
     } else {
-        let x_next_words = if x_h24 {
-            x_mb_narrow::words_for(max_query_offset + 1)
-        } else {
-            max_query_offset + 1
-        };
-        x_mb_lut_keep::chains(
-            x_next_words,
-            x_resident,
-            x_mb_lookup_par::pool_threads().is_some(),
-        )
+        x_mapped_zeros(max_query_offset + 1)
     };
     let mut pv_array = vec![0u32; pv_size];
     const K_COMPRESSION_FACTOR: usize = 2048;
@@ -2245,17 +2243,18 @@ pub(crate) fn build_disc_mb_lookup_kept(
     // EXPERIMENT (LOSAT_X_MBLUTKEEP): a one-template table's heads from the batch loop's keep (its
     // first `hashsize` cells, every one 0; `Keep::take`), given back when the table drops.
     let x_keep = x_keep.filter(|_| !two_templates);
-    let x_on_pool = x_disc_lookup_par::parts().is_some();
-    let (mut hashtable, x_resident) = match x_keep {
-        Some(keep) => keep.take(hashsize, x_on_pool),
-        None => (vec![0u32; hashsize], false),
+    let mut hashtable = match x_keep {
+        Some(keep) => keep.take(hashsize, x_disc_lookup_par::parts().is_some()).0,
+        None => vec![0u32; hashsize],
     };
-    let mut next_pos = x_mb_lut_keep::chains(query_length + 1, x_resident, x_on_pool);
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:685
+    // The chains in a mapped block, as in `build_mb_lookup`.
+    let mut next_pos: Vec<u32> = x_mapped_zeros(query_length + 1);
     let mut helper_array = vec![0u32; hashsize / K_COMPRESSION_FACTOR];
     let (mut hashtable2, mut next_pos2, mut helper_array2) = if two_templates {
         (
             vec![0u32; hashsize],
-            vec![0u32; query_length + 1],
+            x_mapped_zeros(query_length + 1),
             vec![0u32; hashsize / K_COMPRESSION_FACTOR],
         )
     } else {

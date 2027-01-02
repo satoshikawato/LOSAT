@@ -135,17 +135,17 @@ pub(crate) fn x_free_exact<T>(v: &mut Vec<T>) {
     x_past_ceiling(&mut v);
 }
 
-/// No NCBI counterpart: `length` zeros, from `X_MAPPED_FROM` bytes on in a block of the mapped
-/// capacity (`x_mapped_capacity`). The allocator gives the zeros of a mapped block as pages that
-/// nobody has touched, so the threads that write them fault them (`x_fill_new` faults them all on
-/// this thread); the pages beyond `length` stay untouched, and are kept off the huge page that would
-/// hold the last bytes. Where glibc has a free piece of the whole capacity in its heap it takes that
-/// one and clears all of it.
-pub(crate) fn x_mapped_zeros(length: usize) -> Vec<u8> {
-    let mut zeros = vec![0; x_mapped_capacity(length, 1)];
+/// No NCBI counterpart: `length` zeros (of an integer type), from `X_MAPPED_FROM` bytes on in a
+/// block of the mapped capacity (`x_mapped_capacity`). The allocator gives the zeros of a mapped
+/// block as pages that nobody has touched, so the threads that write them fault them (`x_fill_new`
+/// faults them all on this thread); the pages beyond `length` stay untouched, and are kept off the
+/// huge page that would hold the last bytes. Where glibc has a free piece of the whole capacity in
+/// its heap it takes that one and clears all of it.
+pub(crate) fn x_mapped_zeros<T: Clone + Default>(length: usize) -> Vec<T> {
+    let mut zeros = vec![T::default(); x_mapped_capacity(length, std::mem::size_of::<T>())];
     zeros.truncate(length);
     let beyond = zeros.spare_capacity_mut();
-    x_advise_no_huge_pages(beyond.as_ptr().cast(), beyond.len());
+    x_advise_no_huge_pages(beyond.as_ptr().cast(), std::mem::size_of_val(beyond));
     zeros
 }
 

@@ -9236,48 +9236,6 @@ impl SeqAlignReads {
         reads
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1530 (cited at
-    // `hit_sort::ReportSort::sorts`)
-    /// The reads of a query batch of the queries `queries` (by query index) whose Seq-aligns'
-    /// subjects are `seq_aligns` (in the reports' order, `of_report`) and which reads its records
-    /// one by one or not (`one_by_one`), for a format whose report reads them as `reading` (its
-    /// `report::pairwise::PairwiseReading` where it is a pairwise one, outfmt 0 to 4; `None` for
-    /// the others). Where the batch reads one by one and the report sorts its hits
-    /// (`ReportSort::sorts_hits`, `-sorthits` 1 to 4), each query's report's reads in their order,
-    /// `read_order` of the query (the program's model of what the writer reads,
-    /// `x_pairwise_par::QueryGroup::read_order`, the one that its `-db` reports' loads take), in
-    /// `PairwiseReads::subjects`' order, the queries in theirs: NCBI's formatter sorts each
-    /// query's Seq-aligns before its description lines and alignments, which read the records, so
-    /// a record is looked up in the sorted order, and one whose id finds a record looked up before
-    /// it shows that one (`refuse_batch_reads`; probes of line DBID item s7sort,
-    /// `blastdb-ids-20261021/R/ad73/s7sort/p/`: blastp, blastn, blastx, tblastn and tblastx, b1s3,
-    /// sorted `pir||ABCD` before `pir|ABCD|`, shows the one for the other; b1s1 and b2s3, the
-    /// finder first, NCBI's bytes). Otherwise the Seq-aligns' order (`of_report`): the reports'
-    /// where they do not sort the hits, and a batch that prefetches loads its records at once,
-    /// before its reports (`refuse_weak_batches`). `read_order` runs only for a batch that reads
-    /// one by one with a report that sorts its hits.
-    pub fn of_batch(
-        reading: Option<crate::report::pairwise::PairwiseReading>,
-        one_by_one: bool,
-        queries: std::ops::Range<usize>,
-        seq_aligns: impl IntoIterator<Item = usize>,
-        mut read_order: impl FnMut(
-            usize,
-            crate::report::pairwise::PairwiseReading,
-        ) -> anyhow::Result<PairwiseReads>,
-    ) -> anyhow::Result<Self> {
-        match reading.filter(|reading| one_by_one && reading.sort.sorts_hits()) {
-            Some(reading) => {
-                let mut reads = SeqAlignReads::default();
-                for query in queries {
-                    reads.extend(read_order(query, reading)?.subjects());
-                }
-                Ok(reads)
-            }
-            None => Ok(SeqAlignReads::of_report(seq_aligns)),
-        }
-    }
-
     /// Adds the subjects `subjects`, read after those before, each once where it follows itself.
     pub fn extend(&mut self, subjects: impl IntoIterator<Item = usize>) {
         for subject in subjects {
@@ -9348,8 +9306,7 @@ impl RecordHits {
 /// (by the format's index among them): each format's reports are those of its command line's run
 /// (a library search that writes several formats, `api::local_blast`), whose scope holds what that
 /// run's batches read, its reports by its own rows. A program whose reads depend on the format
-/// keeps one for the run: blastx (`RecordsParsed::hits`; its reports read the records where the
-/// format's lookups do) and blastp, psiblast and deltablast (`BlastpReports::record_hits`; each
+/// keeps one for the run: blastp, psiblast and deltablast (`BlastpReports::record_hits`; each
 /// format's reports read the rows that it shows, `report_prep::RecordReads::format_loads`, and
 /// the PSSM reads every format's). Line DBID item s7wk-pscut, combined review S1
 /// (`blastdb-ids-20261021/R/ad73/s7cmbrv/`): a later format's check in a later call missed the
@@ -9365,84 +9322,6 @@ impl FormatRecordHits {
         }
         &mut self.0[format]
     }
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753 (`s_PreFetchSeqs`
-// counts the Seq-aligns of one batch's results)
-// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:304-312 (the archive in place of
-// the prefetch and the reports; blastp_app.cpp:280-288, blastx_app.cpp:283-291,
-// tblastn_app.cpp:294-302 and tblastx_app.cpp:197-205 alike)
-// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1768-1784 (`x_InitBioseq_Info`: an
-// id's first lookup resolves it, and a resolved id keeps its sequence)
-// NCBI reference (598d8ae6): c++/include/objmgr/impl/scope_info.hpp:569-572 (`NeedsReResolve`
-// only of an id that found none)
-/// LOSAT's refusal (`refuse_weak_records`) of the `-subject` records `records` in a run's reports
-/// whose lookups are `lookups` (`RecordLookups::of` the format): the archive's, of all the records;
-/// otherwise per query batch of `batches`, the run's batches in order (or those of a call, whose
-/// earlier calls' records are `earlier`), each with whether its reports read the records one by
-/// one (its prefetch off or failing, `common::database::BatchPrefetch::report_batches`, or
-/// BLASTX's `native::BatchPrefetch::loads_one_by_one`) and its records with hits that the scope
-/// reads (by subject index, a record maybe more than once: one that reads one by one, those that
-/// its reports read; another, those that its prefetch loads, psiblast's also beyond the
-/// formatter's cut, blastp's `ReportValues::record_reads`; `SeqAlignReads::of_batch`, whose error,
-/// that of a model of the batch's sorted reports, is the refusal's): in a batch that reads one by
-/// one, of its records that had no hits in the earlier batches, each in the order of the batch's
-/// reads against the batch's records read before it and the records of the earlier batches
-/// (`earlier` and those of the batches before it in `batches`; `refuse_batch_reads`). NCBI's
-/// prefetch counts the Seq-aligns of one batch, so a batch whose own count stays within the limit
-/// reads each record by its own id (probe `blastdb-ids-20261021/R/ad68/s7wkrv1/work/blk/`,
-/// xye_b1pf); its scope keeps the records loaded in the run's earlier batches, by their prefetch
-/// or by their reports, and a batch that reads one by one finds them weakly (probes
-/// `blastdb-ids-20261021/R/ad63/s7wk/i8/probe/`, p_b1pf0, p_A, and `i8c/probe/`, pe_A, n_A, xe_A,
-/// ps_A; a later batch whose prefetch is on reads its own: pe_B, n_B, xe_C; line DBID item S7),
-/// but a record that the scope holds finds itself by its own id (`refuse_batch_reads`; probes
-/// `blastdb-ids-20261021/R/ad70/s7wkrv2/work/p/`, a1, a3b, a7, tx1). psiblast's prefetch loads
-/// the records beyond its `-max_target_seqs` cut (probes `blastdb-ids-20261021/R/ad70/pscut/i1/
-/// probe/`, pscut; line DBID item s7wk-pscut); the reads of its PSSM are `refuse_weak_reads`'s.
-/// Where no batch reads one by one (the default prefetch), nothing is refused.
-///
-/// The archive's (outfmt 11) lookups are `refuse_archive_reads`'s: an id's first lookup in NCBI's
-/// scope that finds a sequence fixes it for the rest of the run, `WriteArchive`'s own lookups
-/// included, so the run's first archive fixes each record's listing and a later archive repeats
-/// it. Where no batch prefetches before its archive, which in an archive's run is the run's one
-/// answer for every batch (`common::database::PrefetchFormat`: never for blastn, blastp, blastx,
-/// tblastn and tblastx, whose applications write the archive in place of the prefetch and the
-/// reports), nothing is loaded before the first archive, which lists the records as
-/// `archive_listed`, and a later call's archive repeats that listing: `earlier`, the records with
-/// hits of the run's earlier batches, read after the first archive, are not loaded as themselves
-/// for it (held only where the batches prefetch). Line DBID item s7wk-a11's probe cells n2, n3
-/// and nub (`blastdb-ids-20261021/R/ad70/a11/i1/probe/`), NCBI's bytes: blastn's later call
-/// (BATCH_SIZE=1, or the call of the epilog) had taken the earlier batches' records for loaded and
-/// refused.
-pub fn refuse_weak_batches(
-    records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
-    lookups: RecordLookups,
-    listing: &ArchiveListing,
-    earlier: &mut RecordHits,
-    batches: impl IntoIterator<Item = (bool, anyhow::Result<SeqAlignReads>)>,
-    program: &str,
-) -> anyhow::Result<()> {
-    let batches: Vec<(bool, anyhow::Result<SeqAlignReads>)> = batches.into_iter().collect();
-    // Nothing held, but whether the run's first archive is written (`RecordHits::archived`).
-    let mut none_held = RecordHits {
-        archived: earlier.archived,
-        ..RecordHits::default()
-    };
-    let none =
-        lookups == RecordLookups::Archive && batches.iter().all(|(one_by_one, _)| *one_by_one);
-    refuse_weak_reads(
-        records,
-        Some(lookups),
-        listing,
-        true,
-        if none { &mut none_held } else { &mut *earlier },
-        batches
-            .into_iter()
-            .map(|(one_by_one, batch)| (one_by_one, batch, std::iter::empty())),
-        program,
-    )?;
-    earlier.archived |= none_held.archived;
-    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:256-309
@@ -10822,9 +10701,7 @@ impl From<Vec<Option<usize>>> for ReportKeys {
 /// in a later batch too ([`ScopeHolders::scope`]; review 2 of line DBID pfoff-4, M1). The formats
 /// of one search of a call of the library, outfmt 5 and another, take the scope of the outfmt 5
 /// run for all ([`FormatThrow::and`]) in a call of one batch, whose two scopes are one. Over
-/// several batches the two scopes may give a subject different records, so BLASTX refuses each
-/// subject that another sequence may answer for
-/// ([`FormatThrow::over_batches`]; the library then runs each format alone); BLASTP walks once for
+/// several batches the two scopes may give a subject different records, so BLASTP walks once for
 /// each answer ([`FormatAnswers`]). The call's searches by hit list size each walk with their own
 /// formats' answer ([`FormatThrow::of_search`] keeps it where the call does not refuse), each
 /// format's own NCBI run (review 3 of line DBID pfoff-4, L1).
@@ -11281,7 +11158,7 @@ impl FormatThrow {
     /// `ReportOutputs::other_outfmts`; none on the command line), else `self`. The rule is the
     /// call's in the shared search, so that the split of its formats by `-num_descriptions` and
     /// `-num_alignments` does not change it (review 3 of line DBID pfoff-3, N2), in the programs
-    /// whose formats of one search take one answer (BLASTN, BLASTX, TBLASTN and TBLASTX); the
+    /// whose formats of one search take one answer (TBLASTN); the
     /// call's refusal diverges each format that the shared search refuses so, and that format's run
     /// alone, of no other format (`other_outfmts` empty), decides it (`api::alone`,
     /// `ReportOutputs::search_formats_alone`, through which every caller of several searches
@@ -11777,10 +11654,10 @@ impl PrefetchAnswer {
 /// `CallReads::stop`) for which the prefetch gave another sequence, summed over the call's batches.
 /// No answer is dropped after its batch is reported: the checks of the reported subjects read
 /// every batch's answer of a subject ([`HitLoads::prefetched_batches`]; BLASTP's before the
-/// reports of its batches, BLASTN's, TBLASTN's and TBLASTX's after the walk of the call's
-/// reports), the walk notes every batch's answers before any reader after the walk reads one
+/// reports of its batches, TBLASTN's after the walk of the call's reports), the walk notes every
+/// batch's answers before any reader after the walk reads one
 /// (so dropping a reported batch's would not lower the peak), and the record goes with the
-/// call's `HitLoads` (BLASTX: one for each batch).
+/// call's `HitLoads`.
 #[derive(Debug, Default)]
 struct PrefetchRecord {
     one: rustc_hash::FxHashMap<u32, PrefetchAnswer>,
@@ -11851,23 +11728,6 @@ impl PrefetchRecord {
             .binary_search_by_key(&batch, |answer| answer.batch)
             .ok()?;
         Some(answers[at].load)
-    }
-
-    /// This record with each subject's key renamed by `key` (`HitLoads::renamed`).
-    fn renamed(self, key: impl Fn(usize) -> Option<usize>) -> Self {
-        let rename = |old: u32| key(old as usize).map(Self::key);
-        PrefetchRecord {
-            one: self
-                .one
-                .into_iter()
-                .filter_map(|(old, answer)| Some((rename(old)?, answer)))
-                .collect(),
-            several: self
-                .several
-                .into_iter()
-                .filter_map(|(old, answers)| Some((rename(old)?, answers)))
-                .collect(),
-        }
     }
 }
 
@@ -12083,26 +11943,6 @@ impl CallScopes {
         self.unmade = self.unmade.max(next as u32);
     }
 
-    /// The records with the keys that `key` gives the subjects (`HitLoads::renamed`): the
-    /// scopes stay.
-    fn renamed(self, key: impl Fn(usize) -> Option<usize>) -> Self {
-        CallScopes {
-            entries: self
-                .entries
-                .into_iter()
-                .filter_map(|((scope, old), mut entry)| {
-                    entry.row = entry.row.map(|row| row.and_then(&key));
-                    Some(((scope, key(old)?), entry))
-                })
-                .collect(),
-            own: self.own.into_iter().filter_map(&key).collect(),
-            watched: self.watched.into_iter().filter_map(&key).collect(),
-            unsure: self.unsure.into_iter().filter_map(&key).collect(),
-            keyed: self.keyed.into_iter().filter_map(&key).collect(),
-            ..self
-        }
-    }
-
     /// [`HitLoads::note_row`] in the current scope's record.
     fn note_row(&mut self, key: usize, row: Option<usize>) {
         let current = self.current;
@@ -12196,19 +12036,6 @@ impl FoundSubjects {
         self.0
             .get(first)
             .is_some_and(|&(found, report)| found == key && report < reports.end)
-    }
-
-    /// The pairs (report, key), by key and then report.
-    fn pairs(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
-        self.0.iter().map(|&(key, report)| (report, key))
-    }
-
-    /// The subjects with each key renamed by `key` (one that `key` does not name is dropped).
-    fn renamed(self, key: impl Fn(usize) -> Option<usize>) -> Self {
-        FoundSubjects::new(
-            self.pairs()
-                .filter_map(|(report, old)| Some((report, key(old)?))),
-        )
     }
 }
 
@@ -14775,93 +14602,6 @@ impl HitLoads {
         }
     }
 
-    /// These loads with each subject's key renamed by `key` (an ordinal id to its rank; a key
-    /// that `key` does not name is dropped, which reads as loaded).
-    pub fn renamed(self, key: impl Fn(usize) -> Option<usize>) -> Self {
-        debug_assert!(self.made.is_empty() && self.held_out.is_empty());
-        HitLoads {
-            throws: self
-                .throws
-                .into_iter()
-                .filter_map(|(old, exception)| Some((key(old)?, exception)))
-                .collect(),
-            stops_report: self.stops_report.into_iter().filter_map(&key).collect(),
-            shown: self
-                .shown
-                .into_iter()
-                .filter_map(|(old, shown)| Some((key(old)?, shown)))
-                .collect(),
-            placed: self
-                .placed
-                .into_iter()
-                .filter_map(|(old, placed)| Some((key(old)?, placed)))
-                .collect(),
-            unread: self.unread.into_iter().filter_map(&key).collect(),
-            made_found: self
-                .made_found
-                .into_iter()
-                .filter_map(|(old, every)| Some((key(old)?, every)))
-                .collect(),
-            prefetched_only: self.prefetched_only.into_iter().filter_map(&key).collect(),
-            refused: self.refused,
-            mixed: self.mixed.into_iter().filter_map(&key).collect(),
-            reached: self.reached,
-            ended_lines: self.ended_lines,
-            ended_at_arrival: self.ended_at_arrival,
-            prefetched: self.prefetched.renamed(&key),
-            read_alone: self.read_alone.into_iter().filter_map(&key).collect(),
-            loader_holds: self.loader_holds.into_iter().filter_map(&key).collect(),
-            after_shown: self
-                .after_shown
-                .into_iter()
-                .filter_map(|((report, old), shown)| Some(((report, key(old)?), shown)))
-                .collect(),
-            // By report and Seq-align id: no key to rename.
-            held: self.held,
-            // By ordinal id: no key to rename.
-            batch_pass: self.batch_pass,
-            written: self
-                .written
-                .into_iter()
-                .filter_map(|(old, holder)| Some((key(old)?, holder)))
-                .collect(),
-            described: self
-                .described
-                .into_iter()
-                .filter_map(|(old, line)| Some((key(old)?, line)))
-                .collect(),
-            rows: self
-                .rows
-                .into_iter()
-                .filter_map(|(old, row)| Some((key(old)?, row.and_then(&key))))
-                .collect(),
-            // By report: no key to rename.
-            reads: self.reads,
-            writes_shown: self.writes_shown,
-            keeps_scope: self.keeps_scope,
-            // Only psiblast holds a database search's reports, and its walk is by rank: the
-            // renamed walks (BLASTN's, TBLASTX's) make none.
-            made: self.made,
-            carried: self.carried,
-            held_out: self.held_out,
-            found: self.found.renamed(&key),
-            found_only: self.found_only.into_iter().filter_map(&key).collect(),
-            made_reads: self.made_reads.into_iter().filter_map(&key).collect(),
-            domain: self
-                .domain
-                .into_iter()
-                .filter_map(|(old, served)| Some((key(old)?, served)))
-                .collect(),
-            section_throws: self
-                .section_throws
-                .into_iter()
-                .filter_map(|(old, exception)| Some((key(old)?, exception)))
-                .collect(),
-            // The scopes are the reports': only the subjects' keys are renamed.
-            scoped: self.scoped.renamed(&key),
-        }
-    }
-
     /// What the reports do at the `Hit` of the subject `key`.
     pub fn load(&self, key: usize) -> HitLoad {
         match self.shown.get(&key) {
@@ -15330,16 +15070,6 @@ impl HitLoads {
         self.keeps_scope
     }
 
-    /// Whether the writers write another sequence's record for some subject
-    /// ([`HitLoads::writes_shown_records`]).
-    pub fn writes_any_shown(&self) -> bool {
-        self.writes_shown
-            && self
-                .written
-                .iter()
-                .any(|(key, holder)| holder.is_some() && self.writes_shown_records(*key))
-    }
-
     /// Whether NCBI's loader loaded the blob of the written holder of the subject `key` by the
     /// subject's Seq-align id (`ScopeWalk::loaded_by_loader`), so that it reads that Bioseq with
     /// the id as its target (`common::database::ShownHolders::holder_lines`), not one that the
@@ -15650,7 +15380,8 @@ impl HitLoads {
     /// scope of the report's query finds as a query ([`HitLoads::found_in`]).
     #[cfg(test)]
     pub(crate) fn finding(mut self, found: &[(usize, usize)]) -> Self {
-        self.found = FoundSubjects::new(self.found.pairs().chain(found.iter().copied()));
+        let before = self.found.0.iter().map(|&(key, report)| (report, key));
+        self.found = FoundSubjects::new(before.chain(found.iter().copied()).collect::<Vec<_>>());
         self
     }
 
@@ -15884,12 +15615,13 @@ impl HitLoads {
     }
 
     /// The answers of the call's record, every scope's loads merged (the per-subject answers):
-    /// those of the one scope of a call whose reports are of one query batch (BLASTX's), the throws of TBLASTN's reports, which LOSAT
-    /// takes as the same in every scope that they read (its walk leaves out a subject that the scope
-    /// finds as a query, and a found one whose lookup throws is refused before the reports,
-    /// `FoundWriters::reads_found_loads`; NCBI's differ where a load between two batches registers
-    /// the sequence: the open item hlb-throw-later of line DBID hlb), and the one answer that
-    /// [`HitLoads::record_scopes`] gives a subject whose record is the same in every scope.
+    /// those of the one scope of a call whose reports are of one query batch, the throws of
+    /// TBLASTN's reports, which LOSAT takes as the same in every scope that they read (its walk
+    /// leaves out a subject that the scope finds as a query, and a found one whose lookup throws is
+    /// refused before the reports, `FoundWriters::reads_found_loads`; NCBI's differ where a load
+    /// between two batches registers the sequence: the open item hlb-throw-later of line DBID hlb),
+    /// and the one answer that [`HitLoads::record_scopes`] gives a subject whose record is the same
+    /// in every scope.
     pub fn merged(&self) -> ScopeLoads<'_> {
         ScopeLoads {
             loads: self,

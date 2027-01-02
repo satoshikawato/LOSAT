@@ -11,8 +11,9 @@
 //! index, the GI index, the trace-id index: two files each) is opened by a run that looks an id
 //! of its kind up, and only where the other file of the pair is there (line WQA D41): the kinds
 //! that an id list or an option's id asks ([`IdLookups::Asked`]), or those that the volume's
-//! sequences hold ([`IdLookups::Held`]: the hits of a search but `blastn`, `tblastn` and `tblastx`,
-//! which write a hit from its own record and look no id of it up, `blastdbcheck`, blast_formatter). A pair
+//! sequences hold ([`IdLookups::Held`]: the hits of a search but `blastn`, `blastx`, `rpstblastn`,
+//! `tblastn` and `tblastx`, which write a hit from its own record and look no id of it up
+//! ([`DbUse::OWN_RECORDS`]), `blastdbcheck`, blast_formatter). A pair
 //! that has both files is one that makeblastdb wrote for a kind that the volume holds (or that an
 //! earlier run's `-logfile` completed); where only one file is there (the other is what `-logfile`
 //! would make), or where `-logfile` names a file of a complete pair that a run of the held kinds
@@ -455,6 +456,9 @@ pub(crate) struct DbUse {
     /// The trace-id index (`.nti`/`.ntd`): a search's lookups of its hits ([`IdLookups::Held`])
     /// in a database with trace ids, a trace-id list.
     trace_index: IdLookups,
+    /// `rpstblastn`, whose search reports profiles that the database's alias files leave out and
+    /// looks the ids of those alone up ([`DbUse::note_alias_filters`]).
+    looks_up_left_out: bool,
     /// Whether an alias file's `TILIST` asked for the trace-id ISAM (which opens `.nti`/`.ntd`
     /// even on version 5 volumes, unlike `-entry` and hit lookups).
     ti_list: bool,
@@ -570,6 +574,7 @@ impl DbUse {
         string_index: IdLookups::None,
         gi_index: IdLookups::None,
         trace_index: IdLookups::None,
+        looks_up_left_out: false,
         ti_list: false,
         numeric_fallback: false,
         numeric_label: false,
@@ -639,21 +644,24 @@ impl DbUse {
         ..Self::SEQUENCES
     };
 
-    /// The use of a search that writes every hit from its own record: [`DbUse::SEQUENCES`], with
-    /// a report that reaches the subjects until its options say otherwise. It looks up the ids of
-    /// its id lists alone.
-    const OWN_RECORD_SEARCH: Self = Self {
+    /// The use of a search whose reports write each hit with the record of its own sequence, read
+    /// by ordinal id (`algorithm::common::database::read_own_header`: `blastn`, `blastx`,
+    /// `rpstblastn`, `tblastn` and `tblastx`, PD-LOSAT-NCBI-DEFECTS fragments 2579, 2700, 2707 and
+    /// 2736):
+    /// [`DbUse::SEQUENCES`], with a report that reaches the subjects until its options say otherwise.
+    /// It looks up the ids of its id lists alone, noted with the list ([`DbUse::note_list`]).
+    const OWN_RECORDS: Self = Self {
         reader: Reader::Search(ReportReads::pairwise(SearchReport::PAIRWISE)),
         ..Self::SEQUENCES
     };
 
-    /// The use of a search that looks the ids of its hits up: [`DbUse::OWN_RECORD_SEARCH`] and the
-    /// id indexes.
+    /// The use of a search that looks the ids of its hits up: [`DbUse::OWN_RECORDS`] and the id
+    /// indexes.
     const SEARCH: Self = Self {
         string_index: IdLookups::Held,
         gi_index: IdLookups::Held,
         trace_index: IdLookups::Held,
-        ..Self::OWN_RECORD_SEARCH
+        ..Self::OWN_RECORDS
     };
 
     /// The use of `deltablast`'s domain database (`-rpsdb`, default `cdd_delta`): a search with
@@ -669,8 +677,8 @@ impl DbUse {
     };
 
     /// The use of `program` before its options are read: a search opens its sequence, header and
-    /// index files, the id indexes unless it is `blastn`, `tblastn` or `tblastx`
-    /// ([`DbUse::OWN_RECORD_SEARCH`]), and the RPS files for `rpsblast` and `rpstblastn`; a tool
+    /// index files, the id indexes unless it is `blastn`, `blastx`, `rpstblastn`, `tblastn` or
+    /// `tblastx` ([`DbUse::OWN_RECORDS`]), and the RPS files for `rpsblast` and `rpstblastn`; a tool
     /// that reads the sequences in OID order [`DbUse::SEQUENCES`]; makeblastdb, which copies a
     /// database's sequences with their masks (`-input_type blastdb`), those and the masks;
     /// `blastdbcheck` the sequences and the lookups of their ids; `blast_formatter` the
@@ -680,8 +688,8 @@ impl DbUse {
     /// [`DbUse::TOOL`].
     pub(crate) fn of_program(program: &str) -> Self {
         match program {
-            "blastn" | "tblastn" | "tblastx" => Self::OWN_RECORD_SEARCH,
-            "blastp" | "blastx" | "deltablast" => Self::SEARCH,
+            "blastn" | "blastx" | "tblastn" | "tblastx" => Self::OWN_RECORDS,
+            "blastp" | "deltablast" => Self::SEARCH,
             "psiblast" => Self {
                 lookups: TaxNameReads {
                     archive_after_prefetch: true,
@@ -689,9 +697,14 @@ impl DbUse {
                 },
                 ..Self::SEARCH
             },
-            "rpsblast" | "rpstblastn" => Self {
+            "rpsblast" => Self {
                 rps: true,
                 ..Self::SEARCH
+            },
+            "rpstblastn" => Self {
+                rps: true,
+                looks_up_left_out: true,
+                ..Self::OWN_RECORDS
             },
             "dustmasker" | "segmasker" | "windowmasker" | "makembindex" => Self::SEQUENCES,
             "makeblastdb" => Self {
@@ -815,8 +828,7 @@ impl DbUse {
                         == 0
                 });
             }
-            // The strategy file may hold any of the options above. It may also be another program's
-            // (`tblastx` runs a BLASTX strategy), whose hits' ids that engine looks up.
+            // The strategy file may hold any of the options above.
             "import_search_strategy" => {
                 self.imports_strategy = true;
                 self.negative_taxid_list = true;
@@ -908,6 +920,24 @@ impl DbUse {
                 self.taxids = true;
                 self.taxid_oids = true;
                 self.oid_taxids = true;
+            }
+        }
+    }
+
+    /// Takes in that the database's alias files have a filter (`alias::has_filters`: an OID range,
+    /// an OID list, an id list or a membership bit). The search of `rpstblastn` reports profiles
+    /// that a filter leaves out, and looks the id of each such profile up
+    /// (`rps_search::volumes::report_ordinal_ids`): the ids that the volumes' sequences hold
+    /// ([`IdLookups::Held`]), unless the run ends before its search
+    /// ([`DbUse::ending_at_xinclude`]). No other program's use changes.
+    pub(super) fn note_alias_filters(&mut self) {
+        if self.looks_up_left_out {
+            for index in [
+                &mut self.string_index,
+                &mut self.gi_index,
+                &mut self.trace_index,
+            ] {
+                *index = (*index).max(IdLookups::Held);
             }
         }
     }
@@ -1085,6 +1115,7 @@ impl DbUse {
             string_index: asked(self.string_index),
             gi_index: asked(self.gi_index),
             trace_index: asked(self.trace_index),
+            looks_up_left_out: false,
             oid_taxids: self.oid_taxids && self.negative_taxid_list,
             masks: self.masks.min(MaskUse::Algorithms),
             rps: false,

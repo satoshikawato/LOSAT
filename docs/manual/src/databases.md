@@ -104,7 +104,7 @@ Masks from [dustmasker](programs/dustmasker.md), [segmasker](programs/segmasker.
 
 ## Differences from NCBI BLAST+
 
-LOSAT reads a database as NCBI does, apart from a few cases that NCBI cannot finish or that depend on memory contents, and sequences that share an ID, or whose ID NCBI cannot look up, in `blastn`, `tblastn` and `tblastx` ([each hit shows the sequence that was hit](differences.md#each-hit-shows-the-sequence-that-was-hit)): see [Differences from NCBI BLAST+](differences.md), [database search decision record](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-DATABASE-SEARCH.md), and [blastdbcmd deviations decision record](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-BLASTDBCMD-DEVIATIONS.md).
+LOSAT reads a database as NCBI does, apart from a few cases that NCBI cannot finish or that depend on memory contents, and sequences that share an ID, or whose ID NCBI cannot look up, in `blastn`, `blastx`, `tblastn`, `rpstblastn` and `tblastx` ([each hit shows the sequence that was hit](differences.md#each-hit-shows-the-sequence-that-was-hit)): see [Differences from NCBI BLAST+](differences.md), [database search decision record](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-DATABASE-SEARCH.md), and [blastdbcmd deviations decision record](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-BLASTDBCMD-DEVIATIONS.md).
 
 ## See also
 

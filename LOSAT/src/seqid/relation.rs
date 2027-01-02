@@ -1073,12 +1073,12 @@ impl ScopeIndex {
         Held::from_le_bytes(bytes)
     }
 
-    /// Notes `held` (another index's, or [`held_by`] of a Bioseq not below one added before) for
-    /// `key`: a key that another first Bioseq has, or another index's several, holds several.
+    /// Notes `held` ([`held_by`] of a Bioseq not below one added before) for `key`: a key that
+    /// another first Bioseq has holds several.
     fn insert(&mut self, key: u64, held: Held) {
         let mut met = None;
         let mut joined = |before: Held| {
-            if before >> 1 != held >> 1 || held & 1 == 1 {
+            if before >> 1 != held >> 1 {
                 met = Some(before >> 1);
                 before | 1
             } else {
@@ -1099,13 +1099,6 @@ impl ScopeIndex {
         if let (Some(first), Some(pairs)) = (met, &mut self.pairs) {
             pairs.push((first as usize, (held >> 1) as usize));
         }
-    }
-
-    /// Every key with what it holds.
-    fn entries(&self) -> impl Iterator<Item = (u64, Held)> + '_ {
-        (0..self.sorted.len())
-            .map(|at| (self.sorted[at], self.held_at(at)))
-            .chain(self.open.iter().map(|(&key, &held)| (key, held)))
     }
 
     /// Moves the open keys into the sorted part where they are at least an eighth of it (always
@@ -1319,13 +1312,6 @@ impl ScopeIndex {
         self.get(key).map(|held| (held >> 1) as usize)
     }
 
-    /// Whether a Bioseq numbered below `end` has one of the keys `keys`: a key holds its first
-    /// Bioseq ([`Held`]), so one that a later Bioseq has too answers as in a store that ends there.
-    fn holds_before(&self, keys: &[u64], end: usize) -> bool {
-        keys.iter()
-            .any(|&key| self.first_holder(key).is_some_and(|item| item < end))
-    }
-
     /// The first Bioseq that holds `id` itself (an own key, `defline_set::scope_keys`): the least
     /// of its own keys' first Bioseqs, as `blast_formatter`'s record of the loaded database
     /// sequences takes the first load of an id that one resolved (`x_IsBetter`).
@@ -1489,16 +1475,6 @@ impl ScopeIndex {
             return (Some(found), false);
         }
         (self.found(weak), true)
-    }
-
-    /// Adds the Bioseqs of `other`, each numbered `offset` after its number there (`offset` not
-    /// below a Bioseq of this data source).
-    fn extend(&mut self, other: &ScopeIndex, offset: usize) {
-        self.name_kinds |= other.name_kinds;
-        self.only_name_trees |= other.only_name_trees;
-        for (key, held) in other.entries() {
-            self.insert(key, held + held_by(offset));
-        }
     }
 }
 
@@ -2606,15 +2582,6 @@ impl QueryFinds<'_> {
         }
     }
 
-    /// Whether a query numbered below `end` has one of the keys `keys` (of the keys alone, which
-    /// number no query: any query).
-    fn holds_before(self, keys: &[u64], end: usize) -> bool {
-        match self {
-            QueryFinds::Keys(set) => set.holds_any(keys),
-            QueryFinds::Index(index) => index.shown.holds_before(keys, end),
-        }
-    }
-
     /// What the scope finds for a reported sequence with the keys `keys` by its Seq-align id
     /// ([`QueryFinds::found`]), else by its display id ([`QueryFinds::display_found`]): the find
     /// of a `-subject` record that `query_batch::SubjectFinds::resolve` judges.
@@ -2670,44 +2637,6 @@ impl QueryFinds<'_> {
         };
         // (A name alone matches itself weakly: the hiding query is not a hidden one.)
         (first < hider).then_some(RecordHidden { find, first, hider })
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313 (cited at
-// `common::database::stop_lookup_unsure`: the formatter keeps its scope after a batch in outfmt
-// 5 only)
-/// The queries that NCBI's scope holds at the prefetch of a batch, as a scope of `-parse_deflines`
-/// queries has their ids (`query_batch::QueryScopes::at_prefetch`): in the run's scope those of
-/// the batch and of the batches before it, numbered below `end`; a query of a later batch, which
-/// the scope may hold already, is none of them, and hides no other that has the same id.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct FindsAtPrefetch<'a> {
-    finds: QueryFinds<'a>,
-    end: usize,
-}
-
-impl<'a> FindsAtPrefetch<'a> {
-    /// The queries of `finds` numbered below `end` (every query of the keys alone).
-    pub(crate) fn new(finds: QueryFinds<'a>, end: usize) -> Self {
-        Self { finds, end }
-    }
-
-    /// Whether these queries surely find a reported sequence with the keys `keys`:
-    /// [`QueryIndex::surely_finds`] of an index of them.
-    pub(crate) fn surely_finds(self, keys: &ReportedKeys) -> bool {
-        self.finds.holds_before(&keys.own, self.end)
-    }
-
-    /// Whether these queries surely find it by its display id:
-    /// [`QueryIndex::surely_finds_display`] of an index of them.
-    pub(crate) fn surely_finds_display(self, keys: &ReportedKeys) -> bool {
-        self.finds.holds_before(&keys.display, self.end)
-    }
-
-    /// Whether these queries find a reported sequence with the keys `keys`, by the id itself or
-    /// weakly: whether [`QueryIndex::found`] of an index of them is `Some`.
-    pub(crate) fn finds(self, keys: &ReportedKeys) -> bool {
-        self.surely_finds(keys) || self.finds.holds_before(&keys.weak, self.end)
     }
 }
 
@@ -2831,13 +2760,6 @@ impl QueryIndex {
         self.shown.len()
     }
 
-    /// Adds the queries of `other`, numbered after these.
-    pub(crate) fn extend(&mut self, other: &QueryIndex) {
-        self.shown.extend(&other.shown, self.len);
-        self.len += other.len;
-        self.spellings.extend(other.spellings.iter().copied());
-    }
-
     /// What the scope finds among these queries for a reported sequence with the keys `keys` by
     /// its Seq-align id (the record writers' lookup); `None`: the BLAST database loader answers.
     pub(crate) fn found(&self, keys: &ReportedKeys) -> Option<Found> {
@@ -2863,19 +2785,6 @@ impl QueryIndex {
             self.found(keys),
             Some(Found::Query { weak: false, .. } | Found::Several { weak: false })
         )
-    }
-
-    /// Whether the scope surely finds a query ([`QueryIndex::surely_finds`]) by the display id of a
-    /// reported sequence with the keys `keys`.
-    pub(crate) fn surely_finds_display(&self, keys: &ReportedKeys) -> bool {
-        self.display_found(keys)
-            .is_some_and(|found| !found.weak() && found != Found::Later)
-    }
-
-    /// Whether the scope finds, surely or not, one of these queries by the Seq-align id of a
-    /// reported sequence with the keys `keys` (not a later batch's, [`Found::Later`]).
-    pub(crate) fn may_find(&self, keys: &ReportedKeys) -> bool {
-        self.found(keys).is_some_and(|found| found != Found::Later)
     }
 
     /// What the scope finds among these queries by the display id of a reported sequence with the

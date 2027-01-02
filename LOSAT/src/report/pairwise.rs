@@ -678,8 +678,7 @@ pub struct PairwiseHit {
     /// `AlnMap::whole_aln_row` for a row of width 1 whose letters cannot hold `-`
     /// (`RowSequence::gap_letters` unset), else from the scan of its letters (`stored_gap_columns`
     /// there, `row_letters::shown_gap_columns`). BLASTX's search marks them column by column as it
-    /// builds the row (`row_letters::shown_subject_letter` past a shorter holder's end,
-    /// `blastx::report`). Empty when the subject holds none. BLASTN's search leaves them empty:
+    /// builds the row (`blastx::report`). Empty when the subject holds none. BLASTN's search leaves them empty:
     /// only its rows' masks read such columns, which it scans for as it places them
     /// (`blastn::pairwise::shown_rows_gaps`: a found query's letters, a shorter holder's, a
     /// `-` of the subject's own letters in the HSP's range). NCBI counts the coordinates of the rows
@@ -6795,368 +6794,6 @@ impl<'a> FoundRecords<'a> {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
-/// The reported sequences of a search as its reports ask which of them NCBI's scope finds or
-/// describes as a query (line RG item X7-3): the finds of the call's queries (`seen`), the
-/// sequences' ordinal ids (`ordinals`: a `-db` search's; `None` for a subject set, whose finds
-/// are numbered by subject index, line RG-XT item X7-6) and the records that the reports write
-/// for them (`parsed`), by rank. The one owner, for BLASTN, BLASTX (with RPSTBLASTN) and TBLASTX,
-/// of the find of a (query, rank) pair ([`ReportedFinds::of`]), of whether a rank's record is a
-/// holder's ([`ReportedFinds::holds_other`]) and of the records that the pairwise report writes
-/// in the subjects' places ([`ReportedFinds::records`], [`FoundRecords`]); each program only says
-/// where its pairs come from. The default finds nothing.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct ReportedFinds<'a> {
-    seen: crate::report::query_bioseq::FoundFrom<'a>,
-    ordinals: Option<&'a [u32]>,
-    parsed: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
-}
-
-impl<'a> ReportedFinds<'a> {
-    /// The finds `seen` of the reported sequences of ordinal ids `ordinals` (`None`: a subject
-    /// set's, by subject index), whose records the reports write as `parsed` (both by rank;
-    /// `parsed` empty where none has parsed Seq-ids).
-    pub(crate) fn new(
-        seen: crate::report::query_bioseq::FoundFrom<'a>,
-        ordinals: Option<&'a [u32]>,
-        parsed: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    ) -> Self {
-        Self {
-            seen,
-            ordinals,
-            parsed,
-        }
-    }
-
-    /// The number that `seen` knows rank `rank` by: its ordinal id in a `-db` search, its subject
-    /// index in a subject set.
-    #[inline]
-    fn ordinal(self, rank: usize) -> Option<u32> {
-        match self.ordinals {
-            Some(ordinals) => ordinals.get(rank).copied(),
-            None => u32::try_from(rank).ok(),
-        }
-    }
-
-    /// The query Bioseq that the scope of the call's query `q_idx` finds for the sequence of rank
-    /// `rank` by its Seq-align id (`FoundFrom::of`).
-    #[inline]
-    pub(crate) fn of(
-        self,
-        q_idx: usize,
-        rank: usize,
-    ) -> Option<&'a crate::report::shown_bioseq::FoundBioseq> {
-        self.seen.of(q_idx, self.ordinal(rank)?)
-    }
-
-    /// The query Bioseq of [`ReportedFinds::of`], with whether it is the call's query `q_idx`'s
-    /// own (`FoundFrom::of_with_own`): the query-anchored formats give a query's own Bioseq the
-    /// query's row.
-    #[inline]
-    pub(crate) fn of_with_own(
-        self,
-        q_idx: usize,
-        rank: usize,
-    ) -> Option<(&'a crate::report::shown_bioseq::FoundBioseq, bool)> {
-        self.seen.of_with_own(q_idx, self.ordinal(rank)?)
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
-    /// The molecules of the Bioseqs that NCBI's scope of each of the `queries` queries finds for
-    /// the subjects of the pairs `found_pairs` (the call's query, rank: the pairs of the found
-    /// records, `FoundRecords`), by query index (`ReportSequences::subject_proteins`, which the
-    /// query-anchored sections' merge reads as `CAlnMixSeq::m_IsAA`): the found query's Bioseq's
-    /// (`FoundBioseq::protein`) where the scope finds one for the subject's Seq-align id
-    /// ([`ReportedFinds::of`]), else `subject_protein`, the program's subjects'. A query with none
-    /// has an empty vector, so that only a section with a find reads one; none at all where no
-    /// pair has a find.
-    pub(crate) fn found_proteins(
-        self,
-        queries: usize,
-        found_pairs: impl IntoIterator<Item = (u32, u32)>,
-        subject_protein: bool,
-    ) -> Vec<Vec<bool>> {
-        let mut proteins: Vec<Vec<bool>> = Vec::new();
-        for (q_idx, rank) in found_pairs {
-            let (q_idx, rank) = (q_idx as usize, rank as usize);
-            let Some(found) = self.of(q_idx, rank) else {
-                continue;
-            };
-            if proteins.is_empty() {
-                proteins = vec![Vec::new(); queries];
-            }
-            let of_query = &mut proteins[q_idx];
-            if of_query.len() <= rank {
-                of_query.resize(rank + 1, subject_protein);
-            }
-            of_query[rank] = found.protein();
-        }
-        proteins
-    }
-
-    /// Whether the record that the reports write for the sequence of rank `rank` is another
-    /// sequence's, a holder's (`common::database::ShownHolders::shown`, line DBID hr-2): its
-    /// letters and display id are the holder's.
-    pub(crate) fn holds_other(self, rank: usize) -> bool {
-        self.parsed
-            .get(rank)
-            .and_then(Option::as_deref)
-            .and_then(crate::report::db_subject::ParsedSubject::database_sequence)
-            .is_some_and(|holder| Some(holder.ordinal()) != self.ordinal(rank))
-    }
-
-    /// The records that the pairwise report writes in the places of the reported sequences of
-    /// the pairs `pairs` (the call's query, rank), by pair, ascending ([`FoundRecords::new`]):
-    /// the record of the query Bioseq that the scope finds by a sequence's Seq-align id
-    /// ([`found_record`], with its GIs under `-show_gis`, `show_gis`, and the sequence's Seq-align
-    /// id, `subject_alignment_id` of its record or ordinal id), or the sequence's own with
-    /// the title of the query that its display id names ([`described_record`], by that query's
-    /// molecule; not where the record written is a holder's, [`Self::holds_other`]). Empty,
-    /// without a walk of `pairs`, where the scope finds and describes none, which costs one test.
-    pub(crate) fn records(
-        self,
-        pairs: impl IntoIterator<Item = (u32, u32)>,
-        show_gis: bool,
-    ) -> Vec<FoundRecord> {
-        use crate::report::query_bioseq::ShownQuery;
-        if !self.seen.shows_any() {
-            return Vec::new();
-        }
-        let mut records = Vec::new();
-        let mut previous = None;
-        for pair in pairs {
-            if previous.replace(pair) == Some(pair) {
-                continue;
-            }
-            let (q_idx, rank) = (pair.0 as usize, pair.1 as usize);
-            let Some(ordinal) = self.ordinal(rank) else {
-                continue;
-            };
-            let record = match self.seen.shown_query(q_idx, ordinal) {
-                None => continue,
-                Some(ShownQuery::Found(bioseq)) => found_record(
-                    bioseq,
-                    show_gis,
-                    &subject_alignment_id(self.parsed, self.ordinals, pair.1),
-                ),
-                Some(ShownQuery::Described(bioseq)) => {
-                    let Some(subject) = self
-                        .parsed
-                        .get(rank)
-                        .and_then(Option::as_deref)
-                        .filter(|_| !self.holds_other(rank))
-                    else {
-                        continue;
-                    };
-                    Arc::new(described_record(subject, bioseq))
-                }
-            };
-            records.push((pair, record));
-        }
-        records.sort_unstable_by_key(|&(pair, _)| pair);
-        records.dedup_by_key(|&mut (pair, _)| pair);
-        records
-    }
-}
-
-/// The part of the query-anchored sections' sequences that NCBI's scope finds as queries (line RG
-/// item X7-3): the one owner, for BLASTX's, TBLASTN's and TBLASTX's sections
-/// (`AnchoredSequences` of each), of the records written for the found sequences (`found`), the
-/// found query Bioseqs (`finds`) and their molecules (`proteins`, [`ReportedFinds::found_proteins`]).
-/// Every lookup asks first whether the scope finds anything (`found`'s emptiness), so an ordinary
-/// run asks nothing more per row.
-pub(crate) struct AnchoredFinds<'a> {
-    found: FoundRecords<'a>,
-    finds: ReportedFinds<'a>,
-    /// The molecules of the found Bioseqs by query and rank; empty where `found` is.
-    proteins: Vec<Vec<bool>>,
-    /// Whether the program's subjects are proteins (the molecule of a rank without a find).
-    subject_protein: bool,
-}
-
-impl<'a> AnchoredFinds<'a> {
-    /// The finds of a report of `queries` queries: `found` the records written for the found
-    /// sequences, `finds` the reported sequences' finds, `subject_protein` whether the program's
-    /// subjects are proteins (the molecule of a rank without a find).
-    pub(crate) fn new(
-        queries: usize,
-        found: FoundRecords<'a>,
-        finds: ReportedFinds<'a>,
-        subject_protein: bool,
-    ) -> Self {
-        let proteins = if found.is_empty() {
-            Vec::new()
-        } else {
-            finds.found_proteins(
-                queries,
-                found.0.iter().map(|&(pair, _)| pair),
-                subject_protein,
-            )
-        };
-        Self {
-            found,
-            finds,
-            proteins,
-            subject_protein,
-        }
-    }
-
-    /// The query Bioseq that the scope of the call's query `q_idx` finds for the reported
-    /// sequence of rank `s_idx`, with whether it is that query's own
-    /// ([`ReportedFinds::of_with_own`]); asked only where the scope finds one for some sequence.
-    #[inline]
-    fn at(
-        &self,
-        q_idx: usize,
-        s_idx: u32,
-    ) -> Option<(&'a crate::report::shown_bioseq::FoundBioseq, bool)> {
-        if self.found.is_empty() {
-            return None;
-        }
-        self.finds.of_with_own(q_idx, s_idx as usize)
-    }
-
-    /// Whether the scope of query `q_idx` finds the query's own Bioseq for the reported sequence
-    /// of rank `s_idx` (`ReportSequences::subject_is_query`).
-    #[inline]
-    pub(crate) fn is_query(&self, q_idx: usize, s_idx: u32) -> bool {
-        self.at(q_idx, s_idx).is_some_and(|(_, own)| own)
-    }
-
-    /// Whether the scope of query `q_idx` finds the query's own Bioseq for some reported
-    /// sequence: its section's merge then keeps that sequence's rows on the query's, and NCBI
-    /// BLAST+ aborts on or throws in some ([`anchored_section_stop`]).
-    pub(crate) fn has_own_find(&self, q_idx: usize) -> bool {
-        self.proteins.get(q_idx).is_some_and(|proteins| {
-            (0..proteins.len()).any(|rank| self.is_query(q_idx, rank as u32))
-        })
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:138-145
-    /// Whether the scope of query `q_idx` finds a Bioseq of the other molecule than the program's
-    /// subjects for some reported sequence (a protein query as a TBLASTN subject, a nucleotide
-    /// one as a BLASTX or RPSTBLASTN subject): `CAlnMix` reads that row at the width of its
-    /// Bioseq's molecule (`m_IsAA`), not of its Dense-seg's, so its section's merge mixes the
-    /// widths as a PSSM query of the molecule other does (`query_anchored::aln_mix` module doc)
-    /// and can end where NCBI has no checkable result ([`Self::refuse_aborts`]).
-    pub(crate) fn has_other_molecule_find(&self, q_idx: usize) -> bool {
-        self.proteins
-            .get(q_idx)
-            .is_some_and(|proteins| proteins.iter().any(|&p| p != self.subject_protein))
-    }
-
-    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:304-305
-    /// Appends the letters `from..=to` of the query Bioseq that the scope of query `q_idx` finds
-    /// for the reported sequence of rank `s_idx` (`shown_bioseq::FoundBioseq::letters`), its
-    /// `CSeqVector` stopping at its end; `false`, appending nothing, where it finds none.
-    pub(crate) fn letters(
-        &self,
-        q_idx: usize,
-        s_idx: u32,
-        from: u64,
-        to: u64,
-        out: &mut Vec<u8>,
-    ) -> bool {
-        let Some((found, _)) = self.at(q_idx, s_idx) else {
-            return false;
-        };
-        let letters = found.letters();
-        let end = (to as usize + 1).min(letters.len());
-        let start = (from as usize).min(end);
-        out.extend_from_slice(&letters[start..end]);
-        true
-    }
-
-    /// The length of the query Bioseq that the scope of query `q_idx` finds for the reported
-    /// sequence of rank `s_idx`, whose rows can read past its end (`ReportSequences::subject_size`).
-    pub(crate) fn size(&self, q_idx: usize, s_idx: u32) -> Option<u64> {
-        self.at(q_idx, s_idx)
-            .map(|(found, _)| u64::try_from(found.letters().len()).unwrap_or(u64::MAX))
-    }
-
-    /// The molecules of the Bioseqs that the scope of query `q_idx` finds for the subjects, by
-    /// rank (`ReportSequences::subject_proteins`); `None` for a query without a find.
-    pub(crate) fn proteins(&self, q_idx: usize) -> Option<&[bool]> {
-        self.proteins
-            .get(q_idx)
-            .filter(|proteins| !proteins.is_empty())
-            .map(Vec::as_slice)
-    }
-
-    /// The record written for the reported sequence of rank `s_idx` of query `q_idx`'s section
-    /// where the scope finds a query Bioseq for it ([`FoundRecords::record`]).
-    #[inline]
-    pub(crate) fn record(
-        &self,
-        q_idx: usize,
-        s_idx: u32,
-    ) -> Option<&'a Arc<crate::report::db_subject::ParsedSubject>> {
-        self.found.record(q_idx, s_idx)
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
-    /// Before the report's first byte, each query whose own Bioseq the scope finds for a reported
-    /// sequence that its section aligns ([`Self::has_own_find`]): its merge keeps that sequence's
-    /// rows on the query's (`fPreserveRows`) and NCBI BLAST+ aborts on some
-    /// ([`anchored_section_stop`] with the section rows `rows` of each query, the report's `hits`,
-    /// `titles`, `parsed` and `loads`, and the records that the report writes in the subjects'
-    /// places, `found`, as the section's writer reads them); the error of the first that aborts
-    /// (`query_anchored::aborted_section`, of `program`, named by the query's Seq-align ids that
-    /// `believed` gives: `FastaRecord::seq_loc_believed`). One that throws is written by its
-    /// section, NCBI's prefix and then its exception. Asks nothing where the scope finds no
-    /// reported sequence.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn refuse_aborts<'b>(
-        &self,
-        view: PairwiseView,
-        sort: super::hit_sort::ReportSort,
-        num_alignments: usize,
-        rows: impl Fn(usize) -> SectionRows,
-        (hits, titles, parsed, loads): (
-            &[PairwiseHit],
-            SubjectTitles<'_>,
-            &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-            Option<&crate::report::db_subject::HitLoads>,
-        ),
-        believed: impl Fn(usize) -> Option<&'b crate::blastinput::fasta_reader::believed::BelievedIds>,
-        program: &str,
-    ) -> anyhow::Result<()> {
-        for q_idx in 0..self.proteins.len() {
-            if !self.has_own_find(q_idx) && !self.has_other_molecule_find(q_idx) {
-                continue;
-            }
-            let stop = anchored_section_stop(
-                view,
-                sort,
-                num_alignments,
-                q_idx,
-                rows(q_idx),
-                (
-                    hits,
-                    super::hit_sort::GivenScores::NONE,
-                    super::x_pairwise_par::SortReread::BY_SUBJECTS,
-                ),
-                &[],
-                titles,
-                (parsed, self.found, loads),
-                |s_idx| self.is_query(q_idx, s_idx),
-                super::query_anchored::FoundMolecules {
-                    subjects: self.proteins(q_idx),
-                    ..Default::default()
-                },
-            )?;
-            if stop == Some(super::query_anchored::MergeStop::Aborts) {
-                return Err(super::query_anchored::aborted_section(
-                    believed(q_idx),
-                    program,
-                ));
-            }
-        }
-        Ok(())
-    }
-}
-
 fn parsed_subject(
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     s_idx: u32,
@@ -9908,6 +9545,8 @@ impl BlastxSections<'_> {
         // holds no binary definition lines (`ParsedSubject::heading_of_bioseq`), else by its
         // definition lines (`>Subject_1 s1 subject one` of a `-subject` Bioseq that holds them).
         let heading_of = |key: HitKey, s_idx: u32| {
+            // A joined hit has the names of its copy with the lowest ordinal id (`group_heading`).
+            let s_idx = group.named_subject(key, s_idx, self.database_parsed());
             // For each subject asked, those of the hits before this one too (`group_heading`).
             let record = self.found.record_in(self.database_parsed(), group, s_idx);
             match (record, self.database) {
@@ -10048,6 +9687,15 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
         rejoins(previous, s_idx)
     }
 
+    fn loaded_subject(
+        &self,
+        group: &super::x_pairwise_par::QueryGroup<'_>,
+        key: HitKey,
+        s_idx: u32,
+    ) -> u32 {
+        group.named_subject(key, s_idx, self.database_parsed())
+    }
+
     fn head<W: crate::report::ostream::ReportWrite>(
         &self,
         writer: &mut W,
@@ -10101,7 +9749,9 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
         let parsed = self.found.parsed_of(self.database_parsed(), q_idx);
         write_subject_summary_table_with_sum_n(
             writer,
-            (descriptions, &|key| group.description_subject(key)),
+            (descriptions, &|key| {
+                group.named_subject(key, group.description_subject(key), &parsed)
+            }),
             order.len() <= self.options.num_descriptions,
             grouped,
             given,

@@ -330,8 +330,7 @@ pub(super) fn open_files(index: &Path, data: &Path) -> Result<(DbFile, DbFile), 
 /// it (`index`, `data`): `None` where the volume has none ([`index_exists`]), the constructor's
 /// exception where one of them does not open ([`open_files`]), else both open. The one owner of
 /// "this volume has an ISAM and it opens", which the lookups (`StringIsam::open_existing`,
-/// `NumericIsam::open_pig_volume`) and the search's question whether a lookup can stop on it
-/// (`SeqDb::isams_may_fail_to_open`) both ask; neither reads a byte here.
+/// `NumericIsam::open_pig_volume`) ask; no byte is read here.
 pub(super) fn open_if_exists(
     index: &Path,
     data: &Path,

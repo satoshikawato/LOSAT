@@ -71,12 +71,11 @@ impl BatchTake<'_> {
             self.query_scopes,
             &self.scope_taken,
             queries,
-            (queries_before, input_before),
+            queries_before,
             self.strategy.is_some(),
             self.options,
             self.subjects,
             self.search_error,
-            (self.subject_finds.as_ref(), self.delivered.earlier.as_ref()),
         )?;
         let inputs = queries.len() + queries[0].skipped.as_deref().map_or(0, <[_]>::len);
         self.delivered

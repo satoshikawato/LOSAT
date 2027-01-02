@@ -1,6 +1,6 @@
 use super::*;
 use crate::algorithm::blastx::args::ProgramName;
-use crate::algorithm::blastx::input::{scope_records, shown_ids};
+use crate::algorithm::blastx::input::scope_records;
 use crate::blastinput::input_files::InputFile;
 use crate::blastinput::seq_range::RecordPlacement;
 use std::path::Path;
@@ -319,16 +319,26 @@ fn a_range_cuts_the_records_and_skips_the_short_ones() {
     // The skipped `b` stays in its batch's scope, on the batch's first record (review 2 of
     // line DBID loadord, H2; blast_fasta_input.cpp:395 adds it to the scope first); the second
     // batch skipped none.
-    let ids = |records: &[FastaRecord]| -> Vec<String> {
-        shown_ids(records).map(|(id, _)| id.to_owned()).collect()
+    // Each skipped record by its length and the records kept before it.
+    let skipped = |records: &[FastaRecord]| -> Vec<(usize, usize)> {
+        let skipped = records.iter().flat_map(|record| record.skipped.iter());
+        skipped
+            .flat_map(|skipped| skipped.iter().map(|s| (s.length, s.kept_before)))
+            .collect()
     };
-    assert_eq!(ids(&batches[0]), ["Query_1", "Query_3", "Query_2"]);
-    assert_eq!(ids(&batches[1]), ["Query_4", "Query_5"]);
-    // A run whose prefetch cannot stop keeps none of them (review 5 of line DBID loadord, L2);
-    // the numbers stay.
+    assert_eq!(skipped(&batches[0]), [(3, 1)]);
+    assert!(skipped(&batches[1]).is_empty());
+    // A run without `-parse_deflines` keeps none of them; the numbers stay.
     let unkept = batches_of(data, Some(&range), 15, false);
-    assert_eq!(ids(&unkept[0]), ["Query_1", "Query_3"]);
-    assert_eq!(ids(&unkept[1]), ["Query_4", "Query_5"]);
+    assert!(unkept.iter().all(|batch| skipped(batch).is_empty()));
+    let numbers = |batches: &[Vec<FastaRecord>]| -> Vec<String> {
+        let records = batches.iter().flatten();
+        records.map(|record| record.internal_id.clone()).collect()
+    };
+    assert_eq!(
+        numbers(&unkept),
+        ["Query_1", "Query_3", "Query_4", "Query_5"]
+    );
     // The scopes of the queries take the records in the order read, the skipped `b` with its
     // whole letters between `a` and `c` (`scope_records`; line WQA D10 round 6).
     let order: Vec<(usize, Option<usize>)> = scope_records(&batches[0])
@@ -635,8 +645,8 @@ fn a_gap_line_before_any_defline_stops_a_parse_deflines_read() {
 // The read before the search reads as the search does (under `-parse_deflines` a first line
 // that is not a defline is the reader's error) and adds its ids to a copy of the search's: a
 // subject with the id of a query that only that read has read is not found as it, and that read
-// reads a query with the id of a subject the search has read, as the search does (the search
-// resolves such a find, line RG-XT item X7-6), leaving the search's ids as they were.
+// reads a query with the id of a subject the search has read, as the search does, leaving the
+// search's ids as they were.
 #[test]
 fn a_read_before_the_search_reads_as_the_search_and_keeps_the_search_ids() {
     let dir = dir("settings");

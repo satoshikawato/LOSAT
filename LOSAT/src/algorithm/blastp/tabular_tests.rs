@@ -903,9 +903,6 @@ fn a_domain_section_subject_whose_db_load_throws_writes_the_catch_of_the_load() 
             Ok((b"pdb|1AB1|A".to_vec(), 220, None))
         );
     }
-    // The key follows the walk's renaming, as the other answers' do.
-    let renamed = section.renamed(|old| Some(old + 1));
-    assert!(renamed.section_thrown(0).is_none() && renamed.section_thrown(1).is_some());
 }
 
 // The union of the earlier rounds' sets (`TabularSubjects::Database`'s `pssm_read`) that holds

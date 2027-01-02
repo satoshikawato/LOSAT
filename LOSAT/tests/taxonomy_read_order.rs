@@ -30,6 +30,7 @@
 
 use crate::support::reports::short_btd::{expected_short_btd, short_btd_warnings, SHORT_BTD};
 use crate::support::reports::{in_losat_words, merged_in_file};
+use crate::support::rps::{inflate_database, inflated};
 use crate::support::temp::empty_home;
 use crate::support::{crate_dir, fixture, losat, scratch, test_file, unique_dir};
 
@@ -702,6 +703,87 @@ const CASES: &[(&str, &str, &str, &str, &str, &[&str], &str)] = &[
         &[],
         "20 qseqid sseqid",
     ),
+    (
+        "blastx.cp5",
+        "bad_magic",
+        "blastx",
+        "txr_p ids/txr_s",
+        "txr_q.fna",
+        &[],
+        "5",
+    ),
+    (
+        "blastx.cp5u",
+        "bad_magic",
+        "blastx",
+        "pdup_tu",
+        "ndup_q.fna",
+        &[],
+        "5",
+    ),
+    (
+        "blastx.cp5n",
+        "bad_magic",
+        "blastx",
+        "pdupe_at",
+        "ndup_q.fna",
+        &[],
+        "5",
+    ),
+    (
+        "blastx.cp0",
+        "bad_magic",
+        "blastx",
+        "txr_p ids/txr_s",
+        "txr_q.fna",
+        &["-num_alignments", "0"],
+        "0",
+    ),
+    (
+        "blastx.cp0a",
+        "bad_magic",
+        "blastx",
+        "pdup_tu",
+        "ndup_q.fna",
+        &["-num_descriptions", "0"],
+        "0",
+    ),
+    (
+        "blastx.cp6u",
+        "bad_magic",
+        "blastx",
+        "pdup_tu",
+        "ndup_q.fna",
+        &[],
+        "6",
+    ),
+    (
+        "blastx.cp6n",
+        "bad_magic",
+        "blastx",
+        "pdupe_at",
+        "ndup_q.fna",
+        &[],
+        "6",
+    ),
+    (
+        "blastx.cp7u",
+        "bad_magic",
+        "blastx",
+        "pdup_tu",
+        "ndup_q.fna",
+        &[],
+        "7 sseqid stitle",
+    ),
+    (
+        "blastx.cp10u",
+        "bad_magic",
+        "blastx",
+        "pdup_tu",
+        "ndup_q.fna",
+        &[],
+        "10 nident",
+    ),
 ];
 
 /// Cases with the prefetch on, in the form of [`CASES`]: of the two copies of one record that one
@@ -872,6 +954,69 @@ const PREFETCHED: &[(&str, &str, &str, &str, &str, &[&str], &str)] = &[
         &[],
         "20 sseqid stitle",
     ),
+    (
+        "blastx.pf0",
+        "bad_magic",
+        "blastx",
+        "pdupe_at",
+        "ndup_q.fna",
+        &[],
+        "0",
+    ),
+    (
+        "blastx.pf5",
+        "bad_magic",
+        "blastx",
+        "pdupe_at",
+        "ndup_q.fna",
+        &[],
+        "5",
+    ),
+    (
+        "blastx.pf16",
+        "bad_magic",
+        "blastx",
+        "pdupe_at",
+        "ndup_q.fna",
+        &[],
+        "16",
+    ),
+    (
+        "blastx.pf18",
+        "bad_magic",
+        "blastx",
+        "pdupe_at",
+        "ndup_q.fna",
+        &[],
+        "18",
+    ),
+    (
+        "blastx.pf6",
+        "bad_magic",
+        "blastx",
+        "pdupe_at",
+        "ndup_q.fna",
+        &[],
+        "6",
+    ),
+    (
+        "blastx.pf7",
+        "bad_magic",
+        "blastx",
+        "pdupe_at",
+        "ndup_q.fna",
+        &[],
+        "7",
+    ),
+    (
+        "blastx.pf10",
+        "bad_magic",
+        "blastx",
+        "pdupe_at",
+        "ndup_q.fna",
+        &[],
+        "10 qseqid evalue",
+    ),
 ];
 
 /// Cases of the Seq-annots in the form of [`PREFETCHED`]: the prefetch reads for them where
@@ -903,6 +1048,24 @@ const SEQ_ANNOTS: &[(&str, &str, &str, &str, &str, &[&str], &str)] = &[
         "ndup_q.fna",
         &[],
         "8",
+    ),
+    (
+        "blastx.pf8",
+        "bad_magic",
+        "blastx",
+        "pdupe_at",
+        "ndup_q.fna",
+        &[],
+        "8",
+    ),
+    (
+        "blastx.pf12",
+        "bad_magic",
+        "blastx",
+        "pdupe_at",
+        "ndup_q.fna",
+        &[],
+        "12",
     ),
 ];
 
@@ -958,15 +1121,64 @@ fn the_texts_of_the_reports_reads_come_where_ncbi_reads_the_subjects() {
     }
 }
 
+// RPSTBLASTN's cases: two volumes, `a` and `b`, each with the same profile; in `u` only the first
+// volume's has a taxid (9606), in `n` only the second's, which NCBI loads nowhere.
+#[test]
+fn rpstblastn_reads_a_joined_profile_as_its_first_copy() {
+    for (name, first_has_taxid, limit, outfmt) in [
+        ("rpstblastn.pf6", false, None, "6"),
+        ("rpstblastn.pf5", false, None, "5"),
+        ("rpstblastn.cp6n", false, Some("0"), "6"),
+        ("rpstblastn.cp6u", true, Some("0"), "6"),
+    ] {
+        let dir = scratch(&format!("losat-taxonomy-read-order-{name}"));
+        for (volume, has_taxid) in [("a", first_has_taxid), ("b", !first_has_taxid)] {
+            let volume = dir.join(volume);
+            std::fs::create_dir_all(&volume).unwrap();
+            inflate_database("rps_mini3v", &volume);
+            if has_taxid {
+                for extension in ["phr", "pin", "pot", "ptf"] {
+                    let file = volume.join(format!("rps_mini3v.02.{extension}"));
+                    std::fs::write(file, inflated(&format!("tx3v02.{extension}"))).unwrap();
+                }
+            }
+        }
+        let expected = expected_taxonomy_fixture(&format!("{name}.txt"));
+        for threads in ["1", "4"] {
+            let mut command = losat();
+            command
+                .current_dir(&dir)
+                .args(["rpstblastn", "-db", "a/rps_mini3v.02 b/rps_mini3v.02"])
+                .arg("-query")
+                .arg(test_file("fasta/rps/n103.fna"))
+                .args(["-evalue", "1e-5", "-outfmt", outfmt])
+                .args(["-num_threads", threads])
+                .env("BLASTDB", test_file("seqdb/taxdb/bad_magic"));
+            if let Some(limit) = limit {
+                command.env("PRE_FETCH_SEQS_LIMIT", limit);
+            }
+            empty_home(&mut command, &dir);
+            let (status, merged) = merged_in_file(&mut command, &dir.join("merged"));
+            assert_eq!(status, Some(0), "{name}");
+            assert!(
+                merged == expected,
+                "{name} at {threads} threads:\n{}",
+                String::from_utf8_lossy(&merged)
+            );
+        }
+    }
+}
+
 // A table with a tax id or a name shows each copy's own, so each copy is read: LOSAT writes the
 // damaged file's text for the second copy's tax id, which its row shows (NCBI's rows show the first
-// copy's record twice and write none, `PD-LOSAT-NCBI-DEFECTS #2736`).
+// copy's record twice and write none, `PD-LOSAT-NCBI-DEFECTS #2707`, `#2736`).
 #[test]
 fn a_table_with_the_copies_own_tax_ids_reads_each_copy() {
-    for (program, query) in [
-        ("blastn", "ndup_q.fna"),
-        ("tblastn", "pdup_q.faa"),
-        ("tblastx", "ndup_q.fna"),
+    for (program, db, query) in [
+        ("blastn", "ndup_at", "ndup_q.fna"),
+        ("blastx", "pdupe_at", "ndup_q.fna"),
+        ("tblastn", "ndup_at", "pdup_q.faa"),
+        ("tblastx", "ndup_at", "ndup_q.fna"),
     ] {
         for limit in [None, Some("0")] {
             for (outfmt, rows, texts) in [
@@ -981,7 +1193,7 @@ fn a_table_with_the_copies_own_tax_ids_reads_each_copy() {
                     name.as_str(),
                     "bad_magic",
                     program,
-                    "ndup_at",
+                    db,
                     query,
                     options,
                     outfmt,
@@ -1013,13 +1225,11 @@ fn expected_taxonomy_fixture(name: &str) -> Vec<u8> {
 // and `x7r/r4ntaxo1`: lcl|Query_1, the query's copy, has taxid 9606, the other two sequences
 // none). NCBI loads nothing of it, so with the damaged
 // `bad_magic` it writes no text of the taxonomy database: exit status 0, its rows
-// (`found.<program>.txt`), an empty standard error. BLASTP writes the same
-// (its prefetch leaves the found sequence out); BLASTX, whose prefetch notes no
-// find, still refuses it, with no text of the taxonomy database
-// before the refusal (`common::database::batch_prefetch`). BLASTN, TBLASTN and TBLASTX load each
-// hit's own record, taxid 9606 too: the same rows (TBLASTN's `found.tblastn.txt`: NCBI's run where
-// the sequence's id is another), and the text of the damaged file that NCBI writes, once, where the
-// sequence's id is lcl|Quera_1 or lcl|Queru_1 (which are not the query's).
+// (`found.<program>.txt`), an empty standard error. BLASTP writes the same (its prefetch leaves the
+// found sequence out). BLASTN, BLASTX, TBLASTN and TBLASTX load each hit's own record, taxid 9606
+// too: the same rows (TBLASTN's `found.tblastn.txt`: NCBI's run where the sequence's id is
+// another), and the text of the damaged file that NCBI writes, once, where the sequence's id is
+// lcl|Quera_1 or lcl|Queru_1 (which are not the query's).
 #[test]
 fn a_sequence_with_a_query_s_id_and_a_taxid_is_looked_up_as_itself() {
     for (program, db, query) in [
@@ -1044,20 +1254,10 @@ fn a_sequence_with_a_query_s_id_and_a_taxid_is_looked_up_as_itself() {
             .output()
             .expect("run LOSAT CLI");
         let stderr = String::from_utf8_lossy(&output.stderr);
-        if program == "blastx" {
-            assert_eq!(output.status.code(), Some(1), "{program}: {stderr}");
-            assert!(output.stdout.is_empty(), "{program}");
-            assert_eq!(stderr.lines().count(), 1, "{program}: {stderr}");
-            assert!(
-                stderr.contains("has the Seq-id lcl|Query_1"),
-                "{program}: {stderr}"
-            );
-            continue;
-        }
         let expected = expected_taxonomy_fixture(&format!("found.{program}.txt"));
         assert_eq!(output.status.code(), Some(0), "{program}: {stderr}");
         let posted = match program {
-            "blastn" | "tblastn" | "tblastx" => {
+            "blastn" | "blastx" | "tblastn" | "tblastx" => {
                 format!("Error: [{program}] Error: Tax database file has wrong magic number.\n")
             }
             _ => String::new(),

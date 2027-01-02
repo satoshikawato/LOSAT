@@ -191,13 +191,13 @@ impl Collision {
 }
 
 /// LOSAT's refusal of a query and a subject record with the Seq-id `id` under `-parse_deflines`
-/// that NCBI's scope finds as one sequence, in `program`'s words (BLASTX and TBLASTN, whose query
-/// and subjects are of two molecule types, with their own): the one text of every such refusal,
+/// that NCBI's scope finds as one sequence, in `program`'s words (TBLASTN, whose query
+/// and subjects are of two molecule types, with its own): the one text of every such refusal,
 /// at the resolution of a batch's finds (`query_batch::SubjectFinds::resolve`), at the report
 /// (`report::query_bioseq::check` with `Named::Record`), and where a search writes no such find:
 /// the PSSM's query (`pssm_search::PsiSearch::join_subject_scope`) and the library's records that
-/// left the scope of their reading (`api::read_inputs`, `api::run::check_inputs`). BLASTN,
-/// TBLASTN and TBLASTX, whose hits are their own records, refuse no find (line RG-ID E1 and E2).
+/// left the scope of their reading (`api::read_inputs`, `api::run::check_inputs`). BLASTN, BLASTX,
+/// TBLASTN and TBLASTX, whose hits are their own records, refuse no find (line RG-ID E1 to E3).
 pub fn subject_find_refusal(id: &ParsedSeqId, program: &str) -> anyhow::Error {
     let mut fasta = Vec::new();
     label::fasta(id, &mut fasta);
@@ -443,8 +443,8 @@ impl IdScope {
     /// `ref|NP_1|` (probe of review 1 of line RG-X item X7-1w, P1e6, P5, N1 and S2). A query is
     /// found as itself. The order of the readers does not change it (`pssm_search` reads the
     /// subjects first): each role keeps the keys that the other role's lookups ask (`RoleIds`).
-    /// BLASTX and TBLASTN, whose query and subjects are of two molecule types, refuse such a pair
-    /// with their own text where they do not write it: NCBI BLAST+ 2.17.0 shows the subject as the
+    /// TBLASTN, whose query and subjects are of two molecule types, refuses such a pair
+    /// with its own text where it does not write it: NCBI BLAST+ 2.17.0 shows the subject as the
     /// query, or stops with one of several C++ exceptions or an engine error, by the formats and
     /// the batches (probes fw and fs of fix round 2 of X7-1w). A pair that the scope does not find
     /// runs, though its ids `CSeq_id::Match` (the query `ref|NP_1|` beside `-subject`

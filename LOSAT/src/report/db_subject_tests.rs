@@ -1051,12 +1051,8 @@ fn the_hits_after_one_whose_lookup_throws_load_nothing() {
         assert!(loads.thrown(unread).is_none());
     }
     assert!(loads.loaded(5) && loads.loaded(6));
-    // A key the reports never show reads as loaded; renamed keys keep their answers.
+    // A key the reports never show reads as loaded.
     assert!(loads.loaded(7));
-    let renamed = loads.renamed(|key| (key != 1).then_some(key + 10));
-    assert_eq!(renamed.load(10), HitLoad::Throws);
-    assert_eq!(renamed.load(14), HitLoad::Unread);
-    assert_eq!(renamed.load(0), HitLoad::Loaded);
     // A report whose batch prefetches, and a run that writes another format, load every
     // subject.
     for (after, one_by_one) in [
@@ -1639,8 +1635,6 @@ fn the_run_reaches_no_report_after_the_one_that_ends_it() {
         none,
     );
     assert!(last.reaches(1) && !last.reaches(2));
-    // The keys renamed keep the reports reached.
-    assert!(!ended.renamed(Some).reaches(2));
 }
 
 // Line RG-XT item X7-2h-U12 (review RVU12A F1, the form of line RG-XT unit U10's batch reach): the
@@ -2882,8 +2876,8 @@ fn a_hit_handed_on_is_checked_against_the_record_that_its_call_wrote() {
 // refusal of a subject whose lookup throws is the call's, over every format of the call
 // (`FormatThrow::of_search` with `ReportOutputs::other_outfmts`), so that the split by
 // `-num_descriptions` and `-num_alignments` does not change it; a search keeps its own answer
-// where the call does not refuse. BLASTN, BLASTX, TBLASTN and TBLASTX keep this rule: a search of
-// theirs gives one answer for all of its formats. BLASTP's programs no longer take it: each format
+// where the call does not refuse. TBLASTN keeps this rule: a search of its
+// gives one answer for all of its formats. BLASTP's programs no longer take it: each format
 // of their calls answers as its run alone, in every search (`blastp::report_prep`'s `run_answers`).
 #[test]
 fn the_call_refuses_a_throw_over_all_its_searches() {
@@ -4489,7 +4483,6 @@ fn the_report_that_ends_the_run_shows_the_joins_of_its_written_lines() {
         let ended = loads(after, report(hits, described), false);
         let what = format!("{after:?} {hits:?} {described:?}");
         assert_eq!(joining(&ended), [every, lines, 0], "{what}");
-        assert_eq!(joining(&ended.renamed(Some)), [every, lines, 0], "{what}");
         // Several results of the query: the lines do not tell the hits.
         let several = loads(after, report(hits, described), true);
         assert_eq!(joining(&several), [every, every, 0], "{what}");
@@ -7808,7 +7801,6 @@ fn the_writers_take_the_holder_where_every_load_gives_it_by_one_line() {
         assert_eq!(held.written_holder(key), Some((holder, line as usize)));
         assert!(held.loaded(key), "{key}");
     }
-    assert!(held.writes_any_shown());
     assert!(!held.writes_shown_records(0) && held.written_holder(0).is_none());
     // Probe L-a of line DBID hr-2a: where the scope of every query that reports 1 finds a query
     // for its id, NCBI's scope gives that query; the check takes 1's own load (`load_seen`).
@@ -7822,7 +7814,6 @@ fn the_writers_take_the_holder_where_every_load_gives_it_by_one_line() {
     // is read: its own load (review 2 of line DBID hr-2a phase B, M2).
     assert_eq!(own_first.load_seen(1, true).0, HitLoad::Loaded);
     assert!(!own_first.writes_shown_records(1) && !own_first.loaded(1));
-    assert!(!own_first.writes_any_shown());
     // 2's lookup throws in one report and finds the holder in a later one of the same scope.
     let thrown_first = loads(vec![report(0, &[2, 0]), report(0, &[2])]);
     assert!(matches!(thrown_first.load(2), HitLoad::Shown(_)));
@@ -7987,7 +7978,7 @@ fn a_described_query_title_takes_the_rules_of_the_query_molecule() {
 // end only in the programs of approved exception 2 of PD-LOSAT-NCBI-DEFECTS, BLASTN, TBLASTX and
 // TBLASTN (a nucleotide database): BLASTX and RPSTBLASTN refuse a found nucleotide query's, where
 // NCBI BLAST+ 2.17.0 crashes (review D4 NEW MEDIUM-1, decision KB-F1-5 of line RG-KB; row
-// db.x73.bx.own_lcl.punct.f0.reject).
+// db.x73.bx.own_lcl.punct.f0).
 #[test]
 fn a_found_query_title_takes_the_rules_of_its_own_molecule() {
     use crate::algorithm::common::database::check_shown_parsed_subject;
@@ -8728,18 +8719,14 @@ fn each_batch_keeps_one_prefetch_answer() {
     record.note(Some(6), 7, HitLoad::Loaded);
     assert_eq!(answers(&record, 7), [(Some(3), b), (Some(9), a)]);
     assert_eq!(record.get(Some(5), 7), None);
-    // A key that the rename drops reads as no answer; the others keep their answers.
-    let mut record = record.renamed(|key| (key == 7).then_some(2));
-    assert_eq!(answers(&record, 2).len(), 2);
-    assert!(record.several.contains_key(&2));
-    assert_eq!(record.get(Some(4), 8), None);
-    assert!(record.one.is_empty());
+    assert_eq!(answers(&record, 7).len(), 2);
+    assert!(record.several.contains_key(&7));
     // A subject left with one answer has it without a vector again, and with none takes no slot.
-    record.note(Some(9), 2, HitLoad::Loaded);
-    assert_eq!(answers(&record, 2), [(Some(3), b)]);
-    assert!(record.one.contains_key(&2) && record.several.is_empty());
-    record.note(Some(3), 2, HitLoad::Loaded);
-    assert!(record.one.is_empty() && record.several.is_empty());
+    record.note(Some(9), 7, HitLoad::Loaded);
+    assert_eq!(answers(&record, 7), [(Some(3), b)]);
+    assert!(record.one.contains_key(&7) && record.several.is_empty());
+    record.note(Some(3), 7, HitLoad::Loaded);
+    assert!(!record.one.contains_key(&7) && record.several.is_empty());
     // An answer that is not another sequence (a throw, a subject that no report reads, a refused
     // load) is kept as no answer, as `Loaded` is (M1-r8): it takes its batch's answer out and adds
     // none.
@@ -10239,8 +10226,7 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_loads_nothing_in_the_walk() {
 // `loaded_in` the answers of the scan of the reports that they replace (a test of the pair per
 // report of the range), for generated sets (empty, one pair, many reports of one key, random)
 // and every range of the reports around them (empty ones and a start past the end too; the
-// start inclusive, the end exclusive), keys absent too, and after `renamed`, which can give
-// two keys one name and drop others.
+// start inclusive, the end exclusive), keys absent too.
 #[test]
 fn found_subjects_by_key_answer_as_the_scan_of_the_reports() {
     type Found = std::collections::HashSet<(usize, usize)>;
@@ -10309,18 +10295,6 @@ fn found_subjects_by_key_answer_as_the_scan_of_the_reports() {
             .finding(second)
             .finding(first);
         check(found, &loads, &format!("set {index} twice"));
-        // Renamed: keys 0 and 1 named 1, key 3 dropped, the others kept.
-        let rename = |key: usize| match key {
-            0 | 1 => Some(1),
-            3 => None,
-            key => Some(key),
-        };
-        let renamed: Found = found
-            .iter()
-            .filter_map(|&(report, old)| Some((report, rename(old)?)))
-            .collect();
-        let loads = HitLoads::default().finding(&pairs).renamed(rename);
-        check(&renamed, &loads, &format!("set {index} renamed"));
     }
 }
 
@@ -11891,97 +11865,6 @@ fn reports_without_a_prefetch_refuse_records_with_hits_that_find_each_other_weak
     assert!(off(&[Some(&unversioned), None, Some(&versioned)], &[0, 1]).is_ok());
 }
 
-// Line DBID item S7 (review 1 B1; probes `blastdb-ids-20261021/R/ad68/s7wkrv1/work/blk/` xye_b1pf
-// and `R/ad63/s7wk/i8/probe/` p_b1pf0, p_A, p_B): NCBI 2.17.0's prefetch counts the Seq-aligns of
-// one query batch, and a batch whose prefetch runs reads each record by its own id; its scope keeps
-// the records that the run's earlier batches loaded, so a batch whose reports read the records one
-// by one is refused where one of its records with hits finds another of them, or one with hits in
-// an earlier batch, weakly. A record with hits in an earlier batch is found by its own id, which
-// the scope holds, and shown as itself (review 2 B1; probes `R/ad70/s7wkrv2/work/p/` a1, a2, a3b,
-// a5, a6). The archive lists the found record whatever the batches.
-#[test]
-fn reports_without_a_prefetch_refuse_a_weak_family_against_the_runs_earlier_batches() {
-    let emb_y = believed(vec![name_alone(ParsedSeqId::Embl, "LOCUSY")]);
-    let gb_y = believed(vec![name_alone(ParsedSeqId::Genbank, "LOCUSY")]);
-    let records = [Some(&emb_y), None, Some(&gb_y)];
-    let refuse = |earlier: &mut RecordHits, batches: Vec<(bool, Vec<usize>)>| {
-        refuse_weak_batches(
-            &records,
-            RecordLookups::PrefetchOff,
-            ArchiveListing::own(),
-            earlier,
-            batches
-                .into_iter()
-                .map(|(one_by_one, reads)| (one_by_one, Ok(SeqAlignReads::of_report(reads)))),
-            "blastp",
-        )
-    };
-    let mut none = RecordHits::default();
-    // Each batch prefetches (xye_b1pf), or the one that reads one by one comes first (p_B).
-    assert!(refuse(&mut none, vec![(false, vec![0, 0]), (false, vec![2])]).is_ok());
-    assert!(refuse(&mut none, vec![(true, vec![0]), (false, vec![2])]).is_ok());
-    assert!(refuse(&mut none, vec![(true, vec![2]), (true, vec![1])]).is_ok());
-    assert!(refuse(&mut none, vec![]).is_ok());
-    // A later batch reads one by one (p_b1pf0, p_A), or one batch has both.
-    let error = refuse(&mut none, vec![(false, vec![0]), (true, vec![2])])
-        .unwrap_err()
-        .to_string();
-    assert!(
-        error.contains("emb||LOCUSY") && error.contains("gb||LOCUSY"),
-        "{error}"
-    );
-    assert!(refuse(&mut none, vec![(true, vec![2]), (true, vec![0])]).is_err());
-    assert!(refuse(&mut none, vec![(true, vec![1, 2, 0])]).is_err());
-    assert!(refuse(&mut none, vec![(false, vec![1, 2, 0])]).is_ok());
-    // The records of an earlier call of the run.
-    let mut earlier = RecordHits::default();
-    earlier.add([2, 2]);
-    assert!(refuse(&mut earlier, vec![(true, vec![0])]).is_err());
-    assert!(refuse(&mut earlier, vec![(false, vec![0])]).is_ok());
-    assert!(refuse(&mut earlier, vec![(true, vec![2, 1])]).is_ok());
-    assert!(refuse(&mut earlier, vec![(true, vec![0, 2])]).is_err());
-    // Both records had hits in earlier batches: each finds itself, in either order in the file (a1:
-    // the later record looks; a2 and a3b: the one with hits in the later batch comes first, or
-    // last, in the file).
-    let mut both = RecordHits::default();
-    both.add([0, 2]);
-    assert!(refuse(&mut both, vec![(true, vec![2])]).is_ok());
-    assert!(refuse(&mut both, vec![(true, vec![0])]).is_ok());
-    assert!(refuse(&mut both, vec![(true, vec![0, 1, 2])]).is_ok());
-    assert!(refuse(
-        &mut none,
-        vec![(false, vec![0]), (false, vec![2]), (true, vec![2, 1])]
-    )
-    .is_ok());
-    assert!(refuse(
-        &mut none,
-        vec![(false, vec![2]), (false, vec![0]), (true, vec![1, 0])]
-    )
-    .is_ok());
-    // A record new to the batch still finds the earlier record weakly (a5, a6).
-    assert!(refuse(&mut none, vec![(false, vec![0]), (true, vec![2, 1])]).is_err());
-    assert!(refuse(
-        &mut none,
-        vec![(false, vec![2]), (false, vec![1]), (true, vec![1, 0])]
-    )
-    .is_err());
-    let archive = |batches: Vec<(bool, Vec<usize>)>| {
-        refuse_weak_batches(
-            &records,
-            RecordLookups::Archive,
-            &archive_listed(&records, ArchiveQueries::Unknown),
-            &mut RecordHits::default(),
-            batches
-                .into_iter()
-                .map(|(one_by_one, reads)| (one_by_one, Ok(SeqAlignReads::of_report(reads)))),
-            "blastp",
-        )
-    };
-    assert!(archive(vec![]).is_ok());
-    assert!(records_find_each_other(records.iter().copied()));
-    assert!(!records_find_each_other([Some(&emb_y), None].into_iter()));
-}
-
 // Line DBID s7dl (the Owner's P4 kind K2 of 2026-12-06): a run whose `-subject` records find no
 // other (`records_find_each_other`) and whose archive lists each as itself keeps none of its
 // calls' reads (`reads_refusable` false, blastp's `RunRecords::refusable`), which no refusal could
@@ -12222,65 +12105,6 @@ fn a_run_whose_records_find_no_other_refuses_no_read() {
     .is_err());
 }
 
-// Line DBID item s7wk-dl (probes `blastdb-ids-20261021/R/ad71/s7dl/probe/`): deltablast's round 1
-// of a `-subject` set has one result for each query and subject, each a call of LOSAT's with its
-// one subject in the run's indices, whose batch prefetches or reads one by one as the whole query
-// batch does. Where it reads one by one, the reports read the results in order: a record new to
-// the run finds one read by an earlier result weakly (dlnc0: qxrr's `gb||LOCUSZ` after qry's
-// `emb||LOCUSZ`; dlp1: `pir|ABCD|` after `pir||ABCD`), never one read by a later result (dlp2:
-// `pir||ABCD` does not find `pir|ABCD|`, read before it, and NCBI shows each record).
-#[test]
-fn deltablast_results_read_one_by_one_find_the_records_of_earlier_results_weakly() {
-    // Each result's call in order: whether it reads one by one and its one subject with hits.
-    let results =
-        |records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
-         calls: &[(bool, Option<usize>)]| {
-            let mut earlier = RecordHits::default();
-            for &(one_by_one, subject) in calls {
-                refuse_weak_batches(
-                    records,
-                    RecordLookups::PrefetchOff,
-                    ArchiveListing::own(),
-                    &mut earlier,
-                    [(one_by_one, Ok(SeqAlignReads::of_report(subject)))],
-                    "deltablast",
-                )?;
-                earlier.add(subject);
-            }
-            anyhow::Ok(())
-        };
-    // s_u3r.fa: emb||LOCUSZ, gb||LOCUSZ, lcl|rnd; qry hits emb and rnd, qxrr gb and rnd.
-    let emb_z = believed(vec![name_alone(ParsedSeqId::Embl, "LOCUSZ")]);
-    let gb_z = believed(vec![name_alone(ParsedSeqId::Genbank, "LOCUSZ")]);
-    let records = [Some(&emb_z), Some(&gb_z), None];
-    let batch = |one_by_one: bool| {
-        [
-            (one_by_one, Some(0)),
-            (one_by_one, None),
-            (one_by_one, Some(2)),
-            (one_by_one, None),
-            (one_by_one, Some(1)),
-            (one_by_one, Some(2)),
-        ]
-    };
-    // dlnc0, dlcut, dlL4 (5 Seq-aligns over a limit of 4): refused; dlL5, dlcutd: NCBI's bytes.
-    let error = results(&records, &batch(true)).unwrap_err().to_string();
-    assert!(
-        error.contains("emb||LOCUSZ") && error.contains("gb||LOCUSZ"),
-        "{error}"
-    );
-    assert!(results(&records, &batch(false)).is_ok());
-    // One query (q_one.fa = qry) against two records that find each other one way only.
-    let pir_name = believed(vec![name_alone(ParsedSeqId::Pir, "ABCD")]);
-    let pir_accession = believed(vec![ParsedSeqId::Pir(crate::seqid::model::TextseqId {
-        accession: Some(b"ABCD".to_vec()),
-        ..Default::default()
-    })]);
-    let both = [(true, Some(0)), (true, Some(1))];
-    assert!(results(&[Some(&pir_name), Some(&pir_accession)], &both).is_err());
-    assert!(results(&[Some(&pir_accession), Some(&pir_name)], &both).is_ok());
-}
-
 // Line DBID item s7wk-dl (review 1 B1): the run's held records keep their kind keys from call to
 // call (`RecordHits::keyed`), made once for each record, each key with the least record that holds
 // it whatever the order in which the calls add them, so that a weak lookup finds the record that
@@ -12408,313 +12232,6 @@ fn a_pssm_reads_after_the_reports_in_its_order_whatever_the_format() {
     let archive = Some(RecordLookups::Archive);
     assert!(refuse(&family, archive, &mut none, vec![]).is_ok());
     assert!(refuse(&family, archive, &mut none, vec![(true, vec![], vec![])]).is_ok());
-}
-
-// Merge of line DBID items s7wk-dl and s7wk-a11 (probes `blastdb-ids-20261021/R/ad76/s7dl/merge/p/`,
-// NCBI BLAST+ 2.17.0's psiblast with `-subject -parse_deflines -outfmt 11`): at
-// `PRE_FETCH_SEQS_LIMIT=2147483647` psiblast's prefetch loads the records with hits before the
-// archive looks the records up, and NCBI lists each as itself (x.ps.i1.B.pm, x.ps.i1.C.pm), where
-// `archive_listed` lists one as the other; a PSSM made after the archive
-// (`-save_pssm_after_last_round`, y.ps.sp.B.*, y.ps.sp.C.*) reads a record that the archive lists
-// as another and takes that one's letters. Both are refused (`refuse_archive_reads`); a PSSM's
-// read of a record listed as itself is not, nor a load that leaves `archive_listed`'s list
-// (x.ps.i1.A.pm and y.ps.sp.A.pm, NCBI's bytes; round 3 of the merge, `R/ad77/s7dl/p/`).
-#[test]
-fn the_archive_refuses_the_reads_around_it() {
-    let pir_acc = believed(vec![ParsedSeqId::Pir(crate::seqid::model::TextseqId {
-        accession: Some(b"ABCD".to_vec()),
-        ..Default::default()
-    })]);
-    let pir_name = believed(vec![name_alone(ParsedSeqId::Pir, "ABCD")]);
-    let emb_y = believed(vec![name_alone(ParsedSeqId::Embl, "LOCUSY")]);
-    let gb_y = believed(vec![name_alone(ParsedSeqId::Genbank, "LOCUSY")]);
-    let middle = believed(vec![name_alone(ParsedSeqId::Genbank, "MIDDLE")]);
-    type Batch = (bool, Vec<usize>, Vec<usize>);
-    let refuse_after =
-        |records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
-         earlier: &mut RecordHits,
-         batches: Vec<Batch>| {
-            let batches = batches.into_iter().map(|(one_by_one, reads, pssm)| {
-                (one_by_one, Ok(SeqAlignReads::of_report(reads)), pssm)
-            });
-            refuse_weak_reads(
-                records,
-                Some(RecordLookups::Archive),
-                &archive_listed(records, ArchiveQueries::Unknown),
-                true,
-                earlier,
-                batches,
-                "PSIBLAST",
-            )
-        };
-    let refuse = |records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
-                  batches: Vec<Batch>| {
-        refuse_after(records, &mut RecordHits::default(), batches)
-    };
-    let family = [Some(&emb_y), Some(&middle), Some(&gb_y)];
-    assert_eq!(listed_all(&family, "PSIBLAST").unwrap(), [0, 1, 0]);
-    // A PSSM after the archive: its read of `gb||LOCUSY` (listed as `emb||LOCUSY`) is refused,
-    // whatever the batch and the reads before it; those of records listed as themselves are not.
-    assert!(refuse(&family, vec![(true, vec![], vec![0, 1])]).is_ok());
-    let error = refuse(
-        &family,
-        vec![(true, vec![], vec![]), (true, vec![], vec![1, 2])],
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(
-        error.contains(PSSM_AFTER_ARCHIVE)
-            && error.contains("the record found in the other's place")
-            && error.contains("emb||LOCUSY")
-            && error.contains("gb||LOCUSY"),
-        "{error}"
-    );
-    // psiblast's prefetch before the archive loads the records with hits of a batch that does not
-    // read one by one, each as itself: refused where the archive would then list a record
-    // otherwise than `archive_listed`. A loaded record that it lists as another (`gb||LOCUSY`):
-    // NCBI lists it as itself.
-    assert!(refuse(&family, vec![(false, vec![1], vec![])]).is_ok());
-    let error = refuse(&family, vec![(false, vec![2], vec![])])
-        .unwrap_err()
-        .to_string();
-    assert!(
-        error.contains(PREFETCH_BEFORE_ARCHIVE)
-            && error.contains("emb||LOCUSY")
-            && error.contains("gb||LOCUSY"),
-        "{error}"
-    );
-    // A record that is not loaded finds a loaded one before it that the archive lists as itself,
-    // as `archive_listed` finds it.
-    assert!(refuse(&family, vec![(false, vec![0], vec![])]).is_ok());
-    // x.ps.i1.A.pm (`pir|ABCD|` first, which finds `pir||ABCD`; `archive_listed` lists each as
-    // itself): NCBI's bytes where both are loaded or the first alone; where the second alone is,
-    // the first finds it, after it.
-    let a_shape = [Some(&pir_acc), Some(&pir_name)];
-    assert_eq!(listed_all(&a_shape, "PSIBLAST").unwrap(), [0, 1]);
-    assert!(refuse(&a_shape, vec![(false, vec![0, 1], vec![])]).is_ok());
-    assert!(refuse(&a_shape, vec![(false, vec![0], vec![])]).is_ok());
-    assert!(refuse(&a_shape, vec![(false, vec![1], vec![])]).is_err());
-    // x.ps.i1.B.pm (`pir||ABCD` first, `archive_listed` lists `pir|ABCD|` as it): refused where
-    // `pir|ABCD|` is loaded; not where `pir||ABCD` alone is, which it finds before it.
-    let b_shape = [Some(&pir_name), Some(&pir_acc)];
-    assert_eq!(listed_all(&b_shape, "PSIBLAST").unwrap(), [0, 0]);
-    assert!(refuse(&b_shape, vec![(false, vec![0, 1], vec![])]).is_err());
-    assert!(refuse(&b_shape, vec![(false, vec![1], vec![])]).is_err());
-    assert!(refuse(&b_shape, vec![(false, vec![0], vec![])]).is_ok());
-    // A prefetch that reads nothing (no hits) and a batch that reads one by one, whose archive
-    // reads nothing, leave the archive's own lookups.
-    for pir in [a_shape, b_shape] {
-        assert!(refuse(&pir, vec![(false, vec![], vec![]), (true, vec![], vec![])]).is_ok());
-    }
-    // The run's earlier calls' loads stay loaded (`earlier`), whatever this call's batches.
-    let mut loaded_gb = RecordHits::default();
-    loaded_gb.add([2]);
-    assert!(refuse_after(&family, &mut loaded_gb, vec![(true, vec![], vec![])]).is_err());
-    let mut loaded_emb = RecordHits::default();
-    loaded_emb.add([0]);
-    assert!(refuse_after(&family, &mut loaded_emb, vec![(true, vec![], vec![])]).is_ok());
-    let mut loaded_name = RecordHits::default();
-    loaded_name.add([1]);
-    assert!(refuse_after(&a_shape, &mut loaded_name, vec![(true, vec![], vec![])]).is_err());
-    // A call of no batch writes no archive (blastn's call of the epilog).
-    assert!(refuse_after(&a_shape, &mut loaded_name, vec![]).is_ok());
-    // Records that the run's earlier calls loaded where none of them wrote the archive are
-    // checked at the call's first archive (probe x.ps.i1.UV.A.pm, NCBI's bytes).
-    let mut loaded_acc = RecordHits::default();
-    loaded_acc.add([0]);
-    assert!(refuse_after(&a_shape, &mut loaded_acc, vec![(false, vec![1], vec![])]).is_ok());
-    let mut loaded_name = RecordHits::default();
-    loaded_name.add([0]);
-    assert!(refuse_after(&b_shape, &mut loaded_name, vec![(false, vec![1], vec![])]).is_err());
-    // psiblast with `-num_iterations` other than 1 runs each query, and each round, as its own
-    // call: the run's first archive, an earlier call's, fixed each record's listing, so a later
-    // call's loads are not checked (line DBID s7dl review 4, S1: v.ps.i2.0w.B.pm, the first query
-    // without hits, NCBI's bytes up to exit 3, `pir||ABCD` listed for both in both archives; and
-    // x.ps.i2.B.p0, round 2 after round 1's reads), but its PSSM's reads are. A call of no batch
-    // writes no archive, nor one refused.
-    let mut run = RecordHits::default();
-    assert!(refuse_after(&b_shape, &mut run, vec![]).is_ok());
-    assert!(refuse_after(&b_shape, &mut run, vec![(false, vec![1], vec![])]).is_err());
-    assert!(refuse_after(&b_shape, &mut run, vec![(false, vec![], vec![])]).is_ok());
-    assert!(refuse_after(&b_shape, &mut run, vec![(false, vec![0, 1], vec![])]).is_ok());
-    run.add([0, 1]);
-    assert!(refuse_after(&b_shape, &mut run, vec![(true, vec![0, 1], vec![])]).is_ok());
-    let error = refuse_after(&b_shape, &mut run, vec![(true, vec![], vec![1])])
-        .unwrap_err()
-        .to_string();
-    assert!(
-        error.contains(PSSM_AFTER_ARCHIVE) && !error.contains(PREFETCH_BEFORE_ARCHIVE),
-        "{error}"
-    );
-    // blastn's, blastx's, tblastn's and tblastx's calls, whose batches read one by one, carry it
-    // too (`refuse_weak_batches`).
-    let mut run = RecordHits::default();
-    let batches = |batches: Vec<(bool, Vec<usize>)>| {
-        batches
-            .into_iter()
-            .map(|(one_by_one, reads)| (one_by_one, Ok(SeqAlignReads::of_report(reads))))
-    };
-    let archive = RecordLookups::Archive;
-    let listing = archive_listed(&b_shape, ArchiveQueries::Unknown);
-    let run_batches = |run: &mut RecordHits, batches| {
-        refuse_weak_batches(&b_shape, archive, &listing, run, batches, "BLASTN")
-    };
-    assert!(run_batches(&mut run, batches(vec![])).is_ok());
-    assert!(!run.archived);
-    let first = batches(vec![(true, vec![0, 1])]);
-    assert!(run_batches(&mut run, first).is_ok());
-    assert!(run.archived);
-    run.add([0, 1]);
-    let later = batches(vec![(false, vec![1])]);
-    assert!(run_batches(&mut run, later).is_ok());
-    // The same two queries as two batches of one call: each batch's archive follows the loads of
-    // the batches before it and its own, not those of the later batches (line DBID s7dl fix 5,
-    // D2: x.ps.i1.VU.A.pm, where NCBI lists `pir||ABCD` for both in both archives, was written
-    // with each as itself).
-    assert!(refuse(
-        &a_shape,
-        vec![(false, vec![0], vec![]), (false, vec![1], vec![])]
-    )
-    .is_ok());
-    let error = refuse(
-        &a_shape,
-        vec![(false, vec![1], vec![]), (false, vec![0], vec![])],
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(
-        error.contains(PREFETCH_BEFORE_ARCHIVE)
-            && error.contains("pir|ABCD|")
-            && error.contains("pir||ABCD"),
-        "{error}"
-    );
-    // A PSSM's reads, made after the run's first archive, which fixed each record's listing,
-    // change no later batch's archive (line DBID s7dl review 3, B1: z.ps.sp.VU.A.p0, p1 and pd,
-    // `pir||ABCD`'s PSSM read before the second query's archive, NCBI's bytes).
-    assert!(refuse(&a_shape, vec![(true, vec![], vec![1])]).is_ok());
-    assert!(refuse(
-        &a_shape,
-        vec![(true, vec![], vec![1]), (true, vec![], vec![])]
-    )
-    .is_ok());
-    assert!(refuse(
-        &a_shape,
-        vec![(true, vec![], vec![1]), (true, vec![], vec![0])]
-    )
-    .is_ok());
-    // A later batch's prefetch, after the run's first archive fixed each record's listing, looks
-    // the records up as that archive did: not checked (line DBID item VUB, x.ps.i1.VU.B.pm, NCBI's
-    // bytes: `pir||ABCD` loaded first, then `pir|ABCD|`, listed as `pir||ABCD` in both archives;
-    // also with a batch between them, and where the first loads nothing).
-    assert!(refuse(
-        &b_shape,
-        vec![(false, vec![0], vec![]), (false, vec![1], vec![])]
-    )
-    .is_ok());
-    assert!(refuse(
-        &b_shape,
-        vec![
-            (false, vec![0], vec![]),
-            (true, vec![], vec![]),
-            (false, vec![1], vec![]),
-        ],
-    )
-    .is_ok());
-    assert!(refuse(
-        &family,
-        vec![(false, vec![1], vec![]), (false, vec![0], vec![])]
-    )
-    .is_ok());
-    assert!(refuse(
-        &a_shape,
-        vec![(false, vec![], vec![]), (false, vec![1], vec![])]
-    )
-    .is_ok());
-    // Its PSSM (`-save_pssm_after_last_round`) reads the records that it includes, which its
-    // prefetch loaded: refused where the archive lists one as another (z.ps.sp.VU.B.pm, whose
-    // second PSSM takes the letters of `pir||ABCD` for `pir|ABCD|`); not where each is listed as
-    // itself (z.ps.sp.UV.A.pm, NCBI's bytes).
-    let error = refuse(
-        &b_shape,
-        vec![(false, vec![0], vec![0]), (false, vec![1], vec![1])],
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(
-        error.contains(PSSM_AFTER_ARCHIVE) && !error.contains(PREFETCH_BEFORE_ARCHIVE),
-        "{error}"
-    );
-    assert!(refuse(
-        &a_shape,
-        vec![(false, vec![1], vec![1]), (false, vec![0], vec![0])]
-    )
-    .is_err());
-    assert!(refuse(
-        &a_shape,
-        vec![(false, vec![0], vec![0]), (false, vec![1], vec![1])]
-    )
-    .is_ok());
-    // Versions (probe vmpspf, `R/ad77/s7dl/p2/`: `gb|LOCUSV.2|`, `gb|LOCUSV|`, `gb|LOCUSV.3|`,
-    // all with hits): the archive lists the record without a version as `gb|LOCUSV.2|` at the
-    // default prefetch, as itself after psiblast's prefetch.
-    let (v2, unversioned, v3) = (
-        believed(vec![gb("LOCUSV", 2)]),
-        believed(vec![gb_unversioned("LOCUSV")]),
-        believed(vec![gb("LOCUSV", 3)]),
-    );
-    let versions = [Some(&v2), Some(&unversioned), Some(&v3)];
-    assert_eq!(listed_all(&versions, "PSIBLAST").unwrap(), [0, 0, 2]);
-    assert!(refuse(&versions, vec![(true, vec![], vec![])]).is_ok());
-    assert!(refuse(&versions, vec![(false, vec![0, 1, 2], vec![])]).is_err());
-    assert!(refuse(&versions, vec![(false, vec![0, 2], vec![])]).is_err());
-    assert!(refuse(&versions, vec![(false, vec![0], vec![])]).is_ok());
-    // Records that find nothing: nothing refused.
-    let apart = [Some(&emb_y), Some(&middle), None];
-    assert!(refuse(
-        &apart,
-        vec![(false, vec![0, 1], vec![]), (true, vec![], vec![2, 0])]
-    )
-    .is_ok());
-}
-
-// Line DBID s7dl fix 5, D1 (line DBID item s7wk-a11's probe cells n2, n3 and nub,
-// `blastdb-ids-20261021/R/ad70/a11/i1/probe/`, NCBI BLAST+ 2.17.0's blastn with `-subject
-// -parse_deflines -outfmt 11`, `emb||LOCUSN` and `gb||LOCUSN`): blastn, blastp, blastx, tblastn and
-// tblastx write the archive in place of the prefetch, and its lookups stay in no later archive's
-// scope, so the records with hits of the run's earlier batches (`earlier` of
-// `refuse_weak_batches`) are not loaded before a later batch's archive, which lists
-// `gb||LOCUSN` as `emb||LOCUSN` (`archive_listed`, NCBI's bytes).
-#[test]
-fn an_archive_without_a_prefetch_holds_no_earlier_batch() {
-    let emb_n = believed(vec![name_alone(ParsedSeqId::Embl, "LOCUSN")]);
-    let gb_n = believed(vec![name_alone(ParsedSeqId::Genbank, "LOCUSN")]);
-    let records = [Some(&emb_n), Some(&gb_n)];
-    assert_eq!(listed_all(&records, "BLASTN").unwrap(), [0, 0]);
-    let refuse = |earlier: &mut RecordHits, batches: Vec<(bool, Vec<usize>)>| {
-        refuse_weak_batches(
-            &records,
-            RecordLookups::Archive,
-            &archive_listed(&records, ArchiveQueries::Unknown),
-            earlier,
-            batches
-                .into_iter()
-                .map(|(one_by_one, reads)| (one_by_one, Ok(SeqAlignReads::of_report(reads)))),
-            "BLASTN",
-        )
-    };
-    let mut earlier = RecordHits::default();
-    earlier.add([0, 1]);
-    // A later batch (BATCH_SIZE=1, nub) and the call of the epilog (n2, n3): NCBI's bytes.
-    assert!(refuse(&mut earlier, vec![(true, vec![0, 1])]).is_ok());
-    assert!(refuse(&mut earlier, vec![]).is_ok());
-    // A batch whose prefetch ran before the run's first archive loads its records, and the
-    // earlier batches theirs: `gb||LOCUSN` is listed as itself then. After the run's first
-    // archive (the calls above), whose lookups fixed the listing, nothing is checked.
-    let mut loaded = RecordHits::default();
-    loaded.add([0, 1]);
-    assert!(refuse(&mut loaded, vec![(false, vec![])]).is_err());
-    assert!(refuse(&mut RecordHits::default(), vec![(false, vec![1])]).is_err());
-    assert!(refuse(&mut earlier, vec![(false, vec![])]).is_ok());
 }
 
 /// blast_formatter's subjects of hits (`ParsedSubject::in_hit`) join where their hits are one,
@@ -13751,7 +13268,7 @@ fn copies_join_their_rows_in_each_scope() {
 // are maps whose order is their hasher's; every walk over them rewrites a row by its own value
 // and a renaming gives distinct keys, so each set of joined copies takes its least subject's row
 // in the call's record and in each scope's, whichever order the copies come in, and keeps it
-// renamed (`HitLoads::join_copies`, `HitLoads::renamed`).
+// renamed (`HitLoads::join_copies`).
 #[test]
 fn joined_rows_take_the_least_copy_s_row_in_any_join_order() {
     // Forty subjects in four sets of ten, each joined to the one before it in its set.
@@ -13774,12 +13291,6 @@ fn joined_rows_take_the_least_copy_s_row_in_any_join_order() {
             let row = Some(Some(least(key)));
             assert_eq!(loads.anchored_row(key), row, "{key}");
             assert_eq!(loads.anchored_row_in(1, key), row, "{key}");
-        }
-        let renamed = loads.renamed(|key| Some(key + 100));
-        for key in joined() {
-            let row = Some(Some(least(key) + 100));
-            assert_eq!(renamed.anchored_row(key + 100), row, "{key}");
-            assert_eq!(renamed.anchored_row_in(1, key + 100), row, "{key}");
         }
     }
 }
@@ -14007,210 +13518,6 @@ fn a_record_set_takes_back_what_the_set_before_put() {
     one.enter(FormatAnswers::FIRST, &mut now[..]);
     assert_eq!(now, ['a', 'x', 'c', 'd']);
     assert!(one.kept.is_empty());
-}
-
-// Line DBID item s7sort (probes `blastdb-ids-20261021/R/ad73/s7sort/p/`, blastp, blastn, blastx,
-// tblastn and tblastx): a batch that reads one by one with a pairwise report that sorts its hits
-// (`-sorthits` 1 to 4) reads each query's records in the sorted order, the queries in theirs; the
-// other reports (none, `-sorthits 0`, `-sorthsps` alone) and a batch that prefetches leave the
-// order to the Seq-aligns'. In the sorted order, `pir||ABCD` read before `pir|ABCD|` is found by
-// it (b1s3: refused); `pir|ABCD|` first finds nothing after it (b1s1, b2s3: NCBI's bytes).
-#[test]
-fn a_pairwise_report_that_sorts_its_hits_reads_them_in_the_sorted_order() {
-    use crate::report::hit_sort::ReportSort;
-    use crate::report::pairwise::PairwiseReading;
-    let reading = |hits: Option<u8>, hsps: Option<u8>| PairwiseReading {
-        sort: ReportSort { hits, hsps },
-        joining_sorts: [None; 2],
-        shown: Shown {
-            descriptions: 500,
-            alignments: 250,
-        },
-    };
-    // Query 0 reads subjects 3 then 1, query 1 reads 0, query 2 reads 2 then 3; the Seq-aligns'
-    // order is 1, 3, 0, 3, 2.
-    let order = |query: usize| match query {
-        0 => vec![3, 1],
-        1 => vec![0],
-        _ => vec![2, 3],
-    };
-    let seq_aligns = [1, 3, 0, 3, 2];
-    let mut asked = Vec::new();
-    let reads = SeqAlignReads::of_batch(
-        Some(reading(Some(1), None)),
-        true,
-        0..3,
-        seq_aligns,
-        |query, read| {
-            asked.push(query);
-            assert_eq!(read, reading(Some(1), None));
-            let hits: Vec<Vec<usize>> = order(query).into_iter().map(|s| vec![s]).collect();
-            Ok(PairwiseReads {
-                described: (0..hits.len()).map(|hit| (hit, 0)).collect(),
-                hits,
-                aligned: 0,
-            })
-        },
-    )
-    .unwrap();
-    assert_eq!(asked, [0, 1, 2]);
-    assert_eq!(reads.iter().collect::<Vec<_>>(), [3, 1, 0, 2, 3]);
-    for (unsorted, one_by_one) in [
-        (None, true),
-        (Some(reading(None, None)), true),
-        (Some(reading(Some(0), None)), true),
-        (Some(reading(None, Some(3))), true),
-        (Some(reading(Some(2), None)), false),
-    ] {
-        assert_eq!(
-            SeqAlignReads::of_batch(unsorted, one_by_one, 0..3, seq_aligns, |_, _| {
-                unreachable!("{unsorted:?} {one_by_one}")
-            })
-            .unwrap(),
-            SeqAlignReads::of_report(seq_aligns),
-            "{unsorted:?} {one_by_one}"
-        );
-    }
-    let error = SeqAlignReads::of_batch(Some(reading(Some(4), None)), true, 0..1, [0], |_, _| {
-        Err(anyhow::anyhow!("read order"))
-    });
-    assert!(error.is_err());
-    // The refusal takes the reads in that order, and the error of making them.
-    let pir_acc = believed(vec![ParsedSeqId::Pir(crate::seqid::model::TextseqId {
-        accession: Some(b"ABCD".to_vec()),
-        ..Default::default()
-    })]);
-    let pir_name = believed(vec![name_alone(ParsedSeqId::Pir, "ABCD")]);
-    let records = [Some(&pir_acc), Some(&pir_name)];
-    let refuse = |reads: anyhow::Result<SeqAlignReads>| {
-        refuse_weak_batches(
-            &records,
-            RecordLookups::PrefetchOff,
-            ArchiveListing::own(),
-            &mut RecordHits::default(),
-            [(true, reads)],
-            "BLASTP",
-        )
-    };
-    assert!(refuse(Ok(SeqAlignReads::of_report([0, 1]))).is_ok());
-    assert!(refuse(Ok(SeqAlignReads::of_report([1, 0]))).is_err());
-    assert_eq!(refuse(error).unwrap_err().to_string(), "read order");
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
-// Line DBID item s7sort, review 1 S1 (`blastdb-ids-20261021/R/ad115/s7sort/rv1/review.md`): the
-// sorted reads join two `-subject` records whose Seq-align ids match (S7's `emb||LOCUSY x` and
-// `gb||LOCUSY y`, other definition lines) in one hit, as the writer joins them
-// (`rank_search_joins`) and NCBI's sort does (consecutive Seq-aligns whose ids match,
-// `HspListToHitList`): the hit reads the first at its description line, which loads its hit's first
-// Seq-align id alone (showdefline.cpp:1096-1127), and the second at its alignments, after every
-// line, wherever the sort puts the hit. Joined as
-// copies only (`rank_joins_as_copy`, before the sort and in the reread), the two would be two
-// hits that `-sorthits 3` puts apart.
-#[test]
-fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
-    use crate::report::hit_sort::{HspScores, ReportSort};
-    use crate::report::pairwise::{PairwiseHit, PairwiseReading};
-    use crate::report::x_pairwise_par::{writer_reads, QueryGroup};
-    let record =
-        |kind: fn(crate::seqid::model::TextseqId) -> ParsedSeqId, name: &str, title: &[u8]| {
-            Some(std::sync::Arc::new(ParsedSubject::of_record(
-                &believed(vec![name_alone(kind, name)]),
-                title,
-            )))
-        };
-    let parsed = vec![
-        record(ParsedSeqId::Embl, "LOCUSY", b"x"),
-        record(ParsedSeqId::Genbank, "LOCUSY", b"y"),
-        record(ParsedSeqId::Genbank, "MIDDLE", b"z"),
-    ];
-    assert!(rank_joins_in_hit(&parsed, 0, 1));
-    assert!(!rank_joins_as_copy(&parsed, 0, 1));
-    assert!(!rank_joins_in_hit(&parsed, 1, 2));
-    // The Seq-aligns in E-value order: subject 0 (50 % identity), 1 (100 %), 2 (80 %).
-    let rows: Vec<PairwiseHit> = [
-        (0u32, 90.0, 1e-20, 5u32),
-        (1, 60.0, 1e-10, 10),
-        (2, 30.0, 1e-5, 8),
-    ]
-    .into_iter()
-    .map(|(s_idx, bit_score, e_value, num_ident)| {
-        PairwiseHit::from(crate::common::Hit {
-            identity: f64::from(num_ident) * 10.0,
-            length: 10,
-            mismatch: 10 - i64::from(num_ident),
-            gapopen: 0,
-            q_start: 1,
-            q_end: 10,
-            s_start: 1,
-            s_end: 10,
-            e_value,
-            bit_score,
-            num_ident: num_ident as usize,
-            query_frame: 1,
-            query_length: 0,
-            q_idx: 0,
-            s_idx,
-            raw_score: 25,
-            sort_query_offset: 0,
-            sort_query_end: 0,
-            sort_subject_offset: 0,
-            sort_subject_end: 0,
-            has_sort_offsets: false,
-            gap_info: None,
-            num_positives: num_ident as usize,
-        })
-    })
-    .collect();
-    let in_hit = rank_search_joins(&parsed);
-    let as_copy =
-        |previous: u32, s_idx: u32| rank_joins_as_copy(&parsed, previous as usize, s_idx as usize);
-    for hits in 1..=4 {
-        let reading = PairwiseReading {
-            sort: ReportSort {
-                hits: Some(hits),
-                hsps: None,
-            },
-            joining_sorts: [None; 2],
-            shown: Shown {
-                descriptions: 500,
-                alignments: 250,
-            },
-        };
-        let model = |joins: &dyn Fn(u32, u32) -> bool, rejoins: &dyn Fn(u32, u32) -> bool| {
-            SeqAlignReads::of_batch(Some(reading), true, 0..1, [0, 1, 2], |_, reading| {
-                Ok(QueryGroup::read_order(
-                    rows.iter().map(|row| (row.hit.s_idx, row)),
-                    |row| HspScores::of(row),
-                    (joins, rejoins),
-                    crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
-                    reading,
-                    false,
-                    None,
-                ))
-            })
-            .unwrap()
-            .iter()
-            .collect::<Vec<_>>()
-        };
-        let reads = model(&in_hit.0, &in_hit.1);
-        assert_eq!(
-            reads,
-            writer_reads(&rows, in_hit, reading, false, None).subjects(),
-            "-sorthits {hits}"
-        );
-        // The two hits' lines read the first Seq-align's id of each, then the alignments the
-        // joined hit's other record.
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1549-1556
-        // `-sorthits 3` sorts the HSPs inside the hits that it compares too, by percent identity: 1
-        // (100 %) stands before 0 (50 %), whose hit's percent identity, that of its best-scoring
-        // HSP, puts it after 2 (80 %).
-        let expected = if hits == 3 { [2, 1, 0] } else { [0, 2, 1] };
-        assert_eq!(reads, expected, "-sorthits {hits}");
-        if hits == 3 {
-            assert_eq!(model(&as_copy, &as_copy), [1, 2, 0]);
-        }
-    }
 }
 
 /// `under_hit_lists`: blast_formatter's lists take the place of the database's positive list, in

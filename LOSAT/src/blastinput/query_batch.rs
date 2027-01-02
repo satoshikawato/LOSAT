@@ -819,70 +819,6 @@ pub(crate) fn index_of_shown_records(
     )
 }
 
-/// The queries of a scope as the loads of a batch ask them (`common::database::LoadScope`): the
-/// batch's own, and in outfmt 5, whose scope the formatter keeps, those of the batches before,
-/// which the run holds in one index. The two are asked one after the other, not joined: a copy
-/// of the run's index for each batch would cost its batches times its queries.
-#[derive(Default)]
-pub(crate) struct ScopeQueries<'a> {
-    batch: crate::seqid::relation::QueryIndex,
-    kept: Option<Box<dyn std::ops::Deref<Target = crate::seqid::relation::QueryIndex> + 'a>>,
-    /// Where the reports show the queries' ids ([`believed_queries`]) all of them, which the run's
-    /// scopes hold already ([`QueryScopes::at_prefetch`]).
-    finds: Option<crate::seqid::relation::FindsAtPrefetch<'a>>,
-}
-
-impl<'a> ScopeQueries<'a> {
-    /// The queries `batch` of a scope that keeps none before.
-    pub(crate) fn of_batch(batch: crate::seqid::relation::QueryIndex) -> Self {
-        Self {
-            batch,
-            ..Self::default()
-        }
-    }
-
-    /// The queries `finds` that the run's scopes hold at the batch's prefetch.
-    pub(crate) fn of_finds(finds: crate::seqid::relation::FindsAtPrefetch<'a>) -> Self {
-        Self {
-            finds: Some(finds),
-            ..Self::default()
-        }
-    }
-
-    /// These queries and those of the batches before, `kept`.
-    pub(crate) fn and(
-        self,
-        kept: Option<impl std::ops::Deref<Target = crate::seqid::relation::QueryIndex> + 'a>,
-    ) -> Self {
-        Self {
-            kept: kept.map(|kept| Box::new(kept) as _),
-            ..self
-        }
-    }
-
-    fn any(&self, finds: impl Fn(&crate::seqid::relation::QueryIndex) -> bool) -> bool {
-        finds(&self.batch) || self.kept.as_ref().is_some_and(|kept| finds(kept))
-    }
-
-    /// Whether the scope surely finds a query (`QueryIndex::surely_finds`) by the Seq-align id of a
-    /// reported sequence with the keys `keys` and by its display id, where it has one: each by a
-    /// query of either part (an own key's find is sure whatever the other part finds).
-    pub(crate) fn surely_find_each(&self, keys: &crate::seqid::relation::ReportedKeys) -> bool {
-        let shown = self.finds;
-        (self.any(|queries| queries.surely_finds(keys))
-            || shown.is_some_and(|finds| finds.surely_finds(keys)))
-            && (keys.display.is_empty()
-                || self.any(|queries| queries.surely_finds_display(keys))
-                || shown.is_some_and(|finds| finds.surely_finds_display(keys)))
-    }
-
-    /// Whether the scope finds a query, surely or not (`QueryIndex::may_find`).
-    pub(crate) fn may_find(&self, keys: &crate::seqid::relation::ReportedKeys) -> bool {
-        self.any(|queries| queries.may_find(keys))
-            || self.finds.is_some_and(|finds| finds.finds(keys))
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:767 (`PHashNocase`: the
 // scope finds a local string id in any case)
 /// The queries of records read without `-parse_deflines`, by their generated local ids
@@ -1003,51 +939,6 @@ pub(crate) fn repeated_earlier(records: &[FastaRecord], _program: &'static str) 
     )
 }
 
-/// The scopes of the query batches of one report, for the refusals of the query-anchored formats
-/// (outfmt 0 to 4; `common::database::refuse_display_ids_of_queries`) of BLASTX's reports where
-/// the run reads no Seq-ids of its queries (no `-parse_deflines`: the run then has no
-/// `QueryScopes`, `common::database::display_id_scope_of`): the scope of each batch (`spans`: the
-/// query records, by index, that NCBI's formatter adds to its scope for the batch's reports) holds
-/// the generated local ids (`index_of_generated_ids`) of the batch's queries. A batch's scope is
-/// made where a refusal first asks for it (`of_query`): a report whose sequences no query can
-/// match asks for none.
-pub(crate) struct AnchoredBatchScopes<'r> {
-    /// The local ids of the query records.
-    ids: &'r [&'r str],
-    spans: Vec<std::ops::Range<usize>>,
-    scopes: Vec<std::cell::OnceCell<crate::seqid::relation::QueryIndex>>,
-    none: crate::seqid::relation::QueryIndex,
-}
-
-impl<'r> AnchoredBatchScopes<'r> {
-    /// The scopes of the batches `spans` of the query records whose local ids are `ids`: a span
-    /// past the records is cut to them.
-    pub(crate) fn of_local_ids(ids: &'r [&'r str], spans: Vec<std::ops::Range<usize>>) -> Self {
-        Self {
-            ids,
-            scopes: spans.iter().map(|_| std::cell::OnceCell::new()).collect(),
-            spans,
-            none: crate::seqid::relation::QueryIndex::default(),
-        }
-    }
-
-    /// The scope of the batch that holds the query record `query` (empty past the batches), made
-    /// at its first use.
-    pub(crate) fn of_query(&self, query: usize) -> &crate::seqid::relation::QueryIndex {
-        let Some(batch) = self.spans.iter().position(|span| span.contains(&query)) else {
-            return &self.none;
-        };
-        self.scopes[batch].get_or_init(|| {
-            let (span, records) = (&self.spans[batch], self.ids.len());
-            index_of_generated_ids(
-                self.ids[span.start.min(records)..span.end.min(records)]
-                    .iter()
-                    .copied(),
-            )
-        })
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395 (the reader
 // adds each record to its scope, priority 9, kPriority_Entry)
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313 (the formatter
@@ -1064,48 +955,6 @@ impl<'r> AnchoredBatchScopes<'r> {
 pub(crate) enum BatchQueries<'a> {
     Shown(&'a QueryScopes),
     Generated(GeneratedQueries<'a>),
-}
-
-impl<'a> BatchQueries<'a> {
-    /// `Shown` of `scopes`, else `Generated` of `make` (`GeneratedQueries::new`).
-    pub(crate) fn of(
-        scopes: Option<&'a QueryScopes>,
-        make: &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
-        later: Option<std::ops::Range<usize>>,
-        batch: std::ops::Range<usize>,
-    ) -> Self {
-        match scopes {
-            Some(scopes) => BatchQueries::Shown(scopes),
-            None => BatchQueries::Generated(GeneratedQueries::new(make, later, batch)),
-        }
-    }
-
-    /// The result `checked` of the check of the batch's reported sequences against these queries
-    /// (`report::query_bioseq::check`), as its caller gives it. A refusal of a sequence found by a
-    /// generated id is held (`Ok(Some)`): the caller gives it after the batch's prefetch, whose
-    /// error or refusal comes first, as NCBI's prefetch (`LoadSequencesToScope`) runs before the
-    /// formatter that takes the query for the sequence: a lookup that fails on a file there stops
-    /// the run with NCBI's error (`db.ldo.*.q1two.6`), and LOSAT's refusal of a stop that NCBI may
-    /// not make keeps its place (`db.ldo.bx.query.6`, `db.ldo.tn.query.6`). A `-parse_deflines`
-    /// refusal comes at once, in its place before the prefetch (line RG-KB item 12), whose notes
-    /// (`FoundShown`) the batch's later checks read; where every format of the call (`refusals`,
-    /// each as `query_bioseq::per_format` left it) has failed alone there or before, the call
-    /// ends there (`FormatsAllFailed`, `FormatRefusals::end_if_all_failed`), as each format's run
-    /// alone ended at its refusal, before the batch's prefetch, whose posts and lookup errors no
-    /// such run reaches (line RG item X7-2h PR 1, review RV2H-2 N1). A held refusal's batch is
-    /// prefetched first, as in the run alone.
-    pub(crate) fn held<R: crate::report::query_bioseq::FormatRefusals + ?Sized>(
-        &self,
-        checked: anyhow::Result<()>,
-        refusals: &R,
-    ) -> anyhow::Result<Option<anyhow::Error>> {
-        match (self, checked) {
-            (BatchQueries::Shown(_), Ok(())) => refusals.end_if_all_failed().map(|()| None),
-            (_, Ok(())) => Ok(None),
-            (BatchQueries::Generated(_), Err(refusal)) => Ok(Some(refusal)),
-            (BatchQueries::Shown(_), Err(refusal)) => Err(refusal),
-        }
-    }
 }
 
 /// The generated local ids that NCBI's scope holds for a batch's reports (`BatchQueries`), made
@@ -1295,7 +1144,7 @@ impl SubjectFinds {
     /// scope's lookups of its Seq-align id or display id find a query for
     /// (`QueryFinds::record_found`) and that is not that query's record (`IdScope::collision`) is
     /// refused, in this order:
-    /// 1. BLASTX and TBLASTN, where the remap's mapper takes the record and the found query for one
+    /// 1. TBLASTN, where the remap's mapper takes the record and the found query for one
     ///    sequence (`relation::mapper_synonyms` of their Seq-align ids, as
     ///    `serial::seqalign::subject_remap_stop`): NCBI stops with `eBadAlignment` in every format;
     /// 2. a find by the Seq-align id where the run writes the `-subject` archive
@@ -1333,11 +1182,9 @@ impl SubjectFinds {
     /// keeps it (`QueryFinds::record_hidden`): the record is a find of it in the batches before the
     /// later query's, whatever that query's contents, and from that batch on NCBI also searches and
     /// shows the later query as the other one, which LOSAT does not. Such a find is refused, naming
-    /// the other query (`RefusedFind::query`). A run that resolves each batch once it is read
-    /// (BLASTN, TBLASTX, BLASTX) has reported the batches before by then, with the find, and stops
-    /// at the later query's; one that reads its queries before it searches
-    /// (`QueryBatches::resolve_run_finds`) stops at the other query's batch, before it reports one
-    /// with the find: its reports ask the run's scope, which holds the later query already.
+    /// the other query (`RefusedFind::query`). A run reads its queries before it searches
+    /// (`QueryBatches::resolve_run_finds`) and stops at the other query's batch, before it reports
+    /// one with the find: its reports ask the run's scope, which holds the later query already.
     /// Two queries that hold the record by its display id alone (a record with a GI) are told apart
     /// only where a report looks that id up (the pairwise and query-anchored ones): in the other
     /// formats NCBI shows the record as itself, and no find is hidden.
@@ -1632,8 +1479,8 @@ impl SubjectFinds {
         }
     }
 
-    /// The subject indices of the records found, ascending: the reports check each reported
-    /// (query, record) of these (`report::query_bioseq::check` with `Named::Record` of `named`).
+    /// The subject indices of the records found, ascending.
+    #[cfg(test)]
     pub(crate) fn finds(&self) -> &[u32] {
         &self.finds
     }
@@ -1759,7 +1606,7 @@ pub(crate) struct QueryScopes {
     /// (`of_query_batch`, `common::database::DisplayIdScope`).
     batch_keys: Option<Vec<(usize, crate::seqid::relation::ScopeKeySet)>>,
     /// With `QueryScopeSpan::Run`: each batch's first searched query and the number of its first
-    /// record in the scope (`batch_items`, `judged_together`).
+    /// record in the scope (`batch_items`).
     batch_starts: Vec<(usize, usize)>,
     /// Whether `batch_of_find` and `batch_span_of` tell the batches of the run's scope apart
     /// (`with_batch_starts`).
@@ -2948,9 +2795,9 @@ impl QueryScopes {
     /// earlier batch's query (line RG item X7-2h, lead answer L17), and for outfmt 5's find of
     /// another batch's query that is the reported sequence's own record
     /// (`report::query_bioseq::SeenRun::other_batches`, line RG-XT item X7-2h-V3). BLASTP, BLASTN
-    /// and TBLASTX ask for it in every database search; BLASTX and TBLASTN, whose queries are never
-    /// a database sequence's own record, only beside another format (`outfmts_have_both_spans`).
-    /// Other calls do not ask.
+    /// and TBLASTX ask for it in every database search; TBLASTN, whose queries are never a database
+    /// sequence's own record, only beside another format (`outfmts_have_both_spans`). Other calls
+    /// do not ask.
     pub(crate) fn with_batch_starts(mut self, tell: bool) -> Self {
         self.tells_batches |= tell && self.span == QueryScopeSpan::Run;
         self
@@ -3434,15 +3281,6 @@ impl QueryScopes {
         self.first_end..self.input_records
     }
 
-    /// For a run that resolves its finds at each batch once it is added, whether the queries
-    /// `first < second` of the scope (`read_items`) are both of the last batch, or both of the
-    /// batches before it, which were resolved at their own (`SubjectFinds::resolve`'s
-    /// `same_batch`).
-    pub(crate) fn judged_together(&self, first: usize, second: usize) -> bool {
-        let last = (self.batch_starts.last()).map_or(0, |&(_, record)| record);
-        (first < last) == (second < last)
-    }
-
     /// The scope of the searched query `query` (of the batches added; `whole_run` if set), as
     /// NCBI's scope finds its queries for a reported sequence.
     pub(crate) fn of_query(&self, query: usize) -> crate::seqid::relation::QueryFinds<'_> {
@@ -3518,31 +3356,6 @@ impl QueryScopes {
             .get(after)
             .map_or(self.adding.records, |&(_, next)| next);
         Some(first..end)
-    }
-
-    /// The queries that NCBI's scope holds at the prefetch of the batch of the searched query
-    /// `query` (`common::database::PrefetchQueries`), its batch added: the records of the batch,
-    /// those that a `-query_loc` range skips included, and with the run's span those of the
-    /// batches before it; not a later batch's that the scope holds already (a read before the
-    /// search, RPSTBLASTN's window). `None` where the scopes hold no ids of the batch (a batch
-    /// whose records hold the views of repeats of another call, `with_batch_scope`; no run reaches
-    /// that: such a call has no database, and only a database search asks this).
-    pub(crate) fn at_prefetch(
-        &self,
-        query: usize,
-    ) -> Option<crate::seqid::relation::FindsAtPrefetch<'_>> {
-        use crate::seqid::relation::{FindsAtPrefetch, QueryFinds};
-        if self.views_applied {
-            return None;
-        }
-        Some(match self.span {
-            QueryScopeSpan::Run => FindsAtPrefetch::new(
-                QueryFinds::Index(&self.adding.index),
-                self.batch_items(query)?.end,
-            ),
-            // The keys of the batch alone, which number no query.
-            QueryScopeSpan::Batch => FindsAtPrefetch::new(self.of_query(query), usize::MAX),
-        })
     }
 
     /// `batch_of_find` of `found`, what the scope of the searched query `query` finds by the
@@ -3697,11 +3510,6 @@ impl<'a> QueryScopesFrom<'a> {
         query: usize,
     ) -> Option<crate::seqid::relation::QueryFinds<'a>> {
         self.scopes.batch_keys_of(self.first + query)
-    }
-
-    /// `QueryScopes::at_prefetch` of the batch of the call's first query.
-    pub(crate) fn at_prefetch(&self) -> Option<crate::seqid::relation::FindsAtPrefetch<'a>> {
-        self.scopes.at_prefetch(self.first)
     }
 
     /// `QueryScopes::batch_of_display_find` of the call's query `query`.

@@ -73,7 +73,7 @@ pub struct FoundQuery {
     /// The letters of the whole record as NCBI's scope holds its Bioseq (residues in upper case,
     /// a FASTA reader's mask lifted), which the rows of a reported pair read in the sequence's
     /// place (line RG item X7-2b, decision XT-X7-2c; empty where the caller has none: a row then
-    /// shows the gap character, `row_letters::shown_subject_letter`). The callers give them where
+    /// shows the gap character, `row_letters::shown_subject_row`). The callers give them where
     /// a report reads them (BLASTN: `BlastnOutputFormat::reads_letters`); empty letters allocate
     /// nothing, so a run whose reports read none keeps no allocation per found query (X7-2b P4-2:
     /// one per found query cost every later allocation of a found-heavy run).
@@ -207,21 +207,6 @@ impl FoundBioseq {
     pub fn letters(&self) -> &[u8] {
         &self.source.letters
     }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:86-95
-    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
-    /// Whether the Bioseq is a protein (`Seq-inst.mol`, which `CAlnMixSeq::m_IsAA` reads in the
-    /// query-anchored formats): the program's queries' molecule, which BLAST's query reader
-    /// (`CCustomizedFastaReader::AssignMolType`, its length threshold the largest) sets after the
-    /// letters are read, whatever molecule an accession of the record's ids names
-    /// (`BelievedIds::named_molecule` only chooses the alphabet that reads the letters: a TBLASTN
-    /// query with an `NM_` accession is a protein Bioseq of its nucleotide letters). The record
-    /// holds it ([`ParsedSubject::with_molecule`], set by both makers), the one store that its
-    /// title, the description and heading checks and the rows read
-    /// ([`ParsedSubject::bioseq_protein`]); the database's molecule given here is never read.
-    pub fn protein(&self) -> bool {
-        self.record.bioseq_protein(false)
-    }
 }
 
 /// The taxonomy of the descriptors of the query record `record`'s Bioseq
@@ -301,8 +286,6 @@ impl ShownBioseq {
 pub(crate) struct Written<'s> {
     /// The record that the writers write.
     pub(crate) record: &'s Arc<ParsedSubject>,
-    /// The ordinal id of the sequence whose letters and length the writers read.
-    pub(crate) ordinal: u32,
     /// What the reports do at the subject's `Hit`: the holder's Bioseq is loaded.
     pub(crate) load: HitLoad,
     /// Whether the record is a holder's.
@@ -310,23 +293,21 @@ pub(crate) struct Written<'s> {
 }
 
 impl<'s> Written<'s> {
-    /// What the writers read for the subject `ordinal` with the record `subject`, whose holder
+    /// What the writers read for the subject with the record `subject`, whose holder
     /// they write where `shown` is given; `load`, the subject's own loads' answer.
     pub(crate) fn of(
         shown: Option<&'s ShownBioseq>,
-        (ordinal, subject): (u32, &'s Arc<ParsedSubject>),
+        (_, subject): (u32, &'s Arc<ParsedSubject>),
         load: impl FnOnce() -> HitLoad,
     ) -> Self {
         match shown {
             Some(bioseq) => Self {
                 record: &bioseq.record,
-                ordinal: bioseq.ordinal(),
                 load: HitLoad::Loaded,
                 held: true,
             },
             None => Self {
                 record: subject,
-                ordinal,
                 load: load(),
                 held: false,
             },

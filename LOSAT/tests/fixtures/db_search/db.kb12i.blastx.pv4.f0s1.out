@@ -19,14 +19,49 @@ Length=960
                                                                       Score   Total  Query    E     Max
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
-1ABC Unknown                                                          216      251    47%    1e-72  82%       
+1ABC record one short                                                 216      251    47%    1e-72  82%       
 JHT00002.1 record two                                                 216      356    61%    2e-72  82%       
 1ABC_A record one                                                     216      251    47%    2e-72  82%       
 
 
-Sequence with id 1ABC no longer exists in database...alignment skipped
-Sequence with id 1ABC no longer exists in database...alignment skipped
-Sequence with id 1ABC no longer exists in database...alignment skipped
+>1ABC record one short
+Length=300
+
+ Score = 216 bits (549),  Expect = 1e-72, Method: Compositional matrix adjust.
+ Identities = 106/129 (82%), Positives = 111/129 (86%), Gaps = 7/129 (5%)
+ Frame = +1
+
+Query  451  KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKSNSFTSPRSMWDKML  630
+            KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLW CLN+SNSFT PRSMW+KML
+Sbjct  1    KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWKCLNRSNSFTMPRSMWNKML  60
+
+Query  631  FLRPQMGDQQSSKPQLTTKISVCWLWYKYMLSVQDCMRNAYCIVQMANHH-------IVV  789
+            FLRP MGDQQSSKPQLTTKI+VCWLWYKYML +QDCMRNAY  VQMANHH       IV 
+Sbjct  61   FLRPWMGDQQSSKPQLTTKINVCWLWYKYMLPLQDCMRNAYLHVQMANHHGDYCPERIVF  120
+
+Query  790  NWLTISDLI  816
+            N+ T   LI
+Sbjct  121  NYYTNGLLI  129
+
+
+ Score = 19.2 bits (38),  Expect = 0.44, Method: Compositional matrix adjust.
+ Identities = 8/20 (40%), Positives = 12/20 (60%), Gaps = 1/20 (5%)
+ Frame = +1
+
+Query  148  QWVCDCGACTTLGTSYREDC  207
+            QW+ D G+C  +   YR +C
+Sbjct  216  QWMDD-GSCEEIKACYRSEC  234
+
+
+ Score = 16.5 bits (31),  Expect = 2.6, Method: Compositional matrix adjust.
+ Identities = 13/53 (25%), Positives = 20/53 (38%), Gaps = 7/53 (13%)
+ Frame = +1
+
+Query  430  FWNWRVFKKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKS  588
+             WN  +F +   GD    +       +V W  W +      Y  PL DC+  +
+Sbjct  55   MWNKMLFLRPWMGDQQSSKPQLTTKINVCW-LWYK------YMLPLQDCMRNA  100
+
+
 >JHT00002.1 record two
 Length=320
 

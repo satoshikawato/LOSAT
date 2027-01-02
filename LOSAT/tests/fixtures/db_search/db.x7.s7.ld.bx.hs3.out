@@ -19,20 +19,12 @@ Length=870
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-LOCUSY y                                                              274     1e-98
+LOCUSY x                                                              274     1e-98
+LOCUSY y                                                              108     2e-35
 
 
->LOCUSY y
-Length=50
-
- Score = 108 bits (271),  Expect = 2e-35, Method: Compositional matrix adjust.
- Identities = 50/50 (100%), Positives = 50/50 (100%), Gaps = 0/50 (0%)
- Frame = +1
-
-Query  721  EWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC  870
-            EWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC
-Sbjct  1    EWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC  50
-
+>LOCUSY x
+Length=150
 
  Score = 274 bits (700),  Expect = 1e-98, Method: Compositional matrix adjust.
  Identities = 137/149 (92%), Positives = 137/149 (92%), Gaps = 0/149 (0%)
@@ -49,6 +41,18 @@ Sbjct  61   AINGTWGIECWENYFCSWWVWTIAKIHQKWWIQKIGGCQETWMLLRYDEVQPNWKQRQND  120
 Query  361  SYMQYAMDFLIGRATHSVNHDQMAPRHYG  447
             SYMQY MDFLIGRATHS NHDQMAPRHYG
 Sbjct  121  SYMQYWMDFLIGRATHSWNHDQMAPRHYG  149
+
+
+>LOCUSY y
+Length=50
+
+ Score = 108 bits (271),  Expect = 2e-35, Method: Compositional matrix adjust.
+ Identities = 50/50 (100%), Positives = 50/50 (100%), Gaps = 0/50 (0%)
+ Frame = +1
+
+Query  721  EWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC  870
+            EWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC
+Sbjct  1    EWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC  50
 
 
 

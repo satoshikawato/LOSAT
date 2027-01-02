@@ -440,56 +440,28 @@ fn each_batch_prefetches_by_its_own_seq_aligns() {
 }
 
 // Line DBID hlb-mix5-scope: a call of several formats walks the loads of the first that reads the
-// subjects, and asks the stop of the first that prefetches where the call's first does not (at the
-// limit `INT_MAX` outfmt 8 after an archive).
+// subjects.
 #[test]
-fn a_calls_loads_and_later_stop_are_of_its_formats() {
+fn a_calls_loads_are_of_its_formats() {
     let of = |outfmts: &[i32]| -> Vec<PrefetchFormat> {
         outfmts
             .iter()
             .map(|&outfmt| PrefetchFormat::of(outfmt, false))
             .collect()
     };
-    for (outfmts, loads, later, unlimited) in [
-        (&[8, 6, 0][..], 1, Some(6), None),
-        (&[11, 8, 5], 2, Some(5), Some(8)),
-        (&[11, 8], 0, None, Some(8)),
-        (&[6, 8], 0, None, None),
-        (&[6], 0, None, None),
-        (&[], 0, None, None),
+    for (outfmts, loads) in [
+        (&[8, 6, 0][..], 1),
+        (&[11, 8, 5], 2),
+        (&[11, 8], 0),
+        (&[6, 8], 0),
+        (&[6], 0),
+        (&[], 0),
     ] {
         assert_eq!(
             FormatBatches::loads_index(of(outfmts)),
             loads,
             "{outfmts:?}"
         );
-        for (limit, expected) in [(None, later), (Some(1), later), (Some(i32::MAX), unlimited)] {
-            let found = FormatBatches::later_prefetch(of(outfmts), limit);
-            assert_eq!(
-                found.map(PrefetchFormat::outfmt),
-                expected,
-                "{outfmts:?} {limit:?}"
-            );
-        }
-    }
-    // Outfmt 5 keeps one scope for the run; beside it a format that reads or prefetches the
-    // subjects reads them in another (outfmt 8 at the limit `INT_MAX` alone, the archive never).
-    for (outfmts, apart, unlimited) in [
-        (&[5, 6][..], true, true),
-        (&[17, 8, 5], true, true),
-        (&[5, 8], false, true),
-        (&[5, 11], false, false),
-        (&[5, 5], false, false),
-        (&[0, 6], false, false),
-        (&[5], false, false),
-    ] {
-        for (limit, expected) in [(None, apart), (Some(1), apart), (Some(i32::MAX), unlimited)] {
-            assert_eq!(
-                FormatBatches::scopes_apart(of(outfmts), limit),
-                expected,
-                "{outfmts:?} {limit:?}"
-            );
-        }
     }
 }
 
@@ -957,6 +929,11 @@ const BY_FIRST: JoinedHits = JoinedHits {
     by_previous: false,
     by_first: true,
 };
+/// Of formats of both kinds in one call.
+const BY_BOTH: JoinedHits = JoinedHits {
+    by_previous: true,
+    by_first: true,
+};
 
 /// The records of a subject that every load gives itself: its own is what the reports write.
 fn listed(
@@ -1214,10 +1191,7 @@ fn a_subject_is_refused_by_the_subject_of_the_hit_that_each_format_compares_it_w
     // Not refused, and no subject has an empty handle.
     let hits = [(1, &held), (0, &first), (2, &second)];
     assert_eq!(refused(hits, BY_PREVIOUS), Ok(false));
-    assert_eq!(
-        refused(hits, BY_FIRST.or(BY_PREVIOUS)),
-        refused(hits, BY_FIRST)
-    );
+    assert_eq!(refused(hits, BY_BOTH), refused(hits, BY_FIRST));
     let error = refused(hits, BY_FIRST).unwrap_err();
     assert!(
         error.contains(
@@ -1230,7 +1204,7 @@ fn a_subject_is_refused_by_the_subject_of_the_hit_that_each_format_compares_it_w
     );
     let hits = [(0, &first), (1, &held), (2, &second)];
     assert_eq!(refused(hits, BY_FIRST), Ok(false));
-    for joined in [BY_PREVIOUS, BY_PREVIOUS.or(BY_FIRST)] {
+    for joined in [BY_PREVIOUS, BY_BOTH] {
         let error = refused(hits, joined).unwrap_err();
         assert!(
             error.contains(
@@ -2595,7 +2569,7 @@ fn the_display_id_refusal_reads_the_holders_line_where_the_reports_write_it() {
 // run without scopes only about a local one.
 #[test]
 fn the_run_scopes_are_asked_about_a_display_id_that_is_not_local() {
-    use crate::blastinput::query_batch::{AnchoredBatchScopes, QueryScopeSpan, QueryScopes};
+    use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes};
     use crate::report::db_subject::ParsedSubject;
     use crate::seqid::defline_set::{BlastDefline, DeflineSet};
     use crate::seqid::model::{ParsedSeqId, TextseqId};
@@ -2621,16 +2595,21 @@ fn the_run_scopes_are_asked_about_a_display_id_that_is_not_local() {
     let records = crate::blastinput::fasta_reader::read_all(&mut source, &mut |_| Ok(())).unwrap();
     let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTX");
     scopes.add_batch(&records, &[false], 0).unwrap();
-    let local_ids = ["Query_1"];
-    let shown = AnchoredBatchScopes::of_local_ids(&local_ids, vec![0..1]);
+    let generated = crate::blastinput::query_batch::index_of_generated_ids(
+        records.iter().map(|record| record.local_id.as_str()),
+    );
     let refuse = |run: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>| {
-        refuse_display_ids_in_run_scopes(
+        refuse_display_ids_of_queries(
             0..1,
             |_| vec![0],
             |_| Ok(vec![0]),
-            &parsed,
+            (&parsed, &[]),
             |_| crate::seqdb::Oid::of_unrestricted(1),
-            (run, &shown),
+            |query| match run {
+                Some(scopes) => DisplayIdScope::of_run(scopes, query),
+                None => DisplayIdScope::of_batch(&generated),
+            },
+            run.is_none(),
             "BLASTX",
         )
     };
@@ -2662,7 +2641,7 @@ fn the_run_scopes_are_asked_about_a_display_id_that_is_not_local() {
 // without the keys.
 #[test]
 fn a_display_id_beside_outfmt_5_is_judged_by_the_batch_of_the_query_it_finds() {
-    use crate::blastinput::query_batch::{AnchoredBatchScopes, QueryScopeSpan, QueryScopes};
+    use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes};
     use crate::report::db_subject::ParsedSubject;
     use crate::seqid::defline_set::{BlastDefline, DeflineSet};
     use crate::seqid::model::{ParsedSeqId, TextseqId};
@@ -2696,8 +2675,6 @@ fn a_display_id_beside_outfmt_5_is_judged_by_the_batch_of_the_query_it_finds() {
             crate::blastinput::fasta_reader::FastaInputSource::from_bytes(fasta.as_bytes(), config);
         crate::blastinput::fasta_reader::read_all(&mut source, &mut |_| Ok(())).unwrap()
     };
-    let local_ids = ["Query_1"; 3];
-    let shown = AnchoredBatchScopes::of_local_ids(&local_ids, vec![0..3]);
     // Three batches of one query each; the second reports the sequence `gb|AAQ00001` with the
     // version `version`.
     let judged = |ids: [&str; 3], version: Option<i32>, (both_spans, keys): (bool, bool)| {
@@ -2722,13 +2699,14 @@ fn a_display_id_beside_outfmt_5_is_judged_by_the_batch_of_the_query_it_finds() {
         .unwrap();
         let parsed = [Some(std::sync::Arc::new(subject))];
         // The call's one query is the run's second.
-        refuse_display_ids_in_run_scopes(
+        refuse_display_ids_of_queries(
             0..1,
             |_| vec![0],
             |_| Ok(vec![0]),
-            &parsed,
+            (&parsed, &[]),
             |_| crate::seqdb::Oid::of_unrestricted(1),
-            (Some(scopes.numbered_from(1)), &shown),
+            |query| DisplayIdScope::of_run(scopes.numbered_from(1), query),
+            false,
             "BLASTP",
         )
         .map_err(|refusal| format!("{refusal:#}"))

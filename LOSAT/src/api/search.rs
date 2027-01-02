@@ -119,9 +119,9 @@ impl Search {
     /// and `saccver`). Three records have other ids: a database's sequence (the id of the
     /// database's hit list); under `-parse_deflines`, a query record whose ids repeat an earlier
     /// query's (the rows show the earlier query's id, as the command line's do) and, outside
-    /// blastn, tblastn and tblastx, a subject record whose id the search finds as a query's with
-    /// other contents (the rows show that query's id and length, as the command line's do; in
-    /// blastn, tblastn and tblastx they show the subject's own).
+    /// blastn, blastx, tblastn and tblastx, a subject record whose id the search finds as a query's
+    /// with other contents (the rows show that query's id and length, as the command line's do; in
+    /// blastn, blastx, tblastn and tblastx they show the subject's own).
     pub fn record_id(&self, role: Role, record: &FastaRecord) -> Id {
         Id::new(&report_id(record, role, is_protein(self.program, role)))
     }

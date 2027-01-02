@@ -331,15 +331,17 @@ pub fn write_bioseq<E: Encoder>(
     // The default mode `fNewLine_Quote` of `NStr::PrintableString` writes a line feed as `\n`
     // (ncbistr.hpp:2730).
     let defline = crate::ncbi_str::printable_string(&bioseq.defline);
-    let mut descr = vec![Seqdesc::User(UserObject {
-        type_str: b"CFastaReader",
-        label: b"DefLine",
-        num: None,
-        data: UserData::Str(&defline),
-    })];
-    if !bioseq.title.is_empty() {
-        descr.push(Seqdesc::Title(bioseq.title));
-    }
+    // An array, not a `Vec`: this runs once for every subject.
+    let descr = [
+        Seqdesc::User(UserObject {
+            type_str: b"CFastaReader",
+            label: b"DefLine",
+            num: None,
+            data: UserData::Str(&defline),
+        }),
+        Seqdesc::Title(bioseq.title),
+    ];
+    let descr = &descr[..if bioseq.title.is_empty() { 1 } else { 2 }];
     let upper: Vec<u8>;
     let packed: Vec<u8>;
     let data = match bioseq.letters {
@@ -371,7 +373,7 @@ pub fn write_bioseq<E: Encoder>(
         },
         hist,
     };
-    crate::report::serial::bioseq::write_bioseq(enc, &ids, &descr, &inst, hand_on);
+    crate::report::serial::bioseq::write_bioseq(enc, &ids, descr, &inst, hand_on);
 }
 
 #[cfg(test)]

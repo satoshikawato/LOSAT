@@ -2367,15 +2367,17 @@ fn a_subject_released_before_the_first_title_that_posts_is_known_to_the_blocks()
 }
 
 // Audit B of PR #2201 (2026-12-23; a warning from a query never reached): with three databases
-// (`multidb/pa`, `ids/noacc_v5`, `t5/pdo5_same`) psiblast's prefetch of a batch fails (exit 2), and
-// a batch after it in the same block reads a UTF8String title. The failure names its batch and the
-// batch of a UTF8String read in the run's numbering (`ErrorAfterBatchReports::in_run_from`), so
-// the blocks write NCBI's messages of the queries before the failure only, as the search of all
-// queries: the status, stdout and stderr of `=0`. Queries `in/b_small.faa` of the audit, a batch
-// each, in blocks of 200 letters (two queries each), outfmt 6 and 5. blastp, whose case this was,
-// writes each hit as its own record (#2709) and looks no id up, so nothing fails: its blocks go on
-// to the last query and write its title's message, as NCBI BLAST+ 2.17.0 does where `noacc_v5` has
-// an accession table (2027-01-01: the same rows and message, exit 0).
+// (`multidb/pa`, `ids/noacc_v5`, `t5/pdo5_same`) NCBI's prefetch of a batch fails (exit 2), and a
+// batch after it in the same block reads a UTF8String title. Queries `in/b_small.faa` of the audit, a
+// batch each, in blocks of 200 letters (two queries each), outfmt 6 and 5. blastp and psiblast write
+// each hit as its own record (#2709) and look no id up, so nothing fails: the blocks go on to the
+// last query and write its title's message, as NCBI BLAST+ 2.17.0 does where `noacc_v5` has an
+// accession table (2027-01-01: the same rows and message, exit 0). A batch fails where its search
+// space passes `Int8` (the query of 3,000 letters with `-dbsize`, as in
+// `a_block_searched_again_writes_the_text_of_opening_the_taxonomy_database_once`): the failure names
+// its batch and the batch of a UTF8String read in the run's numbering
+// (`ErrorAfterBatchReports::in_run_from`), so the blocks write no message of the query after it in
+// the same block, as the search of all queries: the status, stdout and stderr of `=0`.
 #[test]
 fn a_failed_block_batch_writes_no_message_of_a_later_query() {
     let dir = scratch("losat-bpqblockfmt-aud-b");
@@ -2400,56 +2402,70 @@ fn a_failed_block_batch_writes_no_message_of_a_later_query() {
         ),
     ];
     const ONE_EACH: (&str, &str) = ("BATCH_SIZE", "1");
-    for (program, code) in [("psiblast", 2), ("blastp", 0)] {
+    // The first block: three queries of 1,400 letters without a hit, and `g1`; the second: the query
+    // that fails, and `u4`.
+    let mut state = 7u32;
+    let mut letters = |len: usize| -> String {
+        std::iter::repeat_with(|| {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            char::from(b"ACDEFGHIKLMNPQRSTVWY"[(state >> 16) as usize % 20])
+        })
+        .take(len)
+        .collect()
+    };
+    let mut text = format!(">g1\n{G}\n");
+    for (name, len) in [("n1", 1_400), ("n2", 1_400), ("n3", 1_400), ("long", 3_000)] {
+        text.push_str(&format!(">{name}\n{}\n", letters(len)));
+    }
+    let failing = write_file(&dir, "b_failing.faa", &format!("{text}>u4\n{U}\n"));
+    for program in ["psiblast", "blastp"] {
         for spec in ["6", "5"] {
             let mut args = outfmt(spec).to_vec();
             args.extend(["-evalue", "1e-10"].map(OsString::from));
             let what = format!("audit B {program} outfmt {spec}");
-            let run = |letters| {
+            let run = |query: &Path, letters, more: &[&str]| {
                 let vars = [ONE_EACH, ("LOSAT_X_BPQBLOCK", letters)];
-                search(program, &query, &db, 1, &vars, &os(&args))
+                let mut args = args.clone();
+                args.extend(more.iter().map(OsString::from));
+                search(program, query, &db, 1, &vars, &os(&args))
             };
-            let reference = run("0");
-            assert_eq!(
-                reference.code,
-                Some(code),
-                "{what}: psiblast's prefetch fails, blastp has none that can: {}",
-                reference.stderr
-            );
-            let (posts, last) = if code == 2 { (0, false) } else { (1, true) };
+            let reference = run(&query, "0", &[]);
+            assert_eq!(reference.code, Some(0), "{what}: {}", reference.stderr);
             assert_eq!(
                 reference.stderr.matches("UTF8String data").count(),
-                posts,
+                1,
                 "{what}: {}",
                 reference.stderr
             );
             if spec == "6" {
                 let rows = String::from_utf8_lossy(&reference.stdout);
-                assert_eq!(
+                assert!(
                     rows.ends_with(
                         "u4\tDUP00005.1\t100.000\t120\t0\t0\t1\t120\t1\t120\t6.91e-95\t258\n"
                     ),
-                    last,
                     "{what}: {rows}"
                 );
             }
-            let blocks = run("200");
-            if code == 0 {
-                assert_same(&blocks, &reference, true, &what);
-                continue;
-            }
+            assert_same(&run(&query, "200", &[]), &reference, true, &what);
+
+            let dbsize = ["-dbsize", "6100000000000000"];
+            let reference = run(&failing, "0", &dbsize);
+            assert!(!reference.success, "{what}: the search space overflows");
+            assert!(!reference.stdout.is_empty(), "{what}: the queries before");
+            assert!(
+                !reference.stderr.contains("UTF8String data"),
+                "{what}: {}",
+                reference.stderr
+            );
+            let blocks = run(&failing, "3900", &dbsize);
             assert_eq!(
-                blocks.code, reference.code,
-                "{what}: the status differs: {}",
-                blocks.stderr
+                (blocks.code, &blocks.stderr),
+                (reference.code, &reference.stderr),
+                "{what}: the status and standard error"
             );
             assert!(
                 blocks.stdout == reference.stdout,
                 "{what}: the output differs"
-            );
-            assert_eq!(
-                blocks.stderr, reference.stderr,
-                "{what}: standard error differs"
             );
         }
     }

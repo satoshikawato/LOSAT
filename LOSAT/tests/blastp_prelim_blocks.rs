@@ -768,13 +768,12 @@ fn rows_whose_loads_throw_have_ncbis_bytes_with_and_without_blocks() {
     assert_eq!((rows, block_runs), (5, 2 * 5));
 }
 
-/// The subject length alone of a hit whose load throws, where a query of one batch holds its id and
-/// the prefetch is off (`6 qseqid slen`): psiblast's search of all queries refuses the run, and a
-/// block per batch writes NCBI's bytes (psiblast 2.17.0 with these arguments and variables, exit
-/// status 0). blastp, whose case this was, writes each hit as its own record (#2709) and looks no id
-/// up, so nothing throws: both searches write the length, and the record's id and title, as NCBI
-/// BLAST+ 2.17.0's blastp does where the sequence has an id that no query has (2027-01-01, the
-/// database made again with `pdb|9ZZ9|A`, its id put back in the output).
+/// A hit whose load by its id throws in NCBI, where a query of one batch holds its id and the
+/// prefetch is off: blastp and psiblast write each hit as its own record (#2709) and look no id up,
+/// so nothing throws: the search of all queries and a block per batch write its length, id and
+/// title, as NCBI BLAST+ 2.17.0 does where the sequence has an id that no query has (blastp
+/// 2027-01-01, psiblast 2027-01-02, the database made again with `pdb|9ZZ9|A`, its id put back in the
+/// output).
 #[test]
 fn the_length_of_a_hit_whose_load_throws_is_written_in_blocks() {
     let directory = "tests/db_search/pdbchain";
@@ -804,30 +803,21 @@ fn the_length_of_a_hit_whose_load_throws_is_written_in_blocks() {
                    qn0\tgb|AB600003.1|\t220\tafter\n\
                    qn0\tpdb|1AB1|A\t220\tdual\n\
                    qn0\tgb|AB600004.1|\t220\talt\n";
-    let length = "6 qseqid slen";
-    for (program, block, outfmt, ncbi) in [
-        ("psiblast", "1", length, lengths),
-        ("blastp", "1", length, lengths),
-        ("blastp", "0", length, lengths),
-        ("blastp", "1", "6 qseqid sseqid slen stitle", records),
-        ("blastp", "0", "6 qseqid sseqid slen stitle", records),
-    ] {
-        let run = run(program, block, outfmt);
-        assert_eq!(
-            (run.code, run.text().as_str(), run.stderr.as_str()),
-            (Some(0), ncbi, ""),
-            "{program} {outfmt} LOSAT_X_BPQBLOCK={block}"
-        );
+    for program in ["psiblast", "blastp"] {
+        for block in ["0", "1"] {
+            for (outfmt, ncbi) in [
+                ("6 qseqid slen", lengths),
+                ("6 qseqid sseqid slen stitle", records),
+            ] {
+                let run = run(program, block, outfmt);
+                assert_eq!(
+                    (run.code, run.text().as_str(), run.stderr.as_str()),
+                    (Some(0), ncbi, ""),
+                    "{program} {outfmt} LOSAT_X_BPQBLOCK={block}"
+                );
+            }
+        }
     }
-    let one_table = run("psiblast", "0", length);
-    assert_eq!((one_table.code, one_table.stdout.len()), (Some(1), 0));
-    assert!(
-        one_table
-            .stderr
-            .contains("oid headers do not contain target gi/seq_id"),
-        "{}",
-        one_table.stderr
-    );
 }
 
 // Two sequences that are no copies of one record follow each other in the hits of the second query
@@ -1074,10 +1064,11 @@ fn random_letters(seed: u64, count: usize) -> String {
         .collect()
 }
 
-/// An input that a block's call refuses and the search of all queries writes in psiblast
-/// (`RefusedByBlocks::new`). blastp, whose input this was, writes each hit as its own record (#2709):
-/// it looks no id up, and its blocks refuse nothing here.
-struct RefusedByBlocks {
+/// An input whose ids NCBI's lookup gives to other records, by the loads before it
+/// (`OtherRecords::new`): a block's call of psiblast refused what the search of all queries wrote.
+/// blastp and psiblast write each hit as its own record (#2709): they look no id up, and no block
+/// alone refuses a run that the search of all queries writes.
+struct OtherRecords {
     dir: TempPath,
     /// Three queries, for blocks of one batch of one query (`BATCH_SIZE=1`, blocks of `1`).
     short: PathBuf,
@@ -1087,11 +1078,10 @@ struct RefusedByBlocks {
     databases: String,
 }
 
-impl RefusedByBlocks {
+impl OtherRecords {
     /// Input M1 of review 13 of #2201: `gb|JHT00001.1|` and `gb|JHT00001.2|` are definition lines
-    /// of one record, which the lookup of `gb|JHT00001|` gives where a query loads it. A block's
-    /// call knows the loads of its own batches alone and refuses. The query before the refused ones
-    /// makes a block of its own; its letters begin with `lead`.
+    /// of one record, which NCBI's lookup of `gb|JHT00001|` gives where a query loads it. The
+    /// first query makes a block of its own; its letters begin with `lead`.
     fn new(tag: &str, lead: &str) -> Self {
         let text = std::fs::read_to_string(fasta("MeenMJNV.faa")).unwrap();
         let found: String = text
@@ -1132,52 +1122,44 @@ impl RefusedByBlocks {
     }
 }
 
-/// A psiblast block that LOSAT refuses hands the run over to the search of all queries
-/// (`blast_engine/x_hand_over.rs`), whose first bytes the blocks before have written: every report
-/// that names the queries of a subject (the pairwise reports, their HTML, with no descriptions or
-/// no alignments, and the tables that merge a subject's hits), on standard output and in a file.
-/// Outfmt 13 to 16 have no such input: psiblast takes blocks for them only against a database without
-/// parsed Seq-ids (`x_handed_on_loads`), where no id is looked up, and here both searches refuse two
-/// hits that follow each other. blastp writes the same inputs in its blocks, in every report, with
-/// the bytes of the search of all queries: no refusal of a blastp block alone is known since #2709
-/// (2027-01-01; where both searches refuse, its blocks still hand the run over:
-/// `a_run_that_both_searches_refuse_keeps_the_posts_of_its_failed_write`).
+/// Hits whose ids NCBI's lookup gives to other records are written in the blocks with the bytes of the
+/// search of all queries, in every report that names the queries of a subject (the pairwise
+/// reports, their HTML, with no descriptions or no alignments, and the tables that merge a subject's
+/// hits), on standard output and in a file, and no block hands the run over. psiblast takes no blocks
+/// for outfmt 13 to 16 against a database with parsed Seq-ids (`x_handed_on_loads`). The hand-over
+/// (`blast_engine/x_hand_over.rs`): `a_run_that_both_searches_refuse_keeps_the_posts_of_its_failed_write`.
 #[test]
-fn a_block_that_refuses_hands_the_run_over_to_the_search_of_all_queries() {
-    let input = RefusedByBlocks::new("handover", "");
+fn hits_of_other_records_ids_are_written_in_blocks() {
+    let input = OtherRecords::new("handover", "");
     let database = [OsStr::new("-db"), OsStr::new(&input.databases)];
     let directory = input.dir.join("out");
     std::fs::create_dir(&directory).unwrap();
     let out = directory.join("report");
     let to_file = ["-out", out.to_str().unwrap()];
-    // Whether a psiblast block refuses; `None`: both searches do.
-    let cases: [(&str, &[&str], Option<bool>); 17] = [
-        ("0", &[], Some(true)),
-        ("0", &["-html"], Some(true)),
-        ("0", &["-num_alignments", "0"], Some(true)),
-        ("0", &["-num_descriptions", "0"], Some(true)),
-        ("0", &to_file, Some(true)),
-        ("1", &[], Some(true)),
-        ("2", &["-html"], Some(true)),
-        ("3", &[], Some(true)),
-        ("4", &[], Some(true)),
-        ("6 std qcovs", &[], Some(true)),
-        ("7 std qcovs", &to_file, Some(true)),
-        ("13", &to_file, None),
-        ("14", &to_file, None),
-        ("15", &[], None),
-        ("16", &to_file, None),
-        // These write no query for a subject: no block refuses.
-        ("6", &[], Some(false)),
-        ("11", &[], Some(false)),
+    let cases: [(&str, &[&str]); 17] = [
+        ("0", &[]),
+        ("0", &["-html"]),
+        ("0", &["-num_alignments", "0"]),
+        ("0", &["-num_descriptions", "0"]),
+        ("0", &to_file),
+        ("1", &[]),
+        ("2", &["-html"]),
+        ("3", &[]),
+        ("4", &[]),
+        ("6 std qcovs", &[]),
+        ("7 std qcovs", &to_file),
+        ("13", &to_file),
+        ("14", &to_file),
+        ("15", &[]),
+        ("16", &to_file),
+        ("6", &[]),
+        ("11", &[]),
     ];
-    for (outfmt, options, psiblast) in cases {
+    for (outfmt, options) in cases {
         let mut extra = vec!["-parse_deflines", "-outfmt", outfmt];
         extra.extend(options);
-        for (program, hands_over) in [("psiblast", psiblast), ("blastp", Some(false))] {
-            let Some(hands_over) = hands_over else {
-                continue;
-            };
+        for program in ["psiblast", "blastp"] {
+            let in_blocks = program == "blastp" || !matches!(outfmt, "13" | "14" | "15" | "16");
             for (query, block, batch) in [
                 (&input.short, Some("1"), Some(("BATCH_SIZE", "1"))),
                 (&input.long, None, None),
@@ -1195,7 +1177,7 @@ fn a_block_that_refuses_hands_the_run_over_to_the_search_of_all_queries() {
                 let case = format!("{program} {extra:?}, blocks {block:?}: {}", run.stderr);
                 assert_eq!(run.code, Some(0), "{case}");
                 let sides = reach.sides("LOSAT_X_BPQBLOCK");
-                assert_eq!(sides, (true, hands_over), "{case}");
+                assert_eq!(sides, (in_blocks, !in_blocks), "{case}");
                 // The report, and with outfmt 13 and 14 a file for each query.
                 let count = match (options.contains(&"-out"), outfmt) {
                     (false, _) => 0,
@@ -1207,13 +1189,12 @@ fn a_block_that_refuses_hands_the_run_over_to_the_search_of_all_queries() {
             }
         }
     }
-    // Outfmt 5's scope is the run's: both searches of psiblast refuse the input above, but a lookup
-    // that is cut at two sequences (input M3 of review 13 of #2201) refuses in a block alone.
+    // Lookups that NCBI cuts at two sequences (input M3 of review 13 of #2201).
     let database = "tests/db_search/ids/psort_h2 tests/db_search/ids/psort_hr";
     let query = test_file("db_search/ids/psort_qb.faa");
     let vars = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "2")];
     let database = [OsStr::new("-db"), OsStr::new(database)];
-    for (program, hands_over) in [("psiblast", true), ("blastp", false)] {
+    for program in ["psiblast", "blastp"] {
         let (reach, run, _) = same_files_as_one_table(
             None,
             (program, &query),
@@ -1226,20 +1207,20 @@ fn a_block_that_refuses_hands_the_run_over_to_the_search_of_all_queries() {
         let case = format!("{program} outfmt 5: {}", run.stderr);
         assert_eq!(run.code, Some(0), "{case}");
         let sides = reach.sides("LOSAT_X_BPQBLOCK");
-        assert_eq!(sides, (true, hands_over), "{case}");
+        assert_eq!(sides, (true, false), "{case}");
     }
 }
 
-/// What the blocks before the refused one wrote to standard error is not lost and not written
-/// twice, also where NCBI writes it once in a run (review 14 of #2201, P1 and P2): the warning of
-/// a title that is a UTF8String, and the line of an alias file's id list, whose first request of
-/// sequences the first block makes. blastp's blocks, which refuse nothing here (#2709), write each
-/// once too.
+/// What a block wrote to standard error and NCBI writes once in a run is written once (review 14 of
+/// #2201, P1 and P2): the warning of a title that is a UTF8String, and the line of an alias file's id
+/// list, whose first request of sequences the first block makes. Also where a later block is refused
+/// and hands the run over to the search of all queries, which refuses it too: the texts stay before
+/// that search's error.
 #[test]
-fn a_run_that_blocks_hand_over_writes_the_texts_of_its_first_block_once() {
+fn blocks_write_the_texts_of_their_first_block_once() {
     let lead = random_letters(7, 120);
-    let input = RefusedByBlocks::new("handovertexts", &lead);
-    let titled = parsed_database(&input.dir, "titled", &[(&["gb|JHU00001.1|"], lead)]);
+    let input = OtherRecords::new("handovertexts", &lead);
+    let titled = parsed_database(&input.dir, "titled", &[(&["gb|JHU00001.1|"], lead.clone())]);
     // The title's tag, VisibleString, becomes UTF8String's.
     let headers = titled.with_extension("phr");
     let mut bytes = std::fs::read(&headers).unwrap();
@@ -1254,13 +1235,13 @@ fn a_run_that_blocks_hand_over_writes_the_texts_of_its_first_block_once() {
     std::fs::write(input.dir.join("al.pal"), alias).unwrap();
     let databases = format!("{} {}", input.dir.join("al").display(), input.databases);
     let database = [OsStr::new("-db"), OsStr::new(&databases)];
-    for (program, outfmt, hands_over) in [
-        ("psiblast", "0", true),
-        ("psiblast", "1", true),
-        ("psiblast", "7 std qcovs", true),
-        ("blastp", "0", false),
-        ("blastp", "1", false),
-        ("blastp", "15", false),
+    for (program, outfmt) in [
+        ("psiblast", "0"),
+        ("psiblast", "1"),
+        ("psiblast", "7 std qcovs"),
+        ("blastp", "0"),
+        ("blastp", "1"),
+        ("blastp", "15"),
     ] {
         let extra = ["-parse_deflines", "-outfmt", outfmt];
         for (query, block, batch) in [
@@ -1276,32 +1257,62 @@ fn a_run_that_blocks_hand_over_writes_the_texts_of_its_first_block_once() {
             );
             assert_eq!(run.code, Some(0), "{case}");
             let sides = reach.sides("LOSAT_X_BPQBLOCK");
-            assert_eq!(sides, (true, hands_over), "{case}");
+            assert_eq!(sides, (true, false), "{case}");
             for text in ["UTF8String", "is not a valid seqid"] {
                 assert_eq!(run.stderr.matches(text).count(), 1, "{case}");
             }
         }
     }
+    // A second query whose hit has a title of punctuation: refused in its block and in the search of
+    // all queries.
+    let second = random_letters(8, 120);
+    let queries = input.dir.join("refused.faa");
+    std::fs::write(&queries, format!(">q0\n{lead}\n>q1\n{second}\n")).unwrap();
+    let (records, punctuation) = (input.dir.join("punct.faa"), input.dir.join("punct"));
+    std::fs::write(&records, format!(">, ,\n{second}\n")).unwrap();
+    makeblastdb(&records, "prot", &punctuation, &[]);
+    let databases = format!(
+        "{} {}",
+        input.dir.join("al").display(),
+        punctuation.display()
+    );
+    let database = [OsStr::new("-db"), OsStr::new(&databases)];
+    for program in ["psiblast", "blastp"] {
+        for outfmt in ["0", "1"] {
+            let run = |letters| {
+                let vars = [("BATCH_SIZE", "1"), ("LOSAT_X_BPQBLOCK", letters)];
+                search(program, &queries, &database, 1, &vars, &["-outfmt", outfmt])
+            };
+            let (reference, blocks) = (run("0"), run("1"));
+            let case = format!("{program} outfmt {outfmt}: {}", blocks.stderr);
+            assert_eq!((reference.code, blocks.code), (Some(1), Some(1)), "{case}");
+            let error = reference.stderr.lines().last().unwrap();
+            assert!(error.contains("title of punctuation"), "{case}");
+            assert!(blocks.stderr.ends_with(&format!("{error}\n")), "{case}");
+            for text in ["UTF8String", "is not a valid seqid", error] {
+                assert_eq!(blocks.stderr.matches(text).count(), 1, "{case}");
+            }
+        }
+    }
 }
 
-/// The search strategy of a run that its blocks hand over: each batch's request is written once,
-/// in the order of the search of all queries, to a file, to standard output beside an `-out` file
-/// and among the reports on standard output. blastp's blocks, which refuse nothing here (#2709),
-/// write each once too.
+/// The search strategy of a run in blocks: each batch's request is written once, in the order of the
+/// search of all queries, to a file, to standard output beside an `-out` file and among the reports on
+/// standard output.
 #[test]
-fn a_run_that_blocks_hand_over_writes_each_strategy_request_once() {
-    let input = RefusedByBlocks::new("handoverstrategy", "");
+fn blocks_write_each_strategy_request_once() {
+    let input = OtherRecords::new("handoverstrategy", "");
     let database = [OsStr::new("-db"), OsStr::new(&input.databases)];
     let directory = input.dir.join("out");
     std::fs::create_dir(&directory).unwrap();
     let (strategy, out) = (directory.join("strategy.asn"), directory.join("out.txt"));
     let (strategy, out) = (strategy.to_str().unwrap(), out.to_str().unwrap());
     let vars = [("BATCH_SIZE", "1")];
-    for (program, outfmt, hands_over) in [
-        ("psiblast", "0", true),
-        ("psiblast", "7 std qcovs", true),
-        ("blastp", "0", false),
-        ("blastp", "15", false),
+    for (program, outfmt) in [
+        ("psiblast", "0"),
+        ("psiblast", "7 std qcovs"),
+        ("blastp", "0"),
+        ("blastp", "15"),
     ] {
         for (count, options) in [
             (1, vec!["-export_search_strategy", strategy]),
@@ -1322,7 +1333,7 @@ fn a_run_that_blocks_hand_over_writes_each_strategy_request_once() {
             let case = format!("{program} {extra:?}: {}", run.stderr);
             assert_eq!(run.code, Some(0), "{case}");
             let sides = reach.sides("LOSAT_X_BPQBLOCK");
-            assert_eq!(sides, (true, hands_over), "{case}");
+            assert_eq!(sides, (true, false), "{case}");
             assert_eq!(files.len(), count, "{case}");
             let written: usize = (files.iter().map(|(_, bytes)| bytes))
                 .chain([&run.stdout])
@@ -1381,23 +1392,18 @@ fn run_at_size_limit(
     (output.status.code(), posts, output.stdout, files)
 }
 
-/// A failed write that the search goes on after (a file at its size limit), then a block that
-/// LOSAT refuses: the run ends as the failed write that the search of all queries ends with
-/// (review 14 of #2201, L1), "BLAST failed to write output" and exit status 6. The strategy file's
-/// first request fails at its `Close` alone, whose posts are made again too. These are psiblast's
-/// runs; blastp's blocks refuse nothing here (#2709), and its runs end as the search of all queries
-/// too.
+/// A failed write that the search goes on after (a file at its size limit) in a block: the run ends as
+/// the failed write that the search of all queries ends with (review 14 of #2201, L1), "BLAST failed to
+/// write output" and exit status 6. The strategy file's first request fails at its `Close` alone.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_block_that_refuses_after_a_failed_write_ends_the_run_as_that_write() {
-    let input = RefusedByBlocks::new("handoverfull", "");
+fn blocks_after_a_failed_write_end_the_run_as_that_write() {
+    let input = OtherRecords::new("handoverfull", "");
     let directory = input.dir.join("out");
     let (out, strategy) = (directory.join("report"), directory.join("strategy.asn"));
     let (out, strategy) = (out.to_str().unwrap(), strategy.to_str().unwrap());
     let m1 = (input.short.clone(), input.databases.as_str(), None);
-    // Outfmt 5's scope is the run's, and with input M1 it has the refused lookup in both searches of
-    // psiblast: the search of all queries refuses that run too (exit status 1). Input M3, whose
-    // lookups `PRE_FETCH_SEQS_LIMIT` cuts at two sequences, is refused by a psiblast block alone.
+    // Input M3: lookups that NCBI cuts at two sequences (`PRE_FETCH_SEQS_LIMIT`).
     let m3 = (
         test_file("db_search/ids/psort_qb.faa"),
         "tests/db_search/ids/psort_h2 tests/db_search/ids/psort_hr",
@@ -1408,10 +1414,9 @@ fn a_block_that_refuses_after_a_failed_write_ends_the_run_as_that_write() {
     let (to_file, export) = (["-out", out], ["-export_search_strategy", strategy]);
     for (program, outfmt, options, input, limit, code) in [
         ("psiblast", "5", to_file, &m3, limit, 6),
-        // The case before is one of a hand-over: without the limit both write the run.
+        // Without the limit both write the run, the blocks without a hand-over.
         ("psiblast", "5", to_file, &m3, no_limit, 0),
-        // Both searches refuse this run, before a write.
-        ("psiblast", "5", to_file, &m1, limit, 1),
+        ("psiblast", "5", to_file, &m1, limit, 6),
         ("psiblast", "0", export, &m1, limit, 6),
         ("psiblast", "1", export, &m1, limit, 6),
         ("psiblast", "1", export, &m1, no_limit, 0),
@@ -1446,7 +1451,7 @@ fn a_block_that_refuses_after_a_failed_write_ends_the_run_as_that_write() {
         assert_eq!(failed_write, code == 6, "{case}: {}", reference.1);
         if code == 0 {
             let sides = reach.sides("LOSAT_X_BPQBLOCK");
-            assert_eq!(sides, (true, program == "psiblast"), "{case}");
+            assert_eq!(sides, (true, false), "{case}");
         }
         assert_eq!((blocks.0, &blocks.1), (reference.0, &reference.1), "{case}");
         assert!(blocks.3 == reference.3, "{case}: the files differ");
@@ -1456,8 +1461,9 @@ fn a_block_that_refuses_after_a_failed_write_ends_the_run_as_that_write() {
 /// A run that both searches refuse, after a failed write of its blocks: the search of all queries
 /// refuses a title of punctuation before its first request; the blocks have written the request of
 /// the query before by then. What they wrote stays before the error (decision X-98-1), here the
-/// strategy file up to its limit and the posts of its failed `Close`, each once; the error and the
-/// exit status are those of the search of all queries.
+/// strategy file up to its limit and the posts of its failed `Close`, each once, or without the limit
+/// the one request and no post; the error and the exit status are those of the search of all queries.
+/// psiblast's tables write such a title, so its run is refused in the pairwise reports alone.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_run_that_both_searches_refuse_keeps_the_posts_of_its_failed_write() {
@@ -1470,21 +1476,29 @@ fn a_run_that_both_searches_refuse_keeps_the_posts_of_its_failed_write() {
     let directory = dir.join("out");
     let strategy = directory.join("strategy.asn");
     let extra = ["-export_search_strategy", strategy.to_str().unwrap()];
-    for outfmt in ["0", "6"] {
+    for (program, outfmt, limit) in [
+        ("blastp", "0", 100),
+        ("blastp", "6", 100),
+        ("blastp", "0", 1_000_000),
+        ("psiblast", "0", 100),
+        ("psiblast", "1", 100),
+        ("psiblast", "0", 1_000_000),
+    ] {
         let extra = [&["-outfmt", outfmt][..], &extra].concat();
         let run = |vars| {
             let database = database.to_str().unwrap();
             run_at_size_limit(
                 &directory,
-                100,
-                ("blastp", &query),
+                limit,
+                (program, &query),
                 database,
                 &[vars],
                 &extra,
             )
         };
         let (reference, blocks) = (run(SWITCH_OFF), run(("LOSAT_X_BPQBLOCK", "1")));
-        assert_eq!((reference.0, blocks.0), (Some(1), Some(1)), "{}", blocks.1);
+        let case = format!("{program} outfmt {outfmt} limit {limit}: {}", blocks.1);
+        assert_eq!((reference.0, blocks.0), (Some(1), Some(1)), "{case}");
         assert!(
             reference.1.contains("title of punctuation"),
             "{}",
@@ -1492,8 +1506,14 @@ fn a_run_that_both_searches_refuse_keeps_the_posts_of_its_failed_write() {
         );
         assert_eq!(reference.1.lines().count(), 1, "{}", reference.1);
         let posts = blocks.1.strip_suffix(&reference.1).expect("the refusal");
-        assert_eq!(posts.lines().count(), 4, "outfmt {outfmt}: {posts}");
-        assert!(posts.contains("Cannot close serializing output stream"));
-        assert_eq!(blocks.3[0].1.len(), 100, "outfmt {outfmt}");
+        if limit == 100 {
+            assert_eq!(posts.lines().count(), 4, "{case}");
+            assert!(posts.contains("Cannot close serializing output stream"));
+            assert_eq!(blocks.3[0].1.len(), 100, "{case}");
+        } else {
+            assert_eq!(posts, "", "{case}");
+            let requests = String::from_utf8_lossy(&blocks.3[0].1);
+            assert_eq!(requests.matches("Blast4-request").count(), 1, "{case}");
+        }
     }
 }

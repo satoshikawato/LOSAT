@@ -1529,6 +1529,8 @@ fn the_join_runs_where_the_rule_holds() {
             ));
         }
     }
+    // Gathered before the test fails, so that one run shows every case.
+    let mut wrong = Vec::new();
     for (call, sides, label, vars, entry) in &calls {
         for switch in [None, Some("0")] {
             let reach = Reach::new(&format!("psiarch-{call}{entry}"));
@@ -1540,17 +1542,20 @@ fn the_join_runs_where_the_rule_holds() {
                 (REACH_ENTRY, entry),
             ]);
             Child::run(&format!("reach_{call}{entry}"), "child_reach", switch, &env);
-            assert_eq!(
-                reach.sides(SWITCH),
-                if switch.is_some() {
-                    (false, false)
-                } else {
-                    *sides
-                },
-                "{call} ({entry}), LOSAT_X_PSIARCH={switch:?}"
-            );
+            let expected = if switch.is_some() {
+                (false, false)
+            } else {
+                *sides
+            };
+            let found = reach.sides(SWITCH);
+            if found != expected {
+                wrong.push(format!(
+                    "{call} ({entry}), LOSAT_X_PSIARCH={switch:?}: {found:?}, not {expected:?}"
+                ));
+            }
         }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 // The archive of a search of rounds shares the search of the format before it and writes the bytes
@@ -1647,13 +1652,12 @@ fn the_archive_of_rounds_writes_the_bytes_of_its_own_run() {
                         );
                     }
                 }
-                // Where the archive runs alone again, its own PSSM files are of its own reads, so a
-                // run of it that wrote them after the search would change the call's files.
+                // Each PSSM is made of the sequences that were hit, in the archive's own run too, so
+                // its files are those of the first format's run.
                 let archive = files(&joined, "alone");
                 assert!(!archive.is_empty(), "{context}: the archive's PSSM files");
-                assert_eq!(
-                    archive != files(&joined, "alone0"),
-                    case.reach.1,
+                assert!(
+                    archive == files(&joined, "alone0"),
                     "{context}: the archive's own run writes other PSSM files"
                 );
             }

@@ -18,9 +18,11 @@ are errors, and a conversion needs no edit besides the file.
 2. `LOSAT/src/utils/random_tests.rs` (`crate::utils::random_tests::Random`) is the one generator of
 pseudorandom numbers of the unit tests. A file of unit tests below `LOSAT/src/` (`*_tests.rs`,
 `tests.rs`, `tests_*.rs`, or a file in a directory of such a name) fails here when it holds more
-steps of a generator than in the base commit: a xorshift (a state xored with itself shifted left by 13
-or 25), a linear congruential step (a state times one of the usual multipliers plus a constant) or
-SplitMix64's multiplier. Generators that the base has may stay, for example one of 32 bits.
+steps of a generator than in the base commit (the same path, or the path it was renamed from). Counted
+are the spellings that the repository has had: a xorshift (`x ^= x << 13` or `25`, `x = x ^ (x << 13)`),
+a linear congruential step (`.wrapping_mul(M).wrapping_add(number)`, M one of the usual multipliers) and
+SplitMix64's (`>> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9)`). A generator that the base commit has may
+stay where it is.
 
   python3 -I LOSAT/tests/check_support_module.py --root . --base "$(git merge-base HEAD origin/dev)"
 
@@ -51,17 +53,19 @@ UNIT_TESTS = re.compile(r"(?:^|/)(?:tests|tests_\w+|\w+_tests)(?:\.rs$|/)")
 MULTIPLIER = "(?:6364136223846793005|0x5851f42d4c957f2d|1103515245|0x41c64e6d|1664525|0x19660d|22695477|69069)"
 NUMBER_TYPE = "(?:_?[ui](?:32|64))?"
 GENERATOR_STEP = re.compile(
-    rf"(?P<x>[*\w.]+)\^=\(?(?P=x)<<(?:13|25)\b"
-    rf"|(?P<y>[*\w.]+)=(?P=y)\^\((?P=y)<<(?:13|25)\)"
+    rf"(?<![*\w.])(?P<x>[*\w.]+)\^=\(?(?P=x)<<(?:13|25)\b"
+    rf"|(?<![*\w.])(?P<y>[*\w.]+)=(?P=y)\^\((?P=y)<<(?:13|25)\)"
     rf"|wrapping_mul\({MULTIPLIER}{NUMBER_TYPE}\)\.wrapping_add\(\d\w*\)"
-    rf"|0xbf58476d1ce4e5b9", re.IGNORECASE)
+    rf"|>>30\)+\.wrapping_mul\(0xbf58476d1ce4e5b9", re.IGNORECASE)
+COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
 
 
 def generator_steps(text: str) -> int:
     """The steps of generators of pseudorandom numbers in the Rust source (comments do not count)."""
-    code = re.sub(r"//[^\n]*", "", text)
-    # `1_103_515_245` is 1103515245 and a chain of calls over several lines is one expression.
-    return len(GENERATOR_STEP.findall(re.sub(r"(?<=[\da-fA-F])_(?=[\da-fA-F])", "", re.sub(r"\s+", "", code))))
+    # A chain of calls over several lines is one expression; a blank stays only between two words.
+    code = re.sub(r"(?<!\w)\s+|\s+(?!\w)", "", COMMENT.sub(" ", text))
+    # `1_103_515_245` is 1103515245.
+    return len(GENERATOR_STEP.findall(re.sub(r"(?<=[\da-fA-F])_(?=[\da-fA-F])", "", code)))
 
 
 def unit_tests(path: str) -> bool:
@@ -140,11 +144,12 @@ def generators(root: Path, base: str, problems: list[str]) -> int:
             steps[path] = count
     if not steps:
         return 0
-    before = {path: generator_steps(text) for path, text in base_texts(root, base, SOURCE_FILES).items() if unit_tests(path)}
+    before = base_texts(root, base, SOURCE_FILES)
     moved = renamed_from(root, base, SOURCE_FILES)
     for path, count in steps.items():
-        if count > before.get(path, before.get(moved.get(path, ""), 0)):
-            problems.append(f"{path}: has a generator of pseudorandom numbers that it did not have in the base commit. Use "
+        if count > generator_steps(before.get(path, before.get(moved.get(path, ""), ""))):
+            problems.append(f"{path}: has a generator of pseudorandom numbers that it did not have in the base commit (one "
+                            "that came from another file is converted with the move). Use "
                             "`crate::utils::random_tests::Random` (`Random::xorshift(seed)`, `xorshift_star`, `lcg`, "
                             f"`splitmix`; `next`, `below`, `between`, `unit`, `pick`, `picks`), {RANDOM}.")
     return len(steps)

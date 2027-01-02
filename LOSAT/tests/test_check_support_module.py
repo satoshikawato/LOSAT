@@ -109,14 +109,17 @@ class SupportModuleTests(unittest.TestCase):
             "state = state\n    .wrapping_mul(6_364_136_223_846_793_005)\n    .wrapping_add(1);\n",
             "s = s.wrapping_mul(1103515245).wrapping_add(12_345);\n",
             "s = s.wrapping_mul(1_664_525_u32).wrapping_add(1_013_904_223);\n",
+            *(f"s = s.wrapping_mul({m}).wrapping_add(1);\n"
+              for m in ("0x5851_F42D_4C95_7F2D", "0x41C6_4E6D", "0x19660D", "22_695_477", "69_069")),
             "z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);\n")
         for text in spellings:
-            for name in ("src/a/new_tests.rs", "src/a/tests.rs", "src/a/tests_b.rs", "src/b_tests/case.rs"):
-                repo = self.make({"src/a/old_tests.rs": SHARED})
-                repo.write({name: text})
-                result = repo.check()
-                self.assertEqual(result.returncode, 1, (name, text))
-                self.assertIn(f"LOSAT/{name}: has a generator", result.stderr)
+            repo = self.make({"src/a/old_tests.rs": SHARED})
+            names = ("src/a/new_tests.rs", "src/a/tests.rs", "src/a/tests_b.rs", "src/b_tests/case.rs")
+            repo.write(dict.fromkeys(names, text))
+            result = repo.check()
+            self.assertEqual(result.returncode, 1, text)
+            for name in names:
+                self.assertIn(f"LOSAT/{name}: has a generator", result.stderr, text)
 
     def test_a_generator_of_the_base_stays_and_a_second_one_fails(self) -> None:
         repo = self.make({"src/a_tests.rs": XORSHIFT, "src/b_tests.rs": XORSHIFT})
@@ -130,8 +133,9 @@ class SupportModuleTests(unittest.TestCase):
 
     def test_hashes_comments_product_code_and_the_owner_are_no_generators(self) -> None:
         repo = self.make({"src/a_tests.rs": SHARED})
-        repo.write({"src/a_tests.rs": "// s ^= s << 13;\nlet h = h.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(x);\n"
-                                      "mask ^= other << 13;\nlet k = (w << 13) | 1;\n",
+        repo.write({"src/a_tests.rs": "// s ^= s << 13;\n/* s ^= s\n << 13; */\nlet h = h.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(x);\n"
+                                      "mask ^= other << 13;\nmask ^= k << 13;\nself.state ^= state << 13;\n"
+                                      "let r = Random::xorshift(0xBF58_476D_1CE4_E5B9);\nlet k = (w << 13) | 1;\n",
                     "src/product.rs": XORSHIFT, "src/utils/random_tests.rs": XORSHIFT})
         result = repo.check()
         self.assertEqual(result.returncode, 0, result.stderr)

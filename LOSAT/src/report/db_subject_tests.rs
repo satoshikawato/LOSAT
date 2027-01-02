@@ -6785,3 +6785,41 @@ fn own_records_of_matching_ids_are_two_hits() {
         own[0].as_deref().unwrap()
     ));
 }
+
+/// The ids that the tabular formats show for a subject Bioseq of a search strategy (NCBI BLAST+
+/// 2.17.0, probe STRATID of line WPUB, 2027-01-02, `-outfmt "6 sseqid sacc sallseqid"` of imports
+/// without `-parse_deflines`): a local id gives way to the title's first word (`s_ReplaceLocalId`),
+/// also beside other ids, and stays without a title; no other id does. With `-parse_deflines`
+/// every id stays.
+#[test]
+fn a_strategy_subjects_local_id_is_its_titles_first_word_in_the_tables() {
+    let shown = |ids: &str, title: &[u8], titled: bool| {
+        let ids = crate::seqid::parse::parse_ids(ids.as_bytes(), 0, &mut |_| {})
+            .unwrap()
+            .into_iter()
+            .map(Option::unwrap)
+            .collect();
+        let mut ids = believed(ids);
+        ids.titled = titled;
+        let subject = ParsedSubject::of_record(&ids, title);
+        let [id, accession, _] = subject.tabular_ids(true).unwrap().unwrap();
+        let all = subject.all_tabular_ids(true).unwrap();
+        assert!(!all.failed);
+        let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).unwrap();
+        [
+            text(&id),
+            text(&accession),
+            all.ids.iter().map(|ids| text(&ids.id)).collect(),
+        ]
+    };
+    assert_eq!(shown("lcl|x", b"my title", false), ["x"; 3]);
+    assert_eq!(shown("lcl|x", b"my title", true), ["my"; 3]);
+    assert_eq!(shown("lcl|x", b"", true), ["x"; 3]);
+    for titled in [false, true] {
+        assert_eq!(
+            shown("gb|AB000001.1|", b"my title", titled),
+            ["gb|AB000001.1|", "AB000001", "gb|AB000001.1|"],
+            "{titled}"
+        );
+    }
+}

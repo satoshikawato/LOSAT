@@ -41,22 +41,23 @@ pub fn subject_name(id: &crate::seqid::ParsedSeqId) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// The `subjects` strings of the records `records` (their ids under `-parse_deflines`): the
-/// `subject_name` of each record's best id; `None` for records read without the option.
+/// The `subjects` strings of the `-subject` records whose Seq-ids are `records`
+/// (`FastaRecord::believed`), in their order: the `subject_name` of each record's best id, and
+/// `Subject_<its place>` of a record without ids, which a search strategy's subjects have beside
+/// records with ids (`believed::StrategySubjects`). `None` where no record has ids: every string is
+/// then `Subject_N`.
 pub fn subject_names<'a>(
-    mut records: impl Iterator<
-        Item = Option<&'a crate::blastinput::fasta_reader::believed::BelievedIds>,
-    >,
+    records: impl Iterator<Item = Option<&'a crate::blastinput::fasta_reader::believed::BelievedIds>>
+        + Clone,
 ) -> Option<std::sync::Arc<[String]>> {
-    let first = records.next()?;
-    let first = first?;
-    let name =
-        |ids: &crate::blastinput::fasta_reader::believed::BelievedIds| subject_name(&ids.best);
-    let mut names = vec![name(first)];
-    for ids in records {
-        names.push(ids.map_or_else(String::new, name));
-    }
-    Some(names.into())
+    records.clone().flatten().next()?;
+    let names = records.enumerate().map(|(place, ids)| {
+        ids.map_or_else(
+            || format!("Subject_{}", place + 1),
+            |ids| subject_name(&ids.best),
+        )
+    });
+    Some(names.collect())
 }
 
 /// The values of an XML2 document that outfmt 5 does not have (`s_SetBlastXMLParameters`,
@@ -64,7 +65,7 @@ pub fn subject_names<'a>(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Xml2Run {
     pub target: Xml2Target,
-    /// The `subjects` strings of `-subject` records whose ids `-parse_deflines` read
+    /// The `subjects` strings of `-subject` records of which one or more have Seq-ids
     /// (`subject_names`); `None`: `Subject_N`.
     pub subject_names: Option<std::sync::Arc<[String]>>,
     /// Whether the search is gapped: `gap-open` and `gap-extend` are written only then (not

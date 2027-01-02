@@ -3952,3 +3952,31 @@ fn the_json_streams_stack_is_rebuilt_from_bytes_handed_on_one_at_a_time() {
     }
     assert_eq!(enc.take_thrown(), Some(want));
 }
+
+/// The `subjects` strings of records of which some have ids (a search strategy's subjects without
+/// `-parse_deflines`): each record without ids has `Subject_N` of its place, whichever comes first
+/// (review 2 B1 of PR #2767; NCBI BLAST+ 2.17.0, rows `I.*.sub_mixed.f15`).
+#[test]
+fn a_record_without_ids_beside_others_is_named_by_its_place() {
+    use crate::blastinput::fasta_reader::believed::BelievedIds;
+    use crate::report::archive::bioseq::SeqLocStrand;
+    use crate::seqid::model::{ObjectId, ParsedSeqId};
+    let own = BelievedIds::new(
+        vec![ParsedSeqId::Local(ObjectId::Str(b"s2".to_vec()))],
+        SeqLocStrand::Both,
+    );
+    let names = |records: &[Option<&BelievedIds>]| {
+        subject_names(records.iter().copied()).map(|names| names.to_vec())
+    };
+    let some = |names: [&str; 3]| Some(names.map(str::to_string).to_vec());
+    assert_eq!(
+        names(&[None, Some(&own), None]),
+        some(["Subject_1", "s2", "Subject_3"])
+    );
+    assert_eq!(
+        names(&[Some(&own), None, None]),
+        some(["s2", "Subject_2", "Subject_3"])
+    );
+    assert_eq!(names(&[None, None]), None);
+    assert_eq!(names(&[]), None);
+}

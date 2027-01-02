@@ -283,6 +283,12 @@ fn refused_batch_setup_error(
 }
 
 impl TblastnArgs {
+    /// `ImportRun::subject_ids_read` of the run.
+    fn subject_ids_read(&self) -> bool {
+        use crate::report::archive::read::import::ImportRun;
+        ImportRun::subject_ids_read(self.import.as_ref(), self.parse_deflines)
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:288-301:
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411-1458:
     // PrintOneResultSet dispatches the complete result to outfmt 0/6/7.
@@ -339,6 +345,7 @@ impl TblastnArgs {
         use crate::blastinput::fasta_reader::{FastaInputSource, ReaderConfig};
         use crate::blastinput::input_files;
         use crate::blastinput::seq_range;
+        use crate::report::archive::read::import::ImportRun;
         let mut args = self;
         // An `-import_search_strategy` was imported by the caller (`import::apply`), before the
         // run. The ids of the `-subject` records and of the queries that the readers read, one
@@ -484,8 +491,7 @@ impl TblastnArgs {
             // read without a message and reported when the formatter sets up the subjects
             // (`before_prolog`).
             let config = ReaderConfig::subject("TBLASTN", false, settings.data_loaders)
-                .with_record_files(crate::api::input::RecordFiles::new(archive.is_some(), args.strategy.is_some()))
-                .with_parse_deflines(args.parse_deflines);
+                .with_record_files(crate::api::input::RecordFiles::new(archive.is_some(), args.strategy.is_some()));
             // EXPERIMENT (LOSAT_X_TBNSTORE): each record's letters packed as it is read
             // (`x_read_subject_stores`), with a subject range after the record is cut to its
             // interval (the record `cut_subjects` makes).
@@ -511,14 +517,24 @@ impl TblastnArgs {
                     && args.strategy.is_none();
                 match subject_input {
                     Input::File(file) => read_subject_input(
-                        FastaInputSource::from_file(file, config),
+                        ImportRun::subject_source(
+                            args.import.as_ref(),
+                            args.parse_deflines,
+                            config,
+                            |config| FastaInputSource::from_file(file, config),
+                        ),
                         &args,
                         subject_range.as_ref(),
                         x_packed,
                         &mut warn,
                     )?,
                     Input::Bytes(bytes) => read_subject_input(
-                        FastaInputSource::from_bytes(bytes, config),
+                        ImportRun::subject_source(
+                            args.import.as_ref(),
+                            args.parse_deflines,
+                            config,
+                            |config| FastaInputSource::from_bytes(bytes, config),
+                        ),
                         &args,
                         subject_range.as_ref(),
                         x_packed,
@@ -2062,7 +2078,7 @@ fn posts_from_failed<T>(
     from_failed
 }
 
-/// LOSAT's refusals of the `-subject` records whose ids `-parse_deflines` read
+/// LOSAT's refusals of the `-subject` records with ids of their own
 /// (`records_parsed`, by subject index) in outfmt 0 to 4, each such format's (`FormatRefusal`).
 fn refuse_parsed_records(
     records_parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
@@ -3264,9 +3280,9 @@ fn search(
             is_html: args.html,
             title_decodes: super::database::title_decodes(database, reported.as_ref()),
         };
-        // The records of a subject set whose ids `-parse_deflines` read, by subject index, each its
-        // own hit whatever its id.
-        let records_parsed = if args.parse_deflines && reported.is_none() {
+        // The records of a subject set with ids of their own, by subject index, each its own hit
+        // whatever its id.
+        let records_parsed = if args.subject_ids_read() && reported.is_none() {
             crate::report::db_subject::own_records(crate::report::db_subject::parsed_records(
                 subjects
                     .iter()

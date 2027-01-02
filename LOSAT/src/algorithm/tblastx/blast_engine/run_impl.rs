@@ -1147,14 +1147,13 @@ fn read_subject_set(
     // record stops the reading there (`read_subjects`). Records without residues (and
     // intervals without letters) are read without a message and reported when the search
     // is set up (`make_formatter`).
-    let mut subject_source = FastaInputSource::from_file(
-        subject_file,
-        ReaderConfig::subject(args.app().name(), false, settings.data_loaders)
-            .with_record_files(crate::api::input::RecordFiles::new(
-                args.archive.is_some(),
-                args.strategy.is_some(),
-            ))
-            .with_parse_deflines(args.parse_deflines),
+    let mut subject_source = crate::report::archive::read::import::ImportRun::subject_source(
+        args.import.as_ref(),
+        args.parse_deflines,
+        ReaderConfig::subject(args.app().name(), false, settings.data_loaders).with_record_files(
+            crate::api::input::RecordFiles::new(args.archive.is_some(), args.strategy.is_some()),
+        ),
+        |config| FastaInputSource::from_file(subject_file, config),
     );
     subject_source.set_id_scope(args.id_scope.clone());
     // Diagnostic (LOSAT_TIMING): the subject FASTA for the common line (utils/xtiming.rs); with
@@ -2680,8 +2679,12 @@ fn write_tblastx_outputs(
         .iter()
         .map(|format| report::output_format(format.outfmt))
         .collect();
-    // The records of a subject set whose ids `-parse_deflines` read, by subject index.
-    let records_parsed = if args.parse_deflines && run.database.is_none() {
+    // The records of a subject set with ids of their own, by subject index.
+    let records_parsed = if crate::report::archive::read::import::ImportRun::subject_ids_read(
+        args.import.as_ref(),
+        args.parse_deflines,
+    ) && run.database.is_none()
+    {
         crate::report::db_subject::own_records(crate::report::db_subject::parsed_records(
             run.subjects
                 .iter()

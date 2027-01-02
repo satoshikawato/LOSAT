@@ -486,6 +486,9 @@ pub(crate) struct FastaReader<R: Read, G = Doubled> {
         std::sync::Arc<crate::seqid::id_scope::IdScope>,
         Box<crate::seqid::id_scope::MarkPiece>,
     )>,
+    /// The ids of the records where they are the subject Bioseqs of a search strategy
+    /// (`FastaInputSource::set_strategy_subjects`).
+    strategy_subjects: Option<std::sync::Arc<super::believed::StrategySubjects>>,
     /// The defline of the record, as written, when its ids are too, for the mark of a query record
     /// and of a record of the search's `IdScope` (`add_to_id_scope`; records without a mark have
     /// generated ids).
@@ -536,6 +539,7 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
             believed_molecule: None,
             believed_keys: super::believed::SeenIdSet::default(),
             id_scope: None,
+            strategy_subjects: None,
             believed_written: Vec::new(),
             defline: Vec::new(),
             bad_positions: Vec::new(),
@@ -565,6 +569,14 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
         id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
     ) {
         self.id_scope = id_scope.map(|scope| (scope, Box::new([0; 4096])));
+    }
+
+    /// The ids of the records (`FastaInputSource::set_strategy_subjects`).
+    pub(crate) fn set_strategy_subjects(
+        &mut self,
+        subjects: Option<std::sync::Arc<super::believed::StrategySubjects>>,
+    ) {
+        self.strategy_subjects = subjects;
     }
 
     /// EXPERIMENT (LOSAT_X_BNQPACK): pack the letters of the nucleotide records read from now on.
@@ -719,6 +731,8 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
                 } else if need_defline {
                     let parsed = if self.config.parse_deflines {
                         self.parse_believed_def_line(next_line, warn)
+                    } else if self.strategy_subjects.is_some() {
+                        self.parse_strategy_def_line(next_line)
                     } else {
                         self.parse_def_line(next_line);
                         Ok(())
@@ -798,8 +812,7 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
     /// (a generated local id for none, and for a word with a range), and the title after it.
     fn parse_believed_def_line(&mut self, defline: &[u8], warn: Warn<'_>) -> Result<(), ReadError> {
         use super::believed::{
-            duplicate_id, generated_ids, named_molecule, parse_believed_defline, refused_id,
-            BelievedIds,
+            generated_ids, named_molecule, parse_believed_defline, UNDER_PARSE_DEFLINES,
         };
         self.titles.clear();
         if self.config.keep_defline {
@@ -848,37 +861,94 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
         } else {
             parsed.ids
         };
-        // Two queries with one id are the scopes' of the query batches (`QueryScopes`), which
-        // NCBI's formatter empties after each batch against a database.
-        let refusal = refused_id(
-            &ids,
-            self.config.role,
-            "-parse_deflines",
-            self.config.program,
-        )
-        .or_else(|| {
-            (self.config.role != "query")
-                .then(|| {
-                    duplicate_id(
-                        &ids,
-                        &mut self.believed_keys,
-                        self.config.role,
-                        self.config.program,
-                        self.config.program,
-                    )
-                })
+        self.check_ids(&ids, UNDER_PARSE_DEFLINES)?;
+        self.set_believed(ids, |believed| {
+            believed.written_ids = written_ids && !believed.subject_local();
+            believed.hist = hist;
+        });
+        Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:354-367
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:786-789
+    /// The definition line of a subject Bioseq of a search strategy (`strategy_subjects`): the ids
+    /// are the Bioseq's, which the import gives beside the text by the records' places; of the line
+    /// the reader takes the title alone. They name no molecule: the letters are the Bioseq's, not a
+    /// file's for `CFastaReader::xSetSeqMol` to read.
+    fn parse_strategy_def_line(&mut self, defline: &[u8]) -> Result<(), ReadError> {
+        use super::believed::UNDER_PARSE_DEFLINES;
+        // The number of the record's generated id is its place: no record but a strategy's Bioseqs
+        // is in the text, and each takes one number.
+        let place = (self.id_counter - 1) as usize;
+        let generated = self.generate_id();
+        let Some(subjects) = self.strategy_subjects.as_deref() else {
+            unreachable!("read_fasta_seq asks for them");
+        };
+        let parse_deflines = subjects.parse_deflines();
+        let of_record = subjects.ids_at(place, &generated);
+        self.titles.clear();
+        if self.config.keep_defline {
+            self.defline.clear();
+            self.defline.extend_from_slice(defline);
+        }
+        if let Some(text) = title_from(defline, of_record.title_at) {
+            self.titles.push(LineText {
+                text: text.to_vec(),
+            });
+        }
+        self.believed_written.clear();
+        if self.id_scope.is_some() {
+            self.believed_written.extend_from_slice(defline);
+        }
+        self.check_ids(
+            &of_record.ids,
+            if parse_deflines {
+                UNDER_PARSE_DEFLINES
+            } else {
+                ""
+            },
+        )?;
+        if of_record.shown {
+            self.set_believed(of_record.ids, |believed| {
+                believed.written_ids = !believed.subject_local();
+                believed.titled = !parse_deflines;
+            });
+        } else {
+            self.local_id = Some(generated);
+        }
+        Ok(())
+    }
+
+    /// LOSAT's refusals of the ids `ids` of a record (`refused_id`; of a subject, `duplicate_id`,
+    /// whose words name where they come from with `origin`). Two queries with one id are the scopes'
+    /// of the query batches (`QueryScopes`), which NCBI's formatter empties after each batch against a
+    /// database.
+    fn check_ids(
+        &mut self,
+        ids: &[crate::seqid::model::ParsedSeqId],
+        origin: &str,
+    ) -> Result<(), ReadError> {
+        use super::believed::{duplicate_id, refused_id};
+        let (role, program) = (self.config.role, self.config.program);
+        let refusal = refused_id(ids, role, "-parse_deflines", program).or_else(|| {
+            (role != "query")
+                .then(|| duplicate_id(ids, &mut self.believed_keys, role, origin, program, program))
                 .flatten()
         });
-        if let Some(refusal) = refusal {
-            return Err(ReadError::Unsupported(refusal));
-        }
-        let mut believed =
-            BelievedIds::new(ids, self.config.strand).with_named_molecule(self.believed_molecule);
-        believed.written_ids = written_ids && !believed.subject_local();
-        believed.hist = hist;
+        refusal.map_or(Ok(()), |refusal| Err(ReadError::Unsupported(refusal)))
+    }
+
+    /// Gives the record the ids `ids`, with what `also` sets of them.
+    fn set_believed(
+        &mut self,
+        ids: Vec<crate::seqid::model::ParsedSeqId>,
+        also: impl FnOnce(&mut super::believed::BelievedIds),
+    ) {
+        let mut believed = super::believed::BelievedIds::new(ids, self.config.strand)
+            .with_named_molecule(self.believed_molecule);
+        also(&mut believed);
         self.local_id = Some(believed.bare_id());
         self.believed = Some(std::sync::Arc::new(believed));
-        Ok(())
     }
 
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta_reader_utils.cpp:466-483
@@ -1283,7 +1353,9 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:2018-2043
     /// The long-title and modifier warnings are ignored problems.
     fn parse_title(&mut self, title: LineText, warn: Warn<'_>) -> Result<(), ReadError> {
-        self.create_warnings_for_seq_data_in_title(&title.text, warn)?;
+        if !self.config.of_bioseqs {
+            self.create_warnings_for_seq_data_in_title(&title.text, warn)?;
+        }
         // `TruncateSpacesInPlace` (`eTrunc_Both`) on the title's own bytes.
         let mut text = title.text;
         text.truncate(truncate_spaces_end(&text).len());

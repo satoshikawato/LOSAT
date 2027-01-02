@@ -710,6 +710,8 @@ pub struct ResolvedBlastpArgs {
     pub subject: PathBuf,
     /// `-parse_deflines`, for the reports of the `-subject` records whose ids it read.
     pub parse_deflines: bool,
+    /// Whether the ids of the `-subject` records are read (`ImportRun::subject_ids_read`).
+    pub(crate) subject_ids_read: bool,
     /// `-show_gis`, for the same reports.
     pub show_gis: bool,
     /// The `-html` links of the outfmt 0 to 4 reports (`blastinput::app::html_links`); None
@@ -1801,6 +1803,10 @@ impl BlastpArgs {
             query: self.query.clone(),
             subject: self.subject.clone().unwrap_or_default(),
             parse_deflines: self.parse_deflines,
+            subject_ids_read: crate::report::archive::read::import::ImportRun::subject_ids_read(
+                self.import.as_ref(),
+                self.parse_deflines,
+            ),
             show_gis: self.show_gis,
             html,
             is_html: self.html,

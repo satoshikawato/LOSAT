@@ -608,7 +608,7 @@ fn nested_item(pool: &SearchPool<'_>, works: &[u64], form: usize) -> u64 {
                 .map(|index| {
                     ahead.announce(index, works.len(), |_| true);
                     ahead
-                        .take(index, &mut (), &compute)
+                        .take_or(index, &mut (), &compute, || false)
                         .unwrap_or_else(|| compute(index, &mut ()))
                 })
                 .collect();
@@ -690,6 +690,7 @@ fn runs_nested_in_a_pass_with_look_ahead_helpers_do_not_hang() {
                         items.len(),
                         4,
                         true,
+                        None,
                         &|| (),
                         &|_: &mut (), item: usize| {
                             let (works, form) = &items[item];

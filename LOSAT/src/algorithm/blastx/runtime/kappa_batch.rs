@@ -466,9 +466,7 @@ impl Runtime<'_> {
         };
         #[cfg(feature = "parallel")]
         let x_guard = match (&x_board, &x_ahead) {
-            (Some(board), Some(ahead)) => {
-                Some(board.register(std::sync::Arc::clone(ahead) as _, &x_step))
-            }
+            (Some(board), Some(ahead)) => Some(board.register(&**ahead, &x_step)),
             _ => None,
         };
         // No NCBI counterpart: counters of speculative results used and matches redone in

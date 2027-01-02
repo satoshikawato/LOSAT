@@ -106,7 +106,7 @@ pub(crate) use mask::MaskChoice;
 pub use mask::{BlockMasks, MaskAlgorithm, MaskAlgorithms, MaskBlock, MaskRanges, NameMaskError};
 pub use volume::{loader_end, loader_slices, na8_runs_descend, na8_slice_codes};
 pub(crate) use volume::{
-    ncbi_nucleotide_length, ncbi_protein_length, ncbi_whole_bytes, XPooledBlock,
+    ncbi_nucleotide_length, ncbi_protein_length, ncbi_whole_bytes, XPooledBlock, XStoredLetters,
 };
 pub use volume::{
     AmbiguityReach, AmbiguityRun, BasePieces, CheckedBlock, NucleotideAmbiguity, RebuildDna,

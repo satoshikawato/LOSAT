@@ -1,0 +1,112 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set.
+           3 sequences; 309 total letters
+
+
+
+Query= lcl|q1 query one
+
+Length=309
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+Query_1 subject alpha                                                 147     3e-52
+s3 subject gamma                                                      140     1e-49
+Query_2 subject beta                                                  139     5e-49
+
+
+
+For reading frame +1 of query sequence:
+
+Query_1  1    MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMsspssssspp  180
+Query_1  1         .......................................................  55
+s3       1    .............................................-----..........  55
+Query_2  1              ........................................----------  40
+Query_2  94   ....................                                          113
+
+Query_1  181  ssspsssssspssKYEFSSDIHPWICWIPKEQQTPGWWKTDTL  309
+Query_1  56   ...........................................  98
+s3       56   ...........................................  98
+Query_2  41   -------------..............................  70
+
+For reading frame -2 of query sequence:
+
+Query_1  257  QIHGWI  240
+Query_1  75   D..P..  80
+s3       75   D..P..  80
+Query_2  47   D..P..  52
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 21675
+
+
+Query= lcl|q2 query two
+
+Length=249
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+Query_2 subject beta                                                  132     2e-46
+Query_1 subject alpha                                                 115     4e-40
+s3 subject gamma                                                      103     2e-35
+
+
+
+For reading frame +1 of query sequence:
+
+Query_2  1    DPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPWICWIPKEQQTPGWWKTDTL  180
+Query_2  11   ............................................................  70
+Query_1  16   ............................................................  98
+                                            \                             
+                                            |                             
+                      SSPSSSSSPPSSSPSSSSSSPSS
+s3       21   .........................SSPSS..............................  98
+                                            \                             
+                                            |                             
+                           SSSPPSSSPSSSSSSPSS
+
+For reading frame -2 of query sequence:
+
+Query_2  128  QIHGWI  111
+Query_2  47   D..P..  52
+Query_1  75   D..P..  80
+s3       75   D..P..  80
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 17487
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 309
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

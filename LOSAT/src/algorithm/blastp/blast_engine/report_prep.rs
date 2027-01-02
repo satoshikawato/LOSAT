@@ -5478,7 +5478,7 @@ pub(super) fn report_values<'a>(
     // PHI-BLAST's split (`FormatReads::add_run_reads`, from the readings that `report_values`
     // keeps), a pairwise report's by `pairwise_read_order`. None where the run's reads cannot be
     // refused (`BlastpReports::records_reads`).
-    let mut record_reads = (args.parse_deflines
+    let mut record_reads = (args.subject_ids_read
         && listed_titles.is_none()
         && setup.reports.records_reads())
     .then(|| {

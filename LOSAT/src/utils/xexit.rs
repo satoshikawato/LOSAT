@@ -75,6 +75,7 @@ pub(crate) fn write() {
     crate::algorithm::blastn::blast_engine::x_query_prep_par_print_summary();
     crate::algorithm::blastn::blast_engine::x_qgroup_par_print_summary();
     crate::algorithm::blastn::blast_engine::x_bn_sort_print_summary();
+    crate::algorithm::blastn::blast_engine::x_bnunits_print_summary();
     crate::algorithm::blastn::blast_engine::x_diag_spec_print_summary();
     crate::algorithm::blastn::blast_engine::x_bn_read_print_summary();
     crate::algorithm::blastn::blast_engine::x_diag_lv_print_summary();

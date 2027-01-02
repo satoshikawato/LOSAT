@@ -185,14 +185,16 @@ fn imports_equal_ncbis() {
 
 /// F2-Q1 (Owner 2026-11-20 "Q1=C"): with the strategy's subjects, `-num_threads` 2, 4 and 8
 /// write NCBI's `-num_threads 1` bytes in each program (NCBI prints each alignment once per
-/// thread, or aborts), also where blastn runs a TBLASTX strategy.
+/// thread, or aborts), also where the subjects have ids of their own (`sub_ids`) and where blastn
+/// runs a TBLASTX strategy.
 #[test]
 fn a_strategys_subjects_are_searched_once_at_any_thread_count() {
     let cases = cases();
     let names = ["blastn", "blastp", "blastx", "tblastn", "tblastx"]
-        .map(|program| format!("I.{program}.sub.alone"));
+        .map(|program| ["sub", "sub_ids"].map(|stem| format!("I.{program}.{stem}.alone")));
     for name in names
         .iter()
+        .flatten()
         .map(String::as_str)
         .chain(["C.blastn.from.tblastx.sub"])
     {
@@ -204,6 +206,144 @@ fn a_strategys_subjects_are_searched_once_at_any_thread_count() {
             check(case, Some(threads));
         }
     }
+}
+
+/// A strategy's subject named like the run's query in other letter case (`query_1`, which NCBI's
+/// scope takes for the query's id `Query_1` too) is listed as itself, as one named `Query_1` is (the
+/// rows `I.<program>.sub_query_id.*`, `PD-LOSAT-NCBI-DEFECTS.d/2767.md`).
+#[test]
+fn a_strategys_subject_named_like_the_query_in_other_case_is_listed_as_itself() {
+    let files = scratch("losat_import_query_case");
+    for program in ["blastn", "blastp", "blastx", "tblastn", "tblastx"] {
+        let mut case = cases()
+            .into_iter()
+            .find(|case| case.name == format!("I.{program}.sub_query_id.alone"))
+            .expect("the row");
+        let strategy = fixtures().join(format!("ss/{program}.sub_query_id.ss"));
+        let text = std::fs::read_to_string(strategy).expect("the strategy");
+        let (head, subjects) = text.split_at(text.find("subject sequences").expect("subjects"));
+        assert_eq!(
+            subjects.matches("Query_1").count(),
+            2,
+            "the id and the line"
+        );
+        let edited = files.join(format!("{program}.ss"));
+        let subjects = subjects.replace("Query_1", "query_1");
+        std::fs::write(&edited, format!("{head}{subjects}")).expect("the edited strategy");
+        let named = format!("{{ss}}/{program}.sub_query_id.ss");
+        for arg in case.args.iter_mut().filter(|arg| **arg == named) {
+            *arg = edited.to_str().expect("UTF-8 path").to_string();
+        }
+        let output = run(&case, None, None);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{program}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let expected = String::from_utf8(frozen(&case.out)).expect("UTF-8");
+        assert!(
+            expected.contains("\n>Query_1 subject"),
+            "{program}: {expected}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected.replace("Query_1", "query_1"),
+            "{program}"
+        );
+    }
+}
+
+/// Two subjects of a strategy whose ids match without being the same (`gb|X|` and `gb|X.1|`), one
+/// after the other in the hit list, are two hits, with and without `-parse_deflines`
+/// (`PD-LOSAT-NCBI-DEFECTS.d/2767.md`): the reports are those of the same strategy with an id that
+/// matches no other, put back.
+#[test]
+fn a_strategys_subjects_of_matching_ids_are_two_hits() {
+    let files = scratch("losat_import_matching_ids");
+    for (program, next) in [
+        ("blastn", "AB000002"),
+        ("blastp", "AB000002"),
+        ("blastx", "AB000002"),
+        ("tblastn", "AB000001"),
+        ("tblastx", "AB000001"),
+    ] {
+        let strategy = fixtures().join(format!("ss/{program}.sub_ids.ss"));
+        let text = std::fs::read_to_string(strategy).expect("the strategy");
+        assert_eq!(text.matches("local str \"s1\"").count(), 1, "{program}");
+        // A hit of a record with a GI has the GI as its id, which matches no accession.
+        assert_eq!(text.matches("gi 12,").count(), 1, "{program}");
+        let text = text.replace("gi 12,", "");
+        for (option, outfmt) in [("", "0"), ("", "5"), (" -parse_deflines", "0")] {
+            let report = |accession: &str| {
+                let edited = files.join(format!("{program}.{accession}.ss"));
+                let id = format!("genbank {{ accession \"{accession}\" }}");
+                std::fs::write(&edited, text.replace("local str \"s1\"", &id))
+                    .expect("the edited strategy");
+                let edited = edited.to_str().expect("UTF-8 path");
+                let args = format!("-import_search_strategy {edited} -outfmt {outfmt}{option}");
+                let case = Case {
+                    name: format!("{program}.{accession}"),
+                    program: program.to_string(),
+                    args: args.split(' ').map(str::to_string).collect(),
+                    rc: 0,
+                    out: "-".to_string(),
+                    err: "-".to_string(),
+                };
+                let output = run(&case, None, None);
+                let error = String::from_utf8_lossy(&output.stderr);
+                assert_eq!(output.status.code(), Some(0), "{args}: {error}");
+                String::from_utf8(output.stdout).expect("UTF-8")
+            };
+            let (matching, distinct) = (report(next), report("AB000009"));
+            let named = match outfmt {
+                "0" => "\n>AB000009 subject alpha",
+                _ => "<Hit_accession>AB000009</Hit_accession>",
+            };
+            assert!(distinct.contains(named), "{program} {outfmt}: {distinct}");
+            assert_eq!(
+                matching,
+                distinct.replace("AB000009", next),
+                "{program} -outfmt {outfmt}{option}"
+            );
+        }
+    }
+}
+
+/// The archive of a run whose strategy's subject is named like the query (the rows
+/// `I.<program>.sub_query_id.f11`) holds the record of each, and `blast_formatter` writes the
+/// search's table of it, with the subject's ids, title, length and identity
+/// (`PD-LOSAT-NCBI-DEFECTS.d/2577.md`, `2767.md`): LOSAT Web makes its formats from that archive.
+#[test]
+fn the_archive_of_a_strategys_subject_named_like_the_query_shows_the_subject() {
+    let files = scratch("losat_import_query_archive");
+    let cases = cases();
+    let mut failed = Vec::new();
+    for program in ["blastn", "blastp", "blastx", "tblastn", "tblastx"] {
+        let row = |kind: &str| {
+            let name = format!("I.{program}.sub_query_id.{kind}");
+            cases.iter().find(|case| case.name == name).expect("a row")
+        };
+        let archive = files.join(format!("{program}.asn"));
+        std::fs::write(&archive, frozen(&row("f11").out)).expect("the archive");
+        let case = row("f6ids");
+        // After `-import_search_strategy FILE`.
+        let output = losat()
+            .arg("blast_formatter")
+            .arg("-archive")
+            .arg(&archive)
+            .args(&case.args[2..])
+            .stdin(Stdio::null())
+            .output()
+            .expect("run losat");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let want = frozen(&case.out);
+        if output.status.code() != Some(0) || output.stdout != want {
+            let at = crate::outfmt11_blastx::first_difference(&output.stdout, &want);
+            failed.push(format!("{}: {:?} {stderr} {at}", case.name, output.status));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
 /// F2 fix 3 (R3-B2): the values of a hand-edited strategy outside the command line's ranges that

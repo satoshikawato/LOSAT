@@ -317,7 +317,7 @@ pub(crate) fn hsp_scores(
 pub(crate) enum ShownSubjects<'a> {
     Fasta {
         path: &'a Path,
-        /// The records whose ids `-parse_deflines` read (empty without the option).
+        /// The records with ids of their own (`ImportRun::subject_ids_read`; else empty).
         parsed: &'a RecordsParsed,
     },
     Database {
@@ -338,8 +338,8 @@ impl<'a> ShownSubjects<'a> {
         }
     }
 
-    /// The reported database sequences with parsed Seq-ids by rank, or the records whose ids
-    /// `-parse_deflines` read by index (empty without them).
+    /// The reported database sequences with parsed Seq-ids by rank, or the records with ids of
+    /// their own by index (empty without them).
     pub(crate) fn parsed_subjects(
         &self,
     ) -> &'a [Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>] {
@@ -383,9 +383,9 @@ impl<'a> ShownSubjects<'a> {
     }
 }
 
-/// The records of a subject set whose ids `-parse_deflines` read, by subject index: as subjects
+/// The records of a subject set with ids of their own, by subject index: as subjects
 /// (`db_subject::own_records`, each shown as itself alone), with what the tabular rows show of
-/// each (`None`: shown as a record without the option).
+/// each (`None`: shown as a record without such ids).
 #[derive(Default)]
 pub(crate) struct RecordsParsed {
     pub(crate) subjects: Vec<Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>>,

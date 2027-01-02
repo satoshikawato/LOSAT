@@ -6845,8 +6845,8 @@ Scheduling (each value computed by one thread with the original function; order 
   at that word and the next call resumes there, as NCBI's `s_BlastAaScanSubject`
   (`blast_aascan.c:75-127`) does, so every call returns NCBI's pairs and scan range (test
   `x_scan_bf_equals_ncbi_scan_on_random_subjects` against `s_blast_aa_scan_subject_one_range` on
-  random subjects, with offset arrays down to the longest chain). A backbone cell's hits are copied
-  as three pairs, so the offset array has three entries more. Before, `LOSAT_X_TBNSCANBF=0` scanned with the reference
+  random subjects, with offset arrays down to the longest chain). The hits of a cell of up to three
+  are written as four pairs (`LOSAT_X_TBXCELLCOPY`; three with `=0`), so the offset array has three entries more. Before, `LOSAT_X_TBNSCANBF=0` scanned with the reference
   loop; that call went from `x_scan_unit` (the loop stays in `tblastx/blast_aascan.rs` for the unit tests
   and the other programs). Tblastx and blastp keep their scans, and blastx scans
   this way always (BXSCANBF, graduated 2026-10-26). With `LOSAT_X_STATS=1` a line `[X_STATS] TBNSCANBF
@@ -7674,12 +7674,16 @@ Scheduling (each value computed by one thread with the original function; order 
   subject frame once with the batch's table: 0.99 (47.33 ->
   46.91 s). Joined the strict set on these timings (no case slower; Owner decision of 2026-10-17 that
   the branch-free scans of blastp / blastx / tblastx join the set once each shows no loss).
-- `LOSAT_X_TBXCELLCOPY=1` TBLASTX (speed; in the strict set from the pull request that added it, 2027-01-01, on by
-  default; `=0` turns it off; `tblastx/x_scan_bf.rs` `x_copy_block`): wherever a compacted group table of the unit
-  path is scanned (the tables of short queries; the reference frame loop's keep the full backbone and the copy of
-  `x_scan_one_range_bf`), at every word size and on every target. The scan branched, for every candidate word, on
-  whether the cell's hits are its own entries or a run of the overflow array, a branch that is hard to predict. Now
-  the hits of a block of 256 words are copied in two steps: the four integers of every candidate's cell (its entries
+- `LOSAT_X_TBXCELLCOPY=1` TBLASTX, TBLASTN, BLASTX (speed; in the strict set from the pull request that added it,
+  2027-01-01, on by default; `=0` turns it off; `tblastx/x_scan_bf.rs` `x_copy_block`): wherever a compacted group table of
+  TBLASTX's unit path is scanned (the tables of short queries), and, since 2027-01-02, in the branch-free scan of a table of
+  the full backbone (`tblastx/x_aascan_bf.rs` `x_scan_one_range_bf`: TBLASTN's units and BLASTX's direct loop
+  where the scan on presence bytes does not run, that is at `-word_size 2` and `4`, and at 3 for tables that are not
+  sparse on CPUs without its vector forms (for BLASTX on x86-64 and wasm32 only the tables `LOSAT_X_BXDIAG`'s fused loop
+  does not take, those of short queries); TBLASTX's reference frame loop), on every target. The scans branched, for
+  every candidate word, on whether the cell's hits are its own entries or a run of the overflow array, a branch that is
+  hard to predict. Now the hits of a block of 256 words are copied in two steps: the four integers of every
+  candidate's cell (its entries
   and its count) are written as four pairs, and the place of the pairs of a cell of more than three hits is listed;
   then the runs of the listed cells are written in those places, four pairs at a time, with the cursor and the count
   read back from the pairs of the first step. The candidates and the rank that finds a word's cell are as before, no
@@ -7698,6 +7702,15 @@ Scheduling (each value computed by one thread with the original function; order 
   to 0.97; at `-word_size 4` with 1,500 bases ×0.79 to 0.83 and ×0.72 to 0.79, with five ×0.82 to 0.83 and ×0.90 to
   0.91, with 300 bases ×0.98 to 1.00 and ×0.91 to 0.98; at `-word_size 2` with 300 bases ×0.85 to 0.86 and ×0.86. Max
   RSS ×0.998 to 1.008.
+  The scan of a full backbone, 2027-01-02, one thread, GitHub's runners (arm64: Neoverse N2, and V3 for tblastn; x86-64: AMD
+  EPYC 9V74 for tblastn, EPYC 9V45 and Intel Xeon 6975P-C for blastx), paired rounds against dev edff333742, every output the
+  same bytes, wall time: tblastn `-word_size 4`, one protein against the fly genome x0.93 to 0.96 on arm64 and x0.96 to
+  0.97 on x86-64, 16 proteins against E. coli EDL933 x0.76 to 0.79 and x0.86 to 0.87; `-word_size 2`, one protein against EDL933
+  x0.95 to 0.97 and x0.95. blastx against a protein database, `-word_size 4`: 1,500 bases x0.82 to 0.83 and x0.78 to 0.80,
+  300 bases x0.97 to 0.98 and x0.93 to 0.95, five queries of 1,500 bases x0.91 and x1.00 to 1.01 (the fused loop takes them
+  on x86-64); `-word_size 2`, 300 bases x0.93 and x0.88 to 0.89. Ten tblastx searches (queries of 300 to
+  10,000 bases; Neoverse N2 and V3, EPYC 9V74, Xeon 6975P-C and Platinum 8573C), whose scan did not change, x0.99 to 1.02
+  (a second dev arm x0.99 to 1.01). Max RSS x0.992 to 1.010.
 - `LOSAT_X_TBXSCANBYTE=1` TBLASTX (speed; in the strict set from the pull request that added it,
   2026-11-16, on by default; `=0` turns it off; `tblastx/x_scan_bf.rs` `x_scan_subject_byte`): the
   unit path's group tables of the full backbone, those `LOSAT_X_TBXSCANBF` leaves to NCBI's loop

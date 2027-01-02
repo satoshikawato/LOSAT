@@ -201,10 +201,13 @@ fn search_with(
     decisions
 }
 
-/// Of each of a stretch's `chunks` (`Packed::chunks`), whether it dropped its notes for their cost: a
-/// bucket has none though its reach is above the cells that the chunks before it made there.
-fn dropped_in(mut chunks: &[u32]) -> Vec<bool> {
-    let mut had = vec![0; DIAGHASH_NUM_BUCKETS];
+/// The most cells that a chunk made in each bucket (`Spec::had`) before a stretch's first chunk.
+const NO_CELLS: [u32; DIAGHASH_NUM_BUCKETS] = [0; DIAGHASH_NUM_BUCKETS];
+
+/// Of each of `chunks` (`Packed::chunks`), whether it dropped its notes for their cost: a bucket has
+/// none though its reach is above the cells that the stretch's chunks before it made there, `had` at
+/// first.
+fn dropped_in(mut chunks: &[u32], had: &mut [u32; DIAGHASH_NUM_BUCKETS]) -> Vec<bool> {
     std::iter::from_fn(|| next_chunk(&mut chunks))
         .map(|chunk| {
             let (mut stepped, mut without) = (false, false);
@@ -901,7 +904,8 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
                     let mut runs = buckets.iter().flat_map(|b| notes(b).into_iter().skip(1));
                     short_runs += usize::from(runs.any(|n| n[3] == RUN && n[0] > 0));
                     let stepped = buckets.iter().any(|b| b.reach == u32::MAX);
-                    let dropped = dropped_in(searched.chunks()).contains(&true);
+                    let dropped =
+                        dropped_in(searched.chunks(), &mut NO_CELLS.clone()).contains(&true);
                     assert!(spend != ROOMY || !dropped);
                     dropped_for_letters += usize::from(spend.1 == 0 && dropped);
                     (stepped, dropped)
@@ -1052,7 +1056,7 @@ fn notes_never_hold_more_than_the_packed_sequence() {
             let bytes: usize = buckets.iter().map(|b| 4 * b.notes.len()).sum();
             assert!(bytes <= most, "case {case}: {bytes} bytes");
             kept += usize::from(bytes > 0);
-            given_up += usize::from(dropped_in(found.chunks()) == [true]);
+            given_up += usize::from(dropped_in(found.chunks(), &mut NO_CELLS.clone()) == [true]);
         }
     }
     eprintln!("chunks with notes {kept}, that dropped them {given_up}");
@@ -1060,14 +1064,14 @@ fn notes_never_hold_more_than_the_packed_sequence() {
 }
 
 /// The bytes of the notes of each chunk that `found` hands over, and whether it dropped them.
-fn notes_in(found: &HandOver) -> Vec<(usize, bool)> {
+fn notes_in(found: &HandOver, had: &mut [u32; DIAGHASH_NUM_BUCKETS]) -> Vec<(usize, bool)> {
     let HandOver::Searched(found) = found else {
         return vec![(0, false)];
     };
     let mut left = found.chunks();
     std::iter::from_fn(|| next_chunk(&mut left))
         .map(|chunk| chunk.histories().map(|b| 4 * b.notes.len()).sum())
-        .zip(dropped_in(found.chunks()))
+        .zip(dropped_in(found.chunks(), had))
         .collect()
 }
 
@@ -1134,7 +1138,7 @@ fn the_notes_of_many_short_chunks_share_one_room() {
             let at = format!("case {case}, sequence {sequence}");
             let got = search_with(&mut worker, &chunks, None, [0, 3][case % 2]);
             let alone = worker.hand_over(false);
-            holds(&chunks, &notes_in(&alone), &at);
+            holds(&chunks, &notes_in(&alone, &mut NO_CELLS.clone()), &at);
             // The jobs in any order on one table: what each hands over is the same.
             let mut jobs = |order: [usize; 3]| {
                 let mut found = [const { Vec::new() }; 3];
@@ -1155,8 +1159,9 @@ fn the_notes_of_many_short_chunks_share_one_room() {
             };
             let (found, other) = (jobs([0, 1, 2]), jobs([2, 0, 1]));
             let notes = |found: &[(Vec<Decision>, HandOver)]| {
+                let mut had = NO_CELLS;
                 (found.iter())
-                    .flat_map(|(_, found)| notes_in(found))
+                    .flat_map(|(_, found)| notes_in(found, &mut had))
                     .collect::<Vec<_>>()
             };
             let mut got_in_jobs = Vec::new();
@@ -1282,7 +1287,11 @@ fn a_chunk_that_drops_its_notes_passes_by_length_or_is_scanned_again() {
                 let buckets = histories(searched.chunks());
                 let at = format!("case {case}, {parts} partitions, {cells} old cells");
                 assert!(buckets.iter().all(|b| b.notes.is_empty()), "{at}");
-                assert_eq!(dropped_in(searched.chunks()), [true], "{at}");
+                assert_eq!(
+                    dropped_in(searched.chunks(), &mut NO_CELLS.clone()),
+                    [true],
+                    "{at}"
+                );
                 let reach = buckets.iter().map(|b| b.reach).max().unwrap_or(0);
                 let mut ncbi = DiagHashTable::new(0);
                 for k in 0..cells {
@@ -1361,6 +1370,18 @@ fn a_reach_that_earlier_chunks_of_the_stretch_cover_leaves_no_note() {
         notes.push(b.notes.get(2).copied());
     }
     assert_eq!(notes, [Some(0), None, None, Some(6), None, Some(0)]);
+
+    // The partitions of a split stage know of the cells too.
+    for parts in [0, 2, 8] {
+        search_with(&mut worker, &[chunk(6), chunk(6)], Some(ROOMY), parts);
+        let HandOver::Searched(found) = worker.hand_over(false) else {
+            panic!("a chunk that asks");
+        };
+        let notes: Vec<_> = (histories(found.chunks()).iter())
+            .map(|b| b.notes.is_empty())
+            .collect();
+        assert_eq!(notes, [false, true], "{parts} partitions");
+    }
 
     for (emptied, expected) in [(false, Settled::Replayed), (true, Settled::Scanned)] {
         let chunks = [chunk(6), chunk(6), chunk(9)];

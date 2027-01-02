@@ -2788,7 +2788,7 @@ fn partial_ranges_are_ncbis() {
 fn held_parts_are_the_ranges_their_fences_and_the_reads() {
     let mut random = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     for case in 0..2_000 {
-        let length = 1 + random.below(200_000);
+        let length = 1 + random.below(200_000_usize);
         let (mut spans, mut reads) = (Vec::new(), Vec::new());
         for _ in 0..random.below(40) {
             let from = random.below(length);

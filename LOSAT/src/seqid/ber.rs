@@ -1453,9 +1453,8 @@ pub fn decode_full_set_in(record: &[u8], set: &mut DeflineSet) -> Result<(), Ber
 }
 
 /// Room for exactly one more value in a list of none or one that is full, before its next `push`:
-/// most records have one definition line, and nearly all lines one or two Seq-ids, where `push` would
-/// first make room for four. A longer list grows as `push` lets it, by doubling
-/// (`DeflineSet::release_unused` cuts it where the set is kept).
+/// most records have one definition line, where `push` would first make room for four. A longer list
+/// grows as `push` lets it, by doubling (`DeflineSet::release_unused` cuts it where the set is kept).
 #[inline]
 fn reserve_next<T>(list: &mut Vec<T>) {
     if list.len() == list.capacity() && list.len() < 2 {
@@ -1631,7 +1630,9 @@ const BLAST_DEF_LINE: Class = Class {
 };
 
 /// Decodes one `Blast-def-line` over `defline`, whose title, Seq-id list and Seq-id strings keep
-/// their buffers (`IdStrings`).
+/// their buffers (`IdStrings`). A Seq-id list without a buffer gets one of exactly one or two ids,
+/// as nearly all lines have: its first id waits for the second, or for the end of the list, so that
+/// neither needs a reallocation. A longer list grows by doubling (`DeflineSet::release_unused`).
 fn decode_defline<P: PostSink>(
     ber: &mut Reader<'_, P>,
     defline: &mut BlastDefline,
@@ -1658,6 +1659,7 @@ fn decode_defline<P: PostSink>(
                 let ids = &mut defline.ids;
                 let mut strings = IdStrings::default();
                 let mut count = 0;
+                let mut first = None;
                 read_container(ber, Frame::Array, |ber| {
                     match ids.get_mut(count) {
                         Some(place) => {
@@ -1666,13 +1668,24 @@ fn decode_defline<P: PostSink>(
                         }
                         None => {
                             let id = decode_seq_id(ber, &mut strings)?;
-                            reserve_next(ids);
-                            ids.push(id);
+                            if count == 0 && ids.capacity() == 0 {
+                                first = Some(id);
+                            } else {
+                                if let Some(first) = first.take() {
+                                    ids.reserve_exact(2);
+                                    ids.push(first);
+                                }
+                                ids.push(id);
+                            }
                         }
                     }
                     count += 1;
                     Ok(())
                 })?;
+                if let Some(only) = first {
+                    ids.reserve_exact(1);
+                    ids.push(only);
+                }
                 ids.truncate(count);
                 defline.replaced_id_bytes = strings.replaced;
             }

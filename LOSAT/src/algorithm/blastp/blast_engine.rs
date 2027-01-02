@@ -5733,7 +5733,6 @@ fn search_cli(
         return search_pssm_query(
             resolved,
             &psi,
-            args.id_scope.as_deref(),
             subjects,
             database.as_ref(),
             "",
@@ -5939,19 +5938,16 @@ pub fn run_local(
 /// run that ends there ends with NCBI's own error. (Unsupported `-outfmt` numbers are refused
 /// earlier, by `PsiblastArgs::check_outfmt`.)
 ///
-/// The query is the PSSM's Bioseq as the reports show it (`PsiSearch::query_record`). Where NCBI
-/// adds it to its scope, with `-parse_deflines` its ids join `scope`, the scope of the `-subject`
-/// records: NCBI shows a subject with one of them as the query, which LOSAT refuses there
-/// (`PsiSearch::join_subject_scope`). Its messages are those of NCBI's object manager about the
-/// query's annotations (`PsiSearch::annot`), written after the prolog as a FASTA query's batch
-/// writes its reader's.
+/// The query is the PSSM's Bioseq as the reports show it (`PsiSearch::query_record`). A `-subject`
+/// record with its id under `-parse_deflines`, which NCBI shows as the query, is written as itself.
+/// Its messages are those of NCBI's object manager about the query's annotations
+/// (`PsiSearch::annot`), written after the prolog as a FASTA query's batch writes its reader's.
 /// The library's observer receives it (`FormatObserver::pssm_query`). One search, no query
 /// batches.
 #[allow(clippy::too_many_arguments)]
 fn search_pssm_query(
     mut resolved: ResolvedBlastpArgs,
     psi: &std::sync::Arc<crate::algorithm::pssm_search::PsiSearch>,
-    scope: Option<&crate::seqid::id_scope::IdScope>,
     subjects: &SubjectSet<'_>,
     database: Option<&database::BlastpDatabase>,
     subject_label: &str,
@@ -5998,16 +5994,11 @@ fn search_pssm_query(
     )?;
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:537
     // The query joins the scope: with the archive as the first format the object manager's messages
-    // (else they come with the batch's report, which a refused run does not reach), then LOSAT's
-    // refusal of a `-subject` record that the scope finds as the query (a database's sequences:
-    // `query_batch::QueryScopes`).
+    // (else they come with the batch's report).
     if let Some(handle) = &posts_archive {
         psi.annot
             .posts
             .write(&mut *outputs.diagnostics, Some(handle))?;
-    }
-    if psi.searches(resolved.strategy.is_some(), database.is_some()) {
-        psi.join_subject_scope(&records[0], scope, resolved.program_name())?;
     }
     search_after_formatter(
         resolved,
@@ -6208,15 +6199,11 @@ fn run_local_formats(
     if args.app == BlastpApp::Psiblast {
         psiblast_check_subject_letters(subjects.subjects())?;
     }
-    // psiblast `-in_pssm` (the library API's `Inputs::pssm`): the query is the PSSM's, whose ids
-    // join the scope of the subject records read (`PsiSearch::scope_of_subjects`).
+    // psiblast `-in_pssm` (the library API's `Inputs::pssm`): the query is the PSSM's.
     if let Some(psi) = args.psi_search.clone() {
-        let id_scope =
-            crate::algorithm::pssm_search::scope_of_subjects(args.parse_deflines, subject_records);
         return search_pssm_query(
             args,
             &psi,
-            id_scope.as_ref(),
             &subjects,
             None,
             subject_label,
@@ -6416,14 +6403,11 @@ fn search_opened_database(
 ) -> Result<()> {
     let xinclude = xinclude_format(args, outputs)?;
     let no_subjects = SubjectSet::none();
-    // psiblast `-in_pssm` (the library API's `Inputs::pssm_database`): the query is the PSSM's. No
-    // subject record holds an id (the database's sequences are checked against the query's,
-    // `query_batch::QueryScopes`).
+    // psiblast `-in_pssm` (the library API's `Inputs::pssm_database`): the query is the PSSM's.
     if let Some(psi) = resolved.psi_search.clone() {
         return search_pssm_query(
             resolved,
             &psi,
-            None,
             &no_subjects,
             Some(database),
             "",

@@ -66,3 +66,46 @@ fn a_new_sequence_of_a_known_id_does_not_end_the_rounds() {
     let options = ["-dbsize", "100000", "-num_iterations", "5"];
     is_ncbis_of_other_ids("late", &options);
 }
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:537
+/// The query of `-in_pssm` and `-in_msa` is no `-subject` record of its id: the reports are those
+/// of the same subjects where the record has another id (`lcl|Query_9`), put back. NCBI BLAST+
+/// 2.17.0 shows the record as the query there.
+#[test]
+fn a_subject_of_the_profiles_query_id_is_itself() {
+    let root = crate_dir();
+    let dir = scratch("psiblast-own-profile");
+    let shared = std::fs::read_to_string(root.join("tests/fasta/psiblast/q1_subj_q1.faa")).unwrap();
+    assert_eq!(shared.matches("lcl|Query_1 ").count(), 1);
+    // The master has the subject's id and other letters.
+    let other = shared.lines().nth(3).unwrap();
+    let msa = format!(">lcl|Query_1 master\n{other}\n>lcl|row2\n{other}\n");
+    std::fs::write(dir.join("msa.aln"), msa).unwrap();
+    let apart = shared.replace("lcl|Query_1 ", "lcl|Query_9 ");
+    std::fs::write(dir.join("shared.fa"), &shared).unwrap();
+    std::fs::write(dir.join("apart.fa"), apart).unwrap();
+    let packed = std::fs::File::open(root.join("tests/fixtures/pssm/q1_tfp.asn.gz")).unwrap();
+    let mut pssm = std::fs::File::create(dir.join("q1.asn")).unwrap();
+    std::io::copy(&mut flate2::read::GzDecoder::new(packed), &mut pssm).unwrap();
+    for (query, file, rounds) in [("-in_pssm", "q1.asn", "1"), ("-in_msa", "msa.aln", "2")] {
+        for outfmt in ["0", "5", "6 std stitle sseq slen", "15"] {
+            let report = |subjects: &str| {
+                let run = losat()
+                    .current_dir(&*dir)
+                    .args(["psiblast", query, file, "-subject", subjects])
+                    .args(["-parse_deflines", "-num_iterations", rounds])
+                    .args(["-outfmt", outfmt])
+                    .ok();
+                run.text()
+                    .replace("apart.fa", "shared.fa")
+                    .replace("Query_9", "Query_1")
+            };
+            let written = report("shared.fa");
+            assert!(
+                written.contains("a subject named as the PSSM query"),
+                "{query} {outfmt}: {written}"
+            );
+            assert_eq!(written, report("apart.fa"), "{query} {outfmt}");
+        }
+    }
+}

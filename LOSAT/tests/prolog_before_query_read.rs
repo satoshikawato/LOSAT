@@ -488,8 +488,7 @@ fn psiblast_of_pssm(pssm: &str, outfmt: &str, extra: &[&str]) -> Vec<String> {
 /// psiblast `-in_pssm`: LOSAT's refusals of what NCBI does with the PSSM after its prolog come
 /// after it, as a FASTA query's: an `-out_pssm` name (`SavePssmToFile` in `DoIterations`), a PSSM
 /// that NCBI writes back only in part (NCBI 2.17.0 probe `f.ratio`: its prolog, then the C++
-/// exception of the file), and a `-subject` record that the scope finds as the PSSM's query
-/// (`AddTopLevelSeqEntry`, :537). Before line D35-E1-INPSSM they came before the prolog.
+/// exception of the file). Before line D35-E1-INPSSM they came before the prolog.
 #[test]
 fn psiblast_in_pssm_refuses_after_its_prolog() {
     let dir = unique_dir("losat_prolog_before_query_read_in_pssm");
@@ -497,9 +496,7 @@ fn psiblast_in_pssm_refuses_after_its_prolog() {
     let q1 = unpacked_pssm(&dir, "q1_tfp");
     let ratio = unpacked_pssm(&dir, "ps5_ratio30_noparams");
     let database = db_search("delta/dbs");
-    let subject = subject_of_the_pssm_query();
     let db = ["-db", database.as_str()];
-    let subjects = ["-subject", subject.as_str()];
     for (pssm, search, refused, refusal) in [
         (
             &q1,
@@ -512,12 +509,6 @@ fn psiblast_in_pssm_refuses_after_its_prolog() {
             db,
             &["-out_pssm", "p"][..],
             "a PSSM of frequency ratios only without params.rpsdbparams with -out_pssm",
-        ),
-        (
-            &q1,
-            subjects,
-            &["-parse_deflines"][..],
-            "a query and a subject record have the Seq-id lcl|Query_1",
         ),
     ] {
         let label = format!("psiblast -in_pssm {pssm} {search:?} {refused:?}");

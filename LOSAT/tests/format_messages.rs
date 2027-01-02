@@ -401,8 +401,8 @@ fn blastn_gives_each_format_what_its_run_alone_writes() {
 
 #[test]
 fn tblastn_gives_each_format_what_its_run_alone_writes() {
-    // `ids/ndup_at`, one database of both copies, is refused.
-    let dbs = ["ids/ndup_a ids/ndup_t", "ids/ndup_t"];
+    // Two records: LOSAT refuses two copies of one with different tax ids in every format.
+    let dbs = ["ids/ndup_t ids/ndupe_t", "ids/ndup_t"];
     check_ids("tblastn", dbs, "pdup_q.faa");
 }
 
@@ -456,10 +456,13 @@ fn with_taxid(dir: &Path, name: &str, from: usize, taxid: i8) {
 
 /// `-sorthits` puts two copies of a record next to each other, which outfmt 0 to 4 then join into
 /// one hit: they read the first copy's tax id alone, where outfmt 5 reads both. The later copy
-/// alone has one here.
+/// alone has one here. Not `tblastn`, which refuses such copies in every format.
 #[test]
 fn a_report_that_joins_sorted_copies_reads_as_its_run_alone() {
     for (program, query, db) in MOLECULES {
+        if program == "tblastn" {
+            continue;
+        }
         let dir = unique_dir(&format!("losat-format-messages-sorted-{program}"));
         let db = if db { "nsort" } else { "psort" };
         with_taxid(&dir, &format!("{db}_a"), 2, 9);

@@ -1,0 +1,39 @@
+# A C interface over the search session of LOSAT's library API: a trial (line LIB-SESSION, item S6).
+# Its own build root, as python/: nothing under LOSAT/ depends on it, and Arrow stays out of LOSAT.
+[package]
+name = "losat-capi"
+version = "0.3.0"
+edition = "2021"
+rust-version = "1.92"
+publish = false
+license = "MIT"
+repository = "https://github.com/satoshikawato/LOSAT"
+
+# liblosat.so, liblosat.dylib or losat.dll, and liblosat.a or losat.lib.
+[lib]
+name = "losat"
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+# The crate `losat` under another name, as this library has its name.
+engine = { package = "losat", path = "../LOSAT" }
+arrow-array = { version = "60.1", default-features = false, features = ["ffi"] }
+arrow-schema = { version = "60.1", default-features = false }
+
+# The same calls from Rust, for the times (trial/runner.sh).
+[[test]]
+name = "rust_session"
+harness = false
+
+[workspace]
+
+[profile.dev]
+opt-level = 1
+
+# LOSAT's release profile (LOSAT/Cargo.toml), but a panic must end as a status: `panic = "abort"`
+# would end the host's process.
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "unwind"
+opt-level = 3

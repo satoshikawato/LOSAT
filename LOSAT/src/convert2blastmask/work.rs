@@ -45,7 +45,7 @@ pub(super) fn run(
 }
 
 // No NCBI counterpart: LOSAT Web's check of the words (line NP WW4c; line NP WW4f, 2026-11-28).
-/// `Run` up to where it reads the input past its start (LOSAT Web's check, `super::check_in`): its
+/// `Run` up to where it reads the input past its start (LOSAT Web's check, `super::CHECK`): its
 /// first steps (`opened`: `-in` opened and its reader made, then `-out` opened), whose failure is
 /// the check's, as `run` reports it; 0 where they pass, as the run then goes on to read the input.
 /// The check's files are LOSAT Web's check's (`web_adapter::check_tool_in`), which make no file.

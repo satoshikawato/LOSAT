@@ -101,7 +101,7 @@ fn a_file_reads_as_the_command_line_opens_it() {
             b"'",
         ]
         .concat();
-        assert_eq!(error, Error::Input(expected));
+        assert_eq!(error, Error::Input(expected.into()));
     }
     std::fs::remove_dir_all(&directory).unwrap();
 }
@@ -815,4 +815,21 @@ fn records_read_with_other_options_are_refused_by_name() {
         refusal(&both, Inputs::new(&records.query, &records.subject)),
         None
     );
+}
+
+// A reader's error that a search meets is kept as data and made again (`QueryError::read_error`):
+// it keeps the exit status of NCBI's error, and LOSAT's own refusal has 1.
+#[test]
+fn a_query_error_that_is_made_again_keeps_its_exit_status() {
+    use crate::cli::NativeError;
+    let memory = NativeError::out_of_memory();
+    assert_ne!(memory.exit, 1);
+    for (error, status) in [
+        (anyhow::Error::from(memory.clone()), memory.exit),
+        (anyhow::anyhow!("not read by LOSAT"), 1),
+    ] {
+        let kept = QueryError::new(ReadError::Unsupported(error), Vec::new());
+        assert_eq!(kept.message.exit_status(), status);
+        assert_eq!(kept.search_error().exit_status(), status);
+    }
 }

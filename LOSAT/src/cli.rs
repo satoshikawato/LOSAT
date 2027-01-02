@@ -1072,6 +1072,17 @@ pub fn exit_on_native_error(error: &anyhow::Error) {
     exit_on_native_error_deleting(error, ());
 }
 
+// No NCBI counterpart: LOSAT's own refusals.
+/// The exit status with which the command line ends for LOSAT's own refusal: the error that `main`
+/// returns, which Rust writes after `Error: ` (`main_entry`).
+pub(crate) const REFUSAL_STATUS: i32 = 1;
+
+/// The exit status with which the command line ends for the run's error `error`: that of the
+/// run's `NativeError` (`exit_on_native_error`), else `REFUSAL_STATUS`.
+pub(crate) fn exit_status(error: &anyhow::Error) -> i32 {
+    NativeError::caught(error).map_or(REFUSAL_STATUS, |native| native.exit)
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:118 and :572-585
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:105 and :454-461, :598-601
 /// `exit_on_native_error` of an application whose argument object writes at its deletion,

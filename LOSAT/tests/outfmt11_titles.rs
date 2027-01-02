@@ -17,7 +17,7 @@
 //! - BLASTN's experimental reading and report paths (`LOSAT_X_QSTREAM=0`, `LOSAT_X_RPTSTREAM=0`)
 //!   and BLASTP's block search (`LOSAT_X_BPQBLOCK`) give the plain run's bytes;
 //! - the library API's `-subject` searches with a batch size (`examples/library_command_line`,
-//!   which reads the whole query before it searches and ends a failure with status 1) give the
+//!   which reads the whole query before it searches and ends a failure with the error's status) give the
 //!   command line's bytes where the command line meets no reader error;
 //! - `-db` without its header file, whose batch with hits NCBI fails (DECISIONS 25; the message
 //!   holds the absolute path, so no frozen row has it): a title in the batch that fails, or after
@@ -253,9 +253,9 @@ fn experimental_paths_write_the_plain_runs_bytes() {
 }
 
 /// The library API (`examples/library_command_line`, the command line's arguments through
-/// `losat::api::run`; a failure ends with status 1) reads the whole query before it searches, so
-/// its batches meet no reader error; where the command line meets none either, the two give the
-/// same bytes (and a failing command line a failing library run).
+/// `losat::api::run`; a failure ends with the error's exit status) reads the whole query before it
+/// searches, so its batches meet no reader error; where the command line meets none either, the two
+/// give the same bytes and the same exit status.
 #[test]
 fn the_library_writes_the_command_lines_bytes() {
     let example = example_binary("library_command_line");
@@ -297,13 +297,7 @@ fn the_library_writes_the_command_lines_bytes() {
             let what = format!("library {program} {name}");
             let line = run(program, &query, &subject, &env, "1");
             let api = library(program, &query, &subject, &env);
-            assert_eq!(
-                api.code,
-                Some(if line.code == Some(0) { 0 } else { 1 }),
-                "{what}: status ({:?} on the command line), stderr {}",
-                line.code,
-                api.stderr
-            );
+            assert_eq!(api.code, line.code, "{what}: status, stderr {}", api.stderr);
             assert!(
                 api.stdout == line.stdout,
                 "{what}: standard output ({} and {} bytes)",
@@ -434,11 +428,9 @@ fn a_title_in_the_batch_that_a_missing_header_file_fails_is_not_written() {
                 bytes
             };
             let clean = search("none");
-            // The library API ends a failure with status 1.
-            let status = if arm == "library" { 1 } else { 2 };
             assert_eq!(
                 clean.code,
-                Some(status),
+                Some(2),
                 "{}: {}",
                 what("no title"),
                 clean.stderr

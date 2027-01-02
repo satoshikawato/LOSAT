@@ -171,7 +171,7 @@ fn argument_dependencies_follow_ncbis_order() {
         let mut argv = vec!["losat", "makeblastdb", "-dbtype", "nucl"];
         argv.extend(words);
         let error = crate::cli::try_parse_from(argv).unwrap_err();
-        let crate::cli::ArgvError::Report(stderr) = &error else {
+        let crate::cli::ArgvError::Report(stderr, 1) = &error else {
             panic!("{words:?}: {error}")
         };
         let stderr = String::from_utf8_lossy(stderr);

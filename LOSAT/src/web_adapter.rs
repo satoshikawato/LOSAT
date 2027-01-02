@@ -809,15 +809,14 @@ pub fn run_makeblastdb(
     out: &mut dyn std::io::Write,
     err: &mut dyn std::io::Write,
 ) -> i32 {
-    crate::api::tools::makeblastdb_call(
+    crate::api::tools::exit_status(&crate::api::tools::makeblastdb_call(
         words,
         input,
         out,
         err,
         crate::api::tools::MakeblastdbCall::WebRun,
         files,
-    )
-    .status
+    ))
 }
 
 /// Checks the words of a `makeblastdb` run as `run_makeblastdb` runs them, up to where the build
@@ -862,7 +861,7 @@ pub fn check_makeblastdb(words: &[&str]) -> Result<(), String> {
         crate::api::tools::MakeblastdbCall::WebCheck,
         &files,
     );
-    if end.status == 0 {
+    if end.is_ok() {
         return Ok(());
     }
     err.extend_from_slice(&out);

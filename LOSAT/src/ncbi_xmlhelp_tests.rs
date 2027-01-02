@@ -322,7 +322,7 @@ fn the_web_engine_prints_the_command_lines_help() {
             assert_eq!(command_line, ArgvError::Printed(text), "{program} {word}");
         }
         let refused = web(&["-evalue", "x", "-xmlhelp"]).unwrap_err();
-        assert!(matches!(refused, ArgvError::Report(_)), "{program}");
+        assert!(matches!(refused, ArgvError::Report(_, 1)), "{program}");
         // The library refuses `-xmlhelp`, naming the places that print it.
         assert!(xml_help_refusal(&program.to_ascii_uppercase())
             .contains("runs on the command line and in LOSAT Web of LOSAT's"));

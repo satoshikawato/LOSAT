@@ -6,7 +6,7 @@
 //! `examples/library_command_line` (`losat::api::run`, `run_to_file`) in the same directory and
 //! environment give the command line's standard output, standard error and `-logfile` file; a
 //! failure's message is the text that the command line writes to its standard error without
-//! `-logfile` (the example ends every failure with exit status 1).
+//! `-logfile`, and its exit status the command line's.
 //!
 //! NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:844-871, 926-1022 (cited at
 //! `ncbi_environment::log_file`, `preparse` and `conf_file_path`), and
@@ -62,18 +62,17 @@ fn text(bytes: &[u8]) -> String {
 }
 
 /// Runs `words` through the library in `dir` with `envs` (`library_in`) and checks it against
-/// `cli`, the command line's run of the same words: the same standard output and standard error,
-/// and exit status 0 where the command line's is 0 (1, the example's, for a failure).
+/// `cli`, the command line's run of the same words: the same standard output, standard
+/// error and exit status.
 fn check_library(dir: &Path, words: &[&str], envs: &[(&str, &str)], cli: &Output) {
     let library = library_in(dir, words, envs);
-    let status = cli.status.code().map(|code| i32::from(code != 0));
     assert_eq!(
         (
             library.status.code(),
             text(&library.stdout),
             text(&library.stderr)
         ),
-        (status, text(&cli.stdout), text(&cli.stderr)),
+        (cli.status.code(), text(&cli.stdout), text(&cli.stderr)),
         "{words:?} {envs:?}: the library"
     );
 }
@@ -273,7 +272,7 @@ fn the_conffile_is_read_in_place_of_the_programs_ini() {
                 text(&library.stderr),
                 fs::read(dir.join("log.txt")).unwrap()
             ),
-            (Some(1), section_report().repeat(2), cli_log),
+            (Some(2), section_report().repeat(2), cli_log),
             "{program} -logfile: the library"
         );
         fs::remove_file(dir.join("log.txt")).unwrap();
@@ -420,7 +419,7 @@ fn a_conffile_that_is_not_a_file_aborts_as_ncbi_aborts() {
                 text(&library.stderr),
                 fs::read_to_string(dir.join("log.txt")).unwrap()
             ),
-            (Some(1), critical("missing.ini"), critical("missing.ini")),
+            (Some(255), critical("missing.ini"), critical("missing.ini")),
             "{program}: the library"
         );
         let help = run_in(&dir, &[program, "-h", "-conffile", "missing.ini"], &[]);

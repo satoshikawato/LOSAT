@@ -149,6 +149,21 @@ fn command_line_with(
     options: &[&str],
     outfmt: &str,
 ) -> (Vec<u8>, Option<String>) {
+    let (report, ended) = command_line_run(program, query, subject, options, outfmt);
+    let error = ended
+        .err()
+        .map(|error| format!("{error:#}").trim_end().to_string());
+    (report, error)
+}
+
+/// `command_line_with`'s run: its report and how it ended.
+fn command_line_run(
+    program: Program,
+    query: &[u8],
+    subject: &[u8],
+    options: &[&str],
+    outfmt: &str,
+) -> (Vec<u8>, anyhow::Result<()>) {
     let (query_path, subject_path, out) = (temp_path("q.fa"), temp_path("s.fa"), temp_path("out"));
     std::fs::write(&query_path, query).expect("write the query");
     std::fs::write(&subject_path, subject).expect("write the subject");
@@ -180,10 +195,7 @@ fn command_line_with(
     for path in [query_path, subject_path, out] {
         let _ = std::fs::remove_file(path);
     }
-    let error = result
-        .err()
-        .map(|error| format!("{error:#}").trim_end().to_string());
-    (report, error)
+    (report, result)
 }
 
 /// The library's search of the records of `query` and `subject` that `read_input_records` reads,
@@ -303,7 +315,7 @@ fn a_reader_error_ends_the_search_in_its_batch_as_on_the_command_line() {
             // `read_inputs` fails before any report.
             let search = validate(case.program, options).unwrap();
             let early = read_inputs(&search, &query, &subject).unwrap_err();
-            assert_eq!(early, Error::Input(cli_error.into_bytes()), "{name}");
+            assert_eq!(early, Error::Input(cli_error.into()), "{name}");
         }
     }
 }
@@ -1109,7 +1121,7 @@ fn a_query_that_two_readings_refuse_ends_the_search_in_its_batch() {
         refused.to_string().contains("lcl|kfound"),
         "{name}: {refused}"
     );
-    let refusal = Error::Search(refused.message().to_vec());
+    let refusal = Error::Search(refused.message().into());
     let (cli_report, cli_error) = command_line_with(
         case.program,
         &with_bad_record(records),
@@ -1212,6 +1224,10 @@ fn a_query_errors_search_error_and_warnings_are_the_searchs() {
             panic!("{name}: the reader's error on the last record");
         };
         let expected = error.search_error();
+        // The exit status too, which the comparison of two errors leaves out.
+        let (_, ended) = command_line_run(case.program, &query, &subject, &[], "6");
+        let status = crate::cli::exit_status(&ended.unwrap_err());
+        assert_eq!(expected.exit_status(), status, "{name}");
         assert!(matches!(expected, Error::Search(_)), "{name}: {expected:?}");
         assert!(
             expected.message().starts_with(bad_line().as_bytes()),
@@ -1232,6 +1248,7 @@ fn a_query_errors_search_error_and_warnings_are_the_searchs() {
             &mut diagnostics,
         );
         assert_eq!(ran, Err(expected.clone()), "{name}: run");
+        assert_eq!(ran.unwrap_err().exit_status(), status, "{name}: run");
         assert!(!report.is_empty(), "{name}: the batches before");
         assert!(
             diagnostics.ends_with(warnings),
@@ -1254,11 +1271,15 @@ fn a_query_errors_search_error_and_warnings_are_the_searchs() {
         assert!(file_diagnostics.ends_with(warnings), "{name}: run_to_file");
         let batches = run_batches(&search, records.inputs()).unwrap();
         let batch_error = batches.into_iter().find_map(Result::err);
-        assert_eq!(batch_error, Some(expected), "{name}: run_batches");
+        let batch_error = batch_error.unwrap();
+        assert_eq!(batch_error.exit_status(), status, "{name}: run_batches");
+        assert_eq!(batch_error, expected, "{name}: run_batches");
         // `read_inputs` fails before any search, with the reader's message.
+        let early = read_inputs(&search, &query, &subject).unwrap_err();
+        assert_eq!(early.exit_status(), status, "{name}: read_inputs");
         assert_eq!(
-            read_inputs(&search, &query, &subject),
-            Err(Error::Input(error.message().to_vec())),
+            early,
+            Error::Input(error.message().into()),
             "{name}: read_inputs"
         );
     }

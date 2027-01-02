@@ -247,8 +247,8 @@ fn makeprofiledb_s_lmdb_files_record_the_host_s_page_size() {
     }
 }
 
-/// The rows whose run by `binary` differs from NCBI's (`library`: the example, which ends every
-/// failure with exit status 1).
+/// The rows whose run by `binary` differs from NCBI's (`library`: the example, which ends a
+/// failure with the error's exit status).
 fn rows_that_differ(binary: &Path, library: bool) -> Vec<String> {
     let tag = if library { "lib" } else { "cli" };
     let mut differ = Vec::new();
@@ -262,10 +262,7 @@ fn rows_that_differ(binary: &Path, library: bool) -> Vec<String> {
         }
         let dir = scratch(&format!("makeprofiledb-{tag}-{name}"));
         let got = run_by(binary, &dir, &words);
-        let mut want = expected(&name);
-        if library {
-            want.2 = i32::from(want.2 != 0);
-        }
+        let want = expected(&name);
         if got != want {
             eprintln!(
                 "--- {name}: LOSAT status {}, NCBI {}\nLOSAT stdout: {:?}\nNCBI stdout:  {:?}\n\

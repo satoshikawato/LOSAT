@@ -2650,9 +2650,9 @@ fn s3b_gate() {
                     out.extend_from_slice(text.as_bytes());
                     0
                 }
-                Err(crate::cli::ArgvError::Report(text)) => {
+                Err(crate::cli::ArgvError::Report(text, status)) => {
                     err.extend_from_slice(&text);
-                    1
+                    status
                 }
                 Err(crate::cli::ArgvError::Refused(text)) => {
                     err.extend_from_slice(format!("Error: {text}\n").as_bytes());

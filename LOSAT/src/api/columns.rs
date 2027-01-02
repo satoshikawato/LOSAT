@@ -218,7 +218,7 @@ impl Columns {
                 &STD_FIELDS
             } else {
                 one = [TabularField::from_name(name).ok_or_else(|| {
-                    Error::Argv(format!("'{name}' is not a column of -outfmt 6").into_bytes())
+                    Error::Argv(format!("'{name}' is not a column of -outfmt 6").into())
                 })?];
                 &one
             };
@@ -449,7 +449,7 @@ impl ColumnReport {
             .filter(|()| values.len() == self.fields.len())
             .ok_or_else(|| {
                 let text = b"a value with a tab leaves the columns of a row without one reading: ";
-                Error::Search([text, row].concat())
+                Error::Search([text, row].concat().into())
             })
     }
 }

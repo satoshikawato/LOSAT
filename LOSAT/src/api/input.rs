@@ -201,7 +201,7 @@ impl InputError {
     /// The error after `lines`, the warnings that the command line has written before it
     /// (`super::error::after_lines`).
     pub(crate) fn after(&self, lines: &[u8]) -> Error {
-        super::error::input_after_lines(lines, self.text())
+        super::error::input_after_lines(lines, self.text(), crate::cli::exit_status(&self.0))
     }
 }
 
@@ -223,7 +223,7 @@ pub fn read_input_file(role: Role, path: &std::path::Path) -> Result<Vec<u8>, Er
         Role::Subject => "subject",
     };
     let mut file = open_file_input(path, name)
-        .map_err(|error| Error::Input(super::error::input_bytes(&error)))?;
+        .map_err(|error| Error::Input(super::error::input_message(&error)))?;
     Ok(read_to_failure(&mut file))
 }
 
@@ -412,7 +412,7 @@ pub enum QueryEnd {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueryError {
     /// The command line's message without its last newline (`Error::Input`'s bytes).
-    message: Vec<u8>,
+    message: super::error::ErrorMessage,
     /// The reader's messages about the record, before the error.
     warnings: Vec<u8>,
     failure: ReadFailure,
@@ -463,7 +463,7 @@ impl QueryError {
                 text: error.to_string().into_bytes(),
             },
         };
-        let message = super::error::input_bytes(&error.into_app_error());
+        let message = super::error::input_message(&error.into_app_error());
         Self {
             message,
             warnings,

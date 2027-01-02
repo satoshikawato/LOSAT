@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use super::alone::{self, SpanCalls};
-use super::error::Error;
+use super::error::{CallersWriteFailure, Error};
 use super::held::HeldDatabases;
 use super::id::Id;
 use super::input::{is_protein, report_id, Inputs, ReadOptions, Role};
@@ -1284,7 +1284,7 @@ pub(super) fn check_inputs(
         (inputs.subject_read, Role::Subject),
     ] {
         if let Some(refusal) = read.and_then(|read| read.refusal(&options, role)) {
-            return Err(Error::Argv(refusal));
+            return Err(Error::Argv(refusal.into()));
         }
     }
     let parse_deflines = options.parse_deflines();
@@ -1639,7 +1639,7 @@ fn searches(
     diagnostics: &mut (dyn Write + Send),
     open: impl FnOnce() -> anyhow::Result<()>,
 ) -> Result<(Vec<Vec<usize>>, usize, Vec<i32>, CallQueries), Error> {
-    use super::error::chain_bytes;
+    use super::error::{chain_bytes, ErrorMessage};
     use crate::blastinput::app::parse_formatting_string;
     if formats.is_empty() {
         return Err(Error::Argv("no output format was requested".into()));
@@ -1661,7 +1661,10 @@ fn searches(
                 // The value's own, which the import's run gives too.
                 Ok(()) | Err(_) => {
                     log.post(&refusal);
-                    Error::Argv(chain_bytes(&refusal))
+                    Error::Argv(ErrorMessage::of_run(
+                        chain_bytes(&refusal),
+                        crate::cli::exit_status(&refusal),
+                    ))
                 }
             });
         }
@@ -1709,10 +1712,11 @@ fn pssm_file_option(command: &Commands) -> Option<&'static str> {
 ///
 /// The error is the command line's: the message of its parser or of the engine
 /// (`Error::Search`). The search writes nothing to the process's standard output or error, and
-/// never ends the process. An error ends the call before its later searches, but for those of a
-/// format that stands before the failing one in the call (`run_collect`). What was written before
-/// an error stays in the writers; [`run_collect_written`] returns the same bytes with the error
-/// ([`Failed`]).
+/// never ends the process. Where a writer of `reports` fails, the error is the writer's, with the
+/// exit status 6 of the command line's failed write. An error ends the call before its later
+/// searches, but for those of a format that stands before the failing one in the call
+/// (`run_collect`). What was written before an error stays in the writers;
+/// [`run_collect_written`] returns the same bytes with the error ([`Failed`]).
 pub fn run(
     search: &Search,
     inputs: Inputs<'_>,
@@ -1724,6 +1728,52 @@ pub fn run(
 
 /// [`run`] over `opening`.
 pub(super) fn run_in(
+    search: &Search,
+    inputs: Inputs<'_>,
+    reports: &mut [(&str, &mut (dyn Write + Send))],
+    diagnostics: &mut (dyn Write + Send),
+    opening: Opening<'_>,
+) -> Result<(), Error> {
+    let mut writers: Vec<(&str, CallersWriter<'_>)> = reports
+        .iter_mut()
+        .map(|(outfmt, writer)| (*outfmt, CallersWriter(&mut **writer)))
+        .collect();
+    let mut reports: Vec<(&str, &mut (dyn Write + Send))> = writers
+        .iter_mut()
+        .map(|(outfmt, writer)| (*outfmt, writer as &mut (dyn Write + Send)))
+        .collect();
+    run_to_writers(search, inputs, &mut reports, diagnostics, opening)
+}
+
+/// A report's writer that the caller gave (`run`): its failure is marked
+/// (`error::CallersWriteFailure`), so that the call's error has the exit status of a failed write.
+/// A write that takes nothing is such a failure already here (`write_all`'s `WriteZero`): the
+/// engine's writers around this one (`alone::CountingWriter`) would make the error themselves,
+/// without the mark.
+struct CallersWriter<'a>(&'a mut (dyn Write + Send));
+
+impl Write for CallersWriter<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        match self.0.write(bytes) {
+            Ok(0) if !bytes.is_empty() => Err(CallersWriteFailure::of(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                "failed to write whole buffer",
+            ))),
+            written => written.map_err(CallersWriteFailure::of),
+        }
+    }
+
+    fn write_all(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        self.0.write_all(bytes).map_err(CallersWriteFailure::of)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush().map_err(CallersWriteFailure::of)
+    }
+}
+
+/// [`run_in`] to the writers `reports`.
+fn run_to_writers(
     search: &Search,
     inputs: Inputs<'_>,
     reports: &mut [(&str, &mut (dyn Write + Send))],

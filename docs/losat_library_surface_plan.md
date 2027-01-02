@@ -457,7 +457,7 @@ BLASTX の `-parse_deflines` は `-subject` でも使えるようにした（`bl
 
 - `examples/library_command_line.rs`：CLI と同じ引数を受け、`api::run` で検索し、report を stdout、警告と失敗を stderr に書く。
 - `tests/db_search_fixtures.py check --library`：同じ manifest の全行を、その example で NCBI の固定バイトと比べる。5 program の 2,247 行で、差は 0（1 thread と 2 threads）。1,987 行は stdout、stderr が全バイト一致。CI の `fast output regressions` が毎回走らせる。
-  - 終了コードは 0 か 0 以外かだけ比べる（`Error` は CLI のメッセージを持ち、終了コードを持たない）。
+  - 終了コードも CLI と同じ値か比べる（`Error::exit_status`、#2791）。
   - `library-input-error`（26 行）：query の読み取りエラーは検索の前に `Error::Input` になる。文言は CLI と同じで、エラーの前のバッチの報告は無い。
   - `library-skip`（23 行）：outfmt 13、14（side file を書く先が API に無い）。
   - LOSAT の拒否の行（211 行）は文言だけを比べる：`run` は書きながら進むので、CLI のように拒否の前のバイトを止めない。`run_collect` は何も返さない。

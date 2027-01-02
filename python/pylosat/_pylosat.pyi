@@ -32,7 +32,7 @@ class LosatError(Exception):
     message of NCBI's keeps its newlines; LOSAT's own refusals have no `Error: ` and no last
     newline; an input's error, a tool's and that of a start that ends the program are the
     command line's text without its last newlines. Every exception that pylosat raises has
-    `message_bytes`.
+    `message_bytes` and `exit_status`.
 
     Every exception also carries what its call wrote before the failure, as the engine wrote it
     and apart from any result. Where the call wrote nothing, as for a search that fails before it
@@ -49,6 +49,13 @@ class LosatError(Exception):
     the call, not on the class of the exception."""
 
     message_bytes: bytes
+    exit_status: int
+    """The exit status with which the `losat` command ends for the same failure: NCBI BLAST+'s for a
+    failure that NCBI BLAST+ reports, 6 for output that is not written (also where NCBI BLAST+ ends
+    well), 1 for LOSAT's own refusals (those that only pylosat makes included). 0 for the help text
+    of `-h`, `-help` and `-help-full`, which a search raises as an `ArgumentError` and the command
+    prints. A negative value `-N` says that the command is ended by
+    signal N, as in `subprocess`."""
     diagnostics_bytes: bytes
     """What the call wrote to its diagnostics before the failure: what the command line writes to
     its standard error up to its error (with `-logfile`, a post that the command line writes to

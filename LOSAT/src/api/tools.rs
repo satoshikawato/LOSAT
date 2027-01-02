@@ -76,7 +76,7 @@ fn outcome(status: i32, diagnostics: Vec<u8>) -> Result<(), Error> {
     if status == 0 {
         return Ok(());
     }
-    Err(Error::written(diagnostics))
+    Err(Error::written(diagnostics, status))
 }
 
 /// A tool's run of one command line: the words after the program name, its standard input, output
@@ -118,7 +118,7 @@ fn refused(mut recorded: Recorded<'_>, reason: &[u8]) -> Error {
 /// kind (`Error::Argv`), as the searches' refusals of an argument.
 fn refused_argument(mut recorded: Recorded<'_>, reason: String) -> Error {
     let _ = recorded.write_all(format!("Error: {reason}\n").as_bytes());
-    Error::Argv(reason.into_bytes())
+    Error::Argv(reason.into())
 }
 
 /// Runs `blastdbcmd` with the words after the program name, as on the command line. `input` is what
@@ -387,7 +387,6 @@ pub fn run_makeblastdb(
         MakeblastdbCall::Library,
         &RunFiles::Disk,
     )
-    .result
 }
 
 /// Who runs makeblastdb through [`makeblastdb_call`]: the library API, or LOSAT Web's engine
@@ -409,12 +408,10 @@ pub(crate) enum MakeblastdbCall {
     WebCheck,
 }
 
-/// How a run of [`makeblastdb_call`] ended.
-pub(crate) struct MakeblastdbEnd {
-    /// The exit status of the command line's run of the words.
-    pub(crate) status: i32,
-    /// The library's result: `Ok` for the exit status 0.
-    pub(crate) result: Result<(), Error>,
+/// The exit status of the command line's run of the words of which a run of [`makeblastdb_call`]
+/// ended with `result`.
+pub(crate) fn exit_status(result: &Result<(), Error>) -> i32 {
+    result.as_ref().err().map_or(0, Error::exit_status)
 }
 
 /// makeblastdb with the words `argv` (after the program's name), as the command line runs them
@@ -440,7 +437,7 @@ pub(crate) fn makeblastdb_call(
     diagnostics: &mut dyn Write,
     call: MakeblastdbCall,
     files: &RunFiles,
-) -> MakeblastdbEnd {
+) -> Result<(), Error> {
     let recorded = Recorded {
         writer: diagnostics,
         bytes: Vec::new(),
@@ -485,10 +482,7 @@ pub(crate) fn makeblastdb_call(
         Err(error) => {
             drop(opened_files);
             let _ = files.end();
-            return MakeblastdbEnd {
-                status: 1,
-                result: Err(refused(recorded, error.message())),
-            };
+            return Err(refused(recorded, error.message()));
         }
     };
     let mut output = PendingStdout {
@@ -496,7 +490,7 @@ pub(crate) fn makeblastdb_call(
         out: output,
     };
     let checked = opened.reading.take();
-    let (status, result) = makeblastdb_started(
+    let result = makeblastdb_started(
         &mut opened,
         argv,
         input,
@@ -510,7 +504,7 @@ pub(crate) fn makeblastdb_call(
     // A receiver gets the run's files (or their ends) when the run ends (`RunFiles::end`), as
     // `ncbi_app::run_app` does.
     let _ = files.end();
-    MakeblastdbEnd { status, result }
+    result
 }
 
 /// What the start of a makeblastdb run writes to the file of `-logfile` where that file is the
@@ -568,7 +562,7 @@ impl Write for PendingStdout<'_> {
     }
 }
 
-/// [`makeblastdb_call`] after the start `opened`: the exit status and the library's result.
+/// [`makeblastdb_call`] after the start `opened`.
 fn makeblastdb_started(
     opened: &mut super::start::Opened,
     argv: &[&str],
@@ -580,7 +574,7 @@ fn makeblastdb_started(
         &OpenFiles,
         Option<crate::ncbi_app::args::Reading>,
     ),
-) -> (i32, Result<(), Error>) {
+) -> Result<(), Error> {
     let words = || ["losat", "makeblastdb"].iter().chain(argv).copied();
     let tool = crate::cli::reader::tool("makeblastdb").expect("makeblastdb is on the reader");
     // The version on `output`; a failed write ends the run as the command line's
@@ -590,15 +584,15 @@ fn makeblastdb_started(
         diag.in_a_callers_process();
         let status = crate::ncbi_app::print(output, text.as_bytes(), &mut diag);
         drop(diag);
-        return (status, outcome(status, recorded.bytes));
+        return outcome(status, recorded.bytes);
     }
     match opened
         .start
         .write_config_load(&mut opened.target, &mut recorded)
     {
         Ok(None) => {}
-        Ok(Some(status)) => return (status, outcome(status, recorded.bytes)),
-        Err(reason) => return (1, Err(refused(recorded, reason.as_bytes()))),
+        Ok(Some(status)) => return outcome(status, recorded.bytes),
+        Err(reason) => return Err(refused(recorded, reason.as_bytes())),
     }
     // NCBI's reader of the words that the start leaves to it (`-dryrun` taken), as on the command
     // line (`cli::main_entry`): the help on `output`, an argument error's usage on the
@@ -635,13 +629,13 @@ fn makeblastdb_started(
         }
         // The help on `output` failed: the run's end, as the version's above.
         Err(crate::ncbi_app::ReadEnd::WriteFailed(status)) => {
-            return (status, outcome(status, recorded.bytes))
+            return outcome(status, recorded.bytes)
         }
         Err(crate::ncbi_app::ReadEnd::Exit(status)) => {
-            return (status, Err(Error::written_argv(recorded.bytes)))
+            return Err(Error::written_argv(recorded.bytes, status))
         }
         Err(crate::ncbi_app::ReadEnd::Refused(reason)) => {
-            return (1, Err(refused_argument(recorded, reason)))
+            return Err(refused_argument(recorded, reason))
         }
     };
     // `-dryrun` ends here, after the settings that LOSAT refuses, as on the command line
@@ -649,7 +643,7 @@ fn makeblastdb_started(
     if dryrun {
         return match opened.start.settings() {
             Ok(_) => ended_well(&opened.target, recorded, tool),
-            Err(reason) => (1, Err(refused(recorded, reason.as_bytes()))),
+            Err(reason) => Err(refused(recorded, reason.as_bytes())),
         };
     }
     let converted = match crate::cli::reader::refusal_after_read(tool, &args) {
@@ -659,13 +653,13 @@ fn makeblastdb_started(
     let args = match converted {
         Ok(Commands::Makedb(args)) => args,
         Ok(_) => unreachable!("makeblastdb's arguments are makeblastdb's"),
-        Err(reason) => return (1, Err(refused_argument(recorded, reason))),
+        Err(reason) => return Err(refused_argument(recorded, reason)),
     };
     // NCBI's application layer reads the environment and the registry files before `Run`, and
     // LOSAT rejects the settings that change the output (`cli/main_entry.rs`).
     let settings = match opened.start.settings() {
         Ok(settings) => settings,
-        Err(reason) => return (1, Err(refused(recorded, reason.as_bytes()))),
+        Err(reason) => return Err(refused(recorded, reason.as_bytes())),
     };
     let checked = makeblastdb::check_registry_settings(
         &args,
@@ -677,7 +671,7 @@ fn makeblastdb_started(
     )
     .and_then(|()| makeblastdb::check_environment(&args, &|name: &str| std::env::var_os(name)));
     if let Err(reason) = checked {
-        return (1, Err(refused(recorded, reason.as_bytes())));
+        return Err(refused(recorded, reason.as_bytes()));
     }
     // LOSAT Web's check takes the build's own steps up to and with the log's opening of
     // `-logfile`, which it resolves without opening it (`makeblastdb::Steps::Check`; line NP WW4f,
@@ -707,7 +701,7 @@ fn makeblastdb_started(
     if status == 0 {
         return ended_well(&opened.target, recorded, tool);
     }
-    (status, outcome(status, recorded.bytes))
+    outcome(status, recorded.bytes)
 }
 
 /// The end of a makeblastdb run whose exit status is 0: a failed write where the file of `-logfile`
@@ -717,13 +711,13 @@ fn ended_well(
     target: &DiagTarget,
     mut recorded: Recorded<'_>,
     tool: &'static crate::ncbi_app::Tool,
-) -> (i32, Result<(), Error>) {
+) -> Result<(), Error> {
     if !target.write_failed() {
-        return (0, Ok(()));
+        return Ok(());
     }
     let mut diag = crate::ncbi_app::Diag::new(target, &mut recorded, tool);
     diag.in_a_callers_process();
     let status = diag.write_failure();
     drop(diag);
-    (status, outcome(status, recorded.bytes))
+    outcome(status, recorded.bytes)
 }

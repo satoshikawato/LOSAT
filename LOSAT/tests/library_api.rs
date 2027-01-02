@@ -5999,7 +5999,7 @@ fn read_inputs_without_a_first_defline_end_with_the_command_line_message() {
         let bad_subject = format!(";c\n{subject}\n>s2\n{subject}\n");
         let bad_query = format!(";c\n\n{query}\n");
         let message = |error: Error| match error {
-            Error::Input(message) => String::from_utf8(message).expect("a UTF-8 message"),
+            Error::Input(message) => String::from_utf8(message.into()).expect("a UTF-8 message"),
             other => panic!("{program:?}: not an input error: {other}"),
         };
         let error =
@@ -6062,18 +6062,22 @@ fn cli_output(program: &str, words: &[&str]) -> std::process::Output {
         .expect("run the command line")
 }
 
-/// The rule of `Error` by which the command line's standard error `stderr` is the library's
+/// The rule of `Error` by which the standard error of the command line `cli` is the library's
 /// `diagnostics` (what the search wrote before the failure) and then the message of `error`:
 /// NCBI's message as it is (`"ncbi"`), LOSAT's refusal after `Error: ` and before a newline
 /// (`"losat"`), or the reader's error of a file that does not open (`read_input_file`: an
 /// `Error::Input` of NCBI's `Command line argument error: `) without its last newlines
-/// (`"reader"`); `None` when none gives it.
+/// (`"reader"`); `None` when none gives it, or when the command line `cli` ended with another exit
+/// status than the error's (the negative signal where one ended it: SIGABRT of `std::terminate`).
 pub(crate) fn failure_rule(
-    stderr: &[u8],
+    cli: &std::process::Output,
     diagnostics: &[u8],
     error: &Error,
 ) -> Option<&'static str> {
-    let tail = stderr.strip_prefix(diagnostics)?;
+    if ended(&cli.status) != Some(error.exit_status()) {
+        return None;
+    }
+    let tail = cli.stderr.strip_prefix(diagnostics)?;
     if tail == error.message() {
         Some("ncbi")
     } else if tail == [b"Error: ", error.message(), b"\n"].concat() {
@@ -6088,6 +6092,16 @@ pub(crate) fn failure_rule(
     } else {
         None
     }
+}
+
+/// The exit status of a command line's run, or the negative number of the signal that ended it
+/// (`Error::exit_status`).
+fn ended(status: &std::process::ExitStatus) -> Option<i32> {
+    #[cfg(unix)]
+    let signal = std::os::unix::process::ExitStatusExt::signal(status).map(|signal| -signal);
+    #[cfg(not(unix))]
+    let signal = None;
+    status.code().or(signal)
 }
 
 /// `bytes` without its last newlines (the command line's text of a reader's or a tool's error).
@@ -6182,7 +6196,7 @@ fn a_report_that_cannot_be_written_fails_as_the_command_lines_out() {
             };
             assert_ne!(cli.status.code(), Some(0), "{context}: {error:?}");
             assert!(
-                failure_rule(&cli.stderr, &diagnostics, &error).is_some(),
+                failure_rule(&cli, &diagnostics, &error).is_some(),
                 "{context}: the command line's {:?} {stderr:?}, the library's {:?} and {error:?}",
                 cli.status.code(),
                 String::from_utf8_lossy(&diagnostics),
@@ -6267,10 +6281,7 @@ fn a_long_organism_report_that_cannot_be_written_fails_as_the_command_lines_out(
     let mut diagnostics = Vec::new();
     let error = run_to_file(&search, inputs, "18", &full, &mut diagnostics).unwrap_err();
     assert_eq!(
-        (
-            error.message(),
-            failure_rule(&cli.stderr, &diagnostics, &error)
-        ),
+        (error.message(), failure_rule(&cli, &diagnostics, &error)),
         (&b"BLAST failed to write output\n"[..], Some("ncbi")),
         "{error:?}"
     );
@@ -6322,7 +6333,7 @@ fn a_directory_input_is_read_as_the_command_line_reads_it() {
                         assert_ne!(cli.status.code(), Some(0), "{context}: {error:?}");
                         assert!(cli.stdout.is_empty() && report.is_empty(), "{context}");
                         assert!(
-                            failure_rule(&cli.stderr, &diagnostics, &error).is_some(),
+                            failure_rule(&cli, &diagnostics, &error).is_some(),
                             "{context}: the command line's {stderr:?}, the library's {:?} and \
                              {error:?}",
                             String::from_utf8_lossy(&diagnostics),
@@ -6359,8 +6370,8 @@ fn a_directory_input_is_read_as_the_command_line_reads_it() {
 /// `run_makeblastdb`'s argv that its parser refuses is a tool's error of the parser's kind (line
 /// LIB E1, fix 4): the command line's standard error goes to the diagnostics, and the message is
 /// that text without its last newlines, also where the caller's diagnostics writer fails.
-/// `examples/library_command_line` writes that text once, as the command line does (its status is
-/// 1 for every failure).
+/// `examples/library_command_line` writes that text once and ends with the error's exit status, as
+/// the command line does.
 #[test]
 fn makeblastdbs_refused_argv_is_a_tools_error() {
     /// A diagnostics writer that takes nothing.
@@ -6389,6 +6400,7 @@ fn makeblastdbs_refused_argv_is_a_tools_error() {
         .unwrap_err();
         let cli = cli_output("makeblastdb", words);
         assert_eq!(cli.status.code(), Some(1), "{words:?}");
+        assert_eq!(error.exit_status(), 1, "{words:?}");
         assert!(matches!(error, Error::Argv(_)), "{words:?}: {error:?}");
         assert_eq!(diagnostics, cli.stderr, "{words:?}");
         assert!(cli.stderr.ends_with(b"\n"), "{words:?}");
@@ -6654,6 +6666,7 @@ fn an_ncbi_message_keeps_its_newline() {
             search_of_files(Program::Blastp, options, &query, &subject, outfmt);
         let error = result.unwrap_err();
         assert_eq!(cli.status.code(), Some(status), "{context}");
+        assert_eq!(error.exit_status(), status, "{context}: {error:?}");
         assert!(error.message().ends_with(b"\n"), "{context}: {error:?}");
         assert_eq!(
             [diagnostics.as_slice(), error.message()].concat(),
@@ -6696,7 +6709,7 @@ fn a_losat_refusal_is_its_text_without_error_and_the_newline() {
         "6",
     );
     let error = result.unwrap_err();
-    assert_eq!(cli.status.code(), Some(1));
+    assert_eq!((cli.status.code(), error.exit_status()), (Some(1), 1));
     assert!(matches!(error, Error::Search(_)), "{error:?}");
     assert!(diagnostics.is_empty());
     assert_eq!(
@@ -6715,6 +6728,7 @@ fn the_readers_report_is_the_command_lines_text() {
         let error = validate(Program::Blastp, words).unwrap_err();
         let cli = cli_output("blastp", words);
         assert_eq!(cli.status.code(), Some(1), "{words:?}");
+        assert_eq!(error.exit_status(), 1, "{words:?}");
         assert!(matches!(error, Error::Argv(_)), "{words:?}: {error:?}");
         assert_eq!(cli.stderr, [error.message(), b"\n"].concat(), "{words:?}");
         assert!(
@@ -6756,6 +6770,7 @@ fn an_input_error_is_the_command_lines_text_without_its_last_newline() {
         let (result, _, diagnostics) = search_of_files(Program::Blastp, &[], query, &subject, "6");
         let error = result.unwrap_err();
         assert_eq!(cli.status.code(), Some(1), "{query:?}");
+        assert_eq!(error.exit_status(), 1, "{query:?}");
         assert!(matches!(error, Error::Input(_)), "{query:?}: {error:?}");
         assert!(diagnostics.is_empty(), "{query:?}");
         assert_eq!(
@@ -6786,10 +6801,92 @@ fn a_start_that_ends_the_program_is_its_text_without_the_last_newline() {
     let (result, _, diagnostics) =
         search_of_files(Program::Blastp, &options, &query, &subject, "6");
     let error = result.unwrap_err();
-    assert_eq!(cli.status.code(), Some(255));
+    assert_eq!((cli.status.code(), error.exit_status()), (Some(255), 255));
     assert!(matches!(error, Error::Search(_)), "{error:?}");
     assert!(diagnostics.is_empty());
     assert_eq!(cli.stderr, [error.message(), b"\n"].concat(), "{error:?}");
+}
+
+/// `Error::exit_status` is the command line's exit status where the kind and the message alone do
+/// not tell it: a start that a malformed `-conffile` ends (2), a database that is not there (2), and
+/// `-max_target_seqs 0`'s range (1), of a whole call and of the iterator of the batches; the help
+/// that `validate` gives as an error (0, a run that does not fail); a refusal that only the library
+/// makes (1).
+#[test]
+fn the_exit_status_of_an_error_is_the_command_lines() {
+    let (query, subject) = small_inputs(Program::Blastp);
+    let (query_name, subject_name) = (query.to_str().unwrap(), subject.to_str().unwrap());
+    let malformed = TempPath::new(temp_path("malformed.ini"));
+    std::fs::write(&malformed, "[x\n").unwrap();
+    let missing = temp_path("no_such_db");
+    let records = |path: &Path, role| {
+        let bytes = std::fs::read(path).unwrap();
+        losat::api::read_fasta(Program::Blastp, role, &bytes).unwrap()
+    };
+    let (queries, subjects) = (
+        records(&query, losat::api::Role::Query),
+        records(&subject, losat::api::Role::Subject),
+    );
+    let of_subjects = Inputs::new(&queries, &subjects);
+    let of_database = Inputs::database(&queries, missing.to_str().unwrap());
+    let subject_words = ["-subject", subject_name];
+    let database_words = ["-db", missing.to_str().unwrap()];
+    for (side, inputs, options, status) in [
+        (
+            subject_words,
+            of_subjects,
+            &["-conffile", malformed.to_str().unwrap()][..],
+            2,
+        ),
+        (database_words, of_database, &[], 2),
+        (subject_words, of_subjects, &["-max_target_seqs", "0"], 1),
+    ] {
+        let mut words = vec!["-query", query_name, "-outfmt", "6"];
+        words.extend(side);
+        words.extend(options);
+        let cli = cli_output("blastp", &words);
+        assert_eq!(cli.status.code(), Some(status), "{words:?}: {cli:?}");
+        // The parser refuses the last one's value, which the others' calls meet later.
+        let errors = match validate(Program::Blastp, options) {
+            Err(error) => vec![error],
+            Ok(search) => vec![
+                losat::api::run_collect(&search, inputs, &["6"]).unwrap_err(),
+                match losat::api::run_batches(&search, inputs) {
+                    Err(error) => error,
+                    Ok(mut batches) => batches.next().unwrap().unwrap_err(),
+                },
+            ],
+        };
+        for error in errors {
+            assert_eq!(error.exit_status(), status, "{words:?}: {error:?}");
+        }
+    }
+    let help = validate(Program::Blastp, &["-h"]).unwrap_err();
+    assert_eq!(help.exit_status(), 0);
+    assert_eq!(cli_output("blastp", &["-h"]).status.code(), Some(0));
+    let refused = validate(Program::Blastp, &["-outfmt", "6"]).unwrap_err();
+    assert_eq!(refused.exit_status(), 1);
+}
+
+/// A tool's error has the tool's exit status: `blastdbcmd` of a database that is not there (2) and
+/// of an id that the database does not hold (1).
+#[test]
+fn the_exit_status_of_a_tools_error_is_the_command_lines() {
+    let db = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db/prot_v5");
+    let missing = temp_path("no_such_db");
+    for (db, status) in [(&missing, 2), (&db, 1)] {
+        let words = ["-db", db.to_str().unwrap(), "-entry", "no_such_id"];
+        let error = run_blastdbcmd(
+            &words,
+            &mut std::io::empty(),
+            &mut std::io::sink(),
+            &mut std::io::sink(),
+        )
+        .unwrap_err();
+        let cli = cli_output("blastdbcmd", &words);
+        assert_eq!(cli.status.code(), Some(status), "{words:?}: {cli:?}");
+        assert_eq!(error.exit_status(), status, "{words:?}: {error:?}");
+    }
 }
 
 /// A tool of the library (`losat::api::run_<tool>`).
@@ -6851,7 +6948,7 @@ fn a_help_word_is_the_tools_output_and_the_searchs_error() {
             .unwrap();
         assert_eq!(cli.status.code(), Some(0), "blastp {word}");
         match validate(Program::Blastp, &[word]) {
-            Err(Error::Argv(help)) => assert_eq!(help, cli.stdout, "blastp {word}"),
+            Err(Error::Argv(help)) => assert_eq!(help[..], cli.stdout, "blastp {word}"),
             other => panic!("blastp {word}: {other:?}"),
         }
     }

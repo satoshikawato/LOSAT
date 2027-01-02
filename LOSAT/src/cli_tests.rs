@@ -265,7 +265,7 @@ fn blastx_reads_the_ranges_and_keeps_values_that_are_not_utf8() {
     .unwrap_err();
     // NCBI's reader: `-subject_loc` excludes `-db` (`Incompatible with argument`).
     assert!(
-        matches!(&error, ArgvError::Report(text) if String::from_utf8_lossy(text).contains("Incompatible with argument")),
+        matches!(&error, ArgvError::Report(text, 1) if String::from_utf8_lossy(text).contains("Incompatible with argument")),
         "{error}"
     );
     for (option, value) in [
@@ -310,7 +310,7 @@ fn help_and_parser_errors_come_before_a_value_that_is_not_utf8() {
         OsString::from("-no_such_option"),
     ]);
     let error = try_parse_from(argv).unwrap_err();
-    assert!(matches!(error, ArgvError::Report(_)), "{error}");
+    assert!(matches!(error, ArgvError::Report(_, 1)), "{error}");
     assert!(!error.to_string().contains("not UTF-8"), "{error}");
 }
 
@@ -369,7 +369,8 @@ fn the_reader_reads_the_top_levels_words_as_the_command_line() {
                     format!(
                         "error: unknown option or argument '{word}'; use -help to list the options\n"
                     )
-                    .into_bytes()
+                    .into_bytes(),
+                    2
                 ),
                 2
             ),

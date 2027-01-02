@@ -116,14 +116,6 @@ impl Runner {
             ),
         }
     }
-
-    /// The exit status of a run that the command line ends with `status`.
-    fn status(self, status: i32) -> i32 {
-        match self {
-            Runner::CommandLine => status,
-            Runner::Library => i32::from(status != 0),
-        }
-    }
 }
 
 /// `losat rpsbproc` in `dir` (`Runner::command`).
@@ -267,7 +259,7 @@ fn assert_same(runner: Runner, dir: &Path, case: &str, out: &[u8], err: &[u8], s
     assert_same_streams(runner, dir, case, out, err);
     assert_eq!(
         status,
-        runner.status(frozen_status(dir, case)),
+        frozen_status(dir, case),
         "{case} ({runner:?}): exit status"
     );
 }
@@ -323,8 +315,7 @@ fn without_failed_write_end<'a>(
     status: i32,
 ) -> (&'a [u8], i32) {
     assert_eq!(
-        status,
-        runner.status(6),
+        status, 6,
         "{case} ({runner:?}): exit status of a failed write"
     );
     let rest = err

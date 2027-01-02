@@ -63,6 +63,7 @@ impl Failed {
             error: ImportError {
                 lines: Vec::new(),
                 error,
+                status: crate::cli::REFUSAL_STATUS,
             },
             archive: Vec::new(),
             native: None,
@@ -90,7 +91,13 @@ pub struct ImportError {
     pub lines: Vec<u8>,
     /// The error's text, as a run's error has it.
     pub error: Vec<u8>,
+    /// The exit status with which the command line ends for the error (`cli::exit_status`).
+    pub(crate) status: i32,
 }
+
+/// The library's refusal of a strategy whose text ends where its first value is expected
+/// (`ImportError::into_error`).
+const ENDS_EARLY: &[u8] = b"the search strategy ends before its first value";
 
 impl ImportError {
     /// The command line's standard error of the failed import (`after_lines`): the warnings, then
@@ -100,10 +107,19 @@ impl ImportError {
         after_lines(&self.lines, self.error.clone())
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247
     /// The library's error of the failed import (`Error::Input`): its text without its last line
-    /// end, as every `Error::Input` (`input_after_lines`).
+    /// end, as every `Error::Input` (`input_after_lines`). A strategy that ends where its first
+    /// value is expected ends the command line's run with exit status 0 and without a word
+    /// (`cli::NativeError::silent_end`, `CATCH_ALL`'s end of a `CEofException`). The library has no
+    /// strategy to give there, so this is its own refusal (`ENDS_EARLY`, `REFUSAL_STATUS`): an
+    /// error without a text and with the status 0 would end a caller's program as if it had
+    /// searched.
     pub(crate) fn into_error(self) -> Error {
-        input_after_lines(&self.lines, self.error)
+        if self.status == 0 {
+            return input_after_lines(&self.lines, ENDS_EARLY.to_vec(), crate::cli::REFUSAL_STATUS);
+        }
+        input_after_lines(&self.lines, self.error, self.status)
     }
 }
 
@@ -165,6 +181,7 @@ pub fn apply(command: Commands, bytes: Option<&[u8]>) -> Result<Applied, Failed>
         error: ImportError {
             lines: posted,
             error: chain_bytes(&error),
+            status: crate::cli::exit_status(&error),
         },
         archive,
     })?;
@@ -390,7 +407,9 @@ impl Search {
     /// (blastn and blastx with a TBLASTX strategy, tblastx with a BLASTX or BLASTN one): the
     /// records are read as that program reads them.
     ///
-    /// The error is the command line's: a file that is not a strategy, a strategy of a program the
+    /// The error is the command line's (but for a file that ends right after its header, such as
+    /// `Blast4-request ::= `, with which the command line ends well without a word: the library
+    /// refuses it): a file that is not a strategy, a strategy of a program the
     /// strategy of which is not run by this one, a strategy the engine does not run yet (a PSSM
     /// query, standard XML, a query by Seq-id), `-import_search_strategy`'s refusal for psiblast,
     /// or an error of the reading of the strategy's sequences, after the import's warnings, which
@@ -417,7 +436,11 @@ impl Search {
             // The command line's run checks the thread count and `-query_loc` before it reads the
             // sequences.
             Some(run) => match checks_before_query(&applied.command) {
-                Err(earlier) => input_after_lines(&run.warning_lines(), chain_bytes(&earlier)),
+                Err(earlier) => input_after_lines(
+                    &run.warning_lines(),
+                    chain_bytes(&earlier),
+                    crate::cli::exit_status(&earlier),
+                ),
                 Ok(()) => error.after(&run.warning_lines()),
             },
             None => error.into(),

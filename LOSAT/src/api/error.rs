@@ -66,6 +66,9 @@ use super::id::DebugBytes;
 /// (`Argv("-query is required")`), and otherwise as a quoted string with each byte that is not
 /// UTF-8 as `\xNN` (`Search("Error: [blastdbcmd] Unrecognized format specification: '%\xC3'")`).
 /// An error is made from text with `into`: `Error::Argv("-query is required".into())`.
+///
+/// [`exit_status`](Self::exit_status) gives the exit status with which the `losat` command ends for
+/// the same failure, which the kind does not tell.
 #[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Error {
@@ -77,7 +80,7 @@ pub enum Error {
     /// library API does not take (`validate`, which has no command line counterpart). The
     /// argument error of a tool ([`run_makeblastdb`](super::run_makeblastdb)) is the text that the
     /// tool writes to its `diagnostics`, without its last newlines.
-    Argv(Vec<u8>),
+    Argv(ErrorMessage),
     /// A FASTA input: the reader's message (`read_fasta`, `read_inputs`, `read_input_file`)
     /// without its last newlines, and without the `Error: ` before LOSAT's own refusals (a file
     /// named `.gz`, `.bz2` or `.zst` that is not of that format). It may hold a NUL byte where
@@ -89,20 +92,140 @@ pub enum Error {
     /// warnings of its import is what the command line writes to its standard error, the warnings
     /// first and `Error: ` before LOSAT's own refusal, without its last newline as every
     /// `Error::Input` (`input_after_lines`).
-    Input(Vec<u8>),
+    Input(ErrorMessage),
     /// The search, its reports, the start or a tool: a search's NCBI message with its trailing
     /// newlines, LOSAT's refusal without `Error: ` and the newline, or the text of a tool's
     /// failure or of a start that ends the program without its last newlines (the rules of
     /// [`Error`]).
-    Search(Vec<u8>),
+    Search(ErrorMessage),
+}
+
+/// The message of an [`Error`], and the exit status of the `losat` command for the same failure.
+///
+/// It reads as its bytes (`Deref` to `[u8]`; `Vec::from` takes them), and is made from text or
+/// bytes, owned or borrowed, with `into`, with the exit status 1 of LOSAT's own refusals. Two
+/// messages are equal where their bytes are: the exit status is not compared.
+#[derive(Clone)]
+pub struct ErrorMessage {
+    bytes: Vec<u8>,
+    exit_status: i32,
+}
+
+impl ErrorMessage {
+    /// The message `bytes` of a failure with which the command line ends with `exit_status`.
+    pub(crate) fn of_run(bytes: Vec<u8>, exit_status: i32) -> Self {
+        Self { bytes, exit_status }
+    }
+
+    /// The exit status (`Error::exit_status`).
+    pub(crate) fn exit_status(&self) -> i32 {
+        self.exit_status
+    }
+}
+
+impl From<Vec<u8>> for ErrorMessage {
+    /// LOSAT's own refusal, exit status 1 (`cli::exit_status`).
+    fn from(bytes: Vec<u8>) -> Self {
+        Self::of_run(bytes, crate::cli::REFUSAL_STATUS)
+    }
+}
+
+impl From<&[u8]> for ErrorMessage {
+    fn from(bytes: &[u8]) -> Self {
+        bytes.to_vec().into()
+    }
+}
+
+impl<const N: usize> From<&[u8; N]> for ErrorMessage {
+    fn from(bytes: &[u8; N]) -> Self {
+        bytes.to_vec().into()
+    }
+}
+
+impl From<String> for ErrorMessage {
+    fn from(text: String) -> Self {
+        text.into_bytes().into()
+    }
+}
+
+impl From<&str> for ErrorMessage {
+    fn from(text: &str) -> Self {
+        text.as_bytes().into()
+    }
+}
+
+impl From<ErrorMessage> for Vec<u8> {
+    fn from(message: ErrorMessage) -> Self {
+        message.bytes
+    }
+}
+
+impl std::ops::Deref for ErrorMessage {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl AsRef<[u8]> for ErrorMessage {
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+/// The bytes alone (the type's documentation).
+impl PartialEq for ErrorMessage {
+    fn eq(&self, other: &Self) -> bool {
+        self.bytes == other.bytes
+    }
+}
+
+impl Eq for ErrorMessage {}
+
+/// The bytes, as `Id`'s `Debug` writes its.
+impl fmt::Debug for ErrorMessage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        DebugBytes(&self.bytes).fmt(f)
+    }
 }
 
 impl Error {
-    /// The message, whatever the kind, as bytes (the rules of [`Error`]).
-    pub fn message(&self) -> &[u8] {
+    fn held(&self) -> &ErrorMessage {
         match self {
             Error::Argv(message) | Error::Input(message) | Error::Search(message) => message,
         }
+    }
+
+    /// The message, whatever the kind, as bytes (the rules of [`Error`]).
+    pub fn message(&self) -> &[u8] {
+        self.held()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:177-264
+    /// The exit status with which the `losat` command ends for the same failure. Where NCBI BLAST+
+    /// reports the failure it is NCBI BLAST+'s, which follows the part of NCBI BLAST+ that reports
+    /// it: for a search, 1 an option's value or an input that the reader refuses, 2 a database
+    /// that does not open or a configuration file that does not parse, 3 the engine (also a
+    /// `-query_loc` range that is not in the query, a query without letters, or the missing
+    /// database of `rpsblast`), 4 out of memory, and 255 any other, such as an `-outfmt` value out
+    /// of range or a `-conffile` that does not open; a tool has its own. LOSAT's own refusals have
+    /// 1, those that only the library makes included, and so has an error made from text.
+    ///
+    /// It is 6 for output that is not written: a report that the caller's writer
+    /// ([`run`](super::run())) or the file does not take, and a message that the file of
+    /// `-logfile` does not take, where NCBI BLAST+ ends well. Where the command aborts because the
+    /// file does not take a report (a tabular report among others, as NCBI BLAST+), the error of
+    /// [`run_to_file`](super::run_to_file) has -6: a negative value `-N` says that the command is
+    /// ended by signal N, as Python's `subprocess` reports it (here SIGABRT).
+    ///
+    /// It is 0 for a help text alone, where the command does not fail: [`validate`](super::validate)
+    /// and the search calls give the text of `-h`, `-help` and `-help-full`, which the command
+    /// prints, as an [`Error::Argv`]. A search strategy that ends right after its header, with
+    /// which the command ends well without a word, is a refusal of the library's
+    /// ([`Search::read_strategy`](super::Search::read_strategy)), 1.
+    pub fn exit_status(&self) -> i32 {
+        self.held().exit_status()
     }
 
     /// The message as text, with one U+FFFD per maximal ill-formed subpart
@@ -115,21 +238,27 @@ impl Error {
     /// command line writes them, other errors without the command line's `Error: ` and newline, the
     /// error and its causes joined by `: ` (anyhow's alternate form), the shape of LOSAT Web ABI v2
     /// (docs/web/abi_v2.md §4).
+    /// Its exit status is the command line's (`cli::exit_status`); a failed write of a writer that
+    /// the caller gave (`CallersWriteFailure`) has that of the command line's failed write.
     pub(crate) fn search(error: &anyhow::Error) -> Self {
-        Error::Search(chain_bytes(error))
+        let status = match CallersWriteFailure::is_in(error) {
+            true => crate::cli::NativeError::write_failure().exit,
+            false => crate::cli::exit_status(error),
+        };
+        Error::Search(ErrorMessage::of_run(chain_bytes(error), status))
     }
 
-    /// The error of a run that failed after writing `text` to its standard error: that text,
-    /// without its last line feeds (`Error::Search`).
-    pub(crate) fn written(text: Vec<u8>) -> Self {
-        Error::Search(without_line_feeds(text))
+    /// The error of a run that failed with the exit status `status` after writing `text` to its
+    /// standard error: that text, without its last line feeds (`Error::Search`).
+    pub(crate) fn written(text: Vec<u8>, status: i32) -> Self {
+        Error::Search(ErrorMessage::of_run(without_line_feeds(text), status))
     }
 
     /// The parser's refusal of a tool's argv after the tool wrote `text`, the refusal's message
     /// last, to its standard error: that text without its last line feeds, as `written`'s
     /// (`Error::Argv`).
-    pub(crate) fn written_argv(text: Vec<u8>) -> Self {
-        Error::Argv(without_line_feeds(text))
+    pub(crate) fn written_argv(text: Vec<u8>, status: i32) -> Self {
+        Error::Argv(ErrorMessage::of_run(without_line_feeds(text), status))
     }
 
     /// The error of an argv that NCBI's reader and LOSAT's refusals end (`cli::ArgvError`): the
@@ -138,12 +267,52 @@ impl Error {
     /// without `Error: ` and the newline, or the help text that the command line prints in place of
     /// a run.
     pub(crate) fn of_argv(error: crate::cli::ArgvError) -> Self {
+        let status = error.exit_status();
         match error {
-            crate::cli::ArgvError::Report(text) => Error::written_argv(text),
+            crate::cli::ArgvError::Report(text, _) => Error::written_argv(text, status),
             crate::cli::ArgvError::Refused(text) | crate::cli::ArgvError::Printed(text) => {
-                Error::Argv(text.into_bytes())
+                Error::Argv(ErrorMessage::of_run(text.into_bytes(), status))
             }
         }
+    }
+}
+
+// No NCBI counterpart: the writers of the library's callers.
+/// The failed write or flush of a report's writer that the caller gave (`run`): the writer's error,
+/// whose kind, text and causes it keeps.
+#[derive(Debug)]
+pub(crate) struct CallersWriteFailure(std::io::Error);
+
+impl CallersWriteFailure {
+    /// `error` of the caller's writer, marked. A write that was interrupted is no failure
+    /// (`write_all` retries it).
+    pub(crate) fn of(error: std::io::Error) -> std::io::Error {
+        match error.kind() {
+            std::io::ErrorKind::Interrupted => error,
+            kind => std::io::Error::new(kind, CallersWriteFailure(error)),
+        }
+    }
+
+    /// Whether the run's error `error` is such a failure, anywhere in its chain.
+    fn is_in(error: &anyhow::Error) -> bool {
+        error.chain().any(|cause| {
+            cause
+                .downcast_ref::<std::io::Error>()
+                .and_then(std::io::Error::get_ref)
+                .is_some_and(|inner| inner.is::<CallersWriteFailure>())
+        })
+    }
+}
+
+impl fmt::Display for CallersWriteFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
+    }
+}
+
+impl std::error::Error for CallersWriteFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.0.source()
     }
 }
 
@@ -206,14 +375,20 @@ pub fn after_lines(lines: &[u8], error: Vec<u8>) -> Vec<u8> {
 /// warnings that the command line has written before it (`after_lines`), without its last line
 /// feeds as every `Error::Input`: the one form of `Search::read_strategy`'s errors, those of the
 /// strategy's import (`strategy::ImportError::into_error`) and of the reading of its sequences
-/// (`InputError::after`).
-pub(crate) fn input_after_lines(lines: &[u8], error: Vec<u8>) -> Error {
-    Error::Input(without_line_feeds(after_lines(lines, error)))
+/// (`InputError::after`). `status` is the error's exit status (`cli::exit_status`).
+pub(crate) fn input_after_lines(lines: &[u8], error: Vec<u8>, status: i32) -> Error {
+    Error::Input(ErrorMessage::of_run(
+        without_line_feeds(after_lines(lines, error)),
+        status,
+    ))
 }
 
-/// [`chain_bytes`] without the last line feeds (an input's error, `Error::Input`).
-pub(crate) fn input_bytes(error: &anyhow::Error) -> Vec<u8> {
-    without_line_feeds(chain_bytes(error))
+/// The message of an input's error (`Error::Input`): [`chain_bytes`] without the last line feeds.
+pub(crate) fn input_message(error: &anyhow::Error) -> ErrorMessage {
+    ErrorMessage::of_run(
+        without_line_feeds(chain_bytes(error)),
+        crate::cli::exit_status(error),
+    )
 }
 
 /// The text of the message (`to_string_lossy`).
@@ -231,7 +406,7 @@ impl fmt::Debug for Error {
             Error::Input(message) => ("Input", message),
             Error::Search(message) => ("Search", message),
         };
-        f.debug_tuple(kind).field(&DebugBytes(message)).finish()
+        f.debug_tuple(kind).field(message).finish()
     }
 }
 

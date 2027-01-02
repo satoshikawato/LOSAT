@@ -23,7 +23,8 @@ fn parse(program: &str, extra: &[&str]) -> Result<Cli, ArgvError> {
 fn status(error: &ArgvError) -> i32 {
     match error {
         ArgvError::Printed(_) => 0,
-        ArgvError::Report(_) | ArgvError::Refused(_) => 1,
+        ArgvError::Report(_, status) => *status,
+        ArgvError::Refused(_) => 1,
     }
 }
 
@@ -31,7 +32,7 @@ fn status(error: &ArgvError) -> i32 {
 /// posts), which must be one.
 fn report(error: &ArgvError) -> String {
     match error {
-        ArgvError::Report(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+        ArgvError::Report(bytes, _) => String::from_utf8_lossy(bytes).into_owned(),
         other => panic!("not an error of NCBI's argument reader: {other:?}"),
     }
 }

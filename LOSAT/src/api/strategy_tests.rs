@@ -320,7 +320,12 @@ fn an_error_of_a_strategys_sequences_comes_after_the_imports_warnings() {
     let error_of = |argv: &[&str]| {
         let search = validate(Program::Blastn, argv).unwrap();
         match search.read_strategy(&strategy) {
-            Err(Error::Input(message)) => String::from_utf8(message).unwrap(),
+            Err(Error::Input(message)) => {
+                // The command line's status; NCBI BLAST+ 2.17.0 ends with 3 on this strategy
+                // (docs/manual/src/refusals.md, "Incompatible sequence codings").
+                assert_eq!(message.exit_status(), 255, "{message:?}");
+                String::from_utf8(message.into()).unwrap()
+            }
             Err(error) => panic!("{error:?}"),
             Ok(_) => panic!("the strategy was read"),
         }
@@ -343,7 +348,10 @@ fn a_refusal_of_a_strategy_comes_after_the_imports_warnings_as_the_command_line_
     let error_of = |argv: &[&str], strategy: &[u8]| {
         let search = validate(Program::Blastn, argv).unwrap();
         match search.read_strategy(strategy) {
-            Err(Error::Input(message)) => String::from_utf8(message).unwrap(),
+            Err(Error::Input(message)) => {
+                assert_eq!(message.exit_status(), 1, "{message:?}");
+                String::from_utf8(message.into()).unwrap()
+            }
             Err(error) => panic!("{error:?}"),
             Ok(_) => panic!("the strategy was read"),
         }

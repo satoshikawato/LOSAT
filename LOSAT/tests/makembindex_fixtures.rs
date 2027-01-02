@@ -343,17 +343,13 @@ fn expected(case: &Case, dir: &Path) -> Run {
     )
 }
 
-/// The rows whose run by `binary` differs from NCBI's (`library`: the example, which ends every
-/// failure with exit status 1).
+/// The rows whose run by `binary` differs from NCBI's (`library`: the example).
 fn rows_that_differ(binary: &Path, library: bool) -> Vec<String> {
     let tag = if library { "lib" } else { "cli" };
     let mut differ = Vec::new();
     for case in cases() {
         let (got, dir) = run(binary, &case, tag);
-        let mut want = expected(&case, &dir);
-        if library {
-            want.2 = i32::from(want.2 != 0);
-        }
+        let want = expected(&case, &dir);
         if got != want {
             eprintln!(
                 "--- {}: LOSAT status {}, NCBI {}\nLOSAT stdout: {:?}\nNCBI stdout:  {:?}\n\

@@ -1909,7 +1909,7 @@ Rebuilding less:
   time holds the hand-over and looks again after letting go). The hand-over starts with the thread that
   calls the pass and stays with the thread that held it last, as with the owner, so that the hit lists stay in one
   core's cache and grow in the calling thread's heap first (handed over by the thread
-  that finished the next subject, megablast of 100 16S queries against 336,000 short subjects took 1.2 % more
+  that finished the next subject, megablast of 100 16S queries against 28,036 short subjects took 1.2 % more
   cycles and 8 MiB more than with `=0` at 16 threads); another thread takes it only where that
   can open an item: when it finds the window full, or after an item it claimed half a window past the last item
   handed over while the window does not reach the last item (with long sequences also at the end, below). The thread that

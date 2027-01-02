@@ -5,7 +5,7 @@
 //! the default outfmt 6 rows (`report::write_tabular`); outfmt 20's header line comes before the
 //! first query and outfmt 7's count of queries after the last. The report is written once per run
 //! after every query batch was searched (`report_stream`'s `Off::CustomTabular`), so LOSAT's
-//! refusals (the taxonomy database's names, `TblastxReportRun::tabular_names`, the ids of a
+//! refusals (the taxonomy database's names, `TblastxTabular::names`, the ids of a
 //! database sequence) come before the first byte of the report.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:762-834
@@ -108,6 +108,8 @@ pub(super) struct TblastxTabular<'a, 'r> {
     /// The default report's tabular subject ids (`sseqid`, `sacc`, `saccver`), by subject index
     /// or rank (`tabular_subject_ids`, `ReportedSubjects::tabular_subject_ids`).
     pub subject_ids: &'a [crate::algorithm::common::tabular::SubjectId],
+    /// The names of the taxonomy database that its rows look up (`FormatNames::tabular`).
+    pub names: Option<&'a crate::report::tabular::TabularNames>,
     /// By query: whether NCBI did not search its batch (outfmt 7's lines without a count).
     pub unsearched: &'a [bool],
 }
@@ -180,7 +182,7 @@ pub(super) fn write_tblastx_tabular(
             seen: Default::default(),
         },
     };
-    let names = run.tabular_names;
+    let names = tab.names;
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:874-888
     // Outfmt 18, the organism report: the `Query=` block shows the length of the query's Bioseq
     // as outfmt 0's (`TblastxReportRun::query_bioseq_length`).

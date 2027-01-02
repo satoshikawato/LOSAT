@@ -81,10 +81,10 @@ pub(super) struct TabularInputs {
     /// `-db`: the taxonomy of the reported sequences by rank, read where a field shows it
     /// (`TblastnDatabase::tabular_taxonomy`); empty otherwise.
     pub taxonomy: Vec<TabularTaxonomy>,
-    /// `-db`: the names of the taxonomy database that the rows of the run's custom report (the
-    /// command line's one `-outfmt`) look up (`TblastnDatabase::tabular_names`); `None`: every
-    /// lookup fails (no name field, no `taxdb.bti`, `-subject`).
-    pub names: Option<TabularNames>,
+    /// `-db`: for the field list of each custom report of the call, the names of the taxonomy
+    /// database that its rows look up (`TblastnDatabase::tabular_names`); `None`: every lookup
+    /// fails (no name field, no `taxdb.bti`, `-subject`).
+    pub names: Vec<(TabularSpec, Option<TabularNames>)>,
     /// The length of the `-query_loc` range as given (NCBI's `m_QueryRange`), `None` without it.
     pub range_length: Option<usize>,
     /// An ungapped search (`-ungapped`), whose Seq-aligns are Std-segs (`qcovhsp`,
@@ -285,7 +285,9 @@ pub(super) fn write_tblastn_tabular(
             seen: *seen,
         },
     };
-    let names = tab.inputs.names.as_ref();
+    let names = (tab.inputs.names.iter())
+        .find(|(of, _)| of == spec)
+        .and_then(|(_, names)| names.as_ref());
     // Outfmt 18, the organism report: the `Query=` block shows the query record's length, also
     // with `-query_loc` (as outfmt 0's).
     if spec.kind == TabularKind::TaxReport {

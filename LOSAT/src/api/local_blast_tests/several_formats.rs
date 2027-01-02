@@ -493,3 +493,40 @@ fn a_blastx_table_after_one_of_query_fields_reads_its_own_loads() {
         assert_owned_formats_as_alone(&argv, &formats);
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:844-857
+/// The tables of a call each show the taxonomy names of their own field list, whatever the table
+/// before them asks: in TBLASTN and TBLASTX the names of a call were those of its first table, so a
+/// later one wrote `N/A` for each name.
+#[test]
+fn each_table_of_a_call_shows_the_names_of_its_own_fields() {
+    let test = "each_table_of_a_call_shows_the_names_of_its_own_fields";
+    let taxdb = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/good");
+    let taxdb = taxdb.display().to_string();
+    if !in_child(module_path!(), test, &[("BLASTDB", taxdb.as_str())]) {
+        return;
+    }
+    let formats = ["6 qseqid nident", "6 qseqid sscinames", "18", "7 scomname"];
+    let formats = formats.map(|outfmt| (outfmt, false));
+    for (program, database, query) in [
+        ("blastp", "pdup_t", "pdup_q.faa"),
+        ("blastx", "pdup_t", "ndup_q.fna"),
+        ("blastn", "ndup_t", "ndup_q.fna"),
+        ("tblastn", "ndup_t", "pdup_q.faa"),
+        ("tblastx", "ndup_t", "ndup_q.fna"),
+    ] {
+        let directory = "tests/db_search/ids";
+        let (database, query) = (
+            format!("{directory}/{database}"),
+            format!("{directory}/{query}"),
+        );
+        let argv = ["losat", program, "-db", &database, "-query", &query];
+        assert_formats_as_alone(&argv, &formats);
+        let (_, sinks, _) = search_refusing(&argv, &formats);
+        let names = String::from_utf8_lossy(&sinks[1]).into_owned();
+        assert!(
+            !names.is_empty() && !names.contains("N/A"),
+            "{program}: {names}"
+        );
+    }
+}

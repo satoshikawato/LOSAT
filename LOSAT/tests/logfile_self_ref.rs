@@ -3080,9 +3080,10 @@ fn id_isam_tree(dir: &Path) -> Vec<(String, Vec<u8>)> {
 /// rows (a half pair of the kind the run looks up, or a file of a complete pair that the run reads
 /// as the index, such as the string index after a bare number misses the GI index, DECISIONS 166):
 /// LOSAT exits 1 with the self-reference refusal and changes nothing in the run directory, in each
-/// run. `class own` rows (a half pair of a kind that NCBI's `blastn` looks its hits up in, which
-/// ends it with SIGSEGV; LOSAT's writes a hit from its own record and opens no index): LOSAT gives
-/// what NCBI gives for the same search with the log elsewhere (`n4-ti-I0-search`).
+/// run. `class own` rows (a half pair of a kind that NCBI's `blastn` or `psiblast` looks its hits up
+/// in, which ends it with SIGSEGV; LOSAT's writes a hit from its own record and opens no index):
+/// LOSAT gives what NCBI gives for the same search with the log elsewhere (`n4-ti-I0-search`;
+/// psiblast's rows are those of blastp's `p4-ti-P-search`).
 #[test]
 fn id_isam_logfile_rows_equal_ncbi_or_are_refused() {
     let fix = id_isam_fixture();
@@ -3181,7 +3182,11 @@ fn id_isam_logfile_rows_equal_ncbi_or_are_refused() {
                     let err = String::from_utf8_lossy(&out.stderr);
                     assert_eq!(out.status.code(), Some(0), "{label}: {err}");
                     assert!(err.is_empty(), "{label}: {err}");
-                    let elsewhere = fix.join("ncbi/n4-ti-I0-search/out1");
+                    let elsewhere = match words[0] {
+                        "psiblast" => "p4-ti-P-search",
+                        _ => "n4-ti-I0-search",
+                    };
+                    let elsewhere = fix.join("ncbi").join(elsewhere).join("out1");
                     assert_eq!(
                         String::from_utf8_lossy(&mask(&out.stdout)),
                         want_on_platform(fs::read(elsewhere).unwrap()),
@@ -3195,7 +3200,7 @@ fn id_isam_logfile_rows_equal_ncbi_or_are_refused() {
         let _ = fs::remove_dir_all(&dir);
     }
     // The count keeps a row dropped from the loop (or a changed header) from passing unseen.
-    assert_eq!((same, refused, own), (38, 18, 4), "runs made");
+    assert_eq!((same, refused, own), (38, 16, 6), "runs made");
 }
 
 // `blastdbcmd -list` with a `-list_outfmt` letter that opens the databases it lists,

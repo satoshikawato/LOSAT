@@ -1125,15 +1125,22 @@ fn a_second_batchs_refusal_follows_the_texts_of_its_prefetch() {
     }
 }
 
+/// The letters of `lcl|Query_1`, the one sequence of `tests/db_search/x7r/ptax`.
+const PTAX_LETTERS: &str =
+    "HMFCNFFFWYNCCPHPWHFYWCPNHNFYHFQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQAQQQQQ\
+                            QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQKEEIIQGTSGASRKKQKSSKRAGRKVSREKRSQIQVRR";
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:579-597
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:262-273
-// A query without a hit whose generated id `lcl|Query_1` the database holds (`x7r/ptax`, taxid
-// 9606): the XML2 and JSON report of psiblast and deltablast, made after NCBI dropped the query
-// from its scope, loads that sequence for the query's title, and NCBI BLAST+ 2.17.0 posts its
-// offset error there where that taxid is the last of a `taxdb.bti` past the end of `taxdb.btd`.
-// LOSAT writes its one warning; outfmt 0 loads nothing and writes none (review 1 of PR #2544, N1).
+// The database `x7r/ptax` holds one sequence, `lcl|Query_1` (taxid 9606), which is also the
+// generated id of the query. NCBI BLAST+ 2.17.0 loads it for the title of a query without a hit in
+// the XML2 and JSON report of psiblast and deltablast, made after NCBI dropped the query from its
+// scope, and posts its offset error there where that taxid is the last of a `taxdb.bti` past the
+// end of `taxdb.btd`. LOSAT takes the query's title from the query, so it loads nothing and writes
+// no warning. Where the sequence is a hit, its own load meets the damaged file: LOSAT writes its one
+// warning (NCBI: an error each for the prefetch and that title; 2027-01-03).
 #[test]
-fn a_dropped_querys_load_gives_the_warning_of_a_short_btd() {
+fn a_dropped_query_loads_no_sequence_of_its_id_with_a_short_btd() {
     let tests = crate_dir().join("tests");
     let taxdb = unique_dir("dropped-short-btd");
     let source = tests.join("seqdb/taxdb/index_one_entry");
@@ -1144,15 +1151,21 @@ fn a_dropped_querys_load_gives_the_warning_of_a_short_btd() {
     index[offset..].copy_from_slice(&(data.len() as u32 + 10).to_be_bytes());
     std::fs::write(taxdb.path().join("taxdb.bti"), index).unwrap();
     std::fs::write(taxdb.path().join("taxdb.btd"), data).unwrap();
+    let hit = taxdb.path().join("hit.fa");
+    std::fs::write(&hit, format!(">q1 the letters of ptax\n{PTAX_LETTERS}\n")).unwrap();
     for (program, options) in [
         ("psiblast", &[][..]),
         ("deltablast", &["-rpsdb", "x7r/domqid"][..]),
     ] {
-        for (outfmt, warnings) in [("15", 1), ("16", 1), ("0", 0)] {
+        let queries = [("x7r/dom_q1.fa", 0), (hit.to_str().unwrap(), 1)];
+        let cells = queries.iter().flat_map(|&(query, warnings)| {
+            ["15", "16", "0"].map(|outfmt| (query, outfmt, warnings))
+        });
+        for (query, outfmt, warnings) in cells {
             let mut command = losat();
             command
                 .current_dir(tests.join("db_search"))
-                .args([program, "-db", "x7r/ptax", "-query", "x7r/dom_q1.fa"])
+                .args([program, "-db", "x7r/ptax", "-query", query])
                 .args(["-outfmt", outfmt])
                 .args(options);
             empty_home(&mut command, taxdb.path());
@@ -1165,7 +1178,7 @@ fn a_dropped_querys_load_gives_the_warning_of_a_short_btd() {
             assert_eq!(
                 (stderr.lines().count(), short_btd_warnings(&output.stderr)),
                 (warnings, warnings),
-                "{program} {outfmt}: {stderr}"
+                "{program} {query} {outfmt}: {stderr}"
             );
             let prefix = format!("Warning: [{program}] ");
             assert!(stderr.lines().all(|line| line.starts_with(&prefix)));

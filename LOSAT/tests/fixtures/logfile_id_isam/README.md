@@ -45,17 +45,20 @@ number `1001` (a GI of `n4`; `nogi4` holds no GI), `-num` the number `99999` (no
   whose repeat search reads no id index (`n5-filt-halfpair-nsd`: `-logfile f/db.nsd`, the filtering database has no
   `.nsd`), and `blastn -logfile db.pin|db.pal` on a nucleotide database (`n5-blastn-log-pin`, `-pal`: NCBI never looks
   at them; WSR-R2 r1 M1).
-- `refuse` (9 rows): a half pair of the kind the run looks up, including a bare number that is no GI of the database
+- `refuse` (8 rows): a half pair of the kind the run looks up, including a bare number that is no GI of the database
   (`-num` rows, `-entry` and `-entry_batch ... -get_dups`: NCBI looks it up in the string index after the GI index
   misses, DECISIONS 166), and a file of a complete pair that the run reads as the index (`n4-str-C-entry-num`). NCBI's
   rows stay beside as it gave them (`rc` -11 = SIGSEGV, standard error `timeout: the monitored command dumped core`;
   `n4-str-C-entry-num`: `rc` 1, the entry is not found and the log is appended to the user's `db.nsi`, which NCBI also
   reads as the string index); LOSAT must exit 1 with the refusal naming the file, print nothing on standard output and
   leave every file of `<RUN>` as it was.
-- `own` (2 rows, `n4-str-J-search` and `n4-ti-I-search`; `refuse` until pull request 2700): a half pair that NCBI's
-  `blastn` reads to look its hits up (`rc` -11 = SIGSEGV, kept beside). LOSAT's `blastn` writes a hit from its own record
-  and opens no id index, so the named file is its log: exit status 0, nothing on standard error, and the standard output
-  of `ncbi/n4-ti-I0-search/out1`, NCBI's run of the same search with the log elsewhere.
+- `own` (3 rows, `n4-str-J-search`, `n4-ti-I-search` and `p4-gi-I-search`; `refuse` until pull request 2700, the last
+  until `psiblast` too wrote each hit from its own record): a half pair that NCBI's `blastn` or `psiblast` reads to look
+  its hits up (`rc` -11 = SIGSEGV, kept beside). LOSAT's writes a hit from its own record and opens no id index, so the
+  named file is its log: exit status 0, nothing on standard error, and the standard output of
+  `ncbi/n4-ti-I0-search/out1`, NCBI's run of the same search with the log elsewhere, or for `p4-gi-I-search` of
+  `ncbi/p4-ti-P-search/out1`: NCBI's `psiblast` with the log elsewhere writes the same bytes as that run of `blastp`
+  (2.17.0, 2027-01-03).
 
 ## How frozen
 Each row ran twice in the same `<RUN>`: run 1 makes the log, run 2 appends to it. `ncbi/<id>/rc` = the two exit

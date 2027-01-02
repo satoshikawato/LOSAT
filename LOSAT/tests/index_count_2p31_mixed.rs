@@ -75,14 +75,14 @@ fn mixed_db(dir: &Path, rewritten: usize) {
                 )
             })
             .collect();
-        make_volume(dir, volume, &fasta);
+        make_volume(dir, "prot", volume, &fasta);
     }
     write_mix_alias(dir, "db", "");
     count_minus_1(dir, rewritten);
 }
 
-/// The protein volume `db/v<volume>` of the FASTA text `fasta`.
-fn make_volume(dir: &Path, volume: usize, fasta: &str) {
+/// The volume `db/v<volume>` of the type `dbtype` of the FASTA text `fasta`.
+fn make_volume(dir: &Path, dbtype: &str, volume: usize, fasta: &str) {
     let source = format!("v{volume}.fa");
     std::fs::write(dir.join(&source), fasta).unwrap();
     let out = format!("db/v{volume}");
@@ -93,7 +93,7 @@ fn make_volume(dir: &Path, volume: usize, fasta: &str) {
             "-in",
             &source,
             "-dbtype",
-            "prot",
+            dbtype,
             "-out",
             &out,
             "-parse_seqids",
@@ -104,20 +104,24 @@ fn make_volume(dir: &Path, volume: usize, fasta: &str) {
     assert_eq!(built.code, Some(0), "{}", built.stderr);
 }
 
-/// The count of `expected` sequences of volume `db/v<volume>` written over with `count`.
+/// The count of `expected` sequences of the protein volume `db/v<volume>` written over with `count`.
 fn rewrite_count(dir: &Path, volume: usize, expected: usize, count: u32) {
-    let index = dir.join(format!("db/v{volume}.pin"));
-    let mut bytes = std::fs::read(&index).unwrap();
+    rewrite_index_count(&dir.join(format!("db/v{volume}.pin")), expected, count);
+}
+
+/// The count of `expected` sequences of the index file `index` written over with `count`.
+fn rewrite_index_count(index: &Path, expected: usize, count: u32) {
+    let mut bytes = std::fs::read(index).unwrap();
     let word = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
     let title = word(8);
     let date = word(12 + title);
     let at = 16 + title + date;
     assert_eq!(word(at), expected);
     bytes[at..at + 4].copy_from_slice(&count.to_be_bytes());
-    std::fs::write(&index, bytes).unwrap();
+    std::fs::write(index, bytes).unwrap();
 }
 
-/// The count of the two sequences of volume `db/v<volume>` written over with 2^32 - 1.
+/// The count of the two sequences of the protein volume `db/v<volume>` written over with 2^32 - 1.
 fn count_minus_1(dir: &Path, volume: usize) {
     rewrite_count(dir, volume, 2, u32::MAX);
 }
@@ -264,6 +268,20 @@ fn seeded_protein(seed: u64) -> String {
         .collect()
 }
 
+/// The letters of [`seeded_protein`], and with `nucleotide` one codon for each.
+fn seeded_letters(seed: u64, nucleotide: bool) -> String {
+    const CODONS: [&str; 20] = [
+        "GCT", "TGT", "GAT", "GAA", "TTT", "GGT", "CAT", "ATT", "AAA", "CTG", "ATG", "AAT", "CCT",
+        "CAA", "CGT", "TCT", "ACT", "GTT", "TGG", "TAT",
+    ];
+    let protein = seeded_protein(seed);
+    if !nucleotide {
+        return protein;
+    }
+    let codon = |letter| CODONS["ACDEFGHIKLMNPQRSTVWY".find(letter).unwrap()];
+    protein.chars().map(codon).collect()
+}
+
 /// The records of the probe's databases (`probe_uh.py`): S, the query's subject, holds
 /// `gb|DUP00001.1|`; O (no hit) holds `gb|DUP00001.2|` and a title that is a UTF8String where a
 /// VisibleString is expected; S3 is S built as `gb|DUP00001.3|`, its header's version then
@@ -278,32 +296,42 @@ const F2: (&str, u64) = ("gb|FIL00002.1| filler 2", 44);
 const F3: (&str, u64) = ("gb|FIL00003.1| filler 3", 55);
 const F4: (&str, u64) = ("gb|FIL00004.1| filler 4", 66);
 
-/// NCBI's warning of the read of O's header (803.10).
-const UTF8_WARNING: &str = "Warning: (803.10) [psiblast] CObjectIStreamAsnBinary: UTF8String \
+/// NCBI's warning of the read of O's header (803.10) in TBLASTN.
+const UTF8_WARNING: &str = "Warning: (803.10) [tblastn] CObjectIStreamAsnBinary: UTF8String \
                             data for VisibleString member Blast-def-line-set.E.title, ASN.1 \
                             specification may need an update\n";
 
-/// NCBI's `6 std stitle` line of S of a database of 3 sequences and 720 letters.
-const S_HIT: &str =
-    "q0\tDUP00001.1\t100.000\t120\t0\t0\t1\t120\t1\t120\t2.44e-95\t258\tsubject record\n";
+/// NCBI's `6 std stitle` lines of S of a database of 3 sequences and 720 letters: psiblast's, and
+/// TBLASTN's where each letter is a codon.
+const S_HITS: [&str; 2] = [
+    "q0\tDUP00001.1\t100.000\t120\t0\t0\t1\t120\t1\t120\t2.44e-95\t258\tsubject record\n",
+    "q0\tDUP00001.1\t100.000\t120\t0\t0\t1\t120\t1\t360\t2.71e-95\t258\tsubject record\n",
+];
 
 /// The probe's database `p<name>` (`probe_uh.py`): the alias `db/db` (title `uh<name>`, the
 /// lines `alias` after its list) over the volumes `volumes`, O's title tag 0x1a written over with
-/// 0x0c and S3's version 3 with 1, the count of volume `rewritten` with 2^32 - 1.
+/// 0x0c and S3's version 3 with 1, the count of volume `rewritten` with 2^32 - 1; with
+/// `nucleotide` the same database of codons.
 fn unheld_db(
     dir: &Path,
+    nucleotide: bool,
     name: &str,
     volumes: &[&[(&str, u64)]],
     rewritten: Option<usize>,
     alias: &str,
 ) {
+    let (dbtype, letter) = if nucleotide {
+        ("nucl", 'n')
+    } else {
+        ("prot", 'p')
+    };
     for (volume, records) in volumes.iter().enumerate() {
         let fasta: String = records
             .iter()
-            .map(|&(title, seed)| format!(">{title}\n{}\n", seeded_protein(seed)))
+            .map(|&(title, seed)| format!(">{title}\n{}\n", seeded_letters(seed, nucleotide)))
             .collect();
-        make_volume(dir, volume, &fasta);
-        let headers = dir.join(format!("db/v{volume}.phr"));
+        make_volume(dir, dbtype, volume, &fasta);
+        let headers = dir.join(format!("db/v{volume}.{letter}hr"));
         let mut bytes = std::fs::read(&headers).unwrap();
         let find = |bytes: &[u8], pattern: &[u8]| {
             bytes.windows(pattern.len()).position(|at| at == pattern)
@@ -320,42 +348,48 @@ fn unheld_db(
     }
     let list: Vec<String> = (0..volumes.len()).map(|v| format!("v{v}")).collect();
     std::fs::write(
-        dir.join("db/db.pal"),
+        dir.join(format!("db/db.{letter}al")),
         format!("#\nTITLE uh{name}\nDBLIST {}\n{alias}", list.join(" ")),
     )
     .unwrap();
     if let Some(volume) = rewritten {
-        count_minus_1(dir, volume);
+        let index = dir.join(format!("db/v{volume}.{letter}in"));
+        rewrite_index_count(&index, 2, u32::MAX);
     }
     std::fs::write(dir.join("q.faa"), format!(">q0\n{}\n", seeded_protein(11))).unwrap();
 }
 
-/// psiblast `-outfmt "6 std stitle"` of the query S against `db/db`: NCBI's rc 0, its lines `hits`
-/// and its warning of the read of O's header, which the lookup of S's Seq-align id makes. Not
-/// blastp, which writes each hit as its own record and looks no id up (PD-LOSAT-NCBI-DEFECTS,
-/// line RG-ID; NCBI 2.17.0's psiblast writes the same lines and warning as its blastp on
-/// these databases, review 2 of PR 2709, N3, 2027-01-01).
-fn assert_warns(dir: &Path, hits: &str, what: &str) {
-    let search = losat_in(
-        dir,
-        &[
-            "psiblast",
+/// A database of `unheld_db` (its `name`, `volumes`, `rewritten` and `alias`), searched with the
+/// query S in `-outfmt "6 std stitle"`: NCBI's rc 0 and lines `hits`. TBLASTN, on the database of
+/// codons, looks S's Seq-align id up and writes NCBI's warning of the read of O's header. psiblast,
+/// on the protein database, writes each hit as its own record, looks no id up and never reads O
+/// (PD-LOSAT-NCBI-DEFECTS, line RG-ID); NCBI's psiblast writes the same lines, with the warning
+/// (2.17.0, 2027-01-03).
+fn assert_lookup(
+    (name, volumes, rewritten, alias): (&str, &[&[(&str, u64)]], Option<usize>, &str),
+    hits: [&str; 2],
+    what: &str,
+) {
+    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+    let warning = losat::wording::losat_text(UTF8_WARNING);
+    for (program, nucleotide, hits, stderr) in [
+        ("psiblast", false, hits[0], ""),
+        ("tblastn", true, hits[1], &*warning),
+    ] {
+        let dir = scratch(&format!("unheld-{name}-{program}"));
+        unheld_db(&dir, nucleotide, name, volumes, rewritten, alias);
+        let args = [
+            program,
             "-db",
             "db/db",
             "-query",
             "q.faa",
             "-outfmt",
             "6 std stitle",
-        ],
-    );
-    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
-    assert_output(
-        &search,
-        0,
-        hits,
-        &losat::wording::losat_text(UTF8_WARNING),
-        what,
-    );
+        ];
+        let search = losat_in(&dir, &args);
+        assert_output(&search, 0, hits, stderr, &format!("{program}: {what}"));
+    }
 }
 
 /// The lookup of the reported subject's Seq-align id `gb|DUP00001.1|` checks the version of each
@@ -366,9 +400,8 @@ fn assert_warns(dir: &Path, hits: &str, what: &str) {
 /// the sequence of O's OID or ordinal id instead and missed the warning (a debug build panicked).
 #[test]
 fn a_lookup_warns_of_the_utf8string_of_a_candidate_that_no_oid_names() {
-    let dir = scratch("unheld");
-    unheld_db(&dir, "uf", &[&[F1, F2], &[O, F3], &[S, F4]], Some(0), "");
-    assert_warns(&dir, S_HIT, "O at OID -1");
+    let volumes: &[&[_]] = &[&[F1, F2], &[O, F3], &[S, F4]];
+    assert_lookup(("uf", volumes, Some(0), ""), S_HITS, "O at OID -1");
 }
 
 /// As above, O past the last OID: database `pul` (rows `pul_blastp_*`): volumes `[F1 F2]`, `[S3
@@ -377,9 +410,8 @@ fn a_lookup_warns_of_the_utf8string_of_a_candidate_that_no_oid_names() {
 /// outside the database").
 #[test]
 fn a_lookup_warns_of_the_utf8string_of_a_candidate_past_the_last_oid() {
-    let dir = scratch("unheld-last");
-    unheld_db(&dir, "ul", &[&[F1, F2], &[S3, O], &[F3, F4]], Some(2), "");
-    assert_warns(&dir, S_HIT, "O at OID 3");
+    let volumes: &[&[_]] = &[&[F1, F2], &[S3, O], &[F3, F4]];
+    assert_lookup(("ul", volumes, Some(2), ""), S_HITS, "O at OID 3");
 }
 
 /// As above, O left out by the alias file's OID range: database `prf` (rows `prf_blastp_*`):
@@ -387,18 +419,18 @@ fn a_lookup_warns_of_the_utf8string_of_a_candidate_past_the_last_oid() {
 /// O's OID 0 maps to among the included ones (F1) and missed the warning.
 #[test]
 fn a_lookup_warns_of_the_utf8string_of_a_candidate_that_the_alias_range_leaves_out() {
-    let dir = scratch("unheld-range");
-    unheld_db(
-        &dir,
-        "rf",
-        &[&[O, F1], &[S, F2]],
-        None,
-        "FIRST_OID 2\nLAST_OID 4\n",
-    );
-    let hits =
+    let volumes: &[&[_]] = &[&[O, F1], &[S, F2]];
+    let hits = [
         "q0\tDUP00001.1\t100.000\t120\t0\t0\t1\t120\t1\t120\t1.63e-95\t258\tsubject record\n\
-                q0\tFIL00001.1\t40.000\t20\t9\t1\t51\t67\t82\t101\t8.3\t12.3\tfiller 1\n";
-    assert_warns(&dir, hits, "O out of the alias range");
+         q0\tFIL00001.1\t40.000\t20\t9\t1\t51\t67\t82\t101\t8.3\t12.3\tfiller 1\n",
+        "q0\tDUP00001.1\t100.000\t120\t0\t0\t1\t120\t1\t360\t1.81e-95\t258\tsubject record\n",
+    ];
+    let range = "FIRST_OID 2\nLAST_OID 4\n";
+    assert_lookup(
+        ("rf", volumes, None, range),
+        hits,
+        "O out of the alias range",
+    );
 }
 
 const EMPTY_DB_WARNINGS: &str =
@@ -503,7 +535,7 @@ fn lists_over_negative_oids_are_refused_while_oid_minus_1_and_nonnegative_scans_
                 )
             })
             .collect();
-        make_volume(&dir, volume, &fasta);
+        make_volume(&dir, "prot", volume, &fasta);
     }
     write_mix_alias(&dir, "db", "");
     rewrite_count(&dir, 0, 3, u32::MAX - 1);
@@ -698,7 +730,7 @@ fn make_sized_volumes(dir: &Path, sizes: &[usize], linear_bodies: bool) {
                 format!(">ref|XP_100{volume}{i:02}.1| vol{volume} seq{i}\n{body}\n")
             })
             .collect();
-        make_volume(dir, volume, &fasta);
+        make_volume(dir, "prot", volume, &fasta);
     }
 }
 

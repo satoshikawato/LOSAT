@@ -8,9 +8,8 @@
 //! frozen on ws in `rgxt76dev_lr/s1/*.nerr`); outfmt 8 does not prefetch and posts the title
 //! alone (exit status 0). LOSAT dropped the post in TBLASTN. BLASTN, BLASTP, BLASTX and
 //! TBLASTX show each hit as the record that it is aligned to, look no id up and have no such
-//! stop: they refuse the title, which their reports read. PSIBLAST,
-//! which prunes its batch after the traceback, refuses the batch: LOSAT does not know which of
-//! its traceback's titles NCBI's Seq-aligns read before the stop. With a taxonomy database that
+//! stop: they refuse the title, which their reports read. So do PSIBLAST and DELTABLAST, which
+//! post a title that no report reads (a subject with score 0 alone) and go on. With a taxonomy database that
 //! writes a text at a load that looks a taxid up (`tests/seqdb/taxdb/bad_magic`, `-outfmt` 0 and 6;
 //! NCBI 2.17.0 on ws, `rgxt76dev_lr/p4`), NCBI writes the same: the stop comes before the batch's
 //! loads; TBLASTN refused, its check of the loads' title posts asking loads
@@ -272,10 +271,10 @@ fn a_prefetch_that_does_not_stop_refuses_a_load_that_writes_a_taxonomy_text() {
     }
 }
 
-/// PSIBLAST with one query, `ldo_c`'s letters then `qv5`'s (one batch): the batch reports the
-/// title and stops; LOSAT refuses it as it refuses that title where it writes the report alone.
+/// PSIBLAST with one query, `ldo_c`'s letters then `qv5`'s (one batch), which reports the title:
+/// NCBI's prefetch stops; LOSAT has no such stop and refuses the title that its report reads.
 #[test]
-fn psiblast_refuses_a_stopping_batch_whose_traceback_reports_a_posting_title() {
+fn psiblast_refuses_a_reported_title_that_posts_where_ncbis_prefetch_stops() {
     let dir = temp_dir("psiblast");
     let query = dir.join("chim.faa");
     std::fs::write(
@@ -302,14 +301,16 @@ fn psiblast_refuses_a_stopping_batch_whose_traceback_reports_a_posting_title() {
 }
 
 /// A database title that only a sequence without a Seq-align has (all its hits score 0 in the
-/// traceback, PR #2201, review 24 N7) is read where NCBI makes the batch's Seq-aligns, before the
-/// stop: one post, then the stop, also in the programs that cut the lists after the traceback
-/// (NCBI 2.17.0, frozen on 2026-12-26). A query of `head`, then of `ldp`'s letters, on
-/// `multidb/lda multidb/ldp` and a database whose x1 has the title and the letters `x1`. BLASTP is
-/// not here since #2709: it looks no id up, has no stop, and posts the title and writes its rows
-/// (`score0_title_posts.rs` has its case).
+/// traceback, PR #2201, review 24 N7) is read where the batch's Seq-aligns are made: one post, also
+/// in the programs that cut the lists after the traceback. NCBI 2.17.0 then stops, as it looks
+/// `ldp`'s accession up (2026-12-26). PSIBLAST and DELTABLAST write each hit as its own record, look
+/// no id up and go on: exit status 0 and the report of the same search where the title is clean.
+/// NCBI writes the post once and the same rows, and no stop, on `multidb/ldp` and that database made
+/// with `-parse_seqids`, where its lookups find a table in each (2027-01-03). A query of `head`, then
+/// of `ldp`'s letters, on `multidb/lda multidb/ldp` and a database whose x1 has the title and the
+/// letters `x1`. `score0_title_posts.rs` has BLASTP's case.
 #[test]
-fn the_title_of_a_subject_with_score_0_alone_posts_before_the_stop() {
+fn the_title_of_a_subject_with_score_0_alone_posts_once_where_ncbis_prefetch_stops() {
     const G: (&str, &str) = ("GGGSSSAGGSGAAG", "AGAGAGAGGGAGGAAGGGGGGGGGTCNVQVHV");
     const K: (&str, &str) = ("KERRKKRKKKKRKNNNNN", "VKRREELRREEELRNNERRRVKKRR");
     let dir = temp_dir("score0");
@@ -340,24 +341,29 @@ fn the_title_of_a_subject_with_score_0_alone_posts_before_the_stop() {
         let headers = dir.join("s.phr");
         let mut bytes = std::fs::read(&headers).unwrap();
         let at = bytes.windows(4).position(|at| at == b"QZQZ").unwrap();
+        let clean = bytes.clone();
         bytes[at + 1] = 0xe9;
-        std::fs::write(&headers, bytes).unwrap();
         let multidb = fixtures().join("multidb");
         let list = format!("{0}/lda {0}/ldp {1}", multidb.display(), db.display());
         // The formats 6 and 0 cut the lists after the traceback, 18 does not.
         for outfmt in ["6", "0", "18"] {
             let options = [&["-evalue", "1e6", "-seg", "no"], extra].concat();
-            let output = losat()
-                .args([program, "-query"])
-                .arg(&query)
-                .args(["-db", &list, "-num_threads", "1", "-outfmt", outfmt])
-                .args(options)
-                .output()
-                .unwrap();
+            let search = |bytes: &[u8]| {
+                std::fs::write(&headers, bytes).unwrap();
+                losat()
+                    .args([program, "-query"])
+                    .arg(&query)
+                    .args(["-db", &list, "-num_threads", "1", "-outfmt", outfmt])
+                    .args(&options)
+                    .output()
+                    .unwrap()
+            };
+            let (clean, output) = (search(&clean), search(&bytes));
             let mut want =
                 format!("Error: (803.7) [{program}] Blast-def-line-set.E.title\n").into_bytes();
             want.extend_from_slice(b"Bad char [0xE9] in string at byte 20\nx1 zeroQ\xe9QZP\n");
-            want.extend_from_slice(STOP);
+            // The rounds' own warnings (`-num_iterations 2`).
+            want.extend_from_slice(&clean.stderr);
             let cell = format!("{program} {extra:?} -outfmt {outfmt}");
             assert_eq!(
                 String::from_utf8_lossy(&output.stderr),
@@ -365,7 +371,16 @@ fn the_title_of_a_subject_with_score_0_alone_posts_before_the_stop() {
                 "{cell}"
             );
             assert_eq!(output.stderr, want, "{cell}");
-            assert_eq!(output.status.code(), Some(2), "{cell}");
+            assert_eq!(output.status.code(), Some(0), "{cell}");
+            let report = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                outfmt == "18" || report.contains("NP_000002.1"),
+                "{cell}: {report}"
+            );
+            assert!(
+                !report.is_empty() && output.stdout == clean.stdout,
+                "{cell}"
+            );
         }
     }
     std::fs::remove_dir_all(&dir).unwrap();

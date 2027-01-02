@@ -593,9 +593,11 @@ bitscore score gaps qcovhsp qcovs slen";
 }
 
 /// A database sequence of two definition lines whose first id is that of the query (`lcl|Query_1`):
-/// NCBI 2.17.0 shows the query in its place, whose `sallgi` is one `0`, and so does LOSAT.
+/// NCBI 2.17.0 shows the query in its place, whose `sallgi` is one `0`. LOSAT shows the sequence
+/// that was hit, a `0` for each of its two lines: NCBI's row where the first id is `lcl|Quexx_1`
+/// (2027-01-03).
 #[test]
-fn a_sequence_with_the_id_of_the_query_shows_the_querys_gis() {
+fn a_sequence_with_the_id_of_the_query_shows_its_own_gis() {
     let scratch_dir = scratch("losat-psiblast-phi-gis");
     let dir = scratch_dir.path();
     let letters = "YKNTARICGENSIPVEWIAHQKGPGDFYYRFFAAHHGGLMHVHGHPLANQGFKDMLYWAY\
@@ -635,20 +637,20 @@ fn a_sequence_with_the_id_of_the_query_shows_the_querys_gis() {
         "pat.txt",
     ];
     let table = ["-outfmt", "6 qseqid sseqid sallgi"];
-    assert_eq!(run(&[&psiblast[..], &table].concat()), "p\tQuery_1\t0\n");
+    assert_eq!(run(&[&psiblast[..], &table].concat()), "p\tQuery_1\t0;0\n");
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2039-2057
 // `nident` alone in PHI-BLAST's tables, each made of the rows of one pattern occurrence:
 // `tests/db_search/hr2/phQ1` holds `lcl|Query_1`, the generated id of the call's first query (read
-// without `-parse_deflines`), with other letters, and `lcl|other1`. The scope finds the query for
-// `Query_1` in the reports of the first query alone, so the rows of each of its occurrences keep
-// NCBI's 0 there (two occurrences in `pq_m1.faa`; the second's row showed 295, the query against
-// itself), and the rows of the second query (`pq_12.faa`) show their hit's own count, as every row
-// of `other1`.
+// without `-parse_deflines`), with other letters, and `lcl|other1`. NCBI 2.17.0 writes 0 in every
+// row. LOSAT writes each hit's count in its own letters, in every occurrence and for both queries
+// (two occurrences in `pq_m1.faa`; the second's row of `Query_1` showed 295, the query against
+// itself): NCBI's counts in `6 qseqid sseqid nident pident` with `-parse_deflines`, which leaves no
+// query with that id (2027-01-03).
 #[test]
-fn nident_alone_keeps_the_0_of_a_found_query_in_every_occurrence_of_that_query() {
+fn nident_alone_counts_a_sequence_of_the_querys_id_in_its_own_letters_in_every_occurrence() {
     let rows = |queries: &str| -> Vec<(String, String, usize)> {
         let output = losat()
             .current_dir(env!("CARGO_MANIFEST_DIR"))
@@ -671,15 +673,29 @@ fn nident_alone_keeps_the_0_of_a_found_query_in_every_occurrence_of_that_query()
             })
             .collect()
     };
-    for (queries, first) in [("pq_m1.faa", "qm1"), ("pq_12.faa", "qp1")] {
-        let rows = rows(queries);
-        let found = |row: &&(String, String, usize)| row.0 == first && row.1 == "Query_1";
-        let others = rows.iter().filter(|row| !found(row)).count();
-        assert!(rows.iter().filter(found).count() >= 1, "{rows:?}");
-        assert!(others >= 2, "{rows:?}");
-        for row in &rows {
-            assert_eq!(row.2 == 0, found(&row), "{row:?} of {rows:?}");
-        }
+    for (queries, want) in [
+        (
+            "pq_m1.faa",
+            [
+                ("qm1", "other1", 5),
+                ("qm1", "Query_1", 5),
+                ("qm1", "other1", 294),
+                ("qm1", "Query_1", 253),
+            ],
+        ),
+        (
+            "pq_12.faa",
+            [
+                ("qp1", "other1", 300),
+                ("qp1", "Query_1", 258),
+                ("qp2", "other1", 9),
+                ("qp2", "Query_1", 10),
+            ],
+        ),
+    ] {
+        let want =
+            want.map(|(query, subject, count)| (query.to_string(), subject.to_string(), count));
+        assert_eq!(rows(queries), want, "{queries}");
     }
 }
 

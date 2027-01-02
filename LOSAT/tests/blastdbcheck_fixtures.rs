@@ -1372,18 +1372,32 @@ fn nonasc_cross_program_parity() {
     }
     // OID 3's header range [0, 334) decodes OID 0's gi|101: the lookup of that Seq-align id gives
     // OID 0 first, whose Bioseq holds it, so NCBI's blastp and psiblast write OID 3's alignment at
-    // 0.000 % identity in OID 0's letters, and so does LOSAT's psiblast (line DBID hr-2a: the
-    // holder that the subject's own lookup gives). LOSAT's blastp counts each hit in the letters of
-    // the sequence that was hit: NCBI BLAST+ 2.17.0's rows of the undamaged `p4`, where OID 3 has
-    // an id of its own (`XP_000104.1`, written here as the id that the damaged header holds).
+    // 0.000 % identity in OID 0's letters (`nonasc_hdr_blastp_q3_t1`). LOSAT's blastp and psiblast
+    // count each hit in the letters of the sequence that was hit: NCBI BLAST+ 2.17.0's rows of the
+    // undamaged `p4`, where OID 3 has an id of its own (`XP_000104.1`, written here as the id that
+    // the damaged header holds).
     let hit_rows = "q3\tNP_000101.1\t100.000\t40\t0\t0\t1\t40\t1\t40\t2.85e-28\t82.8\n\
                     q3\tNP_000101.1\t100.000\t30\t0\t0\t1\t30\t21\t50\t2.81e-20\t62.4\n\
                     q3\tlocal1\t100.000\t25\t0\t0\t16\t40\t1\t25\t5.63e-17\t53.9\n\
                     q3\tlocal1\t100.000\t20\t0\t0\t1\t20\t6\t25\t2.71e-13\t44.3\n";
-    for (program, want) in [
-        ("psiblast", load_nonasc_expected("nonasc_hdr_blastp_q3_t1")),
-        ("blastp", (hit_rows.as_bytes().to_vec(), Vec::new(), 0)),
-    ] {
+    let want = (hit_rows.as_bytes().to_vec(), Vec::new(), 0);
+    // All but the identity (%) and the mismatches are NCBI's for the damaged header too.
+    let (ncbi, _, _) = load_nonasc_expected("nonasc_hdr_blastp_q3_t1");
+    let but_identity = |rows: &[u8]| -> Vec<String> {
+        let rows = String::from_utf8_lossy(rows).into_owned();
+        let other =
+            |(column, cell): (usize, &str)| (column != 2 && column != 4).then(|| cell.to_string());
+        rows.lines()
+            .flat_map(|row| {
+                row.split('\t')
+                    .enumerate()
+                    .filter_map(other)
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    };
+    assert_eq!(but_identity(&ncbi), but_identity(&want.0));
+    for program in ["psiblast", "blastp"] {
         for t in ["1", "4"] {
             let args = [
                 "-query",

@@ -119,8 +119,8 @@ pub(super) struct ObjectInputs<'a> {
     /// The options of the first search object (`m_CBOH`).
     pub(super) options: &'a BuiltOptions,
     /// The options by which the object's Seq-aligns are read, their genetic codes, their matrix and
-    /// whether an ungapped search joined the HSPs of a subject in one: those of its own search for a later
-    /// `-subject` object of the formats 5 and 13 to 16, as its hits are shown with its own records
+    /// whether an ungapped search joined the HSPs of a subject in one: those of its own search for
+    /// a later `-subject` object of the formats 5 and 13 to 16, as its hits are shown with its own records
     /// (`own_record`), else `options`, as NCBI's formatter does.
     pub(super) searched: &'a BuiltOptions,
     /// blast_formatter's `-parse_deflines` (`m_BelieveQuery`).

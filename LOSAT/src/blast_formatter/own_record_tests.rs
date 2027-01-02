@@ -819,9 +819,9 @@ fn a_report_holds_the_searches_of_an_equal_query() {
 }
 
 // Two archives in one file, the second a `-subject` search of another program: NCBI looks for its
-// records in the first one's list and writes its hits without letters. Its own records are read by
-// its own options (genetic codes, matrix, ungapped HSPs one by one): the report of both holds the
-// rows of each.
+// records in the first one's list, and takes the one of the same id there or writes the hit without
+// letters. Its own records are read by its own options (genetic codes, matrix, ungapped HSPs one by
+// one): the report of both holds the rows of each.
 #[test]
 fn a_later_search_of_another_program_is_read_by_its_own_options() {
     let rows = |text: &str, format: &str| -> Vec<String> {

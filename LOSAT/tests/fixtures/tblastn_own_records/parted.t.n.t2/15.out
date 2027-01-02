@@ -1,0 +1,138 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "tblastn",
+      "version": "TBLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "a b c"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 1e-05,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "L;",
+        "cbs": 2,
+        "db_gencode": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_1",
+          "query_title": "q1 the query",
+          "query_len": 140,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gb|KCW91004.1|",
+                  "accession": "KCW91004",
+                  "title": "the copied record",
+                  "taxid": 99990,
+                  "sciname": "Last entry sp."
+                }
+              ],
+              "len": 491,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 280.411,
+                  "score": 716,
+                  "evalue": 3.54245e-103,
+                  "identity": 134,
+                  "positive": 134,
+                  "query_from": 1,
+                  "query_to": 140,
+                  "hit_from": 32,
+                  "hit_to": 451,
+                  "hit_frame": 2,
+                  "align_len": 140,
+                  "gaps": 0,
+                  "qseq": "WGSAGKVDHSSGPVPGQCDIWRPEMTCRAVWLENSPQCFDVVLCTITQYSDHFKVTVGWNHGEKEVWHEKTTNYEPRAWTYGCGVESPMNTYDEYIAPPMKWMKNNRDCSDCVYFWSPHDPISAQIETLIQGVKSRLAGK",
+                  "hseq": "WGSAGKVDESSGPVPGQCDIWRPEMTCRAVMLENSPQCFDVVLCTITQYSDHFKVTVGWNHGEKRVWHEKTTNYEPRAWTYGPGVESPMNTYDEYIAPPEKWMKNNRSCSDCVYFWSPHDPISAQIETLIQGVKSRLAGK",
+                  "midline": "WGSAGKVD SSGPVPGQCDIWRPEMTCRAV LENSPQCFDVVLCTITQYSDHFKVTVGWNHGEK VWHEKTTNYEPRAWTYG GVESPMNTYDEYIAPP KWMKNNR CSDCVYFWSPHDPISAQIETLIQGVKSRLAGK"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gb|KCW93333.1|",
+                  "accession": "KCW93333",
+                  "title": "another record"
+                }
+              ],
+              "len": 491,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 280.411,
+                  "score": 716,
+                  "evalue": 3.54245e-103,
+                  "identity": 134,
+                  "positive": 134,
+                  "query_from": 1,
+                  "query_to": 140,
+                  "hit_from": 32,
+                  "hit_to": 451,
+                  "hit_frame": 2,
+                  "align_len": 140,
+                  "gaps": 0,
+                  "qseq": "WGSAGKVDHSSGPVPGQCDIWRPEMTCRAVWLENSPQCFDVVLCTITQYSDHFKVTVGWNHGEKEVWHEKTTNYEPRAWTYGCGVESPMNTYDEYIAPPMKWMKNNRDCSDCVYFWSPHDPISAQIETLIQGVKSRLAGK",
+                  "hseq": "WGSAGKVDESSGPVPGQCDIWRPEMTCRAVMLENSPQCFDVVLCTITQYSDHFKVTVGWNHGEKRVWHEKTTNYEPRAWTYGPGVESPMNTYDEYIAPPEKWMKNNRSCSDCVYFWSPHDPISAQIETLIQGVKSRLAGK",
+                  "midline": "WGSAGKVD SSGPVPGQCDIWRPEMTCRAV LENSPQCFDVVLCTITQYSDHFKVTVGWNHGEK VWHEKTTNYEPRAWTYG GVESPMNTYDEYIAPP KWMKNNR CSDCVYFWSPHDPISAQIETLIQGVKSRLAGK"
+                }
+              ]
+            },
+            {
+              "num": 3,
+              "description": [
+                {
+                  "id": "gb|KCW91004.1|",
+                  "accession": "KCW91004",
+                  "title": "the copied record",
+                  "taxid": 9606,
+                  "sciname": "Homo sapiens"
+                }
+              ],
+              "len": 491,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 280.411,
+                  "score": 716,
+                  "evalue": 3.54245e-103,
+                  "identity": 134,
+                  "positive": 134,
+                  "query_from": 1,
+                  "query_to": 140,
+                  "hit_from": 32,
+                  "hit_to": 451,
+                  "hit_frame": 2,
+                  "align_len": 140,
+                  "gaps": 0,
+                  "qseq": "WGSAGKVDHSSGPVPGQCDIWRPEMTCRAVWLENSPQCFDVVLCTITQYSDHFKVTVGWNHGEKEVWHEKTTNYEPRAWTYGCGVESPMNTYDEYIAPPMKWMKNNRDCSDCVYFWSPHDPISAQIETLIQGVKSRLAGK",
+                  "hseq": "WGSAGKVDESSGPVPGQCDIWRPEMTCRAVMLENSPQCFDVVLCTITQYSDHFKVTVGWNHGEKRVWHEKTTNYEPRAWTYGPGVESPMNTYDEYIAPPEKWMKNNRSCSDCVYFWSPHDPISAQIETLIQGVKSRLAGK",
+                  "midline": "WGSAGKVD SSGPVPGQCDIWRPEMTCRAV LENSPQCFDVVLCTITQYSDHFKVTVGWNHGEK VWHEKTTNYEPRAWTYG GVESPMNTYDEYIAPP KWMKNNR CSDCVYFWSPHDPISAQIETLIQGVKSRLAGK"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 3,
+            "db_len": 1473,
+            "hsp_len": 24,
+            "eff_space": 48604,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+]
+}

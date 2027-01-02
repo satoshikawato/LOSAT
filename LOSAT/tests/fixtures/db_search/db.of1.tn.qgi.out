@@ -1,0 +1,90 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: a translated database sequence whose display id is a query id
+           2 sequences; 711 total letters
+
+
+
+Query= tnq protein query
+
+Length=150
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+Query_1 nucleotide with display id                                    189     1e-67
+other_t2 other                                                        175     2e-62
+
+
+
+Query_1   1    AYTHGMRFCPKVKQQCTFYCMEQDNVTQVMVCSFKTEDFSTHGTIWKHCMWKCWDTSFPT  60
+Query_1   369                      ...........D..................G.........  250
+other_t2  342  ...................................V..........W...------....  181
+
+Query_1   61   S---KSHCVTCTSqqqqqqqqqqqqqqqqeqFSANDWFCRWRFCFKGWLINPDVPCPTKV  117
+Query_1   249  KPRH.........FKTLPGDHIHL.RIAV..............................G  70
+other_t2  180  .---..P......SKTLPGDHIHL.RIAV.......Q..Q..........P.........  10
+
+Query_1   118  RVDTYLNCGCCEVWDKEITESDA  140
+Query_1   69   ..Y....................  1
+other_t2  9    ...                      1
+
+
+Lambda      K        H        a         alpha
+   0.326    0.135    0.513    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 26069
+
+
+Query= tnq2 second
+
+Length=110
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+Query_1 nucleotide with display id                                    170     6e-61
+other_t2 other                                                        126     8e-44
+
+
+
+Query_2   1    VCSFKTEDFSTFGTIWKHCMWKCWDTSFDTS---KSHCATCTSEKTLYGDHIILQRIAVS  57
+Query_1   339  .D.........H........G.......P.KPRH....V....F...P....H......E  160
+other_t2  252  .....V.....H....W...------..P..---..P.V....S...P....H......E  100
+
+Query_2   58   VFSANDWRCRWRFCFKSWLINPYVPCPTKVRVDTYLNCGCCEVTGKVITESKA  110
+Query_1   159  Q......F........G.....D......G..Y..........WD.E....D.  1
+other_t2  99   Q.....QF.Q......G...P.D..........                      1
+
+
+Lambda      K        H        a         alpha
+   0.327    0.135    0.505    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 18879
+
+
+  Database: a translated database sequence whose display id is a query id
+    Posted date:  Nov 15, 2026  2:47 AM
+  Number of letters in database: 711
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

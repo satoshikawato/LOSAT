@@ -14,9 +14,6 @@
 //!   rows show them; none for a PSSM query). The subjects' masks have no frame
 //!   (`CSeqLocInfo::eFrameNotSet`), and a subject row of width 3 has one, so NCBI shows none of them
 //!   (`query_anchored::prepare_rows`): none are read.
-//! - Found queries: a database sequence whose Bioseq NCBI's scope finds as a query (line RG item
-//!   X7-3) reads that query's Bioseq, its letters, length, molecule and record
-//!   (`report::pairwise::AnchoredFinds`).
 
 use super::stage_e_report::ShownSubjects;
 use super::x_subject_store::SubjectLetters;
@@ -45,20 +42,19 @@ pub(super) struct AnchoredSequences<'a> {
     pub(super) query_masks: Vec<Vec<(u32, u32)>>,
     /// The database's genetic code.
     pub(super) code: DisplayCode,
-    /// The reported sequences whose Bioseq NCBI's scope finds as a query (line RG item X7-3,
-    /// `report::pairwise::AnchoredFinds`): their records, found Bioseqs and molecules.
-    pub(super) found: crate::report::pairwise::AnchoredFinds<'a>,
 }
 
 impl ReportSequences for AnchoredSequences<'_> {
-    fn rows_match_by_id(&self) -> bool {
-        self.shown.rows_match_by_id()
+    /// A subject is its own record alone, whatever its id (`PD-LOSAT-NCBI-DEFECTS`).
+    fn subject_is_query(&self, _q_idx: usize, _s_idx: u32) -> bool {
+        false
     }
 
-    /// A database sequence for which the scope of the query finds the query's own Bioseq
-    /// (`AnchoredFinds::is_query`, line RG item X7-3); a `-subject` record never is.
-    fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool {
-        self.found.is_query(q_idx, s_idx)
+    /// The query's masks lie on the query's rows alone, whatever id a subject has
+    /// (`PD-LOSAT-NCBI-DEFECTS`): NCBI BLAST+ reads their positions in the subject's record where
+    /// the ids match.
+    fn rows_match_by_id(&self) -> bool {
+        false
     }
 
     fn query_letters(&self, q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>) {
@@ -71,16 +67,10 @@ impl ReportSequences for AnchoredSequences<'_> {
         );
     }
 
-    /// The letters of the row's Bioseq: the query Bioseq that the scope of the query finds for it
-    /// (`AnchoredFinds::letters`), else a `-db` row reads the rank that holds the most of them
-    /// (`ShownSubjects::bioseq_rank`), as the row may hold the HSPs of its copies.
-    fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
-        if self.found.letters(q_idx, s_idx, from, to, out) {
-            return;
-        }
+    fn subject_letters(&self, _q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         let s_idx = s_idx as usize;
         let shift = self.subject_placements.offset(s_idx);
-        let subject = self.subject_letters.nt(self.shown.bioseq_rank(s_idx));
+        let subject = self.subject_letters.nt(s_idx);
         let end = (to as usize + 1 - shift).min(subject.len());
         let start = (from as usize - shift).min(end);
         let mut buffer = Vec::new();
@@ -96,30 +86,12 @@ impl ReportSequences for AnchoredSequences<'_> {
         record_label(&self.queries[q_idx], self.show_gis, out);
     }
 
-    /// The length of the query Bioseq that the scope of the query finds for the subject
-    /// (`AnchoredFinds::size`), whose rows can read past its end.
-    fn subject_size(&self, q_idx: usize, s_idx: u32) -> Option<u64> {
-        self.found.size(q_idx, s_idx)
-    }
-
-    fn subject_proteins(&self, q_idx: usize) -> Option<&[bool]> {
-        self.found.proteins(q_idx)
-    }
-
-    /// The found query's record where the scope of the query finds one (`FoundRecords`, line RG
-    /// item X7-3), else the sequence's parsed Seq-ids, else its OID (`database_label`); a
-    /// `-subject` record's own Seq-ids.
-    fn subject_label(&self, q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
+    /// The sequence's parsed Seq-ids, else its OID (`database_label`); a `-subject` record's own
+    /// Seq-ids.
+    fn subject_label(&self, _q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
         let rank = s_idx as usize;
         match self.shown.oid(rank) {
-            Some(oid) => database_label(
-                self.found
-                    .record(q_idx, s_idx)
-                    .map(std::sync::Arc::as_ref)
-                    .or_else(|| self.shown.parsed_subject(rank)),
-                oid,
-                out,
-            ),
+            Some(oid) => database_label(self.shown.parsed_subject(rank), oid, out),
             None => record_label(&self.subject_records[rank], self.show_gis, out),
         }
     }

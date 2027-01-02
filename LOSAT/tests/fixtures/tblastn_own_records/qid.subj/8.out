@@ -1,0 +1,313 @@
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "tblastn",
+          data int 4
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "n/a",
+          data bool FALSE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 716
+        },
+        {
+          id str "blast_score",
+          value int 716
+        },
+        {
+          id str "e_value",
+          value real { 370117222414092, 10, -117 }
+        },
+        {
+          id str "bit_score",
+          value real { 280411128636869, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 134
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 2
+        },
+        {
+          id str "num_positives",
+          value int 135
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 1, 10, 2 }
+        }
+      },
+      segs std {
+        {
+          dim 2,
+          ids {
+            genbank {
+              accession "KCW91004",
+              version 1
+            },
+            genbank {
+              accession "KCW91004",
+              version 1
+            }
+          },
+          loc {
+            int {
+              from 0,
+              to 139,
+              strand unknown,
+              id genbank {
+                accession "KCW91004",
+                version 1
+              }
+            },
+            int {
+              from 31,
+              to 450,
+              strand plus,
+              id genbank {
+                accession "KCW91004",
+                version 1
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 692
+        },
+        {
+          id str "blast_score",
+          value int 692
+        },
+        {
+          id str "e_value",
+          value real { 370631568919325, 10, -113 }
+        },
+        {
+          id str "bit_score",
+          value real { 271166338814852, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 135
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 2
+        },
+        {
+          id str "num_positives",
+          value int 135
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 992857142857143, 10, -13 }
+        }
+      },
+      segs std {
+        {
+          dim 2,
+          ids {
+            genbank {
+              accession "KCW91004",
+              version 1
+            },
+            genbank {
+              accession "KCW93333",
+              version 1
+            }
+          },
+          loc {
+            int {
+              from 0,
+              to 59,
+              strand unknown,
+              id genbank {
+                accession "KCW91004",
+                version 1
+              }
+            },
+            int {
+              from 20,
+              to 199,
+              strand plus,
+              id genbank {
+                accession "KCW93333",
+                version 1
+              }
+            }
+          }
+        },
+        {
+          dim 2,
+          ids {
+            genbank {
+              accession "KCW91004",
+              version 1
+            },
+            genbank {
+              accession "KCW93333",
+              version 1
+            }
+          },
+          loc {
+            empty genbank {
+              accession "KCW91004",
+              version 1
+            },
+            int {
+              from 200,
+              to 289,
+              strand plus,
+              id genbank {
+                accession "KCW93333",
+                version 1
+              }
+            }
+          }
+        },
+        {
+          dim 2,
+          ids {
+            genbank {
+              accession "KCW91004",
+              version 1
+            },
+            genbank {
+              accession "KCW93333",
+              version 1
+            }
+          },
+          loc {
+            int {
+              from 60,
+              to 138,
+              strand unknown,
+              id genbank {
+                accession "KCW91004",
+                version 1
+              }
+            },
+            int {
+              from 290,
+              to 526,
+              strand plus,
+              id genbank {
+                accession "KCW93333",
+                version 1
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 566
+        },
+        {
+          id str "blast_score",
+          value int 566
+        },
+        {
+          id str "e_value",
+          value real { 293511823405431, 10, -94 }
+        },
+        {
+          id str "bit_score",
+          value real { 222631192249266, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 106
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 2
+        },
+        {
+          id str "num_positives",
+          value int 108
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 869285714285714, 10, -13 }
+        }
+      },
+      segs std {
+        {
+          dim 2,
+          ids {
+            genbank {
+              accession "KCW91004",
+              version 1
+            },
+            genbank {
+              accession "KCW92025",
+              version 1
+            }
+          },
+          loc {
+            int {
+              from 4,
+              to 124,
+              strand unknown,
+              id genbank {
+                accession "KCW91004",
+                version 1
+              }
+            },
+            int {
+              from 97,
+              to 459,
+              strand plus,
+              id genbank {
+                accession "KCW92025",
+                version 1
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

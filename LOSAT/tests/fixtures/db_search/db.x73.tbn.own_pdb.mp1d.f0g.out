@@ -19,10 +19,25 @@ Length=160
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-pdb|9KC3|Aq own_pdb pos1                                              255     1e-92
+pdb|9KC3|Akc12c own_pdb subject                                       255     1e-92
 
 
-Sequence with id 9KC3_A no longer exists in database...alignment skipped
+>9KC3_A kc12c own_pdb subject
+Length=360
+
+ Score = 255 bits (651),  Expect = 1e-92, Method: Compositional matrix adjust.
+ Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
+ Frame = +1
+
+Query  1    FVALLSYLTKCWPVFEAKAYFTAGKIPDAARERGSCNLETGYCVCEHAFTWSTVNMCQYE  60
+            FVALLSYLTKCWPVFEAKAYFTAGKIPDAARERGSCNLETGYCVCEHAFTWSTVNMCQYE
+Sbjct  1    FVALLSYLTKCWPVFEAKAYFTAGKIPDAARERGSCNLETGYCVCEHAFTWSTVNMCQYE  180
+
+Query  61   QMDDNTNHMQAKNNWDRVVVRTCGKHRARVKCKQFMRDQDNCPFKDMMPCMVCYRPPKWC  120
+            QMDDNTNHMQAKNNWDRVVVRTCGKHRARVKCKQFMRDQDNCPFKDMMPCMVCYRPPKWC
+Sbjct  181  QMDDNTNHMQAKNNWDRVVVRTCGKHRARVKCKQFMRDQDNCPFKDMMPCMVCYRPPKWC  360
+
+
 
 Lambda      K        H        a         alpha
    0.329    0.137    0.499    0.792     4.96 

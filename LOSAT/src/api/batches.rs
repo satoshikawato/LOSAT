@@ -312,13 +312,13 @@ pub struct Batches<'a> {
 /// so the records of the batches, one after the other, are those of `run_collect` with a tabular
 /// format: the same HSPs, statistics, search messages and diagnostics, except that a later call
 /// does not see the queries of the calls before, so it refuses a `-subject` record found as one of
-/// them (`-parse_deflines`, line RG-XT item X7-6; not in BLASTN, BLASTP, BLASTX and TBLASTX, whose
-/// hits are their own records). Nor does it see, in PSIBLAST, DELTABLAST and TBLASTN, which database
-/// sequences those calls loaded: where two sequences of the database share an id, a later batch can
-/// have other HSPs or fail (`common::database::TaxdbRun::note_calls_before`).
-/// Against a database, without `-parse_deflines`, a later call may not recognise a sequence that has
-/// the id LOSAT generates for one of its queries (`lcl|Query_2`): PSIBLAST and DELTABLAST then compare
-/// the sequence itself, not the query, and TBLASTN does not refuse it.
+/// them (`-parse_deflines`, line RG-XT item X7-6; not in BLASTN, BLASTP, BLASTX, TBLASTN and
+/// TBLASTX, whose hits are their own records). Nor does it see, in PSIBLAST and DELTABLAST, which
+/// database sequences those calls loaded: where two sequences of the database share an id, a later
+/// batch can have other HSPs or fail (`common::database::TaxdbRun::note_calls_before`).
+/// Against a database, without `-parse_deflines`, a later call of these two may not recognise a
+/// sequence that has the id LOSAT generates for one of its queries (`lcl|Query_2`): it then compares
+/// the sequence itself, not the query.
 ///
 /// A caller reports progress between batches (`Batch::query_indices`), and stops the search by not
 /// asking for the next batch. A batch that fails gives its error (`Error::Search`) and ends the
@@ -661,12 +661,12 @@ impl Batches<'_> {
     /// - `Batch::diagnostics` has that report's messages too: the warning of a taxonomy name
     ///   without a taxonomy database (`taxdb`), for example, or NCBI's messages about a title with
     ///   a character that is not printable, for each row that reads the definition line.
-    /// - The command line searches all queries in one run, a batch only its own. So, outside
-    ///   `blastn`, `blastp`, `blastx`, `rpsblast`, `rpstblastn` and `tblastx`, a value in a batch
-    ///   after the first can differ where a database sequence has the generated id of a query
-    ///   (`Query_2`) or the id of another sequence, and `qcovs` and `qcovus` can be refused for a
-    ///   query that finds two sequences with matching ids, where only a later batch shows that they
-    ///   are copies of one record.
+    /// - The command line searches all queries in one run, a batch only its own. So, in
+    ///   `psiblast` and `deltablast`, a value in a batch after the first can differ where a
+    ///   database sequence has the generated id of a query (`Query_2`) or the id of another
+    ///   sequence, and `qcovs` and `qcovus` can be refused for a query that finds two sequences
+    ///   with matching ids, where only a later batch shows that they are copies of one record.
+    ///   Every other program shows each hit as the sequence that was hit.
     /// - Two inputs that only a caller can make fail a batch: a taxonomy database whose super
     ///   kingdom holds a tab, where two columns may show it, and a query record with a tab in its id
     ///   beside a database title with a character that is not printable, where a column shows the id

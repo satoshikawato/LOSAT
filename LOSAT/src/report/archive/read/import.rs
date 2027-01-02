@@ -779,15 +779,6 @@ impl ImportRun {
         parse_deflines || import.is_some_and(|run| run.subject_ids.is_some())
     }
 
-    /// Whether a mask goes to the rows of every sequence whose Seq-id matches its own
-    /// (`seqid::relation::row_matches`), as in NCBI BLAST+: not where the queries have the ids
-    /// `Query_N` of the reader (no `-parse_deflines`) and the subjects are a strategy's with ids of
-    /// their own (`subject_ids_read`), of which one may be `Query_N` too
-    /// (`PD-LOSAT-NCBI-DEFECTS.d/2767.md`).
-    pub(crate) fn rows_match_by_id(subject_ids_read: bool, parse_deflines: bool) -> bool {
-        parse_deflines || !subject_ids_read
-    }
-
     /// The reader `config` of the run's `-subject` records: for a strategy's (`import`), which are
     /// Bioseqs (`ReaderConfig::of_bioseqs`), without the ids of their lines, as the ids come beside
     /// the text (`subject_source`); else with `-parse_deflines` or without it (`parse_deflines`).

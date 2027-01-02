@@ -157,7 +157,7 @@ query `wkb_qy.faa`. `--weakbatch-only` builds only these. Line DBID pssmrows (ps
 Seq-align ids): the databases `psr_*` from the FASTA of the same names (copies of one record, ids that `CSeq_id::Match`
 and their controls, for the query `psr_q.faa`) and the aliases `psr_cp.pal`, `psr_cbxp.pal`, `psr_jx.pal`, `psr_cul.pal`,
 `psr_cue.pal` and `psr_k.pal`, and the nucleotide database `psr_gimn` from `psr_gimn.fna` (queries `psr_qp.fna`,
-`psr_qm.fna`). `--pssmrows-only` builds only these.
+`psr_qm.fna`, and `psr_qg.faa`, a part of `gim|456` in frame 3). `--pssmrows-only` builds only these.
 Line DBID pssmread (the letters psiblast's PSSM reads by a Seq-align id): `prd_av` (gb|AAA00001| of A, whose lookup
 gives gb|AAA00001.1|, an unrelated sequence Y of the same length, first: the PSSM reads Y's letters), `prd_as1` (Y one
 letter shorter than A's HSP: NCBI warns and the row is the query's) and its version 4 copy `prd_as1_4`, `prd_ad` (Y as

@@ -10,8 +10,8 @@ use crate::utils::seg::SegParams;
 #[test]
 fn the_formats_that_make_titles_are_pinned() {
     for number in (0..=18).chain([20]) {
-        let formats = found_formats([number.to_string()]);
-        let writer = subject_found_writers(&formats).writers[0];
+        let formats = written_formats([number.to_string()]);
+        let writer = format_writers(&formats).writers[0];
         assert_eq!(
             writer.makes_titles(),
             matches!(number, 0..=5 | 13..=16 | 18),
@@ -204,9 +204,6 @@ fn initial_tabular_oracle_bytes() {
             &ShownSubjects::Fasta {
                 path: subject_path,
                 parsed: &[],
-                seen: Default::default(),
-                rows_match_by_id: true,
-                listing: crate::report::db_subject::ArchiveListing::own(),
             },
             SubjectSetNumbers::default(),
             &mut results,
@@ -247,7 +244,6 @@ fn initial_tabular_oracle_bytes() {
             &Default::default(),
             None,
             false,
-            &[],
         )
         .unwrap();
         drop(outputs);
@@ -339,99 +335,5 @@ fn subject_endpoints_past_int4_are_their_values() {
     assert_eq!(
         record_coordinates(&ranges, 0, 0, (1, 10, 70, 41)).unwrap(),
         (1, 10, 4_294_967_366, 4_294_967_337)
-    );
-}
-
-/// `found_query_rows`: the subject's row of a TBLASTN HSP whose subject NCBI's scope finds as a
-/// query (line RG item X7-3) translates that query's letters in the columns of the record
-/// coordinates, on either strand and across gaps; a slice clipped at the found record's end that is
-/// not whole codons gives no rows (the HSP that outfmt 0 skips).
-#[test]
-fn found_query_rows_translate_found_letters() {
-    use crate::common::GapEditOp::{Del, Ins, Sub};
-    use crate::report::query_bioseq::QueryRecordRef;
-    use crate::report::shown_bioseq::FoundBioseq;
-    let display = crate::algorithm::tblastx::report::DisplayCode::new(
-        &GeneticCode::try_from_id(1).expect("the standard code"),
-    );
-    let found_of = |letters: &'static [u8]| {
-        FoundBioseq::of_generated(
-            QueryRecordRef {
-                believed: None,
-                local_id: "Query_1",
-                title: b"q",
-                length: letters.len(),
-                letters,
-                source: None,
-            },
-            true,
-        )
-        .expect("LOSAT makes the titles of a record without a title source")
-    };
-    let rows = |found: &FoundBioseq, query: &[u8], record, plus, ops: &[GapEditOp]| {
-        let (rows, frame, length) =
-            found_query_rows(found, (query, 0), record, plus, ops, display).unwrap();
-        (
-            rows.map(|rows| {
-                let [q, s] = rows.letters;
-                (String::from_utf8(q).unwrap(), String::from_utf8(s).unwrap())
-            }),
-            frame,
-            length,
-        )
-    };
-    let some = |q: &str, s: &str| Some((q.to_owned(), s.to_owned()));
-    // The display reads the found protein record's letters as nucleotides; these read as codons:
-    // ATG AAA TTT GGG, M K F G on the plus strand. Its minus strand is read reversed and not
-    // complemented, as NCBI reads a protein Bioseq's minus strand (the rows of NCBI's report for
-    // db.x73.tbn.v_m480.f0): GGG TTT AAA GTA, G F K V. The record's Bioseq holds its letters in
-    // upper case where the reader kept a mask.
-    let found = found_of(b"ATGaaaTTTGGG");
-    assert_eq!(
-        rows(&found, b"MKFG", (1, 4, 1, 12), true, &[Sub(4)]),
-        (some("MKFG", "MKFG"), 1, 12)
-    );
-    assert_eq!(
-        rows(&found, b"MKFG", (2, 4, 4, 12), true, &[Sub(3)]),
-        (some("KFG", "KFG"), 1, 12)
-    );
-    assert_eq!(
-        rows(&found, b"GFKV", (1, 4, 12, 1), false, &[Sub(4)]),
-        (some("GFKV", "GFKV"), -1, 12)
-    );
-    // A gap in the query (`Del`) and one in the subject (`Ins`).
-    assert_eq!(
-        rows(
-            &found,
-            b"MKG",
-            (1, 3, 1, 12),
-            true,
-            &[Sub(2), Del(1), Sub(1)]
-        ),
-        (some("MK-G", "MKFG"), 1, 12)
-    );
-    assert_eq!(
-        rows(
-            &found,
-            b"MWKF",
-            (1, 4, 1, 9),
-            true,
-            &[Sub(1), Ins(1), Sub(2)]
-        ),
-        (some("MWKF", "M-KF"), 1, 12)
-    );
-    // The searched subject runs one letter past the found record's 11: 11 letters are not whole
-    // codons, which NCBI's translation throws on.
-    let short = found_of(b"ATGAAATTTGG");
-    assert_eq!(
-        rows(&short, b"MKFG", (1, 4, 1, 12), true, &[Sub(4)]),
-        (None, 1, 11)
-    );
-    // A subject range wholly past the found record's end reads none of its letters (no partial
-    // codon) and shows a gap in each column, as NCBI's report of db.tbn.inpssm.q1b.gint.pd does
-    // (Sbjct 38-127 of a found record of 30 letters, Identities 0/30).
-    assert_eq!(
-        rows(&found, b"MKFG", (1, 4, 13, 24), true, &[Sub(4)]),
-        (some("MKFG", "----"), 1, 12)
     );
 }

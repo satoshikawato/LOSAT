@@ -7094,7 +7094,7 @@ fn refuse_anchored_aborts(
     // section's subjects (`found_other`, `finds_other_molecule`: a TBLASTN archive's protein
     // query, a BLASTX or RPSTBLASTN one's nucleotide query, in a subject's place) mixes the widths
     // of the merge, which can then fail as with a self-hit: the same check
-    // (`anchored_section_stop`), as the searches ask it (`pairwise::AnchoredFinds::refuse_aborts`).
+    // (`anchored_section_stop`).
     let aborts = match rows {
         _ if !has_self_hit && !found_other => false,
         Some(Translated::Tblastx) => translated_aborts(SectionRows::Tblastx { query_length })?,

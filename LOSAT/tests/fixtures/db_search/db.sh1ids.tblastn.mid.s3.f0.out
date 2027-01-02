@@ -19,7 +19,9 @@ Length=100
                                                                       Score   Total  Query    E     Max
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
-AAA00005.1 t1                                                         226      533    100%   3e-84  100%      
+AAA00005.1 t1                                                         226      226    100%   3e-84  100%      
+AAA00005 t5                                                           127      127    57%    9e-45  100%      
+AAA00005.2 t2                                                         179      179    81%    2e-65  98%       
 BBB00000.1 filler 0                                                   209      209    100%   1e-77  92%       
 BBB00001.1 filler 1                                                   174      174    100%   1e-63  82%       
 
@@ -40,21 +42,32 @@ Query  61   FCTARACHFRDIRSHMGIGLPRNSVCQQVIDRNMITHPYI  100
 Sbjct  181  FCTARACHFRDIRSHMGIGLPRNSVCQQVIDRNMITHPYI  300
 
 
-Sequence with id AAA00005 no longer exists in database...alignment skipped
->AAA00005.2 query
-Length=100
+>AAA00005 t5
+Length=261
+
+ Score = 127 bits (318),  Expect = 9e-45
+ Identities = 57/57 (100%), Positives = 57/57 (100%), Gaps = 0/57 (0%)
+ Frame = +1
+
+Query  41   SRRMTLYEANYPLVNWHYRVFCTARACHFRDIRSHMGIGLPRNSVCQQVIDRNMITH  97
+            SRRMTLYEANYPLVNWHYRVFCTARACHFRDIRSHMGIGLPRNSVCQQVIDRNMITH
+Sbjct  91   SRRMTLYEANYPLVNWHYRVFCTARACHFRDIRSHMGIGLPRNSVCQQVIDRNMITH  261
+
+
+>AAA00005.2 t2
+Length=363
 
  Score = 179 bits (454),  Expect = 2e-65
- Identities = 0/81 (0%), Positives = 0/81 (0%), Gaps = 0/81 (0%)
+ Identities = 79/81 (98%), Positives = 79/81 (98%), Gaps = 0/81 (0%)
  Frame = +1
 
 Query  14   NHCWCLCMSEKIDLESHYPNVCKLKQYSRRMTLYEANYPLVNWHYRVFCTARACHFRDIR  73
-                                                                        
-Sbjct  121  ------------------------------------------------------------  300
+            NHCWC CMSEKIDLESHYPNVCKLKQYSRRMTLYEANYPLVNWHYRVFCTARACHFRDI 
+Sbjct  121  NHCWCECMSEKIDLESHYPNVCKLKQYSRRMTLYEANYPLVNWHYRVFCTARACHFRDIH  300
 
 Query  74   SHMGIGLPRNSVCQQVIDRNM  94
-                                 
-Sbjct  301  ---------------------  363
+            SHMGIGLPRNSVCQQVIDRNM
+Sbjct  301  SHMGIGLPRNSVCQQVIDRNM  363
 
 
 >BBB00000.1 filler 0

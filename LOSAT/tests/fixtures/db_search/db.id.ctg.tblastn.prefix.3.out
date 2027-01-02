@@ -20,15 +20,16 @@ Length=100
 Sequences producing significant alignments:                          (Bits)  Value
 
 contig_1                                                              210     2e-75
+contig_1                                                              210     8e-75
 
 
 
 Query_1   1    TCGATERIGHNAVQLDQCGYSSSTNPINQIIMTWGTPDYGPTHQHVDFALQANCEWSCGD  60
-contig_1  151  SPQPISG**AMRTVPFRTKRV..RPY*GCPR*FISCA.ERVGN*GCFSKVNLR.DRAHWS  330
+contig_1  151  ............................................................  330
 contig_1  302  ............................................................  481
 
 Query_1   61   GRAVYSLPVPLRRSDCNTSTAPCTVAAERPLNSSLLWGPY  100
-contig_1  331  *CSPARSMRIFVVNQSD*PDHNDLGHPRLRADPPTR*LCL  450
+contig_1  331  ........................................  450
 contig_1  482  ........................................  601
 
 

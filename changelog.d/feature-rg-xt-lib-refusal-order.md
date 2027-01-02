@@ -1,9 +1,9 @@
 - Rust library (`losat::api`): with `-parse_deflines`, when queries and subjects were read
   separately (two `read_inputs` calls, or the fields of `read_input_records` passed to
   `Inputs::new`) and a subject record holds a query's ID with other letters or another definition
-  line, the call (outside `blastn`, `blastp`, `blastx` and `tblastx`) now refuses that query where the
-  search reaches it, rather than before the search. An option or format error now comes first, as on the
-  command line and in NCBI BLAST+ 2.17.0 (e.g. `tblastn -outfmt 17`, since SAM is written only by
+  line, the call (outside `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx`) now refuses that query where
+  the search reaches it, rather than before the search. An option or format error now comes first, as on the
+  command line and in NCBI BLAST+ 2.17.0 (e.g. `psiblast -outfmt 17`, since SAM is written only by
   `blastn`), and only the query batches before the refused query's batch are searched, as with a
   query that fails to read. Before the refusal, `run` writes those batches' reports to its writers,
   `run_batches` gives those batches first, `run_to_file` makes its output file where the command

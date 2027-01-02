@@ -3,7 +3,7 @@
   and `-num_alignments` beside a table) writes each format as its call alone. It failed some of them
   before: psiblast's outfmt 0 to 4 after the archive (`-outfmt 11`) where a subject's Seq-align id
   is held by another database sequence ("cannot list whether database sequence N ... is loaded
-  before it"), and calls where a subject's lookup throws with the prefetch off
+  before it"), and psiblast calls where a subject's lookup throws with the prefetch off
   (`PRE_FETCH_SEQS_LIMIT`), which a format alone writes. When a library call of any program fails,
   it now gives, as a rule, the error of the first format in the call's list that fails on its own
   command line; before this version it gave the error of its first search that failed. This is also

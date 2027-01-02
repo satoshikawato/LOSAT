@@ -232,8 +232,8 @@ pub fn read_input_file(role: Role, path: &std::path::Path) -> Result<Vec<u8>, Er
 /// and `-subject` files: the records that `read_fasta` gives, and with `-parse_deflines` in the
 /// search's argv the ids of their deflines. The subjects come first, in one scope of ids with the
 /// queries, as NCBI reads them: a query and a subject with one id are one sequence to the reports
-/// (not in `blastn`, `blastp`, `blastx` and `tblastx`, which show each hit as the subject that was
-/// hit).
+/// (not in `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx`, which show each hit as the subject
+/// that was hit).
 ///
 /// A search with `-parse_deflines` takes its records from here; a search of a database gives no
 /// subject bytes. Returns `(query, subject)`: every query record, or the reader's error
@@ -357,8 +357,8 @@ impl InputRecords {
     /// the search checks. The ids of the readings stay behind, as with [`Inputs::new`]: under
     /// `-parse_deflines` the search reads the records as one reading of both reads them (a query
     /// that a subject record finds with other contents is refused where the search meets it, but in
-    /// `blastn`, `blastp`, `blastx` and `tblastx`; a query of a subject record's defline and letters
-    /// is one record with it). The records of one reading are searched with
+    /// `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx`; a query of a subject record's defline
+    /// and letters is one record with it). The records of one reading are searched with
     /// [`inputs`](InputRecords::inputs).
     pub fn against<'a>(&'a self, subject: &'a InputRecords) -> Inputs<'a> {
         Inputs {
@@ -937,6 +937,7 @@ fn hits_are_own_records(program: Program) -> bool {
             | Program::Blastx
             | Program::Rpsblast
             | Program::Rpstblastn
+            | Program::Tblastn
             | Program::Tblastx
     )
 }
@@ -1072,11 +1073,11 @@ impl<'a> Inputs<'a> {
     /// come from two readings, where it meets a reader's error on that query ([`QueryEnd`]): after
     /// the checks of the options and of the formats, and the reports of the query batches before
     /// the batch of that query; [`InputRecords::inputs`] keeps the ids of one reading, with which
-    /// the search treats such a query as the command line does. `blastn`, `blastp`, `blastx` and
-    /// `tblastx` refuse no such query: they show each hit as the subject that was hit. A query of a
-    /// subject record's defline and letters is one record with it, as in one reading of both, also where they come
-    /// from two readings (the query-anchored formats, outfmt 1 to 4, stack the subject's rows on
-    /// the query's).
+    /// the search treats such a query as the command line does. `blastn`, `blastp`, `blastx`,
+    /// `tblastn` and `tblastx` refuse no such query: they show each hit as the subject that was hit.
+    /// A query of a subject record's defline and letters is one record with it, as in one reading of
+    /// both, also where they come from two readings (the query-anchored formats, outfmt 1 to 4,
+    /// stack the subject's rows on the query's).
     pub fn new(query: &'a [FastaRecord], subject: &'a [FastaRecord]) -> Self {
         Self {
             query,

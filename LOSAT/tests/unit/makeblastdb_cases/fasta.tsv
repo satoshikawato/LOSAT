@@ -7,7 +7,7 @@
 # A title is the header file's: the ASN.1 writer has replaced the bytes outside
 # 0x20..0x7E by `#`.
 #
-# The format: LOSAT/src/writedb/tests/case_files.rs; what each field is: `Case` and `Rec` in
+# The format: LOSAT/src/utils/case_file_tests.rs; what each field is: `Case` and `Rec` in
 # LOSAT/src/writedb/fasta_source/tests.rs. The generator wrote a Rust table, which moved to this
 # file on 2027-01-02 with every value as it was.
 case	p_only_empty_record

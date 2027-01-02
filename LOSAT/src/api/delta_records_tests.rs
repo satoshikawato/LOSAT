@@ -64,19 +64,14 @@ fn search(
     {
         let mut on_hits = |hits| lists.push(hits);
         let mut diagnostics = io::sink();
-        let mut outputs = ReportOutputs {
-            other_outfmts: &[],
-            formats: vec![FormatOutput {
+        let mut outputs = ReportOutputs::of(
+            vec![FormatOutput {
                 outfmt: outfmt.as_bytes(),
                 refusal,
                 sink: OutputSink::Writer(&mut writer),
             }],
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
-            html_posts: None,
-            hits: None,
-            observer: None,
-        };
+            &mut diagnostics,
+        );
         if recorded {
             outputs.hits = Some(&mut on_hits);
             outputs.observer = Some(&mut recorder);

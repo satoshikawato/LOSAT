@@ -3243,7 +3243,9 @@ fn query_nomask_sequence(ctx: &QueryContext) -> &[u8] {
 /// the pair's Seq-ids match, `pairs`), which `x_OutputSeq` puts in lower case when it writes the
 /// row. The lists are not kept (`query_anchored::output_seq`): one `HspMasks` serves every row,
 /// except under `-html`, where each HSP's go to `html_masks` in the order of `hits`
-/// (`HspMasks::copy_rows`, `report::pairwise::HtmlRowMasks`: their spans).
+/// (`HspMasks::copy_rows`, `report::pairwise::HtmlRowMasks`: their spans). Once the caller of a
+/// library call asked to stop, the rows left keep their letters and have no entry in `html_masks`:
+/// a look (`utils::stop::check`) comes before the rows are used (`report_write::RowMasks::lower`).
 pub(crate) fn set_row_masks(
     hits: &mut [PairwiseHit],
     query_masks: Option<&[Vec<(i32, i32)>]>,
@@ -3252,8 +3254,18 @@ pub(crate) fn set_row_masks(
     mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
 ) {
     use crate::report::query_anchored::{shown_residue, LocRow};
+    let signal = crate::utils::stop::current();
+    let stop = crate::utils::stop::Stop::of(&signal);
     let mut masks = crate::report::query_anchored::HspMasks::default();
-    for hit in hits {
+    for (row, hit) in hits.iter_mut().enumerate() {
+        let look = row % crate::utils::stop::LOOK_ROWS == 0;
+        if look && stop.asked() {
+            return;
+        }
+        #[cfg(test)]
+        if look {
+            stop.note("masked rows");
+        }
         if html_masks.is_some() {
             masks.clear();
         }
@@ -3526,6 +3538,11 @@ fn psiblast_pssms(
         h: gapped.h,
     };
     let mut files = PssmFiles::new(request, args.app.ncbi_name());
+    // The search's pool ended with it; this thread runs the call.
+    let signal = crate::utils::stop::current();
+    let stop = crate::utils::stop::Stop::of(&signal);
+    #[cfg(test)]
+    stop.note("PSSM after the last round");
     // The queries whose reports NCBI's run passes: a load that ends the run (at a query's report,
     // its PSSM's reads, or the next arrival, where a held report throws) leaves the files of the
     // queries before it (`HitLoads::passes`).
@@ -3534,6 +3551,8 @@ fn psiblast_pssms(
         let Some(aligns) = aligns.as_ref().filter(|aligns| !aligns.is_empty()) else {
             continue;
         };
+        // Not a `PssmStop`: no file of this call is written.
+        stop.check()?;
         let alignments = aligns.alignments();
         let subject = |s_idx: u32| keys.letters(shown_subjects, query, s_idx);
         let ordinal = ranges.query_input.ordinal(query);
@@ -3979,6 +3998,9 @@ fn x_tested_once(memo: &mut Vec<u8>, index: usize, test: impl FnOnce() -> bool) 
 /// character (`phi_gap_past_the_end`); an HSP that runs past them and is not recounted keeps its
 /// final HSP's counts, which compare the rows the same way (`phi_hooks::padded_final_hsp`).
 ///
+/// Once the caller of a library call asked to stop, the subjects left keep the counts they have: a
+/// `utils::stop::check` comes before anything reads them.
+///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3687-3733
 fn recount_shown_identities<const PHI: bool, const HAS_HELD: bool>(
     hit_lists: &mut [Option<BlastpHitList>],
@@ -3996,6 +4018,8 @@ fn recount_shown_identities<const PHI: bool, const HAS_HELD: bool>(
     let x_once = x_bprecounto();
     let mut x_query_o = Vec::new();
     let mut x_subject_o = Vec::new();
+    let signal = crate::utils::stop::current();
+    let stop = crate::utils::stop::Stop::of(&signal);
     for (q_idx, hit_list) in hit_lists.iter_mut().enumerate() {
         let Some(hit_list) = hit_list else {
             continue;
@@ -4003,8 +4027,11 @@ fn recount_shown_identities<const PHI: bool, const HAS_HELD: bool>(
         let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
         for (list_index, hsp_index, hsp) in hit_list.hsplist_array[..count]
             .iter_mut()
+            .take_while(|_| !stop.asked())
             .enumerate()
             .flat_map(|(list_index, hsp_list)| {
+                #[cfg(test)]
+                stop.note("recounted subjects");
                 hsp_list
                     .hsps
                     .iter_mut()
@@ -8724,6 +8751,8 @@ fn search_after_formatter(
                 }
 
                 super::x_query_blocks::x_reach_block_search(true);
+                #[cfg(test)]
+                pool.stop().note("query blocks");
                 // EXPERIMENT (LOSAT_X_BPQBLOCK): what the blocks share of the set's coded subjects
                 // (`x_query_blocks::XBlockSubjects`); a library caller's set is coded here, on the
                 // search's pool.
@@ -8935,6 +8964,11 @@ fn search_after_formatter(
                 };
                 if !start.hands_over(&error, &written, outputs) {
                     return Err(error);
+                }
+                #[cfg(test)]
+                {
+                    let signal = crate::utils::stop::current();
+                    crate::utils::stop::Stop::of(&signal).note("handed over");
                 }
                 // The blocks' state goes before the search of all queries.
                 drop((x_xml2_carries, x_records, x_list_values));
@@ -12845,16 +12879,20 @@ fn blastp_matrix_compressed_lookup(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2771-2803 (cited at
 // `x_context_karlin` in lookup/backbone.rs)
-/// EXPERIMENT (LOSAT_X_BPQBLOCK): the contexts of the search of all queries whose preliminary stage
-/// runs in blocks (`run_call`'s `x_blocks`), as each table's builder prepares them
-/// (`prepare_matrix_lookup_query_for_word_size` of the search's matrix and word size; their Karlin
-/// blocks on the pool's threads), and an empty table: each block builds its own (unit test
-/// `x_blocks_contexts_are_the_builders_contexts`).
+/// The contexts of a call that scans with another table than its own, as each table's builder
+/// prepares them (`prepare_matrix_lookup_query_for_word_size` of the search's matrix and word size;
+/// their Karlin blocks on the pool's threads), and an empty table: rpsblast's (its letters and
+/// `kbp_std`, the composition with the matrix, and validity: the search scans with the database's
+/// prebuilt table), and EXPERIMENT (LOSAT_X_BPQBLOCK) those of the search of all queries whose
+/// preliminary stage runs in blocks (`run_call`'s `x_blocks`), each of which builds its own (unit
+/// test `x_blocks_contexts_are_the_builders_contexts`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2746-2748
 fn x_blocks_contexts(
     args: &ResolvedBlastpArgs,
     query_frames: &[Vec<QueryFrame>],
     pool: &crate::utils::threading::SearchPool<'_>,
-) -> (BlastpRuntimeLookup, Vec<QueryContext>) {
+) -> Result<(BlastpRuntimeLookup, Vec<QueryContext>)> {
     let (_, _, contexts) =
         crate::algorithm::tblastx::lookup::prepare_matrix_lookup_query_for_word_size(
             query_frames,
@@ -12863,13 +12901,14 @@ fn x_blocks_contexts(
             args.scoring.matrix,
             Some(pool),
         );
-    (empty_aa_lookup(args.word_size), contexts)
+    pool.stop().check()?;
+    Ok((empty_aa_lookup(args.word_size), contexts))
 }
 
 // No NCBI counterpart: a table that no scan reads; it changes no value NCBI computes.
 /// An empty table of exact blastp's words of `word_size`, for a call that scans with another
-/// table: rpsblast's of the database (`rps_hooks::rps_contexts`), or each block's of the
-/// preliminary stage in blocks (`x_blocks_contexts`).
+/// table: rpsblast's of the database, or each block's of the preliminary stage in blocks
+/// (`x_blocks_contexts`).
 fn empty_aa_lookup(word_size: usize) -> BlastpRuntimeLookup {
     BlastpRuntimeLookup::Aa(crate::algorithm::tblastx::lookup::BlastAaLookupTable {
         backbone: Vec::new().into(),
@@ -13051,7 +13090,7 @@ fn run_resolved_in_pool(
     // stage of `run_call`, a query chunk's and a block's calls included, takes this pool. A window of 0 or
     // more keeps the caller's.
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:162-172
-    let x_neg_window_pool = call_window_pool(&args);
+    let x_neg_window_pool = call_window_pool(&args, blastp_parallel_pool.stop());
     let blastp_parallel_pool = x_neg_window_pool.as_ref().unwrap_or(blastp_parallel_pool);
     let result = run_call(
         args,
@@ -13074,11 +13113,12 @@ fn run_resolved_in_pool(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:162-172
 /// The pool of a call whose `-window_size` is negative (`run_resolved_in_pool`): one thread, in
-/// NCBI's one-thread order; `None`: the caller's.
-fn call_window_pool(
+/// NCBI's one-thread order; `None`: the caller's. `stop` is the caller's pool's.
+fn call_window_pool<'a>(
     args: &ResolvedBlastpArgs,
-) -> Option<crate::utils::threading::SearchPool<'static>> {
-    (args.window_size < 0).then(crate::utils::threading::SearchPool::x_serial)
+    stop: crate::utils::stop::Stop<'a>,
+) -> Option<crate::utils::threading::SearchPool<'a>> {
+    (args.window_size < 0).then(|| crate::utils::threading::SearchPool::x_serial(stop))
 }
 
 /// An ungapped search's failure before the search of its first query batch
@@ -13828,6 +13868,8 @@ fn call_tail<'a>(
     ranges: &BlastpRanges<'_>,
     reports: &BlastpReports<'_>,
 ) -> Result<()> {
+    // A block's tail starts after the block loop's other steps (`x_block_overlap`).
+    blastp_parallel_pool.stop().check()?;
     let searched = search_final(
         redone,
         query_records,
@@ -14410,6 +14452,10 @@ fn search_head<'a>(
     reports: &BlastpReports<'_>,
     mut x_ahead: x_lookup_ahead::XAheadBlock<'_>,
 ) -> Result<Option<RedoneCall<'a>>> {
+    // Every search of the engine comes here: each batch, each round, and each query block and query
+    // chunk of a preliminary stage.
+    let stop = blastp_parallel_pool.stop();
+    stop.check()?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1633-1681
     let database = subject_source.database();
     // A query chunk's search (`PrelimOnly::Chunk`).
@@ -14520,6 +14566,7 @@ fn search_head<'a>(
     if let Some(timing) = timing.as_ref() {
         BlastpTiming::record_duration(&timing.lookup_ns, lookup_start);
     }
+    stop.check()?;
     // Diagnostic (LOSAT_TIMING): the same interval for the common line (utils/xtiming.rs): the
     // lookup table and the query contexts. No NCBI counterpart.
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::BuildLookup, lookup_start);
@@ -14819,7 +14866,7 @@ fn search_head<'a>(
         rps_moved_lengths,
         rps_multi_volume,
         rps_unlisted,
-    } = match db_masking.as_ref() {
+    } = (match db_masking.as_ref() {
         // The table holds no word (`CallTableWords::is_empty`): the subjects are read and their
         // statistics made, for their errors, and none is scanned.
         None if !scans => prelim_run::run_preliminary_with(
@@ -14837,7 +14884,7 @@ fn search_head<'a>(
             &mut x_compact_hit_lists,
             &mut prelim_filter,
             outputs,
-        )?,
+        ),
         None => prelim_run::run_preliminary_with(
             &prelim_stage,
             &|scratch: &mut BlastpSubjectScratch,
@@ -14853,7 +14900,7 @@ fn search_head<'a>(
             &mut x_compact_hit_lists,
             &mut prelim_filter,
             outputs,
-        )?,
+        ),
         Some(masking) => prelim_run::run_preliminary_with(
             &prelim_stage,
             &|scratch: &mut BlastpSubjectScratch,
@@ -14869,8 +14916,10 @@ fn search_head<'a>(
             &mut x_compact_hit_lists,
             &mut prelim_filter,
             outputs,
-        )?,
-    };
+        ),
+    })
+    // A stopped or failed scan leaves its arrays of initial hits in the process's pool.
+    .inspect_err(|_| x_ih_pool::release())?;
     if tree_without_end.load(std::sync::atomic::Ordering::Relaxed) {
         anyhow::bail!("BLASTP: an interval tree insertion of a whole subject never ends");
     }
@@ -14960,7 +15009,9 @@ fn search_head<'a>(
         &mut x_compact_hit_lists,
         reports,
         &x_ahead,
-    )?;
+    )
+    // As after the call's own scan, above.
+    .inspect_err(|_| x_ih_pool::release())?;
     prelim_run::close_stream(&args, &mut preliminary_hit_lists, &mut x_compact_hit_lists);
     let t_search = crate::utils::xtiming::clock();
     prelim_run::sort_preliminary_lists(
@@ -15081,6 +15132,7 @@ fn search_head<'a>(
         pool: blastp_parallel_pool,
     }
     .final_lists(&mut preliminary_hit_lists, &mut x_compact_hit_lists)?;
+    stop.check()?;
     // The parameters of each query's redo (`redo_run::RedoParamsBuilder`), which the redo's paths
     // below read.
     let redo_params = redo_run::RedoParamsBuilder {
@@ -15139,6 +15191,8 @@ fn search_head<'a>(
         &mut redone_matches,
         &mut x_prelim_freed,
     )?;
+    // Before the heaps of the redo are read.
+    stop.check()?;
 
     if timing_enabled {
         crate::report::ostream::diag_line!("[TIMING] x_bppfree: freed_lists={x_prelim_freed}");
@@ -17735,7 +17789,11 @@ impl<'a> RowBuildInputs<'a> {
         first: usize,
         engine_counts: &super::seqalign::EngineCounts,
     ) -> Result<Vec<PairwiseHit>> {
-        let mut hits = collect_hits_and_methods_from_hit_lists(lists, first, engine_counts);
+        // No NCBI counterpart: a library call's caller can ask to stop while the rows are made.
+        let signal = crate::utils::stop::current();
+        let stop = crate::utils::stop::Stop::of(&signal);
+        let mut hits = collect_hits_and_methods_from_hit_lists(lists, first, engine_counts, stop);
+        stop.check()?;
         for (hit, _, _, _) in hits.iter_mut() {
             let q_shift = self
                 .ranges
@@ -17748,17 +17806,23 @@ impl<'a> RowBuildInputs<'a> {
             hit.s_start -= s_shift;
             hit.s_end -= s_shift;
         }
-        let mut rows = build_pairwise_hits(
-            hits,
-            self.report_contexts,
-            (self.subjects, self.held),
-            self.matrix,
-            true,
-            self.is_phi,
-            self.shown_queries,
-            self.shown_subjects,
-            self.x_rows_pool,
-        )?;
+        let threads = self.x_rows_pool.map_or(1, |pool| pool.threads());
+        let look_rows = crate::utils::stop::LOOK_ROWS * threads;
+        let mut rows = stop.owned_parts(hits, look_rows, |hits| {
+            #[cfg(test)]
+            stop.note("rows");
+            build_pairwise_hits(
+                hits,
+                self.report_contexts,
+                (self.subjects, self.held),
+                self.matrix,
+                true,
+                self.is_phi,
+                self.shown_queries,
+                self.shown_subjects,
+                self.x_rows_pool,
+            )
+        })?;
         for row in rows.iter_mut() {
             let placement = self.subject_placement(&row.hit);
             let s_shift = self.subject_shift(&row.hit, placement);

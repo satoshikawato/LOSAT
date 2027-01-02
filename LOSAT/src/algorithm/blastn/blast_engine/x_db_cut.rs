@@ -82,6 +82,7 @@ use std::sync::OnceLock;
 use anyhow::Result;
 
 use crate::seqdb::SeqDb;
+use crate::utils::stop::Stop;
 use crate::utils::threading::SearchPool;
 
 use super::{
@@ -175,7 +176,7 @@ pub(super) fn x_db_cut_block_bytes(db: &SeqDb, pool: &SearchPool<'_>, parallel: 
 /// of `BLOCK_BYTES` returns, found by reading those blocks in order as the stage reads them
 /// (`x_read_block`, with the reads of its blocks), each sequence's length and a deferred sequence's
 /// bytes; `error` (the cut's) when every block and length reads (an error that does not come back on
-/// a second read).
+/// a second read, or the caller asked to `stop`, which ends the call in any case).
 ///
 /// A deferred sequence is a block of its own at every cut, and the kernel reads its bytes only
 /// where it searches it, chunk by chunk (not a sequence that a database index gives no seeds, nor
@@ -187,6 +188,7 @@ pub(super) fn x_one_thread_error(
     database: &BlastnDatabase,
     end: u32,
     error: anyhow::Error,
+    stop: Stop<'_>,
 ) -> anyhow::Error {
     let (db, program) = (&database.db, database.program);
     let cut = BlockCut {
@@ -198,6 +200,9 @@ pub(super) fn x_one_thread_error(
     // Nothing is searched here, so nothing is counted.
     let uncounted = std::sync::atomic::AtomicU64::new(0);
     while let Some(range) = cut.next_block(db, next_ordinal) {
+        if stop.asked() {
+            break;
+        }
         let block = match x_read_block(db, range, &mut kept, &uncounted) {
             Ok(block) => block,
             Err(first) => return search_read_error(first, program),
@@ -258,7 +263,7 @@ where
         if block_bytes == BLOCK_BYTES {
             error
         } else {
-            x_one_thread_error(database, end, error)
+            x_one_thread_error(database, end, error, pool.stop())
         }
     };
     search_blocks_of(

@@ -506,6 +506,7 @@ fn drive_expanding(
             let local_match = x_local_match(lists, matched);
             redone(local_match.oid, local_match.best_evalue).into()
         },
+        crate::utils::stop::Stop::NONE,
     )
     .expect("no error");
     (counts, computed.get())
@@ -649,6 +650,7 @@ fn a_left_out_match_whose_test_turns_false_is_redone_at_its_replay() {
             at_replay.borrow_mut().push(oid);
             result(oid)
         },
+        crate::utils::stop::Stop::NONE,
     )
     .expect("no error");
     assert_eq!(*in_jobs.borrow(), [0, 1, 2, 3, 4]);
@@ -1835,6 +1837,7 @@ fn sw_drive_expanding(
                 cases[matched.q_idx][matched.position],
             )
         },
+        crate::utils::stop::Stop::NONE,
     );
     (counts, computed.get())
 }

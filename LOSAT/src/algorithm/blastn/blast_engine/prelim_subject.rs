@@ -648,6 +648,11 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
     // What every chunk of the batch reads is `scan`'s (its word finder) and `scan.batch`'s (the
     // rest), read where it is used; what the chunk's subject gives is `subject`'s.
     let batch = scan.batch;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:571
+    // A chunk of a stopped search has no HSPs; `run::search_query_batch_inner` drops the rest.
+    if batch.parallel_pool.stop().asked() {
+        return Vec::new();
+    }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1006-1012
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1727-1734
     // A batch searched with a MegaBLAST database index has the indexed word finder, which scans
@@ -885,6 +890,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     one_subject_owner: !batch.use_parallel && reuse_prelim_hits,
                     ranges_can_step_back: scan.ranges_can_step_back,
                     timing: scan.timing_ref,
+                    stop: batch.parallel_pool.stop(),
                 },
                 diag_hash,
                 x_pair_seed::DiagArray {
@@ -903,6 +909,8 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // The reference scan of this chunk and the steps of the offset pairs it collects
             // (`two_stage_scan::scan_two_stage_lookup`), with what they read and write, built once per
             // chunk.
+            #[cfg(test)]
+            batch.parallel_pool.stop().note("two-stage scan");
             two_stage_scan::scan_two_stage_lookup(
                 &two_stage_scan::TwoStageScanInputs {
                     scan,
@@ -983,6 +991,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     diagnostics: scan.diagnostics,
                     one_subject_owner: !batch.use_parallel && reuse_prelim_hits,
                     timing: scan.timing_ref,
+                    stop: batch.parallel_pool.stop(),
                 },
                 diag_hash,
                 ungapped_hits,
@@ -994,6 +1003,8 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // The reference scan of this chunk and the steps of the seeds it finds
             // (`na_scan::scan_na_lookup`), with what they read and write, built once per
             // chunk.
+            #[cfg(test)]
+            batch.parallel_pool.stop().note("na scan");
             na_scan::scan_na_lookup(
                 &na_scan::NaScanInputs {
                     scan,
@@ -1425,9 +1436,9 @@ fn record_batch_chunk_merge_error(batch: &PrelimBatch<'_>, s_idx: usize, chunk_o
 /// `DEFERRED`: the subject is the deferred sequence of the block `deferred` (LOSAT_X_BNREAD): before
 /// a chunk whose letters the bytes at hand do not hold, they are read (`StageWindow::refill`), and a
 /// failed read ends the subject with no hits and no later chunk; the error is the block's, which
-/// the loop that searched the block returns in ordinal order (or `database::search_again`). An
-/// instance of its own too: a subject in memory has all its letters in `subject`, tests nothing and
-/// cannot fail (`deferred`: `None`).
+/// the loop that searched the block returns in ordinal order (or `database::search_again`). A stop
+/// ends it there too, without an error (its list is dropped). An instance of its own too: a subject
+/// in memory has all its letters in `subject`, tests nothing and cannot fail (`deferred`: `None`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-483,578-593
 /// (the chunk loop of `s_BlastSearchEngineOneContext`)
@@ -1566,7 +1577,11 @@ pub(super) fn collect_subject_prelim<
                 if jobs == 1 || x_serial_chunks {
                     for chunk in chunk_batch.iter() {
                         if DEFERRED && !held.has_chunk(chunk) {
-                            match StageWindow::refill(&mut window, chunk) {
+                            match StageWindow::refill(
+                                &mut window,
+                                chunk,
+                                batch.parallel_pool.stop(),
+                            ) {
                                 Some(letters) => held = HeldLetters::new(subject, letters),
                                 None => return Vec::new(),
                             }
@@ -1616,6 +1631,8 @@ pub(super) fn collect_subject_prelim<
                         subject_scratch.prelim_hits = hits;
                     }
                 } else {
+                    #[cfg(test)]
+                    batch.parallel_pool.stop().note("chunks");
                     // A worker searches its chunks on a one-hit diagonal hash without the history
                     // of the one-thread table, and the merge in chunk order makes each chunk's
                     // decisions that table's (`diag_spec.rs`). The diagonal array and two-hit
@@ -1679,7 +1696,7 @@ pub(super) fn collect_subject_prelim<
                             .enumerate()
                             .map_init(new_scratches, |state, (index, chunk)| {
                                 let known = index == 0 && begin_known(&mut state.1);
-                                // Empty after a failed read.
+                                // Empty after a failed read or a stop.
                                 let mut found = (Vec::new(), HandOver::Nothing);
                                 search_job::<UNGAPPED, HARD, DEFERRED>(
                                     scan,
@@ -1697,10 +1714,15 @@ pub(super) fn collect_subject_prelim<
                             .collect_into_vec(&mut chunk_results);
                     }
                     // Every job of the batch has ended; a failed read of a chunk's bytes ends
-                    // the subject before its lists are merged and before a later batch.
-                    if DEFERRED && deferred.is_some_and(StageBlock::x_failed) {
+                    // the subject before its lists are merged and before a later batch. So does a
+                    // stop: a job that it ended has fewer lists than chunks, or lists and records
+                    // for the check of a part of them.
+                    let stop = batch.parallel_pool.stop();
+                    if stop.asked() || (DEFERRED && deferred.is_some_and(StageBlock::x_failed)) {
                         return Vec::new();
                     }
+                    #[cfg(test)]
+                    stop.note("chunk lists");
                     // By now every subject before this one may have been handed over: then its
                     // table takes the history over, and these chunks are checked here. Else the
                     // owner of the subjects' hand-over checks them with the subject's others.
@@ -1721,8 +1743,10 @@ pub(super) fn collect_subject_prelim<
                             None => subject_scratch.diag_hash.append_spec_chunks(found),
                             Some(check) => {
                                 if let Err(found) = check.accepts(found) {
+                                    #[cfg(test)]
+                                    stop.note("chunk to search again");
                                     if DEFERRED && !again_held.has_chunk(chunk) {
-                                        match StageWindow::refill(&mut again_window, chunk) {
+                                        match StageWindow::refill(&mut again_window, chunk, stop) {
                                             Some(letters) => {
                                                 again_held = HeldLetters::new(subject, letters);
                                             }
@@ -1735,6 +1759,7 @@ pub(super) fn collect_subject_prelim<
                                         subject
                                     };
                                     let Ok(again) = check.search_again(
+                                        stop,
                                         found,
                                         &mut *subject_scratch,
                                         |scratch| &mut scratch.diag_hash,
@@ -1822,7 +1847,7 @@ pub(super) fn collect_subject_prelim<
                     crate::utils::threading::report_stage("blastn", "subject_chunks", 1, false);
                     let soft_ranges = split_state.soft_ranges.as_slice();
                     if DEFERRED && !held.has_chunk(&chunk) {
-                        match StageWindow::refill(&mut window, &chunk) {
+                        match StageWindow::refill(&mut window, &chunk, batch.parallel_pool.stop()) {
                             Some(letters) => held = HeldLetters::new(subject, letters),
                             None => return Vec::new(),
                         }
@@ -1875,7 +1900,7 @@ pub(super) fn collect_subject_prelim<
 
 /// One job of a batch on the pool (`collect_subject_prelim`, whose parameters these are): the chunks
 /// `job` in order with one scratch, which is given to `keep` after each chunk with the chunk's list.
-/// A deferred sequence's failed read ends the job.
+/// A deferred sequence's failed read ends the job, and so does a stop before a read.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1899,7 +1924,7 @@ fn search_job<const UNGAPPED: bool, const HARD: bool, const DEFERRED: bool>(
     let mut held = HeldLetters::none(subject);
     for chunk in job {
         if DEFERRED && !held.has_chunk(chunk) {
-            match StageWindow::refill(&mut window, chunk) {
+            match StageWindow::refill(&mut window, chunk, scan.batch.parallel_pool.stop()) {
                 Some(letters) => held = HeldLetters::new(subject, letters),
                 None => break,
             }
@@ -2281,6 +2306,14 @@ pub(super) fn finish_ungapped_prelim(
     subject: BlastnSubjectRef<'_>,
     combined_prelim_hits: &mut Vec<PrelimHit>,
 ) {
+    // After a stop the subject is not unpacked again, and its HSPs, which nothing re-evaluated,
+    // reach no list.
+    if batch.parallel_pool.stop().asked() {
+        combined_prelim_hits.clear();
+        return;
+    }
+    #[cfg(test)]
+    batch.parallel_pool.stop().note("ungapped subject stage");
     let &PrelimBatch {
         encoded_query_concat_blastna,
         encoded_query_concat_nomask,

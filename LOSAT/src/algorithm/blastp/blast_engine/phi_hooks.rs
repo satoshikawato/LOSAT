@@ -50,6 +50,7 @@ use crate::api::local_blast::PhiOccurrence;
 use crate::blastinput::seq_range;
 use crate::common::GapEditOp;
 use crate::config::ScoringMatrix;
+use crate::utils::stop::Stop;
 
 thread_local! {
     static PHI_SCRATCH: RefCell<PssmGapScratch> = RefCell::new(PssmGapScratch::new());
@@ -1078,6 +1079,9 @@ pub(super) fn phi_prelim(
             subject_result.x_compact_hsp_lists.push((q_idx, list));
         }
     };
+    let stop = pool.stop();
+    #[cfg(test)]
+    stop.note("PHI");
     let searched = match (database, prelim_filter) {
         (Some(database), None) => database::search_blocks(
             database,
@@ -1103,6 +1107,9 @@ pub(super) fn phi_prelim(
             let mut scratch = new_scratch();
             let mut subject_result = BlastpSubjectResult::new(0);
             for (s_idx, subject) in subjects.iter().enumerate() {
+                if stop.asked() {
+                    break;
+                }
                 process_subject(
                     &mut scratch,
                     s_idx,
@@ -1128,6 +1135,7 @@ pub(super) fn phi_prelim(
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
     // The hits and a refusal of a sequence that NCBI's scan never read do not count (`ScanEnd`).
     let end = searched?;
+    stop.check()?;
     phi.lookup_hits
         .fetch_add(end.counted as i64, Ordering::Relaxed);
     match phi.refusal.lock().unwrap_or_else(|e| e.into_inner()).take() {
@@ -1159,6 +1167,7 @@ pub(super) fn phi_traceback(
     subjects: XRedoSubjects<'_>,
     compact_hit_lists: &mut [Option<BlastpHitList<XPrelimHsp>>],
     sorts_results: bool,
+    stop: Stop<'_>,
 ) -> Result<Vec<Option<BlastpHitList>>> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1775-1778
     let num_patterns_db = phi.lookup_hits.load(Ordering::Relaxed) as i32;
@@ -1179,6 +1188,7 @@ pub(super) fn phi_traceback(
                 traced.push((q_idx, None));
                 continue;
             }
+            stop.check()?;
             // The subject's letters and the sentinel after them, read in place as the
             // preliminary stage reads them (no copy).
             let read = subjects.read(list.oid)?;

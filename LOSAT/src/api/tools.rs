@@ -92,6 +92,9 @@ fn run_tool(
     output: &mut dyn Write,
     diagnostics: &mut dyn Write,
 ) -> Result<(), Error> {
+    // A tool that a search's caller runs from one of the search's writers is no part of the search:
+    // the search's stop signal does not end it.
+    let _signal = crate::utils::stop::enter(None);
     let words: Vec<OsString> = argv.iter().map(OsString::from).collect();
     let mut recorded = Recorded {
         writer: diagnostics,

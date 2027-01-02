@@ -588,6 +588,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
                     &subject_seq_ranges,
                     subject_masked,
                     mb_scan_kind,
+                    scan.batch.parallel_pool.stop(),
                     move |kmer_start, s_range, current_lut_kmer| {
                         if debug_enabled {
                             *total_s_positions += 1;
@@ -665,6 +666,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
             subject_seq_ranges,
             subject_masked,
             mb_scan_kind,
+            scan.batch.parallel_pool.stop(),
             |kmer_start, s_range, current_lut_kmer| {
                 if every_word || pv_view.has_hits(current_lut_kmer) {
                     on_word(kmer_start, s_range, current_lut_kmer, None);

@@ -62,6 +62,9 @@ pub(crate) mod case_file_tests;
 // thread-loop tests.
 #[cfg(all(test, feature = "parallel"))]
 pub(crate) mod thread_wait_tests;
+// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:347-354
+// (`TInterruptFnPtr`, cited in the module): the caller's request to stop a search.
+pub mod stop;
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:177-188
 pub mod threading;
 pub mod winmask;

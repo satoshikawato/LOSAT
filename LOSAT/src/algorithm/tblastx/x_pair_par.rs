@@ -224,6 +224,7 @@ use crate::algorithm::tblastx::blast_gapalign::get_ungapped_hsp_list_into;
 use crate::algorithm::tblastx::lookup::x_pair_lut::{XPairLutGroup, XPairLutQuery};
 use crate::algorithm::tblastx::lookup::{BackboneCell, BlastAaLookupTable, AA_HITS_PER_CELL};
 use crate::algorithm::tblastx::x_work_board::XTaker;
+use crate::utils::stop::Stop;
 use crate::utils::x_mapped::{self, X_MAPPED_BYTES};
 use crate::utils::x_regions::XRegions;
 use std::cell::Cell;
@@ -1285,7 +1286,7 @@ pub(super) struct XSubject<'a> {
     pub s_len: usize,
     /// The search's failure: an extension that LOSAT refuses fails the search at this subject
     /// (extension/query_batch.rs).
-    pub failure: &'a crate::algorithm::tblastx::subjects::XReadFailure,
+    pub failure: &'a crate::algorithm::tblastx::subjects::XReadFailure<'a>,
     /// Where the units note a right walk that went on past a NULLB (`run_subject_units` gives
     /// its units one; None elsewhere).
     pub passed: Option<&'a std::sync::atomic::AtomicBool>,
@@ -1442,6 +1443,35 @@ impl XGroup {
                 base,
             )
         }
+    }
+
+    /// `scan`, or no hits and `scan_range` as it was once the caller of the search asked to stop:
+    /// a scan call gives at most a few thousand pairs, so one look comes before each. A function
+    /// of its own: what a scan call needs then takes no register from the caller's loop over its
+    /// hits (inlined, the look cost that loop two instructions for each candidate).
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn scan_unless(
+        &self,
+        stop: Stop<'_>,
+        subject: &[u8],
+        seq_ranges: &[(i32, i32)],
+        offset_pairs: &mut [OffsetPair],
+        array_size: i32,
+        scan_range: &mut [i32; 3],
+        base: u32,
+    ) -> i32 {
+        if stop.asked() {
+            return 0;
+        }
+        self.scan(
+            subject,
+            seq_ranges,
+            offset_pairs,
+            array_size,
+            scan_range,
+            base,
+        )
     }
 
     /// The entries of cell `index` (none for a cell without its presence bit).
@@ -2440,8 +2470,10 @@ impl<M: TbxScore> XPairPar<M> {
         let t_units = timing().then(Instant::now);
         // The units refuse into a failure of their own and note a right walk past a NULLB
         // (`x_units_in_order`).
-        let failure =
-            crate::algorithm::tblastx::subjects::XReadFailure::named(inp.failure.program());
+        let failure = crate::algorithm::tblastx::subjects::XReadFailure::named(
+            inp.failure.program(),
+            inp.failure.stop(),
+        );
         let passed = std::sync::atomic::AtomicBool::new(false);
         let units_inp = XSubject {
             failure: &failure,
@@ -2630,6 +2662,9 @@ impl<M: TbxScore> XPairPar<M> {
             sc: self.sc,
             query_batch: inp.query_batch(),
         };
+        let stop = inp.failure.stop();
+        #[cfg(test)]
+        stop.note("scan in order");
         let cells = XUnmasked::of(h.x_unit_lo(q_min), 0);
         let seq_ranges = x_unit_seq_ranges(&chunk);
         for (unit, sink) in chunk_units.iter().zip(sinks.iter_mut()) {
@@ -2647,6 +2682,10 @@ impl<M: TbxScore> XPairPar<M> {
                 let mut scan_range: [i32; 3] = [0, seq_ranges[0].0, seq_ranges[0].1 - wordsize];
                 // Scan batches until the current subject offset advances past the end bound.
                 while scan_range[1] <= scan_range[2] {
+                    // A scan call gives at most a few thousand pairs: one look before each.
+                    if stop.asked() {
+                        break;
+                    }
                     if !x_unit_batch::<S, XNoProbe, XUnmasked, _, false, false, 0>(
                         table,
                         subject,
@@ -2952,12 +2991,17 @@ impl<M: TbxScore> XPairPar<M> {
         unit_fn: impl Fn(&Self, &XUnit, &XSubject<'_>, &mut XScratch) -> T + Sync,
         sort: bool,
     ) -> Vec<T> {
+        let stop = inp.failure.stop();
         let run = |unit: &XUnit, scratch: &mut XScratch, list: &mut T| {
             std::mem::take(list).x_reuse(scratch);
-            *list = unit_fn(self, unit, inp, scratch);
-            if sort {
-                list.x_sort_in(scratch);
-            }
+            // A unit after the caller stopped the search has the empty list, in its place.
+            *list = stop.unit(T::default, || {
+                let mut list = unit_fn(self, unit, inp, scratch);
+                if sort {
+                    list.x_sort_in(scratch);
+                }
+                list
+            });
         };
         let mut lists = T::x_kept(taker);
         lists.resize_with(units.len(), T::default);
@@ -2971,6 +3015,8 @@ impl<M: TbxScore> XPairPar<M> {
             // order (tblastx/x_work_board.rs); the same unit function on each unit, so the same
             // lists in unit order.
             if let Some((board, batch)) = crate::algorithm::tblastx::x_work_board::current() {
+                #[cfg(test)]
+                stop.note("board");
                 let slots = XSlots(lists.as_mut_ptr());
                 let item = |i: usize, taker: &mut XTaker| {
                     // SAFETY: the board takes each `i < units.len()` once and `board.run_units`
@@ -3331,6 +3377,9 @@ impl<M: TbxScore> XPairPar<M> {
             sc: self.sc,
             query_batch: inp.query_batch(),
         };
+        let stop = inp.failure.stop();
+        #[cfg(test)]
+        stop.note("scan");
         // Unit cell of hit (q, s): q - s - lo, lo = q_min - (s_len - 1) (u32 wrapping), so the
         // cells run from 0 to (q_max - q_min) + (s_len - 1); s and `lo` both carry the unit's bias
         // (`x_unit_lo`). LOSAT_X_TBXUNITMASK: that value masked to the table's mask + 1 cells.
@@ -3341,6 +3390,10 @@ impl<M: TbxScore> XPairPar<M> {
         let mut scan_range: [i32; 3] = [0, seq_ranges[0].0, seq_ranges[0].1 - wordsize];
         // Scan batches until the current subject offset advances past the end bound.
         while scan_range[1] <= scan_range[2] {
+            // A scan call gives at most a few thousand pairs: one look before each.
+            if stop.asked() {
+                break;
+            }
             // One batch per call (`x_unit_batch`: its own function on wasm32 only).
             if !x_unit_batch::<S, P, C, _, PF, BF, SENT>(
                 group,

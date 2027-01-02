@@ -199,7 +199,7 @@ pub fn print_summary() {
 pub(super) struct Call<'a> {
     pub(super) params: &'a KarlinParams,
     pub(super) cutoffs: &'a LinkHspCutoffs,
-    pub(super) linking_params: &'a LinkingParams,
+    pub(super) linking_params: &'a LinkingParams<'a>,
     pub(super) query_contexts: &'a [QueryContext],
     pub(super) subject_frame_bases: &'a [i32],
     pub(super) length_adj_per_context: &'a [i64],
@@ -253,6 +253,7 @@ fn link_one_slice(group: &mut [UngappedHit], args: &GroupArgs<'_>, pool: &mut Bu
             args.log_k_by_ctx,
             &mut pool.lh_helpers,
             &mut pool.hsp_links,
+            args.linking_params.stop,
         );
         group.clone_from_slice(&linked);
     } else {
@@ -269,6 +270,7 @@ fn link_one_slice(group: &mut [UngappedHit], args: &GroupArgs<'_>, pool: &mut Bu
             args.log_k_by_ctx,
             &mut pool.lh_helpers,
             &mut pool.hsp_links,
+            args.linking_params.stop,
         );
     }
 }

@@ -122,6 +122,8 @@ impl RpsTraceback<'_> {
         scratch: &mut RpsTraceScratch,
     ) -> Result<RpsTraced> {
         let traced = shares.each(lists.len(), |scratch, index| {
+            #[cfg(test)]
+            shares.pool.stop().note("rps redo");
             self.redo_list(redo, &lists[index], query, kind, q_idx, statistics, scratch)
         })?;
         Ok(RpsTraced {

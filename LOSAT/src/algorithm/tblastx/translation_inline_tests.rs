@@ -329,7 +329,7 @@ fn frames_on_the_pool_are_the_frames_of_the_one_pass() {
             assert_pool_frames(seq, X_FRAME_WINDOW, 1, pool);
         }
     };
-    run(&SearchPool::x_serial());
+    run(&SearchPool::x_serial(crate::utils::stop::Stop::NONE));
     #[cfg(feature = "parallel")]
     crate::utils::threading::with_search_pool(3, "tblastx", |pool| {
         run(pool);
@@ -432,7 +432,7 @@ fn windows_run_on_the_pool_threads() {
                 32,
                 &fill,
                 &code,
-                &SearchPool::x_serial(),
+                &SearchPool::x_serial(crate::utils::stop::Stop::NONE),
                 &mut Vec::new(),
             ));
         }
@@ -597,7 +597,7 @@ fn packed_windows_give_the_frames_of_the_letters() {
             }
         }
     };
-    run(&SearchPool::x_serial());
+    run(&SearchPool::x_serial(crate::utils::stop::Stop::NONE));
     #[cfg(feature = "parallel")]
     crate::utils::threading::with_search_pool(4, "tblastx", |pool| {
         run(pool);
@@ -618,7 +618,7 @@ fn a_packed_window_is_a_multiple_of_twelve() {
         8,
         &bases,
         &code,
-        &SearchPool::x_serial(),
+        &SearchPool::x_serial(crate::utils::stop::Stop::NONE),
         &mut Vec::new(),
     );
 }
@@ -628,7 +628,7 @@ fn a_packed_window_is_a_multiple_of_twelve() {
 #[test]
 fn frames_in_the_memory_of_an_earlier_subject_are_the_same() {
     let code = GeneticCode::from_id(1);
-    let pool = SearchPool::x_serial();
+    let pool = SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let mut kept = Vec::new();
     for (n, len) in [40, 3, 900, 0, 5, 30_000, 4, 700_000, 2, 61, 60, 1_300]
         .into_iter()
@@ -659,7 +659,7 @@ fn frames_in_the_memory_of_an_earlier_subject_are_the_same() {
 #[test]
 fn long_frames_in_lent_buffers_are_the_same() {
     let code = GeneticCode::from_id(1);
-    let pool = SearchPool::x_serial();
+    let pool = SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let mut kept = Vec::new();
     for (n, len) in [3_300_000, 3_200_001, 3_400_002].into_iter().enumerate() {
         let seq: Vec<u8> = (0..len)

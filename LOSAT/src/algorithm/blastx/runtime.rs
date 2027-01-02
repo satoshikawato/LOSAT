@@ -20,6 +20,7 @@ use super::{
 };
 use crate::core::blast_hits::{reap_by_query_coverage, trim_by_max_hsps};
 use crate::utils::glibc_fma_libm::GlibcLibm;
+use crate::utils::stop::Stop;
 use anyhow::Result;
 // The redo of a batch's matches with composition-based statistics (a child module, so that it uses
 // the private types of this file).
@@ -367,8 +368,8 @@ impl Drop for XInnerSerial {
 /// several of these side by side, and each takes the serial path of every stage. For one unit of a
 /// reader batch of several, `prep` is what phase 1 prepared (`reader_batch.rs`); `None`: `records`
 /// are the reader batch (or the whole batch is one unit).
-/// `scan_end` as in `x_search_unit_in_pool`. Its callers are the several-batches-at-a-time paths,
-/// which need a pool (`parallel`).
+/// `scan_end` as in `x_search_unit_in_pool`; `stop` is that of the caller's pool. Its callers are
+/// the several-batches-at-a-time paths, which need a pool (`parallel`).
 #[cfg(feature = "parallel")]
 pub(crate) fn x_search_unit_serial<'a>(
     records: &[FastaRecord],
@@ -376,13 +377,16 @@ pub(crate) fn x_search_unit_serial<'a>(
     options: &ResolvedOptions,
     prep: Option<UnitPrep>,
     scan_end: Option<&dyn Fn()>,
+    stop: Stop<'_>,
 ) -> Result<Vec<BatchResults>> {
+    #[cfg(test)]
+    stop.note("blastx serial unit");
     let _serial = XInnerSerial::enter();
     x_search_unit_in_pool(
         records,
         subjects,
         options,
-        &crate::utils::threading::SearchPool::x_serial(),
+        &crate::utils::threading::SearchPool::x_serial(stop),
         prep,
         scan_end,
     )
@@ -419,6 +423,7 @@ pub(crate) fn x_search_unit_in_pool<'a>(
     let mut observer = Noop;
     let mut pipeline = Runtime {
         observer: &mut observer,
+        stop: pool.stop(),
         options,
         subjects,
         #[cfg(feature = "parallel")]
@@ -450,26 +455,30 @@ pub(crate) fn search_internal_observed<'a>(
     observer: &mut dyn RuntimeObserver,
 ) -> Result<Vec<BatchResults>> {
     let subjects = subjects.into();
-    let mut pipeline = Runtime {
-        observer,
-        options,
-        subjects,
-        #[cfg(feature = "parallel")]
-        x_redo_board: None,
-        // The Gumbel block's length of the e-values (`SubjectNumbers::gumbel_total`).
-        db_length: subjects.numbers()?.gumbel_total,
-        ordinal: 0,
-        stream: None,
-        chunk: None,
-        output: Vec::new(),
-    };
+    // The Gumbel block's length of the e-values (`SubjectNumbers::gumbel_total`).
+    let db_length = subjects.numbers()?.gumbel_total;
     crate::utils::threading::with_search_pool(options.num_threads as usize, "BLASTX", |pool| {
-        search_core(records, subjects, options, &mut pipeline, pool, None, None)
-    })?;
-    Ok(pipeline.output)
+        let mut pipeline = Runtime {
+            observer,
+            stop: pool.stop(),
+            options,
+            subjects,
+            #[cfg(feature = "parallel")]
+            x_redo_board: None,
+            db_length,
+            ordinal: 0,
+            stream: None,
+            chunk: None,
+            output: Vec::new(),
+        };
+        search_core(records, subjects, options, &mut pipeline, pool, None, None)?;
+        Ok(pipeline.output)
+    })
 }
 struct Runtime<'a> {
     observer: &'a mut dyn RuntimeObserver,
+    /// The request of the search's caller to stop it.
+    stop: Stop<'a>,
     options: &'a ResolvedOptions,
     subjects: Subjects<'a>,
     /// Run-scoped board of active composition-redo flows (`x_redo_board.rs`).
@@ -893,9 +902,14 @@ impl Runtime<'_> {
         full: &[ContextParameters],
         queries: &mut [HitList],
     ) -> Result<()> {
+        #[cfg(test)]
+        self.stop.note("blastx ordinary traceback");
         // One interval tree and one DP memory for the batch's lists (`preliminary::XGapped`).
         let mut kept = None;
         for lists in result_batches {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1540-1551
+            // One subject's lists: the unit of a look.
+            self.stop.check()?;
             let encoded = self.subjects.read_searched(lists[0].oid, self.options)?;
             for list in lists {
                 let input: Vec<_> = list.hsps.iter().map(|h| h.hsp.clone()).collect();

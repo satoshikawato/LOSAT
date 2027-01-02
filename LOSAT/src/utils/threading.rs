@@ -1,4 +1,5 @@
 //! Search-scoped execution; NCBI owns search semantics, Rayon only schedules.
+use super::stop::{self, Stop};
 use anyhow::{ensure, Context, Result};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188
@@ -13,20 +14,25 @@ pub struct SearchPool<'a> {
     // owner of the search attaches for the stages below. It only lets stages share a value instead
     // of computing it again; it does not change any value NCBI computes.
     x_ext: Option<&'a (dyn std::any::Any + Send + Sync)>,
+    // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:347-354
+    // NCBI's engine functions take `interrupt_search`; LOSAT's take the pool.
+    stop: Stop<'a>,
 }
 
-impl SearchPool<'static> {
+impl<'a> SearchPool<'a> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:253-261
     // NCBI runs a search without the thread launch when it is not multithreaded. This pool is what a
     // search that is itself one task of a parallel loop gets: it runs on one thread, in the NCBI
     // order. Scheduling only.
-    /// The pool a one-thread search gets, for a search that is itself one task of a parallel loop.
-    pub fn x_serial() -> Self {
+    /// The pool a one-thread search gets, for a search that is itself one task of a parallel loop;
+    /// `stop` is that of the pool or batch it belongs to.
+    pub fn x_serial(stop: Stop<'a>) -> Self {
         SearchPool {
             requested: &1,
             #[cfg(feature = "parallel")]
             pool: None,
             x_ext: None,
+            stop,
         }
     }
 }
@@ -44,6 +50,7 @@ impl<'a> SearchPool<'a> {
             #[cfg(feature = "parallel")]
             pool: self.pool,
             x_ext: Some(ext),
+            stop: self.stop,
         }
     }
 
@@ -52,6 +59,11 @@ impl<'a> SearchPool<'a> {
     /// TBLASTN subject plans (was LOSAT_X_TBNSSIDE): the attached state, if it is a `T`.
     pub fn x_ext<T: std::any::Any>(&self) -> Option<&'a T> {
         self.x_ext.and_then(|ext| ext.downcast_ref::<T>())
+    }
+
+    /// The request of the search's caller to stop it.
+    pub fn stop(&self) -> Stop<'a> {
+        self.stop
     }
 }
 
@@ -91,6 +103,8 @@ impl SearchPool<'_> {
     /// Every call runs `side` on the same thread of the pool (the one after this thread, or the
     /// first where this thread is not one of the pool's): the memory a side work leaves free for
     /// the next is then in that one thread's allocator arena, not in whichever thread took it.
+    /// `side` runs with the stop signal of the thread that calls this (`stop::current`): a report
+    /// that it writes ends as one of that thread's.
     pub fn x_beside<RS, RM>(
         &self,
         side: impl FnOnce() -> RS + Send,
@@ -107,6 +121,7 @@ impl SearchPool<'_> {
             let side_thread = pool
                 .current_thread_index()
                 .map_or(0, |index| (index + 1) % pool.current_num_threads());
+            let signal = stop::current();
             let side = std::sync::Mutex::new(Some(side));
             let side_out = std::sync::Mutex::new(None);
             let main_out = pool.in_place_scope(|scope| {
@@ -120,6 +135,7 @@ impl SearchPool<'_> {
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .take();
                     if let Some(side) = side {
+                        let _signal = stop::enter(signal.clone());
                         let out = side();
                         *side_out
                             .lock()
@@ -193,6 +209,9 @@ where
     R: Send,
 {
     validate_threads(requested)?;
+    // The signal of the call that this thread runs, for every thread of the search.
+    let signal = stop::current();
+    let stop = Stop::of(&signal);
     #[cfg(feature = "parallel")]
     if let Some(run) = run_pool() {
         // The threads of the run's pool start here, at the run's first search, after that
@@ -208,12 +227,15 @@ where
                 // SAFETY: as above; the search returns within the run's `work`.
                 pool: Some(unsafe { &*run.pool }),
                 x_ext: None,
+                stop,
             });
         }
     }
     #[cfg(feature = "parallel")]
     if requested > 1 {
-        return pooled(requested, program, Start::Now, |search, _| work(search));
+        return pooled(requested, program, Start::Now, stop, |search, _| {
+            work(search)
+        });
     }
     report_pool(program, requested, 0);
     work(&SearchPool {
@@ -221,6 +243,7 @@ where
         #[cfg(feature = "parallel")]
         pool: None,
         x_ext: None,
+        stop,
     })
 }
 
@@ -242,7 +265,7 @@ enum Start {
 /// so until they start, the pool's work runs on the caller: `join`, `scope` and parallel
 /// iterators take their jobs back there, and no `broadcast` is made outside a search.
 #[cfg(feature = "parallel")]
-fn pooled<F, R>(requested: usize, program: &str, start: Start, work: F) -> Result<R>
+fn pooled<F, R>(requested: usize, program: &str, start: Start, stop: Stop<'_>, work: F) -> Result<R>
 where
     F: FnOnce(&SearchPool<'_>, ThreadStart) -> Result<R> + Send,
     R: Send,
@@ -273,6 +296,7 @@ where
                 requested: &requested,
                 pool: Some(&pool),
                 x_ext: None,
+                stop,
             };
             search.install(|| work.take().expect("one search per pool")(&search, threads))
         }));
@@ -507,11 +531,18 @@ where
     F: FnOnce(&SearchPool<'_>, ThreadStart) -> Result<R>,
 {
     let work = Local(work);
-    let result = pooled(requested, program, start, move |pool, threads| {
-        // Use the wrapper as a whole so that the closure captures it, not its field.
-        let work: Local<F> = work;
-        Ok(Local((work.0)(pool, threads)))
-    })?;
+    // A run's pool: each search in it reads the call's stop signal itself (`with_search_pool`).
+    let result = pooled(
+        requested,
+        program,
+        start,
+        Stop::NONE,
+        move |pool, threads| {
+            // Use the wrapper as a whole so that the closure captures it, not its field.
+            let work: Local<F> = work;
+            Ok(Local((work.0)(pool, threads)))
+        },
+    )?;
     result.0
 }
 

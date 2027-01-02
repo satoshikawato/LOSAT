@@ -671,6 +671,9 @@ fn each<T: Send>(
     items: &mut [T],
     work: impl Fn(usize, &mut T) -> Result<(), Corrupt> + Sync + Send,
 ) -> Result<(), Corrupt> {
+    // An item of a stopped search is left as it is (`IndexSeeds` drops the seeds).
+    let stop = pool.stop();
+    let work = |at: usize, item: &mut T| stop.unit(|| Ok(()), || work(at, item));
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -873,6 +876,10 @@ fn search_rounds(
             }
             Ok(())
         })?;
+        // The ranges of a stopped round were not read to their ends.
+        if pool.stop().asked() {
+            return Ok(());
+        }
         let kept = match round.iter().position(|part| part.next < part.to) {
             Some(k) => k + 1,
             None => used,

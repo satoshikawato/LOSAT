@@ -8,6 +8,7 @@ use crate::stats::sum_statistics::{
 };
 use crate::stats::KarlinParams;
 use crate::utils::glibc_fma_libm::GlibcLibm;
+use crate::utils::stop::Stop;
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -609,6 +610,7 @@ pub fn apply_sum_stats_even_gap_linking_with_parallel(
                             log_k_by_ctx,
                             &mut pool.lh_helpers,
                             &mut pool.hsp_links,
+                            linking_params.stop,
                         )
                     } else {
                         link_hsp_group_incremental(
@@ -624,6 +626,7 @@ pub fn apply_sum_stats_even_gap_linking_with_parallel(
                             log_k_by_ctx,
                             &mut pool.lh_helpers,
                             &mut pool.hsp_links,
+                            linking_params.stop,
                         )
                     };
                     (group_idx, processed)
@@ -661,6 +664,7 @@ pub fn apply_sum_stats_even_gap_linking_with_parallel(
                     log_k_by_ctx,
                     &mut pools.lh_helpers,
                     &mut pools.hsp_links,
+                    linking_params.stop,
                 )
             } else {
                 link_hsp_group_incremental(
@@ -676,6 +680,7 @@ pub fn apply_sum_stats_even_gap_linking_with_parallel(
                     log_k_by_ctx,
                     &mut pools.lh_helpers,
                     &mut pools.hsp_links,
+                    linking_params.stop,
                 )
             };
             ordered.extend(processed);
@@ -709,6 +714,7 @@ pub fn apply_sum_stats_even_gap_linking_with_parallel(
                     log_k_by_ctx,
                     &mut pools.lh_helpers,
                     &mut pools.hsp_links,
+                    linking_params.stop,
                 )
             } else {
                 link_hsp_group_incremental(
@@ -724,6 +730,7 @@ pub fn apply_sum_stats_even_gap_linking_with_parallel(
                     log_k_by_ctx,
                     &mut pools.lh_helpers,
                     &mut pools.hsp_links,
+                    linking_params.stop,
                 )
             };
             ordered.extend(processed);
@@ -1055,6 +1062,7 @@ fn link_hsp_group_incremental(
     log_k_by_ctx: &[f64],
     pool_lh_helpers: &mut Vec<LhHelper>,
     pool_hsp_links: &mut Vec<HspLink>,
+    stop: Stop<'_>,
 ) -> Vec<UngappedHit> {
     // No NCBI counterpart: the incremental kernel's large-gap sweep assumes every end is after its
     // start (`linking_incr.rs`). A list that holds an HSP of the one-hit word finder of length 0 or
@@ -1079,6 +1087,7 @@ fn link_hsp_group_incremental(
             log_k_by_ctx,
             pool_lh_helpers,
             pool_hsp_links,
+            stop,
         )
     });
     let linked = super::linking_incr::link_hsp_group_incr(
@@ -1090,9 +1099,11 @@ fn link_hsp_group_incremental(
         length_adj_per_context,
         eff_searchsp_per_context,
         log_k_by_ctx,
+        stop,
     );
     if let Some(expected) = expected {
-        assert_same_linking(&expected, &linked);
+        // A group that the caller's stop left unlinked is not compared.
+        stop.unit(|| (), || assert_same_linking(&expected, &linked));
     }
     linked
 }
@@ -1119,6 +1130,7 @@ fn link_hsp_group_incremental_slice(
     log_k_by_ctx: &[f64],
     pool_lh_helpers: &mut Vec<LhHelper>,
     pool_hsp_links: &mut Vec<HspLink>,
+    stop: Stop<'_>,
 ) {
     // No NCBI counterpart: the incremental kernel's large-gap sweep assumes every end is after its
     // start (`linking_incr.rs`). A list that holds an HSP of the one-hit word finder of length 0 or
@@ -1143,6 +1155,7 @@ fn link_hsp_group_incremental_slice(
             log_k_by_ctx,
             pool_lh_helpers,
             pool_hsp_links,
+            stop,
         )
     });
     super::linking_incr::link_hsp_group_incr_slice(
@@ -1154,10 +1167,29 @@ fn link_hsp_group_incremental_slice(
         length_adj_per_context,
         eff_searchsp_per_context,
         log_k_by_ctx,
+        stop,
     );
     if let Some(expected) = expected {
-        assert_same_linking(&expected, group_hits);
+        // A group that the caller's stop left unlinked is not compared.
+        stop.unit(|| (), || assert_same_linking(&expected, group_hits));
     }
+}
+
+/// The query and subject offsets and ends of `hit` in its frames, which `link_hsp_group_ncbi`
+/// compares (NCBI's `hsp->query` and `hsp->subject`).
+#[inline]
+fn frame_relative_coords(hit: &UngappedHit) -> (i32, i32, i32, i32) {
+    // NCBI parity: hsp->query.offset is frame-relative (0-indexed after
+    // s_AdjustInitialHSPOffsets subtracts context offset).
+    // LOSAT's hit.q_aa_start is already 0-indexed frame-relative. The ends are NCBI's `Int4`
+    // (`UngappedHit::q_end_int4`): a one-hit list may hold an HSP of length 0 or less, whose
+    // end lies at or before its start (`x_hsp_inplace::link_in_place_int4`).
+    (
+        hit.q_aa_start as i32,
+        hit.q_end_int4(),
+        hit.s_aa_start as i32,
+        hit.s_end_int4(),
+    )
 }
 
 /// NCBI-style HSP linking for moderate-sized groups
@@ -1193,6 +1225,7 @@ fn link_hsp_group_ncbi(
     log_k_by_ctx: &[f64],                // Pre-computed log(K) per context
     pool_lh_helpers: &mut Vec<LhHelper>, // Thread-local pool for lh_helper reuse
     pool_hsp_links: &mut Vec<HspLink>,   // Thread-local pool for hsp_link reuse
+    stop: Stop<'_>,
 ) -> Vec<UngappedHit> {
     if group_hits.is_empty() {
         return group_hits;
@@ -1212,20 +1245,6 @@ fn link_hsp_group_ncbi(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:330-376 (`s_RevCompareHSPsTbx`, the
     // comparator of tblastx's reverse sort)
     // ========================================================================
-    #[inline]
-    fn frame_relative_coords(hit: &UngappedHit) -> (i32, i32, i32, i32) {
-        // NCBI parity: hsp->query.offset is frame-relative (0-indexed after
-        // s_AdjustInitialHSPOffsets subtracts context offset).
-        // LOSAT's hit.q_aa_start is already 0-indexed frame-relative. The ends are NCBI's `Int4`
-        // (`UngappedHit::q_end_int4`): a one-hit list may hold an HSP of length 0 or less, whose
-        // end lies at or before its start (`x_hsp_inplace::link_in_place_int4`).
-        (
-            hit.q_aa_start as i32,
-            hit.q_end_int4(),
-            hit.s_aa_start as i32,
-            hit.s_end_int4(),
-        )
-    }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:483-559
     // NCBI does not re-sort within each frame group; it preserves the initial
@@ -1491,6 +1510,10 @@ fn link_hsp_group_ncbi(
     // (blast_parameters.c:1076).
 
     while remaining > 0 {
+        // A group of a long subject takes seconds: a look at its start and every 256 rounds.
+        if selection_round.is_multiple_of(256) && stop.asked() {
+            break;
+        }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:603-652
         // Diagnostic logs preserve the incoming `path_changed` value so we can
         // distinguish NCBI's cached-path selection from a full DP recomputation.

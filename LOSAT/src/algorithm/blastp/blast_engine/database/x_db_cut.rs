@@ -66,6 +66,7 @@ use std::sync::OnceLock;
 use anyhow::Result;
 
 use crate::seqdb::SeqDb;
+use crate::utils::stop::Stop;
 use crate::utils::threading::SearchPool;
 
 use super::{
@@ -168,10 +169,18 @@ pub(super) fn x_count_blocks(db: &SeqDb, block_bytes: u64) -> u64 {
 // in ordinal order).
 /// The error that the search of `db` with blocks of `BLOCK_BYTES` returns, found by reading and
 /// preparing those blocks in order; `error` (the cut's) when every block reads (an error that does
-/// not come back on a second read).
-pub(super) fn x_one_thread_error(db: &SeqDb, program: &str, error: anyhow::Error) -> anyhow::Error {
+/// not come back on a second read, or the caller asked to `stop`, which ends the call in any case).
+pub(super) fn x_one_thread_error(
+    db: &SeqDb,
+    program: &str,
+    error: anyhow::Error,
+    stop: Stop<'_>,
+) -> anyhow::Error {
     let mut next_ordinal = 0u32;
     while let Some(range) = db.next_block(next_ordinal, BLOCK_BYTES) {
+        if stop.asked() {
+            break;
+        }
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
         match read_search_block(db, range, program) {
             Ok(block) if block.stopped_at_negative() => break,
@@ -228,7 +237,7 @@ where
         if block_bytes == BLOCK_BYTES {
             error
         } else {
-            x_one_thread_error(db, database.program, error)
+            x_one_thread_error(db, database.program, error, pool.stop())
         }
     })
 }

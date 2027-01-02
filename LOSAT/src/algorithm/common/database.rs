@@ -3233,6 +3233,9 @@ pub(crate) struct HeaderReader<'a> {
     /// `LookupTexts::of`, asked at the first record found with other taxids or in another
     /// volume (`copy_of`).
     lookup_texts: std::cell::OnceCell<LookupTexts>,
+    /// The signal of the library call that makes the reads, looked at before each title
+    /// (`check_stop`).
+    signal: Option<crate::utils::stop::StopSignal>,
 }
 
 /// How a sequence of a database differs from another as the reports show them
@@ -4614,7 +4617,20 @@ impl<'a> HeaderReader<'a> {
             taxdb: std::cell::OnceCell::new(),
             source_names: Default::default(),
             lookup_texts: std::cell::OnceCell::new(),
+            signal: crate::utils::stop::current(),
         }
+    }
+
+    // No NCBI counterpart: NCBI does not look at the callback after its traceback.
+    /// The look at the call's stop signal before each title of a batch (`read_header`,
+    /// `read_header_without_lookup`): the final hit lists can name very many sequences.
+    #[inline]
+    fn check_stop(&self) -> Result<()> {
+        let stop = crate::utils::stop::Stop::of(&self.signal);
+        stop.check()?;
+        #[cfg(test)]
+        stop.note("titles");
+        Ok(())
     }
 
     /// The first of the batch's reads, in NCBI's order, of a record that holds a UTF8String where
@@ -5519,6 +5535,7 @@ pub(crate) fn read_header(
     query: usize,
     program: &str,
 ) -> Result<ReportedHeader> {
+    headers.check_stop()?;
     reported_header(
         headers,
         headers.db.read_header(ordinal),
@@ -5541,6 +5558,7 @@ pub(crate) fn read_header_without_lookup(
     query: usize,
     program: &str,
 ) -> Result<ReportedHeader> {
+    headers.check_stop()?;
     reported_header(
         headers,
         headers.db.read_header(ordinal),
@@ -7985,11 +8003,16 @@ pub(crate) fn library_subjects(
     sources: &[crate::report::defline::SourceTaxname],
     program: &str,
 ) -> Result<Vec<crate::api::local_blast::ReportedSubject>> {
+    let signal = crate::utils::stop::current();
+    let stop = crate::utils::stop::Stop::of(&signal);
     records
         .iter()
         .zip(ordinals)
         .enumerate()
         .map(|(rank, (record, &ordinal))| {
+            stop.check()?;
+            #[cfg(test)]
+            stop.note("library subjects");
             let subject = parsed.get(rank).and_then(Option::as_deref);
             library_subject(
                 db,
@@ -13104,6 +13127,8 @@ pub(crate) fn batch_prefetch<'s, 'b>(
         stops,
         subjects,
     } = prefetch_selection(db, run, subjects, queries);
+    // A stopped library call's selection is not whole (`batch_map`).
+    crate::utils::stop::check()?;
     if stops {
         let loads = run.loads_at_stop(before);
         return Err(prefetch_stop(
@@ -13750,11 +13775,24 @@ fn load_places(
 /// Why LOSAT does not know NCBI's map of the Seq-id handles of the batch whose reported sequences
 /// are `subjects` (every one of the batch, in any order, a sequence possibly more than once):
 /// [`map_unknown`] of their Seq-align ids, counted as NCBI counts them. `None` where it knows it.
+/// Once the caller of a library call asked to stop, the answer is of a part of the ids: what its
+/// readers make of it is dropped at the next look ([`batch_prefetch`], a report's write).
 fn batch_map(db: &SeqDb, subjects: &[PrefetchSubject<'_>]) -> Option<&'static str> {
-    let keys: Vec<(u64, Option<Vec<u8>>)> = subjects
-        .iter()
-        .map(|subject| prefetch_load_key(db, subject))
-        .collect();
+    let signal = crate::utils::stop::current();
+    let stop = crate::utils::stop::Stop::of(&signal);
+    let mut keys: Vec<(u64, Option<Vec<u8>>)> = Vec::with_capacity(subjects.len());
+    for subjects in subjects.chunks(crate::utils::stop::LOOK_ROWS) {
+        if stop.asked() {
+            break;
+        }
+        #[cfg(test)]
+        stop.note("mapped subjects");
+        keys.extend(
+            subjects
+                .iter()
+                .map(|subject| prefetch_load_key(db, subject)),
+        );
+    }
     let ids: std::collections::HashSet<&[u8]> = keys
         .iter()
         .filter_map(|(_, handle)| handle.as_deref())

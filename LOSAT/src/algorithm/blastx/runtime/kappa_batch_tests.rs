@@ -10,6 +10,7 @@ use super::super::{search_internal_observed, RuntimeObserver};
 use crate::algorithm::blastx::input::{read_fasta, FastaRecord};
 use crate::algorithm::blastx::results::ResultsObserver;
 use crate::cli::Commands;
+use crate::utils::stop::{enter, StopSignal, Stopped};
 use std::path::Path;
 
 /// An observer that lets the redo be made ahead (`x_passive`), chooses its form, and keeps the
@@ -117,5 +118,41 @@ fn the_flow_and_the_batches_give_the_same_hit_lists() {
                 "{extra:?}, {threads} threads: decisions {flow_decisions:?}"
             );
         }
+    }
+}
+
+/// The fork-join batches of `=0`, which no library call reaches: a stop inside one fails the
+/// search, though the matches it skipped look like matches to redo in stream order, and the same
+/// search after it on the same thread gives what it gave before.
+#[test]
+fn a_stop_in_a_batch_of_the_redo_fails_the_search() {
+    let (queries, proteins) = inputs();
+    let options = options(2, &[]);
+    let run = |signal: Option<&StopSignal>| {
+        let _guard = enter(signal.cloned());
+        let mut observer = Choose {
+            flow: false,
+            decisions: Vec::new(),
+        };
+        search_internal_observed(&queries, &proteins, &options, &mut observer).map(|results| {
+            let lists: Vec<_> = results.iter().map(|batch| &batch.queries).collect();
+            format!("{lists:?}")
+        })
+    };
+    let whole = run(None).expect("search");
+    let counting = StopSignal::at_look(0);
+    assert_eq!(run(Some(&counting)).expect("search"), whole);
+    let (before, n) = (counting.took()["blastx redo batches"], counting.looks());
+    for at in [before + 1, before + 2, (before + n) / 2, n] {
+        let signal = StopSignal::at_look(at);
+        match run(Some(&signal)) {
+            Err(error) => assert!(error.is::<Stopped>(), "look {at}"),
+            // The skipped matches were ones that the loop does not reach: nothing is missing.
+            Ok(result) => {
+                assert!(at > before + 2, "look {at}");
+                assert_eq!(result, whole, "look {at}");
+            }
+        }
+        assert_eq!(run(None).expect("search"), whole, "after look {at}");
     }
 }

@@ -132,6 +132,75 @@ fn the_megablast_scans_give_the_word_at_each_step_of_their_range() {
     assert!(checked > 400_000, "{checked} words");
 }
 
+// No NCBI counterpart: a long range goes to its kernel in pieces (`scan_subject_kmers_in_pieces`),
+// which give the range's words, each with the range's end; a stopped search's scan ends before the
+// next piece.
+#[test]
+fn a_range_scanned_in_pieces_gives_every_word_once() {
+    use crate::utils::stop::StopSignal;
+    let mut random = crate::utils::random_tests::Random::xorshift(0x9e37_79b9_7f4a_7c15);
+    let packed: Vec<u8> = (0..60_000).map(|_| random.next() as u8).collect();
+    for (lut, step) in [
+        (4, 1),
+        (7, 1),
+        (8, 4),
+        (9, 1),
+        (9, 2),
+        (10, 1),
+        (10, 2),
+        (10, 3),
+        (11, 1),
+        (11, 2),
+        (11, 3),
+        (12, 4),
+        (12, 5),
+    ] {
+        let piece = SCAN_PIECE_WORDS * step;
+        // Ranges whose last word is before, at and after the end of a piece.
+        for letters in [2 * piece + lut - 1, 2 * piece + lut, 2 * piece + lut + 1] {
+            let letters = letters.min(4 * packed.len());
+            for (masked, ranges) in [
+                (false, vec![(0, letters as i32)]),
+                (true, vec![(0, letters as i32)]),
+                (true, vec![(3, 50), (61, letters as i32 - 5)]),
+            ] {
+                let words = |signal: Option<StopSignal>| {
+                    let mut words = Vec::new();
+                    scan_subject_kmers_with_ranges(
+                        &packed,
+                        letters,
+                        lut,
+                        lut,
+                        step,
+                        &ranges,
+                        masked,
+                        select_mb_scan_kind(lut, step, masked),
+                        Stop::of(&signal),
+                        |start, s_range, kmer| words.push((start, s_range, kmer)),
+                    );
+                    words
+                };
+                let want: Vec<_> = ranges
+                    .iter()
+                    .flat_map(|&(left, right)| {
+                        (left as usize..=right as usize - lut)
+                            .step_by(step)
+                            .map(move |start| (start, right as usize))
+                    })
+                    .map(|(start, end)| (start, end, packed_kmer_at(&packed, start, lut)))
+                    .collect();
+                let case = format!("lut {lut} step {step} letters {letters} {ranges:?}");
+                assert!(words(None) == want, "{case}");
+                // Stopped before the first piece, and before the last range's second one.
+                assert!(words(Some(StopSignal::at_look(1))).is_empty(), "{case}");
+                let cut = words(Some(StopSignal::at_look(ranges.len() + 1)));
+                assert!(cut.len() < want.len(), "{case}");
+                assert!(want.starts_with(&cut), "{case}");
+            }
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1647-1668 (cited at
 // `scan_subject_kmers_with_ranges`); SURVEY §10 of M4a-2, review 1 T3 of M4a-2a. With
 // `-db_soft_mask` every database sequence is a masked subject, those without masks too
@@ -164,6 +233,7 @@ fn a_masked_subject_without_masks_starts_its_scan_after_the_word_s_head() {
                 &whole,
                 masked,
                 select_mb_scan_kind(lut_word_length, scan_step, masked),
+                Stop::NONE,
                 |start, _, _| starts.push(start),
             );
             starts
@@ -3327,6 +3397,7 @@ fn a_masked_subject_shorter_than_a_word_is_scanned_to_its_range() {
                 &[range],
                 true,
                 select_mb_scan_kind(lut_word_length, 28 - lut_word_length + 1, true),
+                crate::utils::stop::Stop::NONE,
                 |start, end, _| starts.push((start, end)),
             );
             assert_eq!(starts.len(), words, "{range:?} {lut_word_length}");
@@ -3420,7 +3491,7 @@ fn each_traceback_step_marks_a_sequence_whose_pieces_miss_its_letters() {
     }];
     let (queries, cutoffs, searchsp) = (vec![query], vec![20], vec![1_000_000]);
     let matrix = build_blastna_matrix(1, -2);
-    let pool = crate::utils::threading::SearchPool::x_serial();
+    let pool = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let schedule = traceback_list::TraceSchedule {
         speculative_traceback: false,
         x_greedy_spec: false,

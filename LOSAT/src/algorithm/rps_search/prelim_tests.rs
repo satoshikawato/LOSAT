@@ -2,6 +2,7 @@ use super::*;
 use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
 use crate::core::subject_split::MAX_DBSEQ_LEN;
 use crate::utils::random_tests::Random;
+use crate::utils::stop::Stop;
 
 fn prelim_list(oid: u32, score: i32, e_value: f64) -> BlastpHspList<XPrelimHsp> {
     BlastpHspList {
@@ -388,6 +389,7 @@ impl GappedCase {
                 window: 40,
                 cutoff: 1,
                 dropoff: 20,
+                stop: Stop::NONE,
             },
             rows: &self.rows,
             offsets: &self.offsets,

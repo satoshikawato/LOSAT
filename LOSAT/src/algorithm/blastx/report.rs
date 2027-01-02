@@ -1062,6 +1062,8 @@ pub(super) fn pairwise_hits(
     let mut hits = Vec::new();
     // The rows' masks, kept from row to row (`query_row_masks`).
     let mut row_masks = crate::report::query_anchored::HspMasks::default();
+    let signal = crate::utils::stop::current();
+    let stop = crate::utils::stop::Stop::of(&signal);
     for batch in batches {
         for qidx in 0..batch.queries.len() {
             let lists = batch.hit_lists(qidx, options);
@@ -1076,6 +1078,9 @@ pub(super) fn pairwise_hits(
                 masks_by_frame(&super::anchored::query_record_masks(batch, qidx, query))
             };
             for list in lists {
+                stop.check()?;
+                #[cfg(test)]
+                stop.note("rows");
                 let subject = &subjects[list.oid];
                 for hsp in &list.hsps {
                     if !has_seqalign(hsp, options.gapped) {

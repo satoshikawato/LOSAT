@@ -2301,6 +2301,8 @@ fn search_delta_batch(
             )?;
             return Ok(None);
         }
+        #[cfg(test)]
+        pool.stop().note("domain PSSM");
         let cdd = delta.cdd_pssm(
             args,
             &plan.request,
@@ -2571,6 +2573,8 @@ fn search_delta_batch(
                 prefetch: domain_prefetch,
                 batch_others: super::BatchOthers::default(),
             };
+            #[cfg(test)]
+            pool.stop().note("domain sections");
             let searched = without_records(outputs, |outputs| {
                 search_call(
                     domain.args.clone(),
@@ -2763,6 +2767,8 @@ fn search_delta_batch(
                 // ended: no further result begins, whose prefetch would hand over no hit list, and
                 // none is reported.
                 outputs.end_if_all_failed()?;
+                #[cfg(test)]
+                pool.stop().note("round 1 results");
                 let call = match first_call.take() {
                     Some(call) => call,
                     None => {
@@ -2918,6 +2924,8 @@ fn search_delta_batch(
     let mut rounds = prefetched.into_iter().peekable();
     let mut outcomes = Vec::with_capacity(cdd_queries_out.len());
     loop {
+        // (A result without a hit may write nothing, and a subject set gives one for each record.)
+        pool.stop().check()?;
         let domain_next = match (domain_sections.peek(), rounds.peek()) {
             (Some((section, _, _)), Some((round, _, _))) => section.formatted < round.formatted,
             (Some(_), None) => true,
@@ -2949,6 +2957,8 @@ fn search_delta_batch(
             continue;
         }
         let (mut call, searched, done) = rounds.next().expect("a round's call");
+        #[cfg(test)]
+        pool.stop().note("round 1 reports");
         let before = reported_query.replace((call.query, false));
         call.io.follows_query = before.is_some_and(|(query, _)| query == call.query);
         call.io.follows_section = before == Some((call.query, true));
@@ -3494,6 +3504,10 @@ fn run_queries(
                             if let Some(observer) = outputs.observer.as_deref_mut() {
                                 observer.round_begin(query, round, 0);
                             }
+                            #[cfg(test)]
+                            if round > 1 {
+                                pool.stop().note("later round");
+                            }
                             let result = run_resolved_in_pool(
                                 round_args,
                                 records,
@@ -3532,6 +3546,9 @@ fn run_queries(
                                 .unwrap_or_else(|error| error)
                             });
                             mask.restore(outputs);
+                            // A round that the caller stopped gives no outcome: neither the next
+                            // round's PSSM nor a PSSM file is made of its results.
+                            pool.stop().check()?;
                             if let Err(error) = ended {
                                 // The formats of this line have all failed alone, in this call: the
                                 // line ends; the other lines' formats go on.
@@ -4445,6 +4462,7 @@ fn epilog_held_loads(
         0,
         (held.run, &call),
     );
+    crate::utils::stop::check()?;
     let others_made = held.made_first.then_some(program);
     let records = database.check_held_in(&call.held_in, &loads, others_made, making)?;
     let failure = loads.held_failure().cloned();

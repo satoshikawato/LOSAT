@@ -61,7 +61,7 @@ fn run(
         collector.push(oid, hits);
     }
     collector
-        .finish()
+        .finish(crate::utils::stop::Stop::NONE)
         .iter()
         .map(|hsp| (hsp.hit.s_idx, hsp.hit.raw_score))
         .collect()

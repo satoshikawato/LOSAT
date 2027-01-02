@@ -127,6 +127,7 @@ impl OrdinalOwner {
     /// found stands (`HandOver::Later`, `OrdinalCheck::accepts`, or the second scan of
     /// `OrdinalCheck::search_again`); else what `search` gives on the one-thread table at the
     /// sequence's start. `search` gets the owner's scratch and block buffer; its error is returned.
+    /// Once the caller asked to stop, nothing is searched again (`None`: the batch drops the lists).
     fn search_again<R>(
         &mut self,
         ordinal: usize,
@@ -142,6 +143,7 @@ impl OrdinalOwner {
         let again = match check.accepts(chunks) {
             Ok(()) => None,
             Err(found) => check.search_again(
+                batch.parallel_pool.stop(),
                 found,
                 self.state.get_or_insert_with(new_state),
                 |state| &mut state.1.diag_hash,
@@ -312,7 +314,11 @@ impl SubjectPasses<'_> {
         let (gap_scratch, subject_scratch) = state;
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180
         // With no valid context, NCBI does not search.
-        if !any_valid_context {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1580
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1149
+        // A subject of a search that its caller stopped gives no list, in either stage; the
+        // batch drops the other subjects' after the stage (`run::search_query_batch_inner`).
+        if !any_valid_context || prelim_batch.parallel_pool.stop().asked() {
             return (None, Vec::new());
         }
 
@@ -561,6 +567,8 @@ impl SubjectPasses<'_> {
                 };
                 if x_bnstream() {
                     crate::utils::xreach::x_reach!("LOSAT_X_BNSTREAM", true);
+                    #[cfg(test)]
+                    self.prelim_batch.parallel_pool.stop().note("window");
                     let threads = self.prelim_batch.parallel_pool.threads().max(1);
                     let window = threads * X_BNSTREAM_SUBJECTS_PER_THREAD;
                     self.prelim_batch.parallel_pool.install(|| {
@@ -663,6 +671,17 @@ impl SubjectPasses<'_> {
         if hits.is_empty() {
             return;
         }
+        // After a stop the sequence is not read again, and its HSPs, which nothing re-evaluated, reach
+        // no hit list; `run::search_query_batch_inner` drops the rest.
+        if self.prelim_batch.parallel_pool.stop().asked() {
+            hits.clear();
+            return;
+        }
+        #[cfg(test)]
+        self.prelim_batch
+            .parallel_pool
+            .stop()
+            .note("ungapped stage");
         let excluded = match stage.excluded.as_ref() {
             Some(excluded) => excluded
                 .excludes(ordinal)

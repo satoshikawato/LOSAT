@@ -1,5 +1,6 @@
 use super::*;
 use crate::utils::random_tests::Random;
+use crate::utils::stop::Stop;
 
 #[test]
 fn an_hsp_of_length_zero_sorts_after_a_longer_one_that_starts_alike() {
@@ -152,7 +153,8 @@ fn collected_hits_carry_the_seqalign_identities() {
     let mut engine_counts = super::super::seqalign::EngineCounts::of_call(false);
     engine_counts.keep((1, 0, 1), (28, 35));
     let counts = |first: usize, end: usize| -> Vec<(usize, usize)> {
-        collect_hits_and_methods_from_hit_lists(&hit_lists[first..end], first, &engine_counts)
+        let hit_lists = &hit_lists[first..end];
+        collect_hits_and_methods_from_hit_lists(hit_lists, first, &engine_counts, Stop::NONE)
             .iter()
             .map(|(hit, _, seqalign_num_ident, _)| (hit.num_ident, *seqalign_num_ident))
             .collect()

@@ -198,7 +198,10 @@ impl XRunStart {
         // blocks wrote to a stream without a mark could not be made again.
         let marked = self.report.is_some() || outputs.formats[0].sink.report_handle().is_none();
         debug_assert!(marked, "the blocks made the report's stream");
-        Self::is_refusal(error) && marked && !written.ended_by(error)
+        // A search that its caller stopped ends, whatever its error is: nothing is searched again.
+        let signal = crate::utils::stop::current();
+        let stopped = crate::utils::stop::Stop::of(&signal).asked();
+        !stopped && Self::is_refusal(error) && marked && !written.ended_by(error)
     }
 
     /// The blocks wrote the whole run: nothing goes back.

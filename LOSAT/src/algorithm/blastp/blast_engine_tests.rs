@@ -3198,7 +3198,8 @@ fn x_blocks_contexts_are_the_builders_contexts() {
                         }
                     }
                 };
-                let (lookup, contexts) = x_blocks_contexts(&resolved, &frames, pool);
+                let (lookup, contexts) =
+                    x_blocks_contexts(&resolved, &frames, pool).expect("contexts");
                 assert_eq!(lookup.longest_chain(), 0);
                 let what = format!("{task} {matrix:?} {word_size:?} threads {threads}");
                 compared += 1;

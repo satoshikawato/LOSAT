@@ -12,6 +12,7 @@ use crate::algorithm::pssm_search::in_pssm::query_ungapped_block;
 use crate::config::{ProteinScoringSpec, ScoringMatrix};
 use crate::core::psi::{KarlinBlk, PsiScoreBlk};
 use crate::stats::{lookup_protein_params, KarlinParams};
+use crate::utils::stop::Stop;
 
 /// The scoring of the unit being searched and what is made of it alone.
 pub(crate) struct UnitScoring {
@@ -77,11 +78,13 @@ impl QueryBlocks {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2778-2786
     /// The blocks of the queries' letters `letters` (as the search's set-up reads them, without
-    /// sentinels; `None`: an invalid query, which every matrix leaves invalid) with `matrix`.
+    /// sentinels; `None`: an invalid query, which every matrix leaves invalid) with `matrix`. Once
+    /// the search's caller asked to `stop`, the queries left have none: a `check` comes after.
     pub(crate) fn of_matrix<'a>(
         matrix: ScoringMatrix,
         letters: impl Iterator<Item = Option<&'a [u8]>>,
         batch_firsts: &[usize],
+        stop: Stop<'_>,
     ) -> Self {
         let block = |letters: Option<&[u8]>| {
             let block = query_ungapped_block(matrix, letters?)?;
@@ -92,7 +95,17 @@ impl QueryBlocks {
                 ..KarlinParams::default()
             })
         };
-        Self::new(letters.map(block).collect(), batch_firsts)
+        let queries = letters.map(|letters| {
+            stop.unit(
+                || None,
+                || {
+                    #[cfg(test)]
+                    stop.note("rps volume statistics");
+                    block(letters)
+                },
+            )
+        });
+        Self::new(queries.collect(), batch_firsts)
     }
 }
 

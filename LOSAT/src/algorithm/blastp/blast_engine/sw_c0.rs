@@ -270,6 +270,9 @@ where
     let mut kappa_subject_range_cache = BlastpKappaSubjectRangeCache::new(None);
     let mut sw_scratch = SwMatchScratch::new();
     let batches = batch_ranges(kappa_query_batches);
+    let stop = redo.blastp_parallel_pool.stop();
+    #[cfg(test)]
+    stop.note("Smith-Waterman redo at one thread");
 
     for (batch_idx, batch) in batches.iter().enumerate() {
         expand_batch(batch, preliminary_hit_lists, x_compact_hit_lists);
@@ -284,6 +287,7 @@ where
             std::iter::repeat_with(|| None).take(batch.len()).collect();
         let mut sw_status = SwBatchStatus::default();
         for entry in stream {
+            stop.check()?;
             match entry.kind {
                 SwC0Kind::Excluded { best_evalue } => {
                     let terminates_early =
@@ -386,6 +390,7 @@ where
 ))]
 mod par {
     use super::*;
+    use crate::utils::stop::Stop;
 
     /// Bounds of a CBS 0 Smith-Waterman window: maximum match count per window and initial
     /// at-risk cap per query batch (also the floor for heap-fill windows).
@@ -861,6 +866,7 @@ mod par {
             &SwC0Window,
         ) -> Vec<SwC0Computed>,
         redo_at_replay: &mut SwC0RedoAtReplay<'_>,
+        stop: Stop<'_>,
     ) -> Result<SwC0Counts> {
         let mut remaining_by_q = query_remaining_matches(lists, compact);
         let mut queue = SwC0Queue::new(batches, excluded, listed_ordinals);
@@ -901,6 +907,8 @@ mod par {
             } else {
                 compute(lists, heaps, &window)
             };
+            // Before the replay, which would take a stopped match for a failed one.
+            stop.check()?;
             if let Some(par_start) = par_start {
                 counts.par_s += par_start.elapsed().as_secs_f64();
             }
@@ -984,6 +992,7 @@ mod par {
         gapped_gumbel: Option<&'a crate::stats::BlastGumbelBlk>,
         evalue: f64,
         engine_positives: bool,
+        stop: Stop<'a>,
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3602-3628
@@ -1015,7 +1024,13 @@ mod par {
                 .iter()
                 .map(preliminary_hit_from_local_match_hsp),
         );
-        let subject = match inputs.subjects.read(local_match.oid) {
+        // Every job has its result, also after the caller asked to stop: `sw_c0_run_windows` drops
+        // the window before its replay.
+        let subject = match inputs
+            .stop
+            .check()
+            .and_then(|()| inputs.subjects.read(local_match.oid))
+        {
             Ok(subject) => subject,
             Err(error) => {
                 return SwC0Computed {
@@ -1137,7 +1152,10 @@ mod par {
             gapped_gumbel: redo.gapped_gumbel.as_ref(),
             evalue: redo.args.evalue,
             engine_positives: redo.needs.seqalign,
+            stop: pool.stop(),
         };
+        #[cfg(test)]
+        pool.stop().note("Smith-Waterman redo in windows");
         let unadjusted = unadjusted_square_matrix(redo.args.scoring.matrix);
         let batches = batch_ranges(redo.kappa_query_batches);
         let threads = redo.blastp_num_threads.max(1);
@@ -1252,6 +1270,7 @@ mod par {
                     replay_scratch.get_or_insert_with(new_scratch),
                 )
             },
+            pool.stop(),
         )?;
         counts.lpt_windows = lpt_on.then_some(lpt_windows);
         if redo.timing_enabled {

@@ -278,6 +278,19 @@ fn masked_reference<M: TbxScore>(
     (per_frame, outcomes, aliased)
 }
 
+/// `scan` with a caller that stops the search at the scan's first look: it leaves its scratch to the
+/// next scan as any unit does (the lists that the test compares come from the same scratch).
+fn stopped_at_a_scan(inp: &XSubject<'_>, scan: impl FnOnce(&XSubject<'_>) -> Vec<InitHSP>) {
+    let signal = Some(crate::utils::stop::StopSignal::at_look(1));
+    let stop = crate::utils::stop::Stop::of(&signal);
+    let failure = crate::algorithm::tblastx::subjects::XReadFailure::named("TBLASTX", stop);
+    let cut = scan(&XSubject {
+        failure: &failure,
+        ..*inp
+    });
+    assert!(cut.is_empty());
+}
+
 // No NCBI counterpart: a worker's scratch between units, for the tests of the unit loops (also in
 // the x_tbx_*_tests.rs files): the proof at `XScratch::table`, taken at its bounds.
 impl XScratch {
@@ -356,6 +369,7 @@ fn unit_lists<M: TbxScore>(pp: &XPairPar<M>, inp: &XSubject<'_>) -> Vec<Vec<Init
             for (g, group) in pp.groups.iter().enumerate() {
                 if group.lookup.longest_chain > 0 {
                     let unit = pp.x_unit(inp, f, 0, chunk, g);
+                    stopped_at_a_scan(inp, |inp| pp.run_unit::<false>(&unit, inp, &mut scratch));
                     init_hsps.extend(pp.run_unit::<false>(&unit, inp, &mut scratch));
                 }
             }
@@ -1363,6 +1377,9 @@ fn unit_lists_batched<M: TbxScore>(pp: &XPairPar<M>, inp: &XSubject<'_>) -> Vec<
             for (g, group) in pp.groups.iter().enumerate() {
                 if group.lookup.longest_chain > 0 {
                     let unit = pp.x_unit(inp, f, 0, chunk, g);
+                    stopped_at_a_scan(inp, |inp| {
+                        pp.run_unit_batched::<false>(&unit, inp, &mut scratch)
+                    });
                     init_hsps.extend(pp.run_unit_batched::<false>(&unit, inp, &mut scratch));
                 }
             }
@@ -1477,7 +1494,7 @@ const FRAMES: [i8; 6] = [1, 2, 3, -1, -2, -3];
 fn direct_groups_equal_build_groups_for_one_query() {
     let mut rng = Rng(0x0dd5_eed5_1234_5678);
     let alphabets = [aa("ACDEKW"), aa("AW"), aa("ACDEFGHIKLMNPQRSTVWY")];
-    let serial = crate::utils::threading::SearchPool::x_serial();
+    let serial = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let mut with_entries = 0usize;
     let mut empty_groups = 0usize;
     for case_no in 0..90 {
@@ -1505,7 +1522,7 @@ fn direct_groups_equal_build_groups_for_one_query() {
 fn direct_groups_equal_build_groups_at_threshold_int_min() {
     let mut rng = Rng(0x7357_0000_0000_0001);
     let alphabet = aa("ACDEFGHIKLMNPQRSTVWY");
-    let serial = crate::utils::threading::SearchPool::x_serial();
+    let serial = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     for n_ctx in [1usize, 4, 6] {
         let frames: Vec<QueryFrame> = (0..n_ctx)
             .map(|c| random_masked_frame(&mut rng, FRAMES[c], 9, &alphabet))
@@ -1533,7 +1550,7 @@ fn direct_groups_equal_build_groups_at_threshold_int_min() {
 fn direct_groups_equal_build_groups_for_several_queries() {
     let mut rng = Rng(0x0bad_cafe_dead_beef);
     let alphabets = [aa("ACDEKW"), aa("ACDEFGHIKLMNPQRSTVWY")];
-    let serial = crate::utils::threading::SearchPool::x_serial();
+    let serial = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let mut six_groups = 0usize;
     for case_no in 0..24 {
         let alphabet = &alphabets[case_no % alphabets.len()];
@@ -1575,7 +1592,7 @@ fn direct_groups_equal_build_groups_for_several_queries() {
 fn direct_groups_of_contexts_without_words_are_empty() {
     let mut rng = Rng(0x00c0_ffee_0000_0042);
     let alphabet = aa("ACDEKLMNPQRSTVWY");
-    let serial = crate::utils::threading::SearchPool::x_serial();
+    let serial = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let frames = vec![
         masked_frame(1, &random_residues(&mut rng, 80, &alphabet), &[(10, 20)]),
         masked_frame(2, &random_residues(&mut rng, 70, &alphabet), &[(0, 70)]),
@@ -1773,7 +1790,7 @@ fn a_batch_takes_the_groups_the_pool_needs() {
 fn the_stub_is_taken_once() {
     let mut rng = Rng(9);
     let alphabet = aa("ACDEKW");
-    let serial = crate::utils::threading::SearchPool::x_serial();
+    let serial = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let queries = vec![vec![
         frame(1, &random_residues(&mut rng, 50, &alphabet)),
         frame(2, &random_residues(&mut rng, 40, &alphabet)),
@@ -1829,7 +1846,7 @@ struct CompactCase {
     s_frames: Vec<OwnedFrame>,
     cutoff_scores: Vec<i32>,
     x_dropoff_per_context: Vec<i32>,
-    failure: crate::algorithm::tblastx::subjects::XReadFailure,
+    failure: crate::algorithm::tblastx::subjects::XReadFailure<'static>,
 }
 
 impl CompactCase {
@@ -2222,7 +2239,7 @@ const COMPACT_ALPHABETS: [&str; 3] = ["ACDEKW", "AW", "ACDEFGHIKLMNPQRSTVWY"];
 #[test]
 fn seed_compact_unit_records_expand_to_todays_lists() {
     let mut rng = Rng(0x5eed_c0de_0000_0001);
-    let serial = crate::utils::threading::SearchPool::x_serial();
+    let serial = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let mut seen = CompactSeen::default();
     for case_no in 0..150 {
         let alphabet = aa(COMPACT_ALPHABETS[case_no % COMPACT_ALPHABETS.len()]);
@@ -2242,7 +2259,7 @@ fn seed_compact_unit_records_expand_to_todays_lists() {
 #[test]
 fn seed_compact_merge_with_several_chunks_per_frame_is_todays_merge() {
     let mut rng = Rng(0x5eed_c0de_0000_0002);
-    let serial = crate::utils::threading::SearchPool::x_serial();
+    let serial = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let mut seen = CompactSeen::default();
     for case_no in 0..36 {
         let alphabet = aa(COMPACT_ALPHABETS[case_no % COMPACT_ALPHABETS.len()]);
@@ -2379,7 +2396,7 @@ fn seed_compact_one_record_and_context_indices_above_16_bits_round_trip() {
 #[test]
 fn seed_compact_test_listing_is_run_subject_units() {
     let mut rng = Rng(0x5eed_c0de_0000_0004);
-    let serial = crate::utils::threading::SearchPool::x_serial();
+    let serial = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     for case_no in 0..20 {
         let alphabet = aa(COMPACT_ALPHABETS[case_no % COMPACT_ALPHABETS.len()]);
         let case = CompactCase::random(&mut rng, &alphabet, 3, 300);
@@ -2844,7 +2861,7 @@ fn units_equal_the_masked_reference(
     let (mut units, mut sent_units, mut masked_units) = (0usize, 0usize, 0usize);
     let (mut saved, mut short_frames, mut merged) = (0usize, 0usize, 0usize);
     let mut outcomes = [0usize; 7];
-    let serial = crate::utils::threading::SearchPool::x_serial();
+    let serial = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     // The sentinel walks take words of 2 and 3 letters (`prepare`).
     let sent_expected = on && matches!(word, 2 | 3);
     // Every knob (matrix, alphabet, window, threshold, masked unit tables) is its own draw
@@ -3196,17 +3213,23 @@ fn units_equal_the_masked_reference(
             }
         }
         // The same three subjects on one worker's kept lists, their units as jobs of the pool and on
-        // the search's board, and the case's own subject once more in the lists it left.
+        // the search's board, and the case's own subject once more in the lists it left. Before each,
+        // a search of it that its caller stops at one of the first looks: that one ends without a hit
+        // of the subject before, and what it leaves in the kept lists and in the threads' scratches
+        // (`X_POOL_SCRATCH`, without the board) changes nothing.
         for (threads, on_board) in [(4usize, false), (4, true), (8, false), (8, true)] {
             crate::utils::threading::with_search_pool(threads, "tblastx", |pool| {
                 let board = XBoard::default();
                 let mut kept = XTaker::default();
-                for (of_case, s_frames) in [
+                for (step, (of_case, s_frames)) in [
                     (false, &before),
                     (true, &s_frames),
                     (true, &s_frames),
                     (false, &after),
-                ] {
+                ]
+                .into_iter()
+                .enumerate()
+                {
                     // A batch of one subject each time.
                     let batch = board.batch(1, threads);
                     let _entered = on_board.then(|| enter(&board, &batch));
@@ -3215,10 +3238,24 @@ fn units_equal_the_masked_reference(
                         s_frames,
                         ..inp
                     };
+                    let run = format!("case {case_no} threads {threads} board {on_board}");
+                    let signal = Some(crate::utils::stop::StopSignal::at_look(
+                        1 + (case_no + step) % 4,
+                    ));
+                    let failure = crate::algorithm::tblastx::subjects::XReadFailure::named(
+                        "TBLASTX",
+                        crate::utils::stop::Stop::of(&signal),
+                    );
+                    let stopped = XSubject {
+                        failure: &failure,
+                        ..inp
+                    };
+                    let x_units = pp.run_subject_units(&stopped, pool, &mut kept);
+                    let cut = XPairPar::<MatrixScore>::merge_subject(x_units, &stopped, &mut kept);
+                    assert!(of_case || cut.is_empty(), "{run}: hits of another subject");
                     let x_units = pp.run_subject_units(&inp, pool, &mut kept);
                     let got = XPairPar::<MatrixScore>::merge_subject(x_units, &inp, &mut kept);
                     let want: &[UngappedHit] = if of_case { &expect } else { &[] };
-                    let run = format!("case {case_no} threads {threads} board {on_board}");
                     assert_eq!(got.len(), want.len(), "{run}");
                     for (k, (a, b)) in got.iter().zip(want).enumerate() {
                         assert!(x_same_hit(a, b), "{run} hit {k}");
@@ -3328,7 +3365,7 @@ fn direct_groups_of_2_letter_words_equal_build_groups() {
         ScoringMatrix::Blosum45,
         ScoringMatrix::Pam250,
     ];
-    let serial = crate::utils::threading::SearchPool::x_serial();
+    let serial = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let (mut with_entries, mut empty_groups, mut six_groups) = (0usize, 0usize, 0usize);
     for case_no in 0..48 {
         let alphabet = &alphabets[case_no % alphabets.len()];
@@ -3450,7 +3487,9 @@ fn wide_groups_of_4_letter_words_equal_build_groups() {
             6
         );
     };
-    check(&crate::utils::threading::SearchPool::x_serial());
+    check(&crate::utils::threading::SearchPool::x_serial(
+        crate::utils::stop::Stop::NONE,
+    ));
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
     for threads in [4usize, 8] {
         crate::utils::threading::with_search_pool(threads, "tblastx", |pool| {

@@ -887,9 +887,8 @@ pub(crate) fn query_row_masks(
 /// Every HSP of the final hit list (in the order of all formats) with its displayed rows,
 /// frames, counts, linked-set size and subject: the rows made up front (`run_impl::rows_up_front`,
 /// the Web adapter's hit records); otherwise outfmt 0 makes the rows of one window of queries at a
-/// time with the same `PairwiseRows::hit` (`run_impl::write_tblastx_outputs`).
-// Kept out of line: this runs only for outfmt 0 or hit records.
-#[inline(never)]
+/// time with the same `PairwiseRows::hit` (`run_impl::write_tblastx_outputs`). The tests' form of
+/// `PairwiseRows::hits`, which the report stage calls.
 ///
 /// With `-query_loc` and `-subject_loc` the rows are read from the searched letters, and
 /// the hits move into the records (`shift_to_records`) with the records' frames and
@@ -897,6 +896,7 @@ pub(crate) fn query_row_masks(
 /// `seqalign_identities` holds the Seq-align's `num_ident` of each HSP of `hits` when the report
 /// reads them (`seqalign_identities`). Under `-html` (`html_masks`) each row's masks are added to
 /// `html_masks` in the order of `hits` (`report::pairwise::HtmlRowMasks`).
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn pairwise_hits(
     hits: &[TblastxHsp],
@@ -909,7 +909,7 @@ pub(crate) fn pairwise_hits(
     query_placements: &Placements,
     query_lengths: &[usize],
     subject_placements: &Placements,
-    mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
+    html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
 ) -> Vec<PairwiseHit> {
     let rows = PairwiseRows::new(
         queries,
@@ -921,24 +921,7 @@ pub(crate) fn pairwise_hits(
         query_lengths,
         subject_placements,
     );
-    debug_assert!(seqalign_identities.is_none_or(|identities| identities.len() == hits.len()));
-    let mut window = Vec::new();
-    let mut row_masks = crate::report::query_anchored::HspMasks::default();
-    hits.iter()
-        .enumerate()
-        .map(|(index, hsp)| {
-            let hit = rows.hit(
-                hsp,
-                seqalign_identities.map(|identities| identities[index]),
-                &mut window,
-                &mut row_masks,
-            );
-            if let Some(table) = html_masks.as_deref_mut() {
-                table.push(row_masks.copy_rows());
-            }
-            hit
-        })
-        .collect()
+    rows.hits(hits, seqalign_identities, html_masks)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1199-1203
@@ -1086,7 +1069,7 @@ pub(crate) fn lower_row_masks(
 }
 
 /// What the outfmt 0 row of an HSP (`PairwiseRows::hit`) reads besides the HSP: the inputs of
-/// `pairwise_hits`, with the queries' shown masks made once.
+/// `PairwiseRows::hits`, with the queries' shown masks made once.
 pub(crate) struct PairwiseRows<'a> {
     queries: &'a [FastaRecord],
     subject_letters: SubjectLetters<'a>,
@@ -1101,6 +1084,36 @@ pub(crate) struct PairwiseRows<'a> {
 }
 
 impl<'a> PairwiseRows<'a> {
+    /// The rows of `hits` in their order (`hit`), with the Seq-aligns' identities of them where the
+    /// report reads them, and with `html_masks` the masks of each row added to it.
+    // Kept out of line: this runs only for outfmt 0 or hit records.
+    #[inline(never)]
+    pub(crate) fn hits(
+        &self,
+        hits: &[TblastxHsp],
+        seqalign_identities: Option<&[u32]>,
+        mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
+    ) -> Vec<PairwiseHit> {
+        debug_assert!(seqalign_identities.is_none_or(|identities| identities.len() == hits.len()));
+        let mut window = Vec::new();
+        let mut row_masks = crate::report::query_anchored::HspMasks::default();
+        hits.iter()
+            .enumerate()
+            .map(|(index, hsp)| {
+                let hit = self.hit(
+                    hsp,
+                    seqalign_identities.map(|identities| identities[index]),
+                    &mut window,
+                    &mut row_masks,
+                );
+                if let Some(table) = html_masks.as_deref_mut() {
+                    table.push(row_masks.copy_rows());
+                }
+                hit
+            })
+            .collect()
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         queries: &'a [FastaRecord],
@@ -1798,7 +1811,7 @@ pub(crate) fn final_hit_order(
             lists.add(q_idx, oid, hsps);
         }
     }
-    lists.finish(filters, true)
+    lists.finish(filters, true, crate::utils::stop::Stop::NONE)
 }
 
 /// The final HSP list of a run with `-culling_limit` (`culling_limit` > 0) in NCBI's order:
@@ -1821,7 +1834,8 @@ pub(crate) fn final_hit_order(
 /// NCBI sorts the results (`sorts_results`: a positive `BlastSeqSrcGetTotLen`,
 /// blast_traceback.c:1768-1772), then cut to `-max_target_seqs` (blast_traceback.c:1777), and each
 /// list's HSPs sorted by e-value. The trees belong to the query's contexts, so the queries are
-/// culled one after another.
+/// culled one after another. Once `stop` was asked the lists that are left stay out
+/// (`HitCollector::finish`).
 pub(crate) fn culled_hit_order(
     mut hits: Vec<TblastxHsp>,
     hitlist_size: usize,
@@ -1829,6 +1843,7 @@ pub(crate) fn culled_hit_order(
     query_lengths: &[usize],
     filters: &HitFilters<'_>,
     sorts_results: bool,
+    stop: crate::utils::stop::Stop<'_>,
 ) -> Vec<TblastxHsp> {
     use super::hsp_culling::{tblastx_context_lengths, CullingWriter};
     use crate::algorithm::blastn::hsp::{HitList, HitListEntry};
@@ -1850,6 +1865,9 @@ pub(crate) fn culled_hit_order(
         let context_lengths = tblastx_context_lengths(query_lengths[q_idx as usize]);
         let mut writer = CullingWriter::new(prelim_max, context_lengths);
         for (oid, mut hsps) in subjects {
+            if stop.asked() {
+                return ordered;
+            }
             x_sort_stable_by_order(&mut hsps, |a, b| {
                 crate::common::score_compare_hsps(&a.hit, &b.hit)
             });
@@ -1880,6 +1898,9 @@ pub(crate) fn culled_hit_order(
         pipe_lists.sort_by_evalue();
         let mut pipe = CullingWriter::new(i64::from(culling_limit), context_lengths);
         for mut list in pipe_lists.hsplist_array {
+            if stop.asked() {
+                return ordered;
+            }
             pipe.run(std::mem::take(&mut list.hsps), list.oid);
         }
         let mut final_lists: HitList<TblastxHspList> = HitList::new(hitlist_size);
@@ -1902,6 +1923,11 @@ pub(crate) fn culled_hit_order(
         }
         final_lists.prune_by_size(hitlist_size);
         for mut list in final_lists.hsplist_array {
+            if stop.asked() {
+                return ordered;
+            }
+            #[cfg(test)]
+            stop.note("hit lists");
             HitListEntry::sort_by_evalue(&mut list);
             ordered.append(&mut list.hsps);
         }

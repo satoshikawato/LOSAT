@@ -11,7 +11,7 @@
 use crate::wording::ENGINE_ERROR;
 use anyhow::{bail, Result};
 
-use super::{database, BlastpRuntimeLookup};
+use super::database;
 use crate::algorithm::blastp::args::{BlastpCompositionMode, ResolvedBlastpArgs};
 use crate::algorithm::blastp::hsp::BlastpHitList;
 use crate::algorithm::rps_search::engine::{
@@ -23,14 +23,10 @@ use crate::algorithm::rps_search::volumes::{
     mask_unsupported_letters, merge_volume, report_ordinal_ids, shift_ordinal_ids, ProfileLetters,
     RpsUnits, RpsVolumeError, RpsVolumeSet, RpsVolumeSetup,
 };
-use crate::algorithm::tblastx::lookup::{
-    prepare_blosum62_lookup_query_for_word_size, prepare_matrix_lookup_query_for_word_size,
-    QueryContext,
-};
-use crate::algorithm::tblastx::translation::QueryFrame;
+use crate::algorithm::tblastx::lookup::QueryContext;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::query_batch::QueryScopesFrom;
-use crate::config::{ProteinScoringSpec, ScoringMatrix};
+use crate::config::ProteinScoringSpec;
 use crate::stats::setup::ContextEffLengths;
 use crate::stats::KarlinParams;
 
@@ -187,31 +183,6 @@ pub(super) fn take_scoring(args: &mut ResolvedBlastpArgs, database: &database::B
         args.matrix_name = scoring.name;
         args.scoring = scoring.spec;
     }
-}
-
-/// The queries' contexts (their letters and `kbp_std`, the composition with the matrix, and
-/// validity) and an empty lookup table: the RPS search scans with the database's prebuilt table.
-///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2746-2748
-#[cold]
-#[inline(never)]
-pub(super) fn rps_contexts(
-    args: &ResolvedBlastpArgs,
-    query_frames: &[Vec<QueryFrame>],
-) -> (BlastpRuntimeLookup, Vec<QueryContext>) {
-    let (_, _, contexts) = match args.scoring.matrix {
-        ScoringMatrix::Blosum62 => {
-            prepare_blosum62_lookup_query_for_word_size(query_frames, args.word_size, false)
-        }
-        matrix => prepare_matrix_lookup_query_for_word_size(
-            query_frames,
-            args.word_size,
-            false,
-            matrix,
-            None,
-        ),
-    };
-    (super::empty_aa_lookup(args.word_size), contexts)
 }
 
 /// The per-run values of the search that `run_call` computed for blastp.
@@ -476,6 +447,10 @@ pub(super) fn rps_search(
     // and the reports of the batches before it (`batch_report_error`).
     let mut merge_evalue_absent: Option<usize> = None;
     for ((position, &index), unit) in order.iter().enumerate().zip(units.units()) {
+        // (Also the `check` after the merge of the volume before.)
+        pool.stop().check()?;
+        #[cfg(test)]
+        pool.stop().note("rps volumes");
         let volume = &db_volumes[index];
         // The query batches (`run.batches`) whose search of this volume NCBI reaches: NCBI
         // finishes batch 0 over every volume before it sets up batch 1, so a failing batch ends
@@ -505,7 +480,10 @@ pub(super) fn rps_search(
                     (ctx.is_valid && ctx.aa_len > 0).then(|| &ctx.aa_seq[1..ctx.aa_seq.len() - 1])
                 }),
                 &batch_firsts,
+                pool.stop(),
             );
+            // (A query left out after a stop looks like an invalid one.)
+            pool.stop().check()?;
         }
         // The unit's Gumbel block (none with `-searchsp`, at any value, or `OLD_FSC`), from its
         // own length (`RpsUnits::gumbel_length`).
@@ -668,6 +646,8 @@ pub(super) fn rps_search(
                 &workers,
             ),
         };
+        // A stopped search's results are parts: nothing reads them.
+        pool.stop().check()?;
         if position == 0 {
             let moved = results.moved_lengths();
             moved_lengths.extend(moved.iter().map(|moved| (moved.query, moved.lengths)));
@@ -731,7 +711,7 @@ pub(super) fn rps_search(
             }
         } else {
             // Merged into the running lists at once: no later volume's lists are held.
-            if let Some(query) = merge_volume(hit_lists, lists) {
+            if let Some(query) = merge_volume(hit_lists, lists, pool.stop()) {
                 let batch = run
                     .batches
                     .iter()
@@ -755,6 +735,8 @@ pub(super) fn rps_search(
         .map_or(run.batches.len(), |(batch, _)| *batch);
     let mut unlisted: Vec<usize> = Vec::new();
     for (number, batch) in run.batches.iter().enumerate().take(live) {
+        // (Also the `check` after the last volume's merge.)
+        pool.stop().check()?;
         if merge_evalue_absent == Some(number) {
             return Err(batch_report_error(
                 &run.batches,

@@ -436,7 +436,8 @@ pub(super) struct SpeculativeBatch<'b, 's> {
 /// on its own scratch, and the results go to `speculative_results` by their place in the batch,
 /// where the ordered loop takes them. The ordered loop still tests each HSP against the tree when
 /// it reaches it; an HSP left out here (contained now) that the tree no longer contains then is
-/// traced there.
+/// traced there. Each slot asks before each of its HSPs whether the caller stopped the search; the
+/// results are incomplete then, and the ordered loop ends before it takes one.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:375,403-405,503-507,509-512
 /// No NCBI counterpart: the batch itself, scheduling only (NCBI makes each traceback call in its
@@ -461,6 +462,7 @@ pub(super) fn speculative_batch(traceback_ctx: &TracebackCtx<'_>, batch: Specula
         speculative_results,
         speculative_scratch,
     } = batch;
+    let stop = parallel_pool.stop();
     let batch_end = (prelim_index + batch_size).min(prelim_hits.len());
     speculative_jobs.clear();
     speculative_jobs.extend((prelim_index..batch_end).filter(|&index| {
@@ -500,6 +502,11 @@ pub(super) fn speculative_batch(traceback_ctx: &TracebackCtx<'_>, batch: Specula
                         .skip(slot)
                         .step_by(num_threads)
                         .filter_map(|&index| {
+                            if stop.asked() {
+                                return None;
+                            }
+                            #[cfg(test)]
+                            stop.note("traceback batch");
                             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:436-472,503-513
                             // The preparation and the traceback call of the ordered loop, made ahead on this
                             // slot's scratch. They depend on their arguments only, so the value is the one

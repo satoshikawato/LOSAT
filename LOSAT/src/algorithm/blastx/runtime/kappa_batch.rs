@@ -408,6 +408,13 @@ impl Runtime<'_> {
         // redoes it or when (`x_speculate_match`), so the schedule changes the time only.
         #[cfg(feature = "parallel")]
         let x_flow_on = x_par_workers > 0 && x_flow;
+        let stop = self.stop;
+        #[cfg(all(test, feature = "parallel"))]
+        stop.note(match (x_flow_on, x_par_workers > 0) {
+            (true, _) => "blastx redo flow",
+            (false, true) => "blastx redo batches",
+            (false, false) => "blastx redo in order",
+        });
         #[cfg(feature = "parallel")]
         let x_ahead = x_flow_on
             .then(|| std::sync::Arc::new(crate::utils::xahead::Ahead::x_new_napping(x_batch)));
@@ -417,16 +424,23 @@ impl Runtime<'_> {
         let (x_options, x_subjects, x_db_length) = (self.options, self.subjects, self.db_length);
         // No NCBI counterpart: the flow's redo of one match ahead on a pooled run-scoped worker
         // (`XRedoBoard::take_worker`), by the statements of the batches' (`x_speculate_match`).
+        // A match skipped by a stop gives `None`, as one that is redone in stream order: the loop
+        // below looks before it reads one.
         #[cfg(feature = "parallel")]
         let x_compute = |index: usize, worker: &mut KappaState| {
-            x_speculate_match(
-                worker,
-                &matches[index],
-                batch,
-                full,
-                x_options,
-                x_subjects,
-                x_db_length,
+            stop.unit(
+                || None,
+                || {
+                    x_speculate_match(
+                        worker,
+                        &matches[index],
+                        batch,
+                        full,
+                        x_options,
+                        x_subjects,
+                        x_db_length,
+                    )
+                },
             )
         };
         #[cfg(feature = "parallel")]
@@ -538,7 +552,7 @@ impl Runtime<'_> {
                         .zip(wanted.par_iter())
                         .enumerate()
                         .map(|(position, (list, &wanted))| {
-                            if !wanted {
+                            if !wanted || stop.asked() {
                                 return None;
                             }
                             let slot = if per_thread {
@@ -606,6 +620,9 @@ impl Runtime<'_> {
                 };
                 #[cfg(not(feature = "parallel"))]
                 let x_ready: Option<(HspList, i32, Option<XMatrixLeft>)> = None;
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3448-3451
+                // A look for each match that is redone, after its redo ahead was taken.
+                stop.check()?;
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3625-3626
                 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1232-1234
                 // Dispatch point: the reference path is the else branch, which redoes the match in

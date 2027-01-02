@@ -138,6 +138,8 @@ pub(super) fn x_block_step<'r>(
             let searched = call.requests.map(CallRequests::x_searched);
             (tail_result, found, head, searched)
         });
+    // Neither half of a stopped step is read, and the head does not run again.
+    run.pool.stop().check()?;
     x_tail_done(run, state, (tail_index, &tail_block), tail_result, found)?;
     *pending = match head {
         Ok(redone) if staged.is_clean() => redone.map(|redone| XPendingTail {
@@ -218,7 +220,7 @@ fn x_with_block_call<'r, R>(
         x_staged: staged,
         ..reports
     };
-    let window_pool = call_window_pool(run.args);
+    let window_pool = call_window_pool(run.args, run.pool.stop());
     work(XBlockCall {
         queries,
         ranges: &ranges,
@@ -333,7 +335,7 @@ fn x_tail_run<'r>(
         redone,
         searched,
     } = tail;
-    let serial = SearchPool::x_serial();
+    let serial = SearchPool::x_serial(run.pool.stop());
     x_with_block_call(run, (index, &block, is_last), false, |call| {
         if let (Some(requests), Some(searched)) = (call.requests, searched) {
             requests.x_put_searched(searched);

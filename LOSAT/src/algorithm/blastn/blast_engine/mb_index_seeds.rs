@@ -52,6 +52,7 @@ use crate::dbindex::search::{search, LoadedIndex, SearchOptions, Seed, VolumeSee
 use crate::dbindex::volume::{IndexVolume, Unread};
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::seqdb::OidMap;
+use crate::utils::stop::Stop;
 use crate::utils::threading::SearchPool;
 
 /// The index's seeds of one query batch or query chunk (`CIndexedDb_New` after `DoPreSearch`, or
@@ -76,6 +77,9 @@ pub(super) struct IndexSeeds<'a> {
     /// `-db_hard_mask`: the database and the algorithm whose masked letters the search of each
     /// volume reads.
     hard_masks: Option<(&'a super::database::BlastnDatabase, i32)>,
+    /// The batch's looks at the call's signal: once it is set, a volume is not searched, and
+    /// nothing reads the seeds (`run::search_query_batch_inner`).
+    stop: Stop<'a>,
 }
 
 /// LOSAT's refusals of the sequences that a search with the index met, on any thread, and where
@@ -144,6 +148,7 @@ impl<'a> IndexSeeds<'a> {
         hard_masks: Option<(&'a super::database::BlastnDatabase, i32)>,
         search: u32,
         num_seqs: u32,
+        stop: Stop<'a>,
     ) -> Self {
         let visited: Vec<bool> = index
             .volumes
@@ -167,6 +172,7 @@ impl<'a> IndexSeeds<'a> {
             refusals: Mutex::default(),
             failure: null_results(index, oids, search, num_seqs),
             hard_masks,
+            stop,
         }
     }
 
@@ -187,7 +193,7 @@ impl<'a> IndexSeeds<'a> {
     /// the sequences ([`Self::search_volumes`]); a volume searched here runs on one thread.
     fn volume(&self, at: usize) -> Option<&VolumeSeeds> {
         let search = || {
-            self.search_volume(at, &SearchPool::x_serial())
+            self.search_volume(at, &SearchPool::x_serial(self.stop))
                 .map_err(|unread| unread.why)
         };
         self.volumes[at].get_or_init(search).as_ref().ok()
@@ -237,6 +243,11 @@ impl<'a> IndexSeeds<'a> {
             if !(volume.has_index && self.visited[at]) {
                 continue;
             }
+            if pool.stop().asked() {
+                return;
+            }
+            #[cfg(test)]
+            pool.stop().note("index");
             let searched = match self.search_volume(at, pool) {
                 Err(Unread {
                     thrown: Some(thrown),

@@ -102,19 +102,21 @@ impl ProfileShares<'_> {
     // No NCBI counterpart: scheduling only. NCBI does the profiles one after the other.
     /// The results of `run` for `0..count`, in that order, or the first error in that order. The
     /// numbers are taken in the order too, and none after an error, so every one before the first
-    /// error has been done.
+    /// error has been done. Once the search's caller asked to stop, no result more is made: those
+    /// that are there are a part, with holes on several threads, which the search's end drops.
     pub(super) fn each<T: Send>(
         &self,
         count: usize,
         run: impl Fn(&mut RpsProfileScratch, usize) -> Result<T> + Sync,
     ) -> Result<Vec<T>> {
+        let stop = self.pool.stop();
         let next = AtomicUsize::new(0);
         let share = || {
             let mut done: Vec<(usize, Result<T>)> = Vec::new();
             let mut held = None;
             loop {
                 let index = next.fetch_add(1, Ordering::Relaxed);
-                if index >= count {
+                if index >= count || stop.asked() {
                     return done;
                 }
                 let held = held.get_or_insert_with(|| self.free.hold());
@@ -141,7 +143,6 @@ impl ProfileShares<'_> {
                 return done.into_iter().map(|(_, result)| result).collect();
             }
         }
-        let _ = self.pool;
         // Without a pool the caller's thread does every profile.
         share().into_iter().map(|(_, result)| result).collect()
     }

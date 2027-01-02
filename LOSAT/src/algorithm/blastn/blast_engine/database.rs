@@ -55,6 +55,7 @@ use crate::seqdb::{
     SequenceBlock, XListedLetters,
 };
 use crate::sequence::packed_subject::PackedNucleotide;
+use crate::utils::stop::Stop;
 use crate::utils::threading::SearchPool;
 
 use super::traceback_subject::TracedLetters;
@@ -383,13 +384,21 @@ pub(super) struct StageWindow<'s> {
 impl StageWindow<'_> {
     /// The bytes at hand with those that the search of `chunk` reads (`SubjectChunk::packed_range`),
     /// read where they are not. `None` when their read fails (the block's error,
-    /// `StageBlock::record`). `window`: a deferred sequence's.
+    /// `StageBlock::record`), or once the caller asked to `stop`: nothing is read then, the block has
+    /// no error, and `run::search_query_batch_inner` drops what the loop over the chunks gives.
+    /// `window`: a deferred sequence's.
     #[cold]
     #[inline(never)]
     pub(super) fn refill<'s>(
         window: &'s mut Option<Self>,
         chunk: &super::SubjectChunk,
+        stop: Stop<'_>,
     ) -> Option<StageLetters<'s>> {
+        if stop.asked() {
+            return None;
+        }
+        #[cfg(test)]
+        stop.note("deferred bytes");
         let window = window.as_mut().expect("a deferred sequence's window");
         let (from, to) = chunk.packed_range(window.block.deferred().stored);
         window.x_held(from, to)
@@ -1698,14 +1707,21 @@ fn block_subject<'a>(
 /// `search` has one call site, where the compiler inlines it: with an instance for each it was a
 /// call per sequence in some builds (25 instructions). `found` runs only for a sequence with a
 /// result.
+///
+/// Once the call's caller asked to stop (`stop`), a block is not read and ends the scan as one
+/// that stopped at a negative length does; `run::search_query_batch_inner` drops the results.
 fn search_block<T, R>(
     database: &BlastnDatabase,
+    stop: Stop<'_>,
     range: BlockRange,
     bytes: &mut Vec<u8>,
     scratch: &mut T,
     search: &impl Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R>,
     found: &mut dyn FnMut(u32, R),
 ) -> Result<ScanEnd> {
+    if stop.asked() {
+        return Ok(ScanEnd::of_block(range, 0, true, 0));
+    }
     let read_error = |error| search_read_error(error, database.program);
     let extensions = std::sync::atomic::AtomicU64::new(0);
     let block = x_read_block(&database.db, range, bytes, &extensions).map_err(read_error)?;
@@ -1905,6 +1921,7 @@ where
                         let mut kept = Vec::new();
                         let block_end = search_block(
                             database,
+                            pool.stop(),
                             range,
                             bytes,
                             scratch,
@@ -1964,6 +1981,8 @@ where
         // EXPERIMENT (LOSAT_X_BNDBSTREAM): `x_db_stream.rs`.
         if x_db_stream::x_bn_db_stream() {
             crate::utils::xreach::x_reach!("LOSAT_X_BNDBSTREAM", true);
+            #[cfg(test)]
+            pool.stop().note("db window");
             return x_db_stream::x_search_blocks_stream(
                 database,
                 pool,
@@ -2002,8 +2021,17 @@ where
     let mut bytes = Vec::new();
     let mut end = ScanEnd::default();
     let mut next_ordinal = 0u32;
+    let stop = pool.stop();
     while let Some(range) = cut.next_block(db, next_ordinal) {
-        let block_end = search_block(database, range, &mut bytes, &mut scratch, search, merge)?;
+        let block_end = search_block(
+            database,
+            stop,
+            range,
+            &mut bytes,
+            &mut scratch,
+            search,
+            merge,
+        )?;
         if end.extend(block_end) {
             break;
         }
@@ -2137,6 +2165,11 @@ where
     let partial =
         !listed.is_empty() && db.supports_partial_fetching().map_err(read_error)? && gapped;
     let one = |scratch: &mut T, &(ordinal, ref kept): &(u32, P)| -> Result<Option<Traced<R>>> {
+        // A stopped search reads no more sequences (`run::search_query_batch_inner` drops
+        // what was traced).
+        if pool.stop().asked() {
+            return Ok(None);
+        }
         let masks = match hard_mask {
             Some(algo_id) => Some(hard_masks(ordinal, algo_id)?),
             None => None,
@@ -2218,6 +2251,10 @@ where
             let mut again = None;
             let mut held = [pieces.bases(), 0];
             if traced.is_none() {
+                // After a stop the sequence is not decoded again.
+                if pool.stop().asked() {
+                    return Ok(None);
+                }
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
                 // NCBI keeps the lists that it traced on its partial fetch before the first fenced
                 // one, where the fence of `ranges` silently stopped an extension. So with
@@ -2263,6 +2300,10 @@ where
                     if reach.is_some() {
                         return overrun();
                     }
+                    // After a stop the sequence is not decoded whole.
+                    if pool.stop().asked() {
+                        return Ok(None);
+                    }
                     // The slices are dropped before the whole sequence is decoded.
                     drop(std::mem::take(&mut blastna));
                     blastna = x_blastna_whole(&stored, length, &runs, masks.as_deref())
@@ -2292,6 +2333,10 @@ where
         if reach.is_some() {
             return overrun();
         }
+        // After a stop the sequence is not decoded whole for a traceback that ends at its look.
+        if pool.stop().asked() {
+            return Ok(None);
+        }
         let blastna =
             x_blastna_whole(&stored, length, &runs, masks.as_deref()).map_err(fetch_error)?;
         let subject = x_listed_subject(x_whole_letters(length, &blastna), None);
@@ -2306,6 +2351,8 @@ where
     ))]
     if parallel {
         // No NCBI counterpart (scheduling only): the scratches that no worker holds.
+        #[cfg(test)]
+        pool.stop().note("listed");
         let scratches: std::sync::Mutex<Vec<T>> = std::sync::Mutex::new(Vec::new());
         let idle = || {
             scratches
@@ -3014,6 +3061,7 @@ impl<'a> QueryFetches<'a> {
             .enumerate()
             .map(|(index, hit_list)| {
                 let shown = std::slice::from_ref(hit_list);
+                crate::utils::stop::check()?;
                 let mut messages = Vec::new();
                 if fetches && seq_aligns_of(shown, self.gapped) > 0 {
                     if self.places {
@@ -3182,7 +3230,12 @@ pub(super) fn reported_subjects(
     // The lookups that the batches' loads meet (`shared::PrefetchLookups`): the checks follow
     // the batches' prefetches, each subject's those before the prefetch of its batch.
     let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
+    let signal = crate::utils::stop::current();
+    let stop = Stop::of(&signal);
     let record = |&ordinal: &u32| -> Result<Reported> {
+        stop.check()?;
+        #[cfg(test)]
+        stop.note("reported subjects");
         let header = titles
             .get(&ordinal)
             .with_context(|| format!("database sequence {} has no title read", db.oid(ordinal)))?;

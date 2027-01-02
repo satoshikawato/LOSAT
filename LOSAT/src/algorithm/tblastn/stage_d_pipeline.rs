@@ -70,6 +70,7 @@ use crate::stats::tables::{
 use crate::utils::genetic_code::GeneticCode;
 use crate::utils::matrix::aa_char_to_ncbistdaa;
 use crate::utils::seg::SegParams;
+use crate::utils::stop::Stop;
 use crate::utils::threading::{with_search_pool, SearchPool};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:673-675;
@@ -789,6 +790,8 @@ pub(super) fn x_search_batches<'p>(
         first.mask_lowercase,
     );
     let search_in = |range: std::ops::Range<usize>, pool: &SearchPool<'_>| {
+        // Each batch, before its set-up; then the stages of its search look themselves.
+        pool.stop().check()?;
         x_run_local_for_report_in_pool(
             &queries[range.clone()],
             subjects,
@@ -872,7 +875,9 @@ pub(super) fn x_search_batches<'p>(
                 // LOSAT_X_TBNKEEPFEW keeps the plans of a search with batches side by side
                 // (x_searched_side_by_side).
                 debug_assert!(x_subject_side.is_some());
-                let x_serial = SearchPool::x_serial();
+                #[cfg(test)]
+                pool.stop().note("batches side by side");
+                let x_serial = SearchPool::x_serial(pool.stop());
                 let x_serial_with_plans;
                 let x_serial = match x_subject_side.as_ref() {
                     Some(side) => {
@@ -928,6 +933,12 @@ pub(super) fn x_search_batches<'p>(
         let side = x_subject_side.as_ref();
         let search_in = &search_in;
         let pools = x_own_pools.len();
+        // Each thread runs a part of this call: its pool reads the call's signal and its
+        // diagnostic stream there, and hands both to its workers (`with_search_pool`).
+        let signal = crate::utils::stop::current();
+        let diag = crate::ncbi_exception::MainDiag::current();
+        #[cfg(test)]
+        crate::utils::stop::Stop::of(&signal).note("batches on own pools");
         let files = &crate::utils::files_read::current();
         let reports: Vec<_> = std::thread::scope(|scope| {
             let handles: Vec<_> = x_own_pools
@@ -935,7 +946,11 @@ pub(super) fn x_search_batches<'p>(
                 .enumerate()
                 .map(|(index, range)| {
                     let own = x_own_pool_threads(threads, pools, index);
+                    let signal = signal.clone();
+                    let diag = diag.clone();
                     scope.spawn(move || {
+                        crate::ncbi_exception::MainDiag::adopt(diag);
+                        let _signal = crate::utils::stop::enter(signal);
                         let _files = crate::utils::files_read::enter(files.clone());
                         with_search_pool(own, "tblastn", |own_pool| match side {
                             Some(side) => search_in(range.clone(), &own_pool.x_with_ext(side)),
@@ -1660,6 +1675,10 @@ fn run_local_search_with_redo<R: MatchRedo>(
             hitlists
         }
     };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:150-262
+    // The preliminary stage has ended on every thread.
+    let stop = pool.map_or(Stop::NONE, SearchPool::stop);
+    stop.check()?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1839-1846
     // `ADAPTIVE_CBS`: the stream's close trims each query's preliminary hit list
     // (`core::blast_hspstream`).
@@ -1742,6 +1761,7 @@ fn run_local_search_with_redo<R: MatchRedo>(
             preliminary_lists,
             &gapped_by_context,
             steps,
+            stop,
         );
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1486-1498 (cited at
@@ -2127,25 +2147,12 @@ fn run_local_search_with_redo<R: MatchRedo>(
                     )?,
                 )
             };
-            let states = (0..pool.threads())
-                .map(|_| {
-                    let mut worker = XRedoWorker {
-                        params: BlastRedoAlignParams {
-                            smith_waterman: R::SMITH_WATERMAN,
-                            ..make_params()?
-                        },
-                        scratch: match_redo.scratch(),
-                        workspace: BlastCompositionWorkspace::new_blosum62(),
-                    };
-                    if scoring.matrix != ScoringMatrix::Blosum62 {
-                        use_matrix_workspace(&mut worker.workspace, scoring.matrix)?;
-                    }
-                    Ok(std::sync::Mutex::new(worker))
-                })
-                .collect::<Result<Vec<_>>>()?;
+            let states = x_redo_workers(pool.threads(), match_redo, scoring.matrix, make_params)?;
             // LOSAT_X_TBNREDOLPT's rule is `parallel_redo`'s: this query batch is redone on the
             // pool, every chunk in the LPT form below.
             x_mark_tbn_redo_lpt(true);
+            #[cfg(test)]
+            stop.note("redo on the pool");
             let batch_size = pool.threads().saturating_mul(32).max(64);
             for (chunk, batch) in preliminary_lists.chunks(batch_size).enumerate() {
                 let first = chunk * batch_size;
@@ -2165,6 +2172,7 @@ fn run_local_search_with_redo<R: MatchRedo>(
                 let computed: Vec<_> = if x_tbn_redo_lpt() {
                     let order = x_redo_lpt_order(&wanted, |index| batch[index].2.hsps.len());
                     x_redo_lpt(pool, &states, batch.len(), &order, |worker, index| {
+                        stop.check()?;
                         let (context, oid, list) = &batch[index];
                         redo_item(
                             *context,
@@ -2190,19 +2198,23 @@ fn run_local_search_with_redo<R: MatchRedo>(
                                 let mut guard =
                                     states[slot].lock().expect("TBLASTN redo worker state");
                                 let worker = &mut *guard;
-                                Some(redo_item(
-                                    *context,
-                                    *oid,
-                                    list,
-                                    &worker.params,
-                                    &mut worker.scratch,
-                                    &mut worker.workspace,
-                                    None,
-                                ))
+                                Some(stop.check().and_then(|()| {
+                                    redo_item(
+                                        *context,
+                                        *oid,
+                                        list,
+                                        &worker.params,
+                                        &mut worker.scratch,
+                                        &mut worker.workspace,
+                                        None,
+                                    )
+                                }))
                             })
                             .collect()
                     })
                 };
+                // Before the owner reads a match that was not redone.
+                stop.check()?;
                 for (at, ((context, oid, list), result)) in batch.iter().zip(computed).enumerate() {
                     let excluded = excluded_at_fetch.excluded(first + at);
                     let terminates_early = compo_early_termination(list.best_evalue, &heaps);
@@ -2246,6 +2258,8 @@ fn run_local_search_with_redo<R: MatchRedo>(
         // the reference side of LOSAT_X_TBNREDOLPT's rule (`parallel_redo`).
         #[cfg(feature = "parallel")]
         x_mark_tbn_redo_lpt(false);
+        #[cfg(test)]
+        stop.note("redo on one thread");
         for (index, (context, oid, list)) in preliminary_lists.into_iter().enumerate() {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3383-3427,3525-3736
             // Each list in stream order: the early termination test on its best e-value against
@@ -2261,6 +2275,9 @@ fn run_local_search_with_redo<R: MatchRedo>(
                 }
                 continue;
             }
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3525-3736
+            // NCBI's redo loop takes no callback; LOSAT looks before each match that it redoes.
+            stop.check()?;
             if let Some(ref mut trace) = observer {
                 trace
                     .redo
@@ -2687,6 +2704,33 @@ struct XRedoWorker<S> {
 // through its mutex, so it is never observed mid-call by another thread.
 #[cfg(feature = "parallel")]
 unsafe impl<S: Send> Send for XRedoWorker<S> {}
+
+/// The redo states of a pool of `threads` threads: each with its own parameters (`make_params`),
+/// its own memory of `match_redo` and a workspace of `matrix`.
+#[cfg(feature = "parallel")]
+fn x_redo_workers<R: MatchRedo>(
+    threads: usize,
+    match_redo: &R,
+    matrix: ScoringMatrix,
+    make_params: impl Fn() -> Result<BlastRedoAlignParams>,
+) -> Result<Vec<std::sync::Mutex<XRedoWorker<R::Scratch>>>> {
+    (0..threads)
+        .map(|_| {
+            let mut worker = XRedoWorker {
+                params: BlastRedoAlignParams {
+                    smith_waterman: R::SMITH_WATERMAN,
+                    ..make_params()?
+                },
+                scratch: match_redo.scratch(),
+                workspace: BlastCompositionWorkspace::new_blosum62(),
+            };
+            if matrix != ScoringMatrix::Blosum62 {
+                use_matrix_workspace(&mut worker.workspace, matrix)?;
+            }
+            Ok(std::sync::Mutex::new(worker))
+        })
+        .collect()
+}
 
 // No NCBI counterpart: reads the LOSAT_X_TBNREDOLPT variable once; it does not change any value
 // NCBI computes.
@@ -3855,7 +3899,14 @@ fn run_preliminary_subjects_into(
     // whatever the thread count (`NegDiagonals`, `-num_threads 1`'s result).
     let parallel_selected =
         pool.is_some_and(SearchPool::enabled) && subjects.count() > 1 && inputs.search.window >= 0;
-    let unit_pool = if parallel_selected { None } else { pool };
+    let stop = pool.map_or(Stop::NONE, SearchPool::stop);
+    // The units of a subject that is one job of several run on its thread.
+    let x_one_thread = SearchPool::x_serial(stop);
+    let unit_pool = if parallel_selected {
+        Some(&x_one_thread)
+    } else {
+        pool
+    };
     // Graduated 2026-10-22 (was `LOSAT_X_TBNOIDCHUNK`): the bases one chunk may hold, from the
     // size of the sequence file of the subjects (x_oid_chunk_bases); none when the subjects are
     // not searched on the pool.
@@ -4097,6 +4148,11 @@ fn run_preliminary_subjects_into(
     // LOSAT_X_TBNSTORE) its packed form, translated from its packed bases as NCBI translates a
     // subject from ncbi2na (the letters made for the time of the call if the stage reads the case).
     let subject_core_oid = |x_oid: usize| {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1580
+        // A subject that the caller's stop finds not begun gives its error in place of its lists,
+        // so the thread that searches it reports it done, and the reduction in OID order ends at
+        // it (`XOidFlow`: its owner then closes the flow).
+        stop.check()?;
         subjects.with_search_subject(x_oid, inputs.search.mask_lowercase, |subject| {
             subject_core(x_oid, subject)
         })
@@ -4217,6 +4273,8 @@ fn run_preliminary_subjects_into(
     #[cfg(feature = "parallel")]
     match (x_flow.as_ref(), pool) {
         (Some(flow), Some(pool)) => pool.install(|| {
+            #[cfg(test)]
+            stop.note("subject flow");
             let reduced = rayon::scope(|scope| {
                 for _ in 1..pool.threads() {
                     scope.spawn(|_| flow.work(&x_flow_search));
@@ -4579,6 +4637,7 @@ fn finish_local_ungapped(
     preliminary_lists: Vec<(usize, usize, LinkedHspList)>,
     kbp: &[KarlinParams],
     steps: &UngappedSubjectSteps<'_>,
+    stop: Stop<'_>,
 ) -> Result<Vec<KappaResultHitList>> {
     let mut results: Vec<_> = (0..steps.query_nomask.len())
         .map(|_| KappaResultHitList::new(profile.max_target_seqs))
@@ -4591,6 +4650,7 @@ fn finish_local_ungapped(
         if list.hsps.is_empty() {
             continue;
         }
+        stop.check()?;
         let _done = x_stage.x_match(oid);
         let held = x_stage.held(oid)?;
         let mut target = TargetTranslation::of(held.nt(), steps.code);
@@ -4810,6 +4870,7 @@ fn finish_local_mode0_no_sum_stats(
     mut observer: Option<&mut StageDBoundaryTrace>,
     pool: Option<&SearchPool<'_>>,
 ) -> Result<Vec<KappaResultHitList>> {
+    let stop = pool.map_or(Stop::NONE, SearchPool::stop);
     let mut results: Vec<_> = (0..queries.len())
         .map(|_| KappaResultHitList::new(profile.max_target_seqs))
         .collect::<Result<_>>()?;
@@ -4846,6 +4907,9 @@ fn finish_local_mode0_no_sum_stats(
                 preliminary: &LinkedHspList,
                 first: XFirst<'_>|
      -> Result<Option<((i32, Option<KappaResultList>), bool)>> {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1541
+        // A list that the caller's stop finds not begun gives its error in place of its result.
+        stop.check()?;
         // The subject as the readers of windows take it: the record's letters, or its store (every
         // `-db` sequence; with EXPERIMENT LOSAT_X_TBNSTORE every `-subject` record), whose windows
         // the translations make when they read them (`TargetTranslation`), also for a list retried
@@ -5076,6 +5140,8 @@ fn finish_local_mode0_no_sum_stats(
         #[cfg(feature = "parallel")]
         {
             let pool = pool.expect("parallel pool selected");
+            #[cfg(test)]
+            stop.note("traceback on the pool");
             let batch_size = pool.threads().saturating_mul(32).max(64);
             for (number, batch) in preliminary_lists.chunks(batch_size).enumerate() {
                 let traced: Vec<_> = pool.install(|| {
@@ -5091,6 +5157,8 @@ fn finish_local_mode0_no_sum_stats(
             }
         }
     } else {
+        #[cfg(test)]
+        stop.note("traceback on one thread");
         for (index, (context, oid, list)) in preliminary_lists.iter().enumerate() {
             let traced = taken(index, item(*context, *oid, list, XFirst::Main)?)?;
             keep(*context, *oid, traced)?;

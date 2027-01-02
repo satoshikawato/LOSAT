@@ -55,6 +55,7 @@ use super::{
     UngappedHit, COMPRESSION_RATIO, OFFSET_ARRAY_SIZE,
 };
 use crate::algorithm::blastn::lookup::TwoStageLookup;
+use crate::utils::stop::Stop;
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -126,6 +127,8 @@ pub(super) struct Inputs<'a> {
     /// `ScanBatch::ranges_can_step_back` (LOSAT_X_DCLATEST's maps need ranges that ascend).
     pub(super) ranges_can_step_back: bool,
     pub(super) timing: Option<&'a BlastnTiming>,
+    /// The looks at the call's signal, one for each strip or piece.
+    pub(super) stop: Stop<'a>,
 }
 
 /// The diagonal array of `prelim_subject::prelim_chunk_hits` (a query block of at most 8000
@@ -705,6 +708,11 @@ fn scan_strip_from<O: SeedOut, const PIECE: bool>(
     from: Resume,
     out: &mut O,
 ) -> Option<Resume> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:571
+    // A strip (or a piece) of a stopped search has no pairs, and is done.
+    if x.stop.asked() {
+        return None;
+    }
     // EXPERIMENT (LOSAT_X_BNCSR): a contiguous table laid out as CSR has no chains.
     // EXPERIMENT (LOSAT_X_BNCSRPACK): the form of its head chosen once, each form's scan its own.
     if let Some(csr) = x.two_stage.x_mb_csr() {
@@ -1554,6 +1562,10 @@ fn run_strips<T: Send>(
 /// list of strips, for nobody else takes one; the seeds go into one list, which `fold` takes
 /// whenever it is full (`FoldedList`), as NCBI extends its full offset array, and once at the end.
 /// Returns the number of strips.
+///
+/// Where the caller can ask the search to stop (`Inputs::stop`), a range is cut into parts of a
+/// 256th of the subject (at least 4,096 words), as `plan_strips` cuts it for a pool: `scan` looks
+/// before each. The parts give the seeds of the whole range in the same order.
 fn run_ranges_alone(
     x: &Inputs<'_>,
     template_length: usize,
@@ -1567,6 +1579,11 @@ fn run_ranges_alone(
         fold,
         fold_ns: timed.then_some(0),
     };
+    let part = if x.stop.can_be_asked() {
+        (x.s_len / 256).max(4096)
+    } else {
+        usize::MAX
+    };
     let t0 = timed.then(std::time::Instant::now);
     let mut strips = 0;
     scan_ranges(
@@ -1576,13 +1593,22 @@ fn run_ranges_alone(
         template_length,
         x.subject_masked,
         |start, end| {
-            let job = StripJob {
-                start,
-                end,
-                s_range: end.saturating_add(template_length),
-            };
-            scan(&job, &mut out);
-            strips += 1;
+            let s_range = end.saturating_add(template_length);
+            let mut from = start;
+            loop {
+                let to = end.min(from.saturating_add(part - 1));
+                let job = StripJob {
+                    start: from,
+                    end: to,
+                    s_range,
+                };
+                scan(&job, &mut out);
+                strips += 1;
+                if to == end {
+                    break;
+                }
+                from = to + 1;
+            }
         },
     );
     if !out.list.is_empty() {
@@ -1885,6 +1911,8 @@ pub(super) fn run(
         return false;
     };
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", true);
+    #[cfg(test)]
+    x.stop.note("strips");
     // No NCBI counterpart: a subject's owner has the one-thread table (`diag_spec.rs`).
     debug_assert!(!diag_hash.is_spec());
     let timing = x.timing;

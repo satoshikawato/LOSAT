@@ -44,6 +44,7 @@ use crate::report::pairwise::SumN;
 use crate::report::query_warnings::{MessageSeverity, SearchMessage};
 use crate::report::subject_scores::SubjectScores;
 use crate::report::PairwiseHit;
+use crate::utils::stop::{self, Stop, StopSignal};
 
 /// One report of a search: the bytes that the command line writes to `-out` for this
 /// `-outfmt`, and where each HSP of `Outcome::hsps` lies in them.
@@ -1011,8 +1012,19 @@ pub(super) fn run_local(
     // (`utils::threading::with_search_pool`, or the pool that the call's searches share,
     // `CallStart::with_pool`).
     let _run = start.enter();
+    // The call's signal, which each of its searches reads on this thread (`with_search_pool`).
+    let signal = inputs.stop.cloned();
+    let stop = Stop::of(&signal);
+    let _signal = stop::enter(signal.clone());
     let pssm_streams = own_pssm_streams(&command);
-    let result = run_local_entry(command, inputs, outputs, start);
+    // A signal that is set by the time the engine has returned makes the call a stopped one,
+    // whatever the engine returned: a unit that was skipped never passes as a whole result.
+    let result = stop.check().and_then(|()| {
+        outputs.with_stopping_diagnostics(signal.as_ref(), |outputs| {
+            run_local_entry(command, inputs, outputs, start)
+        })
+    });
+    let result = stop.check().and(result);
     // The `-out` file of `run_to_file` ends as the command line's run ends its `-out` stream
     // (`ReportOutputs::end_out`), before the run's error is written as `CATCH_ALL` writes it.
     // Then a call that is a run of its own ends its PSSM streams, as the command line's
@@ -2216,6 +2228,8 @@ impl SharedRecords {
 /// `occurrences`: PHI-BLAST's result of each HSP by its index (`FormatObserver::phi_occurrences`),
 /// whose query is the record's (the query that NCBI's reports name, `PhiOccurrence::query`, with
 /// its `query_length`) and whose pattern occurrence is its `occurrence`; `None` in every other search.
+/// Once the caller asked to stop (`Inputs::stop`), the records left are left out: the call asks
+/// after it, before it gives any.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn records(
     program: Program,
@@ -2242,9 +2256,22 @@ pub(super) fn records(
     if subject_base == 0 {
         ranks.clear();
     }
+    let signal = inputs.stop.cloned();
+    let stop = Stop::of(&signal);
     let mut records: Vec<HspRecord> = hits
         .into_iter()
         .enumerate()
+        .take_while(|&(index, _)| {
+            if index % stop::LOOK_ROWS != 0 {
+                return true;
+            }
+            if stop.asked() {
+                return false;
+            }
+            #[cfg(test)]
+            stop.note("records");
+            true
+        })
         .map(|(index, record)| {
             let hit = &record.hit;
             let occurrence = occurrences.and_then(|occurrences| occurrences.get(index));
@@ -2726,6 +2753,14 @@ fn collect(
             .finish_with_rows(search.program(), inputs, Vec::new(), None, None, 0)
             .expect("no hit list"),
     };
+    if inputs.stop.is_some_and(StopSignal::is_stopped) {
+        // `Failed` keeps the messages, whose queries are the inputs' by now.
+        if let Some(first) = searched.first_mut() {
+            first.ordinals = None;
+            first.recorder.parts.messages = finished.query_messages;
+        }
+        return Err(Error::Stopped);
+    }
     let hsps = finished.hsps;
     let mut reports: Vec<Option<Report>> = (0..formats.len()).map(|_| None).collect();
     for (ordinal, (group, done)) in groups.iter().zip(searched.iter_mut()).enumerate() {

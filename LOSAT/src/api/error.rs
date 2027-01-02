@@ -17,6 +17,7 @@ use std::borrow::Cow;
 use std::fmt;
 
 use super::id::DebugBytes;
+use crate::utils::stop::Stopped;
 
 /// Why a library call failed. The message is the text that the command line writes to its
 /// standard error for the same failure, as bytes (also a byte that is not UTF-8, one that a tool's
@@ -95,6 +96,13 @@ pub enum Error {
     /// failure or of a start that ends the program without its last newlines (the rules of
     /// [`Error`]).
     Search(Vec<u8>),
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_message.c:178-181
+    /// The caller stopped the search ([`Inputs::stop`](super::Inputs::stop),
+    /// [`Queries::stop`](super::Queries::stop)). The call gives no result; the writers and the
+    /// `-out` file keep what was written before, a report cut at some place. The message is NCBI's
+    /// of an interrupted search, `BLAST search interrupted at user's request`; it is not written to
+    /// the diagnostics.
+    Stopped,
 }
 
 impl Error {
@@ -102,6 +110,7 @@ impl Error {
     pub fn message(&self) -> &[u8] {
         match self {
             Error::Argv(message) | Error::Input(message) | Error::Search(message) => message,
+            Error::Stopped => Stopped::MESSAGE.as_bytes(),
         }
     }
 
@@ -114,8 +123,11 @@ impl Error {
     /// The engine's error as the API reports it (`chain_bytes`): a `NativeError`'s bytes as the
     /// command line writes them, other errors without the command line's `Error: ` and newline, the
     /// error and its causes joined by `: ` (anyhow's alternate form), the shape of LOSAT Web ABI v2
-    /// (docs/web/abi_v2.md §4).
+    /// (docs/web/abi_v2.md §4). A stop of the caller's is `Error::Stopped`.
     pub(crate) fn search(error: &anyhow::Error) -> Self {
+        if error.is::<Stopped>() {
+            return Error::Stopped;
+        }
         Error::Search(chain_bytes(error))
     }
 
@@ -230,6 +242,7 @@ impl fmt::Debug for Error {
             Error::Argv(message) => ("Argv", message),
             Error::Input(message) => ("Input", message),
             Error::Search(message) => ("Search", message),
+            Error::Stopped => return f.write_str("Stopped"),
         };
         f.debug_tuple(kind).field(&DebugBytes(message)).finish()
     }

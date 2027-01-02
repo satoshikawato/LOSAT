@@ -437,6 +437,11 @@ impl RpsPrelim<'_> {
         tree.reset_with_bounds_cells(start, end, 0, subject_len as i32 + 1, cells);
         let mut hsps = Vec::new();
         for &number in order {
+            if self.word.stop.asked() {
+                break;
+            }
+            #[cfg(test)]
+            self.word.stop.note("rps gapped");
             let number = number as u32;
             let mut init = init_hsps[number as usize];
             let context = context_of(self.offsets, init.q_off);

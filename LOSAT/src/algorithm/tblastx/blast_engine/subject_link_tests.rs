@@ -77,7 +77,15 @@ fn link_args<'a>(
 fn only_sum_statistics_make_linking_parameters() {
     let contexts = [context(0.3176, 0.134)];
     let made = |sum_stats| {
-        subject_linking_params(sum_stats, 100, 3000, 3000, 20, &contexts[0].karlin_params)
+        subject_linking_params(
+            sum_stats,
+            100,
+            3000,
+            3000,
+            20,
+            &contexts[0].karlin_params,
+            crate::utils::stop::Stop::NONE,
+        )
     };
     assert!(made(false).is_none());
     let linking = made(true).unwrap();
@@ -126,8 +134,16 @@ fn hsps_of_length_zero_or_less_stay_up_to_the_fetch_with_or_without_sum_statisti
     let eff_searchsp = [1_000_000, 2_500_000];
     let hits = || vec![hit(0, 30, 10, 10), hit(0, 50, 5, 30), hit(1, 25, 0, -2)];
     assert!(hits()[0].is_int4_inverted() && hits()[2].is_int4_inverted());
-    let linking =
-        subject_linking_params(true, 100, 3000, 3000, 20, &contexts[0].karlin_params).unwrap();
+    let linking = subject_linking_params(
+        true,
+        100,
+        3000,
+        3000,
+        20,
+        &contexts[0].karlin_params,
+        crate::utils::stop::Stop::NONE,
+    )
+    .unwrap();
     for linking_params in [None, Some(&linking)] {
         // The first call (the E-values, or the linking with `Int4` ends) does not drop them: the
         // fetch of the subject sees them.
@@ -150,8 +166,16 @@ fn hsps_of_length_zero_or_less_stay_up_to_the_fetch_with_or_without_sum_statisti
 #[test]
 fn the_sort_after_the_first_link_of_a_one_hit_list_reads_int4_ends() {
     let contexts = [context(0.3176, 0.134), context(0.267, 0.041)];
-    let linking =
-        subject_linking_params(true, 100, 3000, 3000, 20, &contexts[0].karlin_params).unwrap();
+    let linking = subject_linking_params(
+        true,
+        100,
+        3000,
+        3000,
+        20,
+        &contexts[0].karlin_params,
+        crate::utils::stop::Stop::NONE,
+    )
+    .unwrap();
     let link = link_args(&contexts, Some(&linking), &[1_000_000, 2_500_000]);
     let [reeval_ns, reeval_calls, linking_ns, linking_calls] = [0; 4].map(AtomicU64::new);
     let diagnostics = DiagnosticCounters::default();
@@ -182,10 +206,17 @@ fn the_sort_after_the_first_link_of_a_one_hit_list_reads_int4_ends() {
     };
     let sorted = |window| {
         let mut lap = times.subject();
-        sort_and_reap_after_first_link(list(), &link, &stage, window, &mut lap)
-            .iter()
-            .map(UngappedHit::q_end_int4)
-            .collect::<Vec<_>>()
+        sort_and_reap_after_first_link(
+            list(),
+            &link,
+            &stage,
+            window,
+            &mut lap,
+            crate::utils::stop::Stop::NONE,
+        )
+        .iter()
+        .map(UngappedHit::q_end_int4)
+        .collect::<Vec<_>>()
     };
     assert_eq!(sorted(0), [5, -2]);
     // The two-hit word finder's list keeps the `u32` comparator (its ends are never below 0).
@@ -234,8 +265,16 @@ fn the_int4_sort_is_the_u32_sort_on_lists_of_positive_lengths() {
 fn a_lone_hsp_of_length_zero_or_less_gets_the_evalue_of_a_lone_positive_one() {
     let contexts = [context(0.3176, 0.134), context(0.267, 0.041)];
     let eff_searchsp = [1_000_000, 2_500_000];
-    let linking =
-        subject_linking_params(true, 100, 3000, 3000, 20, &contexts[0].karlin_params).unwrap();
+    let linking = subject_linking_params(
+        true,
+        100,
+        3000,
+        3000,
+        20,
+        &contexts[0].karlin_params,
+        crate::utils::stop::Stop::NONE,
+    )
+    .unwrap();
     for linking_params in [None, Some(&linking)] {
         let link = link_args(&contexts, linking_params, &eff_searchsp);
         let inverted = first_link_subject_hits(&link, vec![hit(1, 35, 10, 8)], 0);

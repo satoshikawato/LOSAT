@@ -313,7 +313,10 @@ pub(crate) fn read_shown_stored(
 ) -> Result<HashMap<u32, Vec<(u32, u32)>>> {
     let mut reader = SubjectMasks::with_window(1);
     let mut stored = HashMap::new();
-    for hit in hits {
+    for (row, hit) in hits.iter().enumerate() {
+        if row % crate::utils::stop::LOOK_ROWS == 0 {
+            crate::utils::stop::check()?;
+        }
         let rank = hit.hit.s_idx;
         if stored.contains_key(&rank) {
             continue;

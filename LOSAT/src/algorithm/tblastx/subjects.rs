@@ -19,6 +19,7 @@ use crate::seqdb::SequenceBlock;
 use crate::sequence::packed_subject::{PackedNucleotide, PackedRef};
 use crate::utils::genetic_code::GeneticCode;
 use crate::utils::random_gen::NcbiRandom;
+use crate::utils::stop::Stop;
 use crate::utils::threading::SearchPool;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1403-1405
@@ -295,29 +296,38 @@ pub(crate) type XKept = Option<(Arc<SequenceBlock>, usize)>;
 /// searched (`skips`); those before it are, so the error kept does not depend on the threads or
 /// their order. Each query batch has its own: a batch that the pipe runs early does not stop the
 /// batch before it. LOSAT's refusals that fail the search name its `program`.
-pub(crate) struct XReadFailure {
+pub(crate) struct XReadFailure<'s> {
     /// The ordinal id of the failed read kept, or `usize::MAX`.
     first: AtomicUsize,
     failed: Mutex<Option<(usize, anyhow::Error)>>,
     /// The name in LOSAT's refusals of the search: the running application's (`Program::name` of
     /// `TblastxArgs::app`), TBLASTX's or that of the application that runs a TBLASTX strategy.
     program: &'static str,
+    /// The request of the search's caller to stop it, which every thread of the batch reads here.
+    stop: Stop<'s>,
 }
 
-impl XReadFailure {
+impl<'s> XReadFailure<'s> {
     /// The failure of a search of TBLASTX's own run.
     #[cfg(test)]
     pub(crate) fn new() -> Self {
-        Self::named(crate::blastinput::app::Program::Tblastx.name())
+        Self::named(crate::blastinput::app::Program::Tblastx.name(), Stop::NONE)
     }
 
-    /// The failure of a search whose refusals name `program`.
-    pub(crate) const fn named(program: &'static str) -> Self {
+    /// The failure of a search whose refusals name `program` and whose caller stops it by `stop`.
+    pub(crate) const fn named(program: &'static str, stop: Stop<'s>) -> Self {
         Self {
             first: AtomicUsize::new(usize::MAX),
             failed: Mutex::new(None),
             program,
+            stop,
         }
+    }
+
+    /// The request of the search's caller to stop it.
+    #[inline]
+    pub(crate) fn stop(&self) -> Stop<'s> {
+        self.stop
     }
 
     /// The name in LOSAT's refusals of the search (`program`).
@@ -325,9 +335,11 @@ impl XReadFailure {
         self.program
     }
 
-    /// Whether subject `oid` comes after a read that failed.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1580
+    /// Whether subject `oid` is not searched: it comes after a read that failed, or the caller
+    /// stopped the search.
     pub(crate) fn skips(&self, oid: usize) -> bool {
-        oid > self.first.load(Ordering::Relaxed)
+        oid > self.first.load(Ordering::Relaxed) || self.stop.asked()
     }
 
     /// The read of subject `oid` failed with `error`.

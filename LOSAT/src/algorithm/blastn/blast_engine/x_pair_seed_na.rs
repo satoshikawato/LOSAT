@@ -56,6 +56,7 @@ use crate::algorithm::blastn::lookup::{NaLookupTable, PvDirectLookup};
 use crate::algorithm::blastn::x_ungap_count::{
     extend_counted_seed, Flanks, SeedBound, SeedFate, SeedThresholds,
 };
+use crate::utils::stop::Stop;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
@@ -116,6 +117,8 @@ pub(in super::super) struct NaInputs<'a> {
     pub(in super::super) diagnostics: bool,
     pub(in super::super) one_subject_owner: bool,
     pub(in super::super) timing: Option<&'a BlastnTiming>,
+    /// The looks at the call's signal, one for each strip or piece.
+    pub(in super::super) stop: Stop<'a>,
 }
 
 impl NaInputs<'_> {
@@ -281,6 +284,11 @@ fn scan_strip_na_from<O: SeedOut, const PIECE: bool>(
     from: Resume,
     out: &mut O,
 ) -> Option<Resume> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:571
+    // A strip (or a piece) of a stopped search has no pairs, and is done.
+    if x.stop.asked() {
+        return None;
+    }
     let s_range = job.s_range;
     let cut = Cut::new(&from);
     let mut on_kmer = |kmer_start: usize, current_kmer: u64| {
@@ -782,6 +790,8 @@ pub(in super::super) fn run(
         }
     };
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARNA", true);
+    #[cfg(test)]
+    x.stop.note("na strips");
     // No NCBI counterpart: a subject's owner has the one-thread table (`diag_spec.rs`).
     debug_assert!(!diag_hash.is_spec());
     let timing = x.timing;

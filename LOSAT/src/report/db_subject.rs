@@ -2812,7 +2812,15 @@ impl ScopeRecord {
             _ => (Default::default(), Default::default()),
         };
         let mut asked_answers = 0usize;
+        // A stopped library call reads no batch after this one: it records nothing of it.
+        let signal = crate::utils::stop::current();
+        let stop = crate::utils::stop::Stop::of(&signal);
         for subject in subjects {
+            if stop.asked() {
+                return;
+            }
+            #[cfg(test)]
+            stop.note("recorded subjects");
             let answer = if let Some(handle) = subject.id_handle() {
                 let answer = if !walk_answers.is_empty() {
                     if needs_scope {
@@ -4775,7 +4783,8 @@ impl ScopeWalk {
     /// ([`ScopeWalk`]); where two different handles have the same place in that order and the
     /// order decides what one of them gives (another's blob registers its handle),
     /// `ShownBy::Order`. The answers by key, as [`ScopeWalk::load`] gives them; the reports find
-    /// them in the cache.
+    /// them in the cache. Once the caller of a library call asked to stop, the subjects left are
+    /// not loaded: a look (`utils::stop::check`) comes before the answers are used.
     pub fn bulk<'p>(
         &mut self,
         subjects: impl IntoIterator<Item = (usize, &'p ParsedSubject)>,
@@ -4858,8 +4867,19 @@ impl ScopeWalk {
         // its ids are made at its first group of ids with one packed number ([`made_order`]).
         let first_scope = made && self.holds_no_handle();
         let mut infos: Option<MadeInfos<'_>> = None;
+        // No NCBI counterpart: NCBI does not look at the callback after its traceback. A library
+        // call's caller can ask to stop: the subjects left load nothing and are `Loaded`.
+        let signal = crate::utils::stop::current();
+        let stop = crate::utils::stop::Stop::of(&signal);
         let mut at = 0;
         while at < keyed.len() {
+            if stop.asked() {
+                let left = &keyed[at..];
+                answers.extend(left.iter().map(|&(_, _, key, _)| (key, HitLoad::Loaded)));
+                break;
+            }
+            #[cfg(test)]
+            stop.note("prefetched subjects");
             let order = keyed[at].0;
             let end = at
                 + keyed[at..]
@@ -4883,7 +4903,7 @@ impl ScopeWalk {
                     answers.insert(key, Self::answer(subject, resolved));
                 }
             } else {
-                self.bulk_ties(group, &mut answers);
+                self.bulk_ties(group, &mut answers, stop);
             }
             at = end;
         }
@@ -5282,11 +5302,14 @@ impl ScopeWalk {
     /// unmodified walk; where another's blob registers its handle with another answer, the order
     /// decides (`ShownBy::Order`); a handle that two of their blobs register is not sure
     /// afterwards. Runs in O(total handles in `group`) time and O(`group.len()`) space with no
-    /// per-item clones of the walk state.
+    /// per-item clones of the walk state. A group can be the whole batch ([`pass_places`]): once the
+    /// caller of a library call asked to stop (`stop`), its subjects are `Loaded`, as those that
+    /// [`ScopeWalk::bulk`] leaves, and the walk stays as it was.
     fn bulk_ties(
         &mut self,
         group: &[BulkEntry<'_>],
         answers: &mut std::collections::HashMap<usize, HitLoad>,
+        stop: crate::utils::stop::Stop<'_>,
     ) {
         // Target handles that are not yet cached in this scope: only uses touching one of these
         // can move another tie item's answer.
@@ -5311,6 +5334,12 @@ impl ScopeWalk {
             Default::default();
 
         for (index, &(_, handle, _, subject)) in group.iter().enumerate() {
+            if stop.asked() {
+                answers.extend(group.iter().map(|&(_, _, key, _)| (key, HitLoad::Loaded)));
+                return;
+            }
+            #[cfg(test)]
+            stop.note("tied subjects");
             let alone = self.resolve_alone_bulk(subject, handle);
             let definite_req = alone
                 .requested_use
@@ -13138,7 +13167,9 @@ impl HitLoads {
 
     /// One walk of [`HitLoads::of_call`]: the reports `reports` after the loads that `walk` holds,
     /// with each scope's record; `watched`: the subjects whose own loads the scopes after the first
-    /// record (`CallScopes::watched`).
+    /// record (`CallScopes::watched`). Once the caller of a library call asked to stop, the reports
+    /// left are not walked: every caller of the walks of `HitLoads` in a search looks
+    /// (`utils::stop::check`) before it uses their answers.
     fn after<'p>(
         walk: &mut ScopeWalk,
         (run, call, holders): (FormatThrow, &CallReads, HolderLines<'_>),
@@ -13251,7 +13282,14 @@ impl HitLoads {
             .map(|place| (HeldKey::Carried(place), Vec::new()))
             .collect();
         loads.carried = vec![HitLoad::Loaded; call.held_in.len()];
+        let signal = crate::utils::stop::current();
+        let stop = crate::utils::stop::Stop::of(&signal);
         for (report, (read, keys)) in reports.iter().enumerate() {
+            if stop.asked() {
+                return loads;
+            }
+            #[cfg(test)]
+            stop.note("walked reports");
             // The reads after the report before (psiblast's PSSM), in its batch's scope.
             if let Some(before) = report.checked_sub(1) {
                 loads.load_after(before, call, (ended, &mut *walk), &parsed);
@@ -14350,12 +14388,19 @@ impl HitLoads {
         let mut prefetched_end = None;
         let mixed = self.refused.is_some_and(ThrowRefusal::of_several);
         let apart = self.scopes_apart();
+        // No NCBI counterpart: a stopped library call leaves the rest of the walk out, as
+        // `after` does; its callers look before they use the answers.
+        let signal = crate::utils::stop::current();
+        let stop = crate::utils::stop::Stop::of(&signal);
         // Every other subject is loaded: those that the scope finds as a query in each report
         // that shows them, which no read of a report reads, are not (`HitLoads::loaded`).
         if !call.found.is_empty() {
             self.found_only = found_only_unordered(reports, call);
         }
         for (report, (read, keys)) in reports.iter().enumerate() {
+            if stop.asked() {
+                return;
+            }
             walk.enter(read.batch);
             if read.one_by_one || mixed {
                 // The reads after a report (`CallReads::after`) load one by one too.
@@ -14401,6 +14446,11 @@ impl HitLoads {
             }
         }
         for (key, subject) in subjects {
+            if stop.asked() {
+                return;
+            }
+            #[cfg(test)]
+            stop.note("unordered subjects");
             let keys = subject.id_keys();
             let mut others = places
                 .holders(&keys, true)

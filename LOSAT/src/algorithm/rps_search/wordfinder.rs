@@ -42,6 +42,7 @@ use crate::algorithm::blastp::extension::BlastpUngappedData;
 use crate::algorithm::pssm_search::rows::PssmRows;
 use crate::algorithm::pssm_search::ungapped::{pssm_extend_one_hit, pssm_extend_two_hit};
 use crate::seqdb::rps::{RPS_MAX_SCAN_HITS, RPS_WORDSIZE};
+use crate::utils::stop::Stop;
 
 /// The `flag` of an entry of the diagonal table (`DiagStruct`: a 31-bit signed `last_hit` and a
 /// 1-bit `flag`, a bit field; here a `u32`, so that a zeroed table comes from the allocator's zeroed
@@ -130,6 +131,8 @@ pub(crate) struct RpsWordParams<'a> {
     pub(crate) cutoff: i32,
     /// `cutoffs->x_dropoff` of the query.
     pub(crate) dropoff: i32,
+    /// The request to stop the search: a look before each pass over the hits, whose rest is left.
+    pub(crate) stop: Stop<'a>,
 }
 
 /// The sizes of a query's ranges, which its results do not depend on (tests read others).
@@ -390,7 +393,7 @@ fn search_entries<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
     };
     let mut room = scan_hits;
     let mut from = 0;
-    while from < words {
+    'words: while from < words {
         let to = words.min(from + section_words);
         from = if known {
             to
@@ -411,6 +414,13 @@ fn search_entries<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
         }
         let mut read = 0;
         loop {
+            // (A pass reads at most one word's hits above `most_hits`, or one of NCBI's scans.)
+            if params.stop.asked() {
+                leave(buckets, list);
+                break 'words;
+            }
+            #[cfg(test)]
+            params.stop.note("rps scan");
             read = buckets.fill(plan.table.overflow, list, read, (first, last), most_hits);
             let listed = read == list.len();
             if buckets.hits >= most_hits || (listed && scan_ends) {
@@ -433,6 +443,14 @@ fn search_entries<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
         }
     }
     diag.exit(subject.len() as i32);
+}
+
+/// A scan that the search's caller stopped: no hit and no list stays for the scratch's next range.
+#[cold]
+#[inline(never)]
+fn leave(buckets: &mut RpsBuckets, list: &mut RpsWordList) {
+    buckets.drain(|_| {});
+    list.at = None;
 }
 
 /// The body of both word finders' loops on the hits of one block. `table` has the entries of the

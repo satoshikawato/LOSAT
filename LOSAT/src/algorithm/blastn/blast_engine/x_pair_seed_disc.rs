@@ -33,7 +33,8 @@
 //! trace or window diagnostics. The threads of the stage: those of the pool when the subject's
 //! owner searches it by itself on a pool of two threads or more (one subject, or several one at a
 //! time under LOSAT_X_BNFEWSUBJ); otherwise, with LOSAT_X_BNDCONE, the thread the chunk is on
-//! alone, which scans each range as one strip and folds as it goes (`run_ranges_alone`): a search on one thread, or a
+//! alone, which scans each range as one strip (in parts where the caller can ask the search to
+//! stop) and folds as it goes (`run_ranges_alone`): a search on one thread, or a
 //! subject or chunk that is itself a task of the pool, one of many, or one of several subjects
 //! searched in order on one table (`Inputs::one_subject_owner` false; its stage starts no task and
 //! waits for none). A masked subject is scanned in its `seq_ranges` as the reference
@@ -317,6 +318,13 @@ pub(super) fn scan_strip_disc_from<O: SeedOut, const PIECE: bool>(
     from: Resume,
     out: &mut O,
 ) -> Option<Resume> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:571
+    // A strip (or a piece) of a stopped search has no pairs, and is done.
+    if x.stop.asked() {
+        return None;
+    }
+    #[cfg(test)]
+    x.stop.note("disc strip scans");
     if emit_hoist_on() {
         if timing_env() {
             EMIT_HOIST_STRIPS.fetch_add(1, Ordering::Relaxed);
@@ -1904,6 +1912,8 @@ pub(super) fn run(
         }
     };
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARDISC", true);
+    #[cfg(test)]
+    x.stop.note("disc strips");
     reach_lean(true);
     // EXPERIMENT (LOSAT_X_DCLATEST): the folds keep maps of the latest inserts (every chunk of
     // the stage has the bounds, `latest_bound`), unless the search's scan ranges can step back
@@ -2382,6 +2392,8 @@ fn run_array(
         }
     };
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARDISCARR", true);
+    #[cfg(test)]
+    x.stop.note("disc array strips");
     reach_lean(true);
     let timing = x.timing;
     let timed = timing.is_some() || timing_env();

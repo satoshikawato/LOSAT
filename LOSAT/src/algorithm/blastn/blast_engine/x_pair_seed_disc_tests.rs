@@ -302,6 +302,7 @@ fn inputs<'a>(
         one_subject_owner: true,
         ranges_can_step_back: false,
         timing: None,
+        stop: crate::utils::stop::Stop::NONE,
     }
 }
 

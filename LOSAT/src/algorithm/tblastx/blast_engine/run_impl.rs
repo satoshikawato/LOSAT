@@ -8,7 +8,9 @@ use crate::algorithm::common::translated_chunks::{translated_chunk_scan_ranges, 
 use crate::algorithm::common::x_db_stream::XReadError;
 use crate::algorithm::tblastx::database::DatabaseTitles;
 use crate::algorithm::tblastx::hit_collector::{x_free_hits, HitCollector, X_HIT_LISTS};
-use crate::algorithm::tblastx::subjects::{SubjectSetNumbers, Subjects, SubjectsUnreadable};
+use crate::algorithm::tblastx::subjects::{
+    SubjectSetNumbers, Subjects, SubjectsUnreadable, XReadFailure,
+};
 use crate::blastinput::report_counts::ReportCounts;
 use crate::report::diag_log::Posts;
 use crate::report::subject_titles::SubjectTitles;
@@ -834,7 +836,7 @@ fn adjust_tblastx_chunk_subject_offsets(hits: &mut [UngappedHit], offset: usize)
 /// (`frame_chunks::ChunkSums::one_hit`).
 #[derive(Clone, Copy)]
 struct OneHitChunkMerge<'a> {
-    failure: &'a crate::algorithm::tblastx::subjects::XReadFailure,
+    failure: &'a XReadFailure<'a>,
     s_idx: usize,
     window: i32,
 }
@@ -2726,7 +2728,7 @@ fn write_tblastx_outputs(
                 &output_formats,
                 &query_code,
                 &db_code,
-            )
+            )?
         } else {
             report_counts(
                 matrix,
@@ -2736,7 +2738,7 @@ fn write_tblastx_outputs(
                 &output_formats,
                 &query_code,
                 &db_code,
-            )
+            )?
         };
     // The tabular rows print record coordinates (`report::shift_to_records`); the outfmt 0
     // rows above were read from the searched letters first.
@@ -3446,13 +3448,20 @@ fn report_counts<S: TbxScore>(
     output_formats: &[report::TblastxOutputFormat],
     query_code: &GeneticCode,
     db_code: &GeneticCode,
-) -> (
+) -> Result<(
     Vec<(u32, u32)>,
     Option<Vec<u32>>,
     Option<Vec<crate::report::pairwise::PairwiseHit>>,
     // Under `-html`, the rows' masks of those rows (`HtmlRowMasks`, the spans of outfmt 0).
     Option<Vec<crate::report::query_anchored::HspMasks>>,
-) {
+)> {
+    // No NCBI counterpart: a library call's caller can ask to stop while the rows are made.
+    let signal = crate::utils::stop::current();
+    let stop = crate::utils::stop::Stop::of(&signal);
+    let look_rows = match &signal {
+        Some(_) => crate::utils::stop::LOOK_ROWS * run.x_pool.map_or(1, |pool| pool.threads()),
+        None => hits.len().max(1),
+    };
     // The BLAST archive (outfmt 11) writes the same Seq-aligns.
     let seqalign = output_formats.iter().any(|format| {
         matches!(
@@ -3472,14 +3481,16 @@ fn report_counts<S: TbxScore>(
                 db_code,
                 sc,
             ),
-            None => report::engine_counts(
-                hits,
-                run.queries,
-                run.subject_letters,
-                query_code,
-                db_code,
-                sc,
-            ),
+            None => stop.parts(hits, look_rows, |_, hits| {
+                report::engine_counts(
+                    hits,
+                    run.queries,
+                    run.subject_letters,
+                    query_code,
+                    db_code,
+                    sc,
+                )
+            }),
         }
     } else {
         Vec::new()
@@ -3516,14 +3527,21 @@ fn report_counts<S: TbxScore>(
                 db_code,
                 sc,
             ),
-            None => report::set_displayed_identities(
-                hits,
-                run.queries,
-                run.subject_letters,
-                query_code,
-                db_code,
-                sc,
-            ),
+            None => {
+                for hits in hits.chunks_mut(look_rows) {
+                    if stop.asked() {
+                        break;
+                    }
+                    report::set_displayed_identities(
+                        hits,
+                        run.queries,
+                        run.subject_letters,
+                        query_code,
+                        db_code,
+                        sc,
+                    );
+                }
+            }
         }
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
@@ -3534,46 +3552,41 @@ fn report_counts<S: TbxScore>(
     let up_front = rows_up_front(outputs, run, output_formats);
     // Under `-html` the rows' masks of those rows (`HtmlRowMasks`).
     let mut pairwise_masks = (up_front && run.args.html_links.is_some()).then(Vec::new);
-    let mut pairwise = up_front
-        // EXPERIMENT (LOSAT_X_TBXRPTPAR): the rows as an indexed map on the pool.
-        .then(|| match run.x_pool {
-            Some(pool) => crate::algorithm::tblastx::x_rpt_par::pairwise_hits(
-                pool,
-                hits,
-                seqalign_identities.as_deref(),
-                &report::PairwiseRows::new(
-                    run.queries,
-                    run.subject_letters,
-                    run.query_stats,
-                    query_code,
-                    db_code,
-                    &run.ranges.input.placements,
-                    run.query_lengths,
-                    run.ranges.subject_placements,
+    let mut pairwise = up_front.then(|| {
+        let rows = report::PairwiseRows::new(
+            run.queries,
+            run.subject_letters,
+            run.query_stats,
+            query_code,
+            db_code,
+            &run.ranges.input.placements,
+            run.query_lengths,
+            run.ranges.subject_placements,
+        );
+        stop.parts(hits, look_rows, |from, hits| {
+            #[cfg(test)]
+            stop.note("rows");
+            let identities = seqalign_identities
+                .as_deref()
+                .map(|identities| &identities[from..from + hits.len()]);
+            let masks = pairwise_masks.as_mut();
+            match run.x_pool {
+                // EXPERIMENT (LOSAT_X_TBXRPTPAR): the rows as an indexed map on the pool.
+                Some(pool) => crate::algorithm::tblastx::x_rpt_par::pairwise_hits(
+                    pool, hits, identities, &rows, masks,
                 ),
-                pairwise_masks.as_mut(),
-            ),
-            None => report::pairwise_hits(
-                hits,
-                seqalign_identities.as_deref(),
-                run.queries,
-                run.subject_letters,
-                run.query_stats,
-                query_code,
-                db_code,
-                &run.ranges.input.placements,
-                run.query_lengths,
-                run.ranges.subject_placements,
-                pairwise_masks.as_mut(),
-            ),
-        });
+                None => rows.hits(hits, identities, masks),
+            }
+        })
+    });
+    stop.check()?;
     // The rows count BLOSUM62's positives (`report::set_row_positives`).
     if !S::BLOSUM62 {
         if let Some(rows) = pairwise.as_mut() {
             report::set_row_positives(rows, sc.matrix());
         }
     }
-    (engine_counts, seqalign_identities, pairwise, pairwise_masks)
+    Ok((engine_counts, seqalign_identities, pairwise, pairwise_masks))
 }
 
 /// The subject ID of the tabular formats of the subject record `subject`, `None` where
@@ -4068,7 +4081,8 @@ fn batch_matrix_error(
                 args,
                 &query_records[batch.clone()],
                 &GeneticCode::from_id(args.query_gencode),
-                &crate::utils::threading::SearchPool::x_serial(),
+                // (no stop: the search of the batch looks at it)
+                &crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE),
             )?
             .query_frames;
             Ok(frames
@@ -4184,6 +4198,7 @@ fn read_batch_titles(
             }
             Ok(titled.loads)
         }
+        Err(error) if error.is::<crate::utils::stop::Stopped>() => Err(error),
         Err(error) => {
             use crate::blastinput::app::ErrorAfterBatchReports;
             match ErrorAfterBatchReports::after_seq_aligns(error, aligned())
@@ -4354,7 +4369,8 @@ fn read_batch_reported(
 /// The batch loop of `run_in_pool`: reads the batches, checks them, takes each one's search
 /// result from `take` (or searches it with `search_records`: the set-up of a refused batch, NCBI's
 /// view of a batch, `BatchReports::note_repeats`), and writes the reports: each batch's when
-/// the loop takes it with `stream` (`report_stream`), else all of them after the loop.
+/// the loop takes it with `stream` (`report_stream`), else all of them after the loop. A search that
+/// its caller stopped ends the loop: no report of the batches before is made for it.
 #[allow(clippy::too_many_arguments)]
 fn run_batch_loop(
     args: &TblastxArgs,
@@ -4745,6 +4761,7 @@ fn run_batch_loop(
                 }
                 batch
             }
+            Err(error) if error.is::<crate::utils::stop::Stopped>() => return Err(error),
             Err(error) if error.is::<SubjectsUnreadable>() || error.is::<XReadError>() => {
                 // NCBI's read error or LOSAT's refusal of an unreadable database
                 // (`unreadable_batch_error`): after the batches before and the batch's messages.
@@ -4955,6 +4972,7 @@ fn run_batch_loop(
                                         &db_code,
                                     )
                                 };
+                                crate::utils::stop::check()?;
                                 // The first HSP of each subject whose row reads it, in report order (a
                                 // subject's HSPs follow each other): the engine's identities are counted
                                 // only for `nident` alone, until one of the subject's rows reads it.
@@ -5583,6 +5601,8 @@ impl BatchReports<'_> {
         done: SearchedBatches,
         warnings: &[Posts],
     ) -> Result<()> {
+        // A stopped library call writes nothing more, whatever error its stop has become.
+        crate::utils::stop::check()?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2389 (quoted
         // at `blast_xml::matrix::XmlMatrixFailure`)
         // With a matrix name that NCBI's XML does not know, the batches before a failing batch
@@ -5623,6 +5643,8 @@ impl BatchReports<'_> {
         done: SearchedBatches,
         warnings: &[Posts],
     ) -> Result<()> {
+        // As `write_before_failed_batch`.
+        crate::utils::stop::check()?;
         if self.queries_written.get() > 0 || done.searched.is_empty() {
             return Ok(());
         }
@@ -5846,6 +5868,10 @@ fn search_query_batch<S: TbxScore>(
         query_frames,
         t_read_queries,
     } = batch_setup::query_frames(args, queries_raw, &query_code, parallel_pool)?;
+    #[cfg(test)]
+    if x_seed_end.is_some() {
+        parallel_pool.stop().note("pipe");
+    }
 
     // The batch's lookup table, its contexts and their X-dropoffs (`batch_setup::batch_lookup`).
     let batch_setup::BatchLookup {
@@ -6080,8 +6106,7 @@ fn search_query_batch<S: TbxScore>(
     // changed or damaged after the check, an error of the file system): the batch fails with it
     // once every subject before it is searched (`XReadFailure`, whose refusals name the running
     // application).
-    let x_read_failure =
-        crate::algorithm::tblastx::subjects::XReadFailure::named(args.app().name());
+    let x_read_failure = XReadFailure::named(args.app().name(), parallel_pool.stop());
     // The average subject length check, then the cutoffs, length adjustments, search spaces and
     // `ln K` of every context, the queries' report statistics and the smallest-Lambda block of the
     // linking cutoffs (`context_cutoffs::context_cutoffs`).
@@ -6133,6 +6158,7 @@ fn search_query_batch<S: TbxScore>(
             args,
             query_records,
             numbers.link_total > 0,
+            parallel_pool.stop(),
         ))
     } else {
         None
@@ -6227,8 +6253,8 @@ fn search_query_batch<S: TbxScore>(
         let x_units_stage = x_seed_batch.units.enter(s_idx);
         let lookup_ref: &crate::algorithm::tblastx::lookup::BlastAaLookupTable =
             x_seed_stage.tables();
-        // A subject after a read of the database that failed is not searched; it leaves through
-        // the stages above, as a subject too short to search does.
+        // A subject after a failed read of the database or the caller's stop is not searched; it
+        // leaves through the stages above, as a subject too short to search does.
         if x_read_failure.skips(s_idx) {
             subject_emit.emit(st, s_idx);
             return;
@@ -6385,6 +6411,7 @@ fn search_query_batch<S: TbxScore>(
             link_db_length_nucl,
             statistics.cutoff_score_min,
             &linking_params_for_cutoff,
+            parallel_pool.stop(),
         );
 
         // NCBI: Each subject frame gets its own init_hitlist that is reset between frames.
@@ -6514,15 +6541,9 @@ fn search_query_batch<S: TbxScore>(
         // NCBI-style subject frame base offsets for sum-statistics linking
         // (`subject_link::subject_frame_bases`).
         let subject_frame_bases = subject_link::subject_frame_bases(s_frames_listed);
-        // Nothing after this reads the preliminary frames (the seed stage has ended): those of a
-        // subject with HSPs are freed before the first linking call, where the heap peaks, others
-        // are kept for the worker's next subject.
+        // Nothing after this reads the preliminary frames (the seed stage has ended).
         if let Some(frames) = s_frames_preliminary_owned {
-            if combined_ungapped_hits.is_empty() {
-                x_keep_frames(&mut st.x_frames, frames);
-            } else {
-                x_free_frames(frames);
-            }
+            x_end_preliminary_frames(&mut st.x_frames, frames, !combined_ungapped_hits.is_empty());
         }
 
         // What the two linking calls and the stages between and after them read
@@ -6572,6 +6593,7 @@ fn search_query_batch<S: TbxScore>(
             &stage_args,
             window,
             &mut x_lap,
+            parallel_pool.stop(),
         );
         // The re-evaluation's fetch of a subject with HSPs, which the negative seqid list may
         // exclude before its letters are read (`subject_loop::SubjectEmit::reevaluation_fetch_keeps`).
@@ -6727,9 +6749,9 @@ fn search_query_batch<S: TbxScore>(
     bar.finish();
     // The batch's hit lists in report order (`batch_finish::collect_hits`).
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
-    let hits = batch_finish::collect_hits(writer, local_collector);
+    let hits = batch_finish::collect_hits(writer, local_collector, parallel_pool.stop());
     #[cfg(not(all(feature = "parallel", not(target_arch = "wasm32"))))]
-    let hits = batch_finish::collect_hits(local_collector);
+    let hits = batch_finish::collect_hits(local_collector, parallel_pool.stop());
     if diag_enabled {
         print_diagnostics_summary(&diagnostics);
     }
@@ -6756,6 +6778,8 @@ fn search_query_batch<S: TbxScore>(
         x_t_collect,
         x_link_timer: &x_link_timer,
     });
+    // Before anything reads the lists: a subject, a unit or a link group may have been skipped.
+    parallel_pool.stop().check()?;
     if let Some(error) = x_read_failure.take() {
         return Err(error);
     }

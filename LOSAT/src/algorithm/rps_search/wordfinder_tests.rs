@@ -66,6 +66,7 @@ impl Fixture {
             window,
             cutoff: 1,
             dropoff: 20,
+            stop: Stop::NONE,
         }
     }
 }
@@ -463,6 +464,46 @@ fn a_used_table_gives_the_hits_of_a_fresh_one() {
     assert_eq!(search(&mut scratch, 40, query), expected);
     assert_eq!(search(&mut scratch, 0, query), fresh(0, query));
     assert_eq!(scratch.diag.window, 0);
+}
+
+// Once the caller asked to stop, a range leaves the rest of its hits, and its scratch has none of
+// them and no list: the next range on it, or the same one again, gives what a fresh one gives. An
+// entry with one diagonal (several ranges, whose list of words is kept) and with several (one range,
+// whose hits wait for the end of NCBI's scan).
+#[test]
+fn a_stop_leaves_the_rest_of_a_range_and_a_sound_scratch() {
+    use crate::utils::stop::StopSignal;
+    let mut random = Random::lcg(20_270_102);
+    let fixture = random_fixture(5_000, 20, false, &mut random);
+    let subject: Vec<u8> = (0..600).map(|_| random.below(4u8) + 1).collect();
+    for (window, concat_length) in [(40, 5_000), (0, 5_000), (40, 1_600), (0, 1_600)] {
+        let shape = RpsScanShape::new(5_000, concat_length, window, SMALL);
+        let plan = RpsScanPlan::new(shape, fixture.table(), fixture.table(), &subject);
+        assert_eq!(plan.ranges > 1, concat_length == 5_000);
+        let search = |scratch: &mut RpsWordScratch, range: usize, signal: &Option<StopSignal>| {
+            let mut params = fixture.params(window);
+            params.rows.length = concat_length as usize;
+            params.stop = Stop::of(signal);
+            let mut hits = Vec::new();
+            search_range(&params, &plan, (0, range), scratch, &subject, &mut hits);
+            hits
+        };
+        let fresh = |range| search(&mut RpsWordScratch::default(), range, &None);
+        let whole = fresh(0);
+        for look in [1, 2, 4] {
+            let mut scratch = RpsWordScratch::default();
+            let part = search(&mut scratch, 0, &Some(StopSignal::at_look(look)));
+            let name = format!("window {window}, Lc {concat_length}, look {look}");
+            assert!(
+                part.len() < whole.len() && whole.starts_with(&part),
+                "{name}"
+            );
+            if plan.ranges > 1 {
+                assert_eq!(search(&mut scratch, 1, &None), fresh(1), "{name}: next");
+            }
+            assert_eq!(search(&mut scratch, 0, &None), whole, "{name}: again");
+        }
+    }
 }
 
 // The entries of a range's table, not of the volume's: 65,536 at most.

@@ -104,6 +104,9 @@ impl OrdinaryTraceback<'_> {
         work: Vec<(usize, PrelimList)>,
         pool: &crate::utils::threading::SearchPool<'_>,
     ) -> Result<Vec<(usize, Option<BlastpHspList>)>> {
+        let stop = pool.stop();
+        #[cfg(test)]
+        stop.note("traceback");
         #[cfg(all(
             feature = "parallel",
             any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -113,15 +116,20 @@ impl OrdinaryTraceback<'_> {
             return pool.install(|| {
                 work.into_par_iter()
                     .map_init(GapAlignScratch::new, |scratch, (q_idx, list)| {
+                        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1149-1152
+                        stop.check()?;
                         Ok((q_idx, list.trace(self, q_idx, scratch)?))
                     })
                     .collect()
             });
         }
-        let _ = pool;
         let mut scratch = GapAlignScratch::new();
         work.into_iter()
-            .map(|(q_idx, list)| Ok((q_idx, list.trace(self, q_idx, &mut scratch)?)))
+            .map(|(q_idx, list)| {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1149-1152
+                stop.check()?;
+                Ok((q_idx, list.trace(self, q_idx, &mut scratch)?))
+            })
             .collect()
     }
 
@@ -531,6 +539,7 @@ impl NonRedoTraceback<'_> {
                 self.subjects,
                 compact_hit_lists,
                 self.sorts_results,
+                self.pool.stop(),
             )?)
         } else if self.args.rps_search.is_some() {
             // rpsblast: the RPS engine's final hit lists (`rps_hooks::rps_search`).

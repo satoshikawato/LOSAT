@@ -677,6 +677,9 @@ impl<M: TbxScore> XPairPar<M> {
         let lo = h.x_unit_lo(group.q_min);
         let mut b = XPendBatch::new(BATCH);
 
+        let stop = inp.failure.stop();
+        #[cfg(test)]
+        stop.note("scan in slices");
         let seq_ranges = x_unit_seq_ranges(&chunk);
         for slice in &group.slices {
             let sub = &slice.lookup;
@@ -699,6 +702,10 @@ impl<M: TbxScore> XPairPar<M> {
             let mut scan_range: [i32; 3] = [0, seq_ranges[0].0, seq_ranges[0].1 - wordsize];
             // Scan batches until the current subject offset advances past the end bound.
             while scan_range[1] <= scan_range[2] {
+                // A scan call gives at most a few thousand pairs: one look before each.
+                if stop.asked() {
+                    break;
+                }
                 let prev_scan_left = scan_range[1];
                 // Scan the next batch of subject word hits via `scansub` into `offset_pairs`.
                 let hits = slice.scan(

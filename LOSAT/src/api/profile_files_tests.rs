@@ -96,7 +96,7 @@ const DAMAGES: [Damage; 2] = [
 ];
 
 /// The `.aux` file `text` of a BLOSUM62 volume with the matrix BLOSUM45 and the gap costs 14/2.
-fn with_other_scoring(text: &str) -> String {
+pub(in crate::api) fn with_other_scoring(text: &str) -> String {
     let values = text.strip_prefix("BLOSUM62\n11\n1\n").unwrap();
     format!("BLOSUM45\n14\n2\n{values}")
 }

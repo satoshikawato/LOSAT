@@ -470,6 +470,7 @@ mod par_tests {
                     redos += 1;
                     job_match(&cases, lists, heaps, entry, 0)
                 },
+                crate::utils::stop::Stop::NONE,
             );
             let mut model_heaps: Vec<BlastCompoHeap> = (0..queries)
                 .map(|_| BlastCompoHeap::new(heap_threshold, ECUTOFF))
@@ -581,6 +582,7 @@ mod par_tests {
                 redone.push(entry.ordinal);
                 job_match(&cases, lists, heaps, entry, 0)
             },
+            crate::utils::stop::Stop::NONE,
         )
         .expect("the windows replay without error");
         let mut model_heaps = vec![BlastCompoHeap::new(1, ECUTOFF)];

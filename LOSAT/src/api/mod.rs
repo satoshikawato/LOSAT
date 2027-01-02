@@ -164,10 +164,11 @@
 //!   to its writer and [`run_collect_written`] and [`run_batches_written`] return with the error
 //!   ([`Failed`]); [`run_collect`] and [`run_batches`] return the error alone.
 //! - [`run_batches`] searches one of NCBI's query batches at a time: the host reports progress
-//!   between batches and stops the search by not asking for the next one. Inside a batch only
-//!   the host can stop it, by ending the thread or the process. A run that ends with exit status
-//!   0 and no message in a batch (a database header record that ends before NCBI's read enters
-//!   its elements) ends with that batch: it carries no HSPs and its diagnostics.
+//!   between batches and stops the search by not asking for the next one. Any search call stops
+//!   inside a batch with a [`StopSignal`] ([`Inputs::stop`], and [`Queries::stop`] of a session's
+//!   call), and gives [`Error::Stopped`]. A run that ends with exit status 0 and no message in a
+//!   batch (a database header record that ends before NCBI's read enters its elements) ends with
+//!   that batch: it carries no HSPs and its diagnostics.
 //! - The records are read before the search. [`read_inputs`] reads every query record or fails
 //!   with the reader's error ([`Error::Input`]) before any report. [`read_input_records`] keeps
 //!   the query records read before a reader error and the error ([`QueryEnd`]), and a search of
@@ -245,7 +246,7 @@
 //! - The database of a search before it runs: [`resolve_database`], [`ResolvedDatabase`],
 //!   [`Molecule`]
 //! - The search: [`run_collect`], [`run_collect_written`], [`run`](run()), [`run_to_file`],
-//!   [`run_batches`], [`run_batches_written`]
+//!   [`run_batches`], [`run_batches_written`], [`StopSignal`]
 //! - The session: [`open_session`], [`Session`], [`Queries`]
 //! - The results: [`Outcome`], [`Batches`], [`Batch`], [`Report`], [`HspRecord`], [`Id`],
 //!   [`QueryStats`], [`QueryRounds`], [`QueryMessage`], [`MessageSeverity`], [`Strand`],
@@ -314,6 +315,8 @@ pub use tools::{
     run_rpsbproc, run_segmasker, run_windowmasker,
 };
 pub use view::{QueryHits, SubjectHits};
+// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:347-354
+pub use crate::utils::stop::StopSignal;
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/api/version.hpp:49-57
 /// The version of the engine: what `losat --version` prints after the name.

@@ -140,9 +140,12 @@ fn contexts_linked_apart_give_the_list_of_one_pass() {
                 let expected = x_link_list(link_values(&input));
                 linked_sets += expected.hsps.iter().filter(|h| h.num > 1).count();
                 let label = format!("{contexts} contexts, {count} HSPs");
-                let serial = x_link_list(x_link_by_context(None, &input, link_values));
+                let serial =
+                    x_link_list(x_link_by_context(None, &input, link_values).expect("no stop"));
                 assert_same(&serial, &expected, &format!("{label}, one thread"));
-                let pooled = x_link_list(x_link_by_context(Some(pool), &input, link_values));
+                let pooled = x_link_list(
+                    x_link_by_context(Some(pool), &input, link_values).expect("no stop"),
+                );
                 assert_same(&pooled, &expected, &format!("{label}, pool of 4"));
                 if contexts == 1 {
                     continue;
@@ -153,9 +156,12 @@ fn contexts_linked_apart_give_the_list_of_one_pass() {
                     .collect();
                 let expected = x_link_list(link_values(&twice));
                 let label = format!("{label}, each HSP in contexts 0 and {}", contexts - 1);
-                let serial = x_link_list(x_link_by_context(None, &twice, link_values));
+                let serial =
+                    x_link_list(x_link_by_context(None, &twice, link_values).expect("no stop"));
                 assert_same(&serial, &expected, &format!("{label}, one thread"));
-                let pooled = x_link_list(x_link_by_context(Some(pool), &twice, link_values));
+                let pooled = x_link_list(
+                    x_link_by_context(Some(pool), &twice, link_values).expect("no stop"),
+                );
                 assert_same(&pooled, &expected, &format!("{label}, pool of 4"));
             }
         }

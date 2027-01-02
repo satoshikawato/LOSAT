@@ -1562,8 +1562,9 @@ pub(crate) fn prepare_blosum62_lookup_query_for_word_size(
 /// [`prepare_blosum62_lookup_query_for_word_size`] for another matrix than BLOSUM62 (BLASTP's
 /// compressed table, item SC2b): the contexts' Karlin blocks from the matrix's scores, its score
 /// bounds and its ideal block, as `build_ncbi_lookup_for_profile(.., matrix, word_length)`
-/// prepares them; with a `pool` of more than one thread they are computed on its threads (each
-/// reads only its own context: the same blocks, as `x_prepare_blosum62_lookup_query_in_pool`).
+/// prepares them; with a `pool` they are computed on its threads (each reads only its own context:
+/// the same blocks, as `x_prepare_blosum62_lookup_query_in_pool`), with a look at the stop signal
+/// before each: those left once the caller asked to stop are invalid (a `check` comes after it).
 pub(crate) fn prepare_matrix_lookup_query_for_word_size(
     queries: &[Vec<QueryFrame>],
     word_length: usize,
@@ -1571,15 +1572,14 @@ pub(crate) fn prepare_matrix_lookup_query_for_word_size(
     matrix: ScoringMatrix,
     pool: Option<&crate::utils::threading::SearchPool<'_>>,
 ) -> (Vec<u8>, Vec<(i32, i32)>, Vec<QueryContext>) {
-    let bounds = matrix_score_bounds(matrix);
+    let bounds = if matrix == ScoringMatrix::Blosum62 {
+        (-4, 11)
+    } else {
+        matrix_score_bounds(matrix)
+    };
     let ideal_params = ideal_karlin_params_for_matrix(matrix, bounds);
     let std_comp = compute_std_aa_composition();
-    #[cfg(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    ))]
-    if let Some(pool) = pool.filter(|pool| pool.enabled() && pool.threads() > 1) {
-        use rayon::prelude::*;
+    if let Some(pool) = pool {
         let prepared = x_prepare_lookup_query(
             queries,
             ideal_params,
@@ -1592,14 +1592,35 @@ pub(crate) fn prepare_matrix_lookup_query_for_word_size(
         );
         let mut contexts = prepared.contexts;
         let frames: Vec<&QueryFrame> = queries.iter().flatten().collect();
-        let karlin: Vec<(bool, KarlinParams)> = pool.install(|| {
-            frames
-                .par_iter()
-                .map(|frame| {
+        let stop = pool.stop();
+        let karlin_of = |frame: &QueryFrame| {
+            stop.unit(
+                || (false, KarlinParams::default()),
+                || {
+                    #[cfg(test)]
+                    stop.note("query statistics");
                     x_context_karlin(frame, &std_comp, bounds, matrix, check_ideal, ideal_params)
-                })
-                .collect()
-        });
+                },
+            )
+        };
+        let in_turn = || -> Vec<(bool, KarlinParams)> {
+            frames.iter().map(|frame| karlin_of(frame)).collect()
+        };
+        #[cfg(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        ))]
+        let karlin = if pool.enabled() && pool.threads() > 1 {
+            use rayon::prelude::*;
+            pool.install(|| frames.par_iter().map(|frame| karlin_of(frame)).collect())
+        } else {
+            in_turn()
+        };
+        #[cfg(not(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        )))]
+        let karlin = in_turn();
         assert_eq!(karlin.len(), contexts.len());
         for (context, (is_valid, karlin_params)) in contexts.iter_mut().zip(karlin) {
             context.is_valid = is_valid;
@@ -1607,7 +1628,6 @@ pub(crate) fn prepare_matrix_lookup_query_for_word_size(
         }
         return (prepared.concat_query, prepared.lookup_locations, contexts);
     }
-    let _ = pool;
     let prepared = prepare_lookup_query(
         queries,
         ideal_params,

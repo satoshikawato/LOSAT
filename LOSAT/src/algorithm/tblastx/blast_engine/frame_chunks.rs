@@ -293,6 +293,12 @@ pub(super) fn search_subject_frames<S: TbxScore>(
         // The frame's list joins the subject's (`append_frame_hits`).
         append_frame_hits(combined_ungapped_hits, frame_ungapped_hits);
     } // End of subject frame loop
+
+    // The part lists of a stopped search go no further; the batch ends at the check after the
+    // subject loop.
+    if x_read_failure.stop().asked() {
+        *combined_ungapped_hits = Vec::new();
+    }
 }
 
 /// How the chunks of a subject frame are searched, made per frame by the frame loop under the
@@ -326,7 +332,7 @@ pub(super) struct ChunkDrive {
 /// merge overlap past its list) and would join HSPs across the split (`add_chunk_result`).
 #[derive(Clone, Copy)]
 pub(super) struct HardChunkMerge<'s> {
-    pub(super) failure: &'s crate::algorithm::tblastx::subjects::XReadFailure,
+    pub(super) failure: &'s crate::algorithm::tblastx::subjects::XReadFailure<'s>,
     pub(super) s_idx: usize,
     pub(super) oid: crate::seqdb::Oid,
 }

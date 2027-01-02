@@ -673,6 +673,39 @@ fn a_diverged_archive_ends_in_its_run_alone_where_the_call_fails_before_it() {
     assert_eq!(refused.refused, [None, Some("format 1 alone".to_owned())]);
 }
 
+// A caller's stop in a run alone that a failed call still owes (`ReportOutputs::end_rest_alone`)
+// ends the call as a stop, not with the error before it, and no run is made after it; also where
+// the format of that run fails alone. (`FormatRefusal::check` looks once for each error: the first
+// format's is look 1, the archive's look 2.)
+#[test]
+fn a_stop_in_the_archives_run_alone_of_a_failed_call_ends_the_call() {
+    use crate::utils::stop::{enter, StopSignal, Stopped};
+    let refusal = |_: usize, fails_alone: bool| match fails_alone {
+        true => FormatRefusal::FailsAlone,
+        false => FormatRefusal::FailsCall,
+    };
+    for fails_alone in [false, true] {
+        for (look, stops) in [(0, false), (2, true)] {
+            let _signal = enter(Some(StopSignal::at_look(look)));
+            let (call, result) = scripted_by(
+                &[("6", false), ("11", fails_alone), ("11", false)],
+                &refusal,
+                &[(0, Meets::Run)],
+                &[0, 1],
+                false,
+            );
+            let error = result.expect_err("a failed call");
+            assert_eq!(error.is::<Stopped>(), stops, "{error}");
+            let runs: &[Option<usize>] = match stops {
+                true => &[None, Some(0), Some(1)],
+                false => &[None, Some(0), Some(1), Some(2)],
+            };
+            assert_eq!(call.runs, runs);
+            assert!(!stops || call.refused == [None, None, None]);
+        }
+    }
+}
+
 // A search of a library call of several searches (`api::run`'s searches of its groups, whose
 // formats fail the call at their places in it, `FormatRefusal::FailsCallAt` of `SpanCalls`, since
 // #2221) diverges as a call of one search: a format whose check meets an error of the call's model

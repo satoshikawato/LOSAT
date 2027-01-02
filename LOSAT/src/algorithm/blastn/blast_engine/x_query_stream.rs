@@ -984,7 +984,9 @@ impl State {
         out: &mut (dyn Write + Send),
     ) -> Result<()> {
         debug_assert!(self.chunks.is_empty() && self.current.is_none());
-        let serial = crate::utils::threading::SearchPool::x_serial();
+        let signal = crate::utils::stop::current();
+        let serial =
+            crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::of(&signal));
         while self.next < input_lengths.len() {
             let before = self.next;
             self.read_to(self.next + 1, input_lengths, &serial)?;

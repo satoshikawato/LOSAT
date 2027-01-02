@@ -757,6 +757,7 @@ impl RpsRun<'_> {
         pool: &crate::utils::threading::SearchPool<'_>,
         workers: &RpsWorkers,
     ) -> RpsVolumeResults {
+        let stop = pool.stop();
         let rows = files.rows();
         let offsets = files.offsets();
         let scale = files.aux.scale;
@@ -921,6 +922,7 @@ impl RpsRun<'_> {
                     window: self.window,
                     cutoff: cutoffs.word_cutoff,
                     dropoff: cutoffs.x_dropoff,
+                    stop,
                 },
                 rows,
                 offsets,
@@ -1095,7 +1097,11 @@ impl RpsRun<'_> {
                 if range >= ranges {
                     return;
                 }
-                if let Some(plan) = plan {
+                // Once the caller asked to stop, a range is taken and left empty (the results are
+                // dropped, `rps_hooks::rps_search`, `rpstblastn::search`).
+                if let Some(plan) = plan.as_ref().filter(|_| !stop.asked()) {
+                    #[cfg(test)]
+                    stop.note("rps units");
                     // One for each range, with its flag.
                     let past = past_row.as_ref().map(|row| RpsPastRows {
                         row,

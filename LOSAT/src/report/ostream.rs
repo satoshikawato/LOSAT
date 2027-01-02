@@ -3719,6 +3719,10 @@ pub struct NcbiOstream<'a> {
     out: Box<dyn std::io::Write + 'a>,
     /// The report stream that `out` is, written without `out`.
     report: Option<ReportHandle>,
+    /// The signal of a library call that writes to `report`: a write fails once the caller asked
+    /// to stop, as one of `out` does (`utils::stop::StoppingWriter`). The stream itself did not
+    /// fail: it keeps what was written, and its end posts nothing.
+    stop: Option<crate::utils::stop::StopSignal>,
     /// blast_formatter's stream (`formatter`), which takes the regions and flushes in order with
     /// its bytes.
     hold: Option<Box<dyn ReportWrite + 'a>>,
@@ -3730,6 +3734,15 @@ pub struct NcbiOstream<'a> {
 }
 
 impl<'a> NcbiOstream<'a> {
+    /// The report stream that the next write goes to without `out`, or the stop.
+    #[inline]
+    fn report_to_write(&self) -> std::io::Result<Option<&ReportHandle>> {
+        if let Some(signal) = &self.stop {
+            signal.check_write()?;
+        }
+        Ok(self.report.as_ref())
+    }
+
     /// A format's sink opened as its report's stream (`OutputSink::open`): the command line's
     /// `ReportStream` (`OutputSink::Report`) and the same stream of the library's `run_to_file`
     /// (`OutputSink::Out`, `ReportStream::of_library_file`); or the caller's writer as it is,
@@ -3743,9 +3756,12 @@ impl<'a> NcbiOstream<'a> {
         let report = sink.report_handle();
         let file = sink.is_file();
         let out = sink.open()?;
+        // A caller's writer stops by itself (`OutputSink::open`).
+        let stop = report.as_ref().and_then(|_| crate::utils::stop::current());
         Ok(NcbiOstream {
             out,
             report,
+            stop,
             hold: None,
             start: None,
             file,
@@ -3759,6 +3775,7 @@ impl<'a> NcbiOstream<'a> {
         NcbiOstream {
             out: Box::new(stream),
             report: Some(report),
+            stop: None,
             hold: None,
             start: None,
             file: false,
@@ -3773,6 +3790,7 @@ impl<'a> NcbiOstream<'a> {
         NcbiOstream {
             out: Box::new(stream.clone()),
             report: None,
+            stop: None,
             hold: Some(Box::new(stream)),
             start: None,
             file: false,
@@ -3787,7 +3805,7 @@ impl<'a> NcbiOstream<'a> {
     /// for a file, for LOSAT's flush before a post (`flush`: a post on `cerr` flushes NCBI's
     /// standard output).
     pub(crate) fn begin(&mut self, start: Vec<u8>) -> std::io::Result<()> {
-        if let Some(report) = &self.report {
+        if let Some(report) = self.report_to_write()? {
             report.insert(&start)?;
             self.start = Some(Vec::new());
         } else {
@@ -3855,7 +3873,7 @@ impl std::io::Write for NcbiOstream<'_> {
 
     #[inline]
     fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
-        match &self.report {
+        match self.report_to_write()? {
             Some(report) => report.insert(buf),
             None => self.write_out(buf),
         }
@@ -3896,7 +3914,7 @@ impl ReportWrite for NcbiOstream<'_> {
         if let Some(hold) = &mut self.hold {
             return hold.insert_cut_run(report, from, cuts, to);
         }
-        match &self.report {
+        match self.report_to_write()? {
             Some(stream) => lock(&stream.0).insert_cut_run(report, from, cuts, to),
             None => self.write_out(&report[from..to.max(from)]),
         }
@@ -3906,7 +3924,7 @@ impl ReportWrite for NcbiOstream<'_> {
         if let Some(hold) = &mut self.hold {
             return hold.insert_write_ends(report, deltas);
         }
-        match &self.report {
+        match self.report_to_write()? {
             Some(stream) => lock(&stream.0).insert_write_ends(report, deltas),
             None => self.write_out(report),
         }

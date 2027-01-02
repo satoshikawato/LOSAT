@@ -74,6 +74,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
+use crate::utils::stop::Stop;
 use crate::utils::threading::SearchPool;
 
 use super::{BlastpSubjectRef, BlastpSubjectResult, BlastpSubjectScratch, EncodedProtein};
@@ -130,7 +131,8 @@ fn x_cut_runs(lengths: &[usize], parts: usize) -> Vec<Range<usize>> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:166-172
 /// The subjects of one run, `run`, searched with `scratch` into `slots` (the run's slots of the
-/// subject results).
+/// subject results). The run ends where the caller asked to `stop`: the later slots stay empty, for
+/// the caller of `x_search_subject_runs` to drop.
 fn x_search_run<K>(
     scratch: &mut BlastpSubjectScratch,
     run: Range<usize>,
@@ -138,10 +140,15 @@ fn x_search_run<K>(
     subjects: &[EncodedProtein],
     subject_diag_offsets: &[i32],
     process_subject: &K,
+    stop: Stop<'_>,
 ) where
     K: Fn(&mut BlastpSubjectScratch, usize, BlastpSubjectRef<'_>, &mut BlastpSubjectResult) + Sync,
 {
     for (s_idx, slot) in run.clone().zip(slots.iter_mut()) {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1580-1583
+        if stop.asked() {
+            break;
+        }
         let diag_offset = subject_diag_offsets[s_idx];
         if s_idx == run.start {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:87-103
@@ -169,7 +176,8 @@ fn x_search_run<K>(
 
 /// The runs `runs` searched by `workers` tasks of the current rayon pool (one `rayon::scope`),
 /// each with one scratch made by `new_scratch` when it takes its first run, into `subject_results`
-/// (one slot per subject, every slot of a run written by its task).
+/// (one slot per subject, every slot of a run written by its task unless the caller asks to `stop`).
+#[allow(clippy::too_many_arguments)]
 fn x_search_runs<S, K>(
     workers: usize,
     runs: &[Range<usize>],
@@ -178,6 +186,7 @@ fn x_search_runs<S, K>(
     new_scratch: &S,
     process_subject: &K,
     subject_results: &mut [Option<BlastpSubjectResult>],
+    stop: Stop<'_>,
 ) where
     S: Fn() -> BlastpSubjectScratch + Sync,
     K: Fn(&mut BlastpSubjectScratch, usize, BlastpSubjectRef<'_>, &mut BlastpSubjectResult) + Sync,
@@ -215,6 +224,7 @@ fn x_search_runs<S, K>(
                         subjects,
                         subject_diag_offsets,
                         process_subject,
+                        stop,
                     );
                 }
             });
@@ -225,7 +235,8 @@ fn x_search_runs<S, K>(
 // No NCBI counterpart: scheduling of the preliminary loop over the subjects (the cut into runs and
 // their tasks); it changes no value NCBI computes.
 /// EXPERIMENT (LOSAT_X_BPSUBJRUN): the parallel loop of a `-subject` search in runs of
-/// subjects (module header) on `pool`, into `subject_results`.
+/// subjects (module header) on `pool`, into `subject_results`. After a stop of the pool's caller
+/// some of these are empty.
 pub(super) fn x_search_subject_runs<S, K>(
     pool: &SearchPool<'_>,
     subjects: &[EncodedProtein],
@@ -238,6 +249,9 @@ pub(super) fn x_search_subject_runs<S, K>(
     K: Fn(&mut BlastpSubjectScratch, usize, BlastpSubjectRef<'_>, &mut BlastpSubjectResult) + Sync,
 {
     let workers = pool.threads().max(1);
+    let stop = pool.stop();
+    #[cfg(test)]
+    stop.note("subject runs");
     let lengths: Vec<usize> = subjects.iter().map(|subject| subject.aa_len).collect();
     let runs = x_cut_runs(&lengths, workers.saturating_mul(X_PARTS_PER_THREAD));
     pool.install(|| {
@@ -249,6 +263,7 @@ pub(super) fn x_search_subject_runs<S, K>(
             new_scratch,
             process_subject,
             subject_results,
+            stop,
         )
     });
 }

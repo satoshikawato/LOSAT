@@ -140,7 +140,7 @@ pub(super) struct UnitPathArgs<'a> {
     /// PAIRLUT: the batch's lookup table is a stub without entries.
     pub(super) x_pair_lut_is_stub: bool,
     /// The search's failure, where the units' extensions refuse a search (extension/query_batch.rs).
-    pub(super) x_read_failure: &'a XReadFailure,
+    pub(super) x_read_failure: &'a XReadFailure<'a>,
     /// `-subject_besthit` (`x_pair_par::XSubject::subject_besthit`).
     pub(super) subject_besthit: bool,
     /// NCBI's count of the batch's successful initial extensions, where the running application

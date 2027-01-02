@@ -135,6 +135,7 @@ fn reference_groups(sorted: &[UngappedHit], call: &Call<'_>, use_legacy: bool) -
                 call.log_k_by_ctx,
                 &mut pools.lh_helpers,
                 &mut pools.hsp_links,
+                call.linking_params.stop,
             )
         } else {
             link_hsp_group_incremental(
@@ -150,6 +151,7 @@ fn reference_groups(sorted: &[UngappedHit], call: &Call<'_>, use_legacy: bool) -
                 call.log_k_by_ctx,
                 &mut pools.lh_helpers,
                 &mut pools.hsp_links,
+                crate::utils::stop::Stop::NONE,
             )
         };
         ordered.extend(processed);
@@ -307,6 +309,7 @@ fn the_slices_give_the_reference_list_serially_and_on_pools() {
             subject_len_nucl: 300_000,
             gap_decay_rate: 0.5,
             cutoffs: cutoffs[case % cutoffs.len()],
+            stop: crate::utils::stop::Stop::NONE,
         };
         let list = sorted(hits.clone());
         let expected_groups = push_grouping(list.clone()).len();
@@ -411,6 +414,7 @@ fn empty_single_and_one_group_lists() {
         subject_len_nucl: 300_000,
         gap_decay_rate: 0.5,
         cutoffs: fast_test_cutoffs(),
+        stop: crate::utils::stop::Stop::NONE,
     };
     let call = Call {
         params: &params,

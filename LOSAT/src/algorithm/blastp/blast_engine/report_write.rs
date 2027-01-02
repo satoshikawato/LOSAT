@@ -310,14 +310,15 @@ impl RowMasks<'_> {
     /// Lowers the masks `queries` and `subjects` of `rows` (`set_row_masks`), through the other row
     /// of a pair whose rows' Seq-ids match (the query's record and the subject's Seq-align id,
     /// `seqid::relation::RowPairs`). No pair where every hit is shown as its own sequence: a query's
-    /// masks lie on its own rows alone (`PD-LOSAT-NCBI-DEFECTS`).
+    /// masks lie on its own rows alone (`PD-LOSAT-NCBI-DEFECTS`). `Stopped` once the caller of a
+    /// library call asked to stop.
     fn lower(
         &self,
         rows: &mut [PairwiseHit],
         queries: Option<&[Vec<(i32, i32)>]>,
         subjects: [&SubjectRowMasks; 2],
         html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
-    ) {
+    ) -> Result<()> {
         let pairs = match self.args.shows_own_records() {
             true => Default::default(),
             false => crate::seqid::relation::RowPairs::of(
@@ -327,6 +328,7 @@ impl RowMasks<'_> {
             ),
         };
         set_row_masks(rows, queries, subjects, &pairs, html_masks);
+        crate::utils::stop::check()
     }
 
     /// The rows `rows` of the call as the library's records take them: with the lower case of
@@ -350,13 +352,18 @@ impl RowMasks<'_> {
         if queries.is_none() && records.is_empty() && database.is_empty() {
             return Ok(Arc::clone(rows));
         }
-        let mut lowered = Vec::clone(rows);
+        let signal = crate::utils::stop::current();
+        let mut lowered = crate::utils::stop::Stop::of(&signal).parts(
+            rows,
+            crate::utils::stop::LOOK_ROWS,
+            |_, rows| rows.to_vec(),
+        );
         self.lower(
             &mut lowered,
             queries.as_deref(),
             [&records, &database],
             None,
-        );
+        )?;
         Ok(Arc::new(lowered))
     }
 }
@@ -2104,7 +2111,7 @@ pub(super) fn write_pairwise(
                 query_masks.as_deref(),
                 [&lcase_masks, db_subject_masks.as_ref().unwrap_or(&no_masks)],
                 html_masks.as_mut(),
-            );
+            )?;
         }
         // psiblast's rounds: the round's report (`psiblast_round`), without the
         // epilog.
@@ -2272,7 +2279,7 @@ fn write_phi_window(
             if let Some(query_masks) = phi_query_masks.as_deref() {
                 if !rows.is_empty() {
                     let no_masks = Default::default();
-                    row_masks.lower(&mut rows, Some(query_masks), [&no_masks, &no_masks], None);
+                    row_masks.lower(&mut rows, Some(query_masks), [&no_masks, &no_masks], None)?;
                 }
             }
             occurrence_hits.push(rows);

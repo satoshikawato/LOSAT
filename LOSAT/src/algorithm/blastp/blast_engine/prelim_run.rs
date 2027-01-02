@@ -302,6 +302,7 @@ where
         ))]
         blastp_num_threads,
     } = *stage;
+    let stop = blastp_parallel_pool.stop();
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -734,6 +735,10 @@ where
                     subject_results.par_iter_mut().enumerate().for_each_init(
                         new_scratch,
                         |scratch, (s_idx, subject_result_slot)| {
+                            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1580-1583
+                            if stop.asked() {
+                                return;
+                            }
                             scratch.prepare_independent_subject(subject_diag_offsets[s_idx]);
                             let mut subject_result = BlastpSubjectResult::new(s_idx);
                             process_subject(
@@ -747,6 +752,8 @@ where
                     );
                 });
             }
+            // Before the merge: a stopped loop left subjects without a result.
+            stop.check()?;
             let merge_sort_start = blastp_timing_start(timing_enabled);
             match prelim_filter.as_mut() {
                 Some(filter) => merge_blastp_subject_results_filtered(filter, subject_results),
@@ -771,6 +778,10 @@ where
             BlastpSubjectScratch::new(offset_array_size, diag_array_size, window, total_query_span);
         let mut subject_result = BlastpSubjectResult::new(0);
         for s_idx in 0..subjects.len() {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1580-1583
+            if stop.asked() {
+                break;
+            }
             process_subject(
                 &mut scratch,
                 s_idx,
@@ -791,6 +802,10 @@ where
             BlastpSubjectScratch::new(offset_array_size, diag_array_size, window, total_query_span);
         let mut subject_result = BlastpSubjectResult::new(0);
         for s_idx in 0..subjects.len() {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1580-1583
+            if stop.asked() {
+                break;
+            }
             process_subject(
                 &mut scratch,
                 s_idx,
@@ -812,6 +827,7 @@ where
             }
         }
     }
+    stop.check()?;
     Ok(PrelimOutcome {
         rps_gapped_k,
         rps_moved_lengths,

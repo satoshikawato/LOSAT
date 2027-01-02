@@ -238,7 +238,7 @@ fn parallel_records(
     Some(if threads > 1 {
         crate::utils::threading::with_search_pool(threads, "blastn", take).expect("take")
     } else {
-        take(&SearchPool::x_serial()).expect("take")
+        take(&SearchPool::x_serial(crate::utils::stop::Stop::NONE)).expect("take")
     })
 }
 

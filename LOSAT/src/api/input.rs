@@ -989,6 +989,8 @@ pub struct Inputs<'a> {
     /// which the search keeps (`set_id_scope`) where the records are that reading's
     /// (`run::check_inputs`); none for records that left their reading (`Inputs::new`).
     pub(crate) id_scope: Option<&'a std::sync::Arc<crate::seqid::id_scope::IdScope>>,
+    /// The signal with which the caller stops the search (`Inputs::stop`).
+    pub(crate) stop: Option<&'a crate::utils::stop::StopSignal>,
     /// Whether the results carry the values of the description table of each subject
     /// (`Inputs::subject_rows`, `Outcome::subject_row`).
     pub(crate) subject_rows: bool,
@@ -1046,6 +1048,7 @@ impl<'a> Inputs<'a> {
             query_end: None,
             phi_pattern: None,
             id_scope: None,
+            stop: None,
             subject_rows: false,
             query_read: None,
             subject_read: None,
@@ -1072,6 +1075,7 @@ impl<'a> Inputs<'a> {
             query_end: None,
             phi_pattern: None,
             id_scope: None,
+            stop: None,
             subject_rows: false,
             query_read: None,
             subject_read: None,
@@ -1172,6 +1176,7 @@ impl<'a> Inputs<'a> {
             query_end: Some(strategy.query_end()),
             phi_pattern: None,
             id_scope: strategy.id_scope(),
+            stop: None,
             subject_rows: false,
             query_read: None,
             subject_read: None,
@@ -1200,6 +1205,30 @@ impl<'a> Inputs<'a> {
     pub fn phi_pattern(self, pattern: &'a [u8]) -> Self {
         Self {
             phi_pattern: Some(pattern),
+            ..self
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:347-354
+    /// The same inputs, whose search ends with [`Error::Stopped`] once
+    /// `signal` is set, from any thread ([`StopSignal::stop`](super::StopSignal::stop)). The
+    /// engine looks at the signal between its units of work (a subject, a part of a long subject, a
+    /// group of HSPs), between the subjects and between groups of the rows that it reports, and
+    /// where it writes a report; how long it takes to see it depends on the search, and no time is
+    /// promised.
+    ///
+    /// A stopped call gives no result: [`run_collect`](super::run_collect) returns the error alone,
+    /// and [`run_batches`](super::run_batches) the error in place of the batch it was searching,
+    /// after which the iterator ends (the batches before it stand). The writers of
+    /// [`run`](super::run()) and the file of [`run_to_file`](super::run_to_file) keep what was
+    /// written, a report cut at some place. A search that ended before it saw the signal gives its
+    /// whole result.
+    ///
+    /// The signal stays set: a search that starts with it is not run, and a new search takes a new
+    /// signal. The [`Search`] can be used again.
+    pub fn stop(self, signal: &'a crate::utils::stop::StopSignal) -> Self {
+        Self {
+            stop: Some(signal),
             ..self
         }
     }

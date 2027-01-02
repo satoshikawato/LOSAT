@@ -191,12 +191,21 @@ impl super::runtime::BatchResults {
     /// (`SubjectLoc::Interval`), mapped as its Seq-loc mapper maps them
     /// (`HspList::map_subject_alignments`). A later call leaves the lists as they are
     /// (`in_report_order`): the mapper leaves out a first and a last segment with a gap row once
-    /// each, and a sort of the mapped HSPs could order ties otherwise.
+    /// each, and a sort of the mapped HSPs could order ties otherwise. Once the caller of a library
+    /// call asked to stop, the queries that are left stay as they are: a look comes before a report
+    /// is written.
     pub(crate) fn put_in_report_order(&mut self, loc: super::empty_rows::SubjectLoc) {
         if std::mem::replace(&mut self.in_report_order, true) {
             return;
         }
+        let signal = crate::utils::stop::current();
+        let stop = crate::utils::stop::Stop::of(&signal);
         for lists in &mut self.queries {
+            if stop.asked() {
+                return;
+            }
+            #[cfg(test)]
+            stop.note("hit lists");
             for list in lists {
                 list.sort_evalue();
                 if loc == super::empty_rows::SubjectLoc::Interval {

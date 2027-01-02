@@ -330,7 +330,7 @@ fn the_census_gives_the_dense_forms_groups_results_and_order() {
             (vec![(0, 1), (1, 2)], vec![0, 1, 3])
         );
     };
-    check(&SearchPool::x_serial());
+    check(&SearchPool::x_serial(crate::utils::stop::Stop::NONE));
     #[cfg(feature = "parallel")]
     crate::utils::threading::with_search_pool(4, "blastn", |pool| {
         check(pool);
@@ -345,7 +345,11 @@ fn sort_stable_keeps_ties_in_order() {
     let mut want = items.clone();
     want.sort_by_key(|item| item.0);
     let mut serial = items.clone();
-    sort_stable(&SearchPool::x_serial(), &mut serial, |a, b| a.0.cmp(&b.0));
+    sort_stable(
+        &SearchPool::x_serial(crate::utils::stop::Stop::NONE),
+        &mut serial,
+        |a, b| a.0.cmp(&b.0),
+    );
     assert_eq!(serial, want);
     #[cfg(feature = "parallel")]
     crate::utils::threading::with_search_pool(4, "blastn", |pool| {
@@ -392,7 +396,7 @@ fn run_on_a_pool_runs_each_query_once() {
 fn run_gives_every_query_its_own_result() {
     let order = [4u32, 1, 2];
     let serial = run(
-        &SearchPool::x_serial(),
+        &SearchPool::x_serial(crate::utils::stop::Stop::NONE),
         Stage::Traceback,
         &order,
         6,

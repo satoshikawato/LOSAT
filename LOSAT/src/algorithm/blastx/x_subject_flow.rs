@@ -37,6 +37,7 @@ use crate::algorithm::blastx::{
     subjects::Subjects,
 };
 use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::XBuildBoard;
+use crate::utils::stop::Stop;
 use anyhow::Result;
 use std::sync::OnceLock;
 
@@ -271,6 +272,7 @@ fn search_task(
     diagonals: &mut Diagonals,
     xdrop: i32,
     statistics: &SubjectStatistics,
+    stop: Stop<'_>,
 ) -> Task {
     let mut kept = Vec::new();
     let (first, end) = (range.start, range.end);
@@ -283,7 +285,7 @@ fn search_task(
     let subjects = subjects.x_with_block(x_block.as_ref());
     for oid in first..end {
         match compute_subject_any(
-            subjects, batch, params, options, lookup, diagonals, xdrop, oid, statistics,
+            subjects, batch, params, options, lookup, diagonals, xdrop, oid, statistics, stop,
         ) {
             Ok(computed) => {
                 if !computed.is_empty() {
@@ -360,8 +362,11 @@ pub(super) fn run(
     xdrop: i32,
     statistics: &SubjectStatistics,
     leaving: bool,
+    stop: Stop<'_>,
     sink: &mut impl PreliminarySink,
 ) -> Result<()> {
+    #[cfg(test)]
+    stop.note("blastx subject flow");
     let bounds = XTasks::new(k, subjects);
     let tasks = bounds.count();
     // A helper for each task but the first at most: the owner searches a task itself when no helper
@@ -385,7 +390,7 @@ pub(super) fn run(
             Err(error) => return (Vec::new(), Some((range.start, error))),
         };
         search_task(
-            range, subjects, batch, params, options, lookup, table, xdrop, statistics,
+            range, subjects, batch, params, options, lookup, table, xdrop, statistics, stop,
         )
     };
     // Four tasks per thread ahead of the owner: a helper always finds one while the owner hands a
@@ -410,11 +415,10 @@ pub(super) fn run(
             if shadow() {
                 // The owner searches the task again on its own table (one that has seen other
                 // tasks than the helper's), also when it searched the task itself.
-                x_shadow_check(
-                    &kept,
-                    error.as_ref().map(|(oid, _)| *oid),
-                    &compute(task, &mut own),
-                );
+                let again = compute(task, &mut own);
+                // A stop between the two searches is no difference.
+                stop.check()?;
+                x_shadow_check(&kept, error.as_ref().map(|(oid, _)| *oid), &again);
             }
             // `kept` has the task's subjects with something for the sink, all before the one
             // with the error.
@@ -659,8 +663,11 @@ pub(super) fn run_chunks(
     statistics: &SubjectStatistics,
     capped: bool,
     is_split: bool,
+    stop: Stop<'_>,
     sink: &mut impl PreliminarySink,
 ) -> Result<()> {
+    #[cfg(test)]
+    stop.note("blastx chunk flow");
     let bounds = XTasks::new(k, subjects);
     let tasks = bounds.count();
     let total = chunks.len() * tasks;
@@ -696,6 +703,7 @@ pub(super) fn run_chunks(
             table,
             ready.xdrop,
             statistics,
+            stop,
         )
     };
     // Sixteen tasks per thread ahead of this thread (`run` keeps four): a task much slower than
@@ -739,11 +747,9 @@ pub(super) fn run_chunks(
                     None => compute(index, &mut own),
                 };
                 if shadow() {
-                    x_shadow_check(
-                        &kept,
-                        error.as_ref().map(|(oid, _)| *oid),
-                        &compute(index, &mut own),
-                    );
+                    let again = compute(index, &mut own);
+                    stop.check()?;
+                    x_shadow_check(&kept, error.as_ref().map(|(oid, _)| *oid), &again);
                 }
                 // `kept` has the task's subjects with something for the sink, all before the one
                 // with the error.

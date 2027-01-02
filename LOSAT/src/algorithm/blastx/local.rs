@@ -583,6 +583,9 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
     } = match written {
         Ok(hits) => hits,
         Err(error) => {
+            // A stopped call ends here: nothing more is written, and the writers' refusals of it
+            // would hide the stop.
+            crate::utils::stop::check()?;
             // The end of each document that the run still wrote.
             let ended = Err(error);
             for (writer, refusal) in writers.into_inner().iter_mut().zip(&refusals) {
@@ -877,6 +880,8 @@ fn write_run(
         batch_take.note_searched(queries, results, queries_before)?;
         // Every format and the hit list read the lists in the order of the reports.
         report::sort_lists(results, SubjectLoc::of_run(database.is_some()));
+        // A stop leaves some of them unsorted.
+        crate::utils::stop::check()?;
         // rpstblastn: the lines of the batch's RPS search, which the run of every format writes,
         // and those of the scope's first read, below (`native::rps_posts`).
         let (rps_posts, scope_reads) = super::native::rps_posts(
@@ -1221,6 +1226,8 @@ fn write_run(
                     |q_idx| queries[q_idx].bioseq_length(),
                 )
             });
+            let signal = crate::utils::stop::current();
+            let stop = crate::utils::stop::Stop::of(&signal);
             for mut hit in hits.into_iter().flatten() {
                 let q_idx = hit.hit.q_idx as usize;
                 hit.hit.q_idx = u32::try_from(queries_before + q_idx)?;
@@ -1230,6 +1237,9 @@ fn write_run(
                     let place = match subject_places.entry(ordinal) {
                         std::collections::hash_map::Entry::Occupied(place) => *place.get(),
                         std::collections::hash_map::Entry::Vacant(place) => {
+                            stop.check()?;
+                            #[cfg(test)]
+                            stop.note("library subjects");
                             run_subjects.push(library_subject(
                                 run.database.x_seqdb(),
                                 reported.stored_titles()[rank].as_ref(),

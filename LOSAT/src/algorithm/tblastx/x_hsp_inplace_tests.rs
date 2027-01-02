@@ -370,6 +370,7 @@ fn linking_in_place_equals_the_reference_call() {
             subject_len_nucl: 300_000,
             gap_decay_rate: 0.5,
             cutoffs: cutoff_sets[case % cutoff_sets.len()],
+            stop: crate::utils::stop::Stop::NONE,
         };
         for allow_parallel in [false, true] {
             let label = format!(
@@ -534,6 +535,7 @@ fn int4_linking_of_positive_lists_is_link_in_place() {
             subject_len_nucl: 300_000,
             gap_decay_rate: 0.5,
             cutoffs: cutoff_sets[case % cutoff_sets.len()],
+            stop: crate::utils::stop::Stop::NONE,
         };
         for parallel in [false, true] {
             let label = format!("case {case} n {n} parallel {parallel}");
@@ -581,6 +583,7 @@ fn int4_linking_keeps_hsps_of_length_zero_or_less_that_change_nothing() {
             subject_len_nucl: 300_000,
             gap_decay_rate: 0.5,
             cutoffs: cutoff_sets[case % cutoff_sets.len()],
+            stop: crate::utils::stop::Stop::NONE,
         };
         for parallel in [false, true] {
             let label = format!("case {case} n {n} parallel {parallel}");
@@ -626,6 +629,7 @@ fn int4_linking_lets_every_hsp_out_once() {
             subject_len_nucl: 300_000,
             gap_decay_rate: 0.5,
             cutoffs: cutoff_sets[case % cutoff_sets.len()],
+            stop: crate::utils::stop::Stop::NONE,
         };
         let mut serial = one_hit_linking(hits.clone(), &linking, false);
         let pooled = one_hit_linking(hits.clone(), &linking, true);

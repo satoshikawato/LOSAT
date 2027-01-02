@@ -326,7 +326,7 @@ fn a_description_line_shows_the_hits_own_title_where_its_id_gives_another_sequen
 }
 
 /// A codon of the amino acid `residue`.
-fn codon(residue: u8) -> &'static str {
+pub(super) fn codon(residue: u8) -> &'static str {
     match residue {
         b'A' => "GCT",
         b'R' => "CGT",

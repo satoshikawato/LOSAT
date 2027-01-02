@@ -692,6 +692,13 @@ fn a_query_that_two_readings_mark_keeps_its_mark_before_a_refused_query() {
     );
 }
 
+/// `Inputs` stays a value that any thread takes, with a stop signal too.
+#[test]
+fn inputs_are_copied_and_shared_between_threads() {
+    fn takes<T: Copy + Send + Sync + std::panic::UnwindSafe>(_: T) {}
+    takes(Inputs::new(&[], &[]).stop(&crate::api::StopSignal::new()));
+}
+
 // Line LIB-API item search-read: the records of `read_input_records` carry the options of their
 // reading (`ReadOptions`: the program, `-parse_deflines`, and with it the query's `-strand`), each
 // input made of them carries the options of the sides it takes, and `run::check_inputs` refuses a

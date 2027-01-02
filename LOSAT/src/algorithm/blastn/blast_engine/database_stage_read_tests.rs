@@ -521,7 +521,12 @@ fn a_deferred_sequences_unreadable_last_byte_fails_its_block_as_the_whole_read()
     assert_eq!(
         format!(
             "{:#}",
-            x_db_cut::x_one_thread_error(&database, u32::MAX, anyhow::anyhow!("another error"))
+            x_db_cut::x_one_thread_error(
+                &database,
+                u32::MAX,
+                anyhow::anyhow!("another error"),
+                Stop::NONE
+            )
         ),
         expected
     );
@@ -581,7 +586,7 @@ fn a_deferred_sequences_failed_read_is_its_blocks_error_in_ordinal_order() {
         assert_eq!(
             format!(
                 "{:#}",
-                x_db_cut::x_one_thread_error(&database, u32::MAX, cut)
+                x_db_cut::x_one_thread_error(&database, u32::MAX, cut, Stop::NONE)
             ),
             expected
         );
@@ -590,15 +595,30 @@ fn a_deferred_sequences_failed_read_is_its_blocks_error_in_ordinal_order() {
         assert_eq!(
             format!(
                 "{:#}",
-                x_db_cut::x_one_thread_error(&database, u32::MAX, other)
+                x_db_cut::x_one_thread_error(&database, u32::MAX, other, Stop::NONE)
             ),
             later_error
+        );
+        // Nor does it once the caller asked to stop: nothing is read.
+        let signal = Some(crate::utils::stop::StopSignal::new());
+        signal.as_ref().unwrap().stop();
+        let other = anyhow::anyhow!("another error");
+        let stop = Stop::of(&signal);
+        assert_eq!(
+            format!(
+                "{:#}",
+                x_db_cut::x_one_thread_error(&database, u32::MAX, other, stop)
+            ),
+            "another error"
         );
         // A search that ends at the later block does not read it: its own error stands.
         let other = anyhow::anyhow!("another error");
         let end = later.first_ordinal;
         assert_eq!(
-            format!("{:#}", x_db_cut::x_one_thread_error(&database, end, other)),
+            format!(
+                "{:#}",
+                x_db_cut::x_one_thread_error(&database, end, other, Stop::NONE)
+            ),
             "another error"
         );
     }

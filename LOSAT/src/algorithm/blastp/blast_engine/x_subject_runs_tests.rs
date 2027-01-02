@@ -173,6 +173,7 @@ fn search(
             &new_scratch,
             &process_subject,
             &mut results,
+            Stop::NONE,
         )
     });
     let mut seen = seen.into_inner().unwrap();

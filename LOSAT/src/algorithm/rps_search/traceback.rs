@@ -410,6 +410,8 @@ impl RpsTraceback<'_> {
             probabilities: &residue_probabilities(letters),
         };
         let traced = shares.each(lists.len(), |scratch, index| {
+            #[cfg(test)]
+            shares.pool.stop().note("rps traceback");
             self.trace_list(&traced_query, &lists[index], scratch)
         })?;
         // The last list that wrote its K.

@@ -1672,7 +1672,8 @@ fn failed_batch_reads(
 /// engine, an error that has NCBI's report already (the exception of a query split size that
 /// NCBI cannot convert, `split::split_sizes`), or an error of a query batch's search after the
 /// reports of the batches before (`app::ErrorAfterBatchReports`: the failed or endless
-/// Smith-Waterman redo of `-use_sw_tback`, `kappa`), which `search_error_held` unwraps. The one
+/// Smith-Waterman redo of `-use_sw_tback`, `kappa`), which `search_error_held` unwraps, or the
+/// stop of a library call's caller (`Stopped`). The one
 /// list of both callers (`database_search_error`, `local::search_records`).
 pub(super) fn search_error_as_is(error: &anyhow::Error) -> bool {
     error.is::<super::parameters::SearchSpaceOverflow>()
@@ -1683,6 +1684,7 @@ pub(super) fn search_error_as_is(error: &anyhow::Error) -> bool {
         || error.is::<crate::algorithm::common::hard_chunk_scan::ShortChunkSeedRefusal>()
         || error.is::<NativeError>()
         || error.is::<ErrorAfterBatchReports>()
+        || error.is::<crate::utils::stop::Stopped>()
 }
 
 /// An error that ends the run as it is (`search_error_as_is`) as the run reports it: the error
@@ -2290,6 +2292,8 @@ pub(super) fn run_query_batches(
                         None => prepare_lone_unit(queries, options, true),
                     },
                     &|unit: &XUnit, alone: bool, scan_end: &dyn Fn()| {
+                        #[cfg(test)]
+                        pool.stop().note("blastx batch flow");
                         let queries = unit.queries();
                         let large = x_cap.is_some() || alone || unit.places > 1 || x_large(queries);
                         crate::utils::xreach::x_reach!("LOSAT_X_BXBATCH", !large);
@@ -2311,6 +2315,7 @@ pub(super) fn run_query_batches(
                                 options,
                                 unit.take_prep(options, search_subjects)?,
                                 Some(scan_end),
+                                pool.stop(),
                             )
                         }
                     },
@@ -2412,6 +2417,7 @@ pub(super) fn run_query_batches(
                                             options,
                                             unit.take_prep(options, search_subjects)?,
                                             None,
+                                            pool.stop(),
                                         )
                                     };
                                     super::x_timing::run(XRun::WaveBusy, x_t);

@@ -27,6 +27,8 @@ use crate::algorithm::common::database::FetchExcluded;
 use crate::algorithm::tblastx::hit_collector::HitCollector;
 use crate::algorithm::tblastx::subjects::XReadFailure;
 use crate::algorithm::tblastx::x_work_board::{XBoard, XTaker};
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+use crate::utils::stop::Stop;
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -72,24 +74,33 @@ impl<S> WorkerState<S> {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1553-1554
 /// Starts the writer thread of a parallel subject loop: it takes each subject's message from `rx`
-/// until the channel closes and returns the batch's hit lists in report order.
+/// until the channel closes and returns the batch's hit lists in report order. Once the caller of a
+/// library call asked to stop, it takes the messages and drops them.
 #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
 pub(super) fn spawn_writer(
     rx: std::sync::mpsc::Receiver<(usize, Vec<TblastxHsp>)>,
     args: &TblastxArgs,
     query_records: &[FastaRecord],
     sorts_results: bool,
+    stop: Stop<'_>,
 ) -> std::thread::JoinHandle<Vec<TblastxHsp>> {
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:153-166
     // The writer thread is NCBI's collector (tblastx/hit_collector.rs): it takes each
     // subject's message and returns the batch's hit lists in report order after the join,
     // for the one place that writes every output.
     let mut collector = HitCollector::new(args, query_records, sorts_results);
+    let signal = stop.owned();
     std::thread::spawn(move || -> Vec<TblastxHsp> {
+        let stop = Stop::of(&signal);
         while let Ok((s_idx, hits)) = rx.recv() {
+            if stop.asked() {
+                continue;
+            }
+            #[cfg(test)]
+            stop.note("messages");
             collector.push(s_idx, hits);
         }
-        collector.finish()
+        collector.finish(stop)
     })
 }
 
@@ -103,7 +114,7 @@ pub(super) fn spawn_writer(
 /// a subject loop without a writer thread keeps (`local_collector`).
 pub(super) struct SubjectEmit<'a> {
     pub(super) fetch_excluded: Option<&'a FetchExcluded<'a>>,
-    pub(super) x_read_failure: &'a XReadFailure,
+    pub(super) x_read_failure: &'a XReadFailure<'a>,
     pub(super) local_collector: &'a std::sync::Mutex<Option<HitCollector>>,
 }
 

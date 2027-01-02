@@ -21,8 +21,8 @@ use losat::api::{
     run_blastdb_aliastool, run_blastdbcheck, run_blastdbcmd, run_collect, run_collect_written,
     run_convert2blastmask, run_dustmasker, run_makeblastdb, run_makembindex, run_makeprofiledb,
     run_rpsbproc, run_segmasker, run_to_file, run_windowmasker, validate, Error, FastaRecord,
-    HspRecord, Inputs, MessageSeverity, Outcome, Program, QueryMessage, Role, Strand, TableRow,
-    ValueKind, API_OWNED,
+    HspRecord, Inputs, MessageSeverity, Outcome, Program, QueryMessage, Role, StopSignal, Strand,
+    TableRow, ValueKind, API_OWNED,
 };
 
 /// One search: a program, two fixtures of `tests/fasta`, options and the formats to compare.
@@ -1168,6 +1168,40 @@ fn a_caller_stops_between_batches() {
     drop(batches);
     let whole = search_case(case, &copied, &subject_bytes, &["6"]);
     assert_eq!(first.hsps[..], whole.hsps[..first.hsps.len()]);
+}
+
+/// A stop from another thread inside the one query batch of a long search; the same search after it
+/// writes the command line's bytes.
+#[test]
+fn a_caller_stops_inside_a_batch() {
+    let case = Case {
+        program: Program::Tblastx,
+        query: "LC738884.fasta",
+        subject: "LC741431.fasta",
+        options: &["-num_threads", "2"],
+        formats: &["6"],
+    };
+    let (query, subject) = (fixture(case.query), fixture(case.subject));
+    let read = |role, path: &Path| {
+        read_fasta(case.program, role, &std::fs::read(path).unwrap()).expect("records")
+    };
+    let (queries, subjects) = (read(Role::Query, &query), read(Role::Subject, &subject));
+    let search = validate(case.program, case.options).unwrap();
+    let signal = StopSignal::new();
+    let stopped = std::thread::scope(|scope| {
+        let signal = &signal;
+        scope.spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            signal.stop();
+        });
+        let inputs = Inputs::new(&queries, &subjects).stop(signal);
+        run_collect(&search, inputs, case.formats)
+    });
+    assert_eq!(stopped, Err(Error::Stopped));
+    let after = api(&case, &query, &subject, &[]);
+    assert!(!after.hsps.is_empty());
+    let (report, _) = cli(&case, &query, &subject, "6");
+    assert_eq!(after.reports[0].bytes, report);
 }
 
 #[test]

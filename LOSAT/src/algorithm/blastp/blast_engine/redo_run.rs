@@ -689,6 +689,9 @@ where
     // Only immutable query preparation is shared within this search.
     let query_workspace = std::sync::OnceLock::new();
     let pool = blastp_parallel_pool;
+    let stop = pool.stop();
+    #[cfg(test)]
+    stop.note("redo by match");
     let precomputed: Vec<Result<Option<BlastpPostprocessResult>>> = pool.install(|| {
         local_matches
             .par_iter()
@@ -709,6 +712,7 @@ where
                 |(composition_workspace, kappa_gap_scratch, kappa_preliminary_hits),
                  local_match|
                  -> Result<Option<BlastpPostprocessResult>> {
+                    stop.check()?;
                     kappa_preliminary_hits.clear();
                     kappa_preliminary_hits.extend(
                         local_match
@@ -764,6 +768,7 @@ where
     // The expensive redo calculation above runs in NCBI's static-loop
     // spirit, but heap admission is replayed in the original HSP stream
     // order so LOSAT keeps thread-count-independent output.
+    stop.check()?;
     let batch = kappa_query_batches[q_idx].clone();
     for (local_match, postprocessed) in local_matches.iter().zip(precomputed.into_iter()) {
         if local_match.hsps.is_empty() {
@@ -829,6 +834,9 @@ where
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3436-3459
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3429-3459
     let pool = blastp_parallel_pool;
+    let stop = pool.stop();
+    #[cfg(test)]
+    stop.note("redo by query");
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1635-1636,3448-3449
     // Dispatch point: NCBI SEGs the subject range inside the per-match loop (omp for over
     // matches). Here the masked ranges are kept in one store for all queries, as the serial
@@ -902,6 +910,8 @@ where
                     .take(preliminary_hit_list.hsplist_count)
                     .enumerate()
                 {
+                    // A stop ends the call here; it is never an error kept for the replay.
+                    stop.check()?;
                     let s_idx = local_match.oid;
                     kappa_preliminary_hits.clear();
                     kappa_preliminary_hits.extend(
@@ -1556,6 +1566,9 @@ where
     } else {
         &[][..]
     };
+    let stop = blastp_parallel_pool.stop();
+    #[cfg(test)]
+    stop.note("redo at one thread");
 
     for q_idx in 0..kappa_query_batches.len() {
         let batch = kappa_query_batches[q_idx].clone();
@@ -1617,6 +1630,7 @@ where
             .take(preliminary_hit_list.hsplist_count)
             .enumerate()
         {
+            stop.check()?;
             let s_idx = local_match.oid;
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3580-3581
             kappa_preliminary_hits.clear();

@@ -44,14 +44,15 @@ use crate::stats::karlin::evalue_from_raw_score;
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:774-783 (in
 /// `BlastHitSavingParametersNew`)
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1448-1456
-pub(super) fn subject_linking_params(
+pub(super) fn subject_linking_params<'s>(
     sum_stats: bool,
     avg_query_length: i32,
     subject_len_nucl: i64,
     link_db_length_nucl: i64,
     cutoff_score_min: i32,
     linking_params_for_cutoff: &KarlinParams,
-) -> Option<LinkingParams> {
+    stop: crate::utils::stop::Stop<'s>,
+) -> Option<LinkingParams<'s>> {
     sum_stats.then(|| LinkingParams {
         subject_len_nucl,
         gap_decay_rate: BLAST_GAP_DECAY_RATE,
@@ -62,6 +63,7 @@ pub(super) fn subject_linking_params(
             cutoff_score_min,
             linking_params_for_cutoff,
         ),
+        stop,
     })
 }
 
@@ -138,7 +140,7 @@ pub(super) fn subject_frame_bases(s_frames_listed: &[OwnedFrame]) -> [i32; 6] {
 /// frame bases, and whether the calls may use the pool.
 pub(super) struct SubjectLinkArgs<'a> {
     pub(super) linking_params_for_cutoff: &'a KarlinParams,
-    pub(super) linking_params: Option<&'a LinkingParams>,
+    pub(super) linking_params: Option<&'a LinkingParams<'a>>,
     pub(super) contexts_ref: &'a [QueryContext],
     pub(super) subject_frame_bases: &'a [i32],
     /// NCBI Parity: Pass pre-computed length_adjustment and eff_searchsp per context.
@@ -315,7 +317,8 @@ pub(super) struct SubjectStageArgs<'a> {
 /// The first linking call's list sorted by score (when it is not; a list that was not linked,
 /// without sum statistics, keeps its order; a list of the one-hit word finder, `window <= 0`, with
 /// its ends read as NCBI's `Int4`), then reaped by the preliminary E-value, with its stage dumps
-/// and the `[DEBUG PRELIM_REAP]` line of LOSAT_DIAGNOSTICS.
+/// and the `[DEBUG PRELIM_REAP]` line of LOSAT_DIAGNOSTICS. Empty once the search's caller asked to
+/// `stop`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1802-1803 (the sort that ends
 /// `BLAST_LinkHsps`) and c++/src/algo/blast/core/blast_engine.c:643-674
@@ -326,6 +329,7 @@ pub(super) fn sort_and_reap_after_first_link(
     stage: &SubjectStageArgs<'_>,
     window: i32,
     x_lap: &mut XLap<'_>,
+    stop: crate::utils::stop::Stop<'_>,
 ) -> Vec<UngappedHit> {
     let &SubjectStageArgs {
         evalue_threshold,
@@ -393,6 +397,10 @@ pub(super) fn sort_and_reap_after_first_link(
             "after_prelim_evalue_reap_before_reevaluate",
             &prelinked_ungapped_hits,
         );
+    }
+    // The part lists of a stopped search go no further (as at the end of the frame loop).
+    if stop.asked() {
+        return Vec::new();
     }
     prelinked_ungapped_hits
 }

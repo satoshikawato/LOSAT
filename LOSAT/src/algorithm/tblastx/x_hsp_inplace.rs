@@ -289,7 +289,7 @@ pub(super) struct GroupArgs<'a> {
     pub(super) diag_enabled: bool,
     pub(super) params: &'a KarlinParams,
     pub(super) cutoffs: &'a LinkHspCutoffs,
-    pub(super) linking_params: &'a LinkingParams,
+    pub(super) linking_params: &'a LinkingParams<'a>,
     pub(super) query_contexts: &'a [QueryContext],
     pub(super) subject_frame_bases: &'a [i32],
     pub(super) length_adj_per_context: &'a [i64],
@@ -482,6 +482,11 @@ where
     // The reference's `sort_hsps_by_ncbi_link_order(&mut hits, rev_compare_hsps_tbx)`.
     // `allow_parallel` goes to the sort (tblastx/x_link_sort.rs).
     lap.lap(LinkStage::Reset);
+    // The list of a stopped search may be long, and nothing reads it: it is dropped before the
+    // sorts.
+    if linking_params.stop.asked() {
+        return Vec::new();
+    }
     sort_in_place(&mut hits, compare, x_link_sort::Site::First(allow_parallel));
     lap.lap(LinkStage::Sort);
     // No NCBI counterpart: the arrays that the calling thread's steps lend each other go back to the
@@ -520,6 +525,9 @@ where
     // The reference's empty/singleton shortcut, then its final sorts and replay.
     if results.len() <= 1 {
         return results;
+    }
+    if linking_params.stop.asked() {
+        return Vec::new();
     }
     let replayed = replay_in_place(results, &mut lap, allow_parallel);
     if mapped {

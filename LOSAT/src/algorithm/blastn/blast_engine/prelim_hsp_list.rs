@@ -498,8 +498,18 @@ pub(super) fn gapped_score_list(
     // loop, in NCBI order; the other threads of the pool only evaluate values ahead
     // (`utils/xahead.rs`).
     // Process each ungapped hit in score order
+    let stop = batch.parallel_pool.stop();
+    #[cfg(test)]
+    if x_ahead.is_some() {
+        stop.note("gapped ahead");
+    }
     let x_prelim_loop = || {
         for (idx, uh) in ungapped_hits.iter().enumerate() {
+            // No NCBI counterpart: NCBI looks once per chunk (blast_engine.c:571); a chunk of a
+            // long repetitive pair has many hits to extend. The list so far is dropped.
+            if stop.asked() {
+                break;
+            }
             // No NCBI counterpart (scheduling only): an idle thread of the pool ends the loop here;
             // the caller runs the hits left per query (`cut_rest`).
             if idx + 1 < ungapped_hits.len() && ask.now(idx, x_ahead.as_ref()) {

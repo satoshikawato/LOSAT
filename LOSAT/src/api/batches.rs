@@ -38,6 +38,7 @@ use crate::report::blast_xml::XmlStats;
 use crate::report::query_warnings::SearchMessage;
 use crate::report::subject_scores::{SubjectScores, TableRow};
 use crate::report::PairwiseHit;
+use crate::utils::stop::StopSignal;
 
 /// The results of one query batch of a search (`run_batches`).
 #[derive(Debug, Clone, PartialEq)]
@@ -321,25 +322,25 @@ pub struct Batches<'a> {
 /// the sequence itself, not the query, and TBLASTN does not refuse it.
 ///
 /// A caller reports progress between batches (`Batch::query_indices`), and stops the search by not
-/// asking for the next batch. A batch that fails gives its error (`Error::Search`) and ends the
-/// iterator: the batches before it stand, as the reports that the command line has written by
-/// then do. Where a PSSM save of psiblast's or deltablast's run failed and the command line's run
-/// goes on (an `-out_ascii_pssm` file that does not open or write, an `-out_pssm` file that fails
-/// only at its close), the batches go on too, and that error (`Error::Search`, `BLAST failed to
-/// write output`) follows the last one, as the command line ends such a run with exit status 6
-/// after its reports; not where a later batch fails or ends the run without a message, as there. A
-/// caller that stops before the iterator's end does not get it. A batch in which the run ends with
-/// exit status 0 and no message (a database header record that ends before NCBI's read enters its
-/// elements, which NCBI's search programs take as the end of the run) is the last: it has no HSPs
-/// and carries its diagnostics (with the first batch, the run's own), what the command line writes
-/// to its standard error up to that end. A batch is searched by one `run_local` call, each with its
-/// own thread pool of `-num_threads` threads. Of a database, the batches read the one that the call
-/// opened (`api::held`; for its first batch, or for the size of that batch where BLASTN's
-/// application reads the database for it), as the command line's batches read its run's one
-/// opening. They read one taxonomy database too: what NCBI writes once per run about its files (a
-/// wrong magic number, a count that does not fit the size) comes with the first batch that looks a
-/// taxid up, and LOSAT's warning of a `taxdb.btd` shorter than `taxdb.bti` says with the first
-/// batch that looks the last entry's taxid up.
+/// asking for the next batch. A batch that fails gives its error (`Error::Search`, or
+/// `Error::Stopped` where the caller stopped it) and ends the iterator: the batches before it stand,
+/// as the reports that the command line has written by then do. Where a PSSM save of psiblast's or
+/// deltablast's run failed and the command line's run goes on (an `-out_ascii_pssm` file that does
+/// not open or write, an `-out_pssm` file that fails only at its close), the batches go on too, and
+/// that error (`Error::Search`, `BLAST failed to write output`) follows the last one, as the command
+/// line ends such a run with exit status 6 after its reports; not where a later batch fails or ends
+/// the run without a message, as there. A caller that stops before the iterator's end does not get
+/// it. A batch in which the run ends with exit status 0 and no message (a database header record that
+/// ends before NCBI's read enters its elements, which NCBI's search programs take as the end of the
+/// run) is the last: it has no HSPs and carries its diagnostics (with the first batch, the run's
+/// own), what the command line writes to its standard error up to that end. A batch is searched by
+/// one `run_local` call, each with its own thread pool of `-num_threads` threads. Of a database, the
+/// batches read the one that the call opened (`api::held`; for its first batch, or for the size of
+/// that batch where BLASTN's application reads the database for it), as the command line's batches
+/// read its run's one opening. They read one taxonomy database too: what NCBI writes once per run
+/// about its files (a wrong magic number, a count that does not fit the size) comes with the first
+/// batch that looks a taxid up, and LOSAT's warning of a `taxdb.btd` shorter than `taxdb.bti` says
+/// with the first batch that looks the last entry's taxid up.
 ///
 /// What a batch that fails wrote before its error is [`Batches::failed_diagnostics`];
 /// [`run_batches_written`] gives what the call wrote before an error of its start.
@@ -1013,6 +1014,11 @@ impl Batches<'_> {
                 return Err(Error::Search(fault.into()));
             }
         };
+        if inputs.stop.is_some_and(StopSignal::is_stopped) {
+            self.failed_diagnostics = bytes;
+            self.failed_query_messages = in_the_inputs(finished.query_messages, range.start);
+            return Err(Error::Stopped);
+        }
         let mut hsps = finished.hsps;
         if let Some((asked, (writers, rows))) = self.columns.as_mut().zip(column_reports) {
             let cut =

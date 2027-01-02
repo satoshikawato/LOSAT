@@ -1020,7 +1020,12 @@ impl ReportedSubjects {
             let read = || shared::RankReads::Loaded;
             title.check_reported(&database.db, *ordinal, (shown, read), database.program)?;
         }
+        let signal = crate::utils::stop::current();
+        let stop = crate::utils::stop::Stop::of(&signal);
         for (&oid, title) in &listed {
+            stop.check()?;
+            #[cfg(test)]
+            stop.note("reported subjects");
             let ordinal = u32::try_from(oid)?;
             let shown = title.is_some();
             // Whether a report reads the subject: the checks of the reports' reads are its alone;

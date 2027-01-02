@@ -104,8 +104,10 @@ impl OutputSink<'_> {
     // 4 at the prolog, before the search, where every program writes it; otherwise with the report.
     /// Opens the sink for writing the report. A run opens a `File` sink as its `KeptFile`
     /// (`Kept`; every program's run goes through `ReportOutputs::run_records`), never as itself.
+    ///
+    /// In a library call with a signal the writer stops with the search (`StoppingWriter`).
     pub(crate) fn open(&mut self) -> io::Result<Box<dyn Write + '_>> {
-        Ok(match self {
+        let writer: Box<dyn Write + '_> = match self {
             OutputSink::Stdout => Box::new(BufWriter::new(io::stdout())),
             OutputSink::File(_) => {
                 unreachable!("a File sink is opened as its run's KeptFile (run_records)")
@@ -114,6 +116,10 @@ impl OutputSink<'_> {
             OutputSink::Out(out) => Box::new(&mut **out),
             OutputSink::Kept(kept) => Box::new(kept.open()?),
             OutputSink::Report(stream) => Box::new(&mut **stream),
+        };
+        Ok(match crate::utils::stop::current() {
+            Some(signal) => Box::new(crate::utils::stop::StoppingWriter::new(writer, signal)),
+            None => writer,
         })
     }
 
@@ -708,10 +714,15 @@ impl FormatRefusal {
     /// (`api::alone::ArchiveDiverged`) fails alone so too, for `api::alone::joined_ends`. The mark
     /// of an `AloneExact` error is taken off here (`AloneExact::take`): a check gives back or keeps
     /// the error as its writer raised it.
+    ///
+    /// Once the caller of a library call asked to stop, an error ends the call, whatever the
+    /// format's refusal does: it may be a write that the stop failed (`utils::stop::StoppingWriter`),
+    /// which is no error of the format, and no other format is to be written.
     pub(crate) fn check(&mut self, checked: anyhow::Result<()>) -> anyhow::Result<bool> {
         let (checked, own) = match checked {
             Ok(()) => (Ok(()), false),
             Err(error) => {
+                crate::utils::stop::check()?;
                 let (error, own) = AloneExact::take(error);
                 let own = own
                     || matches!(
@@ -2147,6 +2158,8 @@ impl<'a> ReportOutputs<'a> {
     /// posts while it writes the archive come after the error's text on the command line's
     /// standard error (`archive::write_error_archive_after_post`), so they end the error's
     /// message.
+    ///
+    /// A library call that its caller stopped writes no error archive, and makes no file for one.
     pub(crate) fn finish_archive(
         &mut self,
         handle: &crate::report::archive::ArchiveHandle,
@@ -2155,6 +2168,7 @@ impl<'a> ReportOutputs<'a> {
     ) -> anyhow::Result<()> {
         let mut result = self.finish_out(result);
         let _ = self.diagnostics.flush();
+        crate::utils::stop::check()?;
         // Each archive format ends as a run of it alone (`ArchiveHandle::with_archives`), in the
         // order of the formats; a failed write of an error archive is the call's error where the
         // call ended whole, the first in that order.
@@ -2236,24 +2250,26 @@ impl<'a> ReportOutputs<'a> {
         handle: crate::report::archive::ArchiveHandle,
         f: impl FnOnce(&mut ReportOutputs<'_>) -> R,
     ) -> R {
-        let (formats, diagnostics, mut parts) = self.split();
+        let (formats, diagnostics, parts) = self.split();
         let mut tee = crate::report::archive::DiagTee::new(diagnostics, handle);
-        let mut view = parts.view(
-            formats
-                .iter_mut()
-                .map(|format| FormatOutput {
-                    outfmt: format.outfmt,
-                    sink: format.sink.reborrow(),
-                    // Moved into the view and back after `f` (a format that fails alone).
-                    refusal: std::mem::take(&mut format.refusal),
-                })
-                .collect(),
-            &mut tee,
-        );
-        let result = f(&mut view);
-        let refusals = view.into_refusals();
-        FormatOutput::take_back(formats, refusals);
-        result
+        parts.with_diagnostics(formats, &mut tee, f)
+    }
+
+    // No NCBI counterpart: NCBI's applications give the search no callback.
+    /// Runs `f` with the same outputs, whose diagnostics take nothing more once the caller of the
+    /// library call with `signal` asked to stop (`utils::stop::StoppingLines`): what a run says of
+    /// an error, or of loads that the stop cut short, is not said of a stopped call.
+    pub(super) fn with_stopping_diagnostics<R>(
+        &mut self,
+        signal: Option<&crate::utils::stop::StopSignal>,
+        f: impl FnOnce(&mut ReportOutputs<'_>) -> R,
+    ) -> R {
+        let Some(signal) = signal else {
+            return f(self);
+        };
+        let (formats, diagnostics, parts) = self.split();
+        let mut lines = crate::utils::stop::StoppingLines::new(diagnostics, signal.clone());
+        parts.with_diagnostics(formats, &mut lines, f)
     }
 
     /// The outputs as their formats, their diagnostics stream and the rest (`ViewParts`), for a
@@ -2458,6 +2474,32 @@ struct ViewParts<'s, 'a> {
 }
 
 impl ViewParts<'_, '_> {
+    /// Runs `f` with the outputs of `formats`, their diagnostics stream `diagnostics` and these
+    /// parts.
+    fn with_diagnostics<R>(
+        mut self,
+        formats: &mut [FormatOutput<'_>],
+        diagnostics: &mut (dyn Write + Send),
+        f: impl FnOnce(&mut ReportOutputs<'_>) -> R,
+    ) -> R {
+        let mut view = self.view(
+            formats
+                .iter_mut()
+                .map(|format| FormatOutput {
+                    outfmt: format.outfmt,
+                    sink: format.sink.reborrow(),
+                    // Moved into the view and back after `f` (a format that fails alone).
+                    refusal: std::mem::take(&mut format.refusal),
+                })
+                .collect(),
+            diagnostics,
+        );
+        let result = f(&mut view);
+        let refusals = view.into_refusals();
+        FormatOutput::take_back(formats, refusals);
+        result
+    }
+
     /// The outputs seen through `formats` (each format's `-outfmt` text, the sink that the step
     /// writes it through, and its refusal, moved into the view and back after it) and the
     /// diagnostics stream `diagnostics`, with the other fields as they are: the one rebuild of the

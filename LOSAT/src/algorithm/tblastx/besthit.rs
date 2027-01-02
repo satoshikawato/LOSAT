@@ -22,6 +22,7 @@ use super::blast_engine::TblastxHsp;
 use super::hit_collector::TblastxHspList;
 use super::hsp_culling::tblastx_context_lengths;
 use super::report::HitFilters;
+use crate::utils::stop::Stop;
 
 /// The key of an HSP for the lists: its range in its frame (`query.offset`, `query.end` of the
 /// HSP: the frame offsets of `Blast_HSPInit`), folded over `qlen` for a minus frame.
@@ -113,7 +114,14 @@ impl BestHitWriter {
     /// ungapped traceback inserts each list of the stream, read in OID order, into the query's
     /// hit list of `hitlist_size`), 1720-1777 (`BlastHSPStreamTBackClose`, then the filters, the
     /// sort and the prune)
-    pub(super) fn finish(self, filters: &HitFilters<'_>, sorts_results: bool) -> Vec<TblastxHsp> {
+    ///
+    /// Once `stop` was asked the lists that are left stay out (`HitCollector::finish`).
+    pub(super) fn finish(
+        self,
+        filters: &HitFilters<'_>,
+        sorts_results: bool,
+        stop: Stop<'_>,
+    ) -> Vec<TblastxHsp> {
         let Self {
             lists,
             params,
@@ -122,6 +130,9 @@ impl BestHitWriter {
         } = self;
         let mut ordered = Vec::new();
         for (query, kept) in lists.finalize(score_order) {
+            if stop.asked() {
+                return ordered;
+            }
             let prelim = HitList::best_hit_final(kept_lists(kept), hitlist_size);
             let mut lists: Vec<TblastxHspList> = prelim
                 .hsplist_array
@@ -144,6 +155,11 @@ impl BestHitWriter {
             }
             final_list.prune_by_size(hitlist_size);
             for mut list in final_list.hsplist_array {
+                if stop.asked() {
+                    return ordered;
+                }
+                #[cfg(test)]
+                stop.note("hit lists");
                 HitListEntry::sort_by_evalue(&mut list);
                 ordered.append(&mut list.hsps);
             }

@@ -191,6 +191,7 @@ use crate::algorithm::blastx::{
     seed::{BxLookup, Diagonals},
     subjects::Subjects,
 };
+use crate::utils::stop::Stop;
 use anyhow::Result;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -776,6 +777,7 @@ pub(super) fn chunk_subjects_on_pool(
     lookup: &BxLookup,
     xdrop: i32,
     statistics: &SubjectStatistics,
+    stop: Stop<'_>,
 ) -> Result<Vec<(usize, SubjectComputation)>> {
     use rayon::prelude::*;
     // The cap acts only where the workers keep their tables (`unit_cap`, `keeps_tables`).
@@ -804,7 +806,7 @@ pub(super) fn chunk_subjects_on_pool(
             let mut kept = Vec::new();
             for oid in first..end {
                 let computed = compute_subject_any(
-                    subjects, batch, params, options, lookup, table, xdrop, oid, statistics,
+                    subjects, batch, params, options, lookup, table, xdrop, oid, statistics, stop,
                 )?;
                 if !computed.is_empty() {
                     kept.push((oid, computed));

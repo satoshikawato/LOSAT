@@ -5,7 +5,7 @@ use crate::seqdb::volume::AmbiguityRun;
 /// `f` on the pool of a one-thread search (the windows of `x_frames_on_pool` on this thread) and
 /// on a pool of three threads.
 fn on_pools(f: impl Fn(&SearchPool<'_>) + Sync) {
-    f(&SearchPool::x_serial());
+    f(&SearchPool::x_serial(crate::utils::stop::Stop::NONE));
     #[cfg(feature = "parallel")]
     crate::utils::threading::with_search_pool(3, "tblastx", |pool| {
         f(pool);
@@ -395,10 +395,20 @@ fn a_failed_read_of_the_stream_fails_the_batch_at_its_smallest_subject() {
     let subjects = Subjects::Stream(&stream);
     for oid in 0..count {
         let failing = oid == smallest || oid == last;
-        let preliminary =
-            subjects.x_preliminary_frames(oid, &table, 0, &SearchPool::x_serial(), &mut Vec::new());
-        let letters =
-            subjects.x_letter_frames(oid, &table, None, &SearchPool::x_serial(), &mut Vec::new());
+        let preliminary = subjects.x_preliminary_frames(
+            oid,
+            &table,
+            0,
+            &SearchPool::x_serial(crate::utils::stop::Stop::NONE),
+            &mut Vec::new(),
+        );
+        let letters = subjects.x_letter_frames(
+            oid,
+            &table,
+            None,
+            &SearchPool::x_serial(crate::utils::stop::Stop::NONE),
+            &mut Vec::new(),
+        );
         for error in [preliminary.err(), letters.err()] {
             assert_eq!(error.is_some(), failing, "{oid}");
             assert!(error.is_none_or(|error| error.is::<XReadError>()), "{oid}");
@@ -431,7 +441,7 @@ fn a_failed_read_of_the_stream_fails_the_batch_at_its_smallest_subject() {
                         oid,
                         &table,
                         0,
-                        &SearchPool::x_serial(),
+                        &SearchPool::x_serial(crate::utils::stop::Stop::NONE),
                         &mut Vec::new(),
                     ) {
                         Ok(_) => searched.lock().unwrap().push(oid),

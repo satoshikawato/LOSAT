@@ -911,16 +911,19 @@ impl<'a> CallReads<'a> {
     /// after a report whose load ends the run, so LOSAT's refusals of the batch's reads, or of the
     /// posts before NCBI's error, are held (`failed_titled`) and raised where the run reaches the
     /// batch (`take_title_posts`; line RG-XT unit U10, review RV-L2RF1 F1's form). `None` without a
-    /// database. `batch_scope`: the queries of a batch (`range`), which NCBI's scope finds before it
-    /// loads a subject with their id (`named`: `shared::ParsedOf::named`).
+    /// database. `Err`: the caller stopped the call, which goes on with no batch. `batch_scope`: the
+    /// queries of a batch (`range`), which NCBI's scope finds before it loads a subject with their id
+    /// (`named`: `shared::ParsedOf::named`).
     pub(super) fn titles<'g>(
         &self,
         hitlists: &mut [KappaResultHitList],
         range: &std::ops::Range<usize>,
         titles: &mut DatabaseTitles,
         (named, batch_scope): TitleScope<'g>,
-    ) -> Option<anyhow::Error> {
-        let database = self.database?;
+    ) -> Result<Option<anyhow::Error>> {
+        let Some(database) = self.database else {
+            return Ok(None);
+        };
         let fetched = self
             .notes
             .get(&range.start)
@@ -1003,8 +1006,9 @@ impl<'a> CallReads<'a> {
                         .expect("the title loads are not poisoned")
                         .push((range.start, loads));
                 }
-                None
+                Ok(None)
             }
+            Err(error) if error.is::<crate::utils::stop::Stopped>() => Err(error),
             Err(error) => {
                 let (posts, error) =
                     match crate::blastinput::app::ErrorAfterBatchReports::after_seq_aligns(
@@ -1022,7 +1026,7 @@ impl<'a> CallReads<'a> {
                     .failed_titled
                     .lock()
                     .expect("the title posts are not poisoned") = Some((range.start, posts));
-                Some(error)
+                Ok(Some(error))
             }
         }
     }
@@ -2234,7 +2238,12 @@ pub(super) fn reported_subjects(
     // scopes after the first that a subject's checks make.
     let mut scoped: Vec<ScopedSubject> = Vec::new();
     let mut others = Vec::new();
+    let signal = crate::utils::stop::current();
+    let stop = crate::utils::stop::Stop::of(&signal);
     for (rank, &ordinal) in ordinals.iter().enumerate() {
+        stop.check()?;
+        #[cfg(test)]
+        stop.note("reported subjects");
         // The sequence whose letters and length the reports read: the subject's, or its holder's.
         let mut read_ordinal = ordinal;
         let header = titles.get(&ordinal).with_context(|| {
@@ -2552,7 +2561,12 @@ fn reported_letters(
     let mut kept = Vec::new();
     let mut placements = Vec::with_capacity(read_ordinals.len());
     let mut placed = false;
+    let signal = crate::utils::stop::current();
+    let stop = crate::utils::stop::Stop::of(&signal);
     for (rank, (&ordinal, &read_ordinal)) in ordinals.iter().zip(read_ordinals).enumerate() {
+        stop.check()?;
+        #[cfg(test)]
+        stop.note("reported sequences");
         let stored = |ordinal: u32| {
             let SubjectLetters::Packed(stores) = stores else {
                 unreachable!("a -db search holds its sequences")
@@ -2809,6 +2823,8 @@ fn report_loads(
         pairwise_order,
         titled,
     );
+    // A stopped library call's walk is not whole (`HitLoads`).
+    crate::utils::stop::check()?;
     let reported = hitlists.iter().enumerate().flat_map(|(query, hitlist)| {
         (hitlist.lists().iter())
             .filter(|list| !list.hsps.hsps.is_empty())

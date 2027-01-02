@@ -204,6 +204,7 @@ use crate::core::composition_adjustment::adjust_scores::BlastCompositionWorkspac
 use crate::core::composition_adjustment::smith_waterman_match::{SwBatchStatus, SwRedoFailed};
 use crate::stats::search_space::SearchSpace;
 use crate::stats::{BlastGumbelBlk, KarlinParams};
+use crate::utils::stop::Stop;
 use crate::utils::threading::SearchPool;
 
 use super::blast_engine::{
@@ -1161,6 +1162,11 @@ fn x_redo_one<'t, P, const SW: bool>(
     scratch: &mut XScratch,
     sw_test: impl FnOnce() -> (XSwTest<'t>, Option<&'t SwMatchResume>),
 ) -> XComputed {
+    // Every match of a window has its result, also after the caller asked to stop:
+    // `x_redo_windows` drops the window before its replay.
+    if let Err(stopped) = search.pool.stop().check() {
+        return Err(stopped).into();
+    }
     if SW {
         let (test, resume) = sw_test();
         x_redo_match_sw(
@@ -1297,7 +1303,7 @@ where
         // one-thread loop gives its heaps, it leaves out the matches the test ends on them: those
         // not computed here. A continuation's job (a carried match) resumes past the composition
         // adjustment, which reads none.
-        if !SW || job.start >= window.carried {
+        if (!SW || job.start >= window.carried) && !search.pool.stop().asked() {
             let list = lists[q_idx]
                 .as_ref()
                 .expect("a match's query has its preliminary hit list");
@@ -1758,6 +1764,7 @@ fn x_redo_windows<const SW: bool>(
         &[Option<XComputed>],
     ) -> XWindowResults,
     redo_at_replay: &mut XRedoAtReplay<'_>,
+    stop: Stop<'_>,
 ) -> Result<XCounts> {
     let matches = x_query_matches(
         lists,
@@ -1840,6 +1847,8 @@ fn x_redo_windows<const SW: bool>(
             // The carried results hold the states that the continuations resume from.
             let carried = carry.as_ref().map_or(&[][..], |carry| &carry.results[..]);
             let mut results = compute(lists, heaps, &window, carried);
+            // Before the replay, which would take a stopped match for a failed one.
+            stop.check()?;
             if let Some(par_start) = par_start {
                 counts.par_s += par_start.elapsed().as_secs_f64();
             }
@@ -1991,6 +2000,9 @@ where
     let seg_win = super::kappa::x_bp_seg_win();
     let mut seg_emptied = false;
     let mut lpt_windows = 0;
+    let stop = search.pool.stop();
+    #[cfg(test)]
+    stop.note("redo in windows");
     // The scratch of the redo of a match at its replay (made where one is redone).
     let mut replay_scratch: Option<XScratch> = None;
     let counts = x_redo_windows::<SW>(
@@ -2021,6 +2033,7 @@ where
             });
             x_redo_at_replay::<P, SW>(search, lists, heaps, matched, scratch)
         },
+        stop,
     );
     if seg_win.is_some() {
         crate::utils::xreach::x_reach!("LOSAT_X_BPSEGWIN", seg_emptied);

@@ -317,7 +317,7 @@ pub(super) fn link_preliminary_hsps_on(
     // (`stage_d_linking/x_link_ctx.rs`); a chain never leaves its context, so the values are the
     // same.
     let hsps = if x_link_ctx::x_link_ctx_on() {
-        x_link_ctx::x_link_by_context(pool, input, link_values)
+        x_link_ctx::x_link_by_context(pool, input, link_values)?
     } else {
         link_values(input)
     };

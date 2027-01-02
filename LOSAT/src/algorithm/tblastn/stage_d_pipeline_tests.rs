@@ -3463,6 +3463,77 @@ fn x_search_batches_side_by_side_gives_each_batch_its_report() {
     }
 }
 
+// No NCBI counterpart: NCBI starts no thread for a query batch. The threads that search the batches
+// on pools of their own run a part of the same library call: they, and the workers of their
+// pools, hold its diagnostic stream and its stop signal.
+#[cfg(feature = "parallel")]
+#[test]
+fn x_batches_on_own_pools_run_for_the_call_that_started_them() {
+    use crate::ncbi_exception::MainDiag;
+    let queries = vec![b"MKVLAAGIVGLLLAQWERTYHHNDCFPSMKTAYIAKQRQISFVKSHFSRQ".to_vec(); 3];
+    let subject: Vec<u8> = (0..3_000usize)
+        .map(|i| b"ACGT"[(i * 7 + i / 3 + i / 11) % 4])
+        .collect();
+    let seg = SegParams::default();
+    let diag = std::sync::Arc::new(MainDiag::new());
+    let started_by = std::thread::current().id();
+    let elsewhere = std::sync::atomic::AtomicUsize::new(0);
+    let profile = |_: std::ops::Range<usize>| {
+        let current = MainDiag::current().expect("the call's stream");
+        assert!(std::sync::Arc::ptr_eq(&current, &diag));
+        assert!(crate::utils::stop::current().is_some());
+        if std::thread::current().id() != started_by {
+            elsewhere.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        LocalStageDProfile {
+            max_intron_length: 0,
+            seg: Some(&seg),
+            soft_masking: false,
+            mask_lowercase: false,
+            genetic_code: 1,
+            expect_value: 10.0,
+            max_target_seqs: 500,
+            query_records: &[],
+            query_repeats: (None, 0),
+            subject_set: Default::default(),
+            engine_positives: false,
+            culling_limit: 0,
+            best_hit: None,
+            subject_besthit: false,
+            pssm: None,
+            fetch_excluded: None,
+            query_cov_hsp_perc: 0.0,
+        }
+    };
+    let search = |signal: &crate::utils::stop::StopSignal| {
+        let _diag = MainDiag::enter(Some(diag.clone()));
+        let _signal = crate::utils::stop::enter(Some(signal.clone()));
+        x_search_batches(
+            &subject_slices(&queries),
+            SubjectLetters::Records(&[&subject]),
+            vec![0..1, 1..2, 2..3],
+            profile,
+            BlastCompoAdjustMode::CompositionMatrixAdjust,
+            true,
+            LocalStageDScoring::default(),
+            4,
+        )
+    };
+    let signal = crate::utils::stop::StopSignal::at_look(0);
+    let searched = search(&signal).unwrap().expect("the batches");
+    assert_eq!(searched.len(), 3);
+    assert!(signal.took().contains_key("batches on own pools"));
+    // Each batch on a thread of its own.
+    assert_eq!(elsewhere.load(std::sync::atomic::Ordering::Relaxed), 3);
+
+    // Set before the search: every batch ends at its first look.
+    let set = crate::utils::stop::StopSignal::new();
+    set.stop();
+    let stopped = search(&set).err().expect("a stopped search");
+    assert!(stopped.is::<crate::utils::stop::Stopped>());
+    assert_eq!(set.looks(), 3);
+}
+
 // EXPERIMENT (LOSAT_X_TBNKEEPFEW): subjects searched by batches side by side or on own pools keep
 // their plans; batches all one after another, or one thread, do not.
 #[cfg(feature = "parallel")]

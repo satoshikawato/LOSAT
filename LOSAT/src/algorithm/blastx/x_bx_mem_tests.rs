@@ -45,7 +45,7 @@ fn capped_units_have_f_tasks_for_each_thread_they_are_left() {
 #[test]
 fn a_wave_holds_its_chunks_until_it_ends() {
     let run = super::XCapRun::default();
-    let pool = crate::utils::threading::SearchPool::x_serial();
+    let pool = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let pool = run.attach(&pool);
     assert!(!super::in_capped_batch(&pool));
     let batch = super::XCappedBatch::enter(&pool);
@@ -67,7 +67,7 @@ fn a_wave_holds_its_chunks_until_it_ends() {
 #[test]
 fn a_batch_searched_whole_is_left_the_threads_of_its_places() {
     let options = crate::algorithm::blastx::stage_c_tests::options();
-    let serial = crate::utils::threading::SearchPool::x_serial();
+    let serial = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     assert_eq!(super::whole_batch_threads(&serial, &options, 40, 10), None);
     crate::utils::threading::with_search_pool(4, "blastx", |pool| {
         // The run's own counts: no capped batch of another test is searched in it.

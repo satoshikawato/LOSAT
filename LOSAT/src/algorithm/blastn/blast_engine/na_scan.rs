@@ -686,6 +686,7 @@ fn scan_words<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
         x.subject_seq_ranges,
         x.subject_masked,
         select_mb_scan_kind(safe_k, scan.scan_step, x.subject_masked),
+        scan.batch.parallel_pool.stop(),
         move |kmer_start, _s_range, current_kmer| {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:193-207
             if DIAGNOSTICS && scan.debug_enabled {

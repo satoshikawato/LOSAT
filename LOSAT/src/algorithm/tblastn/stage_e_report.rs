@@ -2010,6 +2010,8 @@ fn pairwise_hits(
     let mut x_window = Vec::new();
     // The rows' masks, kept from row to row (`query_row_masks`).
     let mut row_masks = crate::report::query_anchored::HspMasks::default();
+    let signal = crate::utils::stop::current();
+    let stop = crate::utils::stop::Stop::of(&signal);
     for (q_idx, hitlist) in hitlists.iter().enumerate() {
         let query = query_records[q_idx].seq();
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1547-1556,1581:
@@ -2023,6 +2025,9 @@ fn pairwise_hits(
             Vec::new()
         };
         for list in hitlist.lists() {
+            stop.check()?;
+            #[cfg(test)]
+            stop.note("rows");
             let oid = usize::try_from(list.oid).context("negative TBLASTN subject OID")?;
             ensure!(
                 oid < subject_records.len(),

@@ -36,6 +36,7 @@ use crate::core::composition_adjustment::compo_scale::PosMatrixInfo;
 use crate::core::link_hsps::{EvenGapLinkParams, LinkContext};
 use crate::stats::search_space::SearchSpace;
 use crate::stats::{BlastGumbelBlk, KarlinParams};
+use crate::utils::stop::Stop;
 
 /// The lookup table of the PSSM and the query's contexts ([`psi_contexts`]): the PSSM's words
 /// over the query's lookup segments, the complement of its masks (`-seg`, `-lcase_masking`; with
@@ -523,6 +524,9 @@ pub(super) fn pssm_prelim(
             run.total_query_span,
         )
     };
+    let stop = pool.stop();
+    #[cfg(test)]
+    stop.note("PSSM");
     let searched = match (database, prelim_filter) {
         // The preliminary stage of a database: blocks of sequences in the order of their ordinal
         // ids (`database::search_blocks`, the deterministic merge of every thread count).
@@ -551,6 +555,9 @@ pub(super) fn pssm_prelim(
             let mut scratch = new_scratch();
             let mut subject_result = BlastpSubjectResult::new(0);
             for (s_idx, subject) in subjects.iter().enumerate() {
+                if stop.asked() {
+                    break;
+                }
                 process_subject(
                     &mut scratch,
                     s_idx,
@@ -573,6 +580,7 @@ pub(super) fn pssm_prelim(
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
     // A refusal of a sequence that NCBI's scan never read does not count (`ScanEnd`).
     let end = searched?.stopped_at;
+    stop.check()?;
     if let Some(end) = end {
         subject_space_overflow.drop_from(end);
     }
@@ -656,6 +664,7 @@ pub(super) fn pssm_traceback(
             link,
             preliminary_hit_lists,
             compact_hit_lists,
+            pool.stop(),
             fetch_excluded,
             fetch_notes,
         )
@@ -870,6 +879,7 @@ fn pssm_redo_sw(
     link: Option<redo1::RedoLink>,
     preliminary_hit_lists: &mut [Option<BlastpHitList>],
     compact_hit_lists: &mut [Option<BlastpHitList<XPrelimHsp>>],
+    stop: Stop<'_>,
     fetch_excluded: &[database::FetchExcludedMatch],
     fetch_notes: &database::FetchNotes<'_>,
 ) -> Result<Vec<Option<BlastpHitList>>> {
@@ -938,7 +948,7 @@ fn pssm_redo_sw(
         },
         redone: &redone,
     }
-    .run(preliminary_hit_lists, compact_hit_lists)
+    .run(preliminary_hit_lists, compact_hit_lists, stop)
 }
 
 /// The warning line of a PSSM query (psiblast `-in_pssm`, and the later rounds of a FASTA query):

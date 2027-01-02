@@ -215,39 +215,48 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
                 let searched = self.search_window(
                     &batches, options, database, &volumes, units, setup, pool, &workers,
                 );
-                replay(
-                    &events,
-                    searched,
-                    &mut |bytes| Ok(diagnostics.borrow_mut().write_all(bytes)?),
-                    &mut |queries| take(&mut **diagnostics.borrow_mut(), queries, processed.get()),
-                    &mut |queries, results| {
-                        // The window's searches are done: the pool is free to format the batch's
-                        // reports.
-                        render(
-                            &mut **diagnostics.borrow_mut(),
-                            queries,
-                            &mut vec![results],
-                            processed.get(),
-                            Some(pool),
-                        )?;
-                        processed.set(processed.get() + queries.len());
-                        Ok(())
-                    },
-                    &mut || {
-                        // What the batch's RPS search wrote before its error.
-                        database
-                            .rps_failed_read_posts()
-                            .write(&mut **diagnostics.borrow_mut(), archive)?;
-                        Ok(())
-                    },
-                )
-                .map_err(|error| match error.downcast::<RpsBatchError>() {
-                    // NCBI's errors of the set-up of the batch (`BLAST engine error`).
-                    Ok(RpsBatchError::Setup(error)) => search_error(error),
-                    Ok(RpsBatchError::Engine(text)) => crate::blastinput::app::engine_error(text),
-                    Err(error) => error,
-                })
-                .inspect_err(|_| failed.set(true))
+                // A stopped window's results are parts: nothing reads them.
+                pool.stop()
+                    .check()
+                    .and_then(|()| {
+                        replay(
+                            &events,
+                            searched,
+                            &mut |bytes| Ok(diagnostics.borrow_mut().write_all(bytes)?),
+                            &mut |queries| {
+                                take(&mut **diagnostics.borrow_mut(), queries, processed.get())
+                            },
+                            &mut |queries, results| {
+                                // The window's searches are done: the pool is free to format the batch's
+                                // reports.
+                                render(
+                                    &mut **diagnostics.borrow_mut(),
+                                    queries,
+                                    &mut vec![results],
+                                    processed.get(),
+                                    Some(pool),
+                                )?;
+                                processed.set(processed.get() + queries.len());
+                                Ok(())
+                            },
+                            &mut || {
+                                // What the batch's RPS search wrote before its error.
+                                database
+                                    .rps_failed_read_posts()
+                                    .write(&mut **diagnostics.borrow_mut(), archive)?;
+                                Ok(())
+                            },
+                        )
+                    })
+                    .map_err(|error| match error.downcast::<RpsBatchError>() {
+                        // NCBI's errors of the set-up of the batch (`BLAST engine error`).
+                        Ok(RpsBatchError::Setup(error)) => search_error(error),
+                        Ok(RpsBatchError::Engine(text)) => {
+                            crate::blastinput::app::engine_error(text)
+                        }
+                        Err(error) => error,
+                    })
+                    .inspect_err(|_| failed.set(true))
             };
             let read_result = read(
                 &mut |queries| {
@@ -439,6 +448,13 @@ impl TranslatedRpsSearch {
             if states.is_empty() {
                 break;
             }
+            // (Also the look after the merge of the volume before. The caller,
+            // `run_query_batches`, drops what a stopped window returns.)
+            if pool.stop().asked() {
+                return outcome;
+            }
+            #[cfg(test)]
+            pool.stop().note("rps volumes");
             let volume = &volumes.volumes[index];
             // The volume's files: the same for every batch, so their error is the first batch's.
             // With composition-based statistics the volume's frequency ratios (`.freq`) open too.
@@ -510,6 +526,11 @@ impl TranslatedRpsSearch {
             let prelim_lengths = units.prelim_lengths(unit, options.effective_search_space);
             let mut prelim_spaces: Option<Vec<i64>> = prelim_lengths.map(|_| Vec::new());
             for batch in 0..states.len() {
+                // (The score blocks of every frame are made here with the first volume, and again with
+                // one of another scoring.)
+                if pool.stop().asked() {
+                    return outcome;
+                }
                 let WindowBatch {
                     prepared,
                     parameters,
@@ -679,6 +700,10 @@ impl TranslatedRpsSearch {
             };
             drop(run);
             drop(masks);
+            // A stopped search's results are parts.
+            if pool.stop().asked() {
+                return outcome;
+            }
             let moved_lengths = traced.moved_lengths();
             // The run's queries of the batches before.
             let mut before = 0;
@@ -747,7 +772,7 @@ impl TranslatedRpsSearch {
                 } else {
                     // A merge that compared a Seq-align without its E-value refuses the batch
                     // after its searches of every volume (`merge_evalue_absent_refusal`).
-                    if merge_volume(&mut state.hit_lists, lists).is_some() {
+                    if merge_volume(&mut state.hit_lists, lists, pool.stop()).is_some() {
                         state.merge_evalue_absent = true;
                     }
                 }
@@ -766,6 +791,10 @@ impl TranslatedRpsSearch {
         // (`merge_evalue_absent_refusal`).
         let db = database.x_seqdb();
         for batch in 0..states.len() {
+            // (Also the look after the last volume's merge.)
+            if pool.stop().asked() {
+                return outcome;
+            }
             if states[batch].merge_evalue_absent {
                 fail(
                     &mut states,
@@ -801,6 +830,9 @@ impl TranslatedRpsSearch {
             }
         }
         for (batch, state) in states.into_iter().enumerate() {
+            if pool.stop().asked() {
+                break;
+            }
             outcome[batch] = Some(Ok(state.results(options.scoring)));
         }
         outcome

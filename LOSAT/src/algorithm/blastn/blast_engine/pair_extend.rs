@@ -151,6 +151,14 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
     scan_pause_ns: &mut u64,
     track_scan_pause: bool,
 ) {
+    // No NCBI counterpart: NCBI looks once per chunk (blast_engine.c:571), and the hits of a chunk
+    // of a long pair take seconds to extend. The scan goes on to its next look
+    // (`run::scan_subject_kmers_in_pieces`) or to its end (a discontiguous table's, and
+    // `x_scan_tiled`), which is short without them.
+    if scan.batch.parallel_pool.stop().asked() {
+        *offset_pairs_len = 0;
+        return;
+    }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:631-775,799-944
     // A window below 0: the one-hit steps of its diagonal table (`neg_window.rs`); for `()` the
     // test is none (`NegSteps::table` is `None`).

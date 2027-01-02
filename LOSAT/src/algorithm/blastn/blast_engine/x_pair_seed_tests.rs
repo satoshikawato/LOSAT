@@ -373,6 +373,7 @@ fn seed_stage_on_strips_equals_one_scan() {
             one_subject_owner: true,
             ranges_can_step_back: false,
             timing: None,
+            stop: crate::utils::stop::Stop::NONE,
         };
         let new_hash = || {
             let mut h = DiagHashTable::new(0);
@@ -391,6 +392,7 @@ fn seed_stage_on_strips_equals_one_scan() {
             &seq_ranges,
             masked,
             kind,
+            crate::utils::stop::Stop::NONE,
             |kmer_start, s_range, kmer| {
                 lookup.for_each_hit(kmer, |q_off_1| {
                     seed_of_pair(&x, q_off_1 as usize - 1, kmer_start, s_range, &mut seeds);

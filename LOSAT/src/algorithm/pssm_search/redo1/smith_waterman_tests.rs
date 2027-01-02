@@ -1004,7 +1004,7 @@ fn psiblast_loop_keeps_the_last_matchs_status() {
             },
             redone: &|_: &[BlastCompoHeap]| Ok(()),
         }
-        .run(&mut preliminary, &mut compact)
+        .run(&mut preliminary, &mut compact, Stop::NONE)
         .map(|lists| {
             lists[0].as_ref().map_or(Vec::new(), |list| {
                 list.hsplist_array.iter().map(|list| list.oid).collect()

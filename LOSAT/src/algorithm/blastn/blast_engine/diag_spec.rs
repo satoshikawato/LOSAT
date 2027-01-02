@@ -214,6 +214,7 @@
 //! chunk is below the offset. What the chunk's own inserts left is the same on every thread.
 
 use super::{DiagHashTable, OffsetPair, DIAGHASH_NUM_BUCKETS};
+use crate::utils::stop::Stop;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -978,14 +979,26 @@ impl OrdinalCheck {
     /// Either way the lengths move past the sequence. `take_back` takes the counts of what does not
     /// stand out of the search's counters: the second scan's, and the first search's when the
     /// sequence is searched again. An error of `search` is returned at once.
+    ///
+    /// Each of the two is a unit of work that begins with a look at `stop`: once the caller asked to
+    /// stop, neither starts, and it is `None` with the lengths where they were. (A first search that a
+    /// stop cut short is never followed by a second scan: this look comes after that one.)
     pub(super) fn search_again<S, R, E>(
         &mut self,
+        stop: Stop<'_>,
         found: Packed,
         state: &mut S,
         table: impl Fn(&mut S) -> &mut DiagHashTable,
         take_back: impl Fn(ChunkCounts),
         mut search: impl FnMut(&mut S) -> Result<R, E>,
     ) -> Result<Option<R>, E> {
+        #[cfg(test)]
+        stop.note("to search again");
+        if stop.asked() {
+            return Ok(None);
+        }
+        #[cfg(test)]
+        stop.note("second scan");
         let first_search = found.counts();
         X_SECOND_SCANS.fetch_add(1, Ordering::Relaxed);
         table(state).begin_verify(self.lengths.clone(), found);
@@ -997,6 +1010,13 @@ impl OrdinalCheck {
             self.lengths = after;
             return Ok(None);
         }
+        #[cfg(test)]
+        stop.note("second scan refused");
+        if stop.asked() {
+            return Ok(None);
+        }
+        #[cfg(test)]
+        stop.note("search again");
         take_back(first_search);
         X_SEARCHED_AGAIN.fetch_add(1, Ordering::Relaxed);
         self.begin_again(table(state));
@@ -1060,7 +1080,9 @@ impl HandedOver {
     /// is (one without letters or left out by the database index, or one shorter than a word that is
     /// not searched) or comes with a later record of its block (`Searched::start`), at the latest
     /// under the block's last ordinal. Not called for
-    /// `HandOver::Later`, for a sequence that could not be read again, nor for any after it.
+    /// `HandOver::Later`, for a sequence that could not be read again, nor for any after it. After a
+    /// stop also for a sequence that was not searched again, with the lengths before it: a worker that
+    /// takes them over meets a look before it searches anything again.
     pub(super) fn done(&self, ordinal: usize) {
         self.next.store(ordinal + 1, Ordering::Release);
     }

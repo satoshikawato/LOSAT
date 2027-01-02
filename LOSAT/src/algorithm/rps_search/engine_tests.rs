@@ -1012,7 +1012,7 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
     let serial = shown(run.search_volume(
         &files,
         &consensus,
-        &crate::utils::threading::SearchPool::x_serial(),
+        &crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE),
         &RpsWorkers::new(1),
     ));
     assert_eq!(serial.len(), 6);
@@ -1162,7 +1162,7 @@ fn a_batchs_cutoff_refusal_comes_before_its_search_errors() {
         let results = run().search_volume(
             &files,
             &consensus,
-            &crate::utils::threading::SearchPool::x_serial(),
+            &crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE),
             &RpsWorkers::new(1),
         );
         let _ = std::fs::remove_dir_all(dir);
@@ -1264,7 +1264,7 @@ fn a_volumes_hit_lists_leave_exact_and_the_worker_keeps_the_array() {
         run.search_volume(
             &files,
             &consensus,
-            &crate::utils::threading::SearchPool::x_serial(),
+            &crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE),
             &workers,
         )
     };
@@ -1409,7 +1409,7 @@ fn a_volumes_refusal_goes_to_the_first_batch_with_a_valid_query() {
         run.search_volume(
             &files,
             &consensus,
-            &crate::utils::threading::SearchPool::x_serial(),
+            &crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE),
             &RpsWorkers::new(1),
         )
         .batches(case.spans)
@@ -1596,7 +1596,7 @@ fn the_bit_scores_read_lambda_as_the_first_e_value_at_the_scale_leaves_it() {
         let mut results = run.search_volume(
             &files,
             &consensus,
-            &crate::utils::threading::SearchPool::x_serial(),
+            &crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE),
             &RpsWorkers::new(1),
         );
         let traced = results.searched.remove(0).expect("searched").unwrap();
@@ -1771,7 +1771,7 @@ fn only_a_batch_with_preliminary_e_values_has_moved_lengths() {
         let results = run.search_volume(
             &files,
             &consensus,
-            &crate::utils::threading::SearchPool::x_serial(),
+            &crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE),
             &RpsWorkers::new(1),
         );
         let moved_lengths = results.moved_lengths();

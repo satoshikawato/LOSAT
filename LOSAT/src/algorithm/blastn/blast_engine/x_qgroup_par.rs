@@ -496,6 +496,8 @@ where
             pool.enabled() && workers > 1,
         );
         if pool.enabled() && workers > 1 {
+            #[cfg(test)]
+            pool.stop().note("query groups");
             let slots: Vec<Mutex<Option<R>>> = order.iter().map(|_| Mutex::new(None)).collect();
             pool.install(|| {
                 x_each_state(order.len(), &new_state, &|state: &mut S, at| {

@@ -49,6 +49,7 @@ use anyhow::Result;
 
 use crate::algorithm::common::database::ScanEnd;
 use crate::seqdb::{BlockLister, BlockRange, SeqDb};
+use crate::utils::stop::Stop;
 use crate::utils::threading::SearchPool;
 
 use super::super::super::hsp::BlastpHspList;
@@ -206,7 +207,8 @@ struct XFound {
 
 /// The tasks of `search_blocks_of` for the blocks of `unit` with the worker's `kit`: each block read
 /// into the kit's buffer (given back to it), its sequences searched, the first from the diagonal
-/// offset `first_diag_offset`. Ends at a block that fails or where the scan stops.
+/// offset `first_diag_offset`. Ends at a block that fails or where the scan stops. A unit in which
+/// the caller asked to `stop` ends there; `search_blocks` drops the results.
 fn x_search_unit<K>(
     db: &SeqDb,
     program: &str,
@@ -214,6 +216,7 @@ fn x_search_unit<K>(
     first_diag_offset: i32,
     kit: &mut XKit,
     process_subject: &K,
+    stop: Stop<'_>,
 ) -> XFound
 where
     K: Fn(&mut BlastpSubjectScratch, usize, BlastpSubjectRef<'_>, &mut BlastpSubjectResult) + Sync,
@@ -232,6 +235,10 @@ where
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
         let (read, stopped) = (block.len(), block.stopped_at_negative());
         for i in 0..block.len() {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1580-1583
+            if stop.asked() {
+                return found;
+            }
             let s_idx = range.first_ordinal as usize + i;
             process_subject(
                 &mut kit.scratch,
@@ -300,7 +307,8 @@ struct XWindow<'a, P> {
     end: ScanEnd,
     /// The first error in ordinal order, once the merge has reached it.
     error: Option<anyhow::Error>,
-    /// The search stopped: an error merged, the scan's stop merged (`end`), or a worker panicked.
+    /// The search stopped: an error merged, the scan's stop merged (`end`), a worker panicked, or
+    /// the caller asked to.
     stopped: bool,
 }
 
@@ -342,7 +350,8 @@ impl<P> Drop for XStopOnPanic<'_, '_, P> {
 /// A worker of `x_search_window`: takes the next block once the window has room for it, searches
 /// it with the worker's kit (made for its first block), and puts its results into its slot,
 /// merging them and the later blocks already ended when it is the oldest block not merged. Ends
-/// when no block is left or the search stopped.
+/// when no block is left or the search stopped, which a worker also does for the caller (`stop`).
+#[allow(clippy::too_many_arguments)]
 fn x_window_worker<S, K, P>(
     db: &SeqDb,
     program: &str,
@@ -351,6 +360,7 @@ fn x_window_worker<S, K, P>(
     shared: &XShared<'_, P>,
     new_scratch: &S,
     process_subject: &K,
+    stop: Stop<'_>,
 ) where
     S: Fn() -> BlastpSubjectScratch,
     K: Fn(&mut BlastpSubjectScratch, usize, BlastpSubjectRef<'_>, &mut BlastpSubjectResult) + Sync,
@@ -372,6 +382,11 @@ fn x_window_worker<S, K, P>(
                 .unwrap_or_else(PoisonError::into_inner);
             continue;
         }
+        if stop.asked() {
+            state.stopped = true;
+            shared.merged.notify_all();
+            return;
+        }
         let first_diag_offset = state.units.take(db, window, block_bytes, &mut unit);
         if unit.is_empty() {
             return;
@@ -383,7 +398,15 @@ fn x_window_worker<S, K, P>(
             scratch: new_scratch(),
             bytes: Vec::new(),
         });
-        let found = x_search_unit(db, program, &unit, first_diag_offset, kit, process_subject);
+        let found = x_search_unit(
+            db,
+            program,
+            &unit,
+            first_diag_offset,
+            kit,
+            process_subject,
+            stop,
+        );
         let bytes = x_kept_bytes(&found);
         state = shared.lock();
         if state.stopped {
@@ -441,6 +464,9 @@ where
     let db = &database.db;
     let program = database.program;
     let workers = pool.threads().max(1);
+    let stop = pool.stop();
+    #[cfg(test)]
+    stop.note("database window");
     let shared = XShared {
         window: Mutex::new(XWindow {
             units: XUnits::new(window, x_sequence_bytes(database), workers),
@@ -471,6 +497,7 @@ where
                             shared,
                             new_scratch,
                             process_subject,
+                            stop,
                         );
                     });
                 }

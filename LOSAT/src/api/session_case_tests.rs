@@ -6,7 +6,8 @@
 use std::sync::Barrier;
 
 use super::*;
-use crate::api::run_makeblastdb;
+use crate::api::local_blast::local_blast_tests::stop_support::{step, watched};
+use crate::api::{run_batches, run_makeblastdb};
 
 /// The records of the file `name` under `tests`, as queries of `program`.
 fn records(program: Program, name: &str) -> Vec<FastaRecord> {
@@ -497,4 +498,191 @@ fn two_sessions_search_at_the_same_time() {
         });
         assert_eq!(counts()[0] - before, 2, "an opening for each session");
     }
+}
+
+// A stop drops its call's result and nothing else: what the open database keeps from call to call
+// (the reads at the formatter, the taxonomy names) never holds a part that a stopped call made.
+/// The first call of a session of each program, stopped at looks spread over the whole call, ends
+/// with `Stopped`, and the call after it is that of the search alone, over the database that the
+/// opening opened. So is the call after batches that were stopped inside the second one.
+#[test]
+fn a_call_after_a_stopped_one_is_as_alone() {
+    let test = "a_call_after_a_stopped_one_is_as_alone";
+    // A run writes this taxonomy database's text once: a stopped call that took it gives it back.
+    let taxdb = tests_path("seqdb/taxdb/bad_magic");
+    if !in_child(module_path!(), test, &[("BLASTDB", text(&taxdb))]) {
+        return;
+    }
+    watched(test, || {
+        for program in PROGRAMS {
+            for threads in ["1", "3"] {
+                let search = validate(program, &["-num_threads", threads]).unwrap();
+                let query = globin_queries(program);
+                stop_first_calls(program, &search, text(&globins(program)), &query);
+            }
+        }
+    });
+}
+
+// The profiles' parts that a stopped call has checked stay checked, and it marks no other one
+// (`rps_search::volumes`).
+/// `a_call_after_a_stopped_one_is_as_alone` of `program`, which searches profiles, with the queries
+/// `query` over the three volumes of a database.
+fn a_call_over_profiles_after_a_stopped_one(program: Program, query: &str, test: &'static str) {
+    if !in_child(module_path!(), test, &[]) {
+        return;
+    }
+    let volumes = profile_files_tests::profile_database("rps_mini3v");
+    let database = volumes.join("rps_mini3v");
+    let query = records(program, query);
+    watched(test, || {
+        for threads in ["1", "3"] {
+            let argv = ["-num_threads", threads, "-evalue", "1000"];
+            let search = validate(program, &argv).unwrap();
+            stop_first_calls(program, &search, text(&database), &query);
+        }
+    });
+}
+
+#[test]
+fn a_call_of_rpsblast_after_a_stopped_one_is_as_alone() {
+    let test = "a_call_of_rpsblast_after_a_stopped_one_is_as_alone";
+    a_call_over_profiles_after_a_stopped_one(Program::Rpsblast, "fasta/rps/mask.faa", test);
+}
+
+#[test]
+fn a_call_of_rpstblastn_after_a_stopped_one_is_as_alone() {
+    let test = "a_call_of_rpstblastn_after_a_stopped_one_is_as_alone";
+    a_call_over_profiles_after_a_stopped_one(Program::Rpstblastn, "fasta/rps/ps15n.fna", test);
+}
+
+/// `a_call_after_a_stopped_one_is_as_alone` of deltablast, whose session also keeps the domain
+/// database that a call opened (`DeltaRun`'s `drop`), whether the call was stopped or not.
+#[test]
+fn a_call_of_deltablast_after_a_stopped_one_is_as_alone() {
+    let test = "a_call_of_deltablast_after_a_stopped_one_is_as_alone";
+    if !in_child(module_path!(), test, &[]) {
+        return;
+    }
+    let database = tests_path("db_search/delta/dbs");
+    let domains = tests_path("db_search/delta/deltatest");
+    let query = records(Program::Deltablast, "db_search/delta/q_two.faa");
+    watched(test, || {
+        for (rounds, threads) in [("1", "1"), ("2", "3")] {
+            let argv = ["-rpsdb", text(&domains), "-num_iterations", rounds];
+            let argv = [&argv[..], &["-show_domain_hits", "-num_threads", threads]].concat();
+            let search = validate(Program::Deltablast, &argv).unwrap();
+            stop_first_calls(Program::Deltablast, &search, text(&database), &query);
+        }
+    });
+}
+
+/// The stops of `a_call_after_a_stopped_one_is_as_alone` for `search` of `program`: `query`
+/// against `database`.
+fn stop_first_calls(program: Program, search: &Search, database: &str, query: &[FastaRecord]) {
+    let case = format!("{search:?}");
+    let inputs = Inputs::database(query, database);
+    let open = || open_session(search, database, &mut Vec::<u8>::new()).unwrap();
+    let whole = run_collect(search, inputs, &FORMATS).unwrap();
+    step();
+    assert!(!whole.hsps.is_empty(), "{case}: hits");
+    if program == Program::Blastp {
+        let written = String::from_utf8_lossy(&whole.diagnostics);
+        assert!(written.contains("wrong magic number"), "{case}: {written}");
+    }
+    // The looks are counted without a session, so that a stopped call is the first of its session
+    // and finds nothing that a whole call left there.
+    let counting = StopSignal::at_look(0);
+    let counted = run_collect(search, inputs.stop(&counting), &FORMATS);
+    step();
+    assert_eq!(counted.as_ref(), Ok(&whole), "{case}: nobody asks");
+    let looks = counting.looks();
+    // What two whole calls open: deltablast's first its domain database, which the session keeps,
+    // and each the report of `-show_domain_hits`.
+    let mut session = open();
+    let [before, _] = counts();
+    for _ in 0..2 {
+        let call = session.run_collect(Queries::new(query), &FORMATS);
+        step();
+        assert_eq!(call.as_ref(), Ok(&whole), "{case}: a whole call");
+    }
+    let openings = counts()[0] - before;
+    drop(session);
+    assert!(
+        openings == 0 || program == Program::Deltablast,
+        "{case}: {openings} openings"
+    );
+    // Every look of a small call, else at most 60 of them, and the first two of each path.
+    let mut at: Vec<_> = (1..=looks).step_by(looks.div_ceil(60)).collect();
+    let took = counting.took();
+    at.extend(took.values().flat_map(|before| [before + 1, before + 2]));
+    at.sort_unstable();
+    at.dedup();
+    let mut stopped = 0;
+    for at in at {
+        let mut session = open();
+        let [opened, _] = counts();
+        let signal = StopSignal::at_look(at);
+        let call = session.run_collect(Queries::new(query).stop(&signal), &FORMATS);
+        step();
+        // The number of looks may differ between two runs of several threads.
+        if signal.is_stopped() {
+            assert_eq!(call, Err(Error::Stopped), "{case}: look {at}");
+            stopped += 1;
+        } else {
+            assert_eq!(call.as_ref(), Ok(&whole), "{case}: no look {at}");
+        }
+        let next = session.run_collect(Queries::new(query), &FORMATS);
+        step();
+        assert_eq!(next.as_ref(), Ok(&whole), "{case}: after look {at}");
+        let opened = counts()[0] - opened;
+        assert!(
+            opened <= openings,
+            "{case}: {opened} openings with a stop at look {at}, {openings} without"
+        );
+    }
+    assert!(stopped > 2, "{case}: {stopped} stops of {looks} looks");
+
+    // Batches of one query each, stopped inside the second.
+    std::env::set_var("BATCH_SIZE", "1");
+    let counting = StopSignal::at_look(0);
+    let mut ends = Vec::new();
+    for batch in run_batches(search, inputs.stop(&counting)).unwrap() {
+        batch.unwrap();
+        step();
+        ends.push(counting.looks());
+    }
+    assert_eq!(ends.len(), query.len(), "{case}: batches");
+    let mut inside = 0;
+    for at in [ends[0] + 2, (ends[0] + ends[1]) / 2] {
+        std::env::set_var("BATCH_SIZE", "1");
+        let mut session = open();
+        let signal = StopSignal::at_look(at);
+        let mut batches = session.batches(Queries::new(query).stop(&signal)).unwrap();
+        let mut whole_batches = 0;
+        let end = loop {
+            let batch = batches.next();
+            step();
+            match batch {
+                Some(Ok(_)) => whole_batches += 1,
+                end => break end,
+            }
+        };
+        if signal.is_stopped() {
+            assert_eq!(end, Some(Err(Error::Stopped)), "{case}: look {at}");
+            assert_eq!(batches.next(), None, "{case}: look {at}");
+            inside += usize::from(whole_batches == 1);
+        }
+        drop(batches);
+        std::env::remove_var("BATCH_SIZE");
+        let next = session.run_collect(Queries::new(query), &FORMATS);
+        step();
+        assert_eq!(
+            next.as_ref(),
+            Ok(&whole),
+            "{case}: after batches, look {at}"
+        );
+    }
+    std::env::remove_var("BATCH_SIZE");
+    assert!(inside > 0, "{case}: a stop inside the second batch");
 }

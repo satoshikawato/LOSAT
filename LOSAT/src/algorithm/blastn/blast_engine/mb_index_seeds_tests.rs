@@ -272,9 +272,10 @@ fn a_new_style_volume_that_does_not_load_ends_the_search_at_its_first_sequence()
             None,
             index.next_search(),
             6,
+            crate::utils::stop::Stop::NONE,
         );
         assert_eq!(seeds.end(), u32::MAX);
-        seeds.search_volumes(&SearchPool::x_serial());
+        seeds.search_volumes(&SearchPool::x_serial(crate::utils::stop::Stop::NONE));
         assert_eq!(seeds.end(), 2);
         let thrown = seeds.failure().expect("volume 1 does not load");
         assert!(thrown.get_msg().starts_with(what));
@@ -350,8 +351,9 @@ fn a_new_style_volume_that_losat_does_not_read_is_refused_where_the_search_reach
             None,
             index.next_search(),
             num_seqs,
+            crate::utils::stop::Stop::NONE,
         );
-        seeds.search_volumes(&SearchPool::x_serial());
+        seeds.search_volumes(&SearchPool::x_serial(crate::utils::stop::Stop::NONE));
         assert_eq!(seeds.end(), end);
         assert!((0..num_seqs).all(|ordinal| !seeds.has_seeds(ordinal)));
         let refusal = seeds.check("BLASTN").err().map(|error| error.to_string());

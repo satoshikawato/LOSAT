@@ -547,7 +547,7 @@ fn next_window_errors(
             &volumes,
             &units,
             setup,
-            &crate::utils::threading::SearchPool::x_serial(),
+            &crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE),
             &RpsWorkers::new(1),
         )
         .into_iter()

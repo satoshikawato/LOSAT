@@ -1779,15 +1779,6 @@ impl DomainRecords {
         &self.ordinals
     }
 
-    /// The domain database and the records, for the PSSMs' reads (`ListedTitles::pssm_holds`);
-    /// `None` for a domain section's records, whose call reads no PSSM.
-    fn for_pssm(domain: Option<&Self>) -> Option<(&database::BlastpDatabase, Vec<(usize, u32)>)> {
-        let domain = domain?;
-        let mut held: Vec<(usize, u32)> = domain.held().collect();
-        held.sort_unstable_by_key(|&(rank, _)| rank);
-        Some((domain.side.as_deref()?.database(), held))
-    }
-
     /// The database whose sequence the reports read for the subject of rank `rank`: the other
     /// loader's where its record is (`has`; the domain database, or `-db` for a domain section,
     /// `next`), else the call's, `call`.
@@ -2644,7 +2635,7 @@ pub(super) fn prefetch_reported_subjects(
                             // A report that ends the run makes no PSSM; a held one makes it before
                             // the next query's arrival, where it ends the run
                             // (`HitLoads::passes`).
-                            let texts = query_pssm_texts(prep, (hit_loads, None), query)?;
+                            let texts = query_pssm_texts(prep, hit_loads, query)?;
                             if let Some(files) =
                                 psiblast_pssms.as_mut().filter(|_| !texts.is_empty())
                             {
@@ -2725,7 +2716,7 @@ pub(super) fn prefetch_reported_subjects(
     );
     let (other_posts, pssm_texts) = other_answers_texts(
         prep,
-        (other_reads.as_ref(), &answers, &walks, domain.as_ref()),
+        (other_reads.as_ref(), &answers, &walks),
         (&report_reads, &|format| {
             (!held_reads).then(|| rows_at(format))
         }),
@@ -2734,8 +2725,7 @@ pub(super) fn prefetch_reported_subjects(
         refusals,
     )?;
     give_round_texts(reports, (&answers, format_plans.len()), &pssm_texts);
-    let answered = (&answers, &walks[..], domain.as_ref());
-    let pssm_messages = file_read_messages(prep, answered, &pssm_texts, refusals)?;
+    let pssm_messages = file_read_messages(prep, (&answers, &walks), &pssm_texts, refusals)?;
     std::mem::forget(on_failure);
     Ok(ReportedPrefetch {
         subject_reads,
@@ -3370,7 +3360,6 @@ type ReportReads<'r> = dyn Fn(usize, ReadsAs, &crate::report::db_subject::HitLoa
 /// texts of the loads of psiblast's PSSMs in that run (`other_answers_texts`), of the
 /// queries whose batch reads one by one there, each after its query's report, as the call's.
 /// `first`: the position of the answer's first format, for which the prefetches load.
-/// `held`: the PSSM's reads that another sequence holds in that run (`ListedTitles::pssm_held`).
 /// `batch_seq_aligns`: the Seq-aligns of a batch; `unchanged`:
 /// `db_subject::unchanged_by_load_throws_outfmts` of the call's formats.
 fn other_answer_prefetch_posts(
@@ -3381,7 +3370,6 @@ fn other_answer_prefetch_posts(
         usize,
         Option<(&ReportReads<'_>, ReadsAs)>,
     ),
-    held: Option<&database::PssmHeld>,
     batch_seq_aligns: &dyn Fn(Range<usize>) -> usize,
     unchanged: bool,
 ) -> Result<(BatchPosts, PssmLoadTexts)> {
@@ -3460,7 +3448,7 @@ fn other_answer_prefetch_posts(
                 }
             }
             // The query's PSSM reads after its report, as the call's.
-            let texts = query_pssm_texts(prep, (walk, held), query)?;
+            let texts = query_pssm_texts(prep, walk, query)?;
             pssm_texts.extend((!texts.is_empty()).then_some((query, texts)));
         }
     }
@@ -3469,13 +3457,10 @@ fn other_answer_prefetch_posts(
 
 /// The texts of the loads of the PSSM that psiblast makes after query `query`'s report, in the run
 /// whose reports load as `walk` does (`ListedTitles::pssm_load_texts`, in the run's state of the
-/// lookups; `held` as there); none where the run ends before it or no load writes a text.
+/// lookups); none where the run ends before it or no load writes a text.
 fn query_pssm_texts(
     prep: &ReportPrep<'_, '_>,
-    (walk, held): (
-        &crate::report::db_subject::HitLoads,
-        Option<&database::PssmHeld>,
-    ),
+    walk: &crate::report::db_subject::HitLoads,
     query: usize,
 ) -> Result<Vec<(u32, Vec<u8>)>> {
     let (Some(titles), Some(database)) = (prep.listed_titles.as_ref(), prep.database) else {
@@ -3484,7 +3469,7 @@ fn query_pssm_texts(
     if !prep.pssm_making.made || !walk.passes(query) {
         return Ok(Vec::new());
     }
-    let mut texts = titles.pssm_load_texts(database, prep.pssm_reads, held, query)?;
+    let mut texts = titles.pssm_load_texts(database, prep.pssm_reads, query)?;
     if texts.iter().all(|(_, text)| text.is_empty()) {
         texts.clear();
     }
@@ -3508,11 +3493,10 @@ type BatchPosts = Vec<(usize, crate::report::diag_log::Posts)>;
 #[allow(clippy::type_complexity)]
 fn other_answers_texts(
     prep: &ReportPrep<'_, '_>,
-    (other, answers, walks, domain): (
+    (other, answers, walks): (
         Option<&OtherCallReads<'_>>,
         &crate::report::db_subject::FormatAnswers,
         &[crate::report::db_subject::HitLoads],
-        Option<&DomainRecords>,
     ),
     (report_reads, rows_at): (
         &ReportReads<'_>,
@@ -3544,11 +3528,9 @@ fn other_answers_texts(
             continue;
         };
         let one_by_one = rows_at(first).map(|rows| (report_reads, (first, rows, of.throw)));
-        let held = answer_pssm_held(prep, (answers, walks, domain), answer)?;
-        let held = held.as_ref().map(|(held, _)| held);
         let reads = (other, &walks[answer], first, one_by_one);
         let posts = database.as_answer_run(answer, || {
-            other_answer_prefetch_posts(prep, reads, held, batch_seq_aligns, unchanged)
+            other_answer_prefetch_posts(prep, reads, batch_seq_aligns, unchanged)
         });
         if let Some((posts, texts)) = posts_or_refusals(refusals, formats_of(answer), posts)? {
             other_posts.push((answer, posts));
@@ -3558,49 +3540,16 @@ fn other_answers_texts(
     Ok((other_posts, pssm_texts))
 }
 
-/// The reads of the call's PSSMs that another sequence holds in the run alone of the formats of
-/// throw answer `answer`, by its walk and batches, with LOSAT's refusal of them
-/// (`ListedTitles::pssm_held`); `None` where the call's PSSMs asked for none of the lead walk's
-/// (`PssmReads::held`).
-fn answer_pssm_held(
-    prep: &ReportPrep<'_, '_>,
-    (answers, walks, domain): (
-        &crate::report::db_subject::FormatAnswers,
-        &[crate::report::db_subject::HitLoads],
-        Option<&DomainRecords>,
-    ),
-    answer: usize,
-) -> Result<Option<(database::PssmHeld, Option<anyhow::Error>)>> {
-    let (Some(titles), Some(database), Some(_)) = (
-        prep.listed_titles.as_ref(),
-        prep.database,
-        prep.pssm_reads.held(),
-    ) else {
-        return Ok(None);
-    };
-    let domain = DomainRecords::for_pssm(domain);
-    let domain = domain.as_ref().map(|(db, held)| (*db, held.as_slice()));
-    let by_other = answers.answers()[answer].by_other;
-    let batches = prep.answer_batches(by_other).batches;
-    let walk = (&walks[answer], domain);
-    titles
-        .pssm_held(database, prep.pssm_reads, walk, batches)
-        .map(Some)
-}
-
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:283-308
 /// The messages of the reads of `-out_pssm`'s PSSMs in the run alone of each throw answer that
-/// has a format that still stays (`ReportedPrefetch::pssm_messages`): the reads that another
-/// sequence holds there (`answer_pssm_held`; one answer's are the PSSMs' own) with that answer's
-/// texts of the loads (`pssm_texts`). Where LOSAT refuses the answer's reads, its formats fail as
-/// their run alone (`posts_or_refusals`). None where the caller has no receivers or the call
+/// has a format that still stays (`ReportedPrefetch::pssm_messages`), with that answer's texts of
+/// the loads (`pssm_texts`). None where the caller has no receivers or the call
 /// makes no PSSM files.
 fn file_read_messages(
     prep: &ReportPrep<'_, '_>,
-    (answers, walks, domain): (
+    (answers, walks): (
         &crate::report::db_subject::FormatAnswers,
         &[crate::report::db_subject::HitLoads],
-        Option<&DomainRecords>,
     ),
     pssm_texts: &[(usize, PssmLoadTexts)],
     refusals: &mut crate::report::query_bioseq::HeldRefusals<'_, '_>,
@@ -3616,24 +3565,13 @@ fn file_read_messages(
         }
         let texts = (pssm_texts.iter()).find(|(of, _)| *of == answer);
         let texts = texts.map_or(&[][..], |(_, texts)| texts);
-        let held = match walks.len() {
-            1 => None,
-            _ => answer_pssm_held(prep, (answers, walks, domain), answer)?,
-        };
-        let messages = match held {
-            Some((_, Some(refusal))) => Err(refusal),
-            held => prep.pssm_making.file_messages(
-                prep.args,
-                prep.database,
-                (
-                    prep.pssm_reads,
-                    held.as_ref().map(|(held, _)| held),
-                    prep.found_queries(),
-                ),
-                &|query| walk.passes(query),
-                texts,
-            ),
-        };
+        let messages = prep.pssm_making.file_messages(
+            prep.args,
+            prep.database,
+            prep.pssm_reads,
+            &|query| walk.passes(query),
+            texts,
+        );
         if let Some(messages) = posts_or_refusals(refusals, formats_of(answer), messages)? {
             by_answer.push((answer, messages));
         }
@@ -4361,16 +4299,9 @@ fn check_call_reports<'r>(
     (database::ShownRecords, AnswerRecords),
     crate::algorithm::common::database::TitleReads,
 )> {
-    // The PSSMs, of the lead walk (the first answer that has a format that still stays: a call's
-    // first format's, or in the later rounds of formats apart, `RoundOutcome::apart`, theirs),
-    // whose reads come after the round's reports (`make_pssms`); a read that LOSAT does not make
-    // as NCBI is refused after the reports' refusals, below.
-    let lead = PssmApart::lead(answers, refusals);
-    let pssm_refusal = make_pssms(
-        prep,
-        (&walks[lead], DomainRecords::for_pssm(domain)),
-        psiblast_pssms,
-    )?;
+    // The PSSMs, of the lead walk: the first answer that has a format that still stays.
+    let lead = lead_answer(answers, refusals);
+    make_pssms(prep, &walks[lead], psiblast_pssms)?;
     let ReportPrep {
         args,
         reports,
@@ -4455,18 +4386,7 @@ fn check_call_reports<'r>(
             check_holder_titles(prep, records, title_reads, (domain, scope_next))?;
         }
     }
-    // The throw answers that still stay and whose next round's PSSM reads other letters than the
-    // lead walk's (`PssmApart`): the PSSM of each set of the same reads for its formats, whose
-    // later rounds search it apart (`RoundOutcome::apart`); where the answer's reads refuse, its
-    // formats fail as that refusal, alone or the call's, in the order of their positions.
-    PssmApart::of(
-        prep,
-        (answers, walks, lead),
-        domain,
-        pssm_refusal.as_ref(),
-        refusals,
-    )?
-    .search_apart(prep, answers, refusals)?;
+    refuse_other_passes(prep, (answers, walks, lead), refusals)?;
     // A call of no format has none that fails alone: the refusal of its PSSM stands.
     let stays =
         format_plans.is_empty() || (0..refusals.len()).any(|format| !refusals.refused(format));
@@ -4591,165 +4511,55 @@ impl AnswerRecords {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:411-451
-/// A throw answer of a library call (`db_subject::FormatAnswers`, after the lead walk's) whose
-/// formats' run makes another next PSSM than the lead walk's run (line RG item X7-2h PR 2, lead
-/// item b2p): NCBI makes the PSSM after the round's reports, reading each included subject by its
-/// Seq-align id in the scope that those reports left, and the walk of an answer whose run loads one
-/// by one (outfmt 8) finds other holders than that of an answer whose run prefetches
-/// (`HitLoads::read_after`). Its reads differ where another sequence answers other reads or other
-/// letters (`held`, `ListedTitles::pssm_held`), where LOSAT refuses other reads (`refusal`, the
-/// answer's own), or where the run passes other reports (`other_passes`, `HitLoads::passes`,
-/// where NCBI makes a query's PSSM).
-struct PssmApart {
-    answer: usize,
-    held: database::PssmHeld,
-    refusal: Option<anyhow::Error>,
-    other_passes: bool,
+/// The lead walk of the call's throw answers `answers`: the first that has a format that `refusals`
+/// has not refused (the call's first format's where none has).
+fn lead_answer(
+    answers: &crate::report::db_subject::FormatAnswers,
+    refusals: &crate::report::query_bioseq::HeldRefusals<'_, '_>,
+) -> usize {
+    use crate::report::query_bioseq::FormatRefusals;
+    (0..refusals.len())
+        .find(|&format| !refusals.refused(format))
+        .map_or(crate::report::db_subject::FormatAnswers::FIRST, |format| {
+            answers.answer_of(format)
+        })
 }
 
-/// The answers of a round's call that are apart from its lead walk (`PssmApart::of`).
-struct PssmAparts(Vec<PssmApart>);
-
-impl PssmApart {
-    /// The lead walk of the call's throw answers `answers`: the first that has a format that
-    /// `refusals` has not refused (the call's first format's where none has).
-    fn lead(
-        answers: &crate::report::db_subject::FormatAnswers,
-        refusals: &crate::report::query_bioseq::HeldRefusals<'_, '_>,
-    ) -> usize {
-        use crate::report::query_bioseq::FormatRefusals;
-        (0..refusals.len())
-            .find(|&format| !refusals.refused(format))
-            .map_or(crate::report::db_subject::FormatAnswers::FIRST, |format| {
-                answers.answer_of(format)
-            })
+/// Refuses the formats of a round's call whose run passes other reports than the lead walk's
+/// (`lead`, `HitLoads::passes`): NCBI makes the next PSSM after a report that the run passes, and a
+/// call has one. Every other format's next PSSM is the lead walk's.
+fn refuse_other_passes(
+    prep: &ReportPrep<'_, '_>,
+    (answers, walks, lead): (
+        &crate::report::db_subject::FormatAnswers,
+        &[crate::report::db_subject::HitLoads],
+        usize,
+    ),
+    refusals: &mut crate::report::query_bioseq::HeldRefusals<'_, '_>,
+) -> Result<()> {
+    use crate::report::query_bioseq::FormatRefusals;
+    if walks.len() == 1
+        || prep.pssm_making.next.is_none()
+        || prep.reports.psi_round.is_none()
+        || prep.listed_titles.is_none()
+    {
+        return Ok(());
     }
-
-    /// The answers of the call's throw answers `answers` (with their walks `walks`, and the domain
-    /// records `domain`) other than the lead walk `lead` that still stay (a format that `refusals` has
-    /// not refused) and whose reads of the round's next PSSM differ from those of the lead walk,
-    /// which made the PSSM with LOSAT's refusal `lead_refusal`, in their order. None where the
-    /// call makes no next PSSM or has one answer: then it compares nothing.
-    fn of(
-        prep: &ReportPrep<'_, '_>,
-        (answers, walks, lead): (
-            &crate::report::db_subject::FormatAnswers,
-            &[crate::report::db_subject::HitLoads],
-            usize,
-        ),
-        domain: Option<&DomainRecords>,
-        lead_refusal: Option<&anyhow::Error>,
-        refusals: &crate::report::query_bioseq::HeldRefusals<'_, '_>,
-    ) -> Result<PssmAparts> {
-        use crate::report::query_bioseq::FormatRefusals;
-        let Some(lead_held) = prep.pssm_reads.held() else {
-            return Ok(PssmAparts(Vec::new()));
-        };
-        if answers.answers().len() == 1
-            || prep.pssm_making.next.is_none()
-            || prep.reports.psi_round.is_none()
-        {
-            return Ok(PssmAparts(Vec::new()));
+    let same = |walk: &crate::report::db_subject::HitLoads| {
+        (0..prep.hit_lists.len()).all(|report| walk.passes(report) == walks[lead].passes(report))
+    };
+    for format in 0..refusals.len() {
+        let answer = answers.answer_of(format);
+        if answer != lead && !refusals.refused(format) && !same(&walks[answer]) {
+            refusals.check(
+                format,
+                Err(anyhow::anyhow!(
+                    "LOSAT's PSIBLAST: this format's run ends at another report than that of the call's first format (its run loads the subjects in other batches), and LOSAT makes the next round's PSSM once per round of a call"
+                )),
+            )?;
         }
-        // The reports that each walk's run passes (where NCBI makes a query's PSSM).
-        let passed = |walk: &crate::report::db_subject::HitLoads| -> Vec<bool> {
-            (0..prep.hit_lists.len())
-                .map(|report| walk.passes(report))
-                .collect()
-        };
-        let lead_passed = passed(&walks[lead]);
-        let lead_text = lead_refusal.map(|error| format!("{error:#}"));
-        let mut apart = Vec::new();
-        for (answer, walk) in walks
-            .iter()
-            .enumerate()
-            .filter(|&(answer, _)| answer != lead)
-        {
-            let stays = (0..refusals.len())
-                .any(|format| answers.answer_of(format) == answer && !refusals.refused(format));
-            if !stays {
-                continue;
-            }
-            let own = answer_pssm_held(prep, (answers, walks, domain), answer)?;
-            let Some((held, refusal)) = own else {
-                continue;
-            };
-            let other_passes = passed(walk) != lead_passed;
-            let same = held == *lead_held
-                && refusal.as_ref().map(|error| format!("{error:#}")) == lead_text
-                && !other_passes;
-            if !same {
-                apart.push(PssmApart {
-                    answer,
-                    held,
-                    refusal,
-                    other_passes,
-                });
-            }
-        }
-        Ok(PssmAparts(apart))
     }
-
-    /// LOSAT's refusal of a format whose run makes another next PSSM than the call's lead walk's
-    /// run, where its own reads refuse nothing and its run passes other reports.
-    fn refusal() -> anyhow::Error {
-        anyhow::anyhow!(
-            "LOSAT's PSIBLAST: the next round's PSSM of this format's run reads the subjects of other reports by their Seq-align ids than that of the call's first format (its run loads the subjects in other batches), and LOSAT searches one PSSM per round of a call"
-        )
-    }
-}
-
-impl PssmAparts {
-    /// The answers apart, each where its run reads: one whose reads refuse fails as that refusal
-    /// (and one whose run passes other reports as LOSAT's, `PssmApart::refusal`), alone or the
-    /// call's, in the order of its formats' positions (`refusals`); the others' formats, by the
-    /// same held reads, get their next PSSM (`PssmMaking::make_apart`), whose later rounds the
-    /// round driver searches apart (`RoundOutcome::apart`). A call of no answer apart pays only
-    /// the comparison.
-    fn search_apart(
-        self,
-        prep: &ReportPrep<'_, '_>,
-        answers: &crate::report::db_subject::FormatAnswers,
-        refusals: &mut crate::report::query_bioseq::HeldRefusals<'_, '_>,
-    ) -> Result<()> {
-        use crate::report::query_bioseq::FormatRefusals;
-        let mut groups: Vec<(database::PssmHeld, Vec<usize>)> = Vec::new();
-        for apart in self.0 {
-            if apart.refusal.is_none() && !apart.other_passes {
-                match groups.iter_mut().find(|(held, _)| *held == apart.held) {
-                    Some((_, members)) => members.push(apart.answer),
-                    None => groups.push((apart.held, vec![apart.answer])),
-                }
-                continue;
-            }
-            let mut own_refusal = apart.refusal;
-            for format in 0..refusals.len() {
-                if answers.answer_of(format) == apart.answer && !refusals.refused(format) {
-                    let error = own_refusal.take().unwrap_or_else(PssmApart::refusal);
-                    refusals.check(format, Err(error))?;
-                }
-            }
-        }
-        let Some(io) = prep.reports.psi_round else {
-            return Ok(());
-        };
-        for (held, members) in groups {
-            let formats = (0..refusals.len())
-                .filter(|&format| {
-                    members.contains(&answers.answer_of(format)) && !refusals.refused(format)
-                })
-                .collect();
-            prep.pssm_making.make_apart(
-                prep.args,
-                (prep.gapped_params, prep.database),
-                prep.ranges,
-                io,
-                (prep.pssm_reads, &held, prep.found_queries()),
-                formats,
-            );
-        }
-        Ok(())
-    }
+    Ok(())
 }
 
 /// What the reports of the `-outfmt` values `read_outfmts` (the call's, or those of some of its
@@ -5049,45 +4859,21 @@ pub(super) fn reads_records_by_rank(format_plans: &[BlastpReport]) -> bool {
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299 (cited at
 // `report_values`: a round's reports, then the PSSM for the next round)
 /// The call's PSSMs (`psi_round::PssmMaking`), made after its walk of the loads `hit_loads`
-/// answered their reads by the subjects' Seq-align ids (`ListedTitles::pssm_holds`, which gives
-/// the reads that another sequence answers its letters): `-out_pssm`'s into `files`. Returns
-/// LOSAT's refusal of a read that it does not make as NCBI, for after the reports' refusals.
+/// told whose reports NCBI's run passes (`HitLoads::passes`), where alone it makes a query's PSSM:
+/// `-out_pssm`'s into `files`.
 fn make_pssms(
     prep: &ReportPrep<'_, '_>,
-    (hit_loads, domain): (
-        &crate::report::db_subject::HitLoads,
-        Option<(&database::BlastpDatabase, Vec<(usize, u32)>)>,
-    ),
+    hit_loads: &crate::report::db_subject::HitLoads,
     files: &mut Option<PssmFiles>,
-) -> Result<Option<anyhow::Error>> {
-    let refusal = match (
-        prep.pssm_making.made,
-        prep.listed_titles.as_ref(),
-        prep.database,
-    ) {
-        (true, Some(titles), Some(database)) => titles.pssm_holds(
-            database,
-            prep.pssm_reads,
-            (
-                hit_loads,
-                domain.as_ref().map(|(db, held)| (*db, held.as_slice())),
-            ),
-            prep.batch_prefetch,
-        )?,
-        _ => None,
-    };
-    // NCBI makes a query's PSSM only where its run passes the query's report
-    // (`HitLoads::passes`).
-    let passes = |query: usize| hit_loads.passes(query);
+) -> Result<()> {
     prep.pssm_making.make(
         prep.args,
         (prep.contexts, prep.gapped_params, prep.database),
         prep.ranges,
         prep.reports.psi_round,
-        (prep.pssm_reads, prep.found_queries(), &passes),
+        (prep.pssm_reads, &|query| hit_loads.passes(query)),
         files,
-    )?;
-    Ok(refusal)
+    )
 }
 
 /// Refuse, before any format of the call is written, what LOSAT does not report as NCBI does:
@@ -7720,9 +7506,7 @@ pub(super) fn report_values<'a>(
     }
     // `-out_pssm`'s PSSM, before it is made (a later query's PSSM error reruns the search without
     // the files, review 2 of line DBID weakbatch H2).
-    // What the PSSMs read by the subjects' Seq-align ids (`-out_pssm`'s and each round's next
-    // one, `ListedTitles::pssm_reads`), refused where one is made: `-out_pssm`'s here, a
-    // round's below.
+    // The reads of the PSSMs (`-out_pssm`'s and each round's next one).
     let pssm_reads = match (
         args.psi_pssm.is_some() || reports.psi_round.is_some(),
         listed_titles.as_ref(),
@@ -7751,9 +7535,6 @@ pub(super) fn report_values<'a>(
         )?,
         _ => database::PssmReads::default(),
     };
-    if args.psi_pssm.is_some() {
-        pssm_reads.check()?;
-    }
     let listed_ordinals = listed_subjects
         .as_ref()
         .zip(database)
@@ -7761,15 +7542,10 @@ pub(super) fn report_values<'a>(
     let parsed = listed_titles
         .as_ref()
         .map_or(&[][..], |titles| titles.parsed.as_slice());
-    // The subjects' keys alone (the inclusion sets and the PSSMs' rows): their letters are read
-    // where the PSSMs are made (`psi_round::PssmMaking::make`).
     let subject_keys = psi_round::SubjectKeys {
         listed_ordinals,
         parsed,
-        records: psi_round::id_records(args, shown_subjects),
         reads: &pssm_reads,
-        held: None,
-        found: psi_round::FoundReads::Keys,
     };
     // The search again of the queries up to a PSSM's stop takes the PSSMs made before it
     // (`BlastpReports::stopped_pssms`), and the Seq-aligns for the messages of their reads in each
@@ -7783,9 +7559,8 @@ pub(super) fn report_values<'a>(
     // the scope that the reports left: the PSSMs are made where the call's walk of the loads has
     // answered those reads (`psi_round::PssmMaking`, `prefetch_reported_subjects`), from the
     // Seq-aligns kept here; their refusals are made here.
-    let psiblast_aligns = (args.psi_pssm.is_some())
-        .then(|| psiblast_pssm_aligns(args, hit_lists, ranges, subject_keys))
-        .transpose()?;
+    let psiblast_aligns =
+        (args.psi_pssm.is_some()).then(|| psiblast_pssm_aligns(args, hit_lists, ranges));
     // psiblast's rounds: the round's outcome (its inclusion set and the next round's PSSM, from
     // the same Seq-aligns), and the subjects of the previous round's set for its two-part table
     // (`psi_round::round_outcome`).
@@ -7797,17 +7572,11 @@ pub(super) fn report_values<'a>(
             ranges,
             contexts,
             gapped_params,
-            subject_keys,
+            (subject_keys, database),
             setup.phi,
         )?,
         None => (None, None),
     };
-    // The PSSM of each round that makes the next round's PSSM (review 1 of line DBID weakbatch,
-    // H1: psiblast_app.cpp:291-309 `ComputePssmForNextIteration`) reads the letters of the
-    // subjects before the cut by their Seq-align ids.
-    if next_aligns.is_some() {
-        pssm_reads.check()?;
-    }
     // Whether this call makes a PSSM: `-out_pssm`'s, or a round's for the next round.
     let pssm_made = args.psi_pssm.is_some() || next_aligns.is_some();
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-248

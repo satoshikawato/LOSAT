@@ -1002,6 +1002,11 @@ impl BlastpDatabase {
 
     /// The opened database: rpsblast reads its volume's path and its profiles' consensus
     /// sequences (`rps_hooks`).
+    /// The program's name in the messages.
+    pub(super) fn program(&self) -> &'static str {
+        self.program
+    }
+
     pub(super) fn seqdb(&self) -> &SeqDb {
         &self.db
     }
@@ -7123,36 +7128,23 @@ impl ListedTitles<'_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
-    /// What psiblast's PSSM reads of its subjects by their Seq-align ids, made from the
-    /// Seq-aligns of `hit_lists` before the formatter's cut to `-max_target_seqs` (PHI-BLAST's
-    /// `phi`: of the first pattern occurrence's result, `PhiCall::pssm_input`, the PSSM's own
-    /// input) (`PssmReads`): NCBI reads the letters of each Seq-align's range by its Seq-align id, also
-    /// for subjects beyond the cut that no report shows, and only of the subjects with a
-    /// Seq-align below `inclusion_ethresh` (`psi_round::included`). Following subjects whose
-    /// Seq-align ids `Match` share a row of the PSSM's multiple alignment, each with the letters
-    /// read by its own id (`psiblast::pssm::input_msa`). A subject's read is what NCBI's scope
-    /// gets by its id (`shared::scope_bioseq`): its own letters, another sequence's, or none;
-    /// LOSAT refuses where it does not read as NCBI (`ParsedSubject::pssm_read`, and another
-    /// holder of the id that the scope can get instead) where a PSSM is made
-    /// (`PssmReads::check`). A subject without parsed Seq-ids is read by its ordinal id
-    /// (`gnl|BL_ORD_ID|n`): its own letters, or where deltablast's scope asks a domain database's
-    /// loader first (`domain`: `-show_domain_hits` with a domain database of its own), the letters
-    /// of the domain sequence that this loader serves for that id (`ListedTitles::domain_shown`,
-    /// `pssm_holds`; probe `nn.it2` of line DBID item dlz fix 2). Where every load of a sequence with a positive taxid
-    /// throws (`shared::TaxdbRun::load_throws`), a read whose load looks such a taxid up
-    /// (`shared::blob_taxids`) gets none, with parsed Seq-ids or without. `prefetch`: whether
-    /// each query's batch prefetches (the round's), which reads them all by their own ids before
-    /// the PSSM; one whose prefetch is off or fails reads them one by one
-    /// (`shared::BatchPrefetch::loads_one_by_one`, `ParsedSubject::pssm_read`'s `one_by_one`).
+    /// The reads of psiblast's PSSMs (`PssmReads`), from the Seq-aligns of `hit_lists` before the
+    /// formatter's cut to `-max_target_seqs` (PHI-BLAST's `phi`: of the first pattern occurrence's
+    /// result, `PhiCall::pssm_input`, the PSSM's own input): a PSSM reads each subject with a
+    /// Seq-align below `inclusion_ethresh` (`psi_round::included`), also one beyond the cut that no
+    /// report shows. Each read is of the subject itself, where NCBI reads what its scope gives for
+    /// the Seq-align id. Where every load of a sequence with a positive taxid throws
+    /// (`shared::TaxdbRun::load_throws`), one with such a taxid (`shared::blob_taxids`) gives no
+    /// letters. `prefetch`: whether each query's batch prefetches (the round's), which reads the
+    /// subjects before the PSSM; one whose prefetch is off or fails reads them one by one
+    /// (`shared::BatchPrefetch::loads_one_by_one`).
     /// `other`: the batches of the call's formats that prefetch by the other answer
     /// (`report_prep::OtherBatches`), whose own run makes the PSSM's loads by them.
     /// `taxids`: whether the batches look the subjects' taxids up (`taxdb.bti` on the search
     /// path); only then, and only for the queries whose batch loads one by one in either, does
-    /// `pssm_load_texts` make the PSSM's loads of a query, from its reads in their order (every
-    /// included subject of its input list, also those beyond the formatter's cut that no report
-    /// shows) and the blobs of the reads that do not load the subject's own, kept here
-    /// (`QueryLoads`, `PssmReads::other_blobs`). `domain`: the reads of the subjects without
-    /// parsed Seq-ids are kept in `PssmReads::order` too (for `domain_reads`).
+    /// `pssm_load_texts` make the PSSM's loads of a query (`PssmReads::loads`). `domain`: the reads
+    /// of the subjects without parsed Seq-ids are kept in `PssmReads::order` too (for
+    /// `domain_reads`).
     pub(super) fn pssm_reads(
         &self,
         database: &BlastpDatabase,
@@ -7180,165 +7172,39 @@ impl ListedTitles<'_> {
         // pattern occurrence's), made only where a read is kept.
         let input = super::phi_hooks::PhiCall::pssm_input(phi, hit_lists);
         let hit_lists = &input[..];
-        // The included subjects with parsed Seq-ids (each subject once: its HSPs follow each
-        // other).
-        let mut read: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
-        // The included subjects without them, where such a load throws.
-        let mut by_ordinal: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
-        // By rank, the letters that the reads of the subjects with parsed Seq-ids take, of every
-        // query (`pssm_subject_end`).
-        let mut ends: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
         for (query, hit_list) in hit_lists.iter().enumerate() {
             let Some(hit_list) = hit_list else {
                 continue;
             };
-            let keep = keeps_loads(query);
-            // Where the query's loads are made, its PSSM's reads in their order: every included
-            // subject of its input list (`QueryLoads`).
             let mut loads = Vec::new();
-            // The PSSM's reads of the query in their order (the call's walk reads them after the
-            // query's report, and NCBI's places may give another sequence for one,
-            // `pssm_holds`), each with the fewest letters from which a read of one of its
-            // included Seq-aligns takes letters (`PssmAlignment::subject_end`), and the letters
-            // that its reads take (`pssm_subject_end`).
             let mut order = Vec::new();
             for hsp_list in pssm_included(hit_list, inclusion_ethresh) {
-                let parsed = self.parsed_subject(hsp_list.oid as usize).is_some();
-                if parsed || domain {
-                    let reach = hsp_list
-                        .hsps
-                        .iter()
-                        .filter(|hsp| super::psi_round::included(hsp.e_value, inclusion_ethresh))
-                        .map(|hsp| {
-                            crate::algorithm::psiblast::pssm::PssmAlignment::of_hsp(hsp, 0)
-                                .subject_end()
-                        })
-                        .min()
-                        .unwrap_or(usize::MAX);
-                    let end = pssm_subject_end(hsp_list);
-                    let rank = hsp_list.oid as usize;
-                    order.push((rank, reach, end));
-                    let read_end = ends.entry(rank).or_insert(0);
-                    *read_end = (*read_end).max(end);
-                    if !parsed {
-                        reads.unparsed.insert(rank);
-                    }
+                let rank = hsp_list.oid as usize;
+                let subject = self.parsed_subject(rank);
+                if subject.is_none() {
+                    reads.unparsed.insert(rank);
                 }
-                if !parsed {
-                    if throws {
-                        by_ordinal.insert(hsp_list.oid as usize);
-                    }
-                } else {
-                    read.insert(hsp_list.oid as usize);
+                if subject.is_some() || domain {
+                    order.push(rank);
                 }
-                if keep {
-                    loads.push(hsp_list.oid);
+                loads.push(hsp_list.oid);
+                let ordinal = self.listed.ordinals[rank];
+                if throws
+                    && !reads.thrown.contains(&rank)
+                    && !shared::blob_taxids(&database.db, ordinal, subject, ordinal, self.program)?
+                        .is_empty()
+                {
+                    reads.thrown.insert(rank);
                 }
             }
-            if keep {
+            if keeps_loads(query) {
                 if reads.loads.len() <= query {
-                    reads.loads.resize_with(query + 1, || None);
+                    reads.loads.resize_with(query + 1, Vec::new);
                 }
-                reads.loads[query] = Some(QueryLoads { ranks: loads });
+                reads.loads[query] = loads;
             }
             if !order.is_empty() {
                 reads.order.push((query, order));
-            }
-        }
-        // The blob that each read of a subject with parsed Seq-ids loads, whose taxids NCBI looks
-        // up there (`pssm_load_texts`), kept where it is not the subject's own.
-        if !read.is_empty() {
-            for rank in read {
-                let Some(subject) = self.parsed_subject(rank) else {
-                    continue;
-                };
-                let ordinal = self.listed.ordinals[rank];
-                if let Some(found) = self.pssm_found_by_scope(&reads, rank) {
-                    // NCBI's scope gives the query's Bioseq for the id and makes no lookup: the
-                    // read takes the query's letters (`psi_round::SubjectKeys::letters`) and
-                    // loads nothing (line RG-XT item X7-2d).
-                    match found {
-                        Ok(()) => {
-                            reads.found.insert(rank);
-                        }
-                        Err(reason) => {
-                            reads.refused.get_or_insert((
-                                self.oids.oid(ordinal),
-                                reason,
-                                self.program,
-                            ));
-                        }
-                    }
-                    if any_loads {
-                        reads.other_blobs.insert(rank, None);
-                    }
-                    continue;
-                }
-                // A lookup that fails on a file with NCBI's exception (a list of version 5
-                // databases with and without the accession table), that throws on the id itself
-                // (`gnl|PIG|abc`, line DBID pfoff-7), or that gives a sequence whose Bioseq's
-                // build throws (this record or another, `ParsedSubject::bioseq_load_throws`, line
-                // DBID pfoff-9): the read catches it, so the PSSM reads no letters (`Failed to
-                // retrieve sequence`) and loads nothing.
-                if subject.prefetch_stops().is_some() || subject.prefetch_fails() {
-                    reads.read.insert(rank, None);
-                    if any_loads {
-                        reads.other_blobs.insert(rank, None);
-                    }
-                    continue;
-                }
-                // Also another holder of the id whose Bioseq the scope gets where it read it
-                // before (`shared::ScopeBioseq::instead`).
-                if let Err(reason) = subject.pssm_read() {
-                    reads
-                        .refused
-                        .get_or_insert((self.oids.oid(ordinal), reason, self.program));
-                    if any_loads {
-                        reads.other_blobs.insert(rank, None);
-                    }
-                    continue;
-                }
-                let scope = shared::scope_bioseq(&database.db, ordinal, subject, self.program)?;
-                if let Some(blob) = scope.taxonomy().filter(|_| throws) {
-                    if !shared::blob_taxids(
-                        &database.db,
-                        ordinal,
-                        Some(subject),
-                        blob,
-                        self.program,
-                    )?
-                    .is_empty()
-                    {
-                        reads.read.insert(rank, None);
-                        if any_loads {
-                            reads.other_blobs.insert(rank, None);
-                        }
-                        continue;
-                    }
-                }
-                if any_loads && scope.taxonomy() != Some(ordinal) {
-                    reads.other_blobs.insert(rank, scope.taxonomy());
-                }
-                match scope.letters() {
-                    Some(blob) if blob == ordinal => {}
-                    Some(other) => {
-                        let end = ends.get(&rank).copied().unwrap_or(usize::MAX);
-                        reads
-                            .read
-                            .insert(rank, self.pssm_letters(database, other, end)?);
-                    }
-                    None => {
-                        reads.read.insert(rank, None);
-                    }
-                }
-            }
-        }
-        // A subject without parsed Seq-ids is read by its ordinal id, which loads its own blob.
-        for rank in by_ordinal {
-            let ordinal = self.listed.ordinals[rank];
-            if !shared::blob_taxids(&database.db, ordinal, None, ordinal, self.program)?.is_empty()
-            {
-                reads.read.insert(rank, None);
             }
         }
         Ok(reads)
@@ -7370,280 +7236,6 @@ impl ListedTitles<'_> {
             .then_some(false)
     }
 
-    /// Whether the scope of the queries whose PSSM reads the subject of rank `rank` (`reads`'
-    /// order) finds a query for its Seq-align id (`report::query_bioseq::FoundFrom::hides_ordinal`:
-    /// a `-parse_deflines` id or a generated one): `None` where no such query's scope finds it,
-    /// `Some(Ok(()))` where every one does (NCBI's scope gives the query's Bioseq, whose letters
-    /// the read takes), `Some(Err)` with the reason of LOSAT's refusal where only some do (NCBI
-    /// reads the query's letters for those and the lookup's for the others; review 2 of line DBID
-    /// hr-2a phase B, M1).
-    fn pssm_found_by_scope(&self, reads: &PssmReads, rank: usize) -> Option<Result<(), String>> {
-        let readers = reads
-            .order
-            .iter()
-            .filter(move |(_, order)| order.iter().any(|&(read, ..)| read == rank))
-            .map(|&(query, _)| query);
-        if self.queries_finding(|| readers, rank)? {
-            return Some(Ok(()));
-        }
-        let id = self
-            .parsed_subject(rank)
-            .map(|subject| String::from_utf8_lossy(&subject.alignment_fasta()).into_owned())
-            .unwrap_or_default();
-        Some(Err(format!(
-            "has the Seq-align id {id}, which the scope of a query whose PSSM reads it finds as a query and that of another does not (NCBI BLAST+ reads that query's letters for the first)"
-        )))
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1380-1386
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:443-451
-    // `CSeqDBVol::GetBioseq` returns a null Bioseq when the signed 32-bit `x_GetSequence` length
-    // is less than 1 (zero or 2^31 or more), so `CSeqVector` throws and `x_GetSubjectSequence`
-    // yields an empty sequence.
-    /// The letters that psiblast's PSSM reads of the database sequence `ordinal` where NCBI's
-    /// scope gives its Bioseq for a subject's Seq-align id, in NCBIstdaa (by the subject reader by
-    /// ordinal id), up to `end` (`pssm_subject_end`: the end of the subject's ranges that the
-    /// reads take), between two sentinels (`PssmReads::letters` reads them without);
-    /// `None` where that Bioseq is null (`Failed to retrieve sequence`). Each read of an included
-    /// Seq-align then takes them where they reach its range's end (`psiblast::pssm::input_msa`),
-    /// which those up to `end` do as the whole sequence's do.
-    fn pssm_letters(
-        &self,
-        database: &BlastpDatabase,
-        ordinal: u32,
-        end: usize,
-    ) -> Result<Option<Vec<u8>>> {
-        let len = database
-            .db
-            .protein_length_i32(ordinal)
-            .map_err(|error| shared::database_error(error, self.program))?;
-        if len < 1 {
-            return Ok(None);
-        }
-        // In a buffer of exactly those letters and the sentinels (`SeqDb::x_read_protein_head`:
-        // none of the pool's, which the reports keep for the subjects they show, and none past
-        // the reads' end).
-        database
-            .db
-            .x_read_protein_head(ordinal, end, (0, 0))
-            .map(|(letters, _)| Some(letters))
-            .map_err(|error| shared::database_error(error, self.program))
-    }
-
-    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299 (cited at
-    // `report_prep::report_values`: a round's reports, then the PSSM for the next round)
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:411-451
-    // The PSSM reads the range of each included Seq-align by its Seq-align id in the order of the
-    // hit list, after the round's reports, in NCBI's scope of the query's batch and its BLAST
-    // database data loader: a sequence loaded before that holds the id (by its handle in the
-    // loader, or an id that the scope takes for it) is given without the lookup (probe of line
-    // DBID pfoff-4's merge 7, `h2.Z.21.nb.it2.8`: `gi|5001|ref|NP_100001.1|`, read before
-    // `ref|NP_100001.1|` of a list with a database without the accession table, is read for it;
-    // `h2.G.21.b1.it2.8`: the second query's read, after the first query's PSSM loaded it), and
-    // the read takes that sequence's letters (line DBID hr-3, review 5 of pfoff-4, M3). The read
-    // is a `CSeqVector` of the Seq-align's subject range in that sequence: where its letters end
-    // before the range does, the read throws, is caught, and NCBI writes `Failed to retrieve
-    // sequence` as for a lookup that throws (review 5 of line DBID pfoff-4, H1: a 45-letter holder
-    // of a read of 10..94 warns; 94 letters warn, 95 read them), which `input_msa` does per
-    // Seq-align.
-    /// The letters of psiblast's PSSM reads of `reads` (`PssmReads::order`) for which NCBI's places
-    /// give another sequence (`HitLoads::read_after`, made by the call's one walk after each
-    /// query's report: after the loads of the run's record, the batch's prefetch, also beyond
-    /// `-max_target_seqs`, and the query's report, each query in the scope of its batch), kept in
-    /// `reads` for the PSSMs (`PssmReads::letters`): that sequence's letters where the walk names it
-    /// (`ShownBy::Holder`, `ShownBy::Weak`; `pssm_letters`). Returns LOSAT's refusal of the first
-    /// such read that it does not make as NCBI, for after the reports' refusals: one for which the
-    /// walk does not know the sequence (`ParsedSubject::pssm_held_reason`; but for a subject whose
-    /// lookup fails on a file where the other sequence's letters end before every included
-    /// Seq-align's range does, `PssmAlignment::subject_end`: every read throws either way, and the
-    /// PSSM writes NCBI's warning), and one whose load can write texts that LOSAT does not model
-    /// for it (`pssm_held_load_reason`). A round whose PSSM is made asks it.
-    pub(super) fn pssm_holds(
-        &self,
-        database: &BlastpDatabase,
-        reads: &PssmReads,
-        walk: (&HitLoads, Option<(&BlastpDatabase, &[(usize, u32)])>),
-        prefetch: &shared::BatchPrefetch,
-    ) -> Result<Option<anyhow::Error>> {
-        let (held, refusal) = self.pssm_held(database, reads, walk, prefetch)?;
-        if reads.held.set(held).is_err() {
-            bail!("internal error of LOSAT's PSIBLAST: the PSSM's reads were answered twice");
-        }
-        Ok(refusal)
-    }
-
-    /// [`Self::pssm_holds`]'s answers of the reads `reads` by the walk `hit_loads` of a throw
-    /// answer of the call whose batches load as `prefetch` says, without keeping them: the
-    /// letters by query and rank (`PssmReads::held`) and LOSAT's refusal. The call's first
-    /// format's walk keeps them (`pssm_holds`); a library call compares those of its other throw
-    /// answers with them (`report_prep::PssmApart`).
-    pub(super) fn pssm_held(
-        &self,
-        database: &BlastpDatabase,
-        reads: &PssmReads,
-        (hit_loads, domain): (&HitLoads, Option<(&BlastpDatabase, &[(usize, u32)])>),
-        prefetch: &shared::BatchPrefetch,
-    ) -> Result<(PssmHeld, Option<anyhow::Error>)> {
-        let mut held = std::collections::BTreeMap::new();
-        let mut refusal = None;
-        for (query, order) in &reads.order {
-            for &(rank, reach, end) in order {
-                // The query's scope gives a query for the id (`pssm_found_by_scope`): no place's
-                // sequence is read; the read takes that query's letters
-                // (`psi_round::SubjectKeys::letters`, line RG-XT item X7-2d).
-                if self.queries_finding(|| std::iter::once(*query), rank) == Some(true) {
-                    continue;
-                }
-                // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
-                // deltablast's `-show_domain_hits`: the scope of the PSSM's read is the reports'
-                // (`domain_shown`), so the read takes the domain sequence's letters (probe
-                // `pzx.it2` of line DBID item dlz: those of a domain sequence shorter than the
-                // Seq-align's range are not read, `Failed to retrieve sequence`, as for any
-                // other sequence, `psiblast::pssm::input_msa`), also for a subject without parsed
-                // Seq-ids, read by its ordinal id (probe `nn.it2` of item dlz fix 2).
-                if let Some((domain_db, records)) = domain {
-                    if let Ok(index) = records.binary_search_by_key(&rank, |&(shown, _)| shown) {
-                        // A domain sequence that no report or prefetch of the call loaded is
-                        // loaded by the read, whose lookups of its taxids can write texts or
-                        // throw (`shared::TaxdbRun`), which LOSAT does not model for the
-                        // domain database's loads.
-                        if !hit_loads.loaded(rank)
-                            && [domain_db, database].iter().any(|db| db.loads_can_post())
-                        {
-                            refusal.get_or_insert_with(|| {
-                                shared::parsed_refusal(
-                                    self.oids.oid(self.listed.ordinals[rank]),
-                                    "has a Seq-align id that the domain database (-rpsdb) holds, \
-                                     and only psiblast's PSSM reads it there, whose load looks \
-                                     its taxids up in a taxonomy database that writes texts or \
-                                     throws, which LOSAT does not model for the domain database",
-                                    self.program,
-                                )
-                            });
-                            continue;
-                        }
-                        held.insert(
-                            (*query, rank),
-                            self.pssm_letters(domain_db, records[index].1, end)?,
-                        );
-                        continue;
-                    }
-                }
-                // A subject without parsed Seq-ids that the domain loader does not answer: its
-                // read by its ordinal id loads its own blob (`pssm_reads`).
-                let Some(subject) = self.parsed_subject(rank) else {
-                    continue;
-                };
-                let Some(shown) = hit_loads.read_after(*query, rank) else {
-                    continue;
-                };
-                let refused = |reason: &str| {
-                    shared::parsed_refusal(
-                        self.oids.oid(self.listed.ordinals[rank]),
-                        reason,
-                        self.program,
-                    )
-                };
-                // A holder whose letters end before every included Seq-align's range, for a
-                // subject whose lookup fails: each read throws and warns, whichever of the two
-                // NCBI reads, as LOSAT's (the static read gives no letters), whatever the
-                // holder's load writes (review 1 of line DBID hr-3, M2: before the refusal of
-                // that load's texts, as before line DBID hr-3).
-                if let Some(holder) = shown.holder().filter(|_| subject.lookup_throws().is_some()) {
-                    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:286-298
-                    // Clamp non-positive signed 32-bit `GetSeqLengthProt` lengths to 0
-                    // (`pssm_letters`: then every range read throws and warns).
-                    let letters = database
-                        .db
-                        .protein_length_i32(holder.ordinal())
-                        .map_err(|error| shared::database_error(error, self.program))?;
-                    if usize::try_from(letters.max(0)).unwrap_or(usize::MAX) < reach {
-                        continue;
-                    }
-                }
-                // The other sequence's load where the query's scope has not loaded it.
-                if let Some(holder) = shown.holder() {
-                    let load = (database, prefetch, *query);
-                    if let Some(reason) = self.pssm_held_load_reason(load, rank, subject, holder)? {
-                        refusal.get_or_insert_with(|| refused(&reason));
-                        continue;
-                    }
-                }
-                match (shown.holder(), shown.by()) {
-                    // The scope finds no Bioseq for the id in the blob that the loader holds.
-                    _ if shown.no_bioseq() => {
-                        held.insert((*query, rank), None);
-                    }
-                    (Some(holder), ShownBy::Holder | ShownBy::Weak) => {
-                        held.insert(
-                            (*query, rank),
-                            self.pssm_letters(database, holder.ordinal(), end)?,
-                        );
-                    }
-                    _ => {
-                        refusal.get_or_insert_with(|| refused(&subject.pssm_held_reason(shown)));
-                    }
-                }
-            }
-        }
-        Ok((held, refusal))
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1129-1140
-    // (cited at `shared::blob_taxids`)
-    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513 (cited at
-    // `shared::pssm_load_texts`)
-    // A read that another sequence holds loads that sequence's blob where the query's scope has
-    // not loaded it (the loader's `m_Ids` keeps it across the scopes of the run's queries and
-    // rounds, `ResetScopeHistory` does not), and nothing where it has; LOSAT does not know which.
-    // The load looks the taxids of the other sequence's lines up (`x_GetTaxonomy`): where such a
-    // load throws or writes texts, and where a header with a UTF8String can post NCBI's warning,
-    // the two give other bytes.
-    /// LOSAT's reason to refuse psiblast's PSSM read of the subject of rank `rank` (`subject`) of
-    /// the call's query `query` that the sequence `holder` holds, of `database` whose batches load
-    /// as `prefetch` says: where the holder's load can post NCBI's warning of a UTF8String header
-    /// (`SeqDb::scope_utf8_seen`), where it looks a positive taxid up (`shared::blob_taxids`) and
-    /// such a load throws (`shared::TaxdbRun::load_throws`), or, in a batch that reads one by one
-    /// (`shared::BatchPrefetch::loads_one_by_one`: a prefetch loaded it first elsewhere), writes
-    /// a text (`shared::TaxdbRun::loads_write_texts`). `None` elsewhere: the read takes the
-    /// holder's letters and writes nothing more (`pssm_load_texts`).
-    fn pssm_held_load_reason(
-        &self,
-        (database, prefetch, query): (&BlastpDatabase, &shared::BatchPrefetch, usize),
-        rank: usize,
-        subject: &ParsedSubject,
-        holder: crate::seqdb::DbSequence,
-    ) -> Result<Option<String>> {
-        let what = if database.db.scope_utf8_seen() {
-            "its load can post NCBI's warning of a header that holds a UTF8String"
-        } else {
-            let taxids = || {
-                shared::blob_taxids(
-                    &database.db,
-                    self.listed.ordinals[rank],
-                    Some(subject),
-                    holder.ordinal(),
-                    self.program,
-                )
-                .map(|lookups| !lookups.is_empty())
-            };
-            let throws = database.taxdb.load_throws(&database.db);
-            let texts = database.loads_can_post() && prefetch.loads_one_by_one(query);
-            if !(throws || texts) || !taxids()? {
-                return Ok(None);
-            }
-            if throws {
-                "its load looks a taxid up in a taxonomy database that does not open, and throws"
-            } else {
-                "its load looks a taxid up in a taxonomy database whose lookups write texts among the PSSM's warnings"
-            }
-        };
-        Ok(Some(format!(
-            "has the Seq-align id {}, which database sequence {holder} also holds: psiblast's PSSM reads the subject by that id (also beyond -max_target_seqs), and where NCBI BLAST+ 2.17.0's scope of the query has not loaded that sequence, {what}, which LOSAT does not model for such a read",
-            String::from_utf8_lossy(&subject.alignment_fasta())
-        )))
-    }
-
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1142-1182
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513 (cited at
     // `shared::pssm_load_texts`)
@@ -7657,70 +7249,33 @@ impl ListedTitles<'_> {
     // (`shared::pssm_load_texts`).
     /// NCBI's taxonomy texts of the PSSM's reads of query `query` (of the call) whose batch reads
     /// one by one, after that query's report read its subjects (`shared::prefetch_messages`):
-    /// every read of the query's PSSM, in the order of the reads (`QueryLoads::ranks`, the
+    /// every read of the query's PSSM, in the order of the reads (`PssmReads::loads`, the
     /// included subjects of the PSSM's input list, `PhiCall::pssm_input`: PHI-BLAST's round 1
     /// reads the first pattern occurrence's alone, not the hit list that its reports show), with
     /// the texts of the lookups of its load (`shared::blob_taxids`, `shared::pssm_load_texts`,
     /// with the run's `TaxdbRun`; empty for none, and for a read that loads no blob), for
     /// `psiblast::pssm::PssmReadMessages::add_load_texts`; empty for a query whose loads
     /// `pssm_reads` does not make. Only this query's reads are made, here: none are kept for the
-    /// batch. The lookups are the run's from then on. `held`: the reads that another sequence
-    /// holds in the run of another throw answer than the lead walk's (`PssmReads::is_held`).
+    /// batch. The lookups are the run's from then on.
     pub(super) fn pssm_load_texts(
         &self,
         database: &BlastpDatabase,
         reads: &PssmReads,
-        held: Option<&PssmHeld>,
         query: usize,
     ) -> Result<Vec<(u32, Vec<u8>)>> {
-        let Some(Some(loads)) = reads.loads.get(query) else {
-            return Ok(Vec::new());
-        };
         let mut texts = Vec::new();
-        for &rank in &loads.ranks {
-            // A read that another sequence holds writes nothing (`pssm_held_load_reason`), nor
-            // one that a found query's Bioseq answers, which no loader is asked for
-            // (`PssmReads::found`).
-            if reads.is_held(held, query, rank as usize) || reads.found.contains(&(rank as usize)) {
-                texts.push((rank, Vec::new()));
-                continue;
-            }
+        for &rank in reads.loads.get(query).into_iter().flatten() {
             let ordinal = self.listed.ordinals[rank as usize];
-            // A subject without parsed Seq-ids loads its own blob.
-            let blob = match self.parsed_subject(rank as usize) {
-                Some(_) => reads
-                    .other_blobs
-                    .get(&(rank as usize))
-                    .copied()
-                    .unwrap_or(Some(ordinal)),
-                None => Some(ordinal),
-            };
-            let text = match blob {
-                Some(blob) => {
-                    let lookups = shared::blob_taxids(
-                        &database.db,
-                        ordinal,
-                        self.parsed_subject(rank as usize),
-                        blob,
-                        self.program,
-                    )?;
-                    shared::pssm_load_texts(
-                        &database.db,
-                        &database.taxdb,
-                        self.parsed_subject(rank as usize),
-                        &lookups,
-                        self.program,
-                    )?
-                }
-                // The lookup read the header without a blob (`x_GetOid`'s check of the ids).
-                None => shared::pssm_load_texts(
-                    &database.db,
-                    &database.taxdb,
-                    self.parsed_subject(rank as usize),
-                    &[],
-                    self.program,
-                )?,
-            };
+            let subject = self.parsed_subject(rank as usize);
+            let lookups =
+                shared::blob_taxids(&database.db, ordinal, subject, ordinal, self.program)?;
+            let text = shared::pssm_load_texts(
+                &database.db,
+                &database.taxdb,
+                subject,
+                &lookups,
+                self.program,
+            )?;
             texts.push((rank, text));
         }
         Ok(texts)
@@ -8705,78 +8260,23 @@ pub(super) fn lists_kept<E>(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450 (cited at
 // `algorithm::psiblast::pssm::input_msa`)
-/// What psiblast's PSSM reads of the subjects that it includes, by rank, where that is not the
-/// subject's own letters (`ListedTitles::pssm_reads`): for one with parsed Seq-ids another
-/// sequence's letters in NCBIstdaa, or `None` for no sequence (NCBI's warning `Failed to retrieve
-/// sequence`, and the row becomes the query's), which a subject without them also reads where its
-/// load throws (`shared::TaxdbRun::load_throws`). `refused`: LOSAT's refusal of the first subject
-/// whose read it does not make as NCBI, which stops a run where a PSSM is made (`check`). `loads`: by query
-/// (of the call), what `ListedTitles::pssm_load_texts` needs to make the reads of a query whose
-/// batch reads one by one with `taxdb.bti` on the search path (`QueryLoads`), `None` elsewhere;
-/// `other_blobs`: then, the subjects with parsed Seq-ids whose read loads the blob of another
-/// sequence (`shared::ScopeBioseq::taxonomy`), or none (`None`, also for a refused read), by rank.
-/// `held`: the reads for which the call's walk gives another sequence after the query's report
-/// (`ListedTitles::pssm_holds`), set once after the walk. The reads themselves are made one query
-/// at a time, so the batch keeps no list of them.
+/// The reads of a call's PSSMs (`ListedTitles::pssm_reads`): each of the subject itself.
 #[derive(Default)]
 pub(super) struct PssmReads {
-    /// By rank, the letters of the reads that the lookup answers with another sequence's
-    /// (`ListedTitles::pssm_letters`: between two sentinels), or `None` for no sequence.
-    read: std::collections::BTreeMap<usize, Option<Vec<u8>>>,
-    /// The OID, the reason and the program of the refusal.
-    refused: Option<(crate::seqdb::Oid, String, &'static str)>,
-    loads: Vec<Option<QueryLoads>>,
-    other_blobs: std::collections::BTreeMap<usize, Option<u32>>,
+    /// The ranks of the subjects whose load throws (`shared::TaxdbRun::load_throws`): NCBI's warning
+    /// `Failed to retrieve sequence`, and the row becomes the query's.
+    thrown: std::collections::BTreeSet<usize>,
+    /// By query (of the call), the included subjects of its PSSM's input list
+    /// (`PhiCall::pssm_input`), parsed or not, in their order, whose loads
+    /// `ListedTitles::pssm_load_texts` makes where the query's batch reads one by one with
+    /// `taxdb.bti` on the search path; empty elsewhere.
+    loads: Vec<Vec<u32>>,
     /// The queries (of the call) whose PSSM reads subjects with parsed Seq-ids, each with the
-    /// ranks of those reads in their order, the fewest letters from which a read of one of the
-    /// subject's included Seq-aligns takes letters (`PssmAlignment::subject_end`) and the letters
-    /// that its reads take (`pssm_subject_end`): the call's walk reads them after the query's
-    /// report (`after_reads`, `HitLoads::read_after`), and `ListedTitles::pssm_holds` answers
-    /// those that another sequence holds (`held`). Where deltablast's scope asks a domain
-    /// database's loader first, also the reads of subjects without parsed Seq-ids (`unparsed`),
-    /// by their ordinal ids, which that loader can answer (`domain_reads`).
-    order: Vec<(usize, Vec<(usize, usize, usize)>)>,
-    /// The ranks of `order` without parsed Seq-ids: their reads by ordinal ids load each its own
-    /// blob from `-db`'s loader where the domain loader serves nothing for them, which no other
-    /// sequence holds, so the call's walk does not take them (`after_reads`).
+    /// ranks of those reads in their order; where deltablast's scope asks a domain database's
+    /// loader first, also the subjects without parsed Seq-ids (`unparsed`).
+    order: Vec<(usize, Vec<usize>)>,
+    /// The ranks without parsed Seq-ids, whose reads the call's walk does not take (`after_reads`).
     unparsed: std::collections::BTreeSet<usize>,
-    /// The ranks of `order` whose Seq-align id the scope of every query whose PSSM reads them
-    /// finds as a query (`ListedTitles::pssm_found_by_scope`): NCBI's scope gives that query's
-    /// Bioseq without asking a loader, so the read takes its letters
-    /// (`psi_round::SubjectKeys::letters`) and loads nothing: the call's walk does not take them
-    /// (`after_reads`, `domain_reads`), nor the loads one by one
-    /// (`ListedTitles::pssm_load_texts`; line RG-XT item X7-2d).
-    found: std::collections::BTreeSet<usize>,
-    /// By query (of the call) and rank, the letters of the reads that another sequence holds
-    /// after the query's report (`ListedTitles::pssm_holds`: that sequence's, between two
-    /// sentinels as `read`'s, or `None` for no sequence), before `read`; set where a PSSM is
-    /// made, after the call's walk, for the round only (nothing of it outlives the call).
-    held: std::sync::OnceLock<PssmHeld>,
-}
-
-/// By query (of the call) and rank, the letters of psiblast's PSSM reads that another sequence
-/// holds after the query's report (`PssmReads::held`).
-pub(super) type PssmHeld = std::collections::BTreeMap<(usize, usize), Option<Vec<u8>>>;
-
-/// The PSSM's reads of a query whose loads `ListedTitles::pssm_reads` makes (`PssmReads::loads`):
-/// `ranks`, the included subjects of the PSSM's input list (`PhiCall::pssm_input`), parsed or
-/// not, in their order, also those beyond the formatter's cut that no report shows (NCBI's PSSM
-/// reads them too), which `ListedTitles::pssm_load_texts` walks: the one producer of that order.
-struct QueryLoads {
-    ranks: Vec<u32>,
-}
-
-/// The letters of a sequence that psiblast's PSSM reads take for the subject of `hsp_list` (by
-/// its Seq-align id): those before the end of the subject's range of any of its HSPs
-/// (`PssmAlignment::subject_end`), of which `psiblast::pssm::input_msa` reads each included
-/// Seq-align's range where they reach its end. `ListedTitles::pssm_letters` reads no more.
-fn pssm_subject_end(hsp_list: &crate::algorithm::blastp::hsp::BlastpHspList) -> usize {
-    hsp_list
-        .hsps
-        .iter()
-        .map(|hsp| crate::algorithm::psiblast::pssm::PssmAlignment::of_hsp(hsp, 0).subject_end())
-        .max()
-        .unwrap_or(0)
 }
 
 /// Whether psiblast's PSSM includes the subject of `hsp_list`, so reads its letters: one of its
@@ -8831,82 +8331,21 @@ impl PssmReads {
             .collect()
     }
 
-    /// The ranks of `order` that each of the call's first `queries` queries reads from a place
-    /// (not a found query's Bioseq, `found`), of those that `keep` takes.
+    /// The ranks of `order` that each of the call's first `queries` queries reads, of those that
+    /// `keep` takes.
     fn reads_after(&self, queries: usize, keep: impl Fn(usize) -> bool) -> Vec<Vec<usize>> {
         let mut after = vec![Vec::new(); queries];
         for (query, order) in &self.order {
             if let Some(reads) = after.get_mut(*query) {
-                reads.extend(
-                    order
-                        .iter()
-                        .map(|&(rank, ..)| rank)
-                        .filter(|&rank| keep(rank) && !self.found.contains(&rank)),
-                );
+                reads.extend(order.iter().copied().filter(|&rank| keep(rank)));
             }
         }
         after
     }
 
-    /// LOSAT's refusal of the reads, where a PSSM is made (`-out_pssm` and `-out_ascii_pssm`, and
-    /// a round that makes the next round's PSSM).
-    pub(super) fn check(&self) -> Result<()> {
-        match &self.refused {
-            Some((oid, reason, program)) => Err(shared::parsed_refusal(
-                *oid,
-                // The PSSM of psiblast's rounds, also deltablast's (`program`: the run's name).
-                &format!(
-                    "{reason}, and is in {}'s PSSM, whose letters NCBI BLAST+ 2.17.0 reads by that id (also beyond -max_target_seqs)",
-                    program.to_ascii_lowercase()
-                ),
-                program,
-            )),
-            None => Ok(()),
-        }
-    }
-
-    /// The letters that the PSSM of the call's query `query` reads by the Seq-align id of the
-    /// subject of rank `s_idx`: another sequence's that holds the id after the query's report
-    /// (`held`), else what the lookup gives (`read`): another sequence's, `None` for no sequence,
-    /// or `own()` (its own letters).
-    /// `apart`: the reads that another sequence holds by an apart answer's walk
-    /// (`ListedTitles::pssm_held`, `SubjectKeys::held`), in place of `held`.
-    pub(super) fn letters<'s>(
-        &'s self,
-        apart: Option<&'s PssmHeld>,
-        query: usize,
-        s_idx: u32,
-        own: impl FnOnce() -> Result<std::borrow::Cow<'s, [u8]>>,
-    ) -> Result<Option<std::borrow::Cow<'s, [u8]>>> {
-        let held = (self.held_of(apart)).and_then(|held| held.get(&(query, s_idx as usize)));
-        match held.or_else(|| self.read.get(&(s_idx as usize))) {
-            Some(read) => Ok(read
-                .as_deref()
-                .map(|between| std::borrow::Cow::Borrowed(&between[1..between.len() - 1]))),
-            None => own().map(Some),
-        }
-    }
-
-    /// The reads that another sequence holds, as the call's first format's walk answered them
-    /// (`ListedTitles::pssm_holds`; `None` before).
-    pub(super) fn held(&self) -> Option<&PssmHeld> {
-        self.held.get()
-    }
-
-    /// Whether the PSSM of the call's query `query` reads the subject of rank `rank` from another
-    /// sequence that holds its Seq-align id after the query's report (`held`, or by an apart
-    /// answer's walk `apart`, as `letters` reads them): that read loads none of the subject's blob
-    /// (`ListedTitles::pssm_load_texts`, the run's record of loads), and it gives the PSSM
-    /// another sequence's letters or none (fact (c) of `archive_reads::ReadKeys`).
-    pub(super) fn is_held(&self, apart: Option<&PssmHeld>, query: usize, rank: usize) -> bool {
-        (self.held_of(apart)).is_some_and(|held| held.contains_key(&(query, rank)))
-    }
-
-    /// The reads that another sequence holds by the walk whose PSSM reads them: an apart
-    /// answer's (`apart`), else the call's lead walk's (`held`). One owner for `letters` and
-    /// `is_held`.
-    fn held_of<'s>(&'s self, apart: Option<&'s PssmHeld>) -> Option<&'s PssmHeld> {
-        apart.or_else(|| self.held.get())
+    /// Whether the load of the subject of rank `rank` throws: the PSSM reads no letters of it.
+    pub(super) fn throws(&self, rank: u32) -> bool {
+        self.thrown.contains(&(rank as usize))
     }
 }
 

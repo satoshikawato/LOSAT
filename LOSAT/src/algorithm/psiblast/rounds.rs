@@ -8,16 +8,16 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-321
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::io::Write as _;
+use std::sync::Arc;
 
 use anyhow::Result;
 
 use super::in_pssm_files::InPssmRounds;
 use super::pssm::{OutputFileReset, PsiblastPssmOptions, PssmFileCheck, PssmRequest};
-use crate::algorithm::blastp::args::BlastpApp;
 use crate::algorithm::pssm_search::in_pssm::InPssmFile;
-use crate::seqid::model::{Dbtag, ObjectId, ParsedSeqId};
+use crate::report::db_subject::ParsedSubject;
 
 /// The rounds of a psiblast run of FASTA queries or of a PSSM query: `-num_iterations` (0: until
 /// convergence), the PSSM engine's options and files (`-pseudocount`, `-out_pssm`,
@@ -62,146 +62,48 @@ impl PsiRoundPlan {
     }
 }
 
-// NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:193-200
-// `CSeq_id_Handle::operator==` compares the packed number and the info, not the case variant.
-/// The key of a subject in the inclusion sets and the rows of the PSSM's multiple alignment: two
-/// keys are equal where NCBI's `CSeq_id_Handle`s of the subjects' Seq-align ids are one handle
-/// (`seqid::mask_handle::mask_handle_key`), so copies of one record share it, and so do
-/// `gb|ABC00001.1|`, `gb|abc00001.1|` and `emb|ABC00001.1|`, but not `gb||NAME` and `emb||NAME`.
-/// `CSeq_id::Match` is another comparison (`matches`), which joins following rows only.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum SetKey {
-    /// The OID of a database sequence without parsed Seq-ids (`gnl|BL_ORD_ID|oid`, `seqdb::Oid`;
-    /// not its rank in a restricted search), a parsed `gnl|BL_ORD_ID|oid`, or, without
-    /// `-parse_deflines`, the index of a `-subject` record (`lcl|Subject_N`).
-    Index(u32),
-    /// A parsed Seq-align id (`SetKey::of_id`).
-    Id(Box<IdKey>),
+// NCBI reference (598d8ae6): c++/include/algo/blast/api/psiblast_iteration.hpp:89
+// NCBI keeps the handles of the Seq-align ids (`set<CSeq_id_Handle>`), so two sequences of one id
+// are one entry there: the second is "found again" when it is new, and the search converges before
+// it is in the model. LOSAT keeps the sequences.
+/// A round's inclusion set (`CPsiBlastIterationState::TSeqIds`): the records of the subjects that
+/// it includes. A record is the ordinal id of a sequence that stands for its copies (a `-subject`
+/// record's index), the same one over a query's rounds (`common::database::EarlierRecords`); with
+/// it, the definition lines by which a later round knows a copy.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct InclusionSet(BTreeMap<u32, Option<Arc<ParsedSubject>>>);
+
+impl InclusionSet {
+    /// Adds the record `record`, of which `subject` is a copy (`None` without parsed Seq-ids).
+    pub(crate) fn insert(&mut self, record: u32, subject: Option<Arc<ParsedSubject>>) {
+        self.0.entry(record).or_insert(subject);
+    }
+
+    pub(crate) fn contains(&self, record: u32) -> bool {
+        self.0.contains_key(&record)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn is_subset(&self, other: &Self) -> bool {
+        self.0.keys().all(|&record| other.contains(record))
+    }
+
+    /// The records with parsed Seq-ids, each with a copy of it.
+    pub(crate) fn parsed(&self) -> impl Iterator<Item = (u32, &ParsedSubject)> {
+        (self.0.iter()).filter_map(|(&record, subject)| Some((record, subject.as_deref()?)))
+    }
 }
 
-/// A Seq-align id with the key of its handle, made once (`SetKey::of_id`); compared by the handle.
-#[derive(Debug, Clone)]
-pub(crate) struct IdKey {
-    id: ParsedSeqId,
-    /// `None` for an id that NCBI's mapper gives another handle than an equal id's (a giim id, a
-    /// text id without accession and name). A set holds such ids as one entry, which no round
-    /// compares: `check_handles` refuses it in the rows of a PSSM, and only a set that passed
-    /// that check is a later round's previous set, in which NCBI finds no such id either.
-    handle: Option<Vec<u8>>,
-}
-
-impl PartialEq for IdKey {
+impl PartialEq for InclusionSet {
     fn eq(&self, other: &Self) -> bool {
-        self.handle == other.handle
+        self.0.keys().eq(other.0.keys())
     }
 }
 
-impl Eq for IdKey {}
-
-impl PartialOrd for IdKey {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for IdKey {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.handle.cmp(&other.handle)
-    }
-}
-
-impl SetKey {
-    /// The key of a subject whose Seq-align id is `id`.
-    pub(crate) fn of_id(id: ParsedSeqId) -> Self {
-        if let ParsedSeqId::General(Dbtag {
-            db,
-            tag: ObjectId::Id(oid),
-        }) = &id
-        {
-            if db.eq_ignore_ascii_case(BL_ORD_ID) {
-                return SetKey::Index(*oid as u32);
-            }
-        }
-        let handle = crate::seqid::mask_handle::mask_handle_key(&id)
-            .ok()
-            .flatten();
-        SetKey::Id(Box::new(IdKey { id, handle }))
-    }
-
-    /// The key of a database sequence: that of its parsed Seq-align id (`alignment_id`), else its
-    /// OID (`oid`, asked only then): the keys of the rounds' sets (`SubjectKeys::key` of
-    /// `blastp::blast_engine::psi_round`) and of the tabular rows that look a subject up in them
-    /// (`blastp::tabular::TabularSubjects::Database`).
-    pub(crate) fn of_database(
-        alignment_id: Option<&ParsedSeqId>,
-        oid: impl FnOnce() -> u32,
-    ) -> Self {
-        match alignment_id {
-            Some(id) => SetKey::of_id(id.clone()),
-            None => SetKey::Index(oid()),
-        }
-    }
-
-    /// `CSeq_id::Match` of the two keys' Seq-align ids (`Compare` gives `e_YES`).
-    pub(crate) fn matches(&self, other: &SetKey) -> bool {
-        use crate::seqid::defline_set::{compare, Sic};
-        // The Seq-align id of an index key, as NCBI names a database sequence without parsed
-        // Seq-ids; a `-subject` record's index is compared with other indices only.
-        let ordinal_id = |index: u32| {
-            ParsedSeqId::General(Dbtag {
-                db: BL_ORD_ID.to_vec(),
-                tag: ObjectId::Id(index as i32),
-            })
-        };
-        match (self, other) {
-            (SetKey::Index(a), SetKey::Index(b)) => a == b,
-            (SetKey::Id(a), SetKey::Id(b)) => compare(&a.id, &b.id) == Sic::Yes,
-            (SetKey::Index(index), SetKey::Id(key)) | (SetKey::Id(key), SetKey::Index(index)) => {
-                compare(&ordinal_id(*index), &key.id) == Sic::Yes
-            }
-        }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:2926-2938
-    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1187-1198
-    // `FindOrCreate` makes a new handle for such an id each time, so NCBI's inclusion sets never
-    // find it again, every included HSP of it counts as a row, and its scope never finds its
-    // Bioseq (review 1 of line DBID pssmrows, H1).
-    /// LOSAT's refusal of a key of `keys`, the rows of a PSSM or a previous set, which were such
-    /// rows, whose id NCBI's handles never take for one with an equal id (`IdKey::handle`), in a
-    /// run of `app` (psiblast, or deltablast's rounds, whose inclusion sets and PSSMs are
-    /// psiblast's).
-    pub(crate) fn check_handles<'a>(
-        keys: impl IntoIterator<Item = &'a SetKey>,
-        app: BlastpApp,
-    ) -> Result<()> {
-        for key in keys {
-            let SetKey::Id(key) = key else { continue };
-            if key.handle.is_none() {
-                let mut label = Vec::new();
-                crate::seqid::label::fasta(&key.id, &mut label);
-                anyhow::bail!(
-                    "the Seq-align id {} of a sequence in {}'s PSSM, {}, which NCBI BLAST+'s Seq-id handles never take for one sequence with an equal id (it counts each of its alignments as a row of the PSSM's multiple alignment and cannot read its letters), is not supported by LOSAT's {}",
-                    String::from_utf8_lossy(&label),
-                    app.ncbi_name(),
-                    if matches!(key.id, ParsedSeqId::Giim(_)) {
-                        "a giim id"
-                    } else {
-                        "a text id without accession and name"
-                    },
-                    app.name()
-                );
-            }
-        }
-        Ok(())
-    }
-}
-
-/// The database of the general id that names a database sequence without parsed Seq-ids.
-const BL_ORD_ID: &[u8] = b"BL_ORD_ID";
-
-/// A round's inclusion set (`CPsiBlastIterationState::TSeqIds`).
-pub(crate) type InclusionSet = BTreeSet<SetKey>;
+impl Eq for InclusionSet {}
 
 /// `CPsiBlastIterationState`.
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_iteration.cpp:49-131
@@ -211,11 +113,6 @@ pub(crate) struct IterationState {
     done: u32,
     previous: InclusionSet,
     current: InclusionSet,
-    /// The union of every set that `Advance` took before a round that follows it (`ever_found`,
-    /// whose reader is that round), which NCBI's state does not keep: shared by the state's copies
-    /// (each round's `PsiRoundIo` holds one), so that a copy does not copy its keys, and grown by
-    /// the keys that a set adds alone; the set after which no round follows adds none.
-    ever: std::sync::Arc<InclusionSet>,
 }
 
 impl IterationState {
@@ -263,21 +160,9 @@ impl IterationState {
     }
 
     /// `Advance` (`x_ThrowExceptionOnLogicError` is never reached: the driver advances only
-    /// while `go`). The union of the sets (`ever_found`) takes `set` only where another round
-    /// follows ([`Self::goes_after`]), the only round that reads it: so a run of one round, or the
-    /// last round of a run, gathers nothing.
+    /// while `go`).
     pub(crate) fn advance(&mut self, set: InclusionSet) {
         debug_assert!(self.go());
-        if self.goes_after(&set) {
-            let added: Vec<SetKey> = set
-                .iter()
-                .filter(|key| !self.ever.contains(*key))
-                .cloned()
-                .collect();
-            if !added.is_empty() {
-                std::sync::Arc::make_mut(&mut self.ever).extend(added);
-            }
-        }
         self.previous = std::mem::replace(&mut self.current, set);
         self.done += 1;
     }
@@ -290,18 +175,6 @@ impl IterationState {
     /// `GetPreviouslyFoundSeqIds`: the inclusion set of the round before the current one.
     pub(crate) fn previously_found(&self) -> &InclusionSet {
         &self.current
-    }
-
-    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:306-308
-    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:521
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:442-446
-    /// The inclusion sets of every round before the current one, joined: the subjects whose
-    /// Bioseqs the PSSMs of those rounds read through the scope that the query's rounds keep
-    /// (`PsiBlastComputePssmFromAlignment` reads each included Hit's aligned subject there,
-    /// `CPsiBlastInputData::x_GetSubjectSequence`). Read by a round that runs (`go`): after the
-    /// last `Advance` it lacks that last set ([`Self::advance`]).
-    pub(crate) fn ever_found(&self) -> &InclusionSet {
-        &self.ever
     }
 }
 

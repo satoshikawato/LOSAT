@@ -25,7 +25,6 @@ use super::args::BlastpApp;
 use super::blast_engine::query_rows::QueryRows;
 use super::hsp::{BlastpHitList, BlastpHsp};
 use crate::algorithm::common::tabular::FailedValues;
-use crate::algorithm::psiblast::rounds::{InclusionSet, SetKey};
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::config::ScoringMatrix;
@@ -168,12 +167,6 @@ pub(super) enum TabularSubjects<'a> {
         /// (`CaughtLengthRead::given`), else where the scope of the report's batch holds nothing
         /// for it (`CaughtLengthRead::light`).
         caught: &'a dyn CaughtLengthRead,
-        /// The union of the inclusion sets of the query's rounds before the report's
-        /// (`IterationState::ever_found`; psiblast's and deltablast's rounds after one with a set,
-        /// `None` otherwise): the PSSMs of those rounds read their subjects, which the query's
-        /// scope then holds (`HeldBioseq::of`). A row looks its subject up in it by the subject's
-        /// key (`SetKey::of_database`) only where that decides.
-        pssm_read: Option<&'a InclusionSet>,
         /// The prefetch of `-db` that runs in the batch's scope before the report besides its own
         /// (`PrefetchBefore`: a domain section's of deltablast's `-show_domain_hits`).
         before: PrefetchBefore,
@@ -372,7 +365,6 @@ impl<'a> TabularSubjects<'a> {
                 taxonomy,
                 loads,
                 caught,
-                pssm_read,
                 before,
                 domain_loads,
                 seen,
@@ -392,7 +384,6 @@ impl<'a> TabularSubjects<'a> {
                     taxonomy,
                     loads,
                     caught,
-                    pssm_read,
                     before,
                     domain_loads,
                     seen: occurrences.numbered_from(0),
@@ -670,7 +661,6 @@ impl<'a> TabularSubjects<'a> {
                 taxonomy,
                 loads,
                 caught,
-                pssm_read,
                 before,
                 domain_loads,
                 ..
@@ -717,32 +707,9 @@ impl<'a> TabularSubjects<'a> {
                     ));
                 }
                 let ordinal = ordinals.get(s_idx).copied().unwrap_or_default();
-                // What the scope of the report's batch holds of the subject by its Seq-align id,
-                // which `id` builds, where a row reads its length alone and the scope has a domain
-                // database (`CaughtLengthRead::light`): each part asked only where it decides.
                 let oid = || oids.oid(ordinal);
-                let held = |id: &dyn Fn() -> Cow<'a, crate::seqid::ParsedSeqId>| {
-                    HeldBioseq::of(
-                        loads.prefetch_of_report(q_idx),
-                        || spec.subject_fetch(crate::blastinput::app::Program::Blastp),
-                        iteration.is_none_or(|round| round == 1),
-                        || {
-                            pssm_read.is_some_and(|sets| {
-                                sets.contains(&SetKey::of_database(
-                                    (parsed.get(s_idx))
-                                        .and_then(Option::as_deref)
-                                        .map(|subject| subject.alignment_id()),
-                                    || oid().get(),
-                                ))
-                            })
-                        },
-                        || {
-                            domain_loads.map_or(before, |domain| {
-                                PrefetchBefore::Domain(domain.held(&id(), ordinal))
-                            })
-                        },
-                    )
-                };
+                // The sequence's own, whatever the scope has for its id.
+                let held = |_: &dyn Fn() -> Cow<'a, crate::seqid::ParsedSeqId>| HeldBioseq::Loaded;
                 if let Some((own, holder)) = holder {
                     let read = ParsedLength {
                         own,

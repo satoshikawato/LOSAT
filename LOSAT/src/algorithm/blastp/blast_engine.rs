@@ -3437,30 +3437,14 @@ fn shift_hsp_to_records(hsp: &mut BlastpHsp, ranges: &BlastpRanges<'_>) {
 /// The Seq-aligns of psiblast's PSSMs after its round (`-save_pssm_after_last_round` with
 /// `-out_pssm` and/or `-out_ascii_pssm`, `psiblast_pssms`), by query, from the hit lists before
 /// the formatter's cut (`None` for a query without results), kept for the PSSMs that the call
-/// makes after its reports (`psi_round::PssmMaking`). The rows of each query's PSSM are the
-/// handles of the Seq-align ids that it takes (`SubjectKeys`): an id that NCBI's handles never take
-/// for one with an equal id is refused here, before any PSSM is made (`SetKey::check_handles`).
+/// makes after its reports (`psi_round::PssmMaking`).
 fn psiblast_pssm_aligns(
     args: &ResolvedBlastpArgs,
     hit_lists: &[Option<BlastpHitList>],
     ranges: &BlastpRanges<'_>,
-    keys: psi_round::SubjectKeys<'_>,
-) -> Result<Vec<Option<crate::algorithm::psiblast::pssm::PssmSeqAligns>>> {
+) -> Vec<Option<crate::algorithm::psiblast::pssm::PssmSeqAligns>> {
     use crate::algorithm::psiblast::pssm::{PssmAlignment, PssmSeqAligns};
-    for hit_list in hit_lists.iter().flatten() {
-        let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-        let rows: std::collections::BTreeSet<crate::algorithm::psiblast::rounds::SetKey> = hit_list
-            .hsplist_array[..count]
-            .iter()
-            .filter_map(|hsp_list| {
-                (hsp_list.hsps.iter())
-                    .find(|hsp| psi_round::included(hsp.e_value, args.inclusion_ethresh))
-            })
-            .map(|hsp| keys.key(hsp.s_idx))
-            .collect();
-        crate::algorithm::psiblast::rounds::SetKey::check_handles(&rows, args.app)?;
-    }
-    Ok(hit_lists
+    hit_lists
         .iter()
         .enumerate()
         .map(|(query, hit_list)| {
@@ -3475,7 +3459,7 @@ fn psiblast_pssm_aligns(
                 args.inclusion_ethresh,
             ))
         })
-        .collect())
+        .collect()
 }
 
 /// psiblast's PSSMs after its round (`-save_pssm_after_last_round` with `-out_pssm` and/or
@@ -3486,9 +3470,7 @@ fn psiblast_pssm_aligns(
 /// (`SubjectKeys::letters`), and each is saved after its query's report (`PssmFiles`: a save among
 /// the posts that follow the report), where an ASN.1 file that cannot be written ends the run as
 /// NCBI's. A query whose PSSM fails stops the run after its report (`PssmStop`, handled by
-/// `search_after_formatter`), with the PSSMs of the queries before it. A read that NCBI's scope
-/// answers with a found query's Bioseq takes that query's letters (`SubjectKeys::letters`, line
-/// RG-XT item X7-2d). Only the queries whose reports
+/// `search_after_formatter`), with the PSSMs of the queries before it. Only the queries whose reports
 /// NCBI's run passes (`passes`, `HitLoads::passes`) have PSSMs: where a load ends the run, their
 /// files are written before its error (`run_call`).
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:147-162
@@ -3534,7 +3516,7 @@ fn psiblast_pssms(
             continue;
         };
         let alignments = aligns.alignments();
-        let subject = |s_idx: u32| keys.letters(shown_subjects, query, s_idx);
+        let subject = |s_idx: u32| keys.letters(shown_subjects, s_idx);
         let ordinal = ranges.query_input.ordinal(query);
         let record = &ranges.input_records[ordinal];
         let id = crate::algorithm::psiblast::pssm::fasta_query_id(
@@ -3573,7 +3555,7 @@ fn psiblast_pssms(
             },
             &alignments,
             &subject,
-            &|s_idx| keys.key(s_idx),
+            &|s_idx| keys.record(s_idx),
             ancillary,
             &mut unread,
             // The PSSM after the last round, which no archive holds.
@@ -3581,7 +3563,7 @@ fn psiblast_pssms(
             args.app,
         );
         let mut warnings = crate::algorithm::psiblast::pssm::PssmReadMessages::default();
-        keys.unread_warnings(args.app.ncbi_name(), &unread, shown_subjects, &mut warnings);
+        keys.unread_warnings(args.app.ncbi_name(), &unread, &mut warnings);
         files.add_read_warnings(query, warnings);
         // NCBI's posts of the bytes replaced in the file come as it is written, after the
         // PSSM's read messages (`PssmFiles::take_read_warnings`), and before a write fault of the

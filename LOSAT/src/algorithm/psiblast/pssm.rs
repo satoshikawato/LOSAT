@@ -11,7 +11,6 @@ use std::borrow::Cow;
 
 use anyhow::Result;
 
-use super::rounds::SetKey;
 use crate::algorithm::blastp::args::BlastpApp;
 use crate::algorithm::pssm_search::in_pssm::{score_block, NCBISTDAA_TO_AMINOACID};
 use crate::common::GapEditOp;
@@ -385,15 +384,6 @@ impl<'a> PssmAlignment<'a> {
             ops: hsp.gap_info.as_deref(),
         }
     }
-
-    /// The fewest letters of a Bioseq from which NCBI's read of the Seq-align's subject range
-    /// takes letters (`x_GetSubjectSequence`'s `CSeqVector` of that range, cited at `input_msa`):
-    /// the end of the range; a shorter one throws, and the read gets none. The one rule of
-    /// `input_msa` and of LOSAT's refusal of a read held by another sequence
-    /// (`ListedTitles::pssm_holds` of BLASTP; review 5 of line DBID pfoff-4, H1).
-    pub(crate) fn subject_end(&self) -> usize {
-        self.s_start + subject_span(self)
-    }
 }
 
 /// One query's Seq-aligns as the PSSM reads them ([`PssmAlignment`], in their order), kept apart
@@ -507,7 +497,7 @@ impl PssmSeqAligns {
         let mut unread = Vec::new();
         for alignment in self.alignments() {
             if seqalign_pssm_evalue(alignment.e_value) < inclusion_ethresh
-                && read_letters(subject, &alignment)?.is_none()
+                && subject(alignment.subject)?.is_none()
             {
                 unread.push(alignment.subject);
             }
@@ -608,11 +598,10 @@ pub(crate) struct QueryPssm {
 
 /// The PSSM of one query (`ComputePssmForNextIteration`) and its files: the ASN.1 text
 /// (`x_PSIMatrix2Asn1`, `PsiBlastAddAncillaryPssmData` and `MSerial_AsnText`) and the ASCII
-/// PSSM (`PrintAsciiPssm`), as requested. The inputs are the query, its Seq-aligns, the letters
-/// that NCBI's scope gives by their Seq-align ids (the subject of index `s_idx`: in NCBIstdaa, the
-/// record's own or another sequence's, `None` for no sequence; `Err` for LOSAT's internal error of
-/// a record without letters) and the keys of those ids (the key of index `s_idx`,
-/// `rounds::SetKey`), the round's ancillary data, and the gapped block of the matrix and gap
+/// PSSM (`PrintAsciiPssm`), as requested. The inputs are the query, its Seq-aligns, the letters of
+/// the subjects (of index `s_idx`, in NCBIstdaa; `None` where the load of the sequence throws;
+/// `Err` for LOSAT's internal error of a record without letters) and their records
+/// (`SubjectKeys::record`), the round's ancillary data, and the gapped block of the matrix and gap
 /// costs (`gapped`, the score block's `kbp_gap_std[0]`). `unread` receives the subject of each
 /// Seq-align whose letters cannot be read, in order (NCBI's warning `Failed to retrieve
 /// sequence`, `input_msa`), also where the PSSM then fails. `archive`: the run's archive holds the
@@ -647,7 +636,7 @@ pub(crate) fn query_pssm<'s>(
     query: PssmQueryRecord<'_>,
     alignments: &[PssmAlignment<'_>],
     subject: &dyn Fn(u32) -> Result<Option<Cow<'s, [u8]>>>,
-    key: &dyn Fn(u32) -> SetKey,
+    record: &dyn Fn(u32) -> u32,
     ancillary: PssmAncillary,
     unread: &mut Vec<u32>,
     archive: bool,
@@ -663,7 +652,7 @@ pub(crate) fn query_pssm<'s>(
         letters,
         alignments,
         subject,
-        key,
+        record,
         inclusion_ethresh,
         unread,
         app,
@@ -961,75 +950,65 @@ pub(crate) fn error_code_to_string(error: PsiError) -> &'static str {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:122-141
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:529-565
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:283-323
-// The rows are the handles of the counted Seq-align ids (`key`: `rounds::SetKey`, compared as the
-// handles are; `SetKey::check_handles`), and a Seq-align whose id `Match`es
-// the previous Seq-align's id takes the previous row (`SetKey::matches`). So copies of one record
-// that follow each other share a row (their later HSPs fill only cells left unaligned), and so do
-// ids of two handles that `Match` (`gb|X|` and `gb|X.1|`), which leave the last row empty (line
-// DBID weakbatch, review 2 H1 and DECISIONS 43 (4)).
-// `msa_index` also moves on after a subject that is not counted, so an HSP below the threshold
-// whose subject comes after one without such an HSP, before the first counted subject, can take
-// `msa_index` past the rows NCBI allocates (one per counted handle), as can a copy of a record
-// after another subject (one handle, two rows; NCBI BLAST+ 2.17.0 crashes, review 2 P3). NCBI then
-// writes out of bounds (`_ASSERT` only), a failure without a checkable result: LOSAT refuses the
-// PSSM there.
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:343-354 and 440-450
-// Each Seq-align reads its subject's range by the Seq-align id: the letters of the Bioseq that
-// NCBI's scope gives for it (`subject`, the subject's own or another sequence's), and none where
-// it gives no Bioseq or the range ends beyond that one's letters (probe of line DBID pssmread:
-// one letter short fails, the same length and longer read that sequence's letters). Then the
-// row becomes the query's letters, also over the cells that earlier Seq-aligns of the row filled,
-// which the purge removes, and the subject goes to `unread` for the warning.
+// A row for each subject that is counted; copies of one record that follow each other share one
+// (their later HSPs fill only cells left unaligned). NCBI tells the subjects by their Seq-align
+// ids: it allocates a row per handle and moves to the next row where an id does not `Match` the one
+// before, so two sequences of one id share a row, and a sequence between two of one id takes the
+// index past the rows (an out-of-bounds write, `_ASSERT` only). LOSAT tells them by their records
+// (`record`) and counts the rows as it opens them: a copy apart gets a row of its own, which the
+// purge of identical rows takes out again.
 // The hit lists are sorted by their best e-value (`s_EvalueCompareHSPLists`), which puts the
 // counted subjects first, but two e-values below 1.0e-180 compare as equal and those lists are
-// then ordered by score, so with an inclusion threshold below 1.0e-180 the counted subjects are
-// not shown to come first:
+// then ordered by score, so with an inclusion threshold below 1.0e-180 a counted subject can come
+// after one that is not. Before the first counted one, that too takes NCBI's index past the rows,
+// whatever the ids: LOSAT refuses the PSSM there.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1390-1395,3089-3101 and 3095-3102
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:343-354 and 440-450
+// Each Seq-align reads its range of its own subject's letters (`subject`), where NCBI reads what its
+// scope gives for the Seq-align id: another sequence's letters where that has the id, or none. A
+// read whose load throws (a damaged taxonomy database) gives none here too: the row becomes the
+// query's letters, also over the cells that earlier Seq-aligns of the row filled, which the purge
+// removes, and the subject goes to `unread` for the warning.
 /// `app`: psiblast, or deltablast in its rounds after the first (the refusal's names).
 fn input_msa<'s>(
     query: &[u8],
     alignments: &[PssmAlignment<'_>],
     subject: &dyn Fn(u32) -> Result<Option<Cow<'s, [u8]>>>,
-    key: &dyn Fn(u32) -> SetKey,
+    record: &dyn Fn(u32) -> u32,
     inclusion_ethresh: f64,
     unread: &mut Vec<u32>,
     app: BlastpApp,
 ) -> Result<PsiMsa> {
-    // One key for the following Seq-aligns of a subject.
-    let subjects: Vec<(&[PssmAlignment<'_>], SetKey)> = alignments
-        .chunk_by(|a, b| a.subject == b.subject)
-        .map(|run| (run, key(run[0].subject)))
-        .collect();
     let counted =
         |alignment: &PssmAlignment<'_>| seqalign_pssm_evalue(alignment.e_value) < inclusion_ethresh;
-    let qualifying: std::collections::BTreeSet<&SetKey> = subjects
-        .iter()
-        .filter(|(run, _)| run.iter().any(counted))
-        .map(|(_, key)| key)
-        .collect();
-    let mut msa = PsiMsa::new(query.len(), qualifying.len());
+    let mut msa = PsiMsa::new(query.len(), 0);
     for (cell, &letter) in msa.rows[0].iter_mut().zip(query) {
         *cell = PsiMsaCell {
             letter,
             is_aligned: true,
         };
     }
-    let mut msa_index = 1;
-    let mut last_sid: Option<&SetKey> = None;
-    let aligned = (subjects.iter()).flat_map(|(run, key)| run.iter().map(move |one| (one, key)));
-    for (alignment, current_sid) in aligned {
-        if counted(alignment) {
-            if last_sid.is_some_and(|last| !current_sid.matches(last)) {
-                msa_index += 1;
+    let mut last: Option<u32> = None;
+    for run in alignments.chunk_by(|a, b| a.subject == b.subject) {
+        let current = record(run[0].subject);
+        for alignment in run {
+            let follows = last.replace(current);
+            if !counted(alignment) {
+                continue;
             }
-            let Some(row) = msa.rows.get_mut(msa_index) else {
+            let moves = follows.is_some_and(|last| last != current);
+            if moves && msa.rows.len() == 1 {
                 anyhow::bail!(
-                    "an alignment past the last row of the PSSM's multiple alignment (a subject included by -inclusion_ethresh after one that is not, or a copy of a record after another subject, where NCBI BLAST+'s {} writes out of bounds) is not supported by LOSAT's {}",
+                    "a subject included by -inclusion_ethresh after one that is not, before any other included one, where NCBI BLAST+'s {} writes past the last row of the PSSM's multiple alignment, is not supported by LOSAT's {}",
                     app.ncbi_name(),
                     app.name()
                 );
-            };
-            match read_letters(subject, alignment)? {
+            }
+            if moves || msa.rows.len() == 1 {
+                msa.rows.push(vec![PsiMsaCell::default(); query.len()]);
+            }
+            let row = msa.rows.last_mut().expect("the subject's row");
+            match subject(alignment.subject)? {
                 Some(letters) => process_denseg(row, alignment, &letters),
                 None => {
                     for (cell, &letter) in row.iter_mut().zip(query) {
@@ -1042,21 +1021,8 @@ fn input_msa<'s>(
                 }
             }
         }
-        last_sid = Some(current_sid);
     }
     Ok(msa)
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
-/// The letters that the PSSM reads for the included Seq-align `alignment` (`subject`, as
-/// `input_msa`'s); `None` where the scope gives no sequence or one that ends before the range
-/// does: the read throws, and NCBI warns of it (`unread`).
-fn read_letters<'s>(
-    subject: &dyn Fn(u32) -> Result<Option<Cow<'s, [u8]>>>,
-    alignment: &PssmAlignment<'_>,
-) -> Result<Option<Cow<'s, [u8]>>> {
-    let letters = subject(alignment.subject)?;
-    Ok(letters.filter(|letters| letters.len() >= alignment.subject_end()))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:363-408
@@ -1101,22 +1067,6 @@ fn process_denseg(row: &mut [PsiMsaCell], alignment: &PssmAlignment<'_>, subject
                 s += n as usize;
             }
         }
-    }
-}
-
-/// The subject letters that an HSP aligns, from its first: the length of the range that
-/// `x_GetSubjectSequence` reads (the segments without a gap in the subject, cited at
-/// `process_denseg`).
-fn subject_span(alignment: &PssmAlignment<'_>) -> usize {
-    match alignment.ops {
-        Some(ops) if !ops.is_empty() => ops
-            .iter()
-            .map(|op| match *op {
-                GapEditOp::Sub(n) | GapEditOp::Del(n) => n as usize,
-                GapEditOp::Ins(_) => 0,
-            })
-            .sum(),
-        _ => alignment.q_length,
     }
 }
 

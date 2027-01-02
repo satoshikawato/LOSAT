@@ -5619,11 +5619,7 @@ fn into_own<'s>(
     subject: std::sync::Arc<crate::report::db_subject::ParsedSubject>,
     program: &str,
 ) -> Result<ReportedHeader> {
-    let length = match db.seqtype() {
-        SeqType::Protein => db.protein_length(ordinal).map(|length| length as usize),
-        SeqType::Nucleotide => db.nucleotide_length(ordinal),
-    }
-    .map_err(|error| database_error(error, program))?;
+    let length = sequence_length(db, ordinal, program)?;
     let record = records.record_of(record_key(&subject, length), ordinal, |first| {
         Ok(read(first)
             .is_some_and(|first| crate::report::db_subject::joins_as_copy(first, &subject))
@@ -5632,6 +5628,72 @@ fn into_own<'s>(
     Ok(ReportedHeader::Parsed(std::sync::Arc::new(
         std::sync::Arc::unwrap_or_clone(subject).into_own(record),
     )))
+}
+
+/// The letters of the sequence `ordinal` of `db`.
+fn sequence_length(db: &SeqDb, ordinal: u32, program: &str) -> Result<usize> {
+    match db.seqtype() {
+        SeqType::Protein => db.protein_length(ordinal).map(|length| length as usize),
+        SeqType::Nucleotide => db.nucleotide_length(ordinal),
+    }
+    .map_err(|error| database_error(error, program))
+}
+
+/// The records of a call of psiblast's rounds as the round before named them. A record is named by
+/// the first of its copies that a call reads ([`read_own_header`]), and each round is a call that
+/// can read other copies: a copy of a record of the earlier round has that record's name.
+pub(crate) struct EarlierRecords<'s> {
+    db: &'s SeqDb,
+    program: &'s str,
+    records: OwnRecords,
+    /// The earlier round's records, each with a copy of it.
+    earlier: rustc_hash::FxHashMap<u32, &'s crate::report::db_subject::ParsedSubject>,
+    /// The call's records asked so far, each with its name.
+    told: rustc_hash::FxHashMap<u32, u32>,
+}
+
+impl<'s> EarlierRecords<'s> {
+    pub(crate) fn new(
+        db: &'s SeqDb,
+        earlier: impl Iterator<Item = (u32, &'s crate::report::db_subject::ParsedSubject)>,
+        program: &'s str,
+    ) -> Result<Self> {
+        let mut records = OwnRecords::default();
+        let earlier: rustc_hash::FxHashMap<_, _> = earlier.collect();
+        for (&record, subject) in &earlier {
+            let length = sequence_length(db, record, program)?;
+            records.record_of(record_key(subject, length), record, |_| Ok(false))?;
+        }
+        Ok(Self {
+            db,
+            program,
+            records,
+            earlier,
+            told: Default::default(),
+        })
+    }
+
+    /// The name of the call's record `own`, of which `subject` is a copy.
+    pub(crate) fn record_of(
+        &mut self,
+        own: u32,
+        subject: &crate::report::db_subject::ParsedSubject,
+    ) -> Result<u32> {
+        if let Some(&told) = self.told.get(&own) {
+            return Ok(told);
+        }
+        let (db, program, earlier) = (self.db, self.program, &self.earlier);
+        let length = sequence_length(db, own, program)?;
+        let record = (self.records).record_of(record_key(subject, length), own, |first| {
+            Ok(first == own
+                || earlier
+                    .get(&first)
+                    .is_some_and(|first| crate::report::db_subject::joins_as_copy(first, subject))
+                    && same_sequence_letters(db, first, own, program)?)
+        })?;
+        self.told.insert(own, record);
+        Ok(record)
+    }
 }
 
 /// Whether the sequences `a` and `b` of `db` have the same letters as the reports read them.

@@ -1079,8 +1079,7 @@ impl ScopeIndex {
 
     /// The first Bioseq with the own key `key` (`defline_set::scope_keys`), by which NCBI's reader
     /// counts a later record with that id (`query_batch::Meets::Repeat`). A weak key
-    /// (`kind_keys`), in the same store, gives its first Bioseq too: `holds_before` asks with
-    /// those as well.
+    /// (`kind_keys`), in the same store, gives its first Bioseq too.
     pub(crate) fn first_holder(&self, key: u64) -> Option<usize> {
         self.get(key).map(|held| (held >> 1) as usize)
     }
@@ -1956,7 +1955,7 @@ pub(crate) fn hash_handle_bytes(bytes: &[u8]) -> u64 {
 
 /// The handle hash of `id` and the handle hashes of its [`matching_ids`] (at most 7 for any
 /// Seq-id), computed on the stack without per-id heap allocations for
-/// `report::serial::seqalign::subject_remap_stop`.
+/// `report::serial::seqalign::subject_remap_kept_pairs`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct MapperHandleHashes {
     own: u64,

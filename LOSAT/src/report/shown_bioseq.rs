@@ -297,7 +297,7 @@ impl<'s> Written<'s> {
     /// they write where `shown` is given; `load`, the subject's own loads' answer.
     pub(crate) fn of(
         shown: Option<&'s ShownBioseq>,
-        (_, subject): (u32, &'s Arc<ParsedSubject>),
+        subject: &'s Arc<ParsedSubject>,
         load: impl FnOnce() -> HitLoad,
     ) -> Self {
         match shown {

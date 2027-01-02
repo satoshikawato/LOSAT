@@ -1883,8 +1883,8 @@ pub(crate) fn std_seg_lengths_not_accurate() -> NcbiException {
 }
 
 /// The Seq-align id of record `index` of `records` (queries, or `-subject`'s records) read with
-/// `-parse_deflines`, whose `CSeq_loc_Mapper_Base::CollectSynonyms` `subject_remap_stop` asks
-/// (`seqid::relation::mapper_synonyms`): its best id (`FindBestChoice` with `BestRank`; a PSSM's
+/// `-parse_deflines`, as the remap of the alignments compares it
+/// (`seqid::relation::subject_remap_kept`): its best id (`FindBestChoice` with `BestRank`; a PSSM's
 /// first id; a repeated query's own record's, `RecordNames::seq_loc`). `None` without the option
 /// (a generated id): the batch goes on.
 fn record_alignment_id<R: crate::blastinput::fasta_reader::NamedRecord>(
@@ -1932,7 +1932,7 @@ where
 /// decides the pairs' shifts (`Placements::remap_offset`), which are 0 for the other subjects
 /// whether the remap keeps a pair or not. The remap keeps such a pair there too: the cold paths
 /// that depend on that ask [`subject_remap_keeps`] of the pair they flag (line WUX item
-/// D-59-11). Screened as `subject_remap_stop` screens, then confirmed exactly. Empty without
+/// D-59-11). Screened by the ids' handle hashes, then confirmed exactly. Empty without
 /// `-parse_deflines` (generated ids match nothing). The screen's handle hashes are made for the
 /// queries once, and for a subject only where a query's id lies in the subject's id tree (no other
 /// pair passes the screen): a call without queries (the last call that only ends the reports) or

@@ -1325,15 +1325,6 @@ fn the_formats_say_what_loads_after_a_throw() {
         answer(&["17", "8"]),
         FormatThrow::Refused(ThrowRefusal::Format)
     );
-    // Over several query batches, formats that read in different scopes refuse, whatever they
-    // answer to a throw; not in one batch.
-    let apart = FormatThrow::Refused(ThrowRefusal::Scopes);
-    for outfmts in [&["5", "6"][..], &["5", "8"], &["0", "5"], &["5", "17"]] {
-        let one = answer(outfmts);
-        assert_eq!(one.over_batches(false, true), one, "{outfmts:?}");
-        assert_eq!(one.over_batches(true, false), one, "{outfmts:?}");
-        assert_eq!(one.over_batches(true, true), apart, "{outfmts:?}");
-    }
     // Outfmt 5 loads after a throw what a table's rows load but its thrown `Hit`'s copies, which a
     // row of such a copy looks up itself; more than outfmt 13 to 16, which end there.
     // The call takes outfmt 5's scope, kept for the run, for both.
@@ -10429,9 +10420,8 @@ fn a_subject_found_in_every_report_that_loads_it_is_not_loaded_for_its_rows() {
     assert_eq!(loads.load(2), HitLoad::Loaded);
     assert!(!loads.loaded(2) && !loads.loaded_in(1..2, 2));
     assert!(loads.loaded(3) && loads.loaded_in(1..2, 3));
-    // Formats that read in different scopes (`ThrowRefusal::Scopes`): a found subject is loaded by
-    // those whose scope does not hold the query, in the prefetch or one by one, so another sequence
-    // with its id (S4) may answer there. Not in formats of one scope, which all find the query.
+    // Formats that refuse a throw: a subject that the query hides (S2) is loaded by none of them,
+    // in the prefetch or one by one, so no other sequence with its id (S4) answers there.
     let s4 = sequence(vec![gb("AB000002", 1)], 4);
     let parsed = |key: usize| match key {
         4 => Some(&s4),
@@ -10439,13 +10429,10 @@ fn a_subject_found_in_every_report_that_loads_it_is_not_loaded_for_its_rows() {
     };
     let every: &[(usize, usize)] = &[(0, 1), (0, 2), (0, 3)];
     for (why, one_by_one, pairs) in [
-        (ThrowRefusal::Scopes, true, every),
-        (ThrowRefusal::Scopes, false, every),
         (ThrowRefusal::Mixed, true, every),
         (ThrowRefusal::Mixed, false, every),
         (ThrowRefusal::FormatBeside, false, every),
         (ThrowRefusal::Format, true, every),
-        (ThrowRefusal::Scopes, true, &[]),
         (ThrowRefusal::Mixed, true, &[]),
     ] {
         let read = ReportRead {
@@ -10463,7 +10450,7 @@ fn a_subject_found_in_every_report_that_loads_it_is_not_loaded_for_its_rows() {
         );
         let case = format!("{why:?} {one_by_one} {pairs:?}");
         // S2 and S4 share an id: each is another sequence for the other where both are loaded.
-        let shown = why == ThrowRefusal::Scopes || (why == ThrowRefusal::Mixed && pairs.is_empty());
+        let shown = why == ThrowRefusal::Mixed && pairs.is_empty();
         assert_eq!(
             [2, 4].map(|key| matches!(loads.load(key), HitLoad::Shown(_))),
             [shown; 2],

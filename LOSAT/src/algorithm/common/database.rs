@@ -4014,7 +4014,7 @@ impl BatchPrefetch {
     /// order (the queries of no batch range next to each other as one batch), each with whether
     /// its reports load the subjects one by one ([`BatchPrefetch::loads_one_by_one`]; a query of
     /// no batch range taken both ways). The batches of LOSAT's refusal of the `-subject` records
-    /// that NCBI's scope finds one for the other (`report::db_subject::refuse_weak_batches`).
+    /// that NCBI's scope finds one for the other (`report::db_subject::refuse_weak_reads`).
     pub(crate) fn report_batches(
         &self,
     ) -> impl Iterator<Item = (std::ops::Range<usize>, bool)> + '_ {
@@ -13482,13 +13482,12 @@ fn stop_lookup_unsure(
     queries: &PrefetchQueries<'_>,
     parsed: &crate::report::db_subject::ParsedSubject,
 ) -> Result<Option<StopUnsure>> {
-    // Reached by a find that `PrefetchQueries::hides` leaves in the prefetch: in BLASTX, which
-    // notes no find for it (no `PrefetchQueries::finding`; row `db.ldo.bx.query.6`), and in the
-    // programs that note them only by a find that `report::query_bioseq::check` never sees
-    // (psiblast's traceback hit list beyond `-max_target_seqs`,
-    // `ListedTitles::check_prefetched_traceback`): `check` notes every other find, which `hides`
-    // leaves out, or refuses it before the prefetch (`refuse_id_of_a_query`; a later batch's
-    // generated id of outfmt 5 is not in this scope, `GeneratedQueries::held_at_prefetch`).
+    // Reached by a find that `PrefetchQueries::hides` leaves in the prefetch: one that
+    // `report::query_bioseq::check` never sees (psiblast's traceback hit list beyond
+    // `-max_target_seqs`, `ListedTitles::check_prefetched_traceback`): `check` notes every other
+    // find, which `hides` leaves out, or refuses it before the prefetch (`refuse_id_of_a_query`; a
+    // later batch's generated id of outfmt 5 is not in this scope,
+    // `GeneratedQueries::held_at_prefetch`).
     if queries.holds_query_of(parsed.reported_keys()) {
         return Ok(Some(StopUnsure {
             why: "NCBI's scope holds a query (of the batch, or in outfmt 5 of a batch before) with an id that it takes for this one, or that this one matches weakly, at the batch's prefetch, where it finds that query before it asks the database".to_owned(),

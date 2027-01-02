@@ -2264,9 +2264,8 @@ fn a_subject_is_one_sequence_with_a_query_that_ncbis_scope_finds_for_it() {
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
 // `IdScope::add_record`)
 // Fix round 2 of line RG-X item X7-1w (probes fw and fs): NCBI's scope finds a `-subject`
-// `ref|NP_000001|` as the query `ref|NP_000001.1|` (refused in every program; BLASTX and TBLASTN
-// with their own text), not a `-subject` `ref|NP_000001.1|` beside the query `ref|NP_000001|`, which
-// every program runs (BLASTX and TBLASTN stop at the report, `serial::seqalign::subject_remap_stop`).
+// `ref|NP_000001|` as the query `ref|NP_000001.1|`, not a
+// `-subject` `ref|NP_000001.1|` beside the query `ref|NP_000001|`, which every program runs.
 #[test]
 fn a_subject_found_as_a_query_is_refused_and_a_versioned_subject_beside_a_bare_query_runs() {
     use super::id_scope::{Collision, IdScope, RecordMark};

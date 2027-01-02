@@ -33,7 +33,6 @@ owner	QueryFinds	XT's answer of a lookup in the queries	-
 owner	FindsQueries	the queries a report asks (`&dyn FindsQueries`; design 2.3)	-
 owner	QueryScopes	the batch's query scopes; `of_query` answers which queries a lookup finds (design 2.3)	-
 owner	QueryScopesFrom	the query scopes of one search, as QueryScopes	-
-owner	AnchoredBatchScopes	the query scopes of an anchored batch, as QueryScopes	-
 owner	GeneratedQueries	the generated `Query_N` ids a lookup finds (design 2.3 row 8)	-
 owner	BatchQueries	the batch's queries held for a lookup	-
 owner	ScopeIndex	both key indexes (seqid/relation.rs, report/db_subject.rs; design 2.1)	-
@@ -43,7 +42,6 @@ owner	ScopeLoads	HitLoads' answers in the scope of one report (line DBID-HLB hlb
 owner	RunLoads	the walk's loads of one run	-
 owner	CallReads	the prefetched reads of one call	-
 owner	PrefetchQueries	the queries the prefetch asks whether they take a subject	-
-owner	FindsAtPrefetch	the queries of a scope of -parse_deflines ids at a batch's prefetch, which PrefetchQueries asks (seqid/relation.rs)	feature/dbid-pig-rps-range
 owner	QueryBioseqs	the found and shown queries (XT renames it FoundShown)	-
 owner	FoundShown	XT's name of QueryBioseqs	-
 owner	SeenFrom	the found queries of one report (XT renames it FoundFrom)	-
@@ -71,8 +69,6 @@ not-a-site	QueryIndex::extend	a builder of an owner's keys; std's name (about 40
 not-a-site	ScopeIndex::insert	a builder of an index; std's name	-
 not-a-site	PrefetchQueries::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	PrefetchQueries::of_finds	a constructor: it builds an owner of the finds that its caller holds, it asks nothing (BatchPrefetch::prefetch_fails_in asks it)	feature/dbid-pig-rps-range
-not-a-site	PrefetchQueries::shown_by	a builder setting the scope that the run's scopes hold already (QueryScopes::at_prefetch, whose calls count); asks nothing	feature/dbid-pig-rps-range
-not-a-site	FindsAtPrefetch::new	a constructor: it builds an owner, it asks nothing (its one caller is QueryScopes::at_prefetch)	feature/dbid-pig-rps-range
 not-a-site	PrefetchQueries::with_warning	a builder setting which call writes the batch's failed-prefetch warning; asks nothing	feature/ps-ps15b5
 not-a-site	QueryScope::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	ScopeBioseqs::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-

@@ -7291,11 +7291,12 @@ fn records_of_two_readings_are_refused_where_the_subjects_find_a_query() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
-/// BLASTN, BLASTP, BLASTX and TBLASTX show each hit as the record that it is aligned to (line RG-ID),
-/// so a query whose Seq-id a subject record has with other contents (`lcl|kcd8`, `lcl|kco1`) is searched
-/// whatever reading gave the records: one `read_inputs` call, two of them (the queries, the
-/// subjects) or the fields of `read_input_records` give the command line's report in every format,
-/// with the subject's own title where a format has it, and its hits in `run_batches`.
+/// BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX show each hit as the record that it is aligned to
+/// (line RG-ID), so a query whose Seq-id a subject record has with other contents (`lcl|kcd8`,
+/// `lcl|kco1`) is searched whatever reading gave the records: one `read_inputs` call, two of them
+/// (the queries, the subjects) or the fields of `read_input_records` give the command line's report
+/// in every format, with the subject's own title where a format has it, and its hits in
+/// `run_batches`.
 #[test]
 fn two_readings_are_as_one_where_hits_are_their_own_records() {
     let fixture = |name: &str| {
@@ -7328,6 +7329,12 @@ fn two_readings_are_as_one_where_hits_are_their_own_records() {
             "qnn_own_lcl_2.fna",
             "kcn.fa",
             "kc12c own_lcl subject",
+        ),
+        (
+            Program::Tblastn,
+            "qnp_disp_1.faa",
+            "kcn.fa",
+            "kc12c disp subject",
         ),
     ] {
         let case = Case {

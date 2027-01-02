@@ -701,8 +701,7 @@ pub(crate) struct BatchTitles {
 /// of the query of `query_length` letters; `parsed` gives the subject with parsed Seq-ids of a
 /// key, which joins the hit before as NCBI joins it before the sort and in the reread after
 /// it, `db_subject::read_joins`): the one model of those reads, for the loads of a database's
-/// subjects and the reads of the `-subject` records
-/// (`report::db_subject::SeqAlignReads::of_batch`).
+/// subjects.
 pub(super) fn pairwise_read_order<'p>(
     lists: &[super::results::HspList],
     query_length: usize,

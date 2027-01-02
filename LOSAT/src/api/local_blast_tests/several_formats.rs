@@ -125,11 +125,9 @@ fn a_tblastn_format_after_one_without_reads_reads_its_own_loads() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
 /// Outfmt 5, whose formatter keeps one scope for the run, beside a table, whose formatter empties
 /// its scope after each query batch, on the split record with batches of one query and the prefetch
-/// off (the caller's child process): the two scopes may give a subject different records, so the
-/// shared search refuses the call (`FormatThrow::over_batches`; it wrote the run's scope's record
-/// in the table before) and the library writes each format's run alone. BLASTN, BLASTP, BLASTX,
-/// TBLASTN and TBLASTX show each hit's own record in every format, whatever the scope: their shared
-/// search writes both (TBLASTN's:
+/// off (the caller's child process): the two scopes may give a subject different records. BLASTN,
+/// BLASTP, BLASTX, TBLASTN and TBLASTX show each hit's own record in every format, whatever the
+/// scope: their shared search writes both (TBLASTN's:
 /// `tblastn::two_sequences_whose_ids_match_are_themselves_in_every_batch`).
 fn assert_split_outfmt_5_beside_a_table_as_alone(program: &str) {
     for queries in ["12", "21", "11"] {
@@ -257,7 +255,7 @@ pub(super) fn assert_mix2_rows(argv: &[&str]) {
 }
 
 /// At `PRE_FETCH_SEQS_LIMIT=2147483647` NCBI's prefetch runs for outfmt 8 too, not for the
-/// archive: its stop ends outfmt 8 alone (`FormatBatches::later_prefetch`), but in BLASTN, BLASTP,
+/// archive: its stop ends outfmt 8 alone, but in BLASTN, BLASTP,
 /// BLASTX, TBLASTN and TBLASTX, which look no sequence up.
 #[test]
 fn outfmt_8_after_an_archive_ends_at_its_prefetch_without_a_limit() {

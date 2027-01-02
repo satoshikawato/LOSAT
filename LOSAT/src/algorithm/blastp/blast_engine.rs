@@ -7577,7 +7577,9 @@ fn held_report_maker(
     let maker = searched
         .get(after..batches.searched_done.min(searched.len()))?
         .iter()
-        .position(|record| !batches.held_ids_match(&held_query_id(record), &id))?;
+        .position(|record| {
+            !crate::blastinput::query_batch::held_ids_match(&held_query_id(record), &id)
+        })?;
     Some(after + maker)
 }
 
@@ -7608,7 +7610,7 @@ fn refuse_rounds_join(
     let lead = batches.held_lead(span.end - 1);
     for query in [span.start, lead] {
         let id = held_query_id(&searched[query]);
-        if batches.held_ids_match(&id, &next_id) {
+        if crate::blastinput::query_batch::held_ids_match(&id, &next_id) {
             let mut label = Vec::new();
             crate::seqid::label::fasta(&id, &mut label);
             anyhow::bail!(
@@ -7667,9 +7669,6 @@ fn blastp_query_scopes(
             .with_query_range(args.query_range)
             .with_xml_matrix_failure(blastp_xml_matrix_failure(args, outputs, database.is_some()))
             .with_batch_starts(database.is_some())
-            // One rule for the run: a psiblast batch holds one query, so its other formats show no
-            // earlier query, and deltablast writes one format.
-            .with_held_by_match(made_after_drop)
             // A held XML2 or JSON report made after NCBI drops its query asks its maker's batch
             // scope alone (`held_report_maker`), also where BLAST XML gives the call the run's
             // scope (a psiblast library call), and so do the description lines beside outfmt 5 of

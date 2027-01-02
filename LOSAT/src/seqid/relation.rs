@@ -12,7 +12,7 @@
 //!   the first row whose id matches its own and whose range meets it
 //!   (`report::query_anchored::fill_row_loc_list`, `fill_loc_list`).
 //! - The scope's finding: [`loaded_find`], [`ScopeIndex`] and the keys they index
-//!   ([`weak_keys`], [`kind_keys`], [`version_keys`], [`name_held_keys`], [`match_form`]; with
+//!   ([`weak_keys`], [`kind_keys`], [`version_keys`], [`name_held_keys`], [`version_form`]; with
 //!   `defline_set::scope_keys`, an id's own key): the Bioseq that NCBI's scope finds for an id, by
 //!   the id itself or weakly.
 //!
@@ -749,33 +749,14 @@ pub(crate) fn version_key(id: &ParsedSeqId, own: bool) -> Option<u64> {
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:141-156
-// NCBI reference (598d8ae6): c++/src/objects/seqloc/PDB_seq_id.cpp:53-67
-/// The bit of the form of a Seq-id among the Seq-ids that `CSeq_id::Match` takes for one though
-/// `defline_set::scope_keys` tells them apart (0 for any other Seq-id): for a text Seq-id with an
-/// accession, its accession with or without a version (`MATCH_FORMS_ACCESSION`); for a PDB Seq-id,
-/// its molecule with or without a `chain` and a `chain_id` (`MATCH_FORMS_PDB`). Two Seq-ids that
-/// `defline_set::compare` finds the same (`Sic::Yes`) with different `scope_keys` share the
-/// accession (`version_keys`) or the molecule and differ in the form: ids of one form match only
-/// where they are equal there (one accession with one version, one molecule with the same chains).
-/// But for two of one name alone under other types (`gb||N`, `emb||N`), which have no form:
-/// `query_batch::HeldRule` tells whether each query heads its own report.
-pub(crate) fn match_form(id: &ParsedSeqId) -> u8 {
-    match id {
-        ParsedSeqId::Pdb(pdb) => {
-            1 << (2 + u8::from(pdb.chain.is_some()) + 2 * u8::from(pdb.chain_id.is_some()))
-        }
-        _ => id
-            .textseq()
-            .filter(|text| text.accession.is_some())
-            .map_or(0, |text| 1 << u8::from(text.version.is_some())),
-    }
+/// The bit of the form of a text Seq-id with an accession, with or without a version, which
+/// `CSeq_id::Match` takes for one though `defline_set::scope_keys` tells them apart; 0 for any other
+/// Seq-id.
+pub(crate) fn version_form(id: &ParsedSeqId) -> u8 {
+    id.textseq()
+        .filter(|text| text.accession.is_some())
+        .map_or(0, |text| 1 << u8::from(text.version.is_some()))
 }
-
-/// The forms of `match_form` of a text Seq-id's accession.
-pub(crate) const MATCH_FORMS_ACCESSION: u8 = 0b11;
-
-/// The forms of `match_form` of a PDB Seq-id.
-pub(crate) const MATCH_FORMS_PDB: u8 = 0b11_1100;
 
 /// What [`ScopeIndex`] finds for an id: one Bioseq (its number), or several, alike (NCBI takes
 /// the better weak match, `IsBetter`, else the later handle, or throws its conflict of TSEs:

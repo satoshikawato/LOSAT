@@ -23,8 +23,8 @@ use crate::blastinput::fasta_reader::gap_letter;
 // The scope's keys moved to `seqid::relation`, the owner of the relations between Seq-ids; their
 // callers keep this path.
 pub(crate) use super::relation::{
-    kind_keys, match_form, name_kind_bit, name_other_kind_keys, version_key, version_keys,
-    weak_keys, weak_match_choice, Finds, ScopeIndex, MATCH_FORMS_ACCESSION, MATCH_FORMS_PDB,
+    kind_keys, name_kind_bit, name_other_kind_keys, version_form, version_key, version_keys,
+    weak_keys, weak_match_choice, Finds, ScopeIndex,
 };
 
 /// The piece through which a record's mark takes its letters and runs into its stream

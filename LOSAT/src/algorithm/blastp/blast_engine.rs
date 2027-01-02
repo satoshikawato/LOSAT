@@ -47,7 +47,7 @@ use crate::config::ScoringMatrix;
 use crate::core::composition_adjustment::adjust_scores::BlastCompositionWorkspace;
 use crate::core::composition_adjustment::redo_alignment::BlastCompoAdjustMode;
 use crate::report::row_letters::RowSide;
-use crate::report::subject_titles::SubjectTitles;
+use crate::report::subject_titles::{SubjectTitle, SubjectTitles};
 use crate::report::{
     write_blastp_pairwise_report, BlastpPairwiseReport, OutputFormat, PairwiseConfig, PairwiseHit,
     ReportContext,
@@ -3824,7 +3824,7 @@ enum ShownSubjects<'a> {
     /// (`database::ListedTitles::titles`).
     Listed {
         subjects: &'a [EncodedProtein],
-        titles: &'a [Arc<[u8]>],
+        titles: &'a [SubjectTitle],
     },
 }
 
@@ -11951,7 +11951,7 @@ fn archive_found<'a>(
     };
     super::archive::FoundQueries {
         archived: finds.archived(),
-        records: super::archive::FoundRecords::From(records, first),
+        records: super::archive::FoundRecords(records, first),
     }
 }
 
@@ -15781,8 +15781,8 @@ fn prefetch_call<'a>(
     // the HSPs that BlastHitList2SeqAlign_OMF gives them.
     database::ListedTitles::seqalign_order(listed_titles.as_mut(), &mut hit_lists);
     // The letters and titles that the reports read (`shown_of`), borrowed from the listed
-    // titles' `shown` alone: the holders' records go in their `parsed` after the checks
-    // (`ListedTitles::show_holders`).
+    // titles' `shown` alone, and again once the holders' records go in their places after the
+    // checks (`ListedTitles::show_call_holders`).
     let listed_shown = match listed_titles {
         Some(database::ListedTitles { ref shown, .. }) => Some(shown),
         None => None,
@@ -16168,9 +16168,12 @@ fn prefetch_call<'a>(
         .collect();
     // The holders' records that the reports write for subjects (`ReportedPrefetch::shown_records`)
     // in their places, before any writer reads them.
-    if let Some(database::ListedTitles { ref mut parsed, .. }) = listed_titles {
-        database::ListedTitles::show_holders(parsed, &prefetched.shown_records);
+    if let Some(titles) = listed_titles.as_mut() {
+        titles.show_call_holders(&prefetched.shown_records);
     }
+    let listed_shown = listed_titles.as_ref().map(|titles| &titles.shown);
+    let (subject_records, _, shown_subjects) =
+        report_prep::shown_of(listed_shown, subjects, subject_source);
     // Their letters and lengths, which every row and count reads (`report_prep::HeldLetters`),
     // counted with the rows' matrix (`ResolvedBlastpArgs::shown_matrix`, as the call's recount),
     // in the call's lists and PHI-BLAST's occurrence lists; the rows made before
@@ -16867,7 +16870,7 @@ fn report_call(
     // database (the first definition line's of a sequence with parsed Seq-ids); none for the
     // records of a subject set, which have no BLAST definition line (`N/A`).
     // EXPERIMENT (LOSAT_X_BPLISTEDLEAN): the titles that outfmt 0 borrows too.
-    let subject_stitles: std::borrow::Cow<'_, [Arc<[u8]>]> = match listed_titles.as_ref() {
+    let subject_stitles: std::borrow::Cow<'_, [SubjectTitle]> = match listed_titles.as_ref() {
         Some(titles)
             if format_plans
                 .iter()

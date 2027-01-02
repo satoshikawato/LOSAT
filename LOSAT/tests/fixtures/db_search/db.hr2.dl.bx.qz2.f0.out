@@ -19,42 +19,41 @@ Length=240
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-XX_000009.1 X copy in Y                                               169     6e-62
+XX_000001.1 X protein                                                 169     6e-62
 
 
->YA_000001.1 Y protein
- XX_000009.1 X copy in Y
+>XX_000001.1 X protein
 Length=80
 
  Score = 169 bits (429),  Expect = 6e-62, Method: Compositional matrix adjust.
- Identities = 4/80 (5%), Positives = 12/80 (15%), Gaps = 0/80 (0%)
+ Identities = 80/80 (100%), Positives = 80/80 (100%), Gaps = 0/80 (0%)
  Frame = +1
 
 Query  1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  180
-                    +      +        + T         R   ++       D     +    
-Sbjct  1    SKTNFPANSKRYIVAYFRNGMHCWHDTMPDACTIDQREQFVMYVGCVGTDPYQYSSYPVA  60
+            RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP
+Sbjct  1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  60
 
 Query  181  ELPDAAHHCSPPQDWHKMDL  240
-            +  +          W     
-Sbjct  61   DHKNNPLEKIMNNTWTGAPQ  80
+            ELPDAAHHCSPPQDWHKMDL
+Sbjct  61   ELPDAAHHCSPPQDWHKMDL  80
 
 
  Score = 14.2 bits (25),  Expect = 0.64, Method: Compositional matrix adjust.
- Identities = 1/13 (8%), Positives = 3/13 (23%), Gaps = 0/13 (0%)
+ Identities = 5/13 (38%), Positives = 8/13 (62%), Gaps = 0/13 (0%)
  Frame = -2
 
 Query  155  ILSTCLRSADRMV  117
-            ++       D   
-Sbjct  41   VMYVGCVGTDPYQ  53
+            ILS   +  D+M+
+Sbjct  41   ILSADRKQVDKMI  53
 
 
  Score = 11.9 bits (19),  Expect = 5.1, Method: Compositional matrix adjust.
- Identities = 1/6 (17%), Positives = 2/6 (33%), Gaps = 0/6 (0%)
+ Identities = 3/6 (50%), Positives = 4/6 (67%), Gaps = 0/6 (0%)
  Frame = -3
 
 Query  34  RKRYHA  17
-            +R   
-Sbjct  35  DQREQF  40
+           R R+H 
+Sbjct  35  RMRWHT  40
 
 
 

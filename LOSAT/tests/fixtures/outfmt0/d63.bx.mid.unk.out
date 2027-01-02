@@ -46,6 +46,9 @@ Sbjct  121  SYMQYWMDFLIGRATHSWNHDQMAPRHYG  149
 
 
 Sequence with id rnd no longer exists in database...alignment skipped
+>LOCUSY y
+Length=50
+
  Score = 108 bits (271),  Expect = 3e-35, Method: Compositional matrix adjust.
  Identities = 50/50 (100%), Positives = 50/50 (100%), Gaps = 0/50 (0%)
  Frame = +1

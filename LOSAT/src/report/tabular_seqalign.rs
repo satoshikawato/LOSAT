@@ -32,7 +32,7 @@ use crate::report::serial::seqalign::{
 };
 use crate::report::serial::seqalign_read::{PairDenseg, ReadAlign, ReadStop};
 use crate::report::tabular::{SubjectFetch, TabularField, TabularHsp, TabularSpec};
-use crate::seqid::defline_set::{compare, Sic};
+use crate::seqid::ParsedSeqId;
 use TabularField::*;
 
 /// What a row reads besides its Seq-align.
@@ -58,8 +58,9 @@ pub(crate) struct RowContext<'s> {
     /// subject that no Bioseq holds (an empty Bioseq handle), whose minus-strand frame NCBI
     /// cannot read (`row_hsp`).
     pub(crate) subject_found: bool,
-    /// Whether that Bioseq is a query's, which the scope finds before the subject's own record:
-    /// `nident` alone counts none of its letters (`TabularSpec::keeps_engine_count`).
+    /// Whether that Bioseq is a query's that the scope finds before a database's sequence, which can
+    /// be another one: `nident` alone counts none of its letters
+    /// (`TabularSpec::keeps_engine_count`).
     pub(crate) subject_is_query: bool,
 }
 
@@ -261,14 +262,6 @@ fn coverage_caught(stop: &ReadStop) -> bool {
             Stop::Exception(_) | Stop::InvalidSelection { .. } | Stop::Unassigned { .. }
         )
     )
-}
-
-/// Whether a row of `align` whose query the scope gives ends at the query block's `catch`
-/// (`RowPlan::leaves`), its coverage throwing ([`row_plan`]).
-pub(crate) fn query_coverage_catches(align: &ReadAlign<'_>) -> bool {
-    matches!(align.variant(), "std" | "disc")
-        && align.named_real("hsp_percent_coverage").is_none()
-        && align.row_range(0).is_err_and(|stop| coverage_caught(&stop))
 }
 
 /// What a row reads of its Seq-align after its scores and ids and before its letters
@@ -1010,7 +1003,7 @@ pub(crate) type SubjectScores = Vec<(i32, i32)>;
 /// (the format's field list as typed) holds `qcovs`, `qcovus` where it holds `qcovus` and the
 /// program is BLASTN (`blastn`), each unless the first Seq-align has its score, and none where
 /// the query's length as an `int` is not above 0; per group of adjacent Seq-aligns whose subject
-/// ids match, set on the group's first where its covered length (an `int`) is not 0
+/// ids are of `one_hit`, set on the group's first where its covered length (an `int`) is not 0
 /// (`report::tabular::coverage_percent`, the search programs' rule). A row's coverage is its
 /// Seq-align's score, else `N/A` where its subject's FASTA id is not that of the last row with a
 /// score, else that row's. A score is read only where a field prints it, as NCBI reads it.
@@ -1018,8 +1011,8 @@ pub(crate) fn subject_scores(
     aligns: &[ReadAlign<'_>],
     query_length: Option<i64>,
     spec: &TabularSpec,
-    spec_text: &[u8],
-    blastn: bool,
+    (spec_text, blastn): (&[u8], bool),
+    one_hit: impl Fn(&ParsedSeqId, &ParsedSeqId) -> bool,
 ) -> Result<SubjectScores, ReadStop> {
     let names = ["seq_percent_coverage", "uniq_seq_percent_coverage"];
     let printed = [spec.has(QueryCovSubject), spec.has(QueryCovUniqSubject)];
@@ -1065,7 +1058,7 @@ pub(crate) fn subject_scores(
         let groups = crate::report::blast_xml::try_hit_ranges(
             aligns,
             |align| align.seq_id(1).map(Some),
-            |&first, &id| Ok(compare(id, first) == Sic::Yes),
+            |&first, &id| Ok(one_hit(id, first)),
         );
         for group in groups {
             let group = group?;

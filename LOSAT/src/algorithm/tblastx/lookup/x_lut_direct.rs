@@ -34,8 +34,8 @@
 //! is computed by the reference expressions. In diagnostics mode the reference builder runs (its
 //! prints read the chains).
 //!
-//! TBLASTN's tables (LOSAT_X_TBNLUTLEAN) take the same passes in `x_build_lean`, which keeps no memo
-//! and frees every temporary with the build.
+//! TBLASTN's tables take the same passes in `x_build_lean`, which keeps no memo and frees every
+//! temporary with the build.
 
 use super::*;
 use std::cell::RefCell;

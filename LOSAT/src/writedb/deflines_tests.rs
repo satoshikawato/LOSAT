@@ -275,7 +275,7 @@ fn table_driven_blast_def_line_set_matches_ber_decoder() {
                     ParsedSeqId::Pdb(PdbSeqId {
                         mol: b"1ABC".to_vec(),
                         chain: Some(65),
-                        rel: Some(Date::Std(DateStd {
+                        rel: Some(Box::new(Date::Std(DateStd {
                             year: 2020,
                             month: Some(5),
                             day: Some(10),
@@ -283,7 +283,7 @@ fn table_driven_blast_def_line_set_matches_ber_decoder() {
                             hour: None,
                             minute: None,
                             second: None,
-                        })),
+                        }))),
                         chain_id: Some(b"AA".to_vec()),
                     }),
                 ],

@@ -20,33 +20,32 @@ Length=288
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-XX_000001.1 X copy in Y                                               163     5e-59
+XX_000001.1 X protein                                                 163     5e-59
 
 
->YA_000001.1 Y protein
- XX_000001.1 X copy in Y
+>XX_000001.1 X protein
 Length=96
 
  Score = 163 bits (413),  Expect = 5e-59, Method: Compositional matrix adjust.
- Identities = 4/96 (4%), Positives = 12/96 (13%), Gaps = 0/96 (0%)
+ Identities = 96/96 (100%), Positives = 96/96 (100%), Gaps = 0/96 (0%)
  Frame = +1
 
 Query  1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCqqqqqqqqqqqqqqqqHIYARMRWHTILSA  180
-                    +      +        + T        Q++Q                     
-Sbjct  1    SKTNFPANSKRYIVAYFRNGMHCWHDTMPDactidqreqfvmyvgcVGTDPPPPPPPPPP  60
+            RVRRTWHGTSYGERLFDVCYPRYGYATDCCQQQQQQQQQQQQQQQQHIYARMRWHTILSA
+Sbjct  1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCqqqqqqqqqqqqqqqqHIYARMRWHTILSA  60
 
 Query  181  DRKQVDKMITLADWEPELPDAAHHCSPPQDWHKMDL  288
-                       +    +  +          W     
-Sbjct  61   PPPPPPPYQYSSYPVADHKNNPLEKIMNNTWTGAPQ  96
+            DRKQVDKMITLADWEPELPDAAHHCSPPQDWHKMDL
+Sbjct  61   DRKQVDKMITLADWEPELPDAAHHCSPPQDWHKMDL  96
 
 
  Score = 14.2 bits (25),  Expect = 0.67, Method: Compositional matrix adjust.
- Identities = 0/13 (0%), Positives = 0/13 (0%), Gaps = 0/13 (0%)
+ Identities = 5/13 (38%), Positives = 8/13 (62%), Gaps = 0/13 (0%)
  Frame = -2
 
 Query  203  ILSTCLRSADRMV  165
-                         
-Sbjct  57   PPPPPPPPPPPYQ  69
+            ILS   +  D+M+
+Sbjct  57   ILSADRKQVDKMI  69
 
 
 

@@ -285,14 +285,13 @@ fn inline_local_believed_and_fallback_round_trip() {
     assert_reads_alike(&rec, 0);
 }
 
-/// Line RG-XT item X7-6c: a held record that the scope found as a `-subject` record gives the
-/// archive the found query's Bioseq (`HeldRecord::found_query`): under the local id asked, its
-/// title, defline and believed Seq-ids with their mark of a Seq-hist alignment (line RG-XT unit
-/// U11: a first word with a range read with `-parse_deflines`, `BelievedIds::hist`, which the
-/// inline form of a local id holds too) and its whole letters (in the record's case), of a record
-/// read whole and of one cut with its whole letters kept.
+/// A held record gives a repeat of its ids the earlier query's Bioseq: its title, defline and
+/// believed Seq-ids with their mark of a Seq-hist alignment (line RG-XT unit U11: a first word with
+/// a range read with `-parse_deflines`, `BelievedIds::hist`, which the inline form of a local id
+/// holds too) and its whole letters (in the record's case), of a record read whole and of one cut
+/// with its whole letters kept.
 #[test]
-fn a_found_query_is_the_whole_held_record() {
+fn a_held_record_gives_its_whole_bioseq() {
     use crate::blastinput::fasta_reader::believed::BelievedIds;
     use crate::report::archive::bioseq::SeqLocStrand;
     use crate::seqid::model::{ObjectId, ParsedSeqId};
@@ -310,23 +309,19 @@ fn a_found_query_is_the_whole_held_record() {
         cut.cut_in_place(3, 9, true);
         assert_eq!(cut.source.as_deref().unwrap().hist(), hist);
         for held in [&whole, &cut] {
-            assert_ne!(HeldRecord::of(held, false).flags & super::LOCAL_BELIEVED, 0);
-            let found = HeldRecord::of(held, false).found_query("Query_7");
-            assert_eq!(found.internal_id, "Query_7");
-            assert_eq!(found.title, whole.title);
+            let read = HeldRecord::of(held, false);
+            assert_ne!(read.flags & super::LOCAL_BELIEVED, 0);
+            assert_eq!(read.title(), whole.title);
             // The whole letters in the record's case (the archive packs them case-blind).
-            assert_eq!(found.sequence, whole_letters(&whole).into_owned());
-            assert_eq!(found.sequence, whole_letters(held).into_owned());
-            assert!(found.sequence.eq_ignore_ascii_case(&whole.sequence));
-            let (source, want) = (
-                found.source.as_deref().unwrap(),
-                whole.source.as_deref().unwrap(),
-            );
-            assert_eq!(source.defline, want.defline);
-            assert_eq!(source.believed.as_deref(), want.believed.as_deref());
-            assert_eq!(source.hist(), hist);
-            assert!(found.lowercase_masks.is_empty() && found.around.is_none());
-            assert!(found.skipped.is_none());
+            let letters = read.whole_letters();
+            assert_eq!(letters, whole_letters(&whole).into_owned());
+            assert_eq!(letters, whole_letters(held).into_owned());
+            assert!(letters.eq_ignore_ascii_case(&whole.sequence));
+            let (defline, believed) = read.source().unwrap();
+            let want = whole.source.as_deref().unwrap();
+            assert_eq!(defline, want.defline);
+            assert_eq!(believed.as_deref(), want.believed.as_deref());
+            assert_eq!(believed.unwrap().hist, hist);
         }
     }
 }

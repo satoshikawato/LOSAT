@@ -17,10 +17,9 @@
 //! process's.
 //!
 //! deltablast writes no archive after another format's search: the library searches for it apart
-//! from every format but the organism report (`BlastpApp::list_cut`), and its command line writes
-//! one format. Its archive alone, whose posts its run of two rounds makes at
-//! the prefetch where the prefetch's limit is `INT_MAX`, is checked on the command line
-//! (`deltablast_archive_posts_where_ncbi_does`).
+//! from every other format (`api::run::call_groups`), and its command line writes one format. Its
+//! archive alone, whose posts its run of two rounds makes at the prefetch where the prefetch's limit
+//! is `INT_MAX`, is checked on the command line (`deltablast_archive_posts_where_ncbi_does`).
 
 use std::io::Write;
 use std::process::{Command, Stdio};

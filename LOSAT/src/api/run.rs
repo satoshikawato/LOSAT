@@ -801,14 +801,14 @@ fn cuts_of(
 /// engine checks the cuts of a search's formats (`resolve_for_formats`), so that the archive joins
 /// a search only after a format of that search that cuts after the round's PSSM; the formats of
 /// another size are in other searches. This is the one producer of LOSAT Web's searches, and of the
-/// library's before `call_groups` splits rpsblast's (line WUX's WUX-GROUP-ONE): the library took
-/// the cuts of all its formats in one list, and the Web its own grouping of these cuts. Where the
-/// sizes differ by the count options, which put the tabular formats (the archive and the organism
+/// library's before `call_groups` splits rpsblast's and deltablast's (line WUX's WUX-GROUP-ONE): the
+/// library took the cuts of all its formats in one list, and the Web its own grouping of these cuts.
+/// Where the sizes differ by the count options, which put the tabular formats (the archive and the organism
 /// report among them) before the pairwise ones, the cuts are the same either way; they would differ
 /// only where the archive comes after a pairwise format of another size without the count options
 /// (an imported strategy's `HitlistSize`), which no call reaches: psiblast refuses
-/// `-import_search_strategy`, the archives of rpsblast and rpstblastn never join, and the other
-/// programs cut nothing.
+/// `-import_search_strategy`, the archives of rpsblast, rpstblastn and deltablast never join, and the
+/// other programs cut nothing.
 pub(crate) fn search_groups(
     command: &Commands,
     numbers: &[i32],

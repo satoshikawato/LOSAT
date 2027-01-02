@@ -8589,10 +8589,9 @@ fn search_after_formatter(
     .map(|(mut batching, overlap_error)| {
         // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:263-264
         // The caller's records are one batch (`BlastnArgs::one_query_batch`): a size that the
-        // records do not reach, fixed as `BATCH_SIZE` fixes it (`app::call_batch_size`).
+        // records do not reach, fixed as `BATCH_SIZE` fixes it (`app::ONE_QUERY_BATCH`).
         if args.one_query_batch {
-            let size = batching.fixed.unwrap_or(app::ONE_QUERY_BATCH);
-            batching.batch_size = app::call_batch_size(size, true);
+            batching.batch_size = app::ONE_QUERY_BATCH;
             batching.fixed = Some(batching.batch_size);
         }
         (batching, overlap_error)

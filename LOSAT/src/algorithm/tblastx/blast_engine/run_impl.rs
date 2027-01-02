@@ -1969,10 +1969,7 @@ fn make_formatter(
         .map(crate::blastinput::app::query_batch_size)
         .transpose()?;
     let batch_size = match args.one_query_batch {
-        true => Some(crate::blastinput::app::call_batch_size(
-            batch_size.unwrap_or(crate::blastinput::app::ONE_QUERY_BATCH),
-            true,
-        )),
+        true => Some(crate::blastinput::app::ONE_QUERY_BATCH),
         false => batch_size,
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:129-136

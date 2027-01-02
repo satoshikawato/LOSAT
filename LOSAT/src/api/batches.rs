@@ -316,9 +316,9 @@ pub struct Batches<'a> {
 /// record as itself). Outside those three and RPSTBLASTN it may also refuse a database sequence whose
 /// Seq-id another sequence of the database has, as it does not know which of them the calls before
 /// loaded (`common::database::TaxdbRun::note_calls_before`).
-/// A later call numbers the query ids that LOSAT generates (`lcl|Query_1` and on) from its own
-/// first query, so a database sequence or subject that has the id which the run generates for a
-/// query (`lcl|Query_2`) is not read as that query.
+/// Against a database, without `-parse_deflines`, a later call may not recognise a sequence that has
+/// the id LOSAT generates for one of its queries (`lcl|Query_2`): BLASTP, PSIBLAST and DELTABLAST then
+/// compare the sequence itself, not the query, and TBLASTN does not refuse it.
 ///
 /// A caller reports progress between batches (`Batch::query_indices`), and stops the search by not
 /// asking for the next batch. A batch that fails gives its error (`Error::Search`) and ends the
@@ -746,8 +746,8 @@ impl Batches<'_> {
     }
 
     /// The records of the next batch, and whether the batch reached its size. A batch size of 0
-    /// reads no record: the rest goes to the program, which fails as the command line fails (no
-    /// batch follows either way).
+    /// reads no record: the rest goes to the program, which takes that size itself (`search_batch`
+    /// sets no `one_query_batch`) and fails as the command line fails (no batch follows either way).
     fn next_range(&mut self) -> (Range<usize>, bool) {
         let start = self.next_query;
         let query = self.inputs.query;
@@ -866,30 +866,32 @@ impl Batches<'_> {
             }),
             None => None,
         };
-        // The call searches its records as the one batch that this cut made (`one_query_batch`).
+        // The call searches its records as the one batch that this cut made (`one_query_batch`). A size
+        // of 0 cut none (`next_range`): the program takes its own size then, which is that 0.
+        let one_query_batch = self.sizes.current() != 0;
         match &mut command {
             Commands::Blastn(args) => {
-                args.one_query_batch = true;
+                args.one_query_batch = one_query_batch;
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
             }
             Commands::Blastp(args) => {
-                args.one_query_batch = true;
+                args.one_query_batch = one_query_batch;
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
             }
             Commands::Tblastn(args) => {
-                args.one_query_batch = true;
+                args.one_query_batch = one_query_batch;
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
             }
             Commands::Tblastx(args) => {
-                args.one_query_batch = true;
+                args.one_query_batch = one_query_batch;
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
             }
             Commands::Psiblast(args) => {
-                args.one_query_batch = true;
+                args.one_query_batch = one_query_batch;
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
                 args.pssm_versions = self.pssm_versions.clone();
@@ -898,22 +900,22 @@ impl Batches<'_> {
             // BLASTX's messages show the record's own id; its prefetch's stop asks whether the
             // call comes after others (`common::database::TaxdbRun::note_calls_before`).
             Commands::Blastx(args) => {
-                args.one_query_batch = true;
+                args.one_query_batch = one_query_batch;
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
             }
             // Their database search asks no scope of the run's queries (`batch_count`).
             Commands::Rpsblast(args) => {
-                args.one_query_batch = true;
+                args.one_query_batch = one_query_batch;
                 args.first_query_ordinal = range.start;
             }
             Commands::Rpstblastn(args) => {
-                args.one_query_batch = true;
+                args.one_query_batch = one_query_batch;
                 args.first_query_ordinal = range.start;
             }
             // As psiblast's.
             Commands::Deltablast(args) => {
-                args.one_query_batch = true;
+                args.one_query_batch = one_query_batch;
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
                 args.pssm_versions = self.pssm_versions.clone();

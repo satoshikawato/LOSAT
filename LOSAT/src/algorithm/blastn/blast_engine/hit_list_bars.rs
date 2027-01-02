@@ -18,9 +18,9 @@
 //!   finite number). So the root only goes towards better lists, and a list that is after any
 //!   earlier root is after the root at its own hand-over: a thread may read an old bar;
 //! - a list's first HSP by e-value has the best e-value, and the best score of the HSPs with that
-//!   e-value, so a list is after the root exactly when each of its HSPs is, taken alone. Where a bar does not decide (an equal
-//!   e-value, an equal score, whose order the ordinal ids give), the list is kept and the hit list
-//!   decides.
+//!   e-value, so a list is after the root exactly when each of its HSPs is, taken alone. Where a
+//!   bar does not decide (an equal e-value, an equal score, whose order the ordinal ids give), the
+//!   list is kept and the hit list decides.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 

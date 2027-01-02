@@ -1273,8 +1273,9 @@ impl DiagHashTable {
     }
 
     /// `hand_over` of a database's sequence on a worker's table, `kept` when it has preliminary
-    /// HSPs left (`HitListBars`). One whose chunks pass with any lengths waits for the next hand-over (at the latest
-    /// `end_of_block`): `HandOver::Later` when it is kept, `None` when there is nothing to keep.
+    /// HSPs left (`HitListBars`). One whose chunks pass with any lengths waits for the next
+    /// hand-over (at the latest `end_of_block`): `HandOver::Later` when it is kept, `None` when
+    /// there is nothing to keep.
     #[inline]
     pub(super) fn hand_over_kept(&mut self, known: bool, kept: bool) -> Option<HandOver> {
         if !known {

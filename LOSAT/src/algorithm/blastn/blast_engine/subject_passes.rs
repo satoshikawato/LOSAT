@@ -465,8 +465,8 @@ impl SubjectPasses<'_> {
     }
 
     /// One pass over the subjects in subject order: the preliminary stage gives each subject's
-    /// preliminary HSPs (`kept` is `None`) without those that `bars` reject, the traceback saves the final HSPs of the kept
-    /// preliminary HSPs in the final hit lists of `hitlist_size` subjects
+    /// preliminary HSPs (`kept` is `None`) without those that `bars` reject, the traceback saves the
+    /// final HSPs of the kept preliminary HSPs in the final hit lists of `hitlist_size` subjects
     /// (`Blast_HSPResultsInsertHSPList`).
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1427
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1700-1707

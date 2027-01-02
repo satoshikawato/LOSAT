@@ -56,3 +56,6 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
   `../../psiblast_query_names.rs`): `heldnext` and `heldthird` have the letters of `three`, the third query as `lcl|ppnnext`
   and as `lcl|kcb9`, the id of a record of `../kb12c/kcp`; `heldown` is the first two records of `three` as `gb|KCW91010.1|`,
   the id of a record of `kcp`, and `gb|KCW91010.1|KCNB`.
+- Added 2027-01-02: `triple` and `tripleb`, three queries of one accession: the letters of `names` 1, its first 150 letters, and
+  `names` 2, as `gb|KCW99999.1|KCNA`, `gb|KCW99999|`, `gb|KCW99999.1|KCNB` and as `gb|KCW99999.1|KCNA`, `gb|KCW99999.1|KCNB`,
+  `gb|KCW99999|`.

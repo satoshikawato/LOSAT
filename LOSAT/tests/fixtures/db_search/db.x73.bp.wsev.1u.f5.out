@@ -67,9 +67,9 @@
 </Iteration>
 <Iteration>
   <Iteration_iter-num>2</Iteration_iter-num>
-  <Iteration_query-ID>KCW91004.1</Iteration_query-ID>
-  <Iteration_query-def>q weak_unver v1 pos1</Iteration_query-def>
-  <Iteration_query-len>160</Iteration_query-len>
+  <Iteration_query-ID>KCW91004</Iteration_query-ID>
+  <Iteration_query-def>q weak_unver unv pos2</Iteration_query-def>
+  <Iteration_query-len>320</Iteration_query-len>
 <Iteration_hits>
 <Hit>
   <Hit_num>1</Hit_num>

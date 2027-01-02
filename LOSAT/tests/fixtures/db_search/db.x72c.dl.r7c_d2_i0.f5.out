@@ -114,8 +114,8 @@
 </Iteration>
 <Iteration>
   <Iteration_iter-num>3</Iteration_iter-num>
-  <Iteration_query-ID>NP_000001.1</Iteration_query-ID>
-  <Iteration_query-def>q one</Iteration_query-def>
+  <Iteration_query-ID>NP_000001</Iteration_query-ID>
+  <Iteration_query-def>q two</Iteration_query-def>
   <Iteration_query-len>369</Iteration_query-len>
 <Iteration_hits>
 <Hit>
@@ -162,7 +162,7 @@
 <Iteration>
   <Iteration_iter-num>4</Iteration_iter-num>
   <Iteration_query-ID>NP_000001.1</Iteration_query-ID>
-  <Iteration_query-def>q one</Iteration_query-def>
+  <Iteration_query-def>q four</Iteration_query-def>
   <Iteration_query-len>369</Iteration_query-len>
 <Iteration_hits>
 <Hit>

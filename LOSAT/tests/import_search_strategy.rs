@@ -185,14 +185,16 @@ fn imports_equal_ncbis() {
 
 /// F2-Q1 (Owner 2026-11-20 "Q1=C"): with the strategy's subjects, `-num_threads` 2, 4 and 8
 /// write NCBI's `-num_threads 1` bytes in each program (NCBI prints each alignment once per
-/// thread, or aborts), also where blastn runs a TBLASTX strategy.
+/// thread, or aborts), also where the subjects have ids of their own (`sub_ids`) and where blastn
+/// runs a TBLASTX strategy.
 #[test]
 fn a_strategys_subjects_are_searched_once_at_any_thread_count() {
     let cases = cases();
     let names = ["blastn", "blastp", "blastx", "tblastn", "tblastx"]
-        .map(|program| format!("I.{program}.sub.alone"));
+        .map(|program| ["sub", "sub_ids"].map(|stem| format!("I.{program}.{stem}.alone")));
     for name in names
         .iter()
+        .flatten()
         .map(String::as_str)
         .chain(["C.blastn.from.tblastx.sub"])
     {
@@ -203,6 +205,52 @@ fn a_strategys_subjects_are_searched_once_at_any_thread_count() {
         for threads in ["2", "4", "8"] {
             check(case, Some(threads));
         }
+    }
+}
+
+/// A strategy's subject named like the run's query in other letter case (`query_1`, which NCBI's
+/// scope takes for the query's id `Query_1` too) is listed as itself, as one named `Query_1` is (the
+/// rows `I.<program>.sub_query_id.*`, `PD-LOSAT-NCBI-DEFECTS.d/2767.md`).
+#[test]
+fn a_strategys_subject_named_like_the_query_in_other_case_is_listed_as_itself() {
+    let files = scratch("losat_import_query_case");
+    for program in ["blastn", "blastp", "blastx", "tblastn", "tblastx"] {
+        let mut case = cases()
+            .into_iter()
+            .find(|case| case.name == format!("I.{program}.sub_query_id.alone"))
+            .expect("the row");
+        let strategy = fixtures().join(format!("ss/{program}.sub_query_id.ss"));
+        let text = std::fs::read_to_string(strategy).expect("the strategy");
+        let (head, subjects) = text.split_at(text.find("subject sequences").expect("subjects"));
+        assert_eq!(
+            subjects.matches("Query_1").count(),
+            2,
+            "the id and the line"
+        );
+        let edited = files.join(format!("{program}.ss"));
+        let subjects = subjects.replace("Query_1", "query_1");
+        std::fs::write(&edited, format!("{head}{subjects}")).expect("the edited strategy");
+        let named = format!("{{ss}}/{program}.sub_query_id.ss");
+        for arg in case.args.iter_mut().filter(|arg| **arg == named) {
+            *arg = edited.to_str().expect("UTF-8 path").to_string();
+        }
+        let output = run(&case, None, None);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{program}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let expected = String::from_utf8(frozen(&case.out)).expect("UTF-8");
+        assert!(
+            expected.contains("\n>Query_1 subject"),
+            "{program}: {expected}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected.replace("Query_1", "query_1"),
+            "{program}"
+        );
     }
 }
 

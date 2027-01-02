@@ -1,5 +1,6 @@
 use super::*;
 use crate::common::Hit;
+use crate::utils::random_tests::Random;
 
 fn hsp(q_idx: u32, s_idx: u32, raw_score: i32, e_value: f64, offset: usize) -> TblastxHsp {
     TblastxHsp {
@@ -96,15 +97,7 @@ fn display_table_gives_the_residues_of_the_scan() {
         );
     }
     let letters = b"ACGTUNXRYMKSWBDHVacgtunxry-*";
-    let mut state = 0x9e37_79b9_7f4a_7c15u64;
-    let sequence: Vec<u8> = (0..61)
-        .map(|_| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            letters[(state % letters.len() as u64) as usize]
-        })
-        .collect();
+    let sequence = Random::xorshift(0x9e37_79b9_7f4a_7c15).picks(letters, 61);
     let mut codes = 0;
     for id in 0..=255u8 {
         let Ok(code) = GeneticCode::try_from_id(id) else {
@@ -427,13 +420,8 @@ fn lowercase_query_row_full_scan(
 fn mask_seek_lowercases_the_letters_of_the_full_scan() {
     // Ranges in any order, overlapping, empty (start after end) or outside the row, on rows
     // of both frame signs, of a residue for each codon of their range (TBLASTX's rows).
-    let mut state = 0x2545_f491_4f6c_dd1du64;
-    let mut next = |bound: i32| -> i32 {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        (state % bound as u64) as i32
-    };
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
+    let mut next = |bound: i32| random.below(bound);
     // One `HspMasks` for every row, as the rows' builders keep one.
     let mut row_masks = crate::report::query_anchored::HspMasks::default();
     for _ in 0..2000 {

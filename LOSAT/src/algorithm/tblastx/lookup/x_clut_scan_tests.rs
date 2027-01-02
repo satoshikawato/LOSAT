@@ -1,20 +1,5 @@
 use super::*;
-
-// A xorshift generator for the random subjects and queries.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
-}
+use crate::utils::random_tests::Random;
 
 // NCBISTDAA codes of the 20 standard amino acids.
 const STANDARD: [u8; 20] = [
@@ -26,7 +11,7 @@ const OTHER: [u8; 18] = [
     0, 21, 24, 25, 26, 28, 29, 31, 32, 64, 127, 128, 200, 255, 2, 23, 27, 0,
 ];
 
-fn random_letters(rng: &mut Rng, length: usize, other_one_in: usize) -> Vec<u8> {
+fn random_letters(rng: &mut Random, length: usize, other_one_in: usize) -> Vec<u8> {
     (0..length)
         .map(|_| {
             if other_one_in > 0 && rng.below(other_one_in) == 0 {
@@ -53,7 +38,7 @@ fn vector_forms() -> bool {
 // hold only the query's own words, under 1,500 of the 11,390,626 and the 10,000,001 cells (at
 // most 1 %), so their presence bits are made at the larger shift, 7 (`presence_shifts`).
 fn tables(
-    rng: &mut Rng,
+    rng: &mut Random,
 ) -> (
     Vec<u8>,
     Vec<XFlatCompressedLookup>,
@@ -92,7 +77,7 @@ fn tables(
 
 // Subjects with pieces of the query (cells with hits), letters outside the alphabet at every
 // density, and the lengths around a block's and a step's edges (tails of fewer than 16 letters).
-fn subjects(rng: &mut Rng, query: &[u8], word: usize) -> Vec<Vec<u8>> {
+fn subjects(rng: &mut Random, query: &[u8], word: usize) -> Vec<Vec<u8>> {
     let mut lengths = vec![1, word - 1, word, word + 1, 15, 16, 17, 23, 24, 25, 100];
     lengths.extend([4_095, 4_096, 4_097, 8_192].map(|n| n + word - 1));
     lengths.extend([9_001, 1 + rng.below(12_000)]);
@@ -164,7 +149,7 @@ fn listed<const W: usize>(
 }
 
 fn check_listing<H: XQueryOffset, const W: usize>(
-    rng: &mut Rng,
+    rng: &mut Random,
     query: &[u8],
     table: &XFlatCompressedLookup<H>,
     seen: &mut Vec<(usize, u32)>,
@@ -214,7 +199,7 @@ pub(in crate::algorithm::tblastx) fn the_listing_equals_the_starts_ncbi_tests() 
     if !vector_forms() {
         return;
     }
-    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    let mut rng = Random::xorshift(0x2545_f491_4f6c_dd1d);
     let (query, wide, narrow) = tables(&mut rng);
     let mut seen = Vec::new();
     for table in &wide {
@@ -243,7 +228,7 @@ pub(in crate::algorithm::tblastx) fn the_listing_equals_the_starts_ncbi_tests() 
 // uncached check's.
 #[test]
 pub(in crate::algorithm::tblastx) fn the_kept_digits_follow_the_table() {
-    let mut rng = Rng(0x0123_4567_89ab_cdef);
+    let mut rng = Random::xorshift(0x0123_4567_89ab_cdef);
     let (_, wide, _) = tables(&mut rng);
     let mut list = XScanList::new();
     for table in wide.iter().chain(wide.first()) {
@@ -314,18 +299,18 @@ where
 // aa_ungapped.c:499-500) and not clamped (the one-hit word finder: a first range shorter than a
 // word is passed over); and one range on its last letters, clamped, whose word runs past the
 // subject (read as 0).
-fn range_cases(rng: &mut Rng, length: usize, word: usize) -> Vec<(Vec<(i32, i32)>, [i32; 3])> {
+fn range_cases(rng: &mut Random, length: usize, word: usize) -> Vec<(Vec<(i32, i32)>, [i32; 3])> {
     let (len, w) = (length as i32, word as i32);
     let mut out = Vec::new();
     if length >= word {
         out.push((vec![(0, len)], [0, 0, len - w]));
     }
     let mut ranges = Vec::new();
-    let mut at = rng.below(4) as i32;
+    let mut at = rng.below(4);
     while at < len {
-        let right = (at + 1 + rng.below(3_000) as i32).min(len);
+        let right = (at + 1 + rng.below(3_000)).min(len);
         ranges.push((at, right));
-        at = right + 1 + rng.below(40) as i32;
+        at = right + 1 + rng.below(40);
     }
     if let Some(&(left, right)) = ranges.first() {
         out.push((ranges.clone(), [0, left, (right - w).max(left)]));
@@ -336,7 +321,7 @@ fn range_cases(rng: &mut Rng, length: usize, word: usize) -> Vec<(Vec<(i32, i32)
     out
 }
 
-fn check_scan<H: XQueryOffset>(rng: &mut Rng, query: &[u8], table: &XFlatCompressedLookup<H>) {
+fn check_scan<H: XQueryOffset>(rng: &mut Random, query: &[u8], table: &XFlatCompressedLookup<H>) {
     let word = table.word_length as usize;
     let longest = (table.starts.windows(2).map(|w| w[1] - w[0]).max().unwrap() as usize).max(1);
     for (n, subject) in subjects(rng, query, word).iter().enumerate() {
@@ -386,7 +371,7 @@ pub(in crate::algorithm::tblastx) fn the_block_scan_equals_scan_subject_on_every
     if !vector_forms() {
         return;
     }
-    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut rng = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     let (query, wide, narrow) = tables(&mut rng);
     for table in &wide {
         check_scan(&mut rng, &query, table);

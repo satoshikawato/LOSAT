@@ -20,6 +20,7 @@
 //! `-subject` path. The opening of the database, the reader's errors and the rules for the
 //! stored titles are shared with BLASTN (`algorithm::common::database`).
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use anyhow::{bail, Result};
@@ -6631,7 +6632,8 @@ impl ListedTitles<'_> {
     ///
     /// Of the reported subjects, those that the reports load (`loads`, `hit_loads`: the reads of
     /// a subject whose `Hit` throws, and of one shown only after it, are never made; review 1 of
-    /// line DBID pfoff-1, H1). `opens`: whether the reports make their lookups here, not at a
+    /// line DBID pfoff-1, H1), and of the copies of one record that a `Hit` shows the one that
+    /// names it alone (`shared::CopyReads::AtHit`). `opens`: whether the reports make their lookups here, not at a
     /// later arrival (a held report, `shared::read_reported_taxonomy`).
     pub(super) fn read_taxids(
         &self,
@@ -6653,6 +6655,15 @@ impl ListedTitles<'_> {
             .map_or(hit_lists.len(), |batch| batch.min(hit_lists.len()));
         let mut reported = Self::reported(&hit_lists[..reached]);
         reported.retain(|&rank| loads.loaded(rank));
+        if self.holds_later_copies() {
+            let lists = hit_lists[..reached].iter().map(std::slice::from_ref);
+            let named = shared::named_hit_subjects(
+                lists.map(Self::reported_ranks),
+                |rank| self.parsed_subject(rank),
+                shared::CopyReads::AtHit,
+            );
+            reported.retain(|rank| named.contains(rank));
+        }
         shared::read_reported_taxonomy(
             &database.db,
             &database.taxdb,
@@ -6685,21 +6696,21 @@ impl ListedTitles<'_> {
     }
 
     /// [`Self::prefetch_messages`] by subject (`shared::subject_read_texts`): the text of the
-    /// first read of each subject of rank `ranks` that writes one, with its rank; `found(rank)`:
-    /// the scope of the report's batch finds it as a query (`HitLoads::found`), so its read writes
+    /// first read of each subject of `ranks` that writes one (each the rank by which the writer
+    /// asks for it and the rank that is read), with that first rank; `found(rank)`: the scope of the report's batch finds it as a query (`HitLoads::found`), so its read writes
     /// no text.
     pub(super) fn subject_read_texts(
         &self,
         database: &BlastpDatabase,
-        ranks: impl IntoIterator<Item = usize>,
+        ranks: impl IntoIterator<Item = (usize, usize)>,
         rows: (shared::RowLookups, &dyn Fn(u32) -> bool),
     ) -> Result<crate::report::query_warnings::QueryReads> {
         shared::subject_read_texts(
             &database.db,
             &database.taxdb,
-            ranks.into_iter().map(|rank| {
+            ranks.into_iter().map(|(key, rank)| {
                 (
-                    rank as u32,
+                    key as u32,
                     self.listed.ordinals[rank],
                     self.parsed_subject(rank),
                 )
@@ -6877,7 +6888,8 @@ impl ListedTitles<'_> {
     /// ([`ListedTitles::prefetch_failure`]): of the batch's reported ranks, or psiblast's of
     /// `traceback` (the batch's whole traceback hit lists, whose Seq-align ids NCBI's map counts,
     /// with the call's title reads before the cut, `traceback_titles`), all of which the prefetch
-    /// reads, after LOSAT's refusals of them by `walk`
+    /// reads but the copies that a hit does not show (`copies`, those that it loads,
+    /// `report_prep::ReportPrep::prefetched_copies`; `None`: all), after LOSAT's refusals of them by `walk`
     /// ([`ListedTitles::check_prefetched_traceback`]; `taxids`: the taxonomy database is found).
     /// `walk` is the walk of the run whose prefetch this is, which also says where a load gives a
     /// subject its own record (`shared::PrefetchSubject::given`). The one form of the call's
@@ -6890,17 +6902,20 @@ impl ListedTitles<'_> {
         before: impl IntoIterator<Item = (usize, usize)>,
         (hit_lists, batch): (&[Option<BlastpHitList>], std::ops::Range<usize>),
         traceback: Option<(&[usize], &[TracebackTitles])>,
+        copies: Option<&BTreeSet<usize>>,
         (taxids, walk): (bool, &HitLoads),
         queries: &shared::PrefetchQueries<'_>,
     ) -> Result<crate::report::diag_log::Posts> {
         let loads = (database, walk);
+        let loaded = |rank: &usize| copies.is_none_or(|copies| copies.contains(rank));
         let posts = match traceback {
             Some((traceback, _)) => {
                 self.check_prefetched_traceback(database, traceback, (taxids, walk), queries)?;
-                self.batch_prefetch(loads, before, traceback.iter().copied(), queries)
+                let ranks = traceback.iter().copied().filter(loaded);
+                self.batch_prefetch(loads, before, ranks, queries)
             }
             None => {
-                let ranks = Self::reported_ranks(&hit_lists[batch.clone()]);
+                let ranks = Self::reported_ranks(&hit_lists[batch.clone()]).filter(loaded);
                 self.batch_prefetch(loads, before, ranks, queries)
             }
         };
@@ -8005,6 +8020,13 @@ impl ListedTitles<'_> {
             .iter()
             .map(|(rank, sequence)| (*rank, sequence.taxonomy.clone()))
             .collect();
+    }
+
+    /// Whether a listed subject is a copy of a record that an earlier one is too
+    /// (`shared::is_later_copy`).
+    pub(super) fn holds_later_copies(&self) -> bool {
+        (self.parsed.iter().zip(&self.listed.ordinals))
+            .any(|(parsed, &ordinal)| shared::is_later_copy(ordinal, parsed.as_deref()))
     }
 
     /// The subject of rank `rank` when it has parsed Seq-ids.

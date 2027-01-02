@@ -12826,12 +12826,13 @@ pub(crate) struct XmlReportsBefore<'a> {
 // `report::query_warnings::ReadCursor::cut`)
 /// The outfmt 5 reports of a call's queries that NCBI's XML stream cuts before their first `Hit`
 /// (`report::blast_xml::names::iteration_cut_before_hits` of the query's record, at its
-/// `Iteration_query-ID` or `Iteration_query-def`), where the reading format is outfmt 5, the call's first or
-/// one in a run of its own (`common::format_runs`); none for any other. Such a report makes none of its loads: the one answer to whether a
-/// report before a stopping batch loaded its subjects, for the run's record of the batches'
-/// loads ([`LoadedBefore`]'s `cuts`) and for the texts that the loads not made leave
-/// ([`XmlReportsBefore`], `report::query_warnings::LoadTexts::left_before`), so that one stop
-/// never holds two answers (review 6 of line DBID loadord, H2).
+/// `Iteration_query-ID` or `Iteration_query-def`), where the reading format is outfmt 5, the call's
+/// first or one in a run of its own (`common::format_runs`); none for any other. Such a report
+/// makes none of its loads: the one answer to whether a report before a stopping batch loaded its
+/// subjects, for the run's record of the batches' loads ([`LoadedBefore`]'s `cuts`) and for the
+/// texts that the loads not made leave ([`XmlReportsBefore`],
+/// `report::query_warnings::LoadTexts::left_before`), so that one stop never holds two answers
+/// (review 6 of line DBID loadord, H2).
 #[derive(Clone, Copy)]
 pub(crate) struct XmlCuts<'a> {
     cut: Option<&'a dyn Fn(usize) -> bool>,

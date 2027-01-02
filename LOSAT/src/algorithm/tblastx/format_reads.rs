@@ -160,8 +160,8 @@ fn reads_of(format: Option<&FormatOutput<'_>>) -> (AloneReads, RowReads) {
     });
     // A custom tabular report with a plural name looks every taxid of its rows up, taxid 0 too, and
     // one with a singular name and the XML2 and JSON `Hit`s each taxid that is not 0, a negative one
-    // too, which the prefetch does not: the rows of a batch with hits may open the taxonomy database before a later batch's prefetch
-    // (`RowReads::lookups`).
+    // too, which the prefetch does not: the rows of a batch with hits may open the taxonomy
+    // database before a later batch's prefetch (`RowReads::lookups`).
     (alone, RowReads::of(report, table, fetch))
 }
 

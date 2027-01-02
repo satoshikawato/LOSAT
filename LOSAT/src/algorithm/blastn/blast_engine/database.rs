@@ -2998,9 +2998,9 @@ impl<'a> QueryFetches<'a> {
     /// The fetches of each query of the batch whose final hit lists are `batch` (the query of
     /// `batch[0]` is the query `placements_first` of `placements`; `query_reads` is numbered from 0
     /// within the batch) where its prefetch is off: each query's report loads the subjects that it
-    /// shows, where the first format reads them (`fetches`, by place in the batch), with the taxonomy texts of each first
-    /// read placed by subject in `query_reads` (`places`) or returned for the query's warnings;
-    /// then its rows may open the taxonomy database (`rows_open`).
+    /// shows, where the first format reads them (`fetches`, by place in the batch), with the
+    /// taxonomy texts of each first read placed by subject in `query_reads` (`places`) or returned
+    /// for the query's warnings; then its rows may open the taxonomy database (`rows_open`).
     pub(super) fn batch(
         &self,
         batch: &[Option<BlastnHitList>],

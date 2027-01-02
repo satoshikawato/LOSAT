@@ -2411,8 +2411,8 @@ impl FirstReads {
         let report = first.and_then(crate::api::local_blast::FormatOutput::report_format);
         // A custom tabular report with a plural name looks every taxid of its rows up, taxid 0
         // too, and one with a singular name and the XML2 and JSON `Hit`s each taxid that is not 0,
-        // a negative one too, which the prefetch does not: the rows of a batch with hits may open the taxonomy database before a later
-        // batch's prefetch (`shared::RowLookups`).
+        // a negative one too, which the prefetch does not: the rows of a batch with hits may open
+        // the taxonomy database before a later batch's prefetch (`shared::RowLookups`).
         let row_lookups = if taxdb_found {
             let spec = first.and_then(|format| super::tabular::tabular_spec(format.outfmt));
             crate::algorithm::common::database::RowLookups::of_format(report, spec.as_ref())

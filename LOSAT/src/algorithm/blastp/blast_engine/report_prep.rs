@@ -2492,8 +2492,8 @@ pub(super) fn prefetch_reported_subjects(
         if reports_model || pssm_loads {
             // A custom tabular report with a plural name looks every taxid of its rows up, taxid 0
             // too, and one with a singular name and the XML2 and JSON `Hit`s each taxid that is not
-            // 0, a negative one too, which the prefetch does not: the rows of a batch with hits may open the taxonomy
-            // database before a later batch's prefetch (`shared::RowLookups`).
+            // 0, a negative one too, which the prefetch does not: the rows of a batch with hits may
+            // open the taxonomy database before a later batch's prefetch (`shared::RowLookups`).
             let row_lookups = prep.row_lookups(0);
             let joined_copies = prep.joined_copies(0);
             // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257

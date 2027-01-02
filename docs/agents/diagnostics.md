@@ -795,8 +795,9 @@ What runs per target:
   instruction (`LOSAT_X_MBFILL`) and every other cache hint of x86_64 (`utils/x_hint.rs`), but not the hint of blastp's
   diagonal entries;
   the codons of packed subjects 64 at a time (`LOSAT_X_TBNXLATE128`; 16 on wasm32);
-  the vector forms of the scan on presence bytes, as with AVX2: for every table of tblastn's units, of
-  blastx's direct loop and of tblastx's units (`LOSAT_X_TBNSCANBYTE`, `LOSAT_X_BXSCANBYTE`, `LOSAT_X_TBXSCANBYTE`, with
+  the vector forms of the scan on presence bytes, as with AVX2: for every table of 3-letter words of
+  tblastn's units, blastx's direct loop and tblastx's units (`LOSAT_X_TBNSCANBYTE`, `LOSAT_X_BXSCANBYTE`,
+  `LOSAT_X_TBXSCANBYTE`, with
   `LOSAT_X_LISTSTEP`, `LOSAT_X_COPYHOLD` and `LOSAT_X_COPYTWO`; little-endian only);
   the block scan of tblastn's and blastx's compressed tables of word sizes 5 to 7 (`LOSAT_X_CLUTBLOCK`; little-endian only),
   as with AVX2;
@@ -7645,7 +7646,9 @@ Scheduling (each value computed by one thread with the original function; order 
   little-endian aarch64 (since 2027-01-02; `x_scan_bf::x_tbx_scan_byte`); elsewhere the scan before. Until 2027-01-02 a table with presence bits in
   fewer than half of its cells was compacted and scanned by the branch-free loop (`LOSAT_X_TBXSCANBF`) on every CPU,
   and aarch64 kept NCBI's loop for the others. A table of this scan is not compacted: a word's cell is found by its
-  index, not by the rank of its presence bit, and the empty cells are not read.
+  index, not by the rank of its presence bit, and the empty cells are not read. They stay
+  in memory: the table of a short query takes up to 457 KB more than compacted (28,540 cells of 16 bytes; at most six such
+  tables in a batch), and 32 KB of presence bytes.
   Measured 2027-01-02 on GitHub's runners (16abfca69a against dev e99cbf1ed5; one core, or four threads on four; 5 to 21
   paired rounds, arms rotated, a second dev arm x0.98 to 1.01; two runners per search; arm64: Neoverse N2 and V3; x86-64:
   EPYC 7763, 9V45 and 9V74, Xeon 8370C, 8573C, 6973P-C and 6975P-C; same output), wall time against dev, arm64 then x86-64.
@@ -7655,7 +7658,8 @@ Scheduling (each value computed by one thread with the original function; order 
   1,000 bases and 200 of 300 bases against EDL933 x0.90 to 0.92 and x0.98 to 1.00. Long ones: AP027131 x AP027133 x0.99 to
   1.00 and x1.00, with gencode 4 x0.99 to 1.00 and x0.99 to 1.00, AP027131 x EDL933 x0.95 to 0.96 and x0.99 to 1.00; 0.9 to 5.5 Mb
   against 0.5 or 1 Mb of E. coli x0.97 to 0.99 and x0.99 to 1.01. Max RSS x0.996 to 1.010, in tblastx's pooled rounds a smaller
-  rise than the gain in time wherever the time changes. On arm64 tblastx takes 3 to 4 % more instructions with genome-long
+  rise than the gain in time wherever the time changes, elsewhere at most 0.3 %. On arm64 tblastx takes 3 to 4 %
+  more instructions with genome-long
   queries in that shorter time; tblastn and blastx take dev's (x1.0000 to 1.0007). WebAssembly
   (`wasm32-wasip1-threads`, Node.js 24, one thread, 18 rounds, `-subject`, same output, a second dev arm x0.99 to 1.00): 300
   and 1,500 bases against EDL933 x0.98, 5 of 1,500 bases x0.96, 200,000 bases against 500,000 x0.99.

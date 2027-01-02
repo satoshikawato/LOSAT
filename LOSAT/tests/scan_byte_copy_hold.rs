@@ -6,8 +6,8 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127
 //! The switches are in the strict set (on unless they are `0`) and act in the vector forms of the
 //! scan, on x86-64 CPUs with AVX2 and POPCNT, on little-endian aarch64 and on wasm32 (tblastn's
-//! units, blastx's direct seed loop, tblastx's group tables). Their copies give the pairs, the
-//! return value and `s_range` of `=0` on every call (the lib tests
+//! units, blastx's direct seed loop, tblastx's group tables; tables of 3-letter words). Their copies
+//! give the pairs, the return value and `s_range` of `=0` on every call (the lib tests
 //! `the_copy_stage_equals_ncbis_statements_at_every_exit` and
 //! `x_scan_byte_equals_ncbi_scan_on_random_subjects`), so the property under test is that the
 //! report and the messages do not depend on it: tblastn, tblastx (a long query with the standard

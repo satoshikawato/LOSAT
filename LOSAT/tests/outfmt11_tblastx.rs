@@ -344,7 +344,7 @@ fn cases() -> Vec<Case> {
 /// so a pair is listed only when the default run takes the new side (4 threads, `LOSAT_X_REACH`
 /// on `batches_sub`) or the switch acts on every run (class `always`); the `=0` run then takes a
 /// path other than the default one. The seed stage's switches (`SEEDCOMPACT`,
-/// `TBXHITBF`, `TBXKMERGE`, `TBXSCANBF`), the pool's (`TBXNEXT`, `TBXQFRAMES`, `TBXRPTPAR`,
+/// `TBXHITBF`, `TBXKMERGE`, `TBXSCANBYTE`), the pool's (`TBXNEXT`, `TBXQFRAMES`, `TBXRPTPAR`,
 /// `TBXPIPE`: the next batch starts while the batch before links) change what the search does,
 /// not what the archive reads: the first query's block, search space and masks and the final hits.
 /// `DISPTABLE` (graduated 2026-10-27) was not here: it acted only where a format reads displayed
@@ -364,7 +364,7 @@ const STRICT_SET_RUNS: &[(&str, &str)] = &[
     ("batches_sub", "LOSAT_X_TBXPIPE"),
     ("batches_sub", "LOSAT_X_TBXQFRAMES"),
     ("batches_sub", "LOSAT_X_TBXRPTPAR"),
-    ("batches_sub", "LOSAT_X_TBXSCANBF"),
+    ("batches_sub", "LOSAT_X_TBXSCANBYTE"),
     ("segbatch_sub", "LOSAT_X_TBXQFRAMES"),
     ("stop1batch_sub", "LOSAT_X_TBXPIPE"),
 ];

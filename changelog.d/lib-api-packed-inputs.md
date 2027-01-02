@@ -11,7 +11,3 @@
 - `blastn` with `-outfmt 13`, `14`, `15` and `16`: in a gapped hit on the minus strand, a letter of the
   query row at the edge of a masked region (`-dust`, on by default, or `-lcase_masking`) could be written
   in the other case than NCBI BLAST+ writes it. The masked query row is now the same.
-- `blastx` with the field `sallgi`: for a database sequence of several definition lines
-  whose id is the one that BLAST gives a query without `-parse_deflines` (`lcl|Query_1`), LOSAT wrote
-  `0;0` where NCBI BLAST+ writes `0`. LOSAT now refuses such a search with a message, as it does for the
-  other fields that differ there.

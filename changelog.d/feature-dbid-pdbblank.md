@@ -1,9 +1,9 @@
-- The search programs (other than `blastn`, `tblastn` and `tblastx`, which show the sequence that
-  was hit in all of these cases and refuse none of them) now write a `-db` sequence whose Seq-align
-  ID is a pdb ID without a chain (`pdb|1ABC|`) and whose lookup first gives a sequence of another
-  chain (`pdb|1ABC|AB`, `pdb|1ABC|A`) as NCBI BLAST+ 2.17.0 writes it: unless the run has already
-  loaded that sequence by another of its IDs (see below), NCBI BLAST+ gets no sequence by that ID,
-  so the
+- The search programs (other than `blastn`, `blastp`, `blastx`, `rpsblast`, `rpstblastn`, `tblastn`
+  and `tblastx`, which show the sequence that was hit in all of these cases and refuse none of them)
+  now write a `-db` sequence whose Seq-align ID is a pdb ID without a chain (`pdb|1ABC|`) and whose
+  lookup first gives a sequence of another chain (`pdb|1ABC|AB`, `pdb|1ABC|A`) as NCBI BLAST+ 2.17.0
+  writes it: unless the run has already loaded that sequence by another of its IDs (see below), NCBI
+  BLAST+ gets no sequence by that ID, so the
   reports show `Unknown`, skip the alignment as no longer in the database and give length 0, and
   `-outfmt 13` to `16` and a table's `slen` without other subject fields give the length of the
   sequence that the lookup gives. Before, LOSAT refused such a sequence outside `-outfmt 18`. LOSAT
@@ -17,8 +17,9 @@
   as NCBI's `blast_formatter` then asks NCBI's servers for the ID, unless another
   hit of the archive loaded that sequence (NCBI's output there needs no server; LOSAT does not write
   it yet).
-- The search programs (other than `blastn`, `tblastn` and `tblastx`, as above) also write, as NCBI
-  BLAST+ 2.17.0 writes it, a `-db` sequence whose Seq-align
+- The search programs (other than `blastn`, `blastp`, `blastx`, `rpsblast`, `rpstblastn`, `tblastn`
+  and `tblastx`, as above) also write, as NCBI BLAST+ 2.17.0 writes it, a `-db` sequence whose
+  Seq-align
   ID's lookup first gives another sequence that does not hold that ID (`lcl|300` after `bbs|300`,
   `lcl|CCC00003` after `gb|CCC00003.1|`, `gnl|BL_ORD_ID|4` of another sequence): NCBI BLAST+ gets no
   sequence for it either and writes it as above, and LOSAT refuses it where NCBI stops, as above.
@@ -30,7 +31,7 @@
   earlier one), NCBI BLAST+ finds it by its own ID after all, and LOSAT writes its own IDs, title,
   length and alignment, also with the default fields of `-outfmt 6`, `7` and `10`.
   LOSAT still refuses a run where the sequence is `Unknown` in one query batch and written as itself
-  in a later one: `blastp` with `-outfmt 13` to `16`; `psiblast` with `-outfmt 13` to `16` where
-  `-num_iterations` is above 1; `deltablast` with `-outfmt 13` to `16`.
+  in a later one: `psiblast` with `-outfmt 13` to `16` where `-num_iterations` is above 1;
+  `deltablast` with `-outfmt 13` to `16`.
   `psiblast` and `deltablast` also still refuse a sequence written as itself where the taxonomy
   database is damaged and only one of the two sequences' records asks for what is damaged.

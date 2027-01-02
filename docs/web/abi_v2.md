@@ -403,12 +403,8 @@ negative from 2 GiB on.
   a refusal of the argv's own `-outfmt` (`-outfmt 0`, stream 0, where the argv gives none) fails the run. Refused
   in every format, as on the CLI, this case fails the run whatever the argv's `-outfmt`: a subject found as a
   query that is not in the run's first query batch.
-  With `-db`, one more case refuses a stream that its CLI run alone writes: where the argv's `-outfmt` is 5, the
-  run fails where a reported sequence has an id that another sequence of the database also holds and NCBI's
-  lookup gives that other sequence first.
-  `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx` are in none of the cases of a subject found as a query or of a
-  shared id in these two paragraphs, with `-subject` as with `-db`: every stream, the run's archive included, writes the
-  record of the sequence that was hit.
+  `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx` are in none of the cases of a subject found as a query, with
+  `-subject` as with `-db`: every stream, the run's archive included, writes the record of the sequence that was hit.
 - `-num_descriptions` and `-num_alignments` are accepted (every program; `-max_target_seqs` excludes both, as on
   the command line) and described (§9). NCBI derives the hit list size of a format from them
   (`blast_args.cpp:2894-2973`): format 0 keeps the larger of `-num_descriptions` (500) and `-num_alignments` (250) where
@@ -1010,10 +1006,10 @@ without `validate` and without an archive (a test harness) now gets the import's
 (stream 3, or the file of TBLASTX's `-logfile`, which also gets NCBI's message of the error) and then the error alone,
 where an engine before it failed with the warnings and the error in one text.
 
-2026-12-31–2027-01-02 (no ABI version bump): `blastn` (in every task, and when running a `tblastx` search strategy;
-PD-LOSAT-NCBI-DEFECTS #2700), `blastp` (#2709), `blastx` (#2707), `tblastn` (`-in_pssm` included; #2736) and `tblastx`
-(#2579) write each hit with the record of the sequence that was hit, in every stream, including the archive and (in
-`blastn`) SAM (`-outfmt 17`). Runs of `-subject` and `-db` that wrote another sequence's record there, or that failed,
+2026-12-31–2027-01-02 (no ABI version bump): `blastn` (in every task; PD-LOSAT-NCBI-DEFECTS #2700), `blastp` (#2709),
+`blastx` (#2707), `tblastn` (`-in_pssm` included; #2736) and `tblastx` (also `blastn` running a `tblastx` search
+strategy; #2579) write each hit with the record of the sequence that was hit, in every stream, including the archive
+and (in `blastn`) SAM (`-outfmt 17`). Runs of `-subject` and `-db` that wrote another sequence's record there, or that failed,
 whole or in one stream, over a shared id, now write (§7). On stream 15 only copies of one database record share a row
 (§8). None of these five programs has a *found* response (§9). No field, stream or call changes its form.
 

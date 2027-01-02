@@ -878,7 +878,6 @@ static ROUNDS: [Rounds; 74] = [
             "-save_pssm_after_last_round",
         ],
         formats: &["18", "11"],
-        reach: (true, true),
         ..APART_POSTS
     },
     // One round that saves its PSSM, made of the organism report's reads: the archive runs alone

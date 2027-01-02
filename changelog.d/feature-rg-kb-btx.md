@@ -22,11 +22,6 @@
   scores, `sseq` empty and `length` 0); and a minus-strand `sframe` or `frames` of a translated
   row with `nident` as the only other alignment field, on an HSP without identities (it prints
   frame 0).
-- In the search programs `psiblast` and `deltablast`, one such kind of tabular row of a database
-  subject whose sequence cannot be loaded (rare), with none of the subject fields above, now prints
-  as NCBI BLAST+ 2.17.0 prints it, where LOSAT wrote the rows before it and stopped with NCBI's
-  error (exit status 255): `nident` as the only alignment field on an HSP without identities, also
-  with `sframe` or `frames` (`nident` and the frames print 0).
 - Unchanged, and now also in the TBLASTX archives above: in `losat blast_formatter`, a row of such
   a subject prints as NCBI BLAST+ 2.17.0 prints it when a field for the subject's ID, GI,
   accession, title or taxonomy, or `sstrand`, is asked for (also with `sseq` or count fields).

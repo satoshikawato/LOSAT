@@ -6,6 +6,5 @@
   `-outfmt 5` and 13 to 16 it heads a query of another name with the earlier one's title; LOSAT writes the right
   result there too. One accession with and without its version (`ref|X.1|` and `ref|X|`) and a PDB molecule with and
   without its chain were searched right before; now `-outfmt 5` and 13 to 16 head each with its own title and length
-  too, where NCBI BLAST+ writes the earlier one's (`blastn` still refuses such a pair of accessions in one batch). The
-  reports of `psiblast` and `deltablast` with `-db` in `-outfmt 13` to `16` stay as in NCBI BLAST+. See [the manual's
-  differences](docs/manual/src/differences.md).
+  too, where NCBI BLAST+ writes the earlier one's (`blastn` still refuses such a pair of accessions in one batch). See
+  [the manual's differences](docs/manual/src/differences.md).

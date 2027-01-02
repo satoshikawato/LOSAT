@@ -398,6 +398,45 @@ fn the_start_of_a_document_comes_before_the_first_warning() {
     }
 }
 
+/// A `-subject` document holds its first report until the next query's: where LOSAT refuses that
+/// report, in a batch of its own, the batch writes nothing and the refusal comes with the next
+/// batch. The document's start, which waits over the first batch's end, is lost then, in the
+/// library as on the command line.
+#[test]
+fn a_refused_report_that_a_subject_document_holds_leaves_no_start() {
+    let dir = test_dir("held");
+    let subject = dir.join("subject.faa");
+    std::fs::write(&subject, ">s1\nMKVLAAGIVGLCAKAYWDERNQPSTHFMKLI\n").expect("write an input");
+    let query = dir.join("held.fna");
+    std::fs::write(
+        &query,
+        format!(">{PUNCTUATION}\n{NO_HIT}\n>q2 no hit\n{NO_HIT}\n"),
+    )
+    .expect("write an input");
+    for outfmt in ["15", "16"] {
+        for library in [true, false] {
+            let mut command = if library {
+                example_command(&dir.join("home"))
+            } else {
+                let mut command = losat();
+                empty_home(&mut command, dir.join("home"));
+                command
+            };
+            let run = command
+                .args(["blastx", "-num_threads", "1", "-outfmt", outfmt])
+                .arg("-query")
+                .arg(&query)
+                .arg("-subject")
+                .arg(&subject)
+                .env(EACH.0, EACH.1)
+                .run();
+            let what = format!("outfmt {outfmt}, library {library}");
+            assert!(run.stderr.contains(TITLE_REFUSAL), "{what}: {}", run.stderr);
+            assert_eq!(String::from_utf8_lossy(&run.stdout), "", "{what}");
+        }
+    }
+}
+
 /// A query title that LOSAT refuses in the second query batch: the library leaves the first batch's
 /// report, or its side file (and the refused report's, which NCBI opens first, empty), as the command
 /// line does.

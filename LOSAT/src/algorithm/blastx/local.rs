@@ -8,6 +8,7 @@ use super::{
     args::{BlastxArgs, ResolvedOptions, SemanticOptionsError},
     database::{BlastxDatabase, HeldBlastx, ReportedSubjects},
     empty_rows::SubjectLoc,
+    format_reads::{self, OwnReads},
     held_record::HeldRecord,
     input::FastaRecord,
     input_source::{from_shared_ref, BatchCutter, CutSettings},
@@ -20,6 +21,7 @@ use super::{
     subjects::Subjects,
 };
 use crate::algorithm::common::database::library_subject;
+use crate::algorithm::common::format_runs::OwnRuns;
 use crate::api::local_blast::{run_part_stderr, FormatProbe, ReportOutputs, ReportedSubject};
 use crate::api::QueryEnd;
 use crate::blastinput::app::{self, Program};
@@ -865,6 +867,11 @@ fn write_run(
             .then(Vec::new);
     let mut first_hsp = 0;
     let asks = ReportedAsks::of_all(resolved);
+    // The later formats that read the subjects of a database otherwise than the first.
+    let own_runs = format_reads::own_runs(match database {
+        Some(_) => resolved,
+        None => &[],
+    });
     let mut rps_scope = RpsScopePosts::default();
     let mut render = |diagnostics: &mut dyn Write,
                       queries: &[FastaRecord],
@@ -906,7 +913,7 @@ fn write_run(
                 asks,
                 (&mut *diagnostics, archive, &mut |read, diagnostics| {
                     let refused = refusals.iter().map(|refusal| refusal.refused());
-                    let formats = written_formats(resolved, refused);
+                    let formats = written_formats(&own_runs, refused);
                     let later = (&mut *later, later_search);
                     write_read_post(read, &formats, later, (diagnostics, archive))
                 }),
@@ -919,7 +926,7 @@ fn write_run(
             rps_scope.write(
                 &rps_posts.scope,
                 &scope_reads,
-                &written_formats(resolved, refused),
+                &written_formats(&own_runs, refused),
                 (&mut *later, later_search),
                 (&mut *diagnostics, archive),
             )?;
@@ -932,7 +939,12 @@ fn write_run(
         // posts of the batch's prefetch are written after it, whether it stops or not: which
         // formats write them is known once the batch's checks have refused theirs.
         let mut prefetch_posts = Vec::new();
-        let batch = match database {
+        let (read_titles, utf8) = (
+            titles.is_some(),
+            (titles.as_ref().filter(|_| !own_runs.is_empty()))
+                .and_then(|titles| titles.utf8.clone()),
+        );
+        let mut batch = match database {
             Some(run) => reported_batch(
                 run.database,
                 search_subjects,
@@ -946,15 +958,44 @@ fn write_run(
             .map(Some),
             None => Ok(None),
         };
-        if !prefetch_posts.is_empty() {
+        let mut own_reads = None;
+        if let (Some(run), Ok(Some(reported)), true) = (database, &mut batch, read_titles) {
+            let refused: Vec<bool> = (refusals.iter()).map(|refusal| refusal.refused()).collect();
+            let own = OwnReads::of_batch(
+                &own_runs,
+                (run.database, reported),
+                resolved,
+                &mut *refusals,
+                (
+                    results.as_slice(),
+                    queries_before..queries_before + queries.len(),
+                ),
+                utf8.as_ref(),
+            );
+            run.database.reset_scope();
+            // A format that its own reads refused here writes no report of this batch or a later
+            // one: its document ends as where its report refuses it (below).
+            for ((writer, refusal), before) in
+                (writers.borrow_mut().iter_mut().zip(refusals.iter())).zip(refused)
+            {
+                if refusal.refused() && !before {
+                    super::blast_xml::end_start(writer, refusal.refused_error())?;
+                }
+            }
+            match own {
+                Ok(own) => own_reads = Some(own),
+                Err(error) => batch = Err(error),
+            }
+        }
+        if !prefetch_posts.is_empty() || own_reads.as_ref().is_some_and(OwnReads::prefetched) {
             // The archive saves none of them: a run of it alone does not prefetch.
             if let Some(handle) = archive {
                 handle.set_muted(true);
             }
             let refused = refusals.iter().map(|refusal| refusal.refused());
             write_prefetch_posts(
-                &prefetch_posts,
-                &written_formats(resolved, refused),
+                (&prefetch_posts, own_reads.as_ref()),
+                &written_formats(&own_runs, refused),
                 (&mut *later, later_search),
                 &mut *diagnostics,
             )?;
@@ -1088,13 +1129,6 @@ fn write_run(
                 _ if warns => (&mut shared, caller_posts.take()),
                 _ => (&mut quiet, Some(caller_posts.take().unwrap_or(&mut shared))),
             };
-            // The values of a custom tabular field list are each format's (`reported_batch`
-            // read the first format's).
-            if let (Some(run), Some(reported), Some(spec), true) =
-                (database, reported.as_mut(), options.tabular, index > 0)
-            {
-                reported.read_tabular(run.database, spec, results, options.gapped)?;
-            }
             // The BLAST archive (outfmt 11): one document per query batch, written from the
             // data of outfmt 8's Seq-aligns.
             if let (Some(handle), 11) = (archive, options.outfmt) {
@@ -1138,44 +1172,73 @@ fn write_run(
                 warned |= warns && (written || shared.wrote);
                 continue;
             }
+            // What the format's run alone read, or the values of its custom tabular field list
+            // (`reported_batch` read the first format's).
+            let own = own_reads.as_mut().and_then(|own| own.of_format(index));
+            if let (Some(own), Some(reported)) = (own, reported.as_mut()) {
+                reported.swap_reads(own);
+            } else if let (Some(run), Some(reported), Some(spec), true) =
+                (database, reported.as_mut(), options.tabular, index > 0)
+            {
+                let read = reported.read_tabular(run.database, spec, results, options.gapped);
+                if !refusal.check(read)? {
+                    continue;
+                }
+            }
             let mut probe = observer
                 .as_deref_mut()
                 .map(|observer| FormatProbe::new(observer, index));
-            let rendered = report::render_queries_with(
-                writer,
-                warnings,
-                options,
-                queries,
-                reported
-                    .as_ref()
-                    .map_or(subjects, ReportedSubjects::records),
-                &batch_shown(database.as_ref(), reported.as_ref(), shown),
-                results,
-                queries_before,
-                xml_scan.stops_after == Some(queries_before + queries.len()),
-                documents[index].as_mut(),
-                xml_matrix,
-                query_scopes
-                    .borrow()
-                    .as_ref()
-                    .map(|scopes| scopes.numbered_from(queries_before)),
-                pool,
-                Some(LocalReport {
-                    probe: probe.as_mut(),
-                    first_hsp,
-                    hits: hits.as_deref(),
-                    refusal,
-                    report: index,
-                    html_posts: report_posts,
-                }),
-            )
-            .map_err(report_error)
-            .and_then(|()| match writer.holds_start() {
-                // The batch wrote nothing (a `-subject` document holds its report, or its refusal,
-                // until the next query's): the start waits on.
-                true => Ok(()),
-                false => writer.flush().map_err(Into::into),
-            });
+            let write_report = || {
+                report::render_queries_with(
+                    writer,
+                    warnings,
+                    options,
+                    queries,
+                    reported
+                        .as_ref()
+                        .map_or(subjects, ReportedSubjects::records),
+                    &batch_shown(database.as_ref(), reported.as_ref(), shown),
+                    results,
+                    queries_before,
+                    xml_scan.stops_after == Some(queries_before + queries.len()),
+                    documents[index].as_mut(),
+                    xml_matrix,
+                    query_scopes
+                        .borrow()
+                        .as_ref()
+                        .map(|scopes| scopes.numbered_from(queries_before)),
+                    pool,
+                    Some(LocalReport {
+                        probe: probe.as_mut(),
+                        first_hsp,
+                        hits: hits.as_deref(),
+                        refusal,
+                        report: index,
+                        html_posts: report_posts,
+                    }),
+                )
+            };
+            let rendered = match (database, own_runs.own_run(index)) {
+                // The names that its rows look up and its loads' texts are that run's.
+                (Some(run), Some(own)) => {
+                    let (db, taxdb) = run.database.taxdb_run();
+                    taxdb.as_own_run(db, own, write_report)
+                }
+                _ => write_report(),
+            };
+            let own = own_reads.as_mut().and_then(|own| own.of_format(index));
+            if let (Some(own), Some(reported)) = (own, reported.as_mut()) {
+                reported.swap_reads(own);
+            }
+            let rendered =
+                rendered
+                    .map_err(report_error)
+                    .and_then(|()| match writer.holds_start() {
+                        // The batch wrote nothing (a `-subject` document holds its report, or its
+                        // refusal, until the next query's): the start waits on.
+                        true => Ok(()),
+                        false => writer.flush().map_err(Into::into),
+                    });
             // An error of the format's report of the batch fails the call, or this format alone
             // (`FormatRefusal`), which writes nothing in the later batches.
             let written = refusal.check(rendered)?;
@@ -1346,26 +1409,23 @@ fn write_run(
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 /// The formats of the call that a batch still writes (not `refused`), each by its index with its
-/// throw answer where its batches prefetch by the other answer of NCBI's `s_PreFetchSeqs` than the
-/// call's first format's (`FormatBatches::answers_by_other`: the BLAST archive after outfmt 6).
+/// run of its own where it reads the subjects otherwise than the call's first format (`own_runs`:
+/// the BLAST archive after outfmt 6).
 fn written_formats(
-    resolved: &[super::args::ResolvedOptions],
+    own_runs: &OwnRuns,
     refused: impl Iterator<Item = bool>,
 ) -> Vec<(usize, Option<usize>)> {
-    let by_other = crate::algorithm::common::database::FormatBatches::answers_by_other(
-        resolved.iter().map(|options| options.prefetch_format()),
-    );
-    let formats = by_other.into_iter().enumerate().zip(refused);
-    formats
-        .filter_map(|(format, refused)| (!refused).then_some(format))
+    let written = refused.enumerate().filter(|(_, refused)| !refused);
+    written
+        .map(|(format, _)| (format, own_runs.own_run(format)))
         .collect()
 }
 
 // NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
 /// Writes `post`, NCBI's warning of the call's first read of a UTF8String header
 /// (`native::batch_titles`), of a batch that writes `formats` ([`written_formats`]). Where a load
-/// of the first format's posted it before (`Posts::archive_alone`), it is a line of the formats of
-/// the other answer, whose runs alone make this read and not that load (`Posts::write_own`): of the
+/// of the first format's posted it before (`Posts::archive_alone`), it is a line of the formats
+/// whose runs alone make this read and not that load (`Posts::write_own`): of the
 /// first written format's standard error, of a later one's receiver. The archive's handle saves it
 /// once, whichever format comes first: from the first write below, and it is muted while the
 /// formats write theirs, since the diagnostics, where the first written format's go, feed it too
@@ -1390,11 +1450,11 @@ fn write_read_post(
         handle.set_muted(true);
     }
     let mut written = Ok(());
-    for (place, &(index, by_other)) in formats.iter().enumerate() {
-        if by_other.is_some() && written.is_ok() {
+    for (place, &(index, own_run)) in formats.iter().enumerate() {
+        if own_run.is_some() && written.is_ok() {
             let of = (&mut *later, index, later_search);
             let mut stderr = run_part_stderr(of, place == 0, &mut *diagnostics);
-            written = post.write_own(None, false, by_other, &mut stderr);
+            written = post.write_own(None, false, own_run, &mut stderr);
         }
     }
     if let Some(handle) = archive {
@@ -1450,15 +1510,15 @@ impl RpsScopePosts {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-/// Writes `posts`, the texts of a batch's prefetch (`native::reported_batch`, which prefetches for
-/// the call's first format), to the standard error of each of the formats that the batch still
-/// writes, `formats` ([`written_formats`]), whose run alone makes that prefetch
-/// (`run_part_stderr`): none whose batches prefetch by the other answer, also where that is the
-/// first written one. The rule of the other programs' posts (`diag_log::Posts::write_own`,
-/// `led_by`), whose reports write them; BLASTX's prefetch comes before its batch's reports, and
-/// the read that those formats make instead before it ([`write_read_post`]).
+/// Writes the texts of a batch's prefetch to the standard error (`run_part_stderr`) of each of the
+/// formats that the batch still writes, `formats` ([`written_formats`]): `posts`, those of the
+/// call's first format (`native::reported_batch`), or the format's own where it read in a run of
+/// its own (`own`; `None`: the batch stopped before those runs). The rule of the other programs'
+/// posts (`diag_log::Posts::write_own`, `led_by`), whose reports write them; BLASTX's prefetch
+/// comes before its batch's reports, and the read that a run makes before it is
+/// [`write_read_post`]'s.
 fn write_prefetch_posts(
-    posts: &[u8],
+    (posts, own): (&[u8], Option<&OwnReads>),
     formats: &[(usize, Option<usize>)],
     (later, later_search): (
         &mut Option<&mut [crate::api::local_blast::LaterPosts]>,
@@ -1466,8 +1526,14 @@ fn write_prefetch_posts(
     ),
     diagnostics: &mut dyn Write,
 ) -> io::Result<()> {
-    for (place, &(index, by_other)) in formats.iter().enumerate() {
-        if by_other.is_none() {
+    for (place, &(index, own_run)) in formats.iter().enumerate() {
+        let posts = match (own_run, own) {
+            (None, _) => posts,
+            // A run that was left out in this batch would have written the first format's.
+            (Some(_), Some(own)) => own.prefetch(index).unwrap_or(posts),
+            (Some(_), None) => &[],
+        };
+        if !posts.is_empty() {
             let of = (&mut *later, index, later_search);
             run_part_stderr(of, place == 0, &mut *diagnostics).write_all(posts)?;
         }

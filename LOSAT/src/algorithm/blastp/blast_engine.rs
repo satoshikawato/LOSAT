@@ -16968,11 +16968,11 @@ fn report_call(
     let xml_only_xml2 = !format_plans.contains(&BlastpReport::Xml);
     // The lists that this call writes out (`ReportedLists`), taken before the formats' reads
     // borrow the rest of the prefetch.
-    let (mut title_posts, other_posts, search_posts, call_posts) = {
+    let (mut title_posts, own_posts, search_posts, call_posts) = {
         let lists: &mut report_prep::ReportedLists = &mut prefetched.lists;
         (
             std::mem::take(&mut lists.title_posts),
-            std::mem::take(&mut lists.other_posts),
+            std::mem::take(&mut lists.own_posts),
             std::mem::take(&mut lists.search_posts),
             std::mem::take(&mut lists.posts),
         )
@@ -17140,13 +17140,12 @@ fn report_call(
     // (after psiblast's warnings of the PSSM reads of the query before), in its first query
     // (`query_warnings::query_posts`). Those of the batch whose search throws follow its reader
     // messages after the formats' prologs (below).
-    // The batch prefetch posts of the other answer of `s_PreFetchSeqs`, which only a later
-    // format whose batches prefetch by it writes (`LaterLines::Own`'s `by_other`), after the
-    // title posts.
-    for (answer, batches) in other_posts {
+    // The posts of the reads of each later format with a run of its own, which that format alone
+    // writes (`LaterLines::Own`'s `own_run`), after the title posts.
+    for (run, batches) in own_posts {
         title_posts.extend(batches.iter().map(|(first, own)| {
             let mut posts = crate::report::diag_log::Posts::new();
-            posts.other_answer(answer, own);
+            posts.own_run(run, own);
             (*first, posts)
         }));
     }
@@ -17194,12 +17193,7 @@ fn report_call(
             *after = posts;
         }
     }
-    // The throw answer of a format whose batches prefetch by the other answer.
-    let by_other_of = |format: usize| {
-        let answer = prefetched.answers.answer_of(format);
-        (prefetched.answers.answers()[answer].by_other).then_some(answer)
-    };
-    let lead_posts = outputs.lead_posts(&query_posts, by_other_of);
+    let lead_posts = outputs.lead_posts(&query_posts, |format| prefetched.own_run(format));
     let observer = &mut outputs.observer;
     let mut warning_lines: Option<&[crate::report::diag_log::Posts]> = Some(&lead_posts);
     for (format_index, (format, &outfmt)) in outputs
@@ -17277,13 +17271,12 @@ fn report_call(
         // its receiver's copy leaves out (`LaterReceivers::stderr`).
         let shared_posts = std::cell::Cell::new(false);
         let received = receivers.received();
-        // A later format whose batches prefetch by the other answer of NCBI's `s_PreFetchSeqs`
-        // writes its throw answer's reads' texts (`ReportedPrefetch::other_posts`), not the
-        // first's.
-        let by_other = by_other_of(format_index);
+        // A later format with a run of its own writes that run's reads' texts
+        // (`ReportedPrefetch::own_posts`), not the first's.
+        let own_run = prefetched.own_run(format_index);
         let (mut stderr, later_lines, diagnostics) = receivers.stderr(
             &mut *outputs.diagnostics,
-            (outfmt == BlastpReport::Archive, by_other),
+            (outfmt == BlastpReport::Archive, own_run),
             &shared_posts,
             args.archive.as_ref(),
         );
@@ -17316,22 +17309,31 @@ fn report_call(
                     .or(diagnostics),
             )
             .with_title_decodes(Some(&prefetched.title_decodes));
-            let of = (first_lines.is_some(), by_other);
+            let of = (first_lines.is_some(), own_run);
             let warnings = warnings.with_reads_of_first(prefetched.subject_reads.queries(), of);
             match of {
                 (true, None) => warnings.with_held_arrivals(&prefetched.held_arrivals),
                 _ => warnings,
             }
         });
-        let format_result = write_format_report(
-            &report_view,
-            outfmt,
-            phi_reports,
-            format,
-            (&mut warnings, &mut probe, &side_sink),
-            (&first_context, &batch_spans, &query_stats, &rows_of),
-            format_index,
-        );
+        let mut write = || {
+            write_format_report(
+                &report_view,
+                outfmt,
+                phi_reports,
+                format,
+                (&mut warnings, &mut probe, &side_sink),
+                (&first_context, &batch_spans, &query_stats, &rows_of),
+                format_index,
+            )
+        };
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:218-221
+        // The writer's own lookups (XML2, JSON, the name fields, outfmt 18) are of the format's
+        // run: they open the taxonomy database where no read of that run did.
+        let format_result = match (own_run, database) {
+            (Some(run), Some(database)) => database.as_own_run(run, write),
+            _ => write(),
+        };
         // An error of the format's report fails the call, or this format alone (`FormatRefusal`):
         // the formats after it are written then.
         if let Err(error) = format.refusal.check(format_result) {

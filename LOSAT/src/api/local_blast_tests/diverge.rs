@@ -1331,8 +1331,8 @@ fn formats_beside_one_that_refuses_a_title_alone_have_their_own_title_posts() {
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 /// The BLAST archive and the Seq-align text (outfmt 11 and 8) after formats whose batches
 /// prefetch their subjects: no run of theirs prefetches, so their text holds none of the prefetch's
-/// lines (`FormatBatches::answers_by_other`), also as the first written format after outfmt 6 and 7,
-/// which are refused alone (finding L5 of round 5 of PR #2426's review). NCBI BLAST+ 2.17.0, on the
+/// lines (`common::format_runs::OwnRuns`), also as the first written format after
+/// outfmt 6 and 7, which are refused alone (finding L5 of round 5 of PR #2426's review). NCBI BLAST+ 2.17.0, on the
 /// inputs of the tests below: outfmt 6 with `qseqid evalue bitscore` writes "Error pre-fetching
 /// sequence data" and its rows; 6 and 7 write that line and stop with a null pointer (exit status
 /// 255; LOSAT refuses them); 8 and 11 write no such line. BLASTN, BLASTP, BLASTX and TBLASTX, which show

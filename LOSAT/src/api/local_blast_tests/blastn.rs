@@ -1229,7 +1229,7 @@ fn title_posts(lines: &[u8]) -> usize {
 // The same where the first format makes no prefetch and the later one does (outfmt 8 never
 // prefetches, `PrefetchFormat::reads_at`): the later format's prefetch texts come from the batch
 // prefetch of its own answer, which the call models apart from the first format's
-// (`other_answer::OtherAnswerRuns`; line WQA's walk F2, open point (ii), piece (d)). NCBI BLAST+
+// (`format_runs::OwnRuns`; line WQA's walk F2, open point (ii), piece (d)). NCBI BLAST+
 // 2.17.0 posts the 7 titles twice in outfmt 6 and 8 times in outfmt 0; outfmt 8's own post of each is
 // that format's.
 #[test]

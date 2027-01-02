@@ -88,6 +88,9 @@ mod seqalign;
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:188-194 and c++/src/algo/blast/api/seqsrc_seqdb.cpp: the search of a BLAST
 // nucleotide database (`-db`): its sequences, numbers and titles.
 mod database;
+// What each later format of a call reads, as its run alone does (no NCBI counterpart: a process of
+// NCBI writes one format).
+mod format_reads;
 // Web ABI v1's TBLASTN (`web_api::run_pair`): the CLI's parser and run over the call's bytes.
 #[cfg(any(losat_web_abi_v1, test))]
 pub(crate) mod web;

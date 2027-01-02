@@ -878,8 +878,8 @@ impl LazyTaxDb {
     }
 
     /// Whether a lookup of this handle's run has taken the texts of opening, swapped with `handed`,
-    /// that of another run of the same search over the same files (NCBI's run alone of the formats
-    /// of another answer, `algorithm::common::database::TaxdbRun::as_answer_run`): from here on the
+    /// that of another run of the same search over the same files (NCBI's run alone of a later
+    /// format, `algorithm::common::database::TaxdbRun::as_own_run`): from here on the
     /// next lookup takes them unless `handed`.
     pub fn swap_handed(&self, handed: bool) -> bool {
         self.handed

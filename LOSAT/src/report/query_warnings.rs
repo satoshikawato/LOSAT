@@ -43,10 +43,10 @@ pub struct QueryWarnings<'a> {
     /// the texts of the first format's reads among `later`'s posts and the reads of the subjects
     /// one by one (`with_own_lines`, `with_subject_reads`), as its own run makes them.
     own_reads: Option<std::sync::Arc<LoadTexts>>,
-    /// The throw answer of that later format where its batches prefetch by the other answer of
-    /// NCBI's `s_PreFetchSeqs` than the call's first format's (`with_own_lines`): its own reads'
-    /// texts are that answer's (`Posts::other_answer`), not the first format's.
-    own_by_other: Option<usize>,
+    /// The position in the call of that later format where it reads the subjects otherwise than the
+    /// call's first format, in a run of its own (`with_own_lines`): it writes that run's texts
+    /// (`Posts::own_run`), not those of the first format's reads.
+    own_run: Option<usize>,
     /// On while the posts before each query's report other than the first format's own are
     /// written (`with_shared_posts`).
     shared_posts: Option<&'a std::cell::Cell<bool>>,
@@ -340,9 +340,9 @@ impl LoadTexts {
         *self.pending.lock().expect("the texts of the loads") = mark.0;
     }
 
-    /// Swaps the texts left out with `other`'s (`TaxdbRun::as_answer_run`: the run alone of the
-    /// formats of another answer of `s_PreFetchSeqs` leaves out its own loads' texts, which the
-    /// call's ledger never holds).
+    /// Swaps the texts left out with `other`'s (`TaxdbRun::as_own_run`: the own run of
+    /// a format that reads the subjects otherwise than the first leaves out its own loads'
+    /// texts, which the call's ledger never holds).
     pub fn swap(&self, other: &LoadTexts) {
         if std::ptr::eq(self, other) {
             return;
@@ -1405,15 +1405,15 @@ impl<'a> QueryWarnings<'a> {
     /// [`QueryWarnings::with_subject_reads`] of `reads`, those that the call's first format makes
     /// one by one, where the format's own run makes them too: the call's first written format
     /// (`first`) and a later one that writes its own reads' texts (`with_own_lines`), but none
-    /// whose batches prefetch by the other answer than the first format's (`by_other`: its throw
-    /// answer, `FormatBatches::answers_by_other`), whose reads are not the first's
-    /// (`Posts::other_answer`).
+    /// that reads the subjects in a run of its own (`own_run`: its position,
+    /// `common::format_runs::OwnRuns`), whose reads are not the first's
+    /// (`Posts::own_run`).
     pub(crate) fn with_reads_of_first(
         self,
         reads: &'a [QueryReads],
-        (first, by_other): (bool, Option<usize>),
+        (first, own_run): (bool, Option<usize>),
     ) -> Self {
-        match by_other.is_none() && (first || self.own_reads.is_some()) {
+        match own_run.is_none() && (first || self.own_reads.is_some()) {
             true => self.with_subject_reads(reads),
             false => self,
         }
@@ -1510,7 +1510,7 @@ impl<'a> QueryWarnings<'a> {
             later: None,
             later_results: true,
             own_reads: None,
-            own_by_other: None,
+            own_run: None,
             shared_posts: None,
             html_posts: None,
             report: 0,
@@ -1627,22 +1627,21 @@ impl<'a> QueryWarnings<'a> {
     /// queries' result warnings (`results`), and where `reads`, the texts of the first format's
     /// reads among them (`Posts::write_own`, in a ledger of this format's own, which its reads
     /// one by one take too, `with_subject_reads`; line WQA's walk F2, plan C' and open point (ii),
-    /// 2026-12-24). Where the format's batches prefetch by the other answer of NCBI's
-    /// `s_PreFetchSeqs` (`by_other`: the format's throw answer,
-    /// `common::database::FormatBatches::by_other`), the texts of that answer's reads instead
-    /// (`Posts::other_answer`; piece (d)).
+    /// 2026-12-24). Where the format reads the subjects otherwise than the first (`own_run`: the
+    /// format's position, `common::format_runs::OwnRuns`), the texts of its own
+    /// run's reads instead (`Posts::own_run`; piece (d)).
     pub(crate) fn with_own_lines(
         mut self,
         posts: &'a [Posts],
         results: bool,
-        (reads, by_other): (bool, Option<usize>),
+        (reads, own_run): (bool, Option<usize>),
     ) -> Self {
         // Also where the format writes neither: the BLAST archive's posts that a run of it alone
         // makes (`Posts::archive_alone`) are its own lines.
         self.later = Some((posts, true));
         self.later_results = results;
         self.own_reads = reads.then(std::sync::Arc::default);
-        self.own_by_other = by_other;
+        self.own_run = own_run;
         self
     }
 
@@ -1669,8 +1668,8 @@ impl<'a> QueryWarnings<'a> {
             LaterLines::Own {
                 query_warnings,
                 reads,
-                by_other,
-            } => self.with_own_lines(posts, query_warnings, (reads, by_other)),
+                own_run,
+            } => self.with_own_lines(posts, query_warnings, (reads, own_run)),
             LaterLines::Results => self.with_later(posts),
         }
     }
@@ -1810,7 +1809,7 @@ impl<'a> QueryWarnings<'a> {
                     true => posts.write_own(
                         self.own_reads.as_ref(),
                         self.later_results,
-                        self.own_by_other,
+                        self.own_run,
                         &mut *self.sink,
                     )?,
                 }
@@ -1969,10 +1968,10 @@ fn before_report(
 /// (`common::database::TitleReads::SeqAligns`), and a run of the archive alone makes the same:
 /// they are not the first format's own, and are held for the archive like the reader's
 /// (`ArchiveHandle::at_query`). (The posts of a prefetch's loads that they carry,
-/// `TitleReads::Prefetched`, are of a call of one format only.) The posts of the prefetches of the
-/// other answer of `s_PreFetchSeqs`, which only a later format whose batches prefetch by it writes
-/// (`Posts::other_answer`), come after those of `titles` in that list: the place of its own run's
-/// prefetch, in whose batch the first format does not prefetch.
+/// `TitleReads::Prefetched`, are of a call of one format only.) The posts of the prefetches of a
+/// format's own run, which only a later format that reads the subjects otherwise than the first
+/// writes (`Posts::own_run`), come after those of `titles` in that list: the place of that
+/// run's prefetch.
 /// Of every query, the bytes of its lines after `reader(query)` (its result warnings, the texts
 /// of the first format's reads one by one) are the first format's own (`Posts::first_format`): a
 /// run of the BLAST archive alone makes none of them. So are the prefetch's posts, but where a run
@@ -2051,8 +2050,8 @@ pub fn query_posts(
 
 /// The posts of each query (`posts`, made for the call's first format) as the first written
 /// format writes them to the diagnostics (`Posts::led_by`; `ReportOutputs::lead_posts`): `lead`
-/// gives, where that is a later format, the ones before it having failed alone, its throw answer
-/// where its batches prefetch by the other answer of NCBI's `s_PreFetchSeqs`, and whether it
+/// gives, where that is a later format, the ones before it having failed alone, its position
+/// where it reads the subjects in a run of its own (`OwnRuns`), and whether it
 /// writes the queries' result warnings. The posts themselves, not copied, where the call's first
 /// format is written.
 pub(crate) fn lead_posts(
@@ -2061,8 +2060,8 @@ pub(crate) fn lead_posts(
 ) -> std::borrow::Cow<'_, [Posts]> {
     match lead {
         None => posts.into(),
-        Some((by_other, results)) => (posts.iter())
-            .map(|query| query.led_by(by_other, results))
+        Some((own_run, results)) => (posts.iter())
+            .map(|query| query.led_by(own_run, results))
             .collect(),
     }
 }

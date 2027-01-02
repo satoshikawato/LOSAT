@@ -6226,8 +6226,8 @@ fn post_process_hits_and_write(
     // What each format's reports write to standard error also goes to the caller's receiver of
     // the format (`ReportOutputs::later_warnings`, `local_blast::later_receivers`).
     let later_search = outputs.later_search();
-    let by_other = other_answer::by_other(output_formats);
-    let lead_posts = outputs.lead_posts(query_warnings, |format| by_other[format]);
+    let own_runs = other_answer::own_runs(output_formats);
+    let lead_posts = outputs.lead_posts(query_warnings, |format| own_runs.own_run(format));
     let observer = &mut outputs.observer;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-89
     // The statistics of each query for the observer, the values of the XML reports: `q_idx` is
@@ -6290,7 +6290,7 @@ fn post_process_hits_and_write(
             &mut *outputs.diagnostics,
             (
                 output_format == BlastnOutputFormat::Archive,
-                by_other[format_index],
+                own_runs.own_run(format_index),
             ),
             &shared_posts,
             report.archive,
@@ -6331,14 +6331,14 @@ fn post_process_hits_and_write(
                     .or(diagnostics),
             )
             .with_title_decodes(Some(&title_decodes));
-            let of = (first.is_some(), by_other[format_index]);
+            let of = (first.is_some(), own_runs.own_run(format_index));
             warnings.with_reads_of_first(report.query_reads, of)
         });
         // The caller's receiver of the side files of outfmt 13 and 14, if it gives one.
         let side_sink = format.sink.side_files().cloned();
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:68-93
         // The format's report, whose error goes to its refusal (below).
-        let written = (|| -> anyhow::Result<()> {
+        let write = || -> anyhow::Result<()> {
             let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
             if let BlastnOutputFormat::Pairwise(view) = output_format {
                 let (queries, pairwise_report) = pairwise_data
@@ -6558,7 +6558,9 @@ fn post_process_hits_and_write(
             }
             std::io::Write::flush(&mut writer)?;
             Ok(())
-        })();
+        };
+        let own = (output_format, own_runs.own_run(format_index));
+        let written = other_answer::write_in_own_run(report.database_reader, own, write);
         // An error of the format's report fails the call, or this format alone (`FormatRefusal`):
         // the formats after it are written then.
         format.refusal.check(written)?;
@@ -10292,7 +10294,7 @@ fn run_in_pool(
     let mut input_start = 0;
     // NCBI's reader's count of the records into the batches (`BatchCount`).
     let mut batch_count = BatchCount::of(query_scopes.as_ref());
-    let other_answers = other_answer::OtherAnswerRuns::new(&output_formats);
+    let other_answers = other_answer::own_runs(&output_formats);
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277-279
     // The reader is at the end of its input after the last record, unless an `eEOF` or an
     // error ends the reading there; that comes in the batch being read when the records
@@ -10913,19 +10915,18 @@ fn run_in_pool(
                 && (taxdb_found || database.parsed_seqids())
             {
                 // A custom tabular report with a plural name looks every taxid of its rows up,
-                // taxid 0 too, and the XML2 and JSON `Hit`s each taxid that is not 0, which the
-                // prefetch does not: the rows of a batch with hits may open the taxonomy database
-                // before a later batch's prefetch (`shared::RowLookups`).
+                // taxid 0 too, and one with a singular name and the XML2 and JSON `Hit`s each taxid
+                // that is not 0, a negative one too, which the prefetch does not: the rows of a
+                // batch with hits may open the taxonomy database before a later batch's prefetch
+                // (`shared::RowLookups`).
                 let rows = if taxdb_found {
-                    crate::algorithm::common::database::RowLookups::of_first_format(
+                    crate::algorithm::common::database::RowLookups::of_format(
                         outputs
                             .formats
                             .first()
                             .and_then(crate::api::local_blast::FormatOutput::report_format),
-                        matches!(
-                            output_formats.first(),
-                            Some(BlastnOutputFormat::CustomTabular(spec)) if spec.looks_up_every_taxid()
-                        ),
+                        (output_formats.first().copied())
+                            .and_then(BlastnOutputFormat::tabular_spec),
                     )
                 } else {
                     crate::algorithm::common::database::RowLookups::None
@@ -11001,7 +11002,7 @@ fn run_in_pool(
                         query_fetches = fetches.batch(
                             &batch_hit_lists,
                             batch_placements_first,
-                            first_rows != crate::report::tabular::SubjectFetch::Never,
+                            |_| first_rows != crate::report::tabular::SubjectFetch::Never,
                             reads_slice,
                         )?;
                     }
@@ -11031,7 +11032,8 @@ fn run_in_pool(
                 write_refusal_warnings!();
                 return Err(error);
             }
-            // The later formats that prefetch by the other answer (the report stream takes none).
+            // The later formats that read the subjects otherwise than the first, each in a run of
+            // its own (the report stream takes none).
             if !args.hits_only {
                 let read = other_answer::AnswerBatch {
                     args: &args,
@@ -11041,11 +11043,18 @@ fn run_in_pool(
                     span: start..end,
                     hit_lists: &batch_hit_lists,
                     placements: (batch_placements, batch_placements_first),
+                    queries: batch_records.searched(),
+                    query_scopes: query_scopes.as_ref(),
                 };
                 let warnings = batch_warnings_slice!();
-                if let Err(error) =
-                    other_answers.read_batch(&read, &output_formats, &mut outputs.formats, warnings)
-                {
+                let formats = &mut outputs.formats;
+                if let Err(error) = other_answer::read_batch(
+                    &other_answers,
+                    &read,
+                    &output_formats,
+                    formats,
+                    warnings,
+                ) {
                     fail_batch!(error);
                 }
             }

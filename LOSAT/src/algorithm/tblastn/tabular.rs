@@ -5,7 +5,7 @@
 //! order of the default outfmt 6 rows (`stage_e_report::write_tabular`); outfmt 20's header line
 //! comes before the first query and outfmt 7's count of queries after the last. `render` calls it
 //! once per run, after every query batch was searched, so LOSAT's refusals (the taxonomy database's
-//! names, `TabularInputs::names`, the ids of a database sequence) come before the first byte of the
+//! names, `TblastnTabular::names`, the ids of a database sequence) come before the first byte of the
 //! report.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:811-834
@@ -81,10 +81,6 @@ pub(super) struct TabularInputs {
     /// `-db`: the taxonomy of the reported sequences by rank, read where a field shows it
     /// (`TblastnDatabase::tabular_taxonomy`); empty otherwise.
     pub taxonomy: Vec<TabularTaxonomy>,
-    /// `-db`: the names of the taxonomy database that the rows of the run's custom report (the
-    /// command line's one `-outfmt`) look up (`TblastnDatabase::tabular_names`); `None`: every
-    /// lookup fails (no name field, no `taxdb.bti`, `-subject`).
-    pub names: Option<TabularNames>,
     /// The length of the `-query_loc` range as given (NCBI's `m_QueryRange`), `None` without it.
     pub range_length: Option<usize>,
     /// An ungapped search (`-ungapped`), whose Seq-aligns are Std-segs (`qcovhsp`,
@@ -106,6 +102,8 @@ pub(super) struct TabularInputs {
 pub(super) struct TblastnTabular<'a> {
     pub spec: &'a TabularSpec,
     pub inputs: &'a TabularInputs,
+    /// The names of the taxonomy database that its rows look up (`FormatNames::tabular`).
+    pub names: Option<&'a TabularNames>,
     /// The queries (their searched letters, which the rows read).
     pub queries: &'a [FastaRecord],
     /// The PSSM query's Bioseq letters where they are not its record's
@@ -285,7 +283,7 @@ pub(super) fn write_tblastn_tabular(
             seen: *seen,
         },
     };
-    let names = tab.inputs.names.as_ref();
+    let names = tab.names;
     // Outfmt 18, the organism report: the `Query=` block shows the query record's length, also
     // with `-query_loc` (as outfmt 0's).
     if spec.kind == TabularKind::TaxReport {

@@ -81,6 +81,8 @@ mod entry_names;
 mod exit_reports;
 #[path = "../export_search_strategy.rs"]
 mod export_search_strategy;
+#[path = "../format_messages.rs"]
+mod format_messages;
 #[path = "../formatter_name_reopening.rs"]
 mod formatter_name_reopening;
 #[path = "../function_size_limit.rs"]

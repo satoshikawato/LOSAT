@@ -981,10 +981,10 @@ impl BlastnDatabase {
         self.taxdb.reset_scope();
     }
 
-    /// `model`, the reads of one query batch, in the state of the run alone of another answer's
-    /// formats (`shared::TaxdbRun::as_answer_run`), whose lookups `reset_scope` resets too.
-    pub(super) fn as_answer_run<T>(&self, answer: usize, model: impl FnOnce() -> T) -> T {
-        self.taxdb.as_answer_run(&self.db, answer, model)
+    /// The database and the run's state of its taxonomy database, for the runs alone of the later
+    /// formats (`format_runs::OwnRuns`), whose lookups `reset_scope` resets too.
+    pub(super) fn taxdb_run(&self) -> (&SeqDb, &shared::TaxdbRun) {
+        (&self.db, &self.taxdb)
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:191-197
@@ -2928,9 +2928,8 @@ pub(super) struct QueryFetches<'a> {
     /// Whether the first format writes the texts where it reads each subject
     /// (`ReportFormat::places_subject_reads`), else with the query's warnings.
     pub(super) places: bool,
-    /// Which rows of the first format look a taxid up themselves (`shared::RowLookups`: a table
-    /// with a plural name, `TabularSpec::looks_up_every_taxid`, or the XML2 and JSON `Hit`s), with
-    /// `taxdb.bti` found.
+    /// Which rows of the first format look a taxid up themselves (`shared::RowLookups::of_format`),
+    /// with `taxdb.bti` found.
     pub(super) rows: shared::RowLookups,
     /// How the run's pairwise reports read the subjects (`pairwise_reading`), for the loads.
     pub(super) pairwise: Option<crate::report::pairwise::PairwiseReading>,
@@ -2999,14 +2998,14 @@ impl<'a> QueryFetches<'a> {
     /// The fetches of each query of the batch whose final hit lists are `batch` (the query of
     /// `batch[0]` is the query `placements_first` of `placements`; `query_reads` is numbered from 0
     /// within the batch) where its prefetch is off: each query's report loads the subjects that it
-    /// shows, where the first format reads them (`fetches`), with the taxonomy texts of each first
-    /// read placed by subject in `query_reads` (`places`) or returned for the query's warnings;
-    /// then its rows may open the taxonomy database (`rows_open`).
+    /// shows, where the first format reads them (`fetches`, by place in the batch), with the
+    /// taxonomy texts of each first read placed by subject in `query_reads` (`places`) or returned
+    /// for the query's warnings; then its rows may open the taxonomy database (`rows_open`).
     pub(super) fn batch(
         &self,
         batch: &[Option<BlastnHitList>],
         placements_first: usize,
-        fetches: bool,
+        fetches: impl Fn(usize) -> bool,
         query_reads: &mut [crate::report::query_warnings::QueryReads],
     ) -> Result<Vec<Vec<u8>>> {
         batch
@@ -3015,7 +3014,7 @@ impl<'a> QueryFetches<'a> {
             .map(|(index, hit_list)| {
                 let shown = std::slice::from_ref(hit_list);
                 let mut messages = Vec::new();
-                if fetches && seq_aligns_of(shown, self.gapped) > 0 {
+                if fetches(index) && seq_aligns_of(shown, self.gapped) > 0 {
                     if self.places {
                         query_reads[index] = self.database.subject_read_texts(
                             self.titles,

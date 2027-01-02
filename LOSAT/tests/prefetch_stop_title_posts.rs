@@ -305,9 +305,7 @@ fn psiblast_refuses_a_reported_title_that_posts_where_ncbis_prefetch_stops() {
 /// in the programs that cut the lists after the traceback. NCBI 2.17.0 then stops, as it looks
 /// `ldp`'s accession up (2026-12-26). PSIBLAST and DELTABLAST write each hit as its own record, look
 /// no id up and go on: exit status 0 and the report of the same search where the title is clean.
-/// NCBI writes the post once and the same rows, and no stop, on `multidb/ldp` and that database made
-/// with `-parse_seqids`, where its lookups find a table in each (2027-01-03). A query of `head`, then
-/// of `ldp`'s letters, on `multidb/lda multidb/ldp` and a database whose x1 has the title and the
+/// A query of `head`, then of `ldp`'s letters, on `multidb/lda multidb/ldp` and a database whose x1 has the title and the
 /// letters `x1`. `score0_title_posts.rs` has BLASTP's case.
 #[test]
 fn the_title_of_a_subject_with_score_0_alone_posts_once_where_ncbis_prefetch_stops() {

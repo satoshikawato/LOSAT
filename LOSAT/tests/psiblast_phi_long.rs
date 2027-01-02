@@ -667,8 +667,7 @@ fn a_sequence_with_the_id_of_the_query_shows_its_own_gis() {
 // without `-parse_deflines`), with other letters, and `lcl|other1`. NCBI 2.17.0 writes 0 in every
 // row. LOSAT writes each hit's count in its own letters, in every occurrence and for both queries
 // (two occurrences in `pq_m1.faa`; the second's row of `Query_1` showed 295, the query against
-// itself): NCBI's counts in `6 qseqid sseqid nident pident` with `-parse_deflines`, which leaves no
-// query with that id (2027-01-03).
+// itself).
 #[test]
 fn nident_alone_counts_a_sequence_of_the_querys_id_in_its_own_letters_in_every_occurrence() {
     let rows = |queries: &str| -> Vec<(String, String, usize)> {

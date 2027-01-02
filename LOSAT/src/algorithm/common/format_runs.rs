@@ -112,6 +112,11 @@ impl OtherAnswerRuns {
         Self(own.collect())
     }
 
+    /// Whether every format of the call reads as the first.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// The run of its own of the format `format` of the call, by that index; `None`: its texts are
     /// those of the first format's reads.
     pub(crate) fn own_run(&self, format: usize) -> Option<usize> {
@@ -121,42 +126,62 @@ impl OtherAnswerRuns {
     }
 
     /// The texts of the reads of a query batch (the searched queries `span`) that each run alone
-    /// makes, in its own state ([`TaxdbRun::as_answer_run`]), to `warnings`, the posts of the
-    /// batch's queries; `posts` models the reads of the format of an index, by query of the batch.
-    /// A run that stops there refuses its format as alone (`FormatRefusal::check`): the error,
-    /// where it fails the call.
+    /// makes ([`OtherAnswerRuns::reads_of_batch`]), to `warnings`, the posts of the batch's
+    /// queries; `posts` models the reads of the format of an index, by query of the batch.
+    pub(crate) fn read_batch(
+        &self,
+        run: (&SeqDb, &TaxdbRun),
+        span: &Range<usize>,
+        formats: &mut [crate::api::local_blast::FormatOutput<'_>],
+        warnings: &mut [Posts],
+        posts: impl FnMut(usize) -> Result<Vec<Posts>>,
+    ) -> Result<()> {
+        if self.is_empty() {
+            return Ok(());
+        }
+        let mut refusals: Vec<_> = (formats.iter_mut())
+            .map(|format| &mut format.refusal)
+            .collect();
+        for (format, posts) in self.reads_of_batch(run, span, &mut refusals, posts)? {
+            for (query, own_posts) in warnings.iter_mut().zip(&posts) {
+                query.other_answer(format, own_posts);
+            }
+        }
+        Ok(())
+    }
+
+    /// What `reads` gives of a query batch (the searched queries `span`) for the format of an
+    /// index, in the state of each run alone ([`TaxdbRun::as_answer_run`]), with that index; no
+    /// entry for a run that is left out. A run that stops there refuses its format as alone
+    /// (`refusals`, by format; `FormatRefusal::check`): the error, where it fails the call.
     ///
     /// NCBI writes some texts once per process, so a run is followed from the first batch. One
     /// that prefetches as the first format does is left out while no read of the call can write a
     /// text ([`TaxdbRun::reads_are_silent`]): it leaves no state then that a later batch asks.
-    pub(crate) fn read_batch(
+    pub(crate) fn reads_of_batch<T>(
         &self,
         (db, run): (&SeqDb, &TaxdbRun),
         span: &Range<usize>,
-        formats: &mut [crate::api::local_blast::FormatOutput<'_>],
-        warnings: &mut [Posts],
-        mut posts: impl FnMut(usize) -> Result<Vec<Posts>>,
-    ) -> Result<()> {
+        refusals: &mut [&mut crate::api::local_blast::FormatRefusal],
+        mut reads: impl FnMut(usize) -> Result<T>,
+    ) -> Result<Vec<(usize, T)>> {
         let mut silent = None;
+        let mut read = Vec::new();
         for own in &self.0 {
-            if formats[own.format].refusal.refused()
+            if refusals[own.format].refused()
                 || !own.other_batches && *silent.get_or_insert_with(|| run.reads_are_silent(db))
             {
                 continue;
             }
-            match run.as_answer_run(db, own.format, || posts(own.format)) {
-                Ok(posts) => {
-                    for (query, own_posts) in warnings.iter_mut().zip(&posts) {
-                        query.other_answer(own.format, own_posts);
-                    }
-                }
+            match run.as_answer_run(db, own.format, || reads(own.format)) {
+                Ok(of_format) => read.push((own.format, of_format)),
                 Err(error) => {
                     let (Ok((_, error)) | Err(error)) = batch_loads_failure(span.clone(), error);
-                    formats[own.format].refusal.check(Err(error))?;
+                    refusals[own.format].check(Err(error))?;
                 }
             }
         }
-        Ok(())
+        Ok(read)
     }
 }
 

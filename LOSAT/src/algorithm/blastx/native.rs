@@ -871,6 +871,7 @@ fn run_inner(
                     &mut posts,
                 )
                 .inspect_err(drop_held)?;
+                database.reset_scope();
                 report::render_queries(
                     writer,
                     diagnostics,
@@ -1084,16 +1085,7 @@ impl ReportedAsks {
                 limit,
             ),
             loads: None,
-            changed_by_load_throws: !crate::blastinput::app::ReportFormat::from_number(i32::from(
-                options.outfmt,
-            ))
-            .is_some_and(|format| {
-                crate::report::db_subject::unchanged_by_load_throws(
-                    format,
-                    options.tabular,
-                    crate::blastinput::app::Program::Blastx,
-                )
-            }),
+            changed_by_load_throws: changed_by_load_throws(options),
             titles: crate::algorithm::common::database::TitleReads::of_outfmts(
                 options.request_kind(),
                 [options.title_format()],
@@ -1179,6 +1171,20 @@ impl ReportedAsks {
             },
         }
     }
+}
+
+/// Whether the report of `options` writes otherwise where every load of a subject with a positive
+/// taxid throws (`ReportedAsks::changed_by_load_throws`).
+pub(super) fn changed_by_load_throws(options: &super::args::ResolvedOptions) -> bool {
+    !crate::blastinput::app::ReportFormat::from_number(i32::from(options.outfmt)).is_some_and(
+        |format| {
+            crate::report::db_subject::unchanged_by_load_throws(
+                format,
+                options.tabular,
+                crate::blastinput::app::Program::Blastx,
+            )
+        },
+    )
 }
 
 /// The read error of a query batch's reported sequences as the run reports it: NCBI's reader
@@ -1569,8 +1575,6 @@ pub(super) fn reported_batch(
         return Ok(ReportedSubjects::default());
     };
     let prefetch = batch_prefetch(results, options, super::empty_rows::SubjectLoc::Whole);
-    // The prefetch reads nothing where it is off or throws at an unranged row first.
-    let unfetched = prefetch.loads_one_by_one();
     // The prefetch of the call's formats that read the subjects (`ReportedAsks::loads`); the texts
     // on standard error below are the first format's (`options`). Where the first prefetches
     // (`prefetches`), the two are alike: a format reads by the other answer only where it
@@ -1601,6 +1605,35 @@ pub(super) fn reported_batch(
     if let Some(mask) = options.db_mask.as_ref().filter(|_| asks.pairwise.is_some()) {
         reported.read_db_masks(database, mask.id)?;
     }
+    format_reads(
+        database,
+        &mut reported,
+        (&*results, queries_before),
+        options,
+        (prefetch, loads_prefetch),
+        asks.changed_by_load_throws,
+        prefetch_posts,
+    )?;
+    Ok(reported)
+}
+
+/// The reads of the batch's sequences `reported` by the reports of one format, `options`, over
+/// the batch's hit lists `results` (`queries_before`: the run's queries before it), in the state
+/// of the run that is current: what they post goes to `prefetch_posts` and `reported`. The call's
+/// first format, or a later one in a run of its own (`format_reads::OwnReads`). `prefetch`: of
+/// the format; `loads_prefetch`: of the formats whose reports read the subjects
+/// (`ReportedAsks::loads`). `changed_by_load_throws`: `ReportedAsks::changed_by_load_throws`.
+pub(super) fn format_reads(
+    database: &BlastxDatabase,
+    reported: &mut ReportedSubjects,
+    (results, queries_before): (&[BatchResults], usize),
+    options: &super::args::ResolvedOptions,
+    (prefetch, loads_prefetch): (BatchPrefetch, BatchPrefetch),
+    changed_by_load_throws: bool,
+    prefetch_posts: &mut dyn Write,
+) -> Result<()> {
+    // The prefetch reads nothing where it is off or throws at an unranged row first.
+    let unfetched = prefetch.loads_one_by_one();
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:286-291
     // Before the reports of a batch NCBI fetches every subject that the batch
     // reports, and with `taxdb.bti` on the search path the taxonomy database
@@ -1649,7 +1682,7 @@ pub(super) fn reported_batch(
                     0,
                     Some(queries_before),
                 )
-                .where_reports_unchanged_by_load_throws(!asks.changed_by_load_throws),
+                .where_reports_unchanged_by_load_throws(!changed_by_load_throws),
             )
             .map_err(reported_error)?;
         messages.write(prefetch_posts, None)?;
@@ -1699,8 +1732,13 @@ pub(super) fn reported_batch(
         }
     }
     // The XML2 and JSON formats: the taxonomy of the `Hit`s, after the batch's prefetch or its
-    // reports' reads (`ReportedSubjects::read_taxonomy`).
-    reported.read_taxonomy(database, results, options.gapped, (cut, every_list))?;
+    // reports' reads (`ReportedSubjects::read_taxonomy`). Another format leaves it to theirs in
+    // their own runs, but where no read writes a text and they have none (`OwnReads`).
+    let structured = matches!(options.outfmt, 13..=16);
+    if structured || reported.awaits_taxonomy() && database.reads_are_silent() {
+        let (gapped, lists) = (options.gapped, (cut, false));
+        reported.read_taxonomy(database, results, gapped, lists, !structured)?;
+    }
     // The values of a custom tabular field list that reads more of the
     // definition lines than the default report (`sall*`) or the taxonomy
     // (`staxid`, `staxids`, the names), read before the batch's first byte so
@@ -1709,11 +1747,7 @@ pub(super) fn reported_batch(
     if let Some(spec) = options.tabular {
         reported.read_tabular(database, spec, results, options.gapped)?;
     }
-    // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259
-    // NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:191
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
-    database.reset_scope();
-    Ok(reported)
+    Ok(())
 }
 
 /// The error of a batch whose search fails after its reads of header records (`ErrorAfterBatchReports`

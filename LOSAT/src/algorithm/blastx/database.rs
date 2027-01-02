@@ -156,8 +156,23 @@ impl BlastxDatabase {
         self
     }
 
-    /// Mirrors `CBlastFormat::ResetScopeHistory` at the end of a query batch
-    /// (`shared::TaxdbRun::reset_scope`).
+    /// The database and the run of its taxonomy lookups.
+    pub(super) fn taxdb_run(&self) -> (&SeqDb, &shared::TaxdbRun) {
+        (&self.db, &self.taxdb)
+    }
+
+    /// Whether no read of the run can write a text about its subjects
+    /// (`shared::TaxdbRun::reads_are_silent`).
+    pub(super) fn reads_are_silent(&self) -> bool {
+        self.taxdb.reads_are_silent(&self.db)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259
+    // NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:191
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+    /// Mirrors `CBlastFormat::ResetScopeHistory` at the end of a query batch, after the reads of
+    /// every format (`native::reported_batch`, `format_reads::OwnReads`;
+    /// `shared::TaxdbRun::reset_scope`).
     pub(crate) fn reset_scope(&self) {
         self.taxdb.reset_scope();
     }
@@ -616,17 +631,11 @@ pub(crate) struct ReportedSubjects {
     /// The OID of each rank, which names a sequence without parsed Seq-ids (the Seq-ids of the
     /// Seq-annots, `general { db "BL_ORD_ID", tag id <oid> }`).
     oids: Vec<crate::seqdb::Oid>,
-    /// By rank: the Blast-def-line taxid and what the taxonomy database says of it, and the
-    /// taxonomy database's messages of the batch (XML2 and JSON with `-db` only; empty
-    /// otherwise, which reads as no taxid).
-    taxids: Vec<i32>,
-    taxonomy: Vec<HitTaxonomy>,
-    /// What the taxonomy database says of each definition line's taxid of a sequence with
-    /// parsed Seq-ids, by rank (`shared::read_reported_taxonomy`; empty as `taxonomy`).
-    parsed_taxonomy: Vec<Vec<HitTaxonomy>>,
-    taxdb_notes: shared::TaxdbNotes,
+    /// The taxonomy of the `Hit`s (XML2 and JSON with `-db` only; empty otherwise, which reads as
+    /// no taxid).
+    hit_taxa: HitTaxa,
     /// The reported ranks whose taxonomy the XML2 and JSON reports read (`read_taxonomy`), those
-    /// that the reports load; `None` for another format.
+    /// that the reports load; `None` for another format, and once it is read for every format.
     xml_ranks: Option<std::collections::BTreeSet<usize>>,
     /// The ranks that no report of the batch reads: past the formatter's cut in every query's
     /// lists (`cut_to_shown`).
@@ -659,6 +668,32 @@ pub(crate) struct ReportedSubjects {
     /// NCBI's posts of each read of a reported sequence's definition line by a custom table's
     /// rows, by rank (`shared::title_decodes`; `title_decodes`).
     title_decodes: crate::report::query_warnings::TitleDecodes,
+}
+
+/// What the taxonomy database says for the `Hit`s of the XML2 and JSON reports
+/// (`ReportedSubjects::read_taxonomy`).
+#[derive(Default)]
+struct HitTaxa {
+    /// By rank: the Blast-def-line taxid and what the taxonomy database says of it.
+    taxids: Vec<i32>,
+    taxonomy: Vec<HitTaxonomy>,
+    /// What the taxonomy database says of each definition line's taxid of a sequence with
+    /// parsed Seq-ids, by rank (`shared::read_reported_taxonomy`).
+    parsed_taxonomy: Vec<Vec<HitTaxonomy>>,
+    /// The taxonomy database's messages of the batch.
+    notes: shared::TaxdbNotes,
+}
+
+/// What the reports of one format write of its own reads of the batch's sequences
+/// (`native::format_reads`), apart from those of the call's first format
+/// (`ReportedSubjects::read_apart`).
+#[derive(Default)]
+pub(super) struct FormatReads {
+    query_fetches: std::collections::BTreeMap<usize, Vec<u8>>,
+    query_reads: std::collections::BTreeMap<usize, crate::report::query_warnings::QueryReads>,
+    /// `None` where the taxonomy of the `Hit`s is read for every format.
+    hit_taxa: Option<HitTaxa>,
+    tabular: ReportedTabular,
 }
 
 /// The values of a custom tabular report's fields that read more of the reported sequences than
@@ -1624,24 +1659,26 @@ impl ReportedSubjects {
     /// The Blast-def-line taxid of the sequence of rank `rank` (0 for none, and for a run that
     /// does not read taxids).
     pub(crate) fn taxid(&self, rank: usize) -> i32 {
-        self.taxids.get(rank).copied().unwrap_or(0)
+        self.hit_taxa.taxids.get(rank).copied().unwrap_or(0)
     }
 
     /// What the taxonomy database says of that taxid (`HitTaxonomy::Unnamed` when nothing).
     pub(crate) fn taxonomy(&self, rank: usize) -> HitTaxonomy {
-        self.taxonomy.get(rank).cloned().unwrap_or_default()
+        let taxonomy = &self.hit_taxa.taxonomy;
+        taxonomy.get(rank).cloned().unwrap_or_default()
     }
 
     /// What the taxonomy database says of the taxid of each definition line of the sequence of
     /// rank `rank` with parsed Seq-ids (empty where nothing was asked).
     pub(crate) fn parsed_taxonomy(&self, rank: usize) -> &[HitTaxonomy] {
-        self.parsed_taxonomy.get(rank).map_or(&[], Vec::as_slice)
+        let taxonomy = &self.hit_taxa.parsed_taxonomy;
+        taxonomy.get(rank).map_or(&[], Vec::as_slice)
     }
 
     /// NCBI's messages about the taxonomy database that come before the `Hit`s' own, for the
     /// batch.
     pub(crate) fn taxdb_notes(&self) -> &shared::TaxdbNotes {
-        &self.taxdb_notes
+        &self.hit_taxa.notes
     }
 
     /// The XML2 and JSON formats: the taxid of each reported sequence that the reports load
@@ -1653,13 +1690,15 @@ impl ReportedSubjects {
     /// LOSAT cannot read as NCBI does is LOSAT's refusal of the XML2 document (a run that holds its
     /// output drops it). Nothing for another format. Of the copies of a record that one `Hit` of
     /// the hit lists `batches` (`cut`, `every_list`: `BatchResults::read_lists`) shows, the one
-    /// that names it alone is asked for.
+    /// that names it alone is asked for. `for_all`: for every format of the call, none of which
+    /// reads it again; else for the one that reads it now.
     pub(crate) fn read_taxonomy(
         &mut self,
         database: &BlastxDatabase,
         batches: &[BatchResults],
         gapped: bool,
         (cut, every_list): (usize, bool),
+        for_all: bool,
     ) -> Result<()> {
         let Some(mut ranks) = self.xml_ranks.take() else {
             return Ok(());
@@ -1671,12 +1710,7 @@ impl ReportedSubjects {
             let named = self.named_ranks(lists, gapped, shared::CopyReads::AtHit);
             ranks.retain(|rank| named.contains(rank));
         }
-        (
-            self.taxids,
-            self.taxonomy,
-            self.parsed_taxonomy,
-            self.taxdb_notes,
-        ) = shared::read_reported_taxonomy(
+        let (taxids, taxonomy, parsed_taxonomy, notes) = shared::read_reported_taxonomy(
             &database.db,
             &database.taxdb,
             &self.ordinals,
@@ -1685,7 +1719,49 @@ impl ReportedSubjects {
             (database.program, true),
         )
         .map_err(super::blast_xml::XmlRefusal::of_taxonomy)?;
+        self.hit_taxa = HitTaxa {
+            taxids,
+            taxonomy,
+            parsed_taxonomy,
+            notes,
+        };
+        if !for_all {
+            self.xml_ranks = Some(ranks);
+        }
         Ok(())
+    }
+
+    /// Whether an XML2 or JSON format of the call has its `Hit`s' taxonomy still to read
+    /// (`read_taxonomy`).
+    pub(super) fn awaits_taxonomy(&self) -> bool {
+        self.xml_ranks.is_some()
+    }
+
+    /// What `reads`, the reads of a format in a run of its own (`native::format_reads`), leaves
+    /// for its reports; those of the first format stay here.
+    pub(super) fn read_apart(
+        &mut self,
+        reads: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<FormatReads> {
+        let mut apart = FormatReads {
+            hit_taxa: self.awaits_taxonomy().then(HitTaxa::default),
+            ..FormatReads::default()
+        };
+        self.swap_reads(&mut apart);
+        let read = reads(self);
+        self.swap_reads(&mut apart);
+        read.map(|()| apart)
+    }
+
+    /// Changes what the reports write of the reads with `apart`: before the report of a format
+    /// that read in a run of its own (`read_apart`), and back after it.
+    pub(super) fn swap_reads(&mut self, apart: &mut FormatReads) {
+        std::mem::swap(&mut self.query_fetches, &mut apart.query_fetches);
+        std::mem::swap(&mut self.query_reads, &mut apart.query_reads);
+        std::mem::swap(&mut self.tabular, &mut apart.tabular);
+        if let Some(hit_taxa) = &mut apart.hit_taxa {
+            std::mem::swap(&mut self.hit_taxa, hit_taxa);
+        }
     }
 
     /// Whether a report of the batch reads the subject of rank `rank`: one that the formatter's

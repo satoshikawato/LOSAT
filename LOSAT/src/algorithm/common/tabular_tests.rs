@@ -59,29 +59,20 @@ fn spec(fields: &str) -> TabularSpec {
     .expect("valid custom spec")
 }
 
-fn query(local_id: &'static str) -> QueryRecordRef<'static> {
-    QueryRecordRef {
-        believed: None,
-        local_id,
-        title: b"query title",
-        length: 148,
-        letters: b"ACGT",
-        source: None,
-    }
-}
-
 // Line RG-XT item X7-6 (step 2): the rows of a `-subject` record whose Seq-align id NCBI's scope
 // finds as a query show that query's Bioseq in that query's report (`seen_at` by the subject index
 // as the ordinal, the call's queries numbered by `FoundShown::numbered_from`), as a database
 // sequence's do by its ordinal id; another record, another query's report and a run without a find
-// (every caller today: the default) show the record's own.
+// (the default) show the record's own.
 #[test]
 fn a_found_subject_record_shows_the_query_bioseq_and_the_others_their_own() {
     let records = [
         FastaRecord::new("Subject_1", b"s0 one", b"ACGT"),
         FastaRecord::new("Subject_2", b"s1 two", b"ACGTAC"),
     ];
-    let ids: Vec<SubjectId> = vec![Some(Arc::from(&b"s0"[..])), Some(Arc::from(&b"s1"[..]))];
+    // Each record is found weakly, as a query of its accession with a version.
+    let (s0, s1) = (&b"gb|AAQ00001|"[..], &b"gb|AAQ00002|"[..]);
+    let ids: Vec<SubjectId> = vec![Some(Arc::from(s0)), Some(Arc::from(s1))];
     let length = |s_idx: usize| [4, 6][s_idx];
     let spec = spec("sseqid slen");
     let own = TabularSubjects::Records {
@@ -93,11 +84,42 @@ fn a_found_subject_record_shows_the_query_bioseq_and_the_others_their_own() {
     };
     assert!(own.seen_at(0, 1).is_none());
     let values = own.values_for(0, 1, &spec, "BLASTN").unwrap();
-    assert_eq!((&values.id[..], values.length), (&b"s1"[..], 6));
+    assert_eq!((&values.id[..], values.length), (s1, 6));
 
+    let parse = |text: &[u8]| -> Vec<crate::seqid::ParsedSeqId> {
+        let ids = crate::seqid::parse::parse_ids(text, 0, &mut |_| {}).unwrap();
+        ids.into_iter().flatten().collect()
+    };
+    let queries = [&b"gb|AAQ00002.1|"[..], b"lcl|qb", b"gb|AAQ00001.1|"].map(|text| {
+        crate::blastinput::fasta_reader::believed::BelievedIds::new(
+            parse(text),
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        )
+    });
     let mut seen = FoundShown::default();
-    seen.note_generated((0, 1), Some(query("Query_1")), false);
-    seen.note_generated((2, 0), Some(query("Query_3")), false);
+    for (query, ordinal, text) in [(0, 1, s1), (2, 0, s0)] {
+        let reported = parse(text).remove(0);
+        let keys = crate::seqid::relation::ReportedKeys::of(&reported, None);
+        seen.note(
+            query,
+            ordinal,
+            (&keys, &reported),
+            0..usize::MAX,
+            0..usize::MAX,
+            |h| {
+                queries.get(h).map(|believed| QueryRecordRef {
+                    believed: Some(believed),
+                    local_id: "",
+                    title: b"query title",
+                    length: 148,
+                    letters: b"ACGT",
+                    source: None,
+                })
+            },
+            false,
+        )
+        .unwrap();
+    }
     let found = TabularSubjects::Records {
         ids: &ids,
         length: &length,
@@ -109,15 +131,15 @@ fn a_found_subject_record_shows_the_query_bioseq_and_the_others_their_own() {
     assert!(std::ptr::eq(found.seen_at(0, 1).unwrap(), bioseq));
     let values = found.values_for(0, 1, &spec, "BLASTN").unwrap();
     assert_eq!(&values.id[..], &bioseq.tabular_ids()[0][..]);
-    assert_ne!(&values.id[..], b"s1");
+    assert_eq!(&values.id[..], b"gb|AAQ00002.1|");
     assert_eq!(values.length, 148);
     // Another record, another query: the record's own.
     assert!(found.seen_at(0, 0).is_none());
     assert!(found.seen_at(1, 1).is_none());
     let values = found.values_for(0, 0, &spec, "BLASTN").unwrap();
-    assert_eq!((&values.id[..], values.length), (&b"s0"[..], 4));
+    assert_eq!((&values.id[..], values.length), (s0, 4));
     let values = found.values_for(1, 1, &spec, "BLASTN").unwrap();
-    assert_eq!((&values.id[..], values.length), (&b"s1"[..], 6));
+    assert_eq!((&values.id[..], values.length), (s1, 6));
 
     // A call whose first query is the run's third: its query 0 is the run's query 2.
     let later = TabularSubjects::Records {

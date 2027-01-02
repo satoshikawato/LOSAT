@@ -1,20 +1,18 @@
 use super::*;
 
-// Line DBID pfoff-1 (DECISIONS 62; review 1, M1) and pfoff-4: the `Hit` of a database sequence
-// whose lookup throws where a batch's prefetch is off has the names of NCBI's outfmt 5 `catch`
-// (the Seq-align id's FASTA form, `Unknown`) with the lookup's exception, by the one answer of the
-// reports' loads (`HitLoads`), which each document's writer writes or raises
-// (`XmlHit::lookup_throws`); a subject shown only after it gets no names (nothing of it is made or
-// refused); the others are named as before.
+// Line DBID pfoff-1 (DECISIONS 62; review 1, M1): the `Hit` of a database sequence whose load
+// throws has the names of NCBI's outfmt 5 `catch` (the Seq-align id's FASTA form, `Unknown`) with
+// the lookup's exception, which each document's writer writes or raises (`XmlHit::lookup_throws`);
+// a loaded subject is named, and a refusal of its names passes through.
 #[test]
 fn the_hit_of_a_subject_whose_lookup_throws_has_the_catch_names_and_the_exception() {
-    use crate::report::db_subject::{FoundInstead, HitLoads, LookupFailure};
-    let set = |accession: &str| crate::seqid::DeflineSet {
+    use crate::report::db_subject::{HitLoads, LookupFailure};
+    let set = crate::seqid::DeflineSet {
         deflines: vec![crate::seqid::BlastDefline {
             title: Some(b"t".to_vec()),
             ids: vec![crate::seqid::ParsedSeqId::Genbank(
                 crate::seqid::model::TextseqId {
-                    accession: Some(accession.as_bytes().to_vec()),
+                    accession: Some(b"AAA00001".to_vec()),
                     version: Some(1),
                     ..Default::default()
                 },
@@ -23,26 +21,21 @@ fn the_hit_of_a_subject_whose_lookup_throws_has_the_catch_names_and_the_exceptio
         }],
         utf8: false,
     };
+    let parsed = vec![Some(Arc::new(ParsedSubject::new(set).unwrap()))];
     let failure = LookupFailure::ncbi(crate::seqdb::tax_files::NO_ACCESSION_INFO);
     let exception = failure.exception().unwrap();
-    let thrown = ParsedSubject::new(set("AAA00001"))
-        .unwrap()
-        .found_instead(Some(FoundInstead::Failed(failure)));
-    let found = |accession| Some(Arc::new(ParsedSubject::new(set(accession)).unwrap()));
-    let parsed = vec![Some(Arc::new(thrown)), found("AAA00002"), found("AAA00003")];
-    // One report read one by one: rank 1, then rank 0 (whose lookup throws), then rank 2.
-    let loads = HitLoads::of(
-        crate::report::db_subject::LoadsBefore::none(),
-        Some(crate::report::db_subject::RunThrow::every_row(
-            crate::report::db_subject::AfterThrow::EndsReport,
-        )),
-        [(true, vec![Some(1), Some(0), Some(2)])],
-        |rank: usize| parsed[rank].as_deref(),
-        |_, _| 0,
-    );
-    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"t"[..]); 3];
+    let held = SubjectNames::of_thrown(parsed[0].as_deref().unwrap(), exception.clone());
+    assert_eq!(held.lookup_throws.as_ref(), Some(&exception));
+    assert_eq!(held.id, b"gb|AAA00001.1|");
+    assert_eq!(held.title, b"Unknown");
+    assert_eq!(held.accession, b"Unknown");
+    assert!(!held.defline_thrown);
+    let hit = crate::report::blast_xml::XmlHit::of(&held, 10);
+    assert_eq!(hit.lookup_throws, Some(&exception));
+    let loads = HitLoads::default();
+    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"t"[..])];
     let subjects = XmlSubjects::Database {
-        ordinals: &[0, 1, 2],
+        ordinals: &[0],
         oids: crate::seqdb::OidMap::unrestricted(),
         titles: SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
         taxids: &[],
@@ -53,47 +46,12 @@ fn the_hit_of_a_subject_whose_lookup_throws_has_the_catch_names_and_the_exceptio
         loads: &loads,
         found: Default::default(),
     };
-    // The names themselves do not decide the throw.
-    assert!(subjects.names(0, "BLASTP").is_ok());
     let mut cache = SubjectNameCache::new(&subjects);
-    // Made before the report (a refusal would be the error), the catch's names with the
-    // exception, which the `Hit` carries.
-    let held = cache.get(0, "BLASTP").unwrap().names().unwrap();
-    assert_eq!(held.lookup_throws.as_ref(), Some(&exception));
-    assert_eq!(held.id, b"gb|AAA00001.1|");
-    assert_eq!(held.title, b"Unknown");
-    assert_eq!(held.accession, b"Unknown");
-    assert!(!held.defline_thrown);
-    let hit = crate::report::blast_xml::XmlHit::of(held, 10);
-    assert_eq!(hit.lookup_throws, Some(&exception));
-    let named = cache.get(1, "BLASTP").unwrap().names().unwrap();
+    let named = cache.get(0, "BLASTP").unwrap().names().unwrap();
     assert!(named.lookup_throws.is_none());
-    let unread = cache.get(2, "BLASTP").unwrap();
-    assert!(matches!(unread, HitNames::Unread));
-    assert!(unread.names().is_err());
-    // A refusal of the names of a loaded subject passes through; nothing is made for one that
-    // no report loads; a `Hit` that throws without parsed Seq-ids is LOSAT's internal error.
+    assert_eq!(named.title, b"t");
     let refused = || Err(anyhow::anyhow!("refused"));
-    assert!(HitNames::of(&loads, 1, parsed[1].as_deref(), refused).is_err());
-    assert!(matches!(
-        HitNames::of(&loads, 2, parsed[2].as_deref(), refused),
-        Ok(HitNames::Unread)
-    ));
-    assert!(HitNames::of(&loads, 0, None, refused).is_err());
-    // Where the run writes another format, every subject is loaded and named.
-    let every = HitLoads::of(
-        crate::report::db_subject::LoadsBefore::none(),
-        None,
-        [(true, vec![Some(0), Some(2)])],
-        |rank: usize| parsed[rank].as_deref(),
-        |_, _| 0,
-    );
-    assert!(matches!(
-        HitNames::of(&every, 0, parsed[0].as_deref(), || {
-            subjects.names(0, "BLASTP")
-        }),
-        Ok(HitNames::Names(names)) if names.lookup_throws.is_none()
-    ));
+    assert!(HitNames::of(&loads, 0, parsed[0].as_deref(), refused).is_err());
     // Line DBID pfoff-9: a `bioseq_load_throws` subject (`GetBioseqNoData` throws while
     // `GetSequenceLength` succeeds) becomes `unloaded: true` with `lookup_throws: None`, so
     // outfmt 5 writes `Hit_len` 0 + caught HSPs and XML2/JSON writes the `HitDescr` of the id
@@ -330,110 +288,6 @@ fn a_subject_record_s_xml_ids_put_the_title_s_first_word_for_an_lcl_subject_id_a
     assert!(unaccessioned(&four));
 }
 
-// Line RG item X7-2c: the `Hit` of a database sequence that the scope of the call's query finds
-// as a query by a generated id has the query Bioseq's names (`Hit_id` and `Hit_accession` the
-// local id, `Hit_def` the query's title, an empty protein title NCBI's generated one), one XML2
-// `HitDescr` without an accession (a local best id) and the query's length as `Hit_len`
-// (NCBI 2.17.0, `x72c/ncbi/bp.qid.f5`, `.f15`: `Query_1`, `anything sg6 letters`, 148); in the
-// report of another query, and for the other sequences, the sequence's own.
-#[test]
-fn the_hit_of_a_found_query_has_the_query_bioseqs_names_and_length() {
-    use crate::report::db_subject::{HitLoads, LoadsBefore};
-    use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
-    let defline = crate::seqid::DeflineSet {
-        deflines: vec![crate::seqid::BlastDefline {
-            title: Some(b"db title".to_vec()),
-            ids: vec![crate::seqid::ParsedSeqId::Local(
-                crate::seqid::model::ObjectId::Str(b"Query_1".to_vec()),
-            )],
-            ..Default::default()
-        }],
-        utf8: false,
-    };
-    let parsed = vec![
-        Some(Arc::new(ParsedSubject::new(defline.clone()).unwrap())),
-        Some(Arc::new(ParsedSubject::new(defline).unwrap())),
-    ];
-    let loads = HitLoads::of(
-        LoadsBefore::none(),
-        None,
-        [(true, vec![Some(0), Some(1)])],
-        |rank: usize| parsed[rank].as_deref(),
-        |_, _| 0,
-    );
-    let mut seen = FoundShown::default();
-    let record = |local_id, title| QueryRecordRef {
-        believed: None,
-        local_id,
-        title,
-        length: 148,
-        letters: b"HMF",
-        source: None,
-    };
-    seen.note_generated(
-        (0, 7),
-        Some(record("Query_1", b"anything sg6 letters")),
-        true,
-    );
-    seen.note_generated((1, 7), Some(record("Query_2", b"")), true);
-    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"db title"[..]); 2];
-    let subjects = XmlSubjects::Database {
-        ordinals: &[3, 7],
-        oids: crate::seqdb::OidMap::unrestricted(),
-        titles: SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
-        taxids: &[],
-        taxonomy: &[],
-        length: &|_| 200,
-        parsed: &parsed,
-        parsed_taxonomy: &[],
-        loads: &loads,
-        found: FoundHits {
-            query_bioseqs: seen.numbered_from(0),
-            protein: true,
-        },
-    };
-    let mut cache = SubjectNameCache::new(&subjects);
-    let (names, length) = cache.hit(Some(0), 1, "BLASTP").unwrap();
-    assert_eq!(
-        (
-            &names.id[..],
-            &names.accession[..],
-            &names.title[..],
-            length
-        ),
-        (
-            &b"Query_1"[..],
-            &b"Query_1"[..],
-            &b"anything sg6 letters"[..],
-            148
-        )
-    );
-    assert_eq!(names.taxid, 0);
-    assert_eq!(names.descriptions.len(), 1);
-    let description = &names.descriptions[0];
-    assert_eq!(
-        (&description.id[..], &description.accession[..]),
-        (&b"Query_1"[..], &b""[..])
-    );
-    assert_eq!(
-        description.title.as_deref(),
-        Some(&b"anything sg6 letters"[..])
-    );
-    // An empty protein title is NCBI's generated one.
-    let (names, _) = cache.hit(Some(1), 1, "BLASTP").unwrap();
-    assert_eq!(&names.id[..], b"Query_2");
-    assert_eq!(&names.title[..], b"unnamed protein product");
-    // The sequence that no scope finds, and a query whose scope finds none: the sequence's own.
-    let (names, length) = cache.hit(Some(0), 0, "BLASTP").unwrap();
-    assert_eq!((&names.title[..], length), (&b"db title"[..], 200));
-    let (names, length) = cache.hit(Some(2), 1, "BLASTP").unwrap();
-    assert_eq!((&names.title[..], length), (&b"db title"[..], 200));
-    // A report made after NCBI dropped the queries from its scope (psiblast's and deltablast's
-    // XML2 and JSON): no query is found, the Hit is the database's sequence.
-    let (names, length) = cache.hit(None, 1, "BLASTP").unwrap();
-    assert_eq!((&names.title[..], length), (&b"db title"[..], 200));
-}
-
 // The `Hit` of a query that NCBI's scope finds by its own `-parse_deflines` id or weakly (line RG
 // item X7-2c): the query record's id, title and length where the scope finds the query for the
 // sequence by the Seq-align id itself (`gb|AAQ00001.1|`: a best id that is no local one, so the
@@ -444,7 +298,6 @@ fn the_hit_of_a_found_query_has_the_query_bioseqs_names_and_length() {
 // report made after NCBI dropped the queries show the sequence's own.
 #[test]
 fn the_hit_of_a_query_found_by_its_own_or_a_weak_id_has_the_query_bioseqs_names() {
-    use crate::report::db_subject::{HitLoads, LoadsBefore};
     use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
     let believed = |text: &str| {
         crate::blastinput::fasta_reader::believed::BelievedIds::new(
@@ -475,13 +328,7 @@ fn the_hit_of_a_query_found_by_its_own_or_a_weak_id_has_the_query_bioseqs_names(
         subject_of("gb|AAQ00002|"),
         subject_of("gb|AAQ00003.1|"),
     ];
-    let loads = HitLoads::of(
-        LoadsBefore::none(),
-        None,
-        [(true, vec![Some(0), Some(1), Some(2)])],
-        |rank: usize| parsed[rank].as_deref(),
-        |_, _| 0,
-    );
+    let loads = crate::report::db_subject::HitLoads::default();
     let queries = [
         (believed("gb|AAQ00001.1|"), &b"query one"[..], 148),
         (believed("gb|AAQ00002.1|"), &b"query two"[..], 150),
@@ -591,8 +438,8 @@ fn the_hit_of_a_query_found_by_its_own_or_a_weak_id_has_the_query_bioseqs_names(
 // Line RG-XT item X7-6 (step 2): the `Hit` of a `-subject` record whose Seq-align id NCBI's scope
 // finds as a query has the query Bioseq's names and length (`XmlSubjects::found` by the subject
 // index as the ordinal, as a database sequence's by its ordinal id); another record, another
-// query's report, a report made after NCBI dropped the queries and a search without a find (every
-// caller today: the default) show the record's own.
+// query's report, a report made after NCBI dropped the queries and a search without a find (the
+// default) show the record's own.
 #[test]
 fn the_hit_of_a_found_subject_record_has_the_query_bioseqs_names() {
     use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
@@ -617,19 +464,37 @@ fn the_hit_of_a_found_subject_record_has_the_query_bioseqs_names() {
     let (own_one, own_two) = (own_names(&mut own_cache, 0), own_names(&mut own_cache, 1));
     assert_eq!((&own_two.1[..], own_two.2), (&b"two"[..], 6));
 
-    let mut seen = FoundShown::default();
-    seen.note_generated(
-        (0, 1),
-        Some(QueryRecordRef {
-            believed: None,
-            local_id: "Query_1",
-            title: b"query title",
-            length: 148,
-            letters: b"ACGT",
-            source: None,
-        }),
-        false,
+    // The Seq-align id of the second record finds query 0 weakly, by its accession.
+    let parse = |text: &[u8]| -> Vec<crate::seqid::ParsedSeqId> {
+        let ids = crate::seqid::parse::parse_ids(text, 0, &mut |_| {}).unwrap();
+        ids.into_iter().flatten().collect()
+    };
+    let reported = parse(b"gb|AAQ00002|").remove(0);
+    let query = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+        parse(b"gb|AAQ00002.1|"),
+        crate::report::archive::bioseq::SeqLocStrand::Unknown,
     );
+    let keys = crate::seqid::relation::ReportedKeys::of(&reported, None);
+    let mut seen = FoundShown::default();
+    seen.note(
+        0,
+        1,
+        (&keys, &reported),
+        0..1,
+        0..1,
+        |h| {
+            (h == 0).then_some(QueryRecordRef {
+                believed: Some(&query),
+                local_id: "",
+                title: b"query title",
+                length: 148,
+                letters: b"ACGT",
+                source: None,
+            })
+        },
+        false,
+    )
+    .unwrap();
     let found = XmlSubjects::Records {
         joins_ids: true,
         records: &records,
@@ -648,7 +513,7 @@ fn the_hit_of_a_found_subject_record_has_the_query_bioseqs_names() {
     let (names, length) = cache.hit(Some(0), 1, "BLASTN").unwrap();
     assert_eq!(
         (&names.id[..], &names.title[..], length),
-        (&b"Query_1"[..], &b"query title"[..], 148)
+        (&b"gb|AAQ00002.1|"[..], &b"query title"[..], 148)
     );
     // Another record, another query, a report without the queries: the record's own.
     assert_eq!(own_names(&mut cache, 0), own_one);

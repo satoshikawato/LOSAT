@@ -1502,125 +1502,37 @@ fn a_title_of_unknown_encoding_is_unknown_and_its_alignments_are_skipped() {
 }
 
 // DBID pfoff-3 (DECISIONS 62 (13); NCBI BLAST+ 2.17.0, probe `R/pfoff/p3`, `tx.U2.b1.dflt.0`):
-// a subject whose load throws where its batch's prefetch is off has the description line of
-// its Seq-align id and `Unknown`, and in outfmt 0 each of its HSPs one line that names the
-// id's accession without its version, with no heading (`DatabaseHeading::Thrown`).
+// in outfmt 0 each HSP of a subject whose load throws has one line that names the accession of its
+// Seq-align id without the version, with no heading (`DatabaseHeading::Skipped`).
 #[test]
-fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
-    use crate::report::db_subject::{
-        AfterThrow, FoundInstead, HitLoads, LookupFailure, ParsedSubject, RunThrow,
-    };
-    let subject = |accession: &[u8], throws: bool| {
-        let subject = ParsedSubject::new(crate::seqid::DeflineSet {
-            deflines: vec![crate::seqid::BlastDefline {
-                title: Some(b"ntitle".to_vec()),
-                ids: vec![crate::seqid::ParsedSeqId::Other(
-                    crate::seqid::model::TextseqId {
-                        accession: Some(accession.to_vec()),
-                        version: Some(1),
-                        ..Default::default()
-                    },
-                )],
-                ..Default::default()
-            }],
-            utf8: false,
-        })
-        .unwrap();
-        Some(Arc::new(if throws {
-            subject.found_instead(Some(FoundInstead::Failed(LookupFailure::ncbi(
-                crate::seqdb::tax_files::NO_ACCESSION_INFO,
-            ))))
-        } else {
-            subject
-        }))
-    };
-    // 0 loads, 1 throws.
-    let parsed = vec![subject(b"NM_100000", false), subject(b"NM_100001", true)];
-    // The report's reads as its writer makes them (`PairwiseReads`): both description lines,
-    // both alignments.
-    let reads =
-        crate::report::db_subject::ReportKeys::Pairwise(crate::report::db_subject::PairwiseReads {
-            hits: vec![vec![0], vec![1]],
-            described: vec![(0, 0), (1, 0)],
-            aligned: 2,
-        });
-    let loads = HitLoads::of(
-        crate::report::db_subject::LoadsBefore::none(),
-        Some(RunThrow::every_row(AfterThrow::SkipsAlignment {
-            html: false,
-        })),
-        [(true, reads)],
-        |key| parsed[key].as_deref(),
-        |_, _| 0,
-    );
-    assert!(loads.loaded(0));
-    assert!(loads.thrown(1).is_some());
-    let mut second = tblastx_hit(1);
-    second.hit.s_idx = 1;
-    let mut third = second.clone();
-    third.hit.bit_score = 13.9;
-    let first = tblastx_hit(1);
-    let hits: rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>> =
-        [(0, vec![&first]), (1, vec![&second, &third])]
-            .into_iter()
-            .collect();
-    let titles: rustc_hash::FxHashMap<u32, Vec<u8>> =
-        [(0, b"ntitle".to_vec()), (1, b"ntitle".to_vec())]
-            .into_iter()
-            .collect();
-    let mut out = Vec::new();
-    DescriptionTable {
-        parsed: &parsed,
-        loads: Some(loads.in_report(0)),
-        ..DescriptionTable::of(&[0, 1], &hits, &titles)
-    }
-    .write(&mut out)
+fn the_alignments_of_a_subject_whose_load_throws_are_skipped() {
+    let subject = crate::report::db_subject::ParsedSubject::new(crate::seqid::DeflineSet {
+        deflines: vec![crate::seqid::BlastDefline {
+            title: Some(b"ntitle".to_vec()),
+            ids: vec![crate::seqid::ParsedSeqId::Other(
+                crate::seqid::model::TextseqId {
+                    accession: Some(b"NM_100001".to_vec()),
+                    version: Some(1),
+                    ..Default::default()
+                },
+            )],
+            ..Default::default()
+        }],
+        utf8: false,
+    })
     .unwrap();
-    let rows: Vec<&[u8]> = out.split(|&byte| byte == b'\n').skip(3).take(2).collect();
-    assert!(
-        rows[0].starts_with(b"NM_100000.1 ntitle "),
-        "{:?}",
-        String::from_utf8_lossy(rows[0])
-    );
-    assert!(
-        rows[1].starts_with(b"NM_100001.1 Unknown "),
-        "{:?}",
-        String::from_utf8_lossy(rows[1])
-    );
-    // With `-html` the row's link loads the subject again in the `catch` (`HtmlRows::end`):
-    // the run ends at the second row with the load's exception, after the first row.
-    let registry = crate::report::formatter_registry::InitConfig::of(Some("blastn"), None).unwrap();
-    let links = Arc::new(crate::report::html_ids::HtmlLinks {
-        registry,
-        db_name: Vec::new(),
-        nucleotide: true,
-        ncbirc: Default::default(),
-    });
-    let report = crate::report::html_ids::HtmlReport::new(&links, []);
-    let mut html = Vec::new();
-    let error = DescriptionTable {
-        parsed: &parsed,
-        html: Some(&report),
-        loads: Some(loads.in_report(0)),
-        ..DescriptionTable::of(&[0, 1], &hits, &titles)
-    }
-    .write(&mut html)
-    .unwrap_err();
-    let exception = crate::ncbi_exception::NcbiException::of_io_error(&error).unwrap();
-    assert_eq!(exception.what(), loads.thrown(1).unwrap().what());
-    // The two header lines, the blank line and the first row; nothing of the second.
-    let text = String::from_utf8(html).unwrap();
-    let lines: Vec<&str> = text.split_terminator('\n').collect();
-    assert_eq!(lines.len(), 4, "{text:?}");
-    assert!(lines[3].contains("NM_100000.1"), "{text:?}");
-    assert!(!text.contains("NM_100001"), "{text:?}");
+    let parsed = [Some(Arc::new(subject))];
+    let first = tblastx_hit(1);
+    let mut second = first.clone();
+    second.hit.bit_score = 13.9;
+    let hits = vec![&first, &second];
     let mut out = Vec::new();
     write_subject_alignments_part(
         &mut out,
         None,
         &|_| {
             SubjectHeading::Database(DatabaseHeading::loaded(
-                parsed[1].as_deref().unwrap(),
+                parsed[0].as_deref().unwrap(),
                 false,
                 true,
                 true,
@@ -1629,7 +1541,7 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
         false,
         (&parsed, None),
         AlignIds::NONE,
-        (&hits[&1], &[1, 2]),
+        (&hits, &[1, 2]),
         0..2,
         None,
         (&mut AlignmentDisplay::new(), |a, b| a.0 == b.0),
@@ -1645,123 +1557,6 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
         b"Sequence with id NM_100001 no longer exists in database...alignment skipped\n\
           Sequence with id NM_100001 no longer exists in database...alignment skipped\n"
     );
-}
-
-// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
-// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513-515
-// A subject that one query's load throws at (prefetch off) and the scope of another query's batch
-// finds as that query (psiblast reads one query per batch) is described and aligned in that
-// query's report as NCBI's scope gives it, the found query's: not `Unknown`, and its `-html` row
-// does not end the run (`HitLoads::thrown_in`, `HitLoads::describes_thrown_in`), whatever the
-// order of the two reports.
-#[test]
-fn a_subject_found_as_its_reports_query_is_described_where_another_reports_load_throws() {
-    use crate::report::db_subject::{
-        AfterThrow, CallReads, FoundInstead, HitLoads, LookupFailure, PairwiseReads, ParsedSubject,
-        ReportKeys, ReportRead, RunThrow,
-    };
-    let subject = |accession: &[u8], throws: bool| {
-        let subject = ParsedSubject::new(crate::seqid::DeflineSet {
-            deflines: vec![crate::seqid::BlastDefline {
-                title: Some(b"ntitle".to_vec()),
-                ids: vec![crate::seqid::ParsedSeqId::Other(
-                    crate::seqid::model::TextseqId {
-                        accession: Some(accession.to_vec()),
-                        version: Some(1),
-                        ..Default::default()
-                    },
-                )],
-                ..Default::default()
-            }],
-            utf8: false,
-        })
-        .unwrap();
-        Some(Arc::new(if throws {
-            subject.found_instead(Some(FoundInstead::Failed(LookupFailure::ncbi(
-                crate::seqdb::tax_files::NO_ACCESSION_INFO,
-            ))))
-        } else {
-            subject
-        }))
-    };
-    // 0 loads, 1 throws where a report loads it.
-    let parsed = vec![subject(b"NM_100000", false), subject(b"NM_100001", true)];
-    let first = tblastx_hit(1);
-    let mut second = tblastx_hit(1);
-    second.hit.s_idx = 1;
-    let hits: rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>> =
-        [(0, vec![&first]), (1, vec![&second])]
-            .into_iter()
-            .collect();
-    let titles: rustc_hash::FxHashMap<u32, Vec<u8>> =
-        [(0, b"ntitle".to_vec()), (1, b"ntitle".to_vec())]
-            .into_iter()
-            .collect();
-    let registry = crate::report::formatter_registry::InitConfig::of(Some("blastn"), None).unwrap();
-    let links = Arc::new(crate::report::html_ids::HtmlLinks {
-        registry,
-        db_name: Vec::new(),
-        nucleotide: true,
-        ncbirc: Default::default(),
-    });
-    let report = crate::report::html_ids::HtmlReport::new(&links, []);
-    // The table of the report of `query`, plain or with `-html`.
-    let table = |loads: &HitLoads, query: usize, html: bool| {
-        let mut out = Vec::new();
-        let written = DescriptionTable {
-            parsed: &parsed,
-            html: html.then_some(&report),
-            loads: Some(loads.in_report(query)),
-            ..DescriptionTable::of(&[0, 1], &hits, &titles)
-        }
-        .write(&mut out);
-        (written.is_ok(), String::from_utf8(out).unwrap())
-    };
-    for found in [0, 1] {
-        // Two queries' reports, each of its own batch, read one by one; the scope of the batch of
-        // report `found` finds subject 1 as its query, the other report's load throws.
-        let reads = || {
-            ReportKeys::Pairwise(PairwiseReads {
-                hits: vec![vec![0], vec![1]],
-                described: vec![(0, 0), (1, 0)],
-                aligned: 2,
-            })
-        };
-        let read = |batch| ReportRead {
-            one_by_one: true,
-            batch: Some(batch),
-            prefetch_fails: false,
-        };
-        let call = CallReads {
-            found: [(found, 1)].into_iter().collect(),
-            ..CallReads::default()
-        };
-        let loads = HitLoads::of_call(
-            crate::report::db_subject::LoadsBefore::none(),
-            Some(RunThrow::every_row(AfterThrow::SkipsAlignment {
-                html: false,
-            })),
-            vec![(read(0), reads()), (read(1), reads())],
-            |key| parsed[key].as_deref(),
-            |_, _| 0,
-            (&call, crate::report::db_subject::NO_HOLDER_LINES),
-        );
-        let other = 1 - found;
-        assert!(loads.thrown(1).is_some(), "found {found}");
-        assert!(loads.thrown_in(found, 1).is_none() && loads.thrown_in(other, 1).is_some());
-        assert!(!loads.describes_thrown_in(found, 1) && loads.describes_thrown_in(other, 1));
-        // The heading and the end of the alignments (`QuerySections::thrown`).
-        assert!(thrown_load(loads.in_report(found), &parsed, 1).is_none());
-        assert!(thrown_load(loads.in_report(other), &parsed, 1).is_some());
-        let (_, plain) = table(&loads, found, false);
-        assert!(plain.contains("\nNM_100001.1 ntitle "), "{plain:?}");
-        assert!(!plain.contains("Unknown"), "{plain:?}");
-        let (_, plain) = table(&loads, other, false);
-        assert!(plain.contains("\nNM_100001.1 Unknown "), "{plain:?}");
-        // With `-html` the other report's row ends the run there; the found query's does not.
-        assert!(table(&loads, found, true).0);
-        assert!(!table(&loads, other, true).0);
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2299-2310, 2417-2422

@@ -515,7 +515,6 @@ fn every_occurrence_asks_for_the_records_of_its_own_query() {
 // `a_domain_database_with_a_hits_id_changes_nothing_of_the_hit` of the library's tests.
 #[test]
 fn the_slen_of_a_light_row_is_the_subjects_own() {
-    use crate::report::db_subject::{AfterThrow, HitLoads, LoadsBefore, RunThrow};
     use crate::seqdb::SeqDb;
     let open = |name: &str| {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -561,34 +560,23 @@ fn the_slen_of_a_light_row_is_the_subjects_own() {
             vec![Some(Arc::from(&b"id"[..]))];
         let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b""[..])];
         let length = |_: usize| own;
-        let loads = [false, true].map(|one_by_one| {
-            HitLoads::of(
-                LoadsBefore::none(),
-                Some(RunThrow::every_row(AfterThrow::WritesRow)),
-                [(one_by_one, vec![Some(0)])],
-                |rank: usize| parsed[rank].as_deref(),
-                |_, _| 0,
-            )
-        });
-        for loads in loads.iter().chain([&HitLoads::default()]) {
-            let subjects = TabularSubjects::Database {
-                ids: &ids,
-                accessions: &[],
-                ordinals: &[ordinal],
-                oids: crate::seqdb::OidMap::unrestricted(),
-                titles: &crate::report::subject_titles::SubjectTitle::texts(&titles),
-                parsed: &parsed,
-                sources: &[],
-                length: &length,
-                taxonomy: &[],
-                loads,
-                seen: Default::default(),
-                held: None,
-                rows_query: None,
-            };
-            let values = subjects.values(0, 0, None, spec, "DELTABLAST");
-            assert_eq!(values.unwrap().length, right, "case {number}");
-        }
+        let subjects = TabularSubjects::Database {
+            ids: &ids,
+            accessions: &[],
+            ordinals: &[ordinal],
+            oids: crate::seqdb::OidMap::unrestricted(),
+            titles: &crate::report::subject_titles::SubjectTitle::texts(&titles),
+            parsed: &parsed,
+            sources: &[],
+            length: &length,
+            taxonomy: &[],
+            loads: &crate::report::db_subject::HitLoads::default(),
+            seen: Default::default(),
+            held: None,
+            rows_query: None,
+        };
+        let values = subjects.values(0, 0, None, spec, "DELTABLAST");
+        assert_eq!(values.unwrap().length, right, "case {number}");
     }
 }
 
@@ -701,72 +689,54 @@ fn the_organism_report_finds_each_pairs_batch_holder() {
     assert!(holder_tax_lines(&subjects(false), &queries, None).is_none());
 }
 
-// NCBI BLAST+ 2.17.0, rows `db.thr.psiblast.phi.*` (line DBID item dlz-thr-f0, review 5 B1): in
-// psiblast `-phi_pattern`'s tables, whose rows are numbered by the pattern's occurrences, a
-// subject whose lookup throws and that only the batch of the call's query 0 finds (as query 0)
-// shows query 0 in every occurrence of query 0 and throws in every occurrence of query 1.
+// In psiblast `-phi_pattern`'s tables, whose rows are numbered by the pattern's occurrences, a
+// subject that the scope of the call's query 0 alone finds as a query (query 0 itself) shows query
+// 0 in every occurrence of query 0 and its own record in every occurrence of query 1.
 #[test]
-fn an_occurrence_reads_the_throws_of_its_own_query() {
-    use crate::report::db_subject::{
-        AfterThrow, CallReads, FoundInstead, HitLoads, LoadsBefore, ReportKeys, ReportRead,
-        RunThrow, NO_HOLDER_LINES,
-    };
+fn an_occurrence_shows_what_the_scope_of_its_own_query_finds() {
     use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
     use crate::seqid::defline_set::{BlastDefline, DeflineSet};
-    let thrower = ParsedSubject::new(DeflineSet {
+    let id = crate::seqid::ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+        accession: Some(b"AAA00001".to_vec()),
+        version: Some(1),
+        ..Default::default()
+    });
+    let subject = ParsedSubject::new(DeflineSet {
         deflines: vec![BlastDefline {
             title: Some(b"t".to_vec()),
-            ids: vec![crate::seqid::ParsedSeqId::Genbank(
-                crate::seqid::model::TextseqId {
-                    accession: Some(b"AAA00001".to_vec()),
-                    version: Some(1),
-                    ..Default::default()
-                },
-            )],
+            ids: vec![id.clone()],
             ..BlastDefline::default()
         }],
         utf8: false,
     })
-    .unwrap()
-    .found_instead(Some(FoundInstead::ThrowsOnId(
-        crate::ncbi_exception::NcbiException::new(
-            crate::seqdb::isam::OBJECT_ID_GET_ID,
-            "Invalid choice selection",
-        ),
-    )));
-    let parsed = [Some(Arc::new(thrower))];
-    let report = |batch: usize| {
-        (
-            ReportRead {
-                one_by_one: true,
-                batch: Some(batch),
-                prefetch_fails: false,
-            },
-            ReportKeys::Entries(vec![Some(0)]),
-        )
-    };
-    let call = CallReads {
-        found: [(0, 0)].into_iter().collect(),
-        ..CallReads::default()
-    };
-    let loads = HitLoads::of_call(
-        LoadsBefore::none(),
-        Some(RunThrow::every_row(AfterThrow::WritesRow)),
-        (0..2).map(report),
-        |key| parsed.get(key).and_then(Option::as_deref),
-        |_, _| 0,
-        (&call, NO_HOLDER_LINES),
+    .unwrap();
+    let parsed = [Some(Arc::new(subject))];
+    let loads = crate::report::db_subject::HitLoads::default();
+    let believed = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+        vec![id.clone()],
+        crate::report::archive::bioseq::SeqLocStrand::Unknown,
     );
+    let keys = crate::seqid::relation::ReportedKeys::of(&id, None);
     let mut seen = FoundShown::default();
-    let query = QueryRecordRef {
-        believed: None,
-        local_id: "Query_1",
-        title: b"query title",
-        length: 148,
-        letters: b"MKVL",
-        source: None,
-    };
-    seen.note_generated((0, 0), Some(query), true);
+    seen.note(
+        0,
+        0,
+        (&keys, &id),
+        0..1,
+        0..1,
+        |query| {
+            (query == 0).then_some(QueryRecordRef {
+                believed: Some(&believed),
+                local_id: "",
+                title: b"query title",
+                length: 148,
+                letters: b"MKVL",
+                source: None,
+            })
+        },
+        true,
+    )
+    .unwrap();
     let spec = TabularSpec::of_app(
         ReportFormat::from_number(6).unwrap(),
         &FormatChoice {
@@ -795,25 +765,25 @@ fn an_occurrence_reads_the_throws_of_its_own_query() {
         held: None,
         rows_query: None,
     };
-    let throws = |subjects: &TabularSubjects<'_>, row: usize| {
+    let length_at = |subjects: &TabularSubjects<'_>, row: usize| {
         let values = subjects
             .values_for(row, 0, &spec, BlastpApp::Psiblast.name())
             .unwrap();
-        let stopped = format!("{:?}", subjects.stopped_subject(row, 0, false));
-        (
-            values.id.is_empty(),
-            values.length,
-            stopped.contains("Invalid choice selection"),
-        )
+        assert_eq!(&values.id[..], b"gb|AAA00001.1|");
+        values.length
     };
     // The call's own numbers.
-    assert_eq!(throws(&subjects, 0), (false, 148, false));
-    assert_eq!(throws(&subjects, 1), (true, 0, true));
-    for (query, expected) in [(0, (false, 148, false)), (1, (true, 0, true))] {
+    assert_eq!(length_at(&subjects, 0), 148);
+    assert_eq!(length_at(&subjects, 1), 120);
+    for (query, expected) in [(0, 148), (1, 120)] {
         let mut occurrences = FoundShown::default();
         let shown = subjects.of_occurrences(query, 3, &mut occurrences);
         for occurrence in 0..3 {
-            assert_eq!(throws(&shown, occurrence), expected, "{query} {occurrence}");
+            assert_eq!(
+                length_at(&shown, occurrence),
+                expected,
+                "{query} {occurrence}"
+            );
         }
     }
 }

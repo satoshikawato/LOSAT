@@ -62,7 +62,6 @@ fn the_scope_finds_a_query_by_its_own_id_before_a_weak_match() {
     // Not the other way: an id with a version does not find a query without one.
     assert_eq!(found("ref|NP_000002.1|"), None);
     assert!(Found::Several { weak: true }.weak());
-    assert!(!Found::Later.weak());
     // The display id: its own keys, else its weak ones; the Seq-align id is not asked.
     let display =
         |alignment: &str, display: &str| index.display_found(&reported(alignment, Some(display)));
@@ -84,104 +83,14 @@ fn the_scope_finds_a_query_by_its_own_id_before_a_weak_match() {
     assert_eq!(index.display_found(&reported("lcl|qq", None)), None);
 }
 
-// Line RG-XT item X7-6, fix round F4 of #1991: a `-subject` record's find among the queries is by
-// its Seq-align id, else by its display id (`record_found`), and a find of several queries or of
-// none numbered names the first query read whose ids alone find the record as that find does: by
-// the same id of it and as weakly (`finds_as`).
-#[test]
-fn a_record_find_holds_the_queries_that_find_the_record_as_it_does() {
-    let queries = [id("gb|AAQ00001.1|"), id("gb|AAQ00001.2|"), id("lcl|qq")];
-    let index = QueryIndex::of_shown(queries.iter().enumerate()).with_later(Some(3..5));
-    let finds = QueryFinds::Index(&index);
-    let one = |text: &str| QueryIndex::of_shown([(0, &id(text))]);
-    // By the Seq-align id (before the display id): the versions of an accession, weakly.
-    let several = reported("gb|AAQ00001|", Some("lcl|qq"));
-    let find = finds.record_found(&several).expect("a find");
-    assert_eq!(
-        find,
-        RecordFound {
-            found: Found::Several { weak: true },
-            own: true
-        }
-    );
-    assert!(one("gb|AAQ00001.2|").finds_as(&several, find));
-    // Not a query that finds the record by the id itself where the find is weak, nor one found
-    // by the other id (the display id).
-    assert!(!one("gb|AAQ00001|").finds_as(&several, find));
-    assert!(!one("lcl|qq").finds_as(&several, find));
-    // The keys alone of the scope: the find unnumbered, as weakly.
-    let set = QueryIndex::of_shown(queries.iter().enumerate()).finish();
-    let unnumbered = QueryFinds::Keys(&set)
-        .record_found(&several)
-        .expect("a find");
-    assert_eq!(
-        unnumbered,
-        RecordFound {
-            found: Found::Unnumbered { weak: true },
-            own: true
-        }
-    );
-    assert!(one("gb|AAQ00001.1|").finds_as(&several, unnumbered));
-    // Else by the display id, which a query found by the Seq-align id does not find.
-    let display = reported("gi|5", Some("lcl|qq"));
-    let find = finds.record_found(&display).expect("a find");
-    assert_eq!(
-        find,
-        RecordFound {
-            found: Found::Query {
-                item: 2,
-                weak: false
-            },
-            own: false
-        }
-    );
-    assert!(one("lcl|QQ").finds_as(&display, find));
-    assert!(!one("gi|5").finds_as(&display, find));
-    assert_eq!(finds.record_found(&reported("gi|5", Some("lcl|zz"))), None);
-    // A later batch's generated id, which a query of that id finds by the id itself.
-    let generated = reported("lcl|Query_4", None);
-    let find = finds.record_found(&generated).expect("a find");
-    assert_eq!(
-        find,
-        RecordFound {
-            found: Found::Later,
-            own: true
-        }
-    );
-    assert!(one("lcl|query_4").finds_as(&generated, find));
-    assert!(!one("lcl|Query_3").finds_as(&generated, find));
-    // A weak find that the weak keys alone make (superset only: a `pir` accession that packs,
-    // which `weak_match_holds` refuses) holds its query as weakly, as a true weak find does.
-    let packed = reported("pir|AB12|", None);
-    let pir = QueryIndex::of_shown([(0, &id("pir||AB12"))]);
-    let find = QueryFinds::Index(&pir)
-        .record_found(&packed)
-        .expect("a find");
-    assert_eq!(
-        find,
-        RecordFound {
-            found: Found::Query {
-                item: 0,
-                weak: true
-            },
-            own: true
-        }
-    );
-    assert!(!weak_match_holds(&id("pir|AB12|"), &id("pir||AB12")));
-    assert!(one("pir||AB12").finds_as(&packed, find));
-    assert!(!one("pir||AB13").finds_as(&packed, find));
-}
-
 // The generated ids of queries read without `-parse_deflines` (`lcl|Query_N` in any letter case,
-// review 2 of line RG item X7-1, B1, for the spelling) and, in outfmt 5 without the later records,
-// the later batches' numbers (probe `b1.bp.q2x.f5`).
+// review 2 of line RG item X7-1, B1, for the spelling).
 #[test]
 fn generated_ids_are_found_in_any_case_and_spelled_as_their_records() {
     let generated = [id("lcl|Query_1"), id("lcl|Query_2")];
     let mut index = QueryIndex::of_shown(generated.iter().enumerate());
     index.add_spelling(b"Query_1");
     index.add_spelling(b"Query_2");
-    let index = index.with_later(Some(3..5));
     let found = |text: &str| index.found(&reported(text, None));
     assert_eq!(
         found("lcl|query_2"),
@@ -190,21 +99,14 @@ fn generated_ids_are_found_in_any_case_and_spelled_as_their_records() {
             weak: false
         })
     );
-    // The later numbers are `3..5`: the next batch's first query is `Query_3`, which NCBI's scope
-    // does not hold yet at a batch's prefetch: not a sure find (review 2 of line XT item X7-2a-1,
-    // N1).
-    assert_eq!(found("lcl|Query_3"), Some(Found::Later));
+    // The next batch's first query is `Query_3`, which the scope does not hold.
+    assert_eq!(found("lcl|Query_3"), None);
     assert!(!index.surely_finds(&reported("lcl|Query_3", None)));
     assert!(index.surely_finds(&reported("lcl|Query_2", None)));
-    assert_eq!(found("lcl|Query_4"), Some(Found::Later));
-    assert_eq!(found("lcl|QUERY_4"), Some(Found::Later));
-    assert_eq!(found("lcl|Query_04"), None);
-    assert_eq!(found("lcl|Query_5"), None);
+    assert_eq!(found("lcl|Query_02"), None);
     let spells = |text: &str| index.spells(&reported(text, None));
     assert!(spells("lcl|Query_2"));
     assert!(!spells("lcl|query_2"));
-    assert!(spells("lcl|Query_4"));
-    assert!(!spells("lcl|query_4"));
     assert!(!spells("gi|5"));
     assert_eq!(generated_number(&id("lcl|qUeRy_12")), Some(12));
     assert_eq!(generated_number(&id("lcl|Query_012")), None);

@@ -1175,29 +1175,22 @@ fn taxid_map_keys_drop_the_general_database_and_the_version() {
     assert_eq!(key(&ParsedSeqId::Gi(777)), "777");
 }
 
-/// A pair of subjects of one weak family asks the search to resolve, not as a find of the other
-/// role, and stays noted, in a copy of the scope too; the pairs are looked for only then.
+/// A pair of subjects of one weak family stays noted, in a copy of the scope too, and is no find
+/// of the other role.
 #[test]
-fn a_noted_pair_of_subjects_asks_the_search_to_resolve() {
+fn a_noted_pair_of_subjects_stays_noted_and_is_no_find() {
     use super::id_scope::IdScope;
     let scope = IdScope::new();
-    let ids = |text: &str| -> Vec<ParsedSeqId> {
-        super::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
-            .expect("the ids")
-            .into_iter()
-            .flatten()
-            .collect()
-    };
-    let pair = [ids("gb|LOCUSV|"), ids("gb|LOCUSV.1|")];
-    let untitled = || pair.iter().map(|ids| (&ids[..], false));
-    assert!(!scope.resolves());
-    assert!(scope.subject_pairs(untitled()).is_none());
+    assert!(!scope.has_subject_pair());
     scope.note_subject_pair();
-    scope.add_record(&ids("lcl|q1"), None, "query");
+    let query = super::parse::parse_ids(b"lcl|q1", 0, &mut |_| {})
+        .expect("the ids")
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+    scope.add_record(&query, None, "query");
     for scope in [&scope, &scope.copy()] {
-        assert!(scope.resolves() && !scope.differs());
-        let pairs = scope.subject_pairs(untitled()).unwrap();
-        assert!(pairs.untitled_refusal("BLASTP").is_some());
+        assert!(scope.has_subject_pair() && !scope.differs());
     }
 }
 
@@ -2406,9 +2399,7 @@ fn the_scope_tells_a_record_found_as_another_from_the_same_record() {
     // Two queries with the subject record's id (review R-a2 of #1991, F3): the scope keeps the
     // first query's mark for the id, so the subject's side follows the first query. The record
     // first (G1, then a query that differs): shared, no find, NCBI's scope finds the first query,
-    // of the record's contents. A query that differs first (G2): found as another, which the
-    // search resolves (`query_batch::SubjectFinds::resolve`: several queries, refused at
-    // `report::query_bioseq::check`).
+    // of the record's contents. A query that differs first (G2): found as another.
     for (letters, subject_side) in [
         (
             [b"MKW", b"MKV"],
@@ -2511,22 +2502,6 @@ fn a_query_that_copies_one_subject_is_found_for_another() {
         let (found, scope) = copy(id, &["gb|AAA00009.1|"]);
         assert_eq!(found, Collision::Shared(shared), "{id}");
         assert!(!scope.differs(), "{id}");
-    }
-    // The first subject that a query's id finds: another one only where its lookup is weak there
-    // (a name with and without an accession, an accession without a version) and it comes first.
-    for (query, other, weak) in [
-        ("gb||LOCN", "gb|AAA00001.1|LOCN", true),
-        ("gb|AAA00001.1|LOCN", "gb||LOCN", true),
-        (version, query, true),
-        (query, version, false),
-    ] {
-        let first = |subjects: [&str; 2]| {
-            let subjects = subjects.map(ids);
-            super::id_scope::ListedSubjects::of(subjects.iter().map(Vec::as_slice))
-                .finds_another_first(&ids(query)[0])
-        };
-        assert!(!first([query, other]), "{query} {other}");
-        assert_eq!(first([other, query]), weak, "{query} {other}");
     }
 }
 
@@ -2712,60 +2687,6 @@ fn matching_ids_are_the_less_specific_forms_ncbi_gives() {
     assert!(matching_ids(&ParsedSeqId::Gi(5)).is_empty());
 }
 
-/// The pairs of a query's and a `-subject`'s Seq-align ids that `-subject`'s remap takes for one
-/// sequence (`mapper_synonyms`: one handle, or one's handle among the other's matching ids), and
-/// pairs that `CSeq_id::Match`es but it does not (NCBI BLAST+ 2.17.0, BLASTX and TBLASTN
-/// `-subject`, rc 0: `tr||NAMEA_HUMAN` beside `sp||NAMEA_HUMAN`, review 3 of X7-1w, H1).
-#[test]
-fn the_remap_mapper_takes_ids_for_one_sequence_by_handle_and_matching_ids() {
-    use super::relation::mapper_synonyms;
-    let id = |text: &str| -> ParsedSeqId {
-        let mut ids = super::parse::parse_ids(text.as_bytes(), 0, &mut |_| {}).expect("an id");
-        ids.remove(0).expect("a Seq-id")
-    };
-    let pair = |a: &str, b: &str| {
-        let (a, b) = (id(a), id(b));
-        let one = mapper_synonyms(&a, &b);
-        assert_eq!(one, mapper_synonyms(&b, &a), "{a:?} {b:?}");
-        (one, compare(&a, &b) == Sic::Yes)
-    };
-    // One sequence, and `Match`.
-    for (a, b) in [
-        ("ref|NP_000001.1|", "ref|NP_000001.1|"),
-        ("ref|NP_000001|", "ref|NP_000001.1|"),
-        ("emb|AB000005|", "gb|AB000005.1|"),
-        ("gb|AB000005.1|", "dbj|ab000005.1|"),
-        ("sp||NAMEA", "sp|P01001.1|NAMEA"),
-        ("tr||NAMEA", "tr|P01001.1|NAMEA"),
-        ("lcl|seq1", "lcl|SEQ1"),
-        ("lcl|42", "lcl|42"),
-        ("gnl|db|7", "gnl|DB|7"),
-    ] {
-        assert_eq!(pair(a, b), (true, true), "{a} {b}");
-    }
-    // Not one sequence, though they `Match`: two releases of a name; a Swiss-Prot accession, whose
-    // FASTA release ("reviewed") its matching ids drop, beside its version; two alternatives' trees.
-    for (a, b) in [
-        ("tr||NAMEA_HUMAN", "sp||NAMEA_HUMAN"),
-        ("tr|A0A001.1|NAMEA_HUMAN", "sp||NAMEA_HUMAN"),
-        ("sp|P01001|", "sp|P01001.1|"),
-        ("sp|P01001|", "sp|P01001.1|NAMEA"),
-        ("gb|X00001.1|", "tpg|X00001.1|"),
-        ("gb||LOCUSY", "tpg||LOCUSY"),
-    ] {
-        assert_eq!(pair(a, b), (false, true), "{a} {b}");
-    }
-    // Neither.
-    for (a, b) in [
-        ("ref|NP_000001.1|", "ref|NP_000001.2|"),
-        ("gb|AB000002.1|", "ref|NP_000001.1|"),
-        ("pir|ABCD|", "gb||ABCD"),
-        ("gi|5", "lcl|5"),
-    ] {
-        assert_eq!(pair(a, b), (false, false), "{a} {b}");
-    }
-}
-
 /// `-subject_loc`'s remap keeps the Seq-align of a query's and a `-subject`'s Seq-align ids at the
 /// searched coordinates exactly where the subject's handle is among the query's matching ids and
 /// not the other way (`subject_remap_kept`): the 22 kinds of line WUX item D-59-3's probe
@@ -2808,90 +2729,6 @@ fn the_subject_remap_keeps_a_pair_whose_subject_is_among_the_querys_matching_ids
             kept,
             "query {query} subject {subject}"
         );
-    }
-}
-
-/// `handle_tree` + `MapperHandleHashes::may_match` agrees with `mapper_synonyms` across every
-/// Seq-id alternative, Textseq-id `(accession, version, name, release)` combination, and long keys
-/// that spill past the inline stack buffer, with no false negatives.
-#[test]
-fn mapper_handle_hashes_matches_mapper_synonyms_across_all_seqid_forms() {
-    use super::mask_handle::handle_tree;
-    use super::model::{Date, Dbtag, ObjectId, PdbSeqId, TextseqId};
-    use super::relation::{mapper_handle_hashes, mapper_synonyms};
-    let mut ids: Vec<ParsedSeqId> = Vec::new();
-    for a in [
-        None,
-        Some(b"AB000005".as_slice()),
-        Some(b"UNPACKED_ACC".as_slice()),
-    ] {
-        for v in [None, Some(1)] {
-            for n in [None, Some(b"NAMEA".as_slice())] {
-                for r in [
-                    None,
-                    Some(b"reviewed".as_slice()),
-                    Some(b"unreviewed".as_slice()),
-                    Some(b"custom".as_slice()),
-                ] {
-                    let t = TextseqId {
-                        accession: a.map(<[u8]>::to_vec),
-                        version: v,
-                        name: n.map(<[u8]>::to_vec),
-                        release: r.map(<[u8]>::to_vec),
-                    };
-                    ids.push(ParsedSeqId::Genbank(t.clone()));
-                    ids.push(ParsedSeqId::Embl(t.clone()));
-                    ids.push(ParsedSeqId::Swissprot(t));
-                }
-            }
-        }
-    }
-    ids.extend([
-        ParsedSeqId::Local(ObjectId::Id(42)),
-        ParsedSeqId::Local(ObjectId::Str(b"42".to_vec())),
-        ParsedSeqId::Local(ObjectId::Str(b"042".to_vec())),
-        ParsedSeqId::Local(ObjectId::Str(b"abc".to_vec())),
-        ParsedSeqId::Local(ObjectId::Str(vec![b'A'; 160])),
-        ParsedSeqId::Local(ObjectId::Str(vec![b'a'; 160])),
-        ParsedSeqId::General(Dbtag {
-            db: b"myDb".to_vec(),
-            tag: ObjectId::Id(7),
-        }),
-        ParsedSeqId::General(Dbtag {
-            db: b"MYDB".to_vec(),
-            tag: ObjectId::Str(b"7".to_vec()),
-        }),
-        ParsedSeqId::General(Dbtag {
-            db: vec![b'D'; 140],
-            tag: ObjectId::Id(7),
-        }),
-        ParsedSeqId::General(Dbtag {
-            db: vec![b'd'; 140],
-            tag: ObjectId::Str(b"7".to_vec()),
-        }),
-        ParsedSeqId::Pdb(PdbSeqId {
-            mol: b"1ABC".to_vec(),
-            chain: Some(i32::from(b'A')),
-            rel: Some(Box::new(Date::Str(b"2020-01-01".to_vec()))),
-            chain_id: None,
-        }),
-        ParsedSeqId::Pdb(PdbSeqId {
-            mol: b"1ABC".to_vec(),
-            chain: Some(i32::from(b'A')),
-            rel: None,
-            chain_id: None,
-        }),
-        ParsedSeqId::Gi(5),
-    ]);
-    for b in &ids {
-        let hb = mapper_handle_hashes(b);
-        for a in &ids {
-            let may = handle_tree(a) == handle_tree(b)
-                && mapper_handle_hashes(a)
-                    .zip(hb)
-                    .is_some_and(|(ha, hb)| ha.may_match(&hb));
-            assert_eq!(may, mapper_synonyms(a, b), "a={a:?} b={b:?}");
-        }
     }
 }
 

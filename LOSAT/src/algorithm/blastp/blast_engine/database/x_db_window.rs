@@ -2,12 +2,12 @@
 //! search scratch and one block buffer per worker of the pool, the blocks taken in a window.
 //!
 //! The workers take the blocks in ordinal order, in units: as many blocks as fit the bytes of one
-//! block, at least one (`XUnits`; the blocks and the one-thread order's diagonal offset of the
-//! first sequence, under one lock). A block of a whole database fills its unit. A list
-//! (`-seqidlist`, `-taxids`) ends a block at every sequence that it leaves out, so that a block of
-//! scattered sequences is one sequence: taken one by one, 100,000 of them made the 8 threads wait
-//! for the lock and for each other 75,000 times. In the rest of this header, and in the names of
-//! the window, a block is a unit. The workers put each block's results into
+//! block, or fewer towards the end, at least one (`XUnits`; the blocks and the one-thread order's
+//! diagonal offset of the first sequence, under one lock). Most units of a whole database are one
+//! block. A list (`-seqidlist`, `-taxids`) ends a block at every sequence that it leaves out, so
+//! that a block of scattered sequences is one sequence: taken one by one, 100,000 of them cost the
+//! 8 threads 45,000 context switches. In the rest of this header, and in the names of the window, a
+//! block is a unit. The workers put each block's results into
 //! a window of slots (`XWindowSize`); the worker that ends the oldest block not yet merged merges
 //! it and every later block already ended, in ordinal order. A worker takes block j only once the
 //! blocks before j - W are merged (W, the window), and otherwise waits, so the results held for the
@@ -54,7 +54,7 @@ use crate::utils::threading::SearchPool;
 
 use super::super::super::hsp::BlastpHspList;
 use super::super::super::x_prelim_compact::XPrelimHsp;
-use super::x_db_cut::x_sequence_bytes;
+use super::x_db_cut::{x_sequence_bytes, X_BLOCKS_PER_THREAD};
 use super::x_db_keep::x_read_search_block_into;
 use super::{
     block_subject, diag_offset_over, BlastpDatabase, BlastpSubjectRef, BlastpSubjectResult,
@@ -130,21 +130,30 @@ pub(super) struct XUnits {
     blocks: BlockLister,
     /// The block from `next_ordinal` on, when the last unit had no room for it.
     ahead: Option<BlockRange>,
+    /// The bytes of the sequences from `next_ordinal` on (`x_sequence_bytes`), and the units that
+    /// they make at least where their blocks are small enough (`X_BLOCKS_PER_THREAD` per worker).
+    left: u64,
+    parts: u64,
 }
 
 impl XUnits {
-    pub(super) fn new(window: i32) -> Self {
+    /// The units of `workers` workers for a database of `sequence_bytes` (`x_sequence_bytes`).
+    pub(super) fn new(window: i32, sequence_bytes: u64, workers: usize) -> Self {
         Self {
             next_ordinal: 0,
             diag_offset: window,
             blocks: BlockLister::new(),
             ahead: None,
+            left: sequence_bytes,
+            parts: X_BLOCKS_PER_THREAD.saturating_mul(workers.max(1) as u64),
         }
     }
 
-    /// Takes the next blocks into `unit`, as many as fit `block_bytes` of letters and sentinel
-    /// bytes together, at least one; empty when no block is left. A block whose index entries
-    /// cannot be read is the last of its unit: its read meets the same error.
+    /// Takes the next blocks (of at most `block_bytes`) into `unit`, as many as fit `block_bytes` of
+    /// letters and sentinel bytes together, at least one; empty when no block is left. A unit is also
+    /// at most one of `parts` of the bytes left: the sequences of a short list are a unit each, and
+    /// the units of a long one get smaller towards its end, where the workers so end together. A block
+    /// whose index entries cannot be read is the last of its unit: its read meets the same error.
     /// Returns the diagonal offset of its first sequence.
     pub(super) fn take(
         &mut self,
@@ -155,7 +164,7 @@ impl XUnits {
     ) -> i32 {
         unit.clear();
         let first_diag_offset = self.diag_offset;
-        let mut room = block_bytes;
+        let mut room = block_bytes.min(self.left / self.parts);
         loop {
             let next = self.ahead.take();
             let Some(range) = next.or_else(|| self.blocks.next(db, self.next_ordinal, block_bytes))
@@ -165,7 +174,7 @@ impl XUnits {
             let offsets = self.blocks.offsets(db, range);
             let bytes = match offsets.as_deref() {
                 Ok([first, .., last]) => u64::from(last.saturating_sub(*first)),
-                _ => block_bytes,
+                _ => u64::MAX,
             };
             if bytes > room && !unit.is_empty() {
                 self.ahead = Some(range);
@@ -176,6 +185,7 @@ impl XUnits {
             }
             self.next_ordinal = range.end_ordinal();
             unit.push(range);
+            self.left = self.left.saturating_sub(bytes);
             room = room.saturating_sub(bytes);
             if room == 0 {
                 break;
@@ -459,7 +469,7 @@ where
     stop.note("database window");
     let shared = XShared {
         window: Mutex::new(XWindow {
-            units: XUnits::new(window),
+            units: XUnits::new(window, x_sequence_bytes(database), workers),
             taken: 0,
             merged: 0,
             slots: std::iter::repeat_with(|| None).take(size.width).collect(),

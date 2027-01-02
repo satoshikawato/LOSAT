@@ -7,7 +7,7 @@ impl PrelimSink for NoSink {
 
 fn window(sink: &mut NoSink, width: usize, floor: usize, max: usize) -> XWindow<'_, NoSink> {
     XWindow {
-        units: XUnits::new(0),
+        units: XUnits::new(0, 0, 1),
         taken: 0,
         merged: 0,
         slots: std::iter::repeat_with(|| None).take(width).collect(),

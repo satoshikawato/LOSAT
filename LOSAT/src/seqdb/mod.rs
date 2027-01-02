@@ -118,7 +118,7 @@ pub use volume::{BLASTNA_SENTINEL, FENCE_SENTRY};
 /// The most offsets per read of `BlockLister` (64 KiB).
 const X_LIST_ENTRIES: usize = 1 << 14;
 
-/// The offsets of the first read of `BlockLister` (4 KiB, the first read of `next_block`).
+/// The offsets of the first read of `BlockLister` in a volume (4 KiB, as `next_block` reads).
 const X_LIST_FIRST_ENTRIES: usize = 1 << 10;
 
 /// EXPERIMENT (LOSAT_X_DBIDXREAD): how the volumes read their index files.
@@ -1364,7 +1364,8 @@ impl BlockLister {
     }
 
     /// The block `db.next_block(first_ordinal, max_bytes)`. The offsets kept are those of `db`:
-    /// one lister serves one database.
+    /// one lister serves one database. Where the index file ends before the entries of a read, the
+    /// two can cut elsewhere; the read of the block then meets the index's error.
     pub(crate) fn next(
         &mut self,
         db: &SeqDb,
@@ -1379,9 +1380,8 @@ impl BlockLister {
         if volume != self.volume {
             self.window = volume::XOffsetWindow::default();
             self.volume = volume;
-            self.end = first;
-        }
-        if !self.window.holds(first) {
+            self.entries = X_LIST_FIRST_ENTRIES.min(self.most);
+        } else if !self.window.holds(first) {
             self.entries = if first.abs_diff(self.end) as usize <= self.entries {
                 self.entries.saturating_mul(2).min(self.most)
             } else {

@@ -876,7 +876,8 @@ impl Volume {
     /// into `window` and kept for the blocks after it, where `x_read_block_end` reads two entries
     /// and a window of its own for every block. A block that passes the end of a window that
     /// starts at `first` is cut by `x_read_block_end`. The end is the one `block_end` gives
-    /// (the same comparisons on the same entries); a read error leaves `window` empty.
+    /// (the same comparisons on the same entries) where the entries can be read; a read error
+    /// leaves `window` empty.
     pub(super) fn x_listed_block_end(
         &self,
         first: u32,

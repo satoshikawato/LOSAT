@@ -24,7 +24,8 @@
 //!
 //! Why the reports do not change: the blocks, their reads and checks are those of
 //! `search_blocks_of`, searched in ordinal order by the loop of `search_blocks_made`, which differs
-//! only in the buffer; the window's argument is in its header. No floating-point operation changes
+//! only in the buffer and in how it reads the index entries that cut the blocks (`BlockLister`);
+//! the window's argument is in its header. No floating-point operation changes
 //! order.
 //!
 //! `LOSAT_X_BPDBKEEP` is a switch of the strict set: on unless it is `0`, with no rule of its own:

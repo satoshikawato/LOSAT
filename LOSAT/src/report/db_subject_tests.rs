@@ -1958,7 +1958,6 @@ fn handed_on(subject: &ParsedSubject, ordinal: u32) -> crate::report::db_subject
     crate::report::db_subject::HeldHit {
         subject: Some(std::sync::Arc::new(subject.clone())),
         ordinal,
-        written: None,
     }
 }
 
@@ -6625,7 +6624,6 @@ fn a_carried_hit_is_answered_where_the_next_call_makes_its_report() {
     let carried = |key: Option<usize>| HeldHit {
         subject: key.map(|key| std::sync::Arc::new(subjects[key].clone())),
         ordinal: key.map_or(9, |key| key as u32),
-        written: None,
     };
     let held_in = vec![carried(Some(2)), carried(Some(1)), carried(None)];
     let loads = placed_held_walk(&subjects, &[(0, &[])], (held_in, vec![true]));

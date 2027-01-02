@@ -5,8 +5,9 @@
 # streams `<IN>` is the input path, `<OUT>` the output base path, `<T>` the build time
 # and `<S>` the seconds of the timed line.
 #
-# The format, and what each field is: LOSAT/src/writedb/tests/case_files.rs. The generator wrote a
-# Rust table, which moved to this file on 2027-01-02 with every value as it was.
+# The format: LOSAT/src/utils/case_file_tests.rs; what each field is:
+# LOSAT/src/writedb/tests/case_files.rs. The generator wrote a Rust table, which moved to this file
+# on 2027-01-02 with every value as it was.
 case	p_edge
 protein	true
 input	>p1 plain title\nMKVLAAGIVGLLLAQPSWA\n>p2 lower, star, hyphen\tand a tab\nmkvl*aag-ivg\n>p3 ctrl-a\x01second, bytes \xc3\xa9 \xff \x7f end\nMKV\n>p4 empty record\n>p5 cr lf\r\nMKVLAAGIV\r\nGLLLAQPSW\r\n>p6 all letters\nABCDEFGHIJKLMNOPQRSTUVWXYZ\n>\nMK\n>p8 digits are ignored\nMK1V2L\n>p9   spaces   kept  \n  M K V  \n>p10 unknown run\nMK\n>?5\nVL\n>p11 no final newline\nMKVLAAGIVGLLLAQPSWAMKVLAAGIVGLLLAQPSWAMKVLAAGIVGLLLAQPSWA

@@ -1103,22 +1103,32 @@ impl ResolvedBlastpArgs {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:213-218
     /// The matrix name as typed for the reports (outfmt 5 `<Parameters_matrix>` and its score
     /// matrix lookup): deltablast's `-matrix` for a domain section of `-show_domain_hits`
-    /// (`domain_formatter`), the search's otherwise.
+    /// (`domain_formatter`), the last volume's for rpsblast (`RpsSearch::shown`), the search's
+    /// otherwise.
     pub(crate) fn shown_matrix_name(&self) -> &str {
-        self.domain_formatter
-            .as_deref()
-            .map_or(self.matrix_name.as_str(), |formatter| {
-                formatter.matrix_name.as_str()
-            })
+        match (self.domain_formatter.as_deref(), self.rps_search.as_deref()) {
+            (Some(formatter), _) => &formatter.matrix_name,
+            (None, Some(rps)) => &rps.shown.name,
+            (None, None) => &self.matrix_name,
+        }
+    }
+
+    /// The gap costs (existence, extension) that the reports show with `shown_matrix_name`.
+    pub(crate) fn shown_gap_costs(&self) -> (i32, i32) {
+        match (self.domain_formatter.as_deref(), self.rps_search.as_deref()) {
+            (Some(formatter), _) => (formatter.gap_open, formatter.gap_extend),
+            (None, Some(rps)) => (rps.shown.spec.gap_open, rps.shown.spec.gap_extend),
+            (None, None) => (self.scoring.gap_open, self.scoring.gap_extend),
+        }
     }
 
     /// `shown_matrix_name` in bytes: a name that is not UTF-8 is printed as typed in the pairwise
     /// report's epilog. (A domain section's is one of the tables, a gapped search's.)
     pub(crate) fn shown_matrix_bytes(&self) -> &[u8] {
-        match self.domain_formatter.as_deref() {
-            Some(formatter) => formatter.matrix_name.as_bytes(),
-            None => &self.matrix_bytes,
+        if self.domain_formatter.is_some() || self.rps_search.is_some() {
+            return self.shown_matrix_name().as_bytes();
         }
+        &self.matrix_bytes
     }
 
     /// The matrix of an ungapped search as `common::unknown_matrix::batch_error` takes it.

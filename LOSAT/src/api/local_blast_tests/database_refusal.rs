@@ -11,8 +11,8 @@
 use super::blastp::drawn_protein;
 use super::support::{
     assert_formats_as_alone, assert_formats_as_alone_with, assert_refused_beside_outfmt_5,
-    assert_rows_show_their_records, fasta_own_records, search_refusing, shows_own_records,
-    temp_path, OwnRecord, TempFasta,
+    assert_rows_show_their_records, database_own_records, fasta_own_records, search_refusing,
+    shows_own_records, temp_path, OwnRecord, TempFasta,
 };
 use crate::api::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_tblastn, run_local_tblastx,
@@ -425,13 +425,15 @@ const PSIBLAST: DisplayIdSearch = DisplayIdSearch {
     pad: (b'X', 0),
 };
 
-/// The rows and outfmt 5 of the search `argv`, BLASTN's, BLASTP's, BLASTX's or TBLASTX's, of two
+/// The rows and outfmt 5 of the search `argv`, of a program that [`shows_own_records`], of two
 /// queries, a hit of the one database sequence `id` (`DisplayIdSearch::judged_with`) and a later
 /// batch's query `later` that has its id, show that sequence with its own title and letters, and
 /// the later query with its own name and length.
 fn assert_seq_align_id_shown_as_itself(argv: &[&str], id: &str) {
-    let letters = drawn(!matches!(argv[1], "blastp" | "blastx"), 11);
-    let query_length = drawn(argv[1] != "blastp", 11).len().to_string();
+    let letters = drawn(!matches!(argv[1], "blastp" | "blastx" | "psiblast"), 11);
+    let query_length = drawn(!matches!(argv[1], "blastp" | "psiblast"), 11)
+        .len()
+        .to_string();
     let length = letters.len().to_string();
     let own = OwnRecord::new(&format!("{id} database sequence"), &letters);
     assert_rows_show_their_records(argv, &[own], &[id]);
@@ -464,7 +466,7 @@ fn assert_seq_align_id_shown_as_itself(argv: &[&str], id: &str) {
 // a batch, and searches outfmt 0 and 6 apart from outfmt 5 (`api::run::search_groups`): its other
 // formats here are 15 and 16, whose reports keep one batch's scope; where its reporting query is
 // found weakly (`pir||KCPIR7`) the formats write or refuse as alone as well. BLASTN, BLASTP,
-// BLASTX and TBLASTX look no sequence up by its id: every format writes the database sequence
+// BLASTX, PSIBLAST and TBLASTX look no sequence up by its id: every format writes the database sequence
 // itself, and the later query is searched and written as itself
 // (`assert_seq_align_id_shown_as_itself`).
 #[test]
@@ -572,9 +574,8 @@ fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
 // The NCBI BLAST+ 2.17.0 row `db.x72c.ps.gen_maker.f15` (`psiblast.x72c.tsv`) beside outfmt 5:
 // psiblast's two queries without `-parse_deflines` (generated ids `lcl|Query_1` and `lcl|Query_2`,
 // one query a batch) against the database g2, whose sequence `lcl|Query_2`, reported by the first
-// query, has the generated id of the later batch's query. Outfmt 15 alone writes the record of the
-// query that the report's later making finds (line PS item PS15b-7), outfmt 5 alone refuses the
-// find; a call of both writes or refuses each format as its run alone.
+// query, has the generated id of the later batch's query, which NCBI shows. LOSAT writes the
+// database's sequence in both formats (line RG-ID E6), and a call of both as each run alone.
 #[test]
 fn a_generated_id_of_a_later_batchs_query_beside_outfmt_5() {
     let argv = [
@@ -585,9 +586,11 @@ fn a_generated_id_of_a_later_batchs_query_beside_outfmt_5() {
         "-db",
         "tests/db_search/x72c/g2",
     ];
-    for formats in [[("15", false), ("5", true)], [("5", true), ("15", false)]] {
-        assert_formats_as_alone(&argv, &formats);
+    for formats in [["15", "5"], ["5", "15"]] {
+        assert_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
     }
+    let records = database_own_records("tests/db_search/x72c/g2");
+    assert_rows_show_their_records(&argv, &records, &["lcl|Query_2"]);
 }
 
 // A database sequence whose Seq-align id, `gb|AAQ00001|`, NCBI BLAST+'s scope matches weakly to
@@ -643,12 +646,11 @@ fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
 
 // The third case above in PSIBLAST (one query a batch), beside outfmt 15, which shares a search
 // with outfmt 5: the run's scope finds `gb|AAQ00001.2|`, whose letters are not the sequence's, and
-// the batch's scope none. NCBI BLAST+ makes each format's next PSSM of its own scope's find and
-// LOSAT one for the call, so a round that makes a PSSM refuses the sequence
-// (`query_bioseq::scopes_pssm_refusal`, which `FoundWriters::search_reads` tells of the PSSM); a
-// round that makes none writes each format as its run alone.
+// the batch's scope none. NCBI BLAST+ makes each format's next PSSM of its own scope's find; LOSAT
+// makes it of the sequence itself (line RG-ID E6), one for the call, and writes each format as its
+// run alone, with a round after that PSSM too.
 #[test]
-fn a_psiblast_round_refuses_a_sequence_whose_pssm_letters_two_scopes_take_apart() {
+fn a_psiblast_round_reads_the_sequence_itself_whatever_the_scopes_find() {
     const QUERIES: [(&str, bool, bool); 3] = [
         ("gb|AAQ00001.1| one", false, true),
         ("gb|AAQ00001.2| two", false, true),
@@ -665,23 +667,20 @@ fn a_psiblast_round_refuses_a_sequence_whose_pssm_letters_two_scopes_take_apart(
         }
     });
     search("2", |argv| {
-        for (outfmt, hit) in [("5", "gb|AAQ00001.2|"), ("15", "gb|AAQ00001|")] {
+        for (outfmt, hit) in [
+            ("5", "<Hit_id>gb|AAQ00001|</Hit_id>"),
+            ("15", "\"id\": \"gb|AAQ00001|\""),
+        ] {
             let (alone, sinks, _) = search_refusing(argv, &[(outfmt, false)]);
             assert_eq!(alone, Ok(()), "outfmt {outfmt} alone");
+            let report = String::from_utf8_lossy(&sinks[0]);
             assert!(
-                String::from_utf8_lossy(&sinks[0]).contains(hit),
-                "outfmt {outfmt} alone finds {hit}"
+                report.contains(hit) && report.contains("database sequence"),
+                "outfmt {outfmt} alone shows {hit}: {report}"
             );
         }
         for formats in &orders {
-            let refusal = search_refusing(argv, formats)
-                .0
-                .expect_err("one PSSM for two scopes");
-            assert!(
-                refusal.contains("which the run's scope (outfmt 5) and the scope of")
-                    && refusal.contains("(psiblast)"),
-                "{formats:?}: {refusal}"
-            );
+            assert_formats_as_alone(argv, formats);
         }
     });
 }

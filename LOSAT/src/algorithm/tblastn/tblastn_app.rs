@@ -4061,14 +4061,16 @@ fn search(
         };
         // A `-subject` search's organism report (outfmt 18) looks names up in the run's
         // database.
-        let names = match (tabular_specs.first(), database) {
-            (Some(spec), Some(database)) => database.tabular_names(spec, &taxonomy)?,
-            (Some(_), None) => args
-                .subject_taxdb
-                .as_ref()
-                .map(|taxdb| taxdb.report_names(Some("TBLASTN"))),
-            _ => None,
-        };
+        let names = (tabular_specs.into_iter())
+            .map(|spec| {
+                let names = match database {
+                    Some(database) => database.tabular_names(&spec, &taxonomy)?,
+                    None => (args.subject_taxdb.as_ref())
+                        .map(|taxdb| taxdb.report_names(Some("TBLASTN"))),
+                };
+                Ok((spec, names))
+            })
+            .collect::<Result<Vec<_>>>()?;
         let tabular_inputs = super::tabular::TabularInputs {
             taxdb_found: args.tabular_taxdb.unwrap_or(false),
             taxonomy,

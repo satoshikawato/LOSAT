@@ -138,15 +138,8 @@ fn the_megablast_scans_give_the_word_at_each_step_of_their_range() {
 #[test]
 fn a_range_scanned_in_pieces_gives_every_word_once() {
     use crate::utils::stop::StopSignal;
-    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
-    let packed: Vec<u8> = (0..60_000)
-        .map(|_| {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed as u8
-        })
-        .collect();
+    let mut random = crate::utils::random_tests::Random::xorshift(0x9e37_79b9_7f4a_7c15);
+    let packed: Vec<u8> = (0..60_000).map(|_| random.next() as u8).collect();
     for (lut, step) in [
         (4, 1),
         (7, 1),

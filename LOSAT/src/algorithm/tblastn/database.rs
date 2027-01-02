@@ -964,7 +964,7 @@ impl<'a> CallReads<'a> {
                 // leaves such loads out in the other programs, comes after every batch's titles).
                 let reads_other = std::cell::OnceCell::new();
                 let scope = || batch_scope(range);
-                let scope = shared::LoadScope::new(named, &scope);
+                let scope = shared::LoadScope::new(&scope);
                 let reads_other = || {
                     *reads_other.get_or_init(|| {
                         self.prefetch.shown.reads_bioseq()

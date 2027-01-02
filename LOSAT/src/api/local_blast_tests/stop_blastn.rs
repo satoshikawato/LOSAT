@@ -9,6 +9,7 @@ use super::stop_support::{
 };
 use super::support::{fixture_sequence, temp_path};
 use crate::api::{read_fasta, run_collect, Error, Program, Role, Search, StopSignal};
+use crate::utils::random_tests::Random;
 
 fn search(threads: usize, options: &[&str]) -> Search {
     super::stop_support::search(Program::Blastn, options, threads)
@@ -419,14 +420,9 @@ fn dense_case(subjects: &[&[u8]]) -> Case {
 /// its chunks, where their diagonals have the buckets, and the scan's steps the words, that they
 /// have at a chunk's start (`tests/blastn_diag_history.rs`, `long_sequence`).
 fn dense_chunks(length: usize) -> Vec<u8> {
-    let mut state = 0xd1b5_4a32_d192_ed03_u64;
+    let mut random = Random::xorshift_star(0xd1b5_4a32_d192_ed03);
     let mut letters: Vec<u8> = (0..length)
-        .map(|_| {
-            state ^= state >> 12;
-            state ^= state << 25;
-            state ^= state >> 27;
-            b"ACGT"[(state.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 62) as usize]
-        })
+        .map(|_| b"ACGT"[(random.next() >> 62) as usize])
         .collect();
     for (chunk, subject) in dense("db.fa").iter().enumerate() {
         let at = chunk * (5_000_000 - 100) + 512 * 17 * 18;

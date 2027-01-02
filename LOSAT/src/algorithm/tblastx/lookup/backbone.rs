@@ -1623,7 +1623,11 @@ pub(crate) fn prepare_matrix_lookup_query_for_word_size(
     matrix: ScoringMatrix,
     pool: Option<&crate::utils::threading::SearchPool<'_>>,
 ) -> (Vec<u8>, Vec<(i32, i32)>, Vec<QueryContext>) {
-    let bounds = matrix_score_bounds(matrix);
+    let bounds = if matrix == ScoringMatrix::Blosum62 {
+        (-4, 11)
+    } else {
+        matrix_score_bounds(matrix)
+    };
     let ideal_params = ideal_karlin_params_for_matrix(matrix, bounds);
     let std_comp = compute_std_aa_composition();
     if let Some(pool) = pool {

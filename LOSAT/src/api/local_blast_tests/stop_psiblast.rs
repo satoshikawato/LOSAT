@@ -11,35 +11,24 @@ use std::path::Path;
 use super::stop_support::{step, stop_everywhere, watched, Case};
 use super::support::temp_path;
 use crate::api::{run_batches, run_collect, validate, Error, Program, Search, StopSignal};
+use crate::utils::random_tests::Random;
 
 const LETTERS: &[u8; 20] = b"ACDEFGHIKLMNPQRSTVWY";
-
-/// The numbers of a fixed sequence, each below `below`.
-struct Numbers(u64);
-
-impl Numbers {
-    fn next(&mut self, below: usize) -> usize {
-        self.0 = (self.0)
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        (self.0 >> 33) as usize % below
-    }
-}
 
 /// A protein of 160 letters with the motif `C-x(2)-C` at 80, and 40 relatives that keep the motif,
 /// each with more letters changed than the one before (2 to 80 percent): the later rounds find
 /// more of them.
 fn family(seed: u64) -> (Vec<u8>, Vec<Vec<u8>>) {
-    let numbers = &mut Numbers(seed);
-    let mut query: Vec<u8> = (0..160).map(|_| LETTERS[numbers.next(20)]).collect();
+    let random = &mut Random::lcg(seed);
+    let mut query: Vec<u8> = (0..160).map(|_| LETTERS[random.below(20)]).collect();
     query[80] = b'C';
     query[83] = b'C';
     let relatives = (1..=40)
         .map(|relative| {
             let mut letters = query.clone();
             for (at, letter) in letters.iter_mut().enumerate() {
-                if at != 80 && at != 83 && numbers.next(100) < 2 * relative {
-                    *letter = LETTERS[numbers.next(20)];
+                if at != 80 && at != 83 && random.below(100) < 2 * relative {
+                    *letter = LETTERS[random.below(20)];
                 }
             }
             letters

@@ -11870,8 +11870,8 @@ pub(crate) fn subject_read_texts<'s>(
 /// the `Hit` reads NCBI actually makes:
 /// - When `joins_copies` is true (BLAST XML, XML2, JSON), drops the keys that join the `Hit`
 ///   before them as the same record as its first (`joins_as_copy`, matching
-///   `blast_xml::hit_ranges`). BLASTX and TBLASTX read a `Hit` as [`CopyReads`] says instead: by
-///   the copy of the lowest ordinal id, which NCBI's lookup loads.
+///   `blast_xml::hit_ranges`). BLASTP, RPSBLAST, BLASTX and TBLASTX read a `Hit` as [`CopyReads`]
+///   says instead: by the copy of the lowest ordinal id, which NCBI's lookup loads.
 /// - Drops keys never reached by any report (`HitLoads::reached`).
 /// - When `ends_on_throw` is true (`AfterThrow::EndsReport` / `EndsRun`), truncates immediately
 ///   after the first key whose lookup throws in the query's report (`ScopeLoads::stops_report` of
@@ -11986,9 +11986,9 @@ pub(crate) fn is_later_copy(
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-699 (cited at `batch_map`)
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:819-838 (cited above)
-/// How the first format of BLASTX or TBLASTX, which write every hit as its own sequence, reads the
-/// copies of one record that follow each other in a hit list, for the texts about the taxonomy
-/// database. NCBI loads the copy of the lowest ordinal id alone, which names the hit that the
+/// How the first format of BLASTP, RPSBLAST, BLASTX or TBLASTX, which write every hit as its own
+/// sequence, reads the copies of one record that follow each other in a hit list, for the texts
+/// about the taxonomy database. NCBI loads the copy of the lowest ordinal id alone, which names the hit that the
 /// copies make. LOSAT reads each copy only where the report shows a value that hangs on each one's
 /// own taxonomy entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

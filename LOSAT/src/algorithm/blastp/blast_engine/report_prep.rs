@@ -3725,7 +3725,9 @@ fn other_batch_prefetch_posts(
             .as_deref()
             .map(|ranks| (ranks, prep.traceback_titles)),
         copies
-            .and_then(|copies| prep.prefetched_copies(copies, own.psiblast_prefetched, span))
+            .and_then(|copies| {
+                prep.prefetched_copies(copies, own.psiblast_prefetched, span.clone())
+            })
             .as_ref(),
         (taxids, walk),
         &queries,

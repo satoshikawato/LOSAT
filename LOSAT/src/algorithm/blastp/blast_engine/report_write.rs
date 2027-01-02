@@ -1119,7 +1119,6 @@ fn write_xml_of<const PHI: bool>(
             &mut xml_rows,
             &mut writer,
             warnings.as_mut(),
-            None,
         )?,
         Some(kind) => {
             let mut document = crate::report::blast_xml2::Xml2Writer::for_run(
@@ -1329,7 +1328,6 @@ fn write_phi_xml(
             &mut rows,
             writer,
             batch_warnings.as_deref_mut(),
-            None,
         )?;
     }
     Ok(())

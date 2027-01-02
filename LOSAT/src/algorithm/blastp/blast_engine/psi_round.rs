@@ -2566,7 +2566,7 @@ fn search_delta_batch(
                                     batches,
                                     searched_queries,
                                     scope_records,
-                                    (None, None),
+                                    (&[], None),
                                 ),
                             ),
                             &outputs.formats,

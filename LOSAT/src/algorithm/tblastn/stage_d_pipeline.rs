@@ -3810,9 +3810,6 @@ fn run_preliminary_subjects(
         inputs.search.window,
         "TBLASTN",
     )
-    .and_then(|()| {
-        crate::blastinput::app::check_diag_table_positions(inputs.search.window, "TBLASTN")
-    })
     .map_err(split_batch_stop)?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:303-342
     // `-best_hit_overhang` / `-best_hit_score_edge` select NCBI's best hit writer, else

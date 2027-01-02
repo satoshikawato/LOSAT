@@ -317,8 +317,8 @@ pub struct Batches<'a> {
 /// Seq-id another sequence of the database has, as it does not know which of them the calls before
 /// loaded (`common::database::TaxdbRun::note_calls_before`).
 /// Against a database, without `-parse_deflines`, a later call may not recognise a sequence that has
-/// the id LOSAT generates for one of its queries (`lcl|Query_2`): BLASTP, PSIBLAST and DELTABLAST then
-/// compare the sequence itself, not the query, and TBLASTN does not refuse it.
+/// the id LOSAT generates for one of its queries (`lcl|Query_2`): BLASTP, PSIBLAST, DELTABLAST and
+/// RPSBLAST then compare the sequence itself, not the query, and TBLASTN does not refuse it.
 ///
 /// A caller reports progress between batches (`Batch::query_indices`), and stops the search by not
 /// asking for the next batch. A batch that fails gives its error (`Error::Search`) and ends the

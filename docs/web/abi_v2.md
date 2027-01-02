@@ -84,13 +84,13 @@ room) takes twice its length; a first line of letters without a defline before i
 an input with a CR alone among lines that end in LF or CR LF, or a LF alone among lines that end in CR, every line behind it
 is read into a buffer of its own, which doubles as it grows, beside the letters.
 
-`register` reads one record with a defline of up to 2.147 billion letters on one line, the longest that was tried. A run
-needs memory beside the letters, and the module has 4 GiB for both. With one nucleotide subject and a query of 600
-nucleotides (for TBLASTN their translation, 200 amino acids), a run of BLASTN and its archive completes for a subject of
-up to 1.9 billion letters, TBLASTX for 1.4 billion and TBLASTN for 1.3 billion (Node, 2027-01-02), in the serial module
-and in the threaded one on 4 threads. In the serial module 1.91, 1.5 and 1.4 billion letters stop them. In the threaded
-one the three runs take 4,038 to 4,086 of the 4,096 MiB: a longer query leaves less room. A run that gets no more memory
-ends in a trap (§4), and the instance is lost.
+`register` reads one record of up to 2.147 billion letters (a defline, then the letters on one line), the longest that was
+tried. A run needs memory beside the letters, and the module has 4 GiB for both. With one nucleotide subject and a query
+of 600 nucleotides (for TBLASTN their translation, 200 amino acids), a run of BLASTN and its archive completes for a
+subject of up to 1.9 billion letters, TBLASTX for 1.4 billion and TBLASTN for 1.3 billion (Node, 2027-01-02), in the
+serial module and in the threaded one on 4 threads. In the serial module 1.91, 1.5 and 1.4 billion letters stop them. In
+the threaded one the three runs take 4,038 to 4,086 of the 4,096 MiB: a longer query or more threads leave less room. A
+run that gets no more memory ends in a trap (§4), and the instance is lost.
 
 The bytes of an input must be the same at every read of a call: the module may read parts of the text more than once. A
 read that fails because the file changed is a read that the host could not make (`FileReaderSync` in Chromium, and in

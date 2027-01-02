@@ -51,7 +51,10 @@
 # Query_1, Query_2 and s3: no letters outside a query's mask are lower case; the bytes are NCBI's for the ids
 # Qxery_1 and Qxery_2, put back as Query_1 and Query_2 (both: official build, frozen 2027-01-02); the rows I.{blastp,blastx}.subown.f6ids: the second subject has no
 # title and NCBI's id Subject_2, which sallacc and sallseqid show and the other names do not (official build, frozen
-# 2027-01-02). A row with {out}, a new file that -out names (O.*.out*,
+# 2027-01-02); the rows I.<program>.sub_mixed.*: <program>.sub_mixed.ss, NCBI's -parse_deflines exports of in/q_tail_*
+# and in/s_mixed_*, whose first subject (a first word with a range) and fourth (no title) have NCBI's ids Subject_1 and
+# Subject_4, and the two between them their own; the titles of the query and of the first and third subject end in
+# letters of a sequence, which NCBI warns of for the query alone (official build, frozen 2027-01-02). A row with {out}, a new file that -out names (O.*.out*,
 # E.*.out): the out column is that file, "absent" where the run makes none, and the standard output is empty. A
 # row with {log}, a new file that -logfile names (E.*.log): the err column is that file, and the standard error
 # is empty. The rows O.*.only.* give no input besides the strategy file, so tests/library_strategy.rs runs them
@@ -1258,5 +1261,25 @@ I.blastx.sub_query_mask.alone	blastx	-import_search_strategy {ss}/blastx.sub_que
 I.blastx.sub_query_mask.f1	blastx	-import_search_strategy {ss}/blastx.sub_query_mask.ss -outfmt 1	0	35128992872c4589	570c01346c395517
 I.tblastn.sub_query_mask.alone	tblastn	-import_search_strategy {ss}/tblastn.sub_query_mask.ss	0	bb3f9b6b90d173e7	ce435f6509352102
 I.tblastn.sub_query_mask.f1	tblastn	-import_search_strategy {ss}/tblastn.sub_query_mask.ss -outfmt 1	0	3aff90e122cc2498	ce435f6509352102
+I.blastn.sub_mixed.alone	blastn	-import_search_strategy {ss}/blastn.sub_mixed.ss	0	1c78d516f4e156b7	a337454f2335f59d
+I.blastn.sub_mixed.f6ids	blastn	-import_search_strategy {ss}/blastn.sub_mixed.ss -outfmt 6%20sseqid%20sallseqid%20sallacc%20stitle	0	5e5fe2b46509a09c	a337454f2335f59d
+I.blastn.sub_mixed.f15	blastn	-import_search_strategy {ss}/blastn.sub_mixed.ss -outfmt 15	0	69da8d96a1b5535b	a337454f2335f59d
+I.blastn.sub_mixed.f16	blastn	-import_search_strategy {ss}/blastn.sub_mixed.ss -outfmt 16	0	62882f6888958bcc	a337454f2335f59d
+I.blastp.sub_mixed.alone	blastp	-import_search_strategy {ss}/blastp.sub_mixed.ss	0	98eaa7473b220d38	82f53fd41e91d231
+I.blastp.sub_mixed.f6ids	blastp	-import_search_strategy {ss}/blastp.sub_mixed.ss -outfmt 6%20sseqid%20sallseqid%20sallacc%20stitle	0	2a7e28283faf5799	82f53fd41e91d231
+I.blastp.sub_mixed.f15	blastp	-import_search_strategy {ss}/blastp.sub_mixed.ss -outfmt 15	0	05571f0749882be4	82f53fd41e91d231
+I.blastp.sub_mixed.f16	blastp	-import_search_strategy {ss}/blastp.sub_mixed.ss -outfmt 16	0	c10e35c521448b39	82f53fd41e91d231
+I.blastx.sub_mixed.alone	blastx	-import_search_strategy {ss}/blastx.sub_mixed.ss	0	1aadf963ce376131	a80cf9ff19ac67bd
+I.blastx.sub_mixed.f6ids	blastx	-import_search_strategy {ss}/blastx.sub_mixed.ss -outfmt 6%20sseqid%20sallseqid%20sallacc%20stitle	0	babe0e427867c1ff	a80cf9ff19ac67bd
+I.blastx.sub_mixed.f15	blastx	-import_search_strategy {ss}/blastx.sub_mixed.ss -outfmt 15	0	98d7768de6cd7af6	a80cf9ff19ac67bd
+I.blastx.sub_mixed.f16	blastx	-import_search_strategy {ss}/blastx.sub_mixed.ss -outfmt 16	0	607a3c210ab2dcc1	a80cf9ff19ac67bd
+I.tblastn.sub_mixed.alone	tblastn	-import_search_strategy {ss}/tblastn.sub_mixed.ss	0	c0b0972b97bc3da7	7b784dc5f0ce3546
+I.tblastn.sub_mixed.f6ids	tblastn	-import_search_strategy {ss}/tblastn.sub_mixed.ss -outfmt 6%20sseqid%20sallseqid%20sallacc%20stitle	0	5e5fe2b46509a09c	7b784dc5f0ce3546
+I.tblastn.sub_mixed.f15	tblastn	-import_search_strategy {ss}/tblastn.sub_mixed.ss -outfmt 15	0	6adb6de809e5bf81	7b784dc5f0ce3546
+I.tblastn.sub_mixed.f16	tblastn	-import_search_strategy {ss}/tblastn.sub_mixed.ss -outfmt 16	0	6a52d7dda7b6378f	7b784dc5f0ce3546
+I.tblastx.sub_mixed.alone	tblastx	-import_search_strategy {ss}/tblastx.sub_mixed.ss	0	ca4caeb14b7975ac	8d7cd07c8bf8aa91
+I.tblastx.sub_mixed.f6ids	tblastx	-import_search_strategy {ss}/tblastx.sub_mixed.ss -outfmt 6%20sseqid%20sallseqid%20sallacc%20stitle	0	295482968fa05c8a	8d7cd07c8bf8aa91
+I.tblastx.sub_mixed.f15	tblastx	-import_search_strategy {ss}/tblastx.sub_mixed.ss -outfmt 15	0	7c424d43129c1088	8d7cd07c8bf8aa91
+I.tblastx.sub_mixed.f16	tblastx	-import_search_strategy {ss}/tblastx.sub_mixed.ss -outfmt 16	0	2ccd957016df6df1	8d7cd07c8bf8aa91
 I.blastp.subown.f6ids	blastp	-import_search_strategy {ss}/blastp.subown.ss -outfmt 6%20sseqid%20sgi%20sallgi%20sacc%20saccver%20sallacc%20sallseqid%20stitle%20salltitles	0	48a7124a7594c61e	1fc42b53917c7075
 I.blastx.subown.f6ids	blastx	-import_search_strategy {ss}/blastx.subown.ss -outfmt 6%20sseqid%20sgi%20sallgi%20sacc%20saccver%20sallacc%20sallseqid%20stitle%20salltitles	0	0b0557d0f342cb13	570c01346c395517

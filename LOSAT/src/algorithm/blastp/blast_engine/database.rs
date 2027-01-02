@@ -4429,7 +4429,6 @@ impl ListedTitles<'_> {
         crate::report::db_subject::HeldHit {
             subject: self.parsed.get(rank).cloned().flatten(),
             ordinal: self.listed.ordinals[rank],
-            written: None,
         }
     }
 

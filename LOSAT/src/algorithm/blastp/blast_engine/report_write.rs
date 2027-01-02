@@ -219,7 +219,6 @@ pub(super) fn subject_names<'a>(
 pub(super) struct RowMasks<'a> {
     pub(super) args: &'a ResolvedBlastpArgs,
     pub(super) ranges: &'a BlastpRanges<'a>,
-    pub(super) query_records: &'a [FastaRecord],
     pub(super) query_frames: &'a [Vec<QueryFrame>],
     pub(super) database: Option<&'a database::BlastpDatabase>,
     pub(super) names: crate::report::record::SubjectNames<'a>,

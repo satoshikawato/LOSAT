@@ -3485,10 +3485,6 @@ pub struct WalkIds {
     batch: Option<usize>,
     last: rustc_hash::FxHashMap<HandleKey, IdEntry>,
     answers: rustc_hash::FxHashMap<HandleKey, CachedAnswer>,
-    /// EXPERIMENT (LOSAT_X_BPQBLOCK): the walk itself, whose state the run's record takes as it is
-    /// ([`ScopeRecord::take_walk`]) where the call's next one goes on with it
-    /// ([`CallReads::walk_goes_on`]); the order and the answers are then empty. `None` elsewhere.
-    walk: Option<Box<ScopeWalk>>,
 }
 
 impl WalkIds {
@@ -3509,17 +3505,6 @@ impl WalkIds {
             batch,
             last,
             answers,
-            walk: None,
-        }
-    }
-
-    /// EXPERIMENT (LOSAT_X_BPQBLOCK): the finished walk `walk` as it is ([`WalkIds::walk`]).
-    fn whole(walk: ScopeWalk) -> Self {
-        WalkIds {
-            batch: walk.batch,
-            last: Default::default(),
-            answers: Default::default(),
-            walk: Some(Box::new(walk)),
         }
     }
 
@@ -12149,11 +12134,6 @@ pub struct CallReads {
     /// load (deltablast's one round, its queries' ids local): ties of one packed number resolve in
     /// the order in which their infos were made ([`ScopeWalk::bulk_made`]).
     pub pass_made: bool,
-    /// EXPERIMENT (LOSAT_X_BPQBLOCK): whether the run's next call goes on with this call's walk (a
-    /// call of the block search: the search of all queries is one walk), so that the run's record
-    /// takes the walk's state as it is ([`WalkIds::walk`], [`ScopeRecord::take_walk`]). False
-    /// elsewhere: a call of psiblast's rounds notes its one batch, the search of all queries none.
-    pub walk_goes_on: bool,
     /// Whether a report shows several results of its query, one after another (PHI-BLAST's, one per
     /// pattern occurrence): the places of the hits in its reads are not those in the query's hit
     /// list, and the results before the one whose load ended the run have their alignments, so the
@@ -12181,7 +12161,6 @@ const PASS_KEYS: usize = usize::MAX / 2;
 pub struct HeldHit {
     pub subject: Option<std::sync::Arc<ParsedSubject>>,
     pub ordinal: u32,
-    pub written: Option<(DbSequence, usize)>,
 }
 
 /// Where the `Hit` of a held report comes from in a call's walk: the key of its first subject in
@@ -12624,14 +12603,7 @@ impl HitLoads {
         }
         // Kept only when the caller notes the batch (`of_noted`): moves `last` and `answers` out
         // of the walk in place without copying or sorting, consumed by `note_with`.
-        // A call that the next goes on with keeps the walk itself.
-        let ids = (keep_ids && walk.other.is_none() && !unordered).then(|| {
-            if call.walk_goes_on {
-                WalkIds::whole(walk)
-            } else {
-                WalkIds::from_walk(walk)
-            }
-        });
+        let ids = (keep_ids && walk.other.is_none() && !unordered).then(|| WalkIds::from_walk(walk));
         (loads, ids)
     }
 

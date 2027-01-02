@@ -519,7 +519,6 @@ fn end_xml2_line_apart(
         true => vec![HeldHit {
             subject: None,
             ordinal: 0,
-            written: None,
         }],
         false => Vec::new(),
     };

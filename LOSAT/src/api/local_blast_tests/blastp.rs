@@ -6,15 +6,14 @@ use crate::utils::random_tests::Random;
 use std::path::{Path, PathBuf};
 
 use super::support::{
-    assert_failed_alone_as_alone, assert_formats_as_alone,
-    assert_later_prefetch_leaves_found_queries_out, assert_later_receivers_as_alone,
+    assert_failed_alone_as_alone, assert_formats_as_alone, assert_later_receivers_as_alone,
     assert_marked_receivers_as_alone, assert_observer_ranges,
     assert_once_per_process_warning_as_alone, assert_owned_formats_as_alone,
-    assert_receivers_as_alone, assert_refusals_as_alone, assert_rows_show_their_records,
-    assert_tabular_ranges, database_own_records, db_search_volumes, field, fixture_letters,
-    owned_refusing, owned_refusing_posts, read_records, reader_records, run_formats,
-    run_formats_with, search_called, search_owned, search_refusing, search_refusing_posts,
-    temp_path, with_padded_first_record, OwnRecord, Run, TempFasta,
+    assert_receivers_as_alone, assert_rows_show_their_records, assert_tabular_ranges,
+    database_own_records, db_search_volumes, field, fixture_letters, owned_refusing,
+    owned_refusing_posts, read_records, reader_records, run_formats, run_formats_with,
+    search_called, search_owned, search_refusing, search_refusing_posts, temp_path,
+    with_padded_first_record, OwnRecord, Run, TempFasta,
 };
 use crate::algorithm::blastp::BlastpArgs;
 use crate::api::local_blast::{run_local_blastp, FormatOutput, OutputSink, ReportOutputs};
@@ -1827,15 +1826,12 @@ fn a_line_whose_formats_all_failed_leaves_the_other_lines_formats_whole() {
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
-// The formats' receivers in such a call, whose first line goes on with a format that stands after
-// one of a line apart: outfmt 0 fails alone in round 2, outfmt 8 is searched apart from there, and
-// outfmt 6 or 7 writes the first line. Its warnings of round 2 go to the call's diagnostics, and its
-// receiver notes them as copies (`LaterPosts::copied`), so the lines of each format's run alone are
-// the diagnostics without the copies and the format's receiver, also those of outfmt 8, which the
-// call wrote whole before it (LOSAT Web's stream 3 holds each line as often as the format whose run
-// writes it most).
+// The formats' receivers in such a call: outfmt 0 fails alone in round 2, and the others go on
+// over the same PSSM. The lines of each format's run alone are the diagnostics without the copies
+// (`LaterPosts::copied`) and the format's receiver (LOSAT Web's stream 3 holds each line as often
+// as the format whose run writes it most).
 #[test]
-fn the_first_lines_format_after_one_of_a_line_apart_has_its_lines_once() {
+fn the_formats_after_one_that_fails_in_round_2_have_their_lines_once() {
     let (directory, database) = round_two_title_database("round_two_receivers");
     for query in ["pq_1.faa", "pq_11.faa"] {
         let query = format!("tests/db_search/multidb/{query}");
@@ -1854,16 +1850,21 @@ fn the_first_lines_format_after_one_of_a_line_apart_has_its_lines_once() {
             assert!(!stops[1..].contains(&true), "{formats:?}: {refused:?}");
             let mut later = vec![Vec::new(); formats.len()];
             let called = search_called(&argv, &marked, false, Some(&mut later), None);
-            let writer = formats
-                .iter()
-                .position(|outfmt| ["6", "7"].contains(outfmt));
-            let copies = called.received[writer.unwrap()].copies();
+            // The diagnostics hold the lines of the first format that stays: a table notes them as
+            // copies, a Seq-annot writes none.
+            let table = ["6", "7"].contains(&formats[1]);
+            let copies = called.received[1].copies();
             let copies = String::from_utf8(copies.collect::<Vec<_>>().concat()).unwrap();
-            assert!(
-                copies.contains("resetting to default value"),
-                "{query} {formats:?}: the diagnostics {:?} hold the copies {copies:?}",
-                String::from_utf8_lossy(&called.posts)
-            );
+            for held in [
+                &copies,
+                &String::from_utf8_lossy(&called.posts).into_owned(),
+            ] {
+                assert_eq!(
+                    held.contains("resetting to default value"),
+                    table,
+                    "{query} {formats:?}: {held:?}"
+                );
+            }
         }
     }
     std::fs::remove_dir_all(&directory).unwrap();
@@ -2165,14 +2166,13 @@ fn a_table_and_an_archive_post_the_utf8_warning_of_a_hits_own_header_once() {
 
 // NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:283-308
-// psiblast's outfmt 8 after a table, two rounds a query: its run alone does not prefetch and posts
-// the warning at the load of q0's PSSM, so not again at the search's read of q1's hit, where a
-// run of the archive without rounds posts it (`Posts::archive_alone`'s `posted_by`; NCBI BLAST+
-// 2.17.0, two runs: one (803.10) with outfmt 6, 6 of these fields, 8 and 11; review R-2426b, L2,
-// 2026-12-27). A caller's receivers may be fewer than its formats (L6).
+// psiblast's outfmt 8 after a table, two rounds a query: the warning of a UTF8String title is of
+// the search's own read of q1's hit, whose header holds it, so the run of every format posts it
+// once and no receiver holds it. (NCBI BLAST+ 2.17.0 reads that record for q0's hit too, whose own
+// header holds none.) A caller's receivers may be fewer than its formats.
 #[test]
-fn a_later_format_holds_the_utf8_warning_of_its_pssms_load_once() {
-    let test = "a_later_format_holds_the_utf8_warning_of_its_pssms_load_once";
+fn a_later_format_of_two_rounds_holds_no_utf8_warning_of_another_subject() {
+    let test = "a_later_format_of_two_rounds_holds_no_utf8_warning_of_another_subject";
     if !in_taxdb_child(test, "good") {
         return;
     }
@@ -2181,11 +2181,13 @@ fn a_later_format_holds_the_utf8_warning_of_its_pssms_load_once() {
     let mut argv = vec!["losat", "psiblast", "-query", query, "-db", &database];
     argv.extend(["-evalue", "1e-5", "-num_iterations", "2"]);
     let formats = ["6 qseqid evalue bitscore", "8"];
+    let warnings = |posts: &[u8]| String::from_utf8_lossy(posts).matches("(803.10)").count();
     let (refused, later) = assert_receivers_as_alone(&argv, &formats);
     assert_eq!(refused, [None, None]);
-    for own in &later {
-        let own = String::from_utf8_lossy(own);
-        assert_eq!(own.matches("(803.10)").count(), 1, "{own:?}");
+    for (outfmt, own) in formats.iter().zip(&later) {
+        assert_eq!(warnings(own), 0, "outfmt {outfmt}'s receiver");
+        let (.., alone) = search_refusing_posts(&argv, &[(outfmt, false)]);
+        assert_eq!(warnings(&alone), 1, "outfmt {outfmt} alone");
     }
     let mut first = vec![Vec::new()];
     let marked = [(formats[0], false), (formats[1], true)];
@@ -2195,46 +2197,21 @@ fn a_later_format_holds_the_utf8_warning_of_its_pssms_load_once() {
 }
 
 // NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
-// The same where the search's own read of a later batch posts the warning too: NCBI posts it once
-// per process, so the run alone of outfmt 6 (or 0) after outfmt 8 posts it at the first of its
-// prefetch's load of q0's batch and the search's read of q1's (pdo_none's OID 2, `gb|DUP00001.1|`
-// with a UTF8String title, the same member), outfmt 8's at that read (NCBI BLAST+ 2.17.0, list
-// "pdo_same pds pdo_none", BATCH_SIZE=1, -evalue 1e-5 -max_target_seqs 1: q0 then q1 one (803.10)
-// in outfmt 6, 8, 0 and 11 each, both orders; q0 alone one in outfmt 6 and 0, none in 8 and 11;
-// line WQA's walk F2, probe3, 2026-12-25). Those loads write a record of another database
-// sequence (the holder of `gb|DUP00001.1|`, OID 0) whose header or the hit's holds a UTF8String,
-// which LOSAT refuses (`ShownHolders::shown`) where the two records differ, as here: the call
-// refuses each format as its run alone does (run8 of 2026-12-25). Where they hold the same line,
-// both formats are written: `a_later_format_holds_a_once_per_process_warning_once`.
+// The same over two batches, in both orders of the queries: q0's hit, `gb|DUP00001.1|` of pds, has
+// no UTF8String, also where another database's record of that id has one (pdo_same), so every
+// format is written and its run posts the warning once, at the search's read of q1's hit.
 #[test]
-fn a_later_formats_load_of_a_utf8_holder_before_a_later_batchs_read_is_refused_as_alone() {
-    let test =
-        "a_later_formats_load_of_a_utf8_holder_before_a_later_batchs_read_is_refused_as_alone";
+fn a_utf8_title_of_another_record_of_the_hits_id_is_not_read() {
+    let test = "a_utf8_title_of_another_record_of_the_hits_id_is_not_read";
     if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
         return;
     }
     let database = db_search_volumes(&["t5/pdo_same", "t5/pds", "t5/pdo_none"]);
-    let (q0, q1) = (
-        fixture_letters("tests/db_search/t5/hd_q0.faa"),
-        fixture_letters("tests/db_search/t5/hd_q1.faa"),
-    );
-    for (name, records) in [
-        ("blastp_later_utf8_q01.faa", [("q0", &q0), ("q1", &q1)]),
-        ("blastp_later_utf8_q10.faa", [("q1", &q1), ("q0", &q0)]),
-    ] {
-        let records = records.map(|(id, letters)| (id, letters.as_slice()));
-        let query = TempFasta::new(name, &records);
-        let query = query.0.display().to_string();
+    for query in ["hd_q.faa", "hd_q10.faa"] {
+        let query = format!("tests/db_search/t5/{query}");
         let mut argv = later_reads_argv("psiblast", &database);
         argv[3] = &query;
-        let refused = assert_refusals_as_alone(&argv, &["8", "6"]);
-        assert!(
-            refused[0].is_none()
-                && (refused[1].as_deref())
-                    .is_some_and(|why| why.contains("where a header holds a UTF8String")),
-            "{name}: {refused:?}"
-        );
-        assert_refusals_as_alone(&argv, &["8", "0"]);
+        assert_once_per_process_warning_as_alone(&argv, false);
     }
 }
 
@@ -2455,34 +2432,21 @@ fn outfmt_6_after_8_holds_the_pssm_rows_wrong_magic_text_once() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
-// `Failed to retrieve sequence` of a next PSSM's read is a line of the runs that make that PSSM:
-// on `db.ldo.ps.q1late.it2` NCBI BLAST+ 2.17.0 writes it once with outfmt 8, 9 and 5, whose runs
-// reach the second query's PSSM, and not with outfmt 6 and 0 or 13 to 16, whose runs stop at that
-// query's prefetch (exit status 2). Each format's receiver holds its own, whichever format is the
-// call's first. Outfmt 5 is beside 15 and 16 only: psiblast cuts the hit lists of the others at
-// another place, so a call of both is refused (`BlastpApp::search_cuts`). No call begins with a
-// format that stops: the stop of the first format's own prefetch ends the call, also where that
-// format may fail alone (`report_prep`'s `prefetch_stop`).
+// A next PSSM reads the letters of the subjects that were hit: no format, whichever is the call's
+// first, writes `Failed to retrieve sequence` or stops, as outfmt 6 and 0 of NCBI BLAST+ 2.17.0 do
+// at the second query's prefetch of an id that two of its databases hold (`db.ldo.ps.q1late.it2`).
+// Outfmt 5 is beside 15 and 16 only: psiblast cuts the hit lists of the others at another place,
+// so a call of both is refused (`BlastpApp::search_cuts`).
 #[test]
-fn a_formats_receiver_holds_the_read_warnings_of_its_own_pssm() {
-    let test = "a_formats_receiver_holds_the_read_warnings_of_its_own_pssm";
+fn a_pssm_over_two_databases_of_one_id_writes_every_format() {
+    let test = "a_pssm_over_two_databases_of_one_id_writes_every_format";
     if !in_taxdb_child(test, "bad_magic") {
         return;
     }
     let database = db_search_volumes(&["multidb/lda", "multidb/ldq"]);
-    let argv = [
-        "losat",
-        "psiblast",
-        "-query",
-        "tests/db_search/multidb/mix2_q.faa",
-        "-db",
-        &database,
-        "-evalue",
-        "1e-10",
-        "-num_iterations",
-        "2",
-    ];
-    let warning = "Failed to retrieve sequence lcl|Query_1";
+    let query = "tests/db_search/multidb/mix2_q.faa";
+    let mut argv = vec!["losat", "psiblast", "-query", query, "-db", &database];
+    argv.extend(["-evalue", "1e-10", "-num_iterations", "2"]);
     for formats in [
         &["8", "6"][..],
         &["8", "6", "9"],
@@ -2494,24 +2458,25 @@ fn a_formats_receiver_holds_the_read_warnings_of_its_own_pssm() {
     ] {
         let marked: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, true)).collect();
         let (refused, later) = assert_marked_receivers_as_alone(&argv, &marked);
-        for ((outfmt, refused), receiver) in formats.iter().zip(&refused).zip(&later) {
-            let reads = matches!(*outfmt, "8" | "9" | "5");
-            assert_eq!(refused.is_none(), reads, "{formats:?}: outfmt {outfmt}");
-            assert_eq!(
-                String::from_utf8_lossy(receiver).matches(warning).count(),
-                usize::from(reads),
-                "outfmt {formats:?}: outfmt {outfmt}'s receiver"
+        assert!(
+            refused.iter().all(Option::is_none),
+            "{formats:?}: {refused:?}"
+        );
+        for (outfmt, receiver) in formats.iter().zip(&later) {
+            let receiver = String::from_utf8_lossy(receiver);
+            assert!(
+                !receiver.contains("Failed to retrieve sequence"),
+                "{formats:?}: outfmt {outfmt}'s receiver"
             );
         }
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:319-321
-// The PSSM of the last round that psiblast saves: the lines of its reads are each format's own too.
-// (deltablast's run has one format and no receiver: `api::Program::parse` does not admit it.)
-// `lcl|Query_1` is in lda and ldq: after outfmt 8's and 9's reports, whose batch does not
-// prefetch, each round's PSSM reads the shorter of the two and warns, after outfmt 6's not (NCBI
-// BLAST+ 2.17.0, two runs: 1, 1 and 0 lines after one round, 2, 2 and 0 after two).
+// The PSSM of the last round that psiblast saves: the lines of its reads (the warning of a
+// `taxdb.btd` shorter than `taxdb.bti` says) are each format's own too, and no run reads a subject
+// that it does not find. (deltablast's run has one format and no receiver: `api::Program::parse`
+// does not admit it.)
 #[test]
 fn a_formats_receiver_holds_the_lines_of_the_saved_last_pssm() {
     let test = "a_formats_receiver_holds_the_lines_of_the_saved_last_pssm";
@@ -2522,11 +2487,11 @@ fn a_formats_receiver_holds_the_lines_of_the_saved_last_pssm() {
     let path = file.0.display().to_string();
     let multi = db_search_volumes(&["multidb/lda", "multidb/ldq"]);
     let mut written = 0;
-    for (query, database, unread) in [
-        ("tests/db_search/multidb/mix2_q.faa", multi.as_str(), 1),
-        ("tests/db_search/tm_psi_q1.faa", "tests/db_search/tm_psi", 0),
+    for (query, database) in [
+        ("tests/db_search/multidb/mix2_q.faa", multi.as_str()),
+        ("tests/db_search/tm_psi_q1.faa", "tests/db_search/tm_psi"),
     ] {
-        for (rounds, made) in [("1", 1), ("2", 2)] {
+        for rounds in ["1", "2"] {
             let mut argv = vec!["losat", "psiblast", "-query", query, "-db", database];
             argv.extend_from_slice(&["-evalue", "1e-10", "-num_iterations", rounds]);
             argv.extend_from_slice(&["-out_pssm", &path, "-save_pssm_after_last_round"]);
@@ -2538,24 +2503,13 @@ fn a_formats_receiver_holds_the_lines_of_the_saved_last_pssm() {
                 eprintln!("{database} {rounds} {formats:?}");
                 let (_, later) = assert_marked_receivers_as_alone(&argv, formats);
                 written += usize::from(!later[1].is_empty());
-                for (&(outfmt, _), receiver) in formats.iter().zip(&later) {
-                    let warned = String::from_utf8_lossy(receiver)
-                        .matches("Failed to retrieve sequence lcl|Query_1\n")
-                        .count();
-                    let expected = if outfmt == "6" { 0 } else { unread * made };
-                    assert_eq!(warned, expected, "{argv:?}, {formats:?}: outfmt {outfmt}");
-                }
                 // The call's diagnostics hold those of the first format.
                 let mut receivers = vec![Vec::new(); formats.len()];
                 let posts = search_called(&argv, formats, false, Some(&mut receivers), None).posts;
-                let posted = String::from_utf8_lossy(&posts)
-                    .matches("Failed to retrieve sequence lcl|Query_1\n")
-                    .count();
-                assert_eq!(
-                    posted,
-                    unread * made,
-                    "{argv:?}, {formats:?}: the diagnostics"
-                );
+                for text in later.iter().chain([&posts]) {
+                    let text = String::from_utf8_lossy(text);
+                    assert!(!text.contains("Failed to retrieve sequence"), "{text}");
+                }
             }
         }
     }
@@ -3491,42 +3445,37 @@ fn skipped_version_reports(
         .collect()
 }
 
-// The first description line that a run writes for a `-subject` record settles the title of its
-// later ones, NCBI's scope keeping what that line's lookup of the display id found: a report that
-// lists the record's alignments but no line of it (`-num_descriptions`) looks nothing up. The first
-// searched query has another version of the accession, the record that `-query_loc` skips in the
-// second batch the version that the scope takes there (rows `db.x76.*.skip_ver.short.f0`).
+// Each description line of a `-subject` record writes the record's own title, in every batch,
+// whether the line of an earlier batch is left out (`-num_descriptions`) or not, and whatever
+// versions of its accession the queries have (`skipped` is the title of one that `-query_loc`
+// leaves out; rows `db.x76.*.skip_ver.short.f0`).
 #[test]
-fn a_subject_line_left_out_settles_no_title_for_the_later_batches() {
-    let titles = |descriptions: &str| -> Vec<(String, bool, Vec<String>)> {
-        skipped_version_reports(
+fn a_subject_line_left_out_changes_no_title_of_the_later_batches() {
+    for (descriptions, first) in [("1", &[][..]), ("2", &["subject_title"])] {
+        let reports = skipped_version_reports(
             "tests/db_search/x76/qpp_skip_ver_decoy.faa",
             "tests/db_search/x76/sp_skip_ver_decoy.fa",
             &[descriptions, "-query_loc", "11-120", "-evalue", "1e-5"],
-        )
-    };
-    let report = |query: &str, lines: &[&str]| {
-        let lines = lines.iter().map(|line| (*line).to_owned()).collect();
-        (query.to_owned(), true, lines)
-    };
-    assert_eq!(
-        titles("1"),
-        [report("one", &[]), report("hits", &["skipped"])]
-    );
-    assert_eq!(
-        titles("2"),
-        [report("one", &["one"]), report("hits", &["one"])]
-    );
+        );
+        let report = |query: &str, lines: &[&str]| {
+            let lines = lines.iter().map(|line| (*line).to_owned()).collect();
+            (query.to_owned(), true, lines)
+        };
+        assert_eq!(
+            reports,
+            [report("one", first), report("hits", &["subject_title"])]
+        );
+    }
 }
 
-// As `a_subject_line_left_out_settles_no_title_for_the_later_batches`, in PSIBLAST's second round,
+// As `a_subject_line_left_out_changes_no_title_of_the_later_batches`, in PSIBLAST's second round,
 // whose lines are of the first `-num_descriptions` HSPs, not subjects
 // (`x_pairwise_par::two_part_lines`): the decoy subject has two HSPs before those of the record,
 // which passes `-evalue` in both rounds, in the second alone or in none as `-evalue` falls. Two
 // descriptions hold no line of it in the second round, though the list is of two subjects (row
 // `db.x76.psiblast.skip_ver.round.f0`).
 #[test]
-fn a_subject_line_left_out_of_a_later_round_settles_no_title() {
+fn a_subject_line_left_out_of_a_later_round_changes_no_title() {
     let mut second_round_alone = 0;
     let mut settled = 0;
     for exponent in (5..=60).step_by(5) {
@@ -3550,10 +3499,9 @@ fn a_subject_line_left_out_of_a_later_round_settles_no_title() {
             shown |= shows;
             listed |= !lines.is_empty();
         }
-        let expected = if listed { "one" } else { "skipped" };
         let titles: Vec<&String> = reports.iter().flat_map(|(_, _, lines)| lines).collect();
         assert!(
-            !titles.is_empty() && titles.iter().all(|title| *title == expected),
+            !titles.is_empty() && titles.iter().all(|title| *title == "subject_title"),
             "{evalue}: {reports:?}"
         );
         second_round_alone += usize::from(shown && !listed);
@@ -3613,16 +3561,13 @@ fn an_all_failed_call_of_two_batches_posts_as_alone() {
     assert_failed_alone_as_alone(&argv, ALL_FAILED_FORMAT, &[]);
 }
 
-// BLASTP and PSIBLAST under `-subject_loc`: a `-subject` record that NCBI's scope finds as the query
-// (`lcl|kco1`, 120 letters, found as the query of 160) shows the found query's length in outfmt 0's
-// heading and its letters at the Seq-align's record coordinates in every row, also where the
-// interval starts past the first letter (`assert_found_subject_rows_at_records`; line WUX item
-// D-59-1, 2026-12-18; rows `db.x76.blastp.sloc*`). The rows wrote the record's length (120) and
-// read the found query's letters at the searched (interval) coordinates.
+// BLASTP and PSIBLAST under `-subject_loc`: a `-subject` record whose id the query has too
+// (`lcl|kco1`, 120 letters, the query 160) shows its own length in outfmt 0's heading and its own
+// letters at the record coordinates in every row, also where the interval starts past the first
+// letter (`assert_found_subject_rows_at_records`; rows `db.x76.blastp.sloc*`).
 #[test]
-fn a_subject_found_as_the_query_under_subject_loc_shows_the_query_at_record_coordinates() {
-    // BLASTP shows the `-subject` record itself, of 120 letters, at the same coordinates.
-    for (program, length) in [("blastp", 120), ("psiblast", 160)] {
+fn a_subject_of_the_querys_id_under_subject_loc_shows_itself_at_record_coordinates() {
+    for program in ["blastp", "psiblast"] {
         super::support::assert_found_subject_rows_at_records(
             &[
                 "losat",
@@ -3634,7 +3579,7 @@ fn a_subject_found_as_the_query_under_subject_loc_shows_the_query_at_record_coor
                 "-parse_deflines",
             ],
             &["1-30", "5-100", "1-120"],
-            length,
+            120,
         );
     }
 }

@@ -573,13 +573,12 @@ fn a_later_query_batch_goes_on_with_the_domain_database() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
-/// A later query batch of `run_batches` knows what the batches before it showed for the ids that
-/// NCBI's scope asked for (`database::LoaderAnswers`), as the command line's run does
-/// (`db.dlz.xb.ba.f6.reject`): the domain hit `pdb|2XYZ|B` of the first batch answers `-db`'s
-/// `pdb|2xyz|B` of the second in NCBI's run, which LOSAT refuses. Another run shows nothing yet.
+/// A later query batch of `run_batches` writes `-db`'s `pdb|2xyz|B` as itself where the batch
+/// before it showed the domain `pdb|2XYZ|B`, which answers that id in NCBI's run
+/// (`db.dlz.xb.ba.f6.reject`): as the whole run and as the batch alone.
 #[test]
-fn a_later_query_batch_knows_the_ids_shown_before_it() {
-    let test = "a_later_query_batch_knows_the_ids_shown_before_it";
+fn a_later_query_batch_writes_a_subject_of_an_earlier_domains_id_as_itself() {
+    let test = "a_later_query_batch_writes_a_subject_of_an_earlier_domains_id_as_itself";
     if !crate::lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
         return;
     }
@@ -589,11 +588,7 @@ fn a_later_query_batch_knows_the_ids_shown_before_it() {
     let outfmt = "6 qseqid sseqid sallseqid slen stitle salltitles staxid sseq nident";
     let queries = records(format!("{dlz}/qba.faa").as_ref());
     let whole = search(&mut RunOf::new(), &argv, outfmt, &queries, 0);
-    let refusal = whole.result.as_ref().unwrap_err();
-    assert!(
-        refusal.contains("LOSAT shows the domain database's sequence 1"),
-        "{refusal}"
-    );
+    assert_eq!(whole.result, Ok(()));
     let mut run = RunOf::new();
     let first = search(&mut run, &argv, outfmt, &queries[..1], 0);
     assert_eq!(first.result, Ok(()));

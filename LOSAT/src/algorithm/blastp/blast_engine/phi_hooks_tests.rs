@@ -1,22 +1,6 @@
 use super::*;
 use crate::blastinput::seq_range::RangedBatch;
 
-fn frames(lengths: &[usize]) -> Vec<Vec<QueryFrame>> {
-    lengths
-        .iter()
-        .map(|&aa_len| {
-            vec![QueryFrame {
-                frame: 1,
-                aa_seq: vec![0; aa_len + 2].into(),
-                aa_seq_nomask: None,
-                aa_len,
-                orig_len: aa_len,
-                seg_masks: Vec::new(),
-            }]
-        })
-        .collect()
-}
-
 // psiblast `-phi_pattern` with one round: each query of a reader's batch, those without letters
 // and the next query, has a report of its own; the setup's errors count the batch's queries.
 #[test]

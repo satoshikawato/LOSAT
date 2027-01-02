@@ -97,9 +97,6 @@ pub(crate) struct BlastpXml<'a> {
     /// batch's query: the lists, statistics, messages, masks and records of the document are the
     /// results' then, each shown as its batch's first query; `None`: one result per query.
     pub results: Option<&'a [XmlResult]>,
-    /// The number among the run's searched queries of the call's first query
-    /// (`BlastpRanges::searched_base`).
-    pub searched_base: usize,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:303-360

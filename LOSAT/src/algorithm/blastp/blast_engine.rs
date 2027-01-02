@@ -14511,7 +14511,7 @@ fn search_final<'a>(
         x_listed_lean,
     )?;
     let reads = database::CallTitles::new(database, query_batches);
-    let mut listed_titles = reads.titles(listed.as_ref(), hit_lists, x_listed_lean)?;
+    let listed_titles = reads.titles(listed.as_ref(), hit_lists, x_listed_lean)?;
     if let (true, Some(titles)) = (timing_enabled, &listed_titles) {
         titles.x_print_shown();
     }
@@ -15306,7 +15306,6 @@ fn prefetch_call<'a>(
         let row_masks = report_write::RowMasks {
             args,
             ranges,
-            query_records,
             query_frames,
             database,
             names: report_write::subject_names(

@@ -46,9 +46,6 @@ pub(super) struct AnchoredSequences<'a> {
     /// search's ordinal ids with their OIDs and parsed Seq-ids by rank
     /// (`report_write::ReportView::subject_names`, which the Seq-aligns read too).
     pub(super) names: SubjectNames<'a>,
-    /// The queries whose Bioseqs NCBI's scope finds for the `-subject` records, by the call's
-    /// query and subject index (`report_write::ReportView::subject_seen`, line RG-XT item X7-6).
-    pub(super) subject_seen: crate::report::query_bioseq::FoundFrom<'a>,
     pub(super) show_gis: bool,
     pub(super) query_masks: Option<&'a [Vec<(i32, i32)>]>,
     pub(super) subject_masks: HashMap<(u32, u32), Vec<(i32, i32)>>,

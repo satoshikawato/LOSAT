@@ -514,8 +514,7 @@ impl<'a> TabularSubjects<'a> {
     /// query `q_idx`: those of the catch where its load throws there (`HitLoads::thrown_in`: none
     /// where that query's scope finds the subject as a query, by a generated id too), else those
     /// of `holder`, the one that the reports of that query's batch only write for it
-    /// (`pair_record`, `holder_values`), else its own. `iteration`: psiblast's round
-    /// (`BlastpTabular::iteration`; `None`: blastp, or deltablast's one round); LOSAT's refusals
+    /// (`pair_record`, `holder_values`), else its own. LOSAT's refusals
     /// name `program` (`BlastpTabular::program`). `light` is [`TabularSubjects::light_length`] of
     /// `spec`.
     fn values(

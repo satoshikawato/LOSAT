@@ -203,16 +203,12 @@ enum OwnBuild {
     /// It does not throw.
     #[default]
     Built,
-    /// It does not throw, and the domain database's length is noted.
-    BuiltDomainLength,
     /// It throws.
     Throws,
-    /// It throws, and the domain database's length is noted.
-    ThrowsDomainLength,
 }
 
 impl OwnBuild {
-    /// The build that throws where `throws`, without a note of the length.
+    /// The build that throws where `throws`.
     fn throwing(throws: bool) -> Self {
         if throws {
             Self::Throws
@@ -223,12 +219,7 @@ impl OwnBuild {
 
     /// Whether the build throws.
     fn throws(self) -> bool {
-        matches!(self, Self::Throws | Self::ThrowsDomainLength)
-    }
-
-    /// Whether the domain database's length is noted.
-    fn domain_length(self) -> bool {
-        matches!(self, Self::BuiltDomainLength | Self::ThrowsDomainLength)
+        self == Self::Throws
     }
 }
 
@@ -6702,12 +6693,10 @@ impl ParsedSubject {
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2945-2961
     /// Whether NCBI's scope still reads a length by this subject's Seq-align id
     /// (`GetSequenceLength`, of its data loaders in their order) where the load by the id throws:
-    /// only the Bioseq's build throws ([`ParsedSubject::bioseq_load_throws`]), or `-db`'s lookup
-    /// throws and deltablast's domain database, asked first, gives a length for the id
-    /// ([`ParsedSubject::length_by_domain`]). What a report writes and whether it goes on after
+    /// only the Bioseq's build throws ([`ParsedSubject::bioseq_load_throws`]). What a report writes and whether it goes on after
     /// the throw follow it (`RunThrow::end`); a lookup's throw else throws again at the length.
     pub fn throw_keeps_length(&self) -> bool {
-        self.own_build.domain_length() || self.bioseq_load_throws()
+        self.bioseq_load_throws()
     }
 
     /// The reason of LOSAT's refusal where NCBI's build of the Bioseq throws

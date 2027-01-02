@@ -3054,14 +3054,13 @@ impl ListedTitles<'_> {
     /// run (`prefetch_stop`) and the domain database's loader (`-show_domain_hits`), which NCBI's
     /// scope asks first, reads a header that holds a UTF8String for one of them while the run has
     /// not posted NCBI's warning of it: NCBI posts it there, before its error, and LOSAT models
-    /// no post of that loader (`loader_shown` refuses the same where the batch goes on). The
+    /// no post of that loader. The
     /// domain database shares `-db`'s state of that warning (`SeqDb::share_utf8_post_of`).
     pub(super) fn refuse_unposted_stop(
         &self,
         ranks: impl IntoIterator<Item = usize>,
         domain: &BlastpDatabase,
     ) -> Result<()> {
-        use shared::LoaderOid;
         let db = domain.seqdb();
         if db.utf8_posted() {
             return Ok(());
@@ -3073,10 +3072,7 @@ impl ListedTitles<'_> {
             let Some(subject) = self.parsed_subject(rank) else {
                 continue;
             };
-            let id = subject.alignment_id();
-            if let Ok(LoaderOid::LookupUtf8(_) | LoaderOid::HeaderUtf8(_)) =
-                shared::loader_oid(db, &lookup, id, &subject.loader_id(), false)
-            {
+            if shared::loader_reads_utf8(db, &lookup, subject.alignment_id()) {
                 return Err(shared::parsed_refusal(
                     self.oid(rank),
                     "has a Seq-align id for which the domain database (-rpsdb) reads a header \

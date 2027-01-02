@@ -839,9 +839,6 @@ pub struct SubjectNameCache<'s, 'a> {
     /// The names of the found queries' `Hit`s by (call's query, subject), made at their first
     /// use (`hit`; before the first byte for a held report's `Hit`s, which `held` reads).
     found: std::collections::HashMap<(usize, usize), HitNames>,
-    /// The catch's names of the subjects that a dropped query's held report ties to it, by
-    /// subject, made before the first byte (`make_dropped`).
-    caught: std::collections::HashMap<usize, HitNames>,
     /// The domain database whose lookup gives the length of a `Hit` whose load the `catch` takes,
     /// or gives an empty handle, first, its lookups opened once for the cache
     /// (`with_caught_domain`; `None`: the scope has none, or the writer reads no length).
@@ -876,7 +873,6 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
             subjects,
             names,
             found: std::collections::HashMap::new(),
-            caught: std::collections::HashMap::new(),
             caught_length: None,
         }
     }

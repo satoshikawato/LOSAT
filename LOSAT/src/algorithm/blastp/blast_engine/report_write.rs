@@ -177,7 +177,6 @@ impl<'a> ReportView<'a> {
         RowMasks {
             args: self.args,
             ranges: self.ranges,
-            query_records: self.query_records,
             query_frames: self.query_frames,
             database: self.database,
             names: self.subject_names(),
@@ -1039,7 +1038,6 @@ fn write_xml_of<const PHI: bool>(
         run_queries: reports.all_searched_queries,
         follows_query: reports.psi_round.is_some_and(|io| io.follows_query),
         results: phi_results.as_ref().map(|results| &results.results[..]),
-        searched_base: ranges.searched_base,
     };
     if PHI && xml2_kind.is_none() {
         if let Some(phi) = phi {
@@ -1944,7 +1942,6 @@ pub(super) fn write_pairwise(
                     held: report_view.held,
                     subject_placements: ranges.subject_placements,
                     names: report_view.subject_names(),
-                    subject_seen: report_view.subject_seen,
                     show_gis: args.show_gis,
                     query_masks: query_masks.as_deref(),
                     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1581-1584
@@ -2107,7 +2104,6 @@ fn write_phi_window(
         held: report_view.held,
         subject_placements: ranges.subject_placements,
         names: report_view.subject_names(),
-        subject_seen: report_view.subject_seen,
         show_gis: args.show_gis,
         query_masks: phi_query_masks.as_deref(),
         subject_masks: Default::default(),

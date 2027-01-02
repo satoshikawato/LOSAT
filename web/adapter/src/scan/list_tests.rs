@@ -13,7 +13,10 @@ impl FromIterator<ScanRecord> for RecordList {
 
 impl IndexMut<usize> for RecordList {
     fn index_mut(&mut self, at: usize) -> &mut ScanRecord {
-        &mut self.blocks[at / Self::BLOCK][at % Self::BLOCK]
+        match at.checked_sub(Self::BLOCK) {
+            None => &mut self.first[at],
+            Some(at) => &mut self.later[at / Self::BLOCK][at % Self::BLOCK],
+        }
     }
 }
 
@@ -44,9 +47,8 @@ fn the_list_agrees_with_a_vec_over_the_borders_of_its_blocks() {
     assert!(list.iter().eq(&want));
     assert!((0..want.len()).all(|at| list[at] == want[at]));
     assert!(std::ptr::eq(first, &list[0]));
-    assert_eq!(list.blocks.len(), 3);
-    assert!(list
-        .blocks
-        .iter()
+    assert_eq!(list.later.len(), 2);
+    assert!(std::iter::once(&list.first)
+        .chain(&list.later)
         .all(|block| block.capacity() <= RecordList::BLOCK));
 }

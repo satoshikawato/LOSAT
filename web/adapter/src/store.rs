@@ -249,11 +249,23 @@ impl Store {
     }
 
     /// Keeps `input` under `handle`. The lists of its records and deflines grew by doubling: what they
-    /// have beyond their entries goes back to the memory, where a run finds it.
+    /// have beyond their entries goes back to the memory, where a run finds it, if it is a page or more
+    /// (`trim`).
     fn keep(&mut self, handle: u32, mut input: Registered) {
-        input.records.shrink_to_fit();
-        input.deflines.shrink_to_fit();
+        trim(&mut input.records);
+        trim(&mut input.deflines);
         self.entries.insert(handle, input);
+    }
+}
+
+/// The step in which the module's memory grows (a Wasm page).
+const PAGE: usize = 1 << 16;
+
+/// Gives back what `list` has beyond its entries, where that is a page or more: less than a page does
+/// not move the memory's size, and the list of a short input is not moved for it.
+fn trim<T>(list: &mut Vec<T>) {
+    if (list.capacity() - list.len()) * std::mem::size_of::<T>() >= PAGE {
+        list.shrink_to_fit();
     }
 }
 

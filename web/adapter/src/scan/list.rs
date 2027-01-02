@@ -6,14 +6,16 @@ use std::ops::Index;
 
 use super::ScanRecord;
 
-/// The records of a scan, in blocks of `BLOCK` records: a full block stays where it is, so the list
-/// of a long input never needs one piece of memory for all its records, nor a second one while it
-/// grows. The first block grows with its records, so that a short list takes what a `Vec` takes, and the
-/// list of its one block.
+/// The records of a scan: a first block that grows with its records, as a `Vec` does, and behind it
+/// blocks of `BLOCK` records each. A full block stays where it is, so the list of a long input never
+/// needs one piece of memory for all its records, nor a second one while it grows; and a short list
+/// is its first block alone and takes what a `Vec` takes, with no list of blocks.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RecordList {
-    /// Every block but the last is full, and none is empty.
-    blocks: Vec<Vec<ScanRecord>>,
+    /// At most `BLOCK` records.
+    first: Vec<ScanRecord>,
+    /// The blocks behind the first, which is full then: each but the last is full, and none is empty.
+    later: Vec<Vec<ScanRecord>>,
 }
 
 impl RecordList {
@@ -22,29 +24,33 @@ impl RecordList {
     pub const BLOCK: usize = 1024;
 
     pub fn push(&mut self, record: ScanRecord) {
-        match self.blocks.last_mut() {
+        if self.first.len() < Self::BLOCK {
+            return self.first.push(record);
+        }
+        match self.later.last_mut() {
             Some(block) if block.len() < Self::BLOCK => block.push(record),
-            last => {
-                let room = last.map_or(0, |_| Self::BLOCK);
-                let mut block = Vec::with_capacity(room);
+            _ => {
+                let mut block = Vec::with_capacity(Self::BLOCK);
                 block.push(record);
-                self.blocks.push(block);
+                self.later.push(block);
             }
         }
     }
 
     pub fn len(&self) -> usize {
-        self.blocks
+        let behind = self
+            .later
             .last()
-            .map_or(0, |last| (self.blocks.len() - 1) * Self::BLOCK + last.len())
+            .map_or(0, |last| (self.later.len() - 1) * Self::BLOCK + last.len());
+        self.first.len() + behind
     }
 
     pub fn is_empty(&self) -> bool {
-        self.blocks.is_empty()
+        self.first.is_empty()
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &ScanRecord> + '_ {
-        self.blocks.iter().flatten()
+        self.first.iter().chain(self.later.iter().flatten())
     }
 }
 
@@ -52,7 +58,10 @@ impl Index<usize> for RecordList {
     type Output = ScanRecord;
 
     fn index(&self, at: usize) -> &ScanRecord {
-        &self.blocks[at / Self::BLOCK][at % Self::BLOCK]
+        match at.checked_sub(Self::BLOCK) {
+            None => &self.first[at],
+            Some(at) => &self.later[at / Self::BLOCK][at % Self::BLOCK],
+        }
     }
 }
 

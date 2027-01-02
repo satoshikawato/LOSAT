@@ -348,7 +348,12 @@ impl<R: Read, G: Growth> FastaStream<R, G> {
     /// take their block, if they are long enough for one.
     #[inline(always)]
     fn record_room(&mut self, letters: &mut Vec<u8>, more: usize) {
-        if letters.capacity() - letters.len() < more {
+        let room = letters.capacity() - letters.len();
+        // A block is taken by letters that come to `SEQ_DATA_KEPT`; below it `take_block` only keeps the
+        // buffer from growing past that.
+        if room < more
+            && (letters.len() + more >= SEQ_DATA_KEPT || 2 * letters.capacity() > SEQ_DATA_KEPT)
+        {
             self.take_block(letters, more);
         }
     }

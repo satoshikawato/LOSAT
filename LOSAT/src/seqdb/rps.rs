@@ -63,41 +63,17 @@ pub(crate) const RPS_WORDSIZE: usize = 3;
 pub(crate) const RPS_CHARSIZE: usize = 5;
 pub(crate) const RPS_BACKBONE_SIZE: usize = 1 << (RPS_WORDSIZE * RPS_CHARSIZE);
 
-/// `RPS_BUCKET_SIZE`: the concatenated rows per bucket of a scan's hits (`rps_search::scan`),
+/// `RPS_BUCKET_SIZE`, the concatenated rows per bucket of a scan's hits (`rps_search::scan`), is
 /// `2^RPS_BUCKET_BITS`: a position is its bucket's index times 2,048 plus a value below 2,048.
 ///
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_aalookup.h:349-351
-pub(crate) const RPS_BUCKET_SIZE: usize = 1 << RPS_BUCKET_BITS;
 pub(crate) const RPS_BUCKET_BITS: u32 = 11;
-
-/// The buckets whose hits a pass of the scan makes and reads together (`RpsBuckets::fill_group`,
-/// series PR, item PS12m): 64 buckets = 131,072 rows. No NCBI counterpart: a memory bound (NCBI
-/// keeps every bucket of a scan, a volume of CDD 162 to 355 of them, 4,000,000 hits at most); the
-/// order of the hits that the word finder reads is NCBI's whatever the number. A volume of at most
-/// 64 buckets is one group. The scan needs the hits of every cell in groups in ascending order
-/// (`list_is_grouped`; makeprofiledb writes every list ascending), so this module owns the number:
-/// it regroups the cells of a table that does not (`grouped_table`) at this granularity (mg5k_100
-/// x CDD, 32 threads: groups of 128 buckets hold 472 MB, of 64 361 MB; groups of 32 cost 1 %
-/// more instructions than 64).
-pub(crate) const RPS_GROUP_BUCKETS: usize = 64;
 
 /// The concatenated position of a table entry's word (`entry` less `BLAST_WORDSIZE_PROT`, plus one;
 /// NCBI's `q_off` is `cell->entries[i]` minus `table_correction`): the one producer of it.
 #[inline(always)]
 pub(crate) fn entry_q_off(entry: i32) -> u32 {
     entry.wrapping_sub(RPS_WORDSIZE as i32 - 1) as u32
-}
-
-/// The bucket of a concatenated position (`q_off / RPS_BUCKET_SIZE`).
-#[inline(always)]
-pub(crate) fn q_off_bucket(q_off: u32) -> usize {
-    (q_off >> RPS_BUCKET_BITS) as usize
-}
-
-/// The group of `group_buckets` buckets that a table entry's position lies in.
-#[inline(always)]
-fn entry_group(entry: i32, group_buckets: usize) -> u32 {
-    (entry_q_off(entry) >> RPS_BUCKET_BITS) / group_buckets as u32
 }
 
 /// The most hits that one scan of a query collects (`max_hits` of `BlastRPSScanSubject`). A cell
@@ -563,18 +539,15 @@ fn overflow_run(cell: &[i32; 4], overflow_len: usize) -> Option<std::ops::Range<
 }
 
 /// A cell's hits (`cell_hits`) for `check_cell`: whether every entry lies in the rows (`entry - 2
-/// < rows_limit` unsigned), and `ungrouped` set when the hits are not in groups of
-/// `RPS_GROUP_BUCKETS` buckets in order (the answer of `list_is_grouped`, which a test holds this
-/// to). Written without an early exit on a list's values, so that the compiler makes it a vector
-/// loop: one compare per hit besides the range test.
+/// < rows_limit` unsigned), and `unordered` set when they are not in ascending order. Written
+/// without an early exit on a list's values, so that the compiler makes it a vector loop.
 #[inline]
-fn hits_in_rows_and_groups(
+fn hits_in_rows_and_order(
     head: &[i32],
     run: &[i32],
     rows_limit: u32,
-    ungrouped: &mut bool,
+    unordered: &mut bool,
 ) -> bool {
-    let group = |entry: i32| entry_group(entry, RPS_GROUP_BUCKETS);
     let (mut outside, mut decreasing) = (0u8, 0u8);
     for list in [head, run] {
         if let Some(&first) = list.first() {
@@ -582,47 +555,29 @@ fn hits_in_rows_and_groups(
         }
         for pair in list.windows(2) {
             outside |= (entry_q_off(pair[1]) >= rows_limit) as u8;
-            decreasing |= (group(pair[1]) < group(pair[0])) as u8;
+            decreasing |= (pair[1] < pair[0]) as u8;
         }
     }
     if let (Some(&last), Some(&first)) = (head.last(), run.first()) {
-        decreasing |= (group(first) < group(last)) as u8;
+        decreasing |= (first < last) as u8;
     }
-    *ungrouped |= decreasing != 0;
+    *unordered |= decreasing != 0;
     outside == 0
 }
 
-/// Whether the hits of a cell (`cell_hits`) are in groups of `group_buckets` buckets in
-/// non-decreasing order: what `RpsBuckets::fill_group` needs of a table (it makes the hits of one
-/// group of buckets at a time from the entries of a cell in turn, so the entries of a group must
-/// be a prefix of what is left). A table made by makeprofiledb lists every cell ascending: its
-/// lookup appends the hits of the profiles' rows in ascending order
-/// (`s_AddPSSMNeighboringWords`, `BlastLookupAddWordHit`) and `x_RPS_DbClose` copies each chain in
-/// order. (The groups, not the buckets: inside a group each bucket receives the entries in the
-/// cell's order whatever their buckets.)
-fn list_is_grouped(head: &[i32], run: &[i32], group_buckets: usize) -> bool {
-    let mut previous = 0;
-    head.iter().chain(run).all(|&entry| {
-        let group = entry_group(entry, group_buckets);
-        let ordered = group >= previous;
-        previous = group;
-        ordered
-    })
+/// Whether the hits of a cell (`cell_hits`) are in ascending order, as the scan of a range of
+/// diagonals needs them (`RpsWordList::make` finds a word's hits by binary search). A table made by
+/// makeprofiledb lists every cell ascending: its lookup appends the hits of the profiles' rows in
+/// ascending order (`s_AddPSSMNeighboringWords`, `BlastLookupAddWordHit`) and `x_RPS_DbClose`
+/// copies each chain in order.
+fn list_is_ascending(head: &[i32], run: &[i32]) -> bool {
+    head.iter().chain(run).is_sorted()
 }
 
-/// The hits of a cell sorted by group of `group_buckets` buckets, each group's hits in the order
-/// they had (a stable sort): the hits of one bucket stay in the order of the cell, which is all
-/// that NCBI's scan makes of a cell's order (it appends the cell's hits to their buckets), and
-/// the sort is idempotent on a grouped list.
-fn regroup_cell(hits: &mut [i32], group_buckets: usize) {
-    hits.sort_by_key(|&entry| entry_group(entry, group_buckets));
-}
-
-/// The cells and overflow array of a table whose cells are not all in groups of `group_buckets`
-/// buckets in order, as copies that are, `None` when they are (`list_is_grouped`; the scan's
-/// groups are `RPS_GROUP_BUCKETS`, tests read others). The regrouped cells keep their entries'
-/// relative order inside each group (`regroup_cell`), so the hits of every bucket stay those
-/// NCBI's scan gives it, in its order. A cell of at most `RPS_HITS_PER_CELL` hits is rewritten in
+/// The cells and overflow array of a table whose cells are not all ascending, as copies that are,
+/// `None` when they are (`list_is_ascending`). The hits of one word lie on different diagonals,
+/// so their order in the cell does not show where the scan goes by diagonals (a scan in NCBI's
+/// order reads the file's own table). A cell of at most `RPS_HITS_PER_CELL` hits is rewritten in
 /// place, a longer one gets its first hit in the cell and its run appended to the copy of the
 /// overflow array (the cell's offset rewritten; the old run stays where it was, for another cell
 /// may share it).
@@ -632,12 +587,8 @@ fn regroup_cell(hits: &mut [i32], group_buckets: usize) {
 /// read-only on every target (`MappedFile`: a read-only mapping on unix and windows, a heap copy
 /// elsewhere), so copy-on-write pages would need a private writable mapping on each of them; only a
 /// table that makeprofiledb did not write is copied.
-pub(crate) fn regroup_cells(
-    cells: &[[i32; 4]],
-    overflow: &[i32],
-    group_buckets: usize,
-) -> Result<Option<(Vec<[i32; 4]>, Vec<i32>)>, String> {
-    let mut copy: Option<(Vec<[i32; 4]>, Vec<i32>)> = None;
+fn sort_cells(cells: &[[i32; 4]], overflow: &[i32]) -> Result<Option<OwnedTable>, String> {
+    let mut copy: Option<OwnedTable> = None;
     for (index, cell) in cells.iter().enumerate().take(RPS_BACKBONE_SIZE) {
         if cell[0] < 2 {
             continue;
@@ -645,11 +596,11 @@ pub(crate) fn regroup_cells(
         let Some((head, run)) = cell_hits(cell, overflow) else {
             continue;
         };
-        if list_is_grouped(head, run, group_buckets) {
+        if list_is_ascending(head, run) {
             continue;
         }
         let mut hits: Vec<i32> = head.iter().chain(run).copied().collect();
-        regroup_cell(&mut hits, group_buckets);
+        hits.sort_unstable();
         let (cells_copy, overflow_copy) =
             copy.get_or_insert_with(|| (cells.to_vec(), overflow.to_vec()));
         let rewritten = &mut cells_copy[index];
@@ -658,9 +609,7 @@ pub(crate) fn regroup_cells(
         } else {
             rewritten[1] = hits[0];
             rewritten[2] = i32::try_from(overflow_copy.len() * std::mem::size_of::<i32>())
-                .map_err(|_| {
-                    ".loo overflow array too large to regroup by group of buckets".to_string()
-                })?;
+                .map_err(|_| ".loo overflow array too large to sort by position".to_string())?;
             overflow_copy.extend_from_slice(&hits[1..]);
         }
     }
@@ -710,10 +659,10 @@ pub(crate) struct RpsVolumeFiles {
     narrow: Option<Vec<[i32; 28]>>,
     /// The presence bits of the backbone's cells (`lookup->pv`).
     pv: Vec<u64>,
-    /// The cells and overflow array with each cell's hits grouped by bucket (`regroup_cells`),
-    /// made when a search first uses a cell whose hits are not (`grouped_table`; never for a table
-    /// made by makeprofiledb). `cells` and `overflow` stay the file's.
-    regrouped: OnceLock<Result<Option<OwnedTable>, String>>,
+    /// The cells and overflow array with each cell's hits ascending (`sort_cells`), made when a
+    /// search first uses a cell whose hits are not (`sorted_table`; never for a table made by
+    /// makeprofiledb). `cells` and `overflow` stay the file's.
+    sorted: OnceLock<Result<Option<OwnedTable>, String>>,
     /// The `.freq` file (frequency ratios) of a set-up that opens it ([`Self::open_freq`]): read
     /// by `pread`, not mapped, so that its pages never count in the resident set (a CDD volume's
     /// is 81 MB; the redo of a search touches almost all of it), with its length in bytes.
@@ -891,7 +840,7 @@ impl RpsVolumeFiles {
             backbone_start,
             narrow: None,
             pv: Vec::new(),
-            regrouped: OnceLock::new(),
+            sorted: OnceLock::new(),
             freq: None,
         };
         if files.cells().is_none() || files.overflow().is_none() {
@@ -1030,9 +979,9 @@ impl RpsVolumeFiles {
 
     /// The hits of the cell `index` of the file, which has some: `Ok` when each names a position
     /// whose word lies in the concatenated rows (`entry - 2` from 0, `entry` before the last row),
-    /// `true` when they are in groups of buckets in order (`list_is_grouped`), else what LOSAT
-    /// refuses (`refused_database`). A search asks it of a cell before its first scan of the
-    /// cell's word (`rps_search::cell_check`).
+    /// `true` when they are in ascending order (`list_is_ascending`), else what LOSAT refuses
+    /// (`refused_database`). A search asks it of a cell before its first scan of the cell's word
+    /// (`rps_search::cell_check`).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:162-173
     pub(crate) fn check_cell(&self, index: usize) -> Result<bool, String> {
@@ -1043,10 +992,10 @@ impl RpsVolumeFiles {
         let rows_limit = u32::try_from(num_rows.saturating_sub(RPS_WORDSIZE - 1))
             .unwrap_or(u32::MAX)
             .min(i32::MAX as u32 - 1);
-        let mut ungrouped = false;
+        let mut unordered = false;
         match cell_hits(&cells[index], overflow) {
-            Some((head, run)) if hits_in_rows_and_groups(head, run, rows_limit, &mut ungrouped) => {
-                Ok(!ungrouped)
+            Some((head, run)) if hits_in_rows_and_order(head, run, rows_limit, &mut unordered) => {
+                Ok(!unordered)
             }
             _ => Err(outside_the_rows(index)),
         }
@@ -1060,15 +1009,15 @@ impl RpsVolumeFiles {
         )
     }
 
-    /// The table with every cell's hits in groups of buckets in order (`regroup_cells`), made once
-    /// from the file's, which does not change: a scan that reads the file's table, whose cells
-    /// are grouped, goes on beside it. The threads that ask while one makes it wait for it.
-    pub(crate) fn grouped_table(&self) -> Result<TableRef<'_>, String> {
-        let regrouped = self.regrouped.get_or_init(|| {
+    /// The table with every cell's hits ascending (`sort_cells`), made once from the file's, which
+    /// does not change: a scan that reads the file's table, whose cells are ascending, goes on
+    /// beside it. The threads that ask while one makes it wait for it.
+    pub(crate) fn sorted_table(&self) -> Result<TableRef<'_>, String> {
+        let sorted = self.sorted.get_or_init(|| {
             let (cells, overflow) = self.file_table();
-            regroup_cells(cells, overflow, RPS_GROUP_BUCKETS)
+            sort_cells(cells, overflow)
         });
-        match regrouped {
+        match sorted {
             Ok(Some((cells, overflow))) => Ok((cells, overflow)),
             Ok(None) => Ok(self.file_table()),
             Err(what) => Err(what.clone()),

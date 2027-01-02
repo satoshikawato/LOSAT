@@ -7000,8 +7000,8 @@ Scheduling (each value computed by one thread with the original function; order 
   both arms.
 - `LOSAT_X_RPSPAIR=1` rpsblast, rpstblastn and deltablast (its CDD domain search) (speed; in the strict set from the
   pull request that added it, 2026-12-25; `=0` turns it off) the two-hit step of RPS-BLAST's word finder
-  (`rps_search/wordfinder.rs` `two_hit_block`, in every finder: the bucket-sliding ring, the full table and the
-  multi-pass fallback, on the rows of a whole file or of an alias length `Lc`) extends a pair of hits with
+  (`rps_search/wordfinder.rs` `read_block`, on the rows of a whole file or of an alias length `Lc`) extends a pair of
+  hits with
   `x_pair::extend_pair`: the word's three scores are read once, the turning point is chosen from them and the walk to
   the left takes them again instead of reading the rows a second time, then walks two letters a step; the walk to the
   right is `pssm_extend_right`, the one `pssm_extend_two_hit` calls, with NCBI's step past the rows. A pair whose 32-bit

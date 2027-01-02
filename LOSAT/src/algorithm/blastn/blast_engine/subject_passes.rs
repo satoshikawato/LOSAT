@@ -26,11 +26,11 @@ use super::traceback_subject::{self, TraceBatch};
 ))]
 use super::X_BNSTREAM_SUBJECTS_PER_THREAD;
 use super::{
-    besthit, culling, database, diag_spec, listed_prelim_hits, prelim_hits_by_subject,
-    ungapped_reap_query_coverage, ungapped_subject_stage, update_hitlists_with_subject_hits,
-    x_bnstream, BlastnArgs, BlastnHitList, BlastnSubjectRef, FastaRecord, GapAlignScratch,
-    LookupTables, PrelimHit, PrelimHitCollector, PrelimHitLists, SubjectCtx, SubjectHits,
-    SubjectScratch, SubjectSource, XQuerySlots,
+    besthit, culling, database, diag_spec, hit_list_bars::HitListBars, listed_prelim_hits,
+    prelim_hits_by_subject, ungapped_reap_query_coverage, ungapped_subject_stage,
+    update_hitlists_with_subject_hits, x_bnstream, BlastnArgs, BlastnHitList, BlastnSubjectRef,
+    FastaRecord, GapAlignScratch, LookupTables, PrelimHit, PrelimHitCollector, PrelimHitLists,
+    SubjectCtx, SubjectHits, SubjectScratch, SubjectSource, XQuerySlots,
 };
 use crate::algorithm::blastn::coordination::subject_trace_id;
 use anyhow::Result;
@@ -481,6 +481,7 @@ impl SubjectPasses<'_> {
         &self,
         kept: Option<&[Vec<PrelimHit>]>,
         scan: Option<&ScanBatch<'_>>,
+        bars: Option<&HitListBars>,
         sink: &mut (dyn FnMut(usize, Option<SubjectHits>, Vec<PrelimHit>) + Send),
     ) {
         let use_parallel = self.prelim_batch.use_parallel;
@@ -526,7 +527,10 @@ impl SubjectPasses<'_> {
                 // history). The first subject is searched on the one-thread table, which is new.
                 let search_worker = |state: &mut SubjectState, s_idx: usize| {
                     let known = s_idx == 0 && state.1.diag_hash.begin_first();
-                    let found = search_one(state, s_idx);
+                    let mut found = search_one(state, s_idx);
+                    if let Some(bars) = bars {
+                        bars.drop_rejected(&mut found.1);
+                    }
                     (found, state.1.diag_hash.hand_over(known))
                 };
                 // The hand-over in subject order: a subject whose chunks make other decisions than
@@ -733,7 +737,7 @@ impl SubjectPasses<'_> {
                 self.prelim_hitlist_size,
                 self.args.culling_limit_value(),
             );
-            self.prelim_into::<UNGAPPED, _>(lookup_tables, &mut |oid, prelim| {
+            self.prelim_into::<UNGAPPED, _>(lookup_tables, None, &mut |oid, prelim| {
                 writer.add(oid, prelim)
             })?;
             Ok(writer.finish())
@@ -746,14 +750,19 @@ impl SubjectPasses<'_> {
                 self.prelim_hitlist_size,
                 params,
             );
-            self.prelim_into::<UNGAPPED, _>(lookup_tables, &mut |oid, prelim| {
+            self.prelim_into::<UNGAPPED, _>(lookup_tables, None, &mut |oid, prelim| {
                 writer.add(oid, prelim)
             })?;
             Ok(writer.finish())
         } else {
+            let num_queries = self.prelim_batch.queries.len();
+            let bars = self
+                .prelim_batch
+                .use_parallel
+                .then(|| HitListBars::new(num_queries));
             let mut collector =
-                PrelimHitCollector::new(self.prelim_batch.queries.len(), self.prelim_hitlist_size);
-            self.prelim_into::<UNGAPPED, _>(lookup_tables, &mut |oid, prelim| {
+                PrelimHitCollector::new(num_queries, self.prelim_hitlist_size, bars.as_ref());
+            self.prelim_into::<UNGAPPED, _>(lookup_tables, bars.as_ref(), &mut |oid, prelim| {
                 collector.add(oid, prelim)
             })?;
             Ok(collector.hit_lists)
@@ -772,6 +781,7 @@ impl SubjectPasses<'_> {
     fn prelim_into<const UNGAPPED: bool, M: FnMut(usize, Vec<PrelimHit>) + Send>(
         &self,
         lookup_tables: &LookupTables,
+        bars: Option<&HitListBars>,
         sink: &mut M,
     ) -> Result<()> {
         // What the preliminary search of every subject and chunk of the batch reads besides
@@ -781,12 +791,17 @@ impl SubjectPasses<'_> {
         let scan = ScanBatch::new(self.prelim_batch, lookup_tables, seed_bound.as_ref());
         match self.subjects {
             SubjectSource::Prepared(_) => {
-                self.search_subjects::<UNGAPPED>(None, Some(&scan), &mut |oid, _, mut prelim| {
-                    if UNGAPPED {
-                        self.x_ungapped_query_coverage(&mut prelim);
-                    }
-                    sink(oid, prelim)
-                });
+                self.search_subjects::<UNGAPPED>(
+                    None,
+                    Some(&scan),
+                    bars,
+                    &mut |oid, _, mut prelim| {
+                        if UNGAPPED {
+                            self.x_ungapped_query_coverage(&mut prelim);
+                        }
+                        sink(oid, prelim)
+                    },
+                );
                 Ok(())
             }
             SubjectSource::Database(database) => {
@@ -864,12 +879,18 @@ impl SubjectPasses<'_> {
                                     // two-hit one, the diagonal array) hands nothing over: this
                                     // test is all its search pays here.
                                     if !$state.1.diag_hash.is_worker() {
-                                        let (_, prelim_hits) = $search;
+                                        let (_, mut prelim_hits) = $search;
+                                        if let Some(bars) = bars {
+                                            bars.drop_rejected(&mut prelim_hits);
+                                        }
                                         return DbSequence::of_ordinal(prelim_hits);
                                     }
                                     let known =
                                         is_first($ordinal) && $state.1.diag_hash.begin_first();
-                                    let (_, prelim_hits) = $search;
+                                    let (_, mut prelim_hits) = $search;
+                                    if let Some(bars) = bars {
+                                        bars.drop_rejected(&mut prelim_hits);
+                                    }
                                     DbSequence::of_worker(prelim_hits, &mut $state.1, known)
                                 },
                             ),
@@ -1058,7 +1079,7 @@ impl SubjectPasses<'_> {
                     Vec::with_capacity(queries_ref.len());
                 hit_lists.resize_with(queries_ref.len(), || None);
                 let mut scratch = XQuerySlots::default();
-                self.search_subjects::<UNGAPPED>(Some(&kept), None, &mut |_, hits, _| {
+                self.search_subjects::<UNGAPPED>(Some(&kept), None, None, &mut |_, hits, _| {
                     if let Some(hits) = hits {
                         update_hitlists_with_subject_hits(
                             &mut hit_lists,

@@ -1038,7 +1038,7 @@ fn speculative_traceback_preserves_ordered_gapped_hsps() {
     std::fs::remove_dir_all(directory).unwrap();
 }
 
-fn query_prelim_hit(query_idx: u32, prelim_score: i32) -> PrelimHit {
+pub(super) fn query_prelim_hit(query_idx: u32, prelim_score: i32) -> PrelimHit {
     PrelimHit {
         query_idx,
         ..prelim_hit(query_idx * 2, 1, 10, 30, 20, 40, prelim_score)
@@ -1116,8 +1116,8 @@ fn grouped_hit_lists_equal_the_lists_per_query() {
     for round in 0..200u64 {
         let num_queries = 1 + next(40) as usize;
         let size = 1 + next(5) as usize;
-        let mut per_query = PrelimHitCollector::new(num_queries, size);
-        let mut grouped = PrelimHitCollector::new(num_queries, size);
+        let mut per_query = PrelimHitCollector::new(num_queries, size, None);
+        let mut grouped = PrelimHitCollector::new(num_queries, size, None);
         let mut score = 0;
         for oid in 0..30 {
             let count = next(25);

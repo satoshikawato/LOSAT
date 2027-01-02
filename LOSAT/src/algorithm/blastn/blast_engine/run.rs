@@ -132,6 +132,9 @@ mod x_few_subj;
 #[path = "x_bnstream.rs"]
 mod x_bnstream;
 
+#[path = "hit_list_bars.rs"]
+mod hit_list_bars;
+
 // LOSAT_X_BNLUTDROP (graduated 2026-10-27): a query batch's lookup tables dropped when its preliminary stage
 // ends, before its traceback, as NCBI's traceback stage drops its table.
 #[path = "x_lut_drop.rs"]
@@ -3966,7 +3969,7 @@ fn collect_prelim_hit_lists(
     num_queries: usize,
     prelim_hitlist_size: usize,
 ) -> PrelimHitLists {
-    let mut collector = PrelimHitCollector::new(num_queries, prelim_hitlist_size);
+    let mut collector = PrelimHitCollector::new(num_queries, prelim_hitlist_size, None);
     for (oid, hits) in subject_hits.into_iter().enumerate() {
         collector.add(oid, hits);
     }
@@ -4102,20 +4105,27 @@ impl<T> XQuerySlots<T> {
 /// The preliminary hit lists of a batch filled one subject at a time, in OID order
 /// (`collect_prelim_hit_lists`), so that only the HSP lists the hit lists keep stay in memory
 /// instead of those of every subject.
-struct PrelimHitCollector {
+struct PrelimHitCollector<'a> {
     hit_lists: PrelimHitLists,
     prelim_hitlist_size: usize,
+    /// What the full hit lists still take, for the threads that search (`None` with one thread).
+    bars: Option<&'a hit_list_bars::HitListBars>,
     /// LOSAT_X_BNHITGROUP: the batch's lists of a subject's HSPs by query.
     x_slots: XQuerySlots<PrelimHit>,
 }
 
-impl PrelimHitCollector {
-    fn new(num_queries: usize, prelim_hitlist_size: usize) -> Self {
+impl<'a> PrelimHitCollector<'a> {
+    fn new(
+        num_queries: usize,
+        prelim_hitlist_size: usize,
+        bars: Option<&'a hit_list_bars::HitListBars>,
+    ) -> Self {
         let mut hit_lists: PrelimHitLists = Vec::with_capacity(num_queries);
         hit_lists.resize_with(num_queries, || None);
         Self {
             hit_lists,
             prelim_hitlist_size,
+            bars,
             x_slots: XQuerySlots::default(),
         }
     }
@@ -4141,8 +4151,10 @@ impl PrelimHitCollector {
         for (query, hsps) in per_query.into_iter().enumerate() {
             if !hsps.is_empty() {
                 Self::update(
-                    &mut self.hit_lists[query],
+                    &mut self.hit_lists,
                     self.prelim_hitlist_size,
+                    self.bars,
+                    query,
                     oid,
                     hsps,
                 );
@@ -4159,30 +4171,36 @@ impl PrelimHitCollector {
         let Self {
             hit_lists,
             prelim_hitlist_size,
+            bars,
             x_slots,
         } = self;
+        let num_queries = hit_lists.len();
         x_slots.split(
-            hit_lists.len(),
+            num_queries,
             hits,
             |hit| hit.query_idx,
-            |query, hsps| Self::update(&mut hit_lists[query], *prelim_hitlist_size, oid, hsps),
+            |query, hsps| Self::update(hit_lists, *prelim_hitlist_size, *bars, query, oid, hsps),
         );
     }
 
-    /// A query's HSPs of subject `oid` into the query's hit list.
+    /// The HSPs of `query` of subject `oid` into the query's hit list.
     fn update(
-        hit_list: &mut Option<HitList<PrelimHspList>>,
+        hit_lists: &mut PrelimHitLists,
         prelim_hitlist_size: usize,
+        bars: Option<&hit_list_bars::HitListBars>,
+        query: usize,
         oid: usize,
         hsps: Vec<PrelimHit>,
     ) {
-        hit_list
-            .get_or_insert_with(|| HitList::new(prelim_hitlist_size))
-            .update(PrelimHspList {
-                oid: oid as u32,
-                hsps,
-                best_evalue: 0.0,
-            });
+        let hit_list = hit_lists[query].get_or_insert_with(|| HitList::new(prelim_hitlist_size));
+        hit_list.update(PrelimHspList {
+            oid: oid as u32,
+            hsps,
+            best_evalue: 0.0,
+        });
+        if let Some(bars) = bars {
+            bars.raise(query, hit_list);
+        }
     }
 }
 

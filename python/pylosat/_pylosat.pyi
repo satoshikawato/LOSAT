@@ -122,7 +122,8 @@ class Hsp:
         """0-based position among the HSPs of its query in its round."""
     @property
     def round(self) -> int:
-        """psiblast's round that found the HSP (1-based); 1 in a search without rounds."""
+        """The round of psiblast or deltablast that found the HSP (1-based); 1 in a search without
+        rounds."""
     @property
     def occurrence(self) -> int | None:
         """psiblast's PHI-BLAST round (`phi_pattern`): the pattern occurrence in the query whose
@@ -205,9 +206,10 @@ class Hsp:
     @property
     def query_aligned(self) -> str | None:
         """`qseq`: the aligned query row, `-` for gaps. Its masked letters are in lower case where
-        outfmt 0 shows them so: in every program but psiblast, whose rounds show none of the query
-        (its PHI-BLAST round does), and tblastn with a PSSM. The `qseq` of a report has upper
-        case. To compare the letters of the two rows, compare them in one case."""
+        outfmt 0 shows them so: in every program but psiblast and deltablast, whose rounds show
+        none of the query (psiblast's PHI-BLAST round does), and tblastn with a PSSM. The `qseq` of
+        a report has upper case. To compare the letters of the two rows, compare them in one
+        case."""
     @property
     def subject_aligned(self) -> str | None:
         """`sseq`: the aligned subject row, `-` for gaps. Its masked letters are in lower case where
@@ -354,7 +356,7 @@ class Record:
         (`Hsp.query_id`, `Hsp.subject_id`). With `parse_deflines` the reports can write another
         for a query whose ids repeat an earlier query's (that query's id), and for a
         subject with the id of a query and other contents (the query's id; not with `blastn`,
-        `blastp`, `blastx` and `tblastx`, which show every record as itself)."""
+        `blastp`, `blastx`, `tblastn` and `tblastx`, which show every record as itself)."""
     @property
     def id_bytes(self) -> bytes: ...
     @property

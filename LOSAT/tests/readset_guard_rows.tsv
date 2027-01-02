@@ -32,6 +32,7 @@ blastx-db	0	-	blastx -db p5 -query nq.fa -outfmt 6
 blastx-db4	0	-	blastx -db p4 -query nqp.fa -outfmt 6
 blastx-fmt8	0	-	blastx -db p5 -query nqp.fa -outfmt 8
 tblastn-db	0	-	tblastn -db n5 -query pq.fa -outfmt 6
+tblastn-db4	0	-	tblastn -db n4 -query pq.fa -outfmt 6
 tblastn-fmt11	0	-	tblastn -db n5 -query pqn.fa -outfmt 11
 tblastx-db	0	-	tblastx -db n5 -query nq.fa -outfmt 6
 tblastx-db4	0	-	tblastx -db n4 -query nq.fa -outfmt 6

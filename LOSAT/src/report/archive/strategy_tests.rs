@@ -54,7 +54,7 @@ fn searched(space: i64) -> Option<crate::report::archive::SearchedContext0> {
 fn request<'a>(queries: &'a [BioseqInput<'a>], lcase_masks: &'a [MaskEntry]) -> RequestInputs<'a> {
     RequestInputs {
         queries: crate::report::archive::writer::RequestQueries::Bioseqs(queries),
-        subjects: &[],
+        subjects: None,
         listed_subjects: crate::report::db_subject::ArchiveListing::own(),
         found_subjects: &[],
         required: None,
@@ -487,7 +487,7 @@ fn a_pssm_query_is_the_pssm_as_read() {
         );
         let request = RequestInputs {
             queries: crate::report::archive::writer::RequestQueries::Pssm(&pssm),
-            subjects: &[],
+            subjects: None,
             listed_subjects: crate::report::db_subject::ArchiveListing::own(),
             found_subjects: &[],
             required: None,
@@ -578,7 +578,7 @@ fn the_posts_of_a_request_that_ncbis_stream_threw_in_go_before_the_runs_error() 
         );
         let request = RequestInputs {
             queries: crate::report::archive::writer::RequestQueries::Pssm(&pssm),
-            subjects: &[],
+            subjects: None,
             listed_subjects: crate::report::db_subject::ArchiveListing::own(),
             found_subjects: &[],
             required: None,

@@ -69,6 +69,7 @@ pub(crate) mod x87;
 pub(crate) mod x_block;
 pub(crate) mod x_frame;
 pub(crate) mod x_hint;
+pub(crate) mod x_kept;
 pub mod x_logclone;
 pub(crate) mod x_mapped;
 pub(crate) mod x_order;

@@ -70,6 +70,15 @@ pub enum RequestQueries<'a> {
     Pssm(&'a PssmWithParameters),
 }
 
+/// The `-subject` records of a request, in order. Each is made a Bioseq where it is written, from the
+/// record that the run holds, so that no list of the Bioseqs stands beside a set of many records.
+pub trait SubjectBioseqs: Send + Sync {
+    /// The number of records.
+    fn count(&self) -> usize;
+    /// The Bioseq of record `index`.
+    fn bioseq(&self, index: usize) -> BioseqInput<'_>;
+}
+
 /// What the request of one query batch reads besides the run's options (`ArchiveRequest`): the
 /// archive's and the search strategy's (`requests::RunRequests` makes it from the batch's
 /// records).
@@ -77,8 +86,8 @@ pub enum RequestQueries<'a> {
 pub struct RequestInputs<'a> {
     /// The batch's queries.
     pub queries: RequestQueries<'a>,
-    /// `-subject`: every subject (the request's `database` is `None` then).
-    pub subjects: &'a [BioseqInput<'a>],
+    /// `-subject`: every subject (the request's `database` is `None` then); `None` for `-db`.
+    pub subjects: Option<&'a dyn SubjectBioseqs>,
     /// The subject (an index of `subjects`) whose Bioseq the archive lists in the place of each
     /// subject, as NCBI's archive writer finds them in its scope (`db_subject::archive_listed`);
     /// `ArchiveListing::own`: each its own, as the search strategy lists them.
@@ -598,7 +607,7 @@ impl RequestSource for BatchRequest<'_> {
     }
 
     fn subjects(&self) -> usize {
-        self.batch.subjects.len()
+        self.batch.subjects.map_or(0, |subjects| subjects.count())
     }
 
     /// The subject of the command line that the archive lists for the subject `index`: the
@@ -627,10 +636,16 @@ impl RequestSource for BatchRequest<'_> {
         match (query, &self.request.subjects) {
             (Some(at), _) => write_bioseq(enc, &found[at].1, hand_on),
             (None, Some(bioseqs)) => {
-                debug_assert_eq!(bioseqs.len(), self.batch.subjects.len());
+                debug_assert_eq!(bioseqs.len(), self.subjects());
                 write_read(enc, V::new(named::BIOSEQ, &bioseqs[listed]), hand_on);
             }
-            (None, None) => write_bioseq(enc, &self.batch.subjects[listed], hand_on),
+            (None, None) => {
+                let subjects = self
+                    .batch
+                    .subjects
+                    .expect("a listed subject has its record");
+                write_bioseq(enc, &subjects.bioseq(listed), hand_on);
+            }
         }
     }
 

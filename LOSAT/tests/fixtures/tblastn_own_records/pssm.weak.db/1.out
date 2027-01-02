@@ -1,0 +1,67 @@
+PSITBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: s
+           3 sequences; 1,539 total letters
+
+
+
+Query= KCW91004.1 the PSSM query
+
+Length=140
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW91004 nucleotide with the PSSM query id, no version                282     6e-104
+KCW93333.1 third                                                      274     2e-100
+KCW92025.1 another                                                    226     7e-82 
+
+
+
+KCW91004.1  1    WGSAGKVDHSSGPVPGQCDIWRPEMTCRAVWLENSPQCFDVVLCTITQYSDHFKVTVGWN  60
+KCW91004    32   ........E.....................M.............................  211
+KCW93333.1  21   ............................................................  200
+KCW92025.1  101       ...........................A....Q.CF.......F.S.........  265
+
+KCW91004.1  61   HGEKEVWHEKTTNYEPRAWTYGCGVESPMNTYDEYIAPPMKWMKNNRDCSDCVYFWSPHD  120
+KCW91004    212  ....R.................P................E.......S............  391
+KCW93333.1  291  .................E............N......S....................L.  470
+                 \                                                           
+                 |                                                           
+                 SALEIMRLMALLL*AS*IEHSADKALALPA
+KCW92025.1  266  .D......H....S..............E..C............M............FE.  445
+
+KCW91004.1  121  PISAQIETLIQGVKSRLAGK  140
+KCW91004    392  ....................  451
+KCW93333.1  471  ...................   527
+KCW92025.1  446  .....                 460
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.477    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0397    0.140     1.90     42.6     43.6 
+
+Effective search space used: 51156
+
+
+  Database: s
+    Posted date:  (date)
+  Number of letters in database: 1,539
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

@@ -197,7 +197,7 @@ impl Collision {
 /// (`report::query_bioseq::check` with `Named::Record`), and where a search writes no such find:
 /// the PSSM's query (`pssm_search::PsiSearch::join_subject_scope`) and the library's records that
 /// left the scope of their reading (`api::read_inputs`, `api::run::check_inputs`). BLASTN, BLASTP,
-/// BLASTX and TBLASTX, whose hits are their own records, refuse no find (line RG-ID E1, E3, E4 and
+/// BLASTX, TBLASTN and TBLASTX, whose hits are their own records, refuse no find (line RG-ID E1 to
 /// E5).
 pub fn subject_find_refusal(id: &ParsedSeqId, program: &str) -> anyhow::Error {
     let mut fasta = Vec::new();
@@ -444,14 +444,9 @@ impl IdScope {
     /// `ref|NP_1|` (probe of review 1 of line RG-X item X7-1w, P1e6, P5, N1 and S2). A query is
     /// found as itself. The order of the readers does not change it (`pssm_search` reads the
     /// subjects first): each role keeps the keys that the other role's lookups ask (`RoleIds`).
-    /// TBLASTN, whose query and subjects are of two molecule types, refuses such a pair
-    /// with its own text where it does not write it: NCBI BLAST+ 2.17.0 shows the subject as the
-    /// query, or stops with one of several C++ exceptions or an engine error, by the formats and
-    /// the batches (probes fw and fs of fix round 2 of X7-1w). A pair that the scope does not find
+    /// A pair that the scope does not find
     /// runs, though its ids `CSeq_id::Match` (the query `ref|NP_1|` beside `-subject`
-    /// `ref|NP_1.1|`, which the scope finds the other way round; `tr||N` beside `sp||N`); where an
-    /// alignment's remap takes them for one sequence, it stops there
-    /// (`serial::seqalign::subject_remap_stop`).
+    /// `ref|NP_1.1|`, which the scope finds the other way round; `tr||N` beside `sp||N`).
     pub fn add_record(
         &self,
         ids: &[ParsedSeqId],

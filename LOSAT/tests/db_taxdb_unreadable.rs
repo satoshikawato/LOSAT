@@ -9,7 +9,8 @@
 //! 2026-12-22); blastn and tblastx with a query that
 //! the scope finds for the database's sequence (`ldgn`, `-parse_deflines`, rows `btd.*.found.*`
 //! of line RG item X7-2a-2, review 1 S1: the found query's row looks no taxid up, so nothing
-//! throws; LOSAT's blastn and tblastx show the sequence itself, whose taxid they look up, and refuse). The expected bytes and exit statuses are NCBI BLAST+ 2.17.0's, run as a user that is
+//! throws; LOSAT's blastn and tblastx show the sequence itself, whose taxid they look up, and
+//! refuse). The expected bytes and exit statuses are NCBI BLAST+ 2.17.0's, run as a user that is
 //! not the superuser (tests/seqdb/expected/taxdb_unreadable.tsv, frozen from probe 12 of D18b and,
 //! for the found rows, on 2026-12-01; NCBI is not run here). NCBI's every load of a sequence
 //! with a taxid throws there; the rows that LOSAT writes as NCBI (`same`) are compared byte for

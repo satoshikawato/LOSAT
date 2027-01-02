@@ -1,0 +1,416 @@
+{
+  "BlastOutput2": {
+    "report": {
+      "program": "tblastn",
+      "version": "TBLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "tests/db_search/multidb/na tests/db_search/multidb/nut"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 1e-10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "L;",
+        "cbs": 2,
+        "db_gencode": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_1",
+          "query_title": "pfo_ft the longest ORF of multidb/na's ENST00000335295.4 (HBB)",
+          "query_len": 147,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "lcl|ENST00000335295.4"
+                }
+              ],
+              "len": 628,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 301.212,
+                  "score": 770,
+                  "evalue": 1.1398e-109,
+                  "identity": 147,
+                  "positive": 147,
+                  "query_from": 1,
+                  "query_to": 147,
+                  "hit_from": 51,
+                  "hit_to": 491,
+                  "hit_frame": 3,
+                  "align_len": 147,
+                  "gaps": 0,
+                  "qseq": "MVHLTPEEKSAVTALWGKVNVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPKVKAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFGKEFTPPVQAAYQKVVAGVANALAHKYH",
+                  "hseq": "MVHLTPEEKSAVTALWGKVNVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPKVKAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFGKEFTPPVQAAYQKVVAGVANALAHKYH",
+                  "midline": "MVHLTPEEKSAVTALWGKVNVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPKVKAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFGKEFTPPVQAAYQKVVAGVANALAHKYH"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "lcl|ENST00000396895.3"
+                }
+              ],
+              "len": 623,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 240.736,
+                  "score": 613,
+                  "evalue": 8.85406e-86,
+                  "identity": 111,
+                  "positive": 130,
+                  "query_from": 1,
+                  "query_to": 147,
+                  "hit_from": 56,
+                  "hit_to": 496,
+                  "hit_frame": 2,
+                  "align_len": 147,
+                  "gaps": 0,
+                  "qseq": "MVHLTPEEKSAVTALWGKVNVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPKVKAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFGKEFTPPVQAAYQKVVAGVANALAHKYH",
+                  "hseq": "MVHFTAEEKAAVTSLWSKMNVEEAGGEALGRLLVVYPWTQRFFDSFGNLSSPSAILGNPKVKAHGKKVLTSFGDAIKNMDNLKPAFAKLSELHCDKLHVDPENFKLLGNVMVIILATHFGKEFTPEVQAAWQKLVSAVAIALAHKYH",
+                  "midline": "MVH T EEK+AVT+LW K+NV+E GGEALGRLLVVYPWTQRFF+SFG+LS+P A++GNPKVKAHGKKVL +F D + ++DNLK  FA LSELHCDKLHVDPENF+LLGNV+V +LA HFGKEFTP VQAA+QK+V+ VA ALAHKYH"
+                }
+              ]
+            },
+            {
+              "num": 3,
+              "description": [
+                {
+                  "id": "lcl|ENST00000336906.6"
+                }
+              ],
+              "len": 586,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 235.728,
+                  "score": 600,
+                  "evalue": 6.74476e-84,
+                  "identity": 108,
+                  "positive": 128,
+                  "query_from": 1,
+                  "query_to": 147,
+                  "hit_from": 54,
+                  "hit_to": 494,
+                  "hit_frame": 3,
+                  "align_len": 147,
+                  "gaps": 0,
+                  "qseq": "MVHLTPEEKSAVTALWGKVNVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPKVKAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFGKEFTPPVQAAYQKVVAGVANALAHKYH",
+                  "hseq": "MGHFTEEDKATITSLWGKVNVEDAGGETLGRLLVVYPWTQRFFDSFGNLSSASAIMGNPKVKAHGKKVLTSLGDAIKHLDDLKGTFAQLSELHCDKLHVDPENFKLLGNVLVTVLAIHFGKEFTPEVQASWQKMVTGVASALSSRYH",
+                  "midline": "M H T E+K+ +T+LWGKVNV++ GGE LGRLLVVYPWTQRFF+SFG+LS+  A+MGNPKVKAHGKKVL +  D + HLD+LKGTFA LSELHCDKLHVDPENF+LLGNVLV VLA HFGKEFTP VQA++QK+V GVA+AL+ +YH"
+                }
+              ]
+            },
+            {
+              "num": 4,
+              "description": [
+                {
+                  "id": "lcl|ENST00000292901.8"
+                }
+              ],
+              "len": 661,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 209.92,
+                  "score": 533,
+                  "evalue": 1.73026e-73,
+                  "identity": 100,
+                  "positive": 104,
+                  "query_from": 1,
+                  "query_to": 110,
+                  "hit_from": 226,
+                  "hit_to": 555,
+                  "hit_frame": 1,
+                  "align_len": 110,
+                  "gaps": 0,
+                  "qseq": "MVHLTPEEKSAVTALWGKVNVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPKVKAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNV",
+                  "hseq": "MVHLTPEEKTAVNALWGKVNVDAVGGEALGRLLVVYPWTQRFFESFGDLSSPDAVMGNPKVKAHGKKVLGAFSDGLAHLDNLKGTFSQLSELHCDKLHVDPENFRVCKKV",
+                  "midline": "MVHLTPEEK+AV ALWGKVNVD VGGEALGRLLVVYPWTQRFFESFGDLS+PDAVMGNPKVKAHGKKVLGAFSDGLAHLDNLKGTF+ LSELHCDKLHVDPENFR+   V"
+                }
+              ]
+            },
+            {
+              "num": 5,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|10"
+                }
+              ],
+              "len": 650,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 172.17,
+                  "score": 435,
+                  "evalue": 1.48655e-58,
+                  "identity": 73,
+                  "positive": 105,
+                  "query_from": 1,
+                  "query_to": 146,
+                  "hit_from": 132,
+                  "hit_to": 569,
+                  "hit_frame": 3,
+                  "align_len": 146,
+                  "gaps": 0,
+                  "qseq": "MVHLTPEEKSAVTALWGKVNVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPKVKAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFGKEFTPPVQAAYQKVVAGVANALAHKY",
+                  "hseq": "MVQWSDSERKTIASVWSKINVDEIGPQTLARVLVVYPWTQRYFGAFGDLSCASAIMGNPKVSEHGKTVLKALEKAVKNVDDIKTTYAKLSQLHCEKLNVDPDNFKLLADCLSIVIATNFGPAFNPSVQSTWQKLLSVVVAALTSRY",
+                  "midline": "MV  +  E+  + ++W K+NVDE+G + L R+LVVYPWTQR+F +FGDLS   A+MGNPKV  HGK VL A    + ++D++K T+A LS+LHC+KL+VDP+NF+LL + L  V+A +FG  F P VQ+ +QK+++ V  AL  +Y"
+                }
+              ]
+            },
+            {
+              "num": 6,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|9"
+                }
+              ],
+              "len": 667,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 172.17,
+                  "score": 435,
+                  "evalue": 1.49501e-58,
+                  "identity": 76,
+                  "positive": 106,
+                  "query_from": 1,
+                  "query_to": 147,
+                  "hit_from": 108,
+                  "hit_to": 551,
+                  "hit_frame": 3,
+                  "align_len": 148,
+                  "gaps": 1,
+                  "qseq": "MVHLTPEEKSAVTALWGKVNVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPKVKAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFGKE-FTPPVQAAYQKVVAGVANALAHKYH",
+                  "hseq": "MVEWTDAERTAILGLWGKLNIDEIGPQALSRCLIVYPWTQRYFATFGNLSSPAAIMGNPKVAAHGRTVMGGLERAIKNMDNVKNTYAALSVMHSEKLHVDPDNFRLLADCITVCAAMKFGQAGFNADVQEAWQKFLAVVVSALCRQYH",
+                  "midline": "MV  T  E++A+  LWGK+N+DE+G +AL R L+VYPWTQR+F +FG+LS+P A+MGNPKV AHG+ V+G     + ++DN+K T+A LS +H +KLHVDP+NFRLL + +    A  FG+  F   VQ A+QK +A V +AL  +YH"
+                }
+              ]
+            },
+            {
+              "num": 7,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|12"
+                }
+              ],
+              "len": 590,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 152.91,
+                  "score": 385,
+                  "evalue": 2.71578e-51,
+                  "identity": 71,
+                  "positive": 100,
+                  "query_from": 1,
+                  "query_to": 147,
+                  "hit_from": 77,
+                  "hit_to": 517,
+                  "hit_frame": 2,
+                  "align_len": 147,
+                  "gaps": 0,
+                  "qseq": "MVHLTPEEKSAVTALWGKVNVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPKVKAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFGKEFTPPVQAAYQKVVAGVANALAHKYH",
+                  "hseq": "MVAWTAEERAFIQDIFSKLNYEEAGPKALQRALIVYPWTQRYFGSFGNLYNAEAIINNPKVAAHGTVVLHGLDRAMKNMDDIKNTYAELSVLHSEKLHVDPDNFRLLADCLTIVIASTMGAAFTADMQAAWQKFLAVVVSALQRQYH",
+                  "midline": "MV  T EE++ +  ++ K+N +E G +AL R L+VYPWTQR+F SFG+L   +A++ NPKV AHG  VL      + ++D++K T+A LS LH +KLHVDP+NFRLL + L  V+A   G  FT  +QAA+QK +A V +AL  +YH"
+                }
+              ]
+            },
+            {
+              "num": 8,
+              "description": [
+                {
+                  "id": "lcl|ENSDART00000113098.5"
+                }
+              ],
+              "len": 651,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 116.701,
+                  "score": 291,
+                  "evalue": 7.55787e-37,
+                  "identity": 60,
+                  "positive": 90,
+                  "query_from": 2,
+                  "query_to": 147,
+                  "hit_from": 116,
+                  "hit_to": 544,
+                  "hit_frame": 2,
+                  "align_len": 148,
+                  "gaps": 7,
+                  "qseq": "VHLTPEEKSAVTALWGKVN--VDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPKVKAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFGKEFTPPVQAAYQKVVAGVANALAHKYH",
+                  "hseq": "MSLSDTDKAVVKAIWAKISPKADEIGAEALARMLTVYPQTKTYFSHWADLSP-----GSGPVKKHGKTIMGAVGEAISKIDDLVGGLAALSELHAFKLRVDPANFKILSHNVIVVIAMLFPADFTPEVHVSVDKFFNNLALALSEKYR",
+                  "midline": "+ L+  +K+ V A+W K++   DE+G EAL R+L VYP T+ +F  + DLS      G+  VK HGK ++GA  + ++ +D+L G  A LSELH  KL VDP NF++L + ++ V+A  F  +FTP V  +  K    +A AL+ KY "
+                }
+              ]
+            },
+            {
+              "num": 9,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|16"
+                }
+              ],
+              "len": 577,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 114.39,
+                  "score": 285,
+                  "evalue": 2.62981e-36,
+                  "identity": 63,
+                  "positive": 88,
+                  "query_from": 4,
+                  "query_to": 146,
+                  "hit_from": 44,
+                  "hit_to": 460,
+                  "hit_frame": 2,
+                  "align_len": 145,
+                  "gaps": 8,
+                  "qseq": "LTPEEKSAVTALWGKV--NVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPKVKAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFGKEFTPPVQAAYQKVVAGVANALAHKY",
+                  "hseq": "LSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHF-DLS-----HGSAQVKGHGKKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPAVHASLDKFLASVSTVLTSKY",
+                  "midline": "L+P +K+ V A WGKV  +  E G EAL R+ + +P T+ +F  F DLS      G+ +VK HGKKV  A ++ +AH+D++    + LS+LH  KL VDP NF+LL + L+  LA H   EFTP V A+  K +A V+  L  KY"
+                }
+              ]
+            },
+            {
+              "num": 10,
+              "description": [
+                {
+                  "id": "lcl|ENST00000251595.11"
+                }
+              ],
+              "len": 576,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 114.39,
+                  "score": 285,
+                  "evalue": 2.62981e-36,
+                  "identity": 63,
+                  "positive": 88,
+                  "query_from": 4,
+                  "query_to": 146,
+                  "hit_from": 44,
+                  "hit_to": 460,
+                  "hit_frame": 2,
+                  "align_len": 145,
+                  "gaps": 8,
+                  "qseq": "LTPEEKSAVTALWGKV--NVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPKVKAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFGKEFTPPVQAAYQKVVAGVANALAHKY",
+                  "hseq": "LSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHF-DLS-----HGSAQVKGHGKKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPAVHASLDKFLASVSTVLTSKY",
+                  "midline": "L+P +K+ V A WGKV  +  E G EAL R+ + +P T+ +F  F DLS      G+ +VK HGKKV  A ++ +AH+D++    + LS+LH  KL VDP NF+LL + L+  LA H   EFTP V A+  K +A V+  L  KY"
+                }
+              ]
+            },
+            {
+              "num": 11,
+              "description": [
+                {
+                  "id": "lcl|ENST00000320868.9"
+                }
+              ],
+              "len": 577,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 114.39,
+                  "score": 285,
+                  "evalue": 2.62981e-36,
+                  "identity": 63,
+                  "positive": 88,
+                  "query_from": 4,
+                  "query_to": 146,
+                  "hit_from": 44,
+                  "hit_to": 460,
+                  "hit_frame": 2,
+                  "align_len": 145,
+                  "gaps": 8,
+                  "qseq": "LTPEEKSAVTALWGKV--NVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPKVKAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFGKEFTPPVQAAYQKVVAGVANALAHKY",
+                  "hseq": "LSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHF-DLS-----HGSAQVKGHGKKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPAVHASLDKFLASVSTVLTSKY",
+                  "midline": "L+P +K+ V A WGKV  +  E G EAL R+ + +P T+ +F  F DLS      G+ +VK HGKKV  A ++ +AH+D++    + LS+LH  KL VDP NF+LL + L+  LA H   EFTP V A+  K +A V+  L  KY"
+                }
+              ]
+            },
+            {
+              "num": 12,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|8"
+                }
+              ],
+              "len": 564,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 111.694,
+                  "score": 278,
+                  "evalue": 3.21041e-35,
+                  "identity": 60,
+                  "positive": 91,
+                  "query_from": 4,
+                  "query_to": 147,
+                  "hit_from": 48,
+                  "hit_to": 470,
+                  "hit_frame": 3,
+                  "align_len": 146,
+                  "gaps": 7,
+                  "qseq": "LTPEEKSAVTALWGKV--NVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPKVKAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFGKEFTPPVQAAYQKVVAGVANALAHKYH",
+                  "hseq": "LTAKDKAVIKGFWGKIASQADSIGQEAMGRMLTVYPQTKIYFAHW-----PDHSLGSAQVKKHGKIVMGAITDAVGKIDDLLGALSSLSDLHATKLRVDPGNFKILSHNILVTLAVHFPADFTAEVHVAVDKFLAALSAALADKYR",
+                  "midline": "LT ++K+ +   WGK+    D +G EA+GR+L VYP T+ +F  +     PD  +G+ +VK HGK V+GA +D +  +D+L G  ++LS+LH  KL VDP NF++L + ++  LA HF  +FT  V  A  K +A ++ ALA KY "
+                }
+              ]
+            },
+            {
+              "num": 13,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|11"
+                }
+              ],
+              "len": 633,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 110.153,
+                  "score": 274,
+                  "evalue": 2.17457e-34,
+                  "identity": 55,
+                  "positive": 90,
+                  "query_from": 2,
+                  "query_to": 147,
+                  "hit_from": 92,
+                  "hit_to": 520,
+                  "hit_frame": 2,
+                  "align_len": 148,
+                  "gaps": 7,
+                  "qseq": "VHLTPEEKSAVTALWGKV--NVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPKVKAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFGKEFTPPVQAAYQKVVAGVANALAHKYH",
+                  "hseq": "MSLSAKDKAAVKTLWAKIAGKADDIGHDALSRMLIVYPQTKTYFSHWKDLSP-----GSAPVRKHGKTVMGGVAEAVSKIDDLNAGLLNLSELHAFQLRVDPANFKILSHNILVVLATLFPADFTPEAHVAMDKFLSALALAMSEKYR",
+                  "midline": "+ L+ ++K+AV  LW K+    D++G +AL R+L+VYP T+ +F  + DLS      G+  V+ HGK V+G  ++ ++ +D+L      LSELH  +L VDP NF++L + ++ VLA  F  +FTP    A  K ++ +A A++ KY "
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 17,
+            "db_len": 11514,
+            "hsp_len": 38,
+            "eff_space": 347928,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+}

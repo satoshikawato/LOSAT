@@ -34,11 +34,11 @@
 //!    the walk of a cycle every position `dst` of it holds the record that was at `indices[dst]`,
 //!    and the cycle's first record has travelled to the position that asks for it). No record is
 //!    cloned, so no field can change.
-//! 2. Groups (`group_starts`, `x_link_slices.rs`). The reference started a new group at a record
+//! 2. Groups (`same_group`, `x_link_slices.rs`). The reference started a new group at a record
 //!    whose `translated_context_group` or sign of `s_frame` differs from the record before it
 //!    (`current_group.push(hit)` loop), so its groups are the maximal runs of consecutive records
-//!    of the sorted list, in list order. `group_starts` finds the same run starts with the same
-//!    two tests on the same neighbours, and `x_link_slices.rs` links the runs where they lie, as
+//!    of the sorted list, in list order. `same_group` is the same two tests on the
+//!    same neighbours, and `x_link_slices.rs` links the runs where they lie, as
 //!    disjoint sub-slices of the one list: the same groups with the same records in the same
 //!    order, with no cut and no second list.
 //! 3. Per-group linking. The same functions (`link_hsp_group_incremental`, or
@@ -75,17 +75,16 @@
 //! sub-slices of the one sorted list (its header has the argument).
 
 use super::*;
-use crate::utils::glibc_fma_libm::GlibcLibm;
 // Diagnostic (LOSAT_TIMING): the clock of a linking call (tblastx/x_link_timing.rs). It reads
 // the clock only in a call the batch function armed, and the linking reads nothing from it.
 use crate::algorithm::tblastx::x_link_timing::{LinkLap, LinkStage};
 use crate::utils::x_block::x_free_idle_blocks;
-use crate::utils::x_mapped::{x_is_mapped, x_mapped_from};
+use crate::utils::x_mapped::x_is_mapped;
 use crate::utils::x_order::apply_permutation_in_place;
 #[cfg(test)]
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
-use x_link_sort::X_INDICES;
+use x_link_sort::{x_give_indices, x_index_room, X_INDICES};
 
 // No NCBI counterpart: counters for LOSAT_X_STATS; they do not change any value NCBI computes.
 static SORTS: AtomicU64 = AtomicU64::new(0);
@@ -144,7 +143,8 @@ where
     if hits.len() <= 1 {
         return;
     }
-    let mut indices: Vec<usize> = X_INDICES.x_collect(0..hits.len());
+    let mut indices = x_index_room(hits.len());
+    indices.extend(0..hits.len());
     {
         let original: &[UngappedHit] = hits;
         // The same index order from a stable parallel sort when the list is long and the call may
@@ -156,7 +156,7 @@ where
     }
     apply_permutation_in_place(hits, &mut indices);
     // No NCBI counterpart: the sort's arrays go back to the system (it lends them its scratch).
-    if X_INDICES.give(&mut indices) {
+    if x_give_indices(&mut indices) {
         X_INDICES.x_clear_idle();
     }
 }
@@ -248,28 +248,15 @@ where
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:513-534
-// NCBI's groups are sublists of the sorted array (`hp_frame_start`, `hp_frame_number`). The same
-// run starts as the reference's push loop: the test of a record against the one before it. This
-// loop is the one the reference's push loop ran; `x_link_slices.rs` finds its groups with this
-// function.
-/// The list positions where a group of the reference's grouping starts, after the first: every
-/// `index >= 1` whose record differs from the record before it in `translated_context_group` or
-/// in the sign of `s_frame`, in increasing order.
-pub(super) fn group_starts(hits: &[UngappedHit]) -> Vec<usize> {
-    let mut starts: Vec<usize> = Vec::new();
-    for index in 1..hits.len() {
-        let prev = &hits[index - 1];
-        let hit = &hits[index];
-        let ctx_group = translated_context_group(hit);
-        let s_sign = hit.s_frame.signum();
-        let prev_ctx_group = translated_context_group(prev);
-        let prev_s_sign = prev.s_frame.signum();
-        if prev_ctx_group != ctx_group || prev_s_sign != s_sign {
-            // Frame switch - a new group starts here
-            starts.push(index);
-        }
-    }
-    starts
+// NCBI's groups are sublists of the sorted array (`hp_frame_start`, `hp_frame_number`). The test of
+// the reference's push loop, of a record against the one before it; `x_link_slices.rs` finds its
+// groups with it.
+/// Whether `hit` is in the group of `prev`, the record before it in the sorted list: the same
+/// `translated_context_group` and the same sign of `s_frame`.
+#[inline]
+pub(super) fn same_group(prev: &UngappedHit, hit: &UngappedHit) -> bool {
+    translated_context_group(prev) == translated_context_group(hit)
+        && prev.s_frame.signum() == hit.s_frame.signum()
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:448-454
@@ -345,7 +332,8 @@ fn replay_in_place_counted(
     allow_parallel: bool,
 ) -> (Vec<UngappedHit>, bool) {
     let n = results.len();
-    let mut order: Vec<usize> = X_INDICES.x_collect(0..n);
+    let mut order = x_index_room(n);
+    order.extend(0..n);
     // The index order of the two reference sorts from one stable sort with
     // `s_FwdCompareHSPsTransl`, ties by `s_RevCompareHSPsTransl`, on the pool when the list is
     // long and the call may use it (tblastx/x_link_sort.rs, items 1 and 2 of its header).
@@ -363,7 +351,8 @@ fn replay_in_place_counted(
         .map(|h| h.link_id as usize)
         .max()
         .unwrap_or(0);
-    let mut id_to_index = X_INDICES.x_collect(std::iter::repeat_n(SENTINEL_IDX, max_link_id + 1));
+    let mut id_to_index = x_index_room(max_link_id + 1);
+    id_to_index.resize(max_link_id + 1, SENTINEL_IDX);
     for (index, &position) in order.iter().enumerate() {
         let hit = &results[position];
         if (hit.link_id as usize) < id_to_index.len() {
@@ -371,7 +360,7 @@ fn replay_in_place_counted(
         }
     }
 
-    let mut replayed_indices = X_INDICES.x_with_room(n);
+    let mut replayed_indices = x_index_room(n);
     for index in 0..n {
         let hit = &results[order[index]];
         if hit.linked_set && !hit.start_of_chain {
@@ -407,19 +396,21 @@ fn replay_in_place_counted(
             }
         }
     }
-    X_INDICES.give(&mut id_to_index);
-
-    // Is every sorted index replayed exactly once?
+    // Is every sorted index replayed exactly once? The array of the ids is done and marks them.
     let mut is_permutation = replayed_indices.len() == n;
     if is_permutation {
-        let mut seen = x_mapped_from(std::iter::repeat_n(false, n));
+        let seen = &mut id_to_index;
+        seen.clear();
+        seen.resize(n, 0);
         for &index in &replayed_indices {
-            if std::mem::replace(&mut seen[index], true) {
+            if std::mem::replace(&mut seen[index], 1) == 1 {
                 is_permutation = false;
                 break;
             }
         }
     }
+
+    x_give_indices(&mut id_to_index);
 
     if is_permutation {
         // Output position k takes `sorted_hits[replayed_indices[k]]`, the record at list position
@@ -427,9 +418,9 @@ fn replay_in_place_counted(
         for slot in replayed_indices.iter_mut() {
             *slot = order[*slot];
         }
-        X_INDICES.give(&mut order);
+        x_give_indices(&mut order);
         apply_permutation_in_place(&mut results, &mut replayed_indices);
-        X_INDICES.give(&mut replayed_indices);
+        x_give_indices(&mut replayed_indices);
         (results, true)
     } else {
         // A record left out or reached twice: the reference's own result, its clones.
@@ -460,6 +451,7 @@ fn link_in_place<C, M>(
     subject_frame_bases: &[i32],
     length_adj_per_context: &[i64],
     eff_searchsp_per_context: &[i64],
+    log_k_by_ctx: &[f64],
     allow_parallel: bool,
     compare: C,
     link_modes: M,
@@ -485,13 +477,6 @@ where
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:492-493
     let cutoffs = linking_params.cutoffs;
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:751-752
-    // Per-context logK, as in the reference.
-    let log_k_by_ctx: Vec<f64> = query_contexts
-        .iter()
-        .map(|ctx| ctx.karlin_params.k.glibc_ln())
-        .collect();
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:483-486
     // The reference's `sort_hsps_by_ncbi_link_order(&mut hits, rev_compare_hsps_tbx)`.
@@ -520,7 +505,7 @@ where
             subject_frame_bases,
             length_adj_per_context,
             eff_searchsp_per_context,
-            log_k_by_ctx: &log_k_by_ctx,
+            log_k_by_ctx,
             allow_parallel,
         },
         &mut lap,
@@ -564,6 +549,7 @@ pub(super) fn link_in_place_int4(
     subject_frame_bases: &[i32],
     length_adj_per_context: &[i64],
     eff_searchsp_per_context: &[i64],
+    log_k_by_ctx: &[f64],
     allow_parallel: bool,
 ) -> Vec<UngappedHit> {
     LINKINGS.fetch_add(1, AtomicOrdering::Relaxed);
@@ -576,6 +562,7 @@ pub(super) fn link_in_place_int4(
         subject_frame_bases,
         length_adj_per_context,
         eff_searchsp_per_context,
+        log_k_by_ctx,
         allow_parallel,
         rev_compare_hsps_tbx_int4,
         || (true, false),
@@ -596,6 +583,7 @@ pub(super) fn linking_dispatch(
     subject_frame_bases: &[i32],
     length_adj_per_context: &[i64],
     eff_searchsp_per_context: &[i64],
+    log_k_by_ctx: &[f64],
     allow_parallel: bool,
 ) -> Result<Vec<UngappedHit>, Vec<UngappedHit>> {
     // A unit test's call for the reference body (`tests::reference_linking`).
@@ -617,6 +605,7 @@ pub(super) fn linking_dispatch(
         subject_frame_bases,
         length_adj_per_context,
         eff_searchsp_per_context,
+        log_k_by_ctx,
         allow_parallel,
         rev_compare_hsps_tbx,
         x_link_slices::link_modes,

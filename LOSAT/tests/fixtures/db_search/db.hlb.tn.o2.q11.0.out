@@ -20,7 +20,7 @@ Length=300
 Sequences producing significant alignments:                          (Bits)  Value
 
 NM_100001.1 xtitle holder with the letters of qp1                     630     0.0  
-NM_100001.1 xtitle holder with the letters of qp1                     135     7e-44
+NM_100001 vtitle 1 unversioned                                        135     7e-44
 
 
 >NM_100001.1 xtitle holder with the letters of qp1
@@ -69,29 +69,29 @@ Query  110  PNGLSTSRPWG  120
 Sbjct  359  PHGREVDRPFG  327
 
 
->NM_100001.1 xtitle holder with the letters of qp1
-Length=900
+>NM_100001 vtitle 1 unversioned
+Length=420
 
  Score = 135 bits (339),  Expect = 7e-44, Method: Compositional matrix adjust.
- Identities = 2/85 (2%), Positives = 9/85 (11%), Gaps = 1/85 (1%)
+ Identities = 64/85 (75%), Positives = 69/85 (81%), Gaps = 1/85 (1%)
  Frame = +1
 
 Query  61   WDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLSTSRPWG  120
-              Q          +        +E    +                  +            
-Sbjct  31   RIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIGWDQHNLNCLV  210
+            WDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLST+RPWG
+Sbjct  31   WDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLSTTRPWG  210
 
 Query  121  PDRR-YWMISFYNYGVITMRMRSLI  144
-               +      +         +    
-Sbjct  211  AWTKLGGGPGYKIEPAAWKHLCKKQ  285
+              +  +W    Y +  I   M + I
+Sbjct  211  RQQEGHWGRPAYCWDRIRDYMHNAI  285
 
 
  Score = 15.8 bits (29),  Expect = 1.7, Method: Compositional matrix adjust.
- Identities = 0/11 (0%), Positives = 0/11 (0%), Gaps = 0/11 (0%)
+ Identities = 5/11 (45%), Positives = 7/11 (64%), Gaps = 0/11 (0%)
  Frame = -2
 
 Query  110  PNGLSTSRPWG  120
-                       
-Sbjct  209  TRQFRLCWSQP  177
+            P+G    RP+G
+Sbjct  209  PHGRVVDRPFG  177
 
 
 
@@ -112,7 +112,7 @@ Length=300
 Sequences producing significant alignments:                          (Bits)  Value
 
 NM_100001.1 xtitle holder with the letters of qp1                     630     0.0  
-NM_100001.1 xtitle holder with the letters of qp1                     135     7e-44
+NM_100001 vtitle 1 unversioned                                        135     7e-44
 
 
 >NM_100001.1 xtitle holder with the letters of qp1
@@ -161,29 +161,29 @@ Query  110  PNGLSTSRPWG  120
 Sbjct  359  PHGREVDRPFG  327
 
 
->NM_100001.1 xtitle holder with the letters of qp1
-Length=900
+>NM_100001 vtitle 1 unversioned
+Length=420
 
  Score = 135 bits (339),  Expect = 7e-44, Method: Compositional matrix adjust.
- Identities = 2/85 (2%), Positives = 9/85 (11%), Gaps = 1/85 (1%)
+ Identities = 64/85 (75%), Positives = 69/85 (81%), Gaps = 1/85 (1%)
  Frame = +1
 
 Query  61   WDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLSTSRPWG  120
-              Q          +        +E    +                  +            
-Sbjct  31   RIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIGWDQHNLNCLV  210
+            WDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLST+RPWG
+Sbjct  31   WDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLSTTRPWG  210
 
 Query  121  PDRR-YWMISFYNYGVITMRMRSLI  144
-               +      +         +    
-Sbjct  211  AWTKLGGGPGYKIEPAAWKHLCKKQ  285
+              +  +W    Y +  I   M + I
+Sbjct  211  RQQEGHWGRPAYCWDRIRDYMHNAI  285
 
 
  Score = 15.8 bits (29),  Expect = 1.7, Method: Compositional matrix adjust.
- Identities = 0/11 (0%), Positives = 0/11 (0%), Gaps = 0/11 (0%)
+ Identities = 5/11 (45%), Positives = 7/11 (64%), Gaps = 0/11 (0%)
  Frame = -2
 
 Query  110  PNGLSTSRPWG  120
-                       
-Sbjct  209  TRQFRLCWSQP  177
+            P+G    RP+G
+Sbjct  209  PHGRVVDRPFG  177
 
 
 

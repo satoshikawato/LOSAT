@@ -38,6 +38,8 @@ mod tblastn_matrix;
 mod tblastn_newton_drop;
 #[path = "../tblastn_oid_chunk.rs"]
 mod tblastn_oid_chunk;
+#[path = "../tblastn_own_records.rs"]
+mod tblastn_own_records;
 #[path = "../tblastn_reap_idx.rs"]
 mod tblastn_reap_idx;
 #[path = "../tblastn_redo_lpt.rs"]

@@ -58,14 +58,14 @@ blastn: 2.17.0+ compatible (LOSAT 0.2.0)
 - **Options:** Each program's options as in NCBI BLAST+ 2.17.0: single-dash names such as `-query`, `-subject`, `-db`, `-evalue`, `-outfmt` and `-num_threads`, the same values and the same defaults. `-help` and `-h` open with `USAGE` and `DESCRIPTION`; `-version` prints the two lines above.
 - **Output and errors:** On the release test set, output matches NCBI BLAST+ 2.17.0 byte for byte in every output format a program writes (scores, E-values, coordinates, ordering), and the error messages and exit codes of input errors and of errors raised after the arguments are read match, apart from the version line, `LOSAT` error prefixes, and the intentional differences below. Argument syntax errors print NCBI's `USAGE` and error lines without `(CArgException::eX)` and exit `1` ([Differences](differences.md#argument-errors-and-help)). `losat makeblastdb` writes identical sequence and header bytes; index/metadata files differ only in creation date (vs. NCBI `makeblastdb` on Linux x86-64).
 - **Databases:** Interchangeable with NCBI BLAST+, searched in the current directory, then `BLASTDB`, then `.ncbirc` ([BLAST databases](databases.md)).
-- **Threads:** Every `-num_threads` gives NCBI's `-num_threads 1` output (apart from the version line). `-mt_mode` is accepted without changing output (`0`/`1`/`2` in `blastn`, `blastp`, `blastx`, `tblastn`; `0`/`1` in `rpsblast`, `rpstblastn`; absent in `tblastx`, `psiblast`, as in NCBI BLAST+ 2.17.0).
+- **Threads:** Every `-num_threads` gives NCBI's `-num_threads 1` output (apart from the version line). `-mt_mode` is accepted without changing output (`0`/`1`/`2` in `blastn`, `blastp`, `blastx`, `tblastn`; `0`/`1` in `rpsblast`, `rpstblastn`; absent in `tblastx`, `psiblast`, `deltablast`, as in NCBI BLAST+ 2.17.0).
 
 ## What differs
 
 See [Differences from NCBI BLAST+](differences.md) for all intentional differences:
 
 - `tblastx` and `tblastn` local `-subject` searches apply `-db_gencode` (NCBI uses code 1); `tblastn` also accepts code 32.
-- In `blastn`, `blastp`, `blastx`, `rpsblast`, `rpstblastn` and `tblastx`, every hit shows the sequence (for `rpsblast` and `rpstblastn`, the profile) that was hit, whereas NCBI BLAST+ looks the hit up again by its ID ([details](differences.md#each-hit-shows-the-sequence-that-was-hit)).
+- In `blastn`, `blastp`, `blastx`, `rpsblast`, `rpstblastn`, `tblastn` and `tblastx`, every hit shows the sequence (for `rpsblast` and `rpstblastn`, the profile) that was hit, whereas NCBI BLAST+ looks the hit up again by its ID ([details](differences.md#each-hit-shows-the-sequence-that-was-hit)).
 - Where NCBI's result depends on undefined behaviour in its code (such as a signed overflow), LOSAT computes the value without it or refuses the input.
 - SAM (`-outfmt 17`) `@PG` `CL:` holds LOSAT's command line.
 - Version lines (`BLASTN (LOSAT 0.2.0)` vs. `BLASTN 2.17.0+`) and error prefixes (`LOSAT engine error:` vs. `BLAST engine error:`) name LOSAT ([details](differences.md#the-version-line-and-the-error-prefixes-name-losat)).

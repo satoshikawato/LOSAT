@@ -43,7 +43,7 @@ use crate::blastinput::query_batch::QueryScopeSpan;
 use crate::cli::NativeError;
 use crate::core::blast_hits::has_seqalign;
 use crate::report::blast_xml::HitTaxonomy;
-use crate::report::db_subject::{HitLoads, ParsedSubject, ShownBy};
+use crate::report::db_subject::{HitLoads, ParsedSubject};
 use crate::report::pairwise::PairwiseDatabase;
 use crate::report::query_bioseq::{HolderBeside, LoaderLoads};
 use crate::report::subject_titles::SubjectTitle;

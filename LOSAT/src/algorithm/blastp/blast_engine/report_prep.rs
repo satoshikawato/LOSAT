@@ -4387,9 +4387,6 @@ fn check_call_reports<'r>(
         }
     }
     refuse_other_passes(prep, (answers, walks, lead), refusals)?;
-    // A call of no format has none that fails alone: the refusal of its PSSM stands.
-    let stays =
-        format_plans.is_empty() || (0..refusals.len()).any(|format| !refusals.refused(format));
     let shown = if answers.answers().len() == 1 {
         // One answer's records are the call's (`ReportedPrefetch::answer_records` holds its reads
         // alone, where its check made them).
@@ -4399,14 +4396,7 @@ fn check_call_reports<'r>(
     } else {
         answer_records.with_records(answers.answers().len(), walked)
     };
-    // A PSSM read that another sequence answers where LOSAT does not know which, or whose
-    // load's texts it does not model (`ListedTitles::pssm_holds`): after the reports'
-    // refusals, as NCBI reads the PSSM after the round's reports; not where every format failed
-    // alone before it.
-    match pssm_refusal {
-        Some(refusal) if stays => Err(refusal),
-        _ => Ok(((shown, answer_records), title_reads)),
-    }
+    Ok(((shown, answer_records), title_reads))
 }
 
 /// What the checks of the throw answers of a call keep for the answers' writers, by answer

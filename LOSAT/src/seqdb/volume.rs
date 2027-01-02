@@ -872,18 +872,12 @@ impl Volume {
     }
 
     /// EXPERIMENT (LOSAT_X_BNDBSMALL): `block_end` for a list of consecutive blocks
-    /// (`SeqDb::x_next_blocks`): the sequence offsets from `first` on are read `entries` at a time
+    /// (`SeqDb::x_next_blocks`, `BlockLister`): the sequence offsets from `first` on are read `entries` at a time
     /// into `window` and kept for the blocks after it, where `x_read_block_end` reads two entries
     /// and a window of its own for every block. A block that passes the end of a window that
     /// starts at `first` is cut by `x_read_block_end`. The end is the one `block_end` gives
-    /// (the same comparisons on the same entries); a read error leaves `window` empty.
-    #[cfg(any(
-        test,
-        all(
-            feature = "parallel",
-            any(not(target_arch = "wasm32"), feature = "wasm-threads")
-        )
-    ))]
+    /// (the same comparisons on the same entries) where the entries can be read; a read error
+    /// leaves `window` empty.
     pub(super) fn x_listed_block_end(
         &self,
         first: u32,
@@ -2940,31 +2934,30 @@ impl Volume {
 }
 
 /// EXPERIMENT (LOSAT_X_BNDBSMALL): sequence offsets of one volume from `first` on, kept by
-/// `SeqDb::x_next_blocks` for `Volume::x_listed_block_end`.
+/// `BlockLister` for `Volume::x_listed_block_end`.
 #[derive(Debug, Default)]
-#[cfg(any(
-    test,
-    all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    )
-))]
 pub(super) struct XOffsetWindow {
     first: u32,
     offsets: Vec<u32>,
 }
 
-#[cfg(any(
-    test,
-    all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    )
-))]
 impl XOffsetWindow {
     /// Whether the window holds the offset of `oid`.
-    fn holds(&self, oid: u32) -> bool {
+    pub(super) fn holds(&self, oid: u32) -> bool {
         oid >= self.first && ((oid - self.first) as usize) < self.offsets.len()
+    }
+
+    /// The offsets of `first..=end` when the window holds them all.
+    #[cfg(any(
+        test,
+        all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        )
+    ))]
+    pub(super) fn held(&self, first: u32, end: u32) -> Option<&[u32]> {
+        (self.holds(first) && self.holds(end))
+            .then(|| &self.offsets[(first - self.first) as usize..=(end - self.first) as usize])
     }
 }
 

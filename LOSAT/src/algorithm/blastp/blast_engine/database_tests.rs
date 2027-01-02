@@ -1265,6 +1265,216 @@ mod x_db_cut_blocks {
         let _ = std::fs::remove_dir_all(multi_dir);
     }
 
+    /// The database `name` of `generated_database` behind an alias file whose OID list keeps, of each
+    /// volume, the sequences that `keep` names by their OID in the volume (`seqdb::oid_list`), in
+    /// `dir`.
+    fn listed_database(
+        dir: &Path,
+        name: &str,
+        label: &str,
+        keep: impl Fn(usize) -> bool,
+    ) -> BlastpDatabase {
+        let oids = generated_lengths().len();
+        let mut list = (oids as u32 - 1).to_be_bytes().to_vec();
+        list.resize(4 + oids.div_ceil(8), 0);
+        for oid in (0..oids).filter(|&oid| keep(oid)) {
+            list[4 + oid / 8] |= 0x80 >> (oid % 8);
+        }
+        std::fs::write(dir.join(format!("{label}.msk")), list).unwrap();
+        std::fs::write(
+            dir.join(format!("{label}.pal")),
+            format!("TITLE {label}\nDBLIST {name}\nOIDLIST {label}.msk\n"),
+        )
+        .unwrap();
+        let database = open_path(dir.join(label).to_str().unwrap());
+        let volumes = database.db.volumes();
+        let kept = |oids: u32| (0..oids as usize).filter(|&oid| keep(oid)).count();
+        assert_eq!(
+            database.db.num_seqs() as usize,
+            volumes.iter().map(|v| kept(v.num_oids())).sum::<usize>(),
+            "{label}"
+        );
+        database
+    }
+
+    // No NCBI counterpart (scheduling only): a list that leaves sequences out ends a block at each of
+    // them, and the workers of the window take such blocks in units (`XUnits`). The kernel sees the
+    // same sequences from the same diagonal offsets, and the hit lists receive the same updates, as
+    // with a task per block: every third sequence, runs of 1 to 6 between gaps, both with the long
+    // sequences 100 and 250 on one volume, and the whole database, on one volume and on several.
+    #[test]
+    fn a_list_of_scattered_sequences_gives_the_search_of_its_blocks() {
+        let (single_dir, single_name) = generated_database("list1", "3GB");
+        let (multi_dir, multi_name) = generated_database("listn", "100000");
+        for (dir, name) in [(&single_dir, &single_name), (&multi_dir, &multi_name)] {
+            let databases = [
+                (
+                    "third",
+                    listed_database(dir, name, "third", |oid| oid % 3 == 1),
+                ),
+                (
+                    "runs",
+                    listed_database(dir, name, "runs", |oid| oid % 50 == 0 || oid % 7 > oid % 5),
+                ),
+                ("whole", listed_database(dir, name, "whole", |_| true)),
+            ];
+            for (label, database) in &databases {
+                let reference = search_with(database, 1, 2, Driver::Made(BLOCK_BYTES)).unwrap();
+                assert_eq!(reference.0.len(), database.db.num_seqs() as usize);
+                for threads in thread_counts(&[1, 2, 3, 7]) {
+                    for block_bytes in [1, 4096, BLOCK_BYTES] {
+                        let context = format!("{name} {label}, {threads} threads, {block_bytes}");
+                        let kept = search_to_end(database, threads, 2, Driver::Kept(block_bytes));
+                        let (seen, listed, end) = kept.unwrap();
+                        assert!(seen == reference.0, "{context}");
+                        assert_eq!(listed, reference.1, "{context}");
+                        assert_eq!(end.counted, u64::from(database.db.num_seqs()), "{context}");
+                    }
+                }
+            }
+        }
+        std::fs::remove_dir_all(single_dir).unwrap();
+        std::fs::remove_dir_all(multi_dir).unwrap();
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+    // A block that fails or stops the scan (a negative length) inside a unit of blocks ends the
+    // search as it ends the one-thread loop over the same blocks: the same hit lists, the same scan end
+    // and its count, the same error, whichever comes first.
+    #[test]
+    fn damage_inside_a_unit_ends_the_search_as_in_the_loop_of_its_blocks() {
+        type Keep = fn(usize) -> bool;
+        let keeps: [(&str, Keep); 2] = [
+            ("third", |oid| oid % 3 == 1),
+            ("runs", |oid| oid % 50 == 0 || oid % 7 > oid % 5),
+        ];
+        // The sequences of negative length and of a foreign byte, and the bytes cut off the end of the
+        // sequence file.
+        for (case, negative, foreign, cut) in [
+            ("negative", Some(190), None, 0),
+            ("foreign", None, Some(103), 0),
+            ("foreign, negative", Some(199), Some(190), 0),
+            ("negative, foreign", Some(190), Some(202), 0),
+            ("short file", None, None, 5_000),
+        ] {
+            let (dir, name) = generated_database("unitdmg", "3GB");
+            let (index_path, sequence_path) = (
+                Path::new(&name).with_extension("pin"),
+                Path::new(&name).with_extension("psq"),
+            );
+            let mut sequences = std::fs::read(&sequence_path).unwrap();
+            if let Some(oid) = foreign {
+                let database = open_path(&name);
+                let start = database.db.volumes()[0].index().sequence_start(oid);
+                sequences[start.unwrap() as usize] = BLASTAA_SIZE as u8;
+            }
+            sequences.truncate(sequences.len() - cut);
+            std::fs::write(&sequence_path, &sequences).unwrap();
+            if let Some(oid) = negative {
+                let mut index = std::fs::read(&index_path).unwrap();
+                let at = index.len() - 4 * (generated_lengths().len() + 1) + 4 * oid;
+                index.copy_within(at..at + 4, at + 4);
+                std::fs::write(&index_path, &index).unwrap();
+            }
+            for (label, keep) in keeps {
+                let database =
+                    listed_database(&dir, &name, label, keep).with_mt_stop_at_negative(true);
+                for block_bytes in [1, 4096, 20_000] {
+                    let outcome = |threads, driver| {
+                        search_to_end(&database, threads, 2, driver)
+                            .map(|(_, listed, end)| (listed, end))
+                            .map_err(|error| format!("{error:#}"))
+                    };
+                    let loop_of_blocks = outcome(1, Driver::Made(block_bytes));
+                    let stopped =
+                        matches!(&loop_of_blocks, Ok((_, end)) if end.stopped_at.is_some());
+                    assert!(stopped || loop_of_blocks.is_err(), "{case} {label}");
+                    for threads in thread_counts(&[1, 2, 5]) {
+                        assert!(
+                            outcome(threads, Driver::Kept(block_bytes)) == loop_of_blocks,
+                            "{case} {label}, {block_bytes}, {threads} threads"
+                        );
+                    }
+                }
+            }
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    // No NCBI counterpart (scheduling only): `XUnits::take` gives the blocks of `next_block` in their
+    // order, as many in a unit as fit a block and a 4th per worker of the bytes left, each unit from
+    // the one-thread order's diagonal offset: more workers get smaller units.
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    #[test]
+    fn a_unit_holds_the_blocks_that_fit_one_block() {
+        let (dir, name) = generated_database("units", "100000");
+        let window = 40;
+        let scattered = listed_database(&dir, &name, "third", |oid| oid % 3 == 1);
+        let whole = open_path(&name);
+        let mut units_of = Vec::new();
+        for (what, database, workers) in [
+            ("scattered", &scattered, 1),
+            ("scattered", &scattered, 8),
+            ("whole", &whole, 1),
+            ("whole", &whole, 8),
+        ] {
+            let db = &database.db;
+            let all_bytes = super::super::x_db_cut::x_sequence_bytes(database);
+            let what = format!("{what}, {workers} workers");
+            let bytes_of = |range: &crate::seqdb::BlockRange| -> u64 {
+                let index = db.volumes()[range.volume].index();
+                let offsets = index.sequence_offsets(range.first, range.end).unwrap();
+                u64::from(offsets[offsets.len() - 1] - offsets[0])
+            };
+            for block_bytes in [0, 1, 4096, 20_000, BLOCK_BYTES] {
+                let mut units = super::super::x_db_window::XUnits::new(window, all_bytes, workers);
+                let mut unit = Vec::new();
+                let (mut next, mut diag_offset) = (0, window);
+                let mut all: Vec<Vec<crate::seqdb::BlockRange>> = Vec::new();
+                loop {
+                    let first_diag_offset = units.take(db, window, block_bytes, &mut unit);
+                    if unit.is_empty() {
+                        break;
+                    }
+                    assert_eq!(first_diag_offset, diag_offset, "{what} {block_bytes}");
+                    for &range in &unit {
+                        assert_eq!(Some(range), db.next_block(next, block_bytes), "{what}");
+                        next = range.end_ordinal();
+                        diag_offset = diag_offset_after(db, range, diag_offset, window);
+                    }
+                    all.push(unit.clone());
+                }
+                assert_eq!(next, db.num_seqs(), "{what} {block_bytes}");
+                let sizes: Vec<u64> = all.iter().map(|u| u.iter().map(bytes_of).sum()).collect();
+                let mut left = all_bytes;
+                for (i, unit) in all.iter().enumerate() {
+                    let context = format!("{what} {block_bytes}, unit {i}");
+                    let room = block_bytes.min(left / (4 * workers as u64));
+                    assert!(sizes[i] <= room || unit.len() == 1, "{context}");
+                    if let Some(after) = all.get(i + 1) {
+                        assert!(sizes[i] + bytes_of(&after[0]) > room, "{context}");
+                    }
+                    left -= sizes[i];
+                }
+                // One before the first sequence (`x_sequence_bytes`).
+                assert_eq!(left, 1, "{what} {block_bytes}");
+                units_of.push((what.clone(), block_bytes, all.len(), db.num_seqs() as usize));
+            }
+        }
+        let units = |what: &str| {
+            let of = |u: &&(String, u64, usize, usize)| u.0 == what && u.1 == 20_000;
+            units_of.iter().find(of).map(|u| (u.2, u.3)).unwrap()
+        };
+        let (few, listed) = units("scattered, 1 workers");
+        assert!(few * 3 < listed, "{few} units of {listed}");
+        let (many, _) = units("scattered, 8 workers");
+        assert!(many > few, "{many} units against {few}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     // blast_aalookup.c:494-508 (cited at `prepare_search_block`): NCBI scans the stored
     // letters. Every driver of the preliminary stage gives the kernel each sequence as it is
     // stored, O (26) of p03 included, between its sentinel bytes, on one volume and on six, at

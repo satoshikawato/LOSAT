@@ -1402,11 +1402,12 @@ fn the_held_report_matches_the_queries_best_ids() {
         xml_refusal("PSIBLAST", held, Run, &empty_after),
         (Some(true), at(Some(1)))
     );
-    // An accession with and without its version match.
+    // An accession with and without its version are two queries, though `CSeq_id::Match` takes them
+    // for one (`PD-LOSAT-NCBI-DEFECTS #2558`): the held report fails at the second.
     let versions: &[u8] = b">ref|NP_000001.1| a\nMKV\n>ref|NP_000001| b\nMKV\n>q2\nMKV\n";
     assert_eq!(
         xml_refusal("BLASTP", held, Run, &[(versions, &[false; 3])]).1,
-        at(Some(2))
+        at(Some(1))
     );
 }
 
@@ -1969,10 +1970,9 @@ fn xml_results_show_and_join_the_queries_of_one_seq_id() {
         );
         assert_eq!(xml_shows(span, vpair3c, 1), (vec![NO, NO, (None, true)], 1));
     }
-    // A shown query keeps its own names, the second of `vpair3c` too when the third is written
-    // (NCBI: `Iteration_query-def` `second`); when a stopping run drops the third (`reports = 2`),
-    // or when a second query joins across batches under `-subject` XML2/JSON (`holds_back = true`),
-    // its names are unshown.
+    // A query that heads its own result keeps its names, the second of `vpair3c` with and without
+    // the third (`reports = 2`); those of a repeat in the first one's batch, or that joins the first
+    // one's report across batches under `-subject` XML2/JSON (`holds_back = true`), are unshown.
     let unshown = |fasta: &[u8], batch: usize, reports: usize, holds_back: bool| {
         let records = parsed_records(fasta);
         let mut scopes = super::QueryScopes::new(Run, "BLASTP");
@@ -1992,15 +1992,20 @@ fn xml_results_show_and_join_the_queries_of_one_seq_id() {
     assert_eq!(unshown(vpair3a, 3, 3, false), [false, true, false]);
     assert_eq!(unshown(vpair, 1, 2, true), [false, true]);
     assert_eq!(unshown(vpair, 1, 2, false), [false, false]);
-    // Cross-batch join where a third query in the second batch labels itself with the second:
-    // the second is shown when the third is written, unshown when the third is held unwritten.
-    let records = parsed_records(vpair3c);
-    let mut split = super::QueryScopes::new(Run, "BLASTP");
-    split.add_batch(&records[..1], &[false], 0).unwrap();
-    split.add_batch(&records[1..], &[false, false], 1).unwrap();
-    let call = Some(split.numbered_from(0));
-    assert!(!super::names_unshown_in(call, 3, true, 1));
-    assert!(super::names_unshown_in(call, 2, true, 1));
+    // A later batch of two queries, the second of which shows the first: that one's names are shown
+    // where it heads its own result, and unshown where it joins the report of an earlier batch.
+    let joined: &[u8] =
+        b">ref|NP_000001.1| first\nMKV\n>ref|np_000001.1| second\nMKV\n>ref|NP_000001.1| third\nMKV\n";
+    for (fasta, unshown) in [(vpair3c, false), (joined, true)] {
+        let records = parsed_records(fasta);
+        let mut split = super::QueryScopes::new(Run, "BLASTP");
+        split.add_batch(&records[..1], &[false], 0).unwrap();
+        split.add_batch(&records[1..], &[false, false], 1).unwrap();
+        let call = Some(split.numbered_from(0));
+        for reports in [3, 2] {
+            assert_eq!(super::names_unshown_in(call, reports, true, 1), unshown);
+        }
+    }
     // A call that starts at a later batch numbers the label and the held report's start as it
     // numbers its queries.
     let later: &[u8] = b">ref|NP_000002.1| a\nMKV\n>ref|NP_000003.1| b\nMKV\n\

@@ -418,14 +418,6 @@ impl<'a> FastaSubjects<'a> {
         &ids[self.first..self.first + self.count]
     }
 
-    /// The subjects' records as `-parse_deflines` reads them (`db_subject::parsed_records`), made
-    /// for the whole set once for all that read them: a parsed record is a function of its record
-    /// and of `show_gis` only.
-    pub(crate) fn parsed(self, show_gis: bool) -> &'a [Option<Arc<ParsedSubject>>] {
-        let all = self.parsed_set(show_gis, false);
-        &all[self.first..self.first + self.count]
-    }
-
     /// [`FastaSubjects::parsed`] for a program that shows every hit as its own sequence
     /// (`db_subject::own_records`).
     pub(crate) fn own_parsed(self, show_gis: bool) -> &'a [Option<Arc<ParsedSubject>>] {

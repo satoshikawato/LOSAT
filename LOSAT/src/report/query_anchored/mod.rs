@@ -1507,21 +1507,6 @@ pub(crate) fn subject_is_query_record(
     }
 }
 
-/// Whether the reports ask if NCBI BLAST+ aborts on a query-anchored section of the `-subject`
-/// search's query `query` ([`aborted_section`]; `pairwise::section_aborts` decides): where the
-/// query is one record with a subject (`BelievedIds::shared`), or where NCBI's scope finds the
-/// query's own Bioseq for a subject that the query reports (`reports_own`, of
-/// [`subject_is_query_record`] with `FoundFrom::of_with_own`, line RG-XT item X7-6), asked only
-/// where the scope finds a query for some record (`finds`, as a database search's
-/// `finds_queries`; false for the callers without a find).
-pub(crate) fn subject_section_asked(
-    query: &crate::blastinput::fasta_reader::FastaRecord,
-    finds: bool,
-    reports_own: impl FnOnce() -> bool,
-) -> bool {
-    query.believed().is_some_and(|ids| ids.shared.is_some()) || (finds && reports_own())
-}
-
 /// The refusal of a run whose query, of the ids `believed` (one record as a query and as a subject
 /// under `-parse_deflines`, or a query whose own Bioseq NCBI's scope finds for a reported sequence
 /// or `-subject` record: `subject_section_asked`), has a query-anchored section that NCBI BLAST+

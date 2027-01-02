@@ -5062,52 +5062,6 @@ pub(crate) fn blastx_archive_section_frees(
     blastx_section_frees(num_alignments, &group, strandless)
 }
 
-/// Whether NCBI BLAST+ aborts on the query-anchored section (`view`) of query `q_idx` of a
-/// BLASTP `-subject` or database search (`section_aborts` of `blastp_section_hsps`), `found` the
-/// records that the query's report writes in its subjects' places, which the writer reads
-/// (`report_prep`'s `HeldLetters::found_section_records`: a subject whose Bioseq the query's
-/// scope finds as the query is the query's Bioseq there, though its own record finds none).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn blastp_section_aborts(
-    view: PairwiseView,
-    sort: super::hit_sort::ReportSort,
-    num_alignments: usize,
-    q_idx: usize,
-    rows: &[PairwiseHit],
-    subject_titles: SubjectTitles<'_>,
-    (parsed, found): (
-        &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-        FoundRecords<'_>,
-    ),
-    is_query: impl Fn(u32) -> bool,
-    query_of: impl Fn(HspIndex) -> super::query_anchored::SeqKey,
-) -> io::Result<bool> {
-    section_aborts(
-        view,
-        sort,
-        num_alignments,
-        q_idx,
-        (
-            rows,
-            super::hit_sort::GivenScores::NONE,
-            super::x_pairwise_par::SortReread::BY_SUBJECTS,
-        ),
-        subject_titles,
-        parsed,
-        &is_query,
-        |group| {
-            blastp_section_hsps(
-                num_alignments,
-                group,
-                (parsed, found, None),
-                &is_query,
-                &query_of,
-                false,
-            )
-        },
-    )
-}
-
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
 /// `section_hsps` of a TBLASTN section (`tblastn_row_segments`: a protein query row and a
 /// nucleotide subject row of width 3), for the report (`TblastnSections::alignments`) and the

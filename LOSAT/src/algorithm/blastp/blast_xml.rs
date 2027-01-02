@@ -97,11 +97,6 @@ pub(crate) struct BlastpXml<'a> {
     /// batch's query: the lists, statistics, messages, masks and records of the document are the
     /// results' then, each shown as its batch's first query; `None`: one result per query.
     pub results: Option<&'a [XmlResult]>,
-    /// What NCBI's scope gives the run's queries that it dropped
-    /// (`ResolvedBlastpArgs::dropped_queries`), read where the document drops the queries
-    /// (`StructuredXml::drops_queries`), by each query's number among the run's searched queries
-    /// (`searched_base` plus the call's query, or `XmlShow::before`).
-    pub dropped_queries: &'a crate::report::query_bioseq::DroppedQueries,
     /// The number among the run's searched queries of the call's first query
     /// (`BlastpRanges::searched_base`).
     pub searched_base: usize,
@@ -221,36 +216,21 @@ fn write_documents<W: StructuredXml>(
         })
     };
     // A query that NCBI's formatter dropped from its scope is named by its Seq-loc's id, with no
-    // title generated (`StructuredXml::drops_queries`), or as the database sequence that the
-    // scope gives for that id (`DroppedFind`), whose letters its HSPs' query rows show; the run's
-    // searched query `searched` (`DroppedQueries`) of the call's query `query` is
-    // `searched_of(query)`.
-    let searched_of = |query: usize| xml.searched_base + query;
-    let found_of = |searched: usize| drops.then(|| xml.dropped_queries.find(searched)).flatten();
-    let dropped_text = |searched, record, warnings: &[String], has_hits| {
-        let mut text = names::dropped_query_text(
+    // title generated (`StructuredXml::drops_queries`).
+    let dropped_text = |record, warnings: &[String], has_hits| {
+        names::dropped_query_text(
             record,
             xml.warning_title.unwrap_or(&record.title),
             warnings,
             has_hits,
-        );
-        if let Some(found) = found_of(searched) {
-            text.title.clone_from(&found.title);
-            text.id = Some(found.id.clone());
-        }
-        text
+        )
     };
     let mut texts = if drops {
         xml.queries.records[..reports]
             .iter()
             .enumerate()
             .map(|(q_idx, record)| {
-                dropped_text(
-                    searched_of(query_of(q_idx)),
-                    record,
-                    &xml.messages[q_idx],
-                    has_hits(q_idx),
-                )
+                dropped_text(record, &xml.messages[q_idx], has_hits(q_idx))
             })
             .collect()
     } else {

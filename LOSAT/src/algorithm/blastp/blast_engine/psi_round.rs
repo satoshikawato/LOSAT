@@ -918,7 +918,6 @@ fn round_io(
         // Set where the order of the run's reports is known (`run_queries`, `search_delta_batch`).
         follows_query: false,
         follows_section: false,
-        domain_loads: None,
         archive_keys: false,
     }
 }
@@ -1545,10 +1544,8 @@ fn batch_pass(
         );
         super::call_share(
             searched,
-            std::slice::from_ref(&run.searched_queries[call.query]),
             (database, xml),
             (&call.ranges(run.query_records), &reports),
-            formats,
             pass,
         )
     };
@@ -1686,9 +1683,6 @@ struct DomainCall<'d> {
     /// round 1 follows the sections of a batch of several queries, so no section is the batch's
     /// last report (`ScopeRecords::dropped`).
     followed: bool,
-    /// With rounds NCBI formats the batch's sections before its round 1 is prefetched
-    /// (`DomainResults::before_prefetch`).
-    before_prefetch: bool,
     /// NCBI's prefetch of the batch's domain results (`DomainResults::prefetch`).
     prefetch: super::DomainPrefetch,
     /// What the batch's other sections give NCBI's one prefetch of its domain results with one
@@ -1861,73 +1855,6 @@ fn fails_after_sections(error: &anyhow::Error) -> bool {
     error.is::<ErrorAfterBatchReports>() || error.is::<crate::cli::NativeError>()
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:363-368
-/// How the `-db` call that the run reports next (`next`, prefetched) reads its subjects where it
-/// is of the query of the domain section `section` with one round (`DomainResults::db_read`): its
-/// batch's prefetch runs before the section's, in the scope that the section's rows read
-/// (`query_bioseq::PrefetchBefore`). `None` where the next call is another query's or none
-/// follows.
-fn section_db_read(
-    section: &DomainCall<'_>,
-    next: Option<&(
-        DeltaCall<'_>,
-        super::SearchedCall<'_>,
-        super::CallPrefetch<'_>,
-    )>,
-) -> Option<crate::report::db_subject::ReportRead> {
-    next.filter(|(call, _, _)| call.query == section.query)
-        .and_then(|(_, _, done)| done.prefetched.hit_loads().prefetch_of_report(0))
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:363-368
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-754
-/// The `-db` Bioseqs that the prefetch of a batch's domain results with one round (one for the
-/// batch, `DomainPrefetch::Batch`) loads in its scope before the batch's `-db` reports
-/// (`PsiRoundIo::domain_loads`), from its domain sections `sections` (prefetched): their records
-/// of `-db` (`DomainRecords::records`, `ListedTitles::section_shown`), as the sections that report
-/// subjects read them (their prefetch's `ReportRead`). LOSAT does not know it
-/// (`DomainLoads::default`) where such a section has no titles or no read, or two such sections
-/// read differently; it loads nothing where no section reports a subject.
-fn section_db_loads(
-    sections: &[(
-        DomainCall<'_>,
-        super::SearchedCall<'_>,
-        super::CallPrefetch<'_>,
-    )],
-) -> crate::report::query_bioseq::DomainLoads {
-    use crate::report::db_subject::ReportRead;
-    use crate::report::query_bioseq::DomainLoads;
-    let mut read: Option<ReportRead> = None;
-    let mut loaded = Vec::new();
-    for (_, searched, done) in sections {
-        let mut ranks = super::database::ListedTitles::reported_ranks(&searched.hit_lists);
-        if ranks.next().is_none() {
-            continue;
-        }
-        let own = done.prefetched.hit_loads().prefetch_of_report(0);
-        let same = |one: ReportRead, other: ReportRead| {
-            (one.one_by_one, one.prefetch_fails) == (other.one_by_one, other.prefetch_fails)
-        };
-        match (own, read) {
-            (Some(own), Some(read)) if !same(own, read) => return DomainLoads::default(),
-            (Some(own), _) if searched.titles.is_some() => read = Some(own),
-            _ => return DomainLoads::default(),
-        }
-        loaded.extend(
-            (done.prefetched.domain.iter())
-                .flat_map(|domain| domain.records())
-                .map(|(_, bioseq)| {
-                    (
-                        bioseq.record.alignment_id(),
-                        bioseq.ordinal(),
-                        bioseq.record.bioseq_defline().ids.as_slice(),
-                    )
-                }),
-        );
-    }
-    DomainLoads::of(Some(read.unwrap_or(ReportRead::from(true))), loaded)
-}
-
 impl DomainCall<'_> {
     /// The call's ranges (`BlastpRanges`), of its query's record in the run's `query_records`.
     fn ranges<'r>(&'r self, query_records: &'r [FastaRecord]) -> BlastpRanges<'r> {
@@ -1945,17 +1872,14 @@ impl DomainCall<'_> {
 
     /// The call's reports (`BlastpReports`): a round's (`round_reports`) outside the rounds, with
     /// the query's hit list of the domain search as the RPS step's results, and where it writes,
-    /// with one round, the texts of the `-db` `Hit`s of the report that its arrival makes and how
-    /// the next `-db` call reads its subjects (`section_db_arrivals`, `DomainResults::db_read`).
+    /// with one round, the texts of the `-db` `Hit`s of the report that its arrival makes
+    /// (`section_db_arrivals`).
     fn reports<'r>(
         &'r self,
         batches: &'r QueryBatches,
         searched_queries: &'r [FastaRecord],
         scope_records: super::ScopeRecords<'r>,
-        (db_arrivals, db_read): (
-            &'r [crate::report::blast_xml2::HeldArrival],
-            Option<crate::report::db_subject::ReportRead>,
-        ),
+        db_arrivals: &'r [crate::report::blast_xml2::HeldArrival],
     ) -> BlastpReports<'r> {
         BlastpReports {
             reader_warnings: &[],
@@ -1987,13 +1911,11 @@ impl DomainCall<'_> {
                 gapped_k: self.gapped_k,
                 moved_lengths: self.moved_lengths,
                 scope_next: self.scope_next,
-                before_prefetch: self.before_prefetch,
                 batch_last: batches
                     .dropped_run(batches.searched_span(self.query))
                     .contains(self.query),
                 db_arrivals,
                 prefetch: self.prefetch,
-                db_read,
             }),
             record_hits: Some(self.record_hits),
             delta_result: None,
@@ -2422,7 +2344,6 @@ fn search_delta_batch(
                 record_hits,
                 apart,
                 followed: !one_round && !alone,
-                before_prefetch: !one_round,
                 prefetch: domain_prefetch,
                 batch_others: super::BatchOthers::default(),
             };
@@ -2436,7 +2357,7 @@ fn search_delta_batch(
                     pool,
                     None,
                     &call.ranges(query_records),
-                    &call.reports(batches, searched_queries, scope_records, (&[], None)),
+                    &call.reports(batches, searched_queries, scope_records, &[]),
                     super::x_lookup_ahead::XAheadBlock::none(),
                 )
             });
@@ -2528,7 +2449,6 @@ fn search_delta_batch(
                         }
                         (*call_warns, *call_fails, _) = super::call_share(
                             searched,
-                            std::slice::from_ref(&searched_queries[call.query]),
                             (database, xml),
                             (
                                 &call.ranges(query_records),
@@ -2560,7 +2480,7 @@ fn search_delta_batch(
                         outputs,
                         pool,
                         &call.ranges(query_records),
-                        &call.reports(batches, searched_queries, scope_records, (&[], None)),
+                        &call.reports(batches, searched_queries, scope_records, &[]),
                     )
                 });
                 match done {
@@ -2735,10 +2655,6 @@ fn search_delta_batch(
     // When `-num_iterations != 1`, NCBI formats `-show_domain_hits` before `DoPsiBlastIterations`
     // writes round 1's archive (`-outfmt 11`); with one round, `WriteArchive` runs in place of
     // `PrintOneResultSet` (`deltablast_app.cpp:360-362`).
-    // With one round, what the batch's prefetch of its domain results loads from `-db` before
-    // every `-db` report of the batch (`PsiRoundIo::domain_loads`).
-    let domain_loads = (one_round && domain_reports.is_some() && scope_next.is_some())
-        .then(|| std::sync::Arc::new(section_db_loads(&domain_prefetched)));
     // The query of the result reported last, and whether it was a domain section
     // (`PsiRoundIo::follows_query`, `PsiRoundIo::follows_section`).
     let mut reported_query = None;
@@ -2781,7 +2697,6 @@ fn search_delta_batch(
             let domain = domain_reports.as_ref().expect("the domain sections' calls");
             let next = rounds.peek();
             let db_arrivals = section_db_arrivals(&call, next);
-            let db_read = section_db_read(&call, next);
             let reported = without_records(outputs, |outputs| {
                 report_call(
                     searched,
@@ -2791,12 +2706,7 @@ fn search_delta_batch(
                     outputs,
                     pool,
                     &call.ranges(query_records),
-                    &call.reports(
-                        batches,
-                        searched_queries,
-                        scope_records,
-                        (db_arrivals, db_read),
-                    ),
+                    &call.reports(batches, searched_queries, scope_records, db_arrivals),
                 )
             });
             if let Err(error) = reported {
@@ -2808,7 +2718,6 @@ fn search_delta_batch(
         let before = reported_query.replace((call.query, false));
         call.io.follows_query = before.is_some_and(|(query, _)| query == call.query);
         call.io.follows_section = before == Some((call.query, true));
-        call.io.domain_loads = domain_loads.clone();
         let record = std::slice::from_ref(&searched_queries[call.query]);
         // The scope of the call's report, as at its prefetch (`round_one_scope`).
         let round_scope = round_one_scope(

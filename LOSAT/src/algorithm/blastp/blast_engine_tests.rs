@@ -4656,11 +4656,9 @@ fn a_domain_sections_prefetch_is_the_batchs_with_one_round_and_none_with_rounds(
         gapped_k: None,
         moved_lengths: None,
         scope_next: None,
-        before_prefetch: prefetch == DomainPrefetch::None,
         batch_last: true,
         db_arrivals: &[],
         prefetch,
-        db_read: None,
     };
     assert!(reports.results_prefetched());
     reports.domain_results = Some(section(DomainPrefetch::Batch(2)));

@@ -225,7 +225,6 @@ impl XRunStart {
         if let Some(database) = database {
             database.restart_run(self.database);
         }
-        args.dropped_queries.restart_batch_loads();
         if let (Some(archive), Some(mark)) = (args.archive.as_ref(), self.archive) {
             archive.restore(mark);
         }

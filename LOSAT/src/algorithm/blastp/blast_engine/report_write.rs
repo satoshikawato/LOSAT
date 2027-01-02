@@ -1044,7 +1044,6 @@ fn write_xml_of<const PHI: bool>(
         run_queries: reports.all_searched_queries,
         follows_query: reports.psi_round.is_some_and(|io| io.follows_query),
         results: phi_results.as_ref().map(|results| &results.results[..]),
-        dropped_queries: &args.dropped_queries,
         searched_base: ranges.searched_base,
     };
     if PHI && xml2_kind.is_none() {
@@ -1127,17 +1126,6 @@ fn write_xml_of<const PHI: bool>(
                 document
                     .document_mut()
                     .resume(carries.xml2.take(format_index));
-            }
-            // The report loads the database sequence that the scope gives a dropped query
-            // (`DroppedFind`): of its texts, LOSAT writes the warning of a short `taxdb.btd`.
-            if let (Some(database), Some(warnings)) = (database, warnings.as_mut()) {
-                let first = ranges.searched_base;
-                for query in first..first + xml.queries.records.len() {
-                    if let Some(find) = args.dropped_queries.find(query) {
-                        let line = database.short_btd_line(&find.taxids)?;
-                        warnings.reads_and_sink().1.write_all(line.as_bytes())?;
-                    }
-                }
             }
             blast_xml::write_blastp_xml(
                 &xml,
@@ -2346,23 +2334,6 @@ pub(super) fn write_custom_tabular(
             (None, None) => None,
         },
     );
-    // The prefetch of `-db` that runs in the batch's scope before a domain section with one
-    // round (`DomainResults::db_read`; unknown where no `-db` call of the section's query follows
-    // it); none before a section with rounds, formatted before its batch's `-db` prefetch
-    // (`DomainResults::before_prefetch`), or a `-db` report, whose prefetch of `-db` is its own.
-    // Before a `-db` report with one round and domain sections, the prefetch of the batch's
-    // domain results runs (`PsiRoundIo::domain_loads`), which its rows take by the Seq-id.
-    let before = match reports.domain_results {
-        Some(domain) if !domain.before_prefetch => domain.db_read.map_or(
-            crate::report::query_bioseq::PrefetchBefore::Unknown,
-            crate::report::query_bioseq::PrefetchBefore::Db,
-        ),
-        _ => crate::report::query_bioseq::PrefetchBefore::None,
-    };
-    let domain_loads = reports
-        .psi_round
-        .filter(|_| reports.domain_results.is_none())
-        .and_then(|io| io.domain_loads.as_deref());
     // The holders that the reports of some query batches only write for a subject, by the pair
     // of a query of those batches and the subject (line DBID hlb).
     let batch_length = |q_idx: usize, s_idx: usize| Some(view.held.batch_holder(q_idx, s_idx)?.1);
@@ -2379,8 +2350,6 @@ pub(super) fn write_custom_tabular(
             taxonomy: &taxonomy,
             loads: view.hit_loads,
             caught: &caught,
-            before,
-            domain_loads,
             seen: listed_titles
                 .as_ref()
                 .map_or_else(Default::default, database::ListedTitles::seen),

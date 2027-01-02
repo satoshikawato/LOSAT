@@ -2323,7 +2323,6 @@ impl ListedSubjects {
             utf8: headers.first_utf8(),
             seen: Default::default(),
             seen_first: 0,
-            ordinal_taxonomy: Vec::new(),
             prefetch_warning: shared::PrefetchWarning::Own,
             seq_aligns: reads.seq_aligns(),
         })
@@ -2721,10 +2720,6 @@ pub(super) struct ListedTitles<'a> {
     seen: crate::report::query_bioseq::FoundShown,
     /// The run's searched query of the call's first query (`refuse_ids_of_queries`).
     seen_first: usize,
-    /// deltablast's `-show_domain_hits`: the taxonomies of the domain sequences without parsed
-    /// Seq-ids shown in the places of subjects without them (`show_ordinals`), by rank
-    /// (ascending; `tabular_taxonomy`).
-    ordinal_taxonomy: Vec<(usize, crate::report::tabular::TabularTaxonomy)>,
     /// Which call writes the warning of its batch's failed prefetch (`shared::PrefetchWarning`:
     /// deltablast's round-1 calls of a batch of several queries, `HeldTitles::share_prefetch`).
     prefetch_warning: shared::PrefetchWarning,
@@ -2758,7 +2753,6 @@ pub(super) struct HeldTitles {
     utf8: Option<shared::Utf8Read>,
     seen: crate::report::query_bioseq::FoundShown,
     seen_first: usize,
-    ordinal_taxonomy: Vec<(usize, crate::report::tabular::TabularTaxonomy)>,
     prefetch_warning: shared::PrefetchWarning,
     seq_aligns: BatchSeqAligns,
 }
@@ -2789,7 +2783,6 @@ impl ListedTitles<'_> {
             utf8: self.utf8,
             seen: self.seen,
             seen_first: self.seen_first,
-            ordinal_taxonomy: self.ordinal_taxonomy,
             prefetch_warning: self.prefetch_warning,
             seq_aligns: self.seq_aligns,
         }
@@ -2828,7 +2821,6 @@ impl HeldTitles {
             utf8: self.utf8.clone(),
             seen: self.seen.clone(),
             seen_first: self.seen_first,
-            ordinal_taxonomy: self.ordinal_taxonomy.clone(),
             prefetch_warning: self.prefetch_warning,
             seq_aligns: self.seq_aligns.clone(),
         }
@@ -2853,7 +2845,6 @@ impl HeldTitles {
             utf8: self.utf8,
             seen: self.seen,
             seen_first: self.seen_first,
-            ordinal_taxonomy: self.ordinal_taxonomy,
             prefetch_warning: self.prefetch_warning,
             seq_aligns: self.seq_aligns,
         }
@@ -3019,25 +3010,6 @@ impl ParsedSubjects {
             }
         }
     }
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:397-414
-/// deltablast's `-show_domain_hits`: the domain sequence without parsed Seq-ids that NCBI's scope
-/// gives for the `gnl|BL_ORD_ID|<OID>` of a reported `-db` subject without them (probe `nn` of
-/// item dlz fix 1; `ListedTitles::ordinal_shown`). Every report writes it in the subject's place:
-/// its stored title (`sseqid` its first word, `stitle`, the description lines) and its source,
-/// put in the subject's place of the listed titles (`ListedTitles::show_ordinals`), its taxonomy
-/// (`ListedTitles::tabular_taxonomy`), and its letters and length
-/// (`report_prep::HeldLetters`, read by `ordinal` from the domain database); the Seq-align's
-/// coordinates, scores and gaps stay the subject's.
-#[derive(Clone, Debug)]
-pub(super) struct OrdinalShown {
-    /// The domain sequence's ordinal id.
-    pub(super) ordinal: u32,
-    /// Its stored title and source, as the reports read a subject's own (`shared::stored_title`).
-    title: shared::StoredTitle,
-    /// Its taxonomy of the custom tabular fields (`staxid`, `staxids`).
-    taxonomy: crate::report::tabular::TabularTaxonomy,
 }
 
 /// The titles (and letters) of the listed subjects as the reports read them, by rank.
@@ -4125,25 +4097,16 @@ impl ListedTitles<'_> {
 
     /// The open of the taxonomy database by the rows `rows` of the subjects of ranks `ranks`, the
     /// reports of a query batch whose prefetch is on, after it (`shared::RowLookups::open_after_prefetch`).
-    /// A subject of `domain` (by rank, ascending: deltablast's domain sequences that NCBI's
-    /// scope gives for subjects, `domain_shown`) asks by that sequence's record.
     pub(super) fn open_for_rows(
         &self,
         database: &BlastpDatabase,
         rows: shared::RowLookups,
         ranks: impl IntoIterator<Item = usize>,
-        domain: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
     ) -> Result<()> {
         rows.open_after_prefetch(
             &database.db,
             &database.taxdb,
-            ranks.into_iter().map(|rank| {
-                let record = match domain.binary_search_by_key(&rank, |&(shown, _)| shown) {
-                    Ok(index) => Some(&*domain[index].1.record),
-                    Err(_) => self.parsed_subject(rank),
-                };
-                (self.listed.ordinals[rank], record)
-            }),
+            (ranks.into_iter()).map(|rank| (self.listed.ordinals[rank], self.parsed_subject(rank))),
             self.program,
         )
     }
@@ -4834,13 +4797,6 @@ impl ListedTitles<'_> {
             {
                 continue;
             }
-            if let Ok(index) = self
-                .ordinal_taxonomy
-                .binary_search_by_key(&rank, |&(shown, _)| shown)
-            {
-                taxonomy[rank] = self.ordinal_taxonomy[index].1.clone();
-                continue;
-            }
             taxonomy[rank] = match self.parsed_subject(rank) {
                 Some(subject) => TabularTaxonomy::of_deflines(subject.deflines()),
                 None => {
@@ -4939,31 +4895,6 @@ impl ListedTitles<'_> {
         .enter(crate::report::db_subject::FormatAnswers::FIRST, parsed);
     }
 
-    /// deltablast's `-show_domain_hits`: the domain sequences without parsed Seq-ids `shown` (by
-    /// rank, `domain_shown`) in the places of their subjects among the listed titles: the stored
-    /// title and source that every writer reads by rank (`shown`, `sources`;
-    /// `report_prep::shown_of`, `tabular_subject_ids`, `stitles`) and the taxonomy
-    /// (`tabular_taxonomy`). Their letters and lengths are `report_prep::HeldLetters`'.
-    pub(super) fn show_ordinals(&mut self, shown: &[(usize, OrdinalShown)]) {
-        let ranks = self.listed.ordinals.len();
-        for (rank, sequence) in shown {
-            let title = &sequence.title;
-            match &mut self.shown {
-                ListedShown::Records(records) => records[*rank].title.clone_from(&title.title),
-                ListedShown::Lean(titles) => titles[*rank] = SubjectTitle::from(&title.title[..]),
-            }
-            self.replaced_title_bytes[*rank] = title.replaced_bytes;
-            if !self.sources.is_empty() {
-                self.sources[*rank] = Default::default();
-            }
-            shared::keep_source(&mut self.sources, *rank, ranks, title.source.clone());
-        }
-        self.ordinal_taxonomy = shown
-            .iter()
-            .map(|(rank, sequence)| (*rank, sequence.taxonomy.clone()))
-            .collect();
-    }
-
     /// Whether a listed subject is a copy of a record that an earlier one is too
     /// (`shared::is_later_copy`).
     pub(super) fn holds_later_copies(&self) -> bool {
@@ -5015,10 +4946,7 @@ impl ListedTitles<'_> {
         hit_lists: &[Option<BlastpHitList>],
         fetched: bool,
         reads: crate::report::db_subject::BioseqReads,
-        (loads, domain): (
-            &HitLoads,
-            &[(usize, crate::report::shown_bioseq::ShownBioseq)],
-        ),
+        loads: &HitLoads,
         (words, holder_tables, writers): (
             crate::report::tabular::PrintedIds,
             shared::HolderTables,
@@ -5098,10 +5026,6 @@ impl ListedTitles<'_> {
                     if let Some((Some(first), _)) = refused_before {
                         return Err(refuse_shown(first));
                     }
-                    let domain_record = domain
-                        .binary_search_by_key(&rank, |&(shown, _)| shown)
-                        .ok()
-                        .map(|index| &domain[index].1);
                     // The record in each scope whose reports read it (`HitLoads::record_scopes`:
                     // the call's one where its reports are of one scope), with its checks there.
                     let mut first = None;
@@ -5110,7 +5034,6 @@ impl ListedTitles<'_> {
                         // database's loader (`ScopeLoads::load_seen`).
                         let (load, seen_by_scope) = scope_loads.load_seen(rank, finds.every);
                         let shown = match &holders {
-                            _ if domain_record.is_some() => domain_record.cloned(),
                             _ if refused_before.is_some() => None,
                             Some(holders) => self.shown_record(
                                 holders,

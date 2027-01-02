@@ -264,13 +264,6 @@ impl KeptSearched {
         self.0.is_empty()
     }
 
-    /// The set of `pairs` (query index, subject index), in any order.
-    pub fn of(mut pairs: Vec<(u32, u32)>) -> Self {
-        pairs.sort_unstable();
-        pairs.dedup();
-        Self(pairs)
-    }
-
     /// Whether the remap keeps the pair of query `query` and subject `subject` at the searched
     /// coordinates.
     #[inline]

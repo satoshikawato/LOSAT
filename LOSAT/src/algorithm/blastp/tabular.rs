@@ -30,7 +30,7 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::config::ScoringMatrix;
 use crate::report::db_subject::ParsedSubject;
 use crate::report::pairwise::PairwiseHit;
-use crate::report::query_bioseq::{CaughtLengthRead, DomainLoads, HeldBioseq, PrefetchBefore};
+use crate::report::query_bioseq::CaughtLengthRead;
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::tabular::{
     coverage_percent, subject_covered_length, DeflineIds, QueryCoveragePerHsp, SubjectLookup,
@@ -164,17 +164,8 @@ pub(super) enum TabularSubjects<'a> {
         /// `-show_domain_hits` first, in a `-db` report or a domain section), which the rows that
         /// read nothing else of that subject show as `slen` (`TabularSpec::light_length`): after
         /// the `catch` where its load throws (`CaughtLengthRead::thrown`), where its handle is empty
-        /// (`CaughtLengthRead::given`), else where the scope of the report's batch holds nothing
-        /// for it (`CaughtLengthRead::light`).
+        /// (`CaughtLengthRead::given`).
         caught: &'a dyn CaughtLengthRead,
-        /// The prefetch of `-db` that runs in the batch's scope before the report besides its own
-        /// (`PrefetchBefore`: a domain section's of deltablast's `-show_domain_hits`).
-        before: PrefetchBefore,
-        /// The `-db` Bioseqs that the prefetch of the batch's domain results loads in its scope
-        /// before a `-db` report of deltablast's `-show_domain_hits` with one round, by the
-        /// Seq-ids that it asks (`DomainLoads`), which a row that reads a subject's length alone
-        /// takes in place of `before` (`PrefetchBefore::Domain`); `None` otherwise.
-        domain_loads: Option<&'a DomainLoads>,
         /// The queries whose Bioseqs NCBI's scope finds for reported sequences, by the call's
         /// query and the ordinal id (`report::query_bioseq`): such a row shows the query's
         /// (`TabularSubjects::values_for`).
@@ -307,18 +298,6 @@ impl SubjectValues<'_> {
     }
 }
 
-/// How the rows of a call read `slen` of a database sequence without its Bioseq, the same for
-/// every subject of the call ([`TabularSubjects::light_length`]).
-#[derive(Clone, Copy)]
-struct LightLength {
-    /// The rows read the length alone (`TabularSpec::light_length`).
-    alone: bool,
-    /// Such rows' scope also has a domain database whose loader is asked
-    /// (`CaughtLengthRead::has_domain`): only then does a row ask what the scope holds
-    /// (`CaughtLengthRead::light`); without one, it shows the length that the report reads.
-    domain: bool,
-}
-
 impl<'a> TabularSubjects<'a> {
     /// psiblast `-phi_pattern`: these subjects as the reports of the call's query `query`'s
     /// `results` pattern occurrences show them, each occurrence a result of its own
@@ -365,8 +344,6 @@ impl<'a> TabularSubjects<'a> {
                 taxonomy,
                 loads,
                 caught,
-                before,
-                domain_loads,
                 seen,
                 held,
                 rows_query: _,
@@ -384,8 +361,6 @@ impl<'a> TabularSubjects<'a> {
                     taxonomy,
                     loads,
                     caught,
-                    before,
-                    domain_loads,
                     seen: occurrences.numbered_from(0),
                     held,
                     // Every occurrence is the call's query's.
@@ -461,17 +436,6 @@ impl<'a> TabularSubjects<'a> {
         }
     }
 
-    /// [`LightLength`] of the rows of `spec`, the same for every subject of the call: asked once
-    /// per call, not per reported subject.
-    fn light_length(&self, spec: &TabularSpec) -> LightLength {
-        let alone = spec.light_length();
-        LightLength {
-            alone,
-            domain: alone
-                && matches!(self, TabularSubjects::Database { caught, .. } if caught.has_domain()),
-        }
-    }
-
     /// `values` of subject `s_idx` in the report of the rows' query `q_idx`: the values of the
     /// record that the reports of that query's batch write for it (`pair_record`): a query
     /// Bioseq's, a holder's (`holder_values`) or its own.
@@ -482,7 +446,7 @@ impl<'a> TabularSubjects<'a> {
         spec: &TabularSpec,
         program: &str,
         iteration: Option<u32>,
-        light: LightLength,
+        light: bool,
     ) -> Result<SubjectValues<'a>> {
         let holder = match self.pair_record(q_idx, s_idx) {
             PairRecord::Found(bioseq) => {
@@ -564,7 +528,7 @@ impl<'a> TabularSubjects<'a> {
         spec: &TabularSpec,
         program: &str,
         iteration: Option<u32>,
-        light: LightLength,
+        light: bool,
     ) -> Result<SubjectValues<'a>> {
         let needs = spec.needs();
         let shows_length = spec.has(TabularField::SubjectLength);
@@ -661,8 +625,6 @@ impl<'a> TabularSubjects<'a> {
                 taxonomy,
                 loads,
                 caught,
-                before,
-                domain_loads,
                 ..
             } => {
                 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
@@ -694,7 +656,7 @@ impl<'a> TabularSubjects<'a> {
                     // Only a row that reads nothing else of the subject prints its length
                     // (`TabularSpec::light_length`; the others print 0, the `catch`'s), so the
                     // domain database is asked for those rows alone.
-                    let slen = match (light.alone, section) {
+                    let slen = match (light, section) {
                         (false, _) => 0,
                         (true, true) => length(s_idx),
                         (true, false) => caught.thrown(subject, length(s_idx), program)?,
@@ -708,14 +670,11 @@ impl<'a> TabularSubjects<'a> {
                 }
                 let ordinal = ordinals.get(s_idx).copied().unwrap_or_default();
                 let oid = || oids.oid(ordinal);
-                // The sequence's own, whatever the scope has for its id.
-                let held = |_: &dyn Fn() -> Cow<'a, crate::seqid::ParsedSeqId>| HeldBioseq::Loaded;
                 if let Some((own, holder)) = holder {
                     let read = ParsedLength {
                         own,
                         light,
                         caught,
-                        held: &held,
                     };
                     return holder_values(holder, read, oid(), spec, program);
                 }
@@ -749,7 +708,6 @@ impl<'a> TabularSubjects<'a> {
                             own: length,
                             light,
                             caught,
-                            held: &held,
                         },
                         oid(),
                         spec,
@@ -765,25 +723,7 @@ impl<'a> TabularSubjects<'a> {
                         gi: 0,
                         all_ids: Vec::new(),
                         titles: Some(vec![titles.get(s_idx).map_or(&[][..], |title| title)]),
-                        // `GetSequenceLength`'s by the Seq-align id `gnl|BL_ORD_ID|<OID>` in a row
-                        // that reads nothing else of the subject: as for a sequence with parsed
-                        // Seq-ids (`CaughtLengthRead::light`, asked only where the scope has a
-                        // domain database, `LightLength::domain`), the domain database's loader
-                        // answering by its own OID of that number, kept or not.
-                        length: if light.domain {
-                            caught.light(
-                                &|| {
-                                    Cow::Owned(crate::algorithm::common::database::bl_ord_id(
-                                        oid().get(),
-                                    ))
-                                },
-                                length,
-                                &held,
-                                program,
-                            )?
-                        } else {
-                            length
-                        },
+                        length,
                         taxonomy,
                         failed: found.is_none().then(|| {
                             let [full, accession] =
@@ -813,7 +753,7 @@ impl<'a> TabularSubjects<'a> {
 #[inline(never)]
 fn holder_values<'a>(
     holder: &'a ParsedSubject,
-    length: ParsedLength<'_, 'a>,
+    length: ParsedLength<'_>,
     oid: crate::seqdb::Oid,
     spec: &TabularSpec,
     program: &str,
@@ -848,7 +788,7 @@ fn parsed_values<'a>(
     subject: &'a ParsedSubject,
     ids: Option<[Cow<'a, [u8]>; 3]>,
     taxonomy: Cow<'a, TabularTaxonomy>,
-    length: ParsedLength<'_, 'a>,
+    length: ParsedLength<'_>,
     oid: crate::seqdb::Oid,
     spec: &TabularSpec,
     program: &str,
@@ -888,36 +828,24 @@ fn parsed_values<'a>(
 
 /// How a row reads `slen` of a database sequence with parsed Seq-ids ([`parsed_values`]).
 #[derive(Clone, Copy)]
-struct ParsedLength<'r, 'a> {
+struct ParsedLength<'r> {
     /// The length of the record in the sequence's place (its own, or its holder's).
     own: usize,
-    light: LightLength,
+    light: bool,
     caught: &'r dyn CaughtLengthRead,
-    /// What the scope of the report's batch holds of the sequence by its Seq-align id
-    /// (`HeldBioseq::of`), asked only where the scope has a domain database.
-    held: &'r dyn Fn(&dyn Fn() -> Cow<'a, crate::seqid::ParsedSeqId>) -> HeldBioseq,
 }
 
-impl<'a> ParsedLength<'_, 'a> {
+impl ParsedLength<'_> {
     /// `GetSequenceLength`'s, by the Seq-align id, of the sequence whose record in its place is
     /// `subject`: that of a subject whose Bioseq NCBI's scope never holds, whatever a prefetch or a
     /// PSSM asked before, as its load throws (no load in a row that reads nothing else of it, so
     /// no throw recorded) or gives an empty handle (`ParsedSubject::empty_handle`), in a row that
     /// reads nothing else of it, is the loaders', the domain database's first
-    /// (`CaughtLengthRead::given`); that of another subject
-    /// in such a row, the Bioseq's that the scope of the report's batch holds, else the domain
-    /// database's first (`CaughtLengthRead::light`, where the scope has one:
-    /// `LightLength::domain`; else the length that the report reads). 0 where no field shows it.
-    fn of(self, subject: &'a ParsedSubject, spec: &TabularSpec, program: &str) -> Result<usize> {
-        if self.light.alone && (subject.throw_keeps_length() || subject.empty_handle()) {
+    /// (`CaughtLengthRead::given`); that of another subject is the length that the report reads.
+    /// 0 where no field shows it.
+    fn of(self, subject: &ParsedSubject, spec: &TabularSpec, program: &str) -> Result<usize> {
+        if self.light && (subject.throw_keeps_length() || subject.empty_handle()) {
             Ok(self.caught.given(subject, program)?.unwrap_or(self.own))
-        } else if self.light.domain {
-            self.caught.light(
-                &|| Cow::Borrowed(subject.alignment_id()),
-                subject.read_length(self.own),
-                self.held,
-                program,
-            )
         } else if spec.has(TabularField::SubjectLength) {
             Ok(subject.read_length(self.own))
         } else {
@@ -1409,7 +1337,7 @@ fn write_tabular_rows<const RPS: bool>(
     let needs = spec.needs();
     // Which rows read their subject (`TabularSpec::subject_fetch`).
     let fetch = spec.subject_fetch(crate::blastinput::app::Program::Blastp);
-    let light = tab.subjects.light_length(spec);
+    let light = spec.light_length();
     let rows_read = if RPS {
         needs_rows(needs.rows, spec, tab.app)
     } else {

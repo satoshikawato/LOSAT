@@ -11174,9 +11174,6 @@ struct DomainResults<'a> {
     /// Seq-align id (`ListedTitles::section_shown`), where the scope has a domain loader of its
     /// own (`DeltaRun::scope_domain`); `None` where `-rpsdb` names `-db` (one loader).
     scope_next: Option<&'a database::BlastpDatabase>,
-    /// NCBI formats the section before its batch's `-db` results are prefetched (with rounds,
-    /// `deltablast_app.cpp:405-417`; with one round after them, 364-375).
-    before_prefetch: bool,
     /// Whether the section's query is in its batch's trailing joined run
     /// (`QueryBatches::dropped_run`): no later section of the batch makes the XML2 or JSON report
     /// that holds the section's result (`BlastpReports::held_report_unmade`).
@@ -11187,12 +11184,6 @@ struct DomainResults<'a> {
     /// NCBI's prefetch of the batch's domain results, which the section's reports read
     /// (`BlastpReports::batch_seq_aligns`, `BlastpReports::prefetch_limit`).
     prefetch: DomainPrefetch,
-    /// With one round, how the `-db` call of the section's query that the run reports next reads
-    /// its subjects (`HitLoads::prefetch_of_report`): its batch's prefetch, which NCBI runs in the
-    /// scope before the section (`deltablast_app.cpp:363-368`), and which a row that reads a
-    /// subject's length alone takes (`query_bioseq::PrefetchBefore`). `None` where no such call
-    /// follows the section, with rounds (`before_prefetch`) and at the section's search.
-    db_read: Option<crate::report::db_subject::ReportRead>,
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
@@ -13462,11 +13453,7 @@ fn recount_later_sets<'f, F>(
     sets: &mut [SetWrites],
     (prefetched, readers, scopes): (&report_prep::ReportedPrefetch, &[usize], &[QueryScopeSpan]),
     found_in: impl Fn(QueryScopeSpan) -> Option<F>,
-    (database, next, own_ordinals): (
-        Option<&database::BlastpDatabase>,
-        Option<&database::BlastpDatabase>,
-        &[u32],
-    ),
+    (database, own_ordinals): (Option<&database::BlastpDatabase>, &[u32]),
     phi_call: &mut Option<phi_hooks::PhiCall>,
     (query_records, args, shown_subjects): (&[FastaRecord], &ResolvedBlastpArgs, ShownSubjects<'_>),
     (rows_before, ranges, report_contexts, subjects, x_rows_pool): (
@@ -13497,7 +13484,7 @@ where
                 std::mem::take(&mut set.described),
             ),
             &ranges.query_input.placements,
-            (database, prefetched.domain.as_ref(), next, own_ordinals),
+            (database, own_ordinals),
             (&mut set.hit_lists, &mut set.engine_counts),
             phi_call.as_mut(),
             (query_records, args, shown_subjects),
@@ -14686,10 +14673,8 @@ fn search_call<'a>(
 /// sequence (`ListedTitles::joined_ask`) is the call's report's alone.
 fn call_share(
     searched: &mut SearchedCall<'_>,
-    query_records: &[FastaRecord],
     (database, xml): (&database::BlastpDatabase, bool),
     (ranges, reports): (&BlastpRanges<'_>, &BlastpReports<'_>),
-    formats: &[crate::api::local_blast::FormatOutput<'_>],
     (pass, warning): (Option<&mut std::collections::HashSet<u32>>, bool),
 ) -> Result<(bool, bool, Vec<crate::report::db_subject::PassSubject>)> {
     let Some(listed) = searched.listed_subjects.as_ref() else {
@@ -15301,9 +15286,6 @@ fn prefetch_call<'a>(
             .of_answer(set_readers[0])
             .scope_reports(scope)
     };
-    let next = reports
-        .domain_results
-        .and_then(|results| results.scope_next);
     let own_ordinals = listed_titles
         .as_ref()
         .map_or(&[][..], database::ListedTitles::ordinals);
@@ -15315,7 +15297,7 @@ fn prefetch_call<'a>(
             described,
         ),
         &ranges.query_input.placements,
-        (database, prefetched.domain.as_ref(), next, own_ordinals),
+        (database, own_ordinals),
         (&mut hit_lists, &mut engine_counts),
         phi_call.as_mut(),
         (query_records, args, shown_subjects),
@@ -15348,7 +15330,7 @@ fn prefetch_call<'a>(
             &mut set_writes,
             (&prefetched, &set_readers[1..], &set_scopes[1..]),
             found_in,
-            (database, next, own_ordinals),
+            (database, own_ordinals),
             &mut phi_call,
             (query_records, args, shown_subjects),
             (&rows_before, ranges, report_contexts, subjects, x_rows_pool),
@@ -15549,14 +15531,6 @@ fn prefetch_call<'a>(
                 held.format(index)
                     .add(loads.chain(reads.pssm_reads(queries, false)));
             }
-        }
-    }
-    // deltablast's `-show_domain_hits`: the domain sequences without parsed Seq-ids that NCBI's
-    // scope shows for subjects without them (`ListedTitles::show_ordinals`), in their places of
-    // the titles that every writer reads, before any reads them.
-    if let (Some(titles), Some(domain)) = (listed_titles.as_mut(), prefetched.domain.as_ref()) {
-        if !domain.ordinals().is_empty() {
-            titles.show_ordinals(domain.ordinals());
         }
     }
     // The formats of each record set (all of them with one set).

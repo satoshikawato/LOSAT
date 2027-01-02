@@ -3693,16 +3693,6 @@ impl QueryScopes {
         QueryFinds::Keys(&self.finished[after.saturating_sub(1)])
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
-    /// The scope of the batch of the searched query `query` alone, which NCBI's formatter of
-    /// outfmt 13 to 16 keeps (it empties its scope after each batch, `ResetScopeHistory`): `of_query`
-    /// of a scope of one batch, and with the run's span the batch's keys of `with_batch_keys`
-    /// (`of_query` without them).
-    pub(crate) fn of_query_batch(&self, query: usize) -> crate::seqid::relation::QueryFinds<'_> {
-        self.batch_keys_of(query)
-            .unwrap_or_else(|| self.of_query(query))
-    }
-
     /// The keys of the batch of the searched query `query` that the batches keep
     /// (`with_batch_keys`): the scope of that batch alone. `None` where they keep none.
     pub(crate) fn batch_keys_of(
@@ -4544,19 +4534,6 @@ impl QueryBatches {
         self.start_of(query).1..end
     }
 
-    /// The input records of the batch of the searched query `query` (those that NCBI's reader
-    /// adds to the scope with it, `searched_span`'s batch).
-    pub(crate) fn input_span(&self, query: usize) -> std::ops::Range<usize> {
-        let after = self
-            .starts
-            .partition_point(|&(_, searched)| searched <= query);
-        let end = self
-            .starts
-            .get(after)
-            .map_or(self.input_done, |&(input, _)| input);
-        self.start_of(query).0..end
-    }
-
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2363-2394
     /// The first searched query of the held report whose results the result of the searched query
     /// `query` joins (the query of NCBI's `m_AccumulatedResults[0]`, the report's lead, whose
@@ -4571,19 +4548,6 @@ impl QueryBatches {
             lead -= 1;
         }
         lead
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2367-2373
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2395-2401
-    /// The searched query whose id, title and length the held report led by the searched query
-    /// `lead` (`held_lead`) shows, NCBI's `m_AccumulatedQueries[0]`: the first query of the lead's
-    /// batch whose Seq-id matches the lead's (`XmlShow::label`, else the lead itself), so the
-    /// batch's first query where that one matches (R7c3 cells `b2`/`b4`) and the lead where the
-    /// report starts in an earlier batch with the lead first there (R7c cell `k1`).
-    pub(crate) fn report_query(&self, lead: usize) -> usize {
-        QueryScopes::xml_show(self.query_scopes.as_ref(), lead)
-            .label
-            .unwrap_or(lead)
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:466-540

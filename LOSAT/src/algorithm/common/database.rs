@@ -10332,20 +10332,6 @@ impl TaxdbRun {
         crate::report::db_subject::LoadsBefore::after_calls(self.calls_before)
     }
 
-    /// The sequences whose blobs the run's record registered, by ordinal id, in order: the
-    /// sequences whose ids NCBI's BLAST database data loader may hold in `m_Ids` after the loads
-    /// recorded so far (`ScopeRecord::registered_sequences`), which the check of a batch's dropped
-    /// queries' Seq-ids at the end of the batch reads in a run of one query batch
-    /// (`query_bioseq::DroppedQueries::refuse_batch_loads`, review 37 of line RG item X7-2c, F1d):
-    /// the record of the first format's throw answer (`report::db_subject::FormatAnswers::FIRST`).
-    pub(crate) fn loaded(&self) -> Vec<u32> {
-        self.loaded
-            .of(crate::report::db_subject::FormatAnswers::FIRST)
-            .read()
-            .expect("the run's record")
-            .registered_sequences()
-    }
-
     /// The loads before a walk of the reports' loads whose first report is of the query batch
     /// `batch` ([`TaxdbRun::loads_of`]): the run's record as it is now, whose last batch's scope
     /// the reports share where it is `batch` (psiblast's rounds before of the query; `None`: the
@@ -10570,33 +10556,6 @@ impl TaxdbRun {
             return true;
         };
         looked_up.any(|taxid| taxdb.lookup(taxid, &mut Vec::new()).is_err())
-    }
-
-    /// The rejection of a load of a sequence of `db` whose lookups are `lookups` (the positive
-    /// taxids in `CSeqDBVol::x_GetTaxonomy`'s order) where it faults
-    /// ([`TaxdbRun::load_faults`]): the words of its first lookup that reads a record of the empty
-    /// `taxdb.btd` (`SeqDbError::TaxdbNullMap`, [`taxdb_error`], naming `program`), a
-    /// [`TaxonomyRefusal`] where NCBI crashes, which fails the query batch whose loads make it
-    /// ([`batch_loads_error`]); `None` where the load does not fault. The loads of deltablast's
-    /// domain database (`-rpsdb`) that NCBI's scope makes for the subjects whose Seq-align ids it
-    /// holds (`ListedTitles::domain_shown`; PD-LOSAT-NCBI-DEFECTS 1.131, review 1 of line DBID
-    /// item dlz, S3), which no walk of `-db`'s loads makes.
-    pub(crate) fn load_fault(
-        &self,
-        db: &SeqDb,
-        lookups: &[i32],
-        program: &str,
-    ) -> Option<anyhow::Error> {
-        if !self.load_faults(db, Some(lookups)) {
-            return None;
-        }
-        // `load_faults` holds only where the database opens (`prefetch_texts`).
-        let taxdb = self.check_taxdb(db)?;
-        lookups
-            .iter()
-            .filter(|&&taxid| taxid > 0)
-            .find_map(|&taxid| taxdb.lookup(taxid, &mut Vec::new()).err())
-            .map(|error| taxdb_error(error, program))
     }
 
     /// [`PrefetchTexts`] of the run, read once ([`PrefetchTexts::of`]): none without `taxdb.bti`
@@ -13414,11 +13373,6 @@ impl FailedPrefetch<'_> {
     }
 }
 
-/// The Seq-align id `gnl|BL_ORD_ID|<OID>` of a database sequence without parsed Seq-ids.
-pub(crate) fn ordinal_seqid(db: &SeqDb, ordinal: u32) -> crate::seqid::ParsedSeqId {
-    bl_ord_id(db.oid(ordinal).get())
-}
-
 /// The Seq-id `gnl|BL_ORD_ID|n`.
 pub(crate) fn bl_ord_id(n: u32) -> crate::seqid::ParsedSeqId {
     crate::seqid::ParsedSeqId::General(crate::seqid::model::Dbtag {
@@ -14816,12 +14770,6 @@ pub(crate) struct ScopeBioseq<Gets = bool> {
 }
 
 impl ScopeBioseq {
-    /// The sequence whose taxids `GetBioseqNoData` looks up (`x_GetTaxonomy`, after the filter):
-    /// `blob` but where the filter throws (review 2 of line DBID pssmread, M1).
-    pub(crate) fn taxonomy(&self) -> Option<u32> {
-        self.blob.filter(|_| !self.throws)
-    }
-
     /// The sequence whose letters the scope gives for the id (`blob` where it gets its Bioseq).
     pub(crate) fn letters(&self) -> Option<u32> {
         self.blob.filter(|_| self.bioseq)
@@ -15160,31 +15108,6 @@ pub(crate) fn loader_oid(
         ordinal,
         header,
     }))
-}
-
-/// Whether one of the ids of `header` (`GetSeqIDs`, as [`loader_keeps_header`] reads them) is of
-/// the Seq-id handle whose key is `key` (`seqid::mask_handle::mask_handle_key`; the test of
-/// each id is `seqid::relation::has_handle`): a load of that sequence registers the handle for it
-/// (`CCachedSequence::RegisterIds`).
-pub(crate) fn header_holds_handle(header: &crate::seqdb::SequenceHeader, key: &[u8]) -> bool {
-    let of = |id: &crate::seqid::ParsedSeqId| crate::seqid::relation::has_handle(id, key);
-    match header {
-        crate::seqdb::SequenceHeader::Parsed(set) => set.ids().any(of),
-        crate::seqdb::SequenceHeader::Ordinal(lines) => {
-            lines.iter().any(|line| of(&bl_ord_id(line.bl_ord_id)))
-        }
-    }
-}
-
-/// Whether one of the ids of `header` compares equal to `id` ([`holds_loader_id`]).
-pub(crate) fn header_holds_match(
-    header: &crate::seqdb::SequenceHeader,
-    id: &crate::seqid::ParsedSeqId,
-) -> bool {
-    match header {
-        crate::seqdb::SequenceHeader::Parsed(set) => holds_loader_id(set.ids(), id),
-        crate::seqdb::SequenceHeader::Ordinal(_) => false,
-    }
 }
 
 /// Whether one of `ids` compares equal to `loader_id` (`CSeq_id::Compare` gives `e_YES`).

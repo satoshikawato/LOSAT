@@ -24,8 +24,9 @@ pyo3::create_exception!(
     pyo3::exceptions::PyException,
     "A failure that LOSAT reports. The message is the command line's text for the same failure, \
      with one U+FFFD per maximal ill-formed subpart of its bytes; `message_bytes` holds the bytes \
-     and `exit_status` the command line's exit status. `diagnostics_bytes`, `output_bytes` and `reports` hold what the call wrote before the \
-     failure: its diagnostics, a tool's standard output, and the reports of `Search.run`. \
+     and `exit_status` the command line's exit status. `diagnostics_bytes`, `output_bytes` and \
+     `reports` hold what the call wrote before the failure: its diagnostics, a tool's standard \
+     output, and the reports of `Search.run`. \
      `query_messages` holds the search messages of the queries that `Search.run`, or the failing \
      step of `Search.batches`, had given before it, and `bytes_written` how many bytes of the \
      report the object of `Search.run_into` had taken."

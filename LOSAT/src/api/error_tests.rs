@@ -24,6 +24,8 @@ fn the_message_of_an_error_is_its_bytes_and_its_text_a_view_of_them() {
         Error::Argv(String::from("x").into()),
         Error::Argv(b"x".to_vec().into())
     );
+    // Borrowed bytes too, as the `Vec<u8>` of v0.2.0 was made.
+    assert_eq!(Error::Argv(b"x".into()), Error::Argv(b"x"[..].into()));
     // A tool's diagnostics lose their last line feeds only.
     assert_eq!(
         Error::written(b"a\n\xE9\n\n".to_vec(), 2),

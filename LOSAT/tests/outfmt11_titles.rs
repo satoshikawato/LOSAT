@@ -17,7 +17,7 @@
 //! - BLASTN's experimental reading and report paths (`LOSAT_X_QSTREAM=0`, `LOSAT_X_RPTSTREAM=0`)
 //!   and BLASTP's block search (`LOSAT_X_BPQBLOCK`) give the plain run's bytes;
 //! - the library API's `-subject` searches with a batch size (`examples/library_command_line`,
-//!   which reads the whole query before it searches and ends a failure with status 1) give the
+//!   which reads the whole query before it searches and ends a failure with the error's status) give the
 //!   command line's bytes where the command line meets no reader error;
 //! - `-db` without its header file, whose batch with hits NCBI fails (DECISIONS 25; the message
 //!   holds the absolute path, so no frozen row has it): a title in the batch that fails, or after
@@ -254,7 +254,7 @@ fn experimental_paths_write_the_plain_runs_bytes() {
 }
 
 /// The library API (`examples/library_command_line`, the command line's arguments through
-/// `losat::api::run`; a failure ends with status 1) reads the whole query before it searches, so
+/// `losat::api::run`; a failure ends with the error's exit status) reads the whole query before it searches, so
 /// its batches meet no reader error; where the command line meets none either, the two give the
 /// same bytes (and a failing command line a failing library run).
 #[test]

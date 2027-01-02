@@ -94,7 +94,7 @@ fn printed(program: &str, word: &str) -> String {
 fn shown(result: &Result<Commands, ArgvError>) -> String {
     match result {
         Ok(_) => "read".to_string(),
-        Err(ArgvError::Report(bytes)) => {
+        Err(ArgvError::Report(bytes, _)) => {
             let text = String::from_utf8_lossy(bytes);
             let posts = text.split_once("=\n\n").map_or(&*text, |(_, posts)| posts);
             format!("report {posts:?}")
@@ -114,7 +114,7 @@ fn the_reader_gives_ncbis_verdict_on_every_frozen_syntax_case() {
     for case in &cases {
         let result = read(case.program, &case.words);
         let ncbi = match (case.kind, &result) {
-            ("report", Err(ArgvError::Report(bytes))) => {
+            ("report", Err(ArgvError::Report(bytes, 1))) => {
                 let posts = posts(case.posts);
                 let expected = format!(
                     "{}{rule}{}",

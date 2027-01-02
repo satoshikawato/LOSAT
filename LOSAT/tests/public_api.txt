@@ -341,6 +341,10 @@ pub fn losat::api::ErrorMessage::clone(&self) -> losat::api::ErrorMessage
 impl core::cmp::Eq for losat::api::ErrorMessage
 impl core::cmp::PartialEq for losat::api::ErrorMessage
 pub fn losat::api::ErrorMessage::eq(&self, &Self) -> bool
+impl core::convert::AsRef<[u8]> for losat::api::ErrorMessage
+pub fn losat::api::ErrorMessage::as_ref(&self) -> &[u8]
+impl core::convert::From<&[u8]> for losat::api::ErrorMessage
+pub fn losat::api::ErrorMessage::from(&[u8]) -> Self
 impl core::convert::From<&str> for losat::api::ErrorMessage
 pub fn losat::api::ErrorMessage::from(&str) -> Self
 impl core::convert::From<alloc::string::String> for losat::api::ErrorMessage
@@ -354,6 +358,8 @@ pub fn losat::api::ErrorMessage::fmt(&self, &mut core::fmt::Formatter<'_>) -> co
 impl core::ops::deref::Deref for losat::api::ErrorMessage
 pub type losat::api::ErrorMessage::Target = [u8]
 pub fn losat::api::ErrorMessage::deref(&self) -> &[u8]
+impl<const N: usize> core::convert::From<&[u8; N]> for losat::api::ErrorMessage
+pub fn losat::api::ErrorMessage::from(&[u8; N]) -> Self
 impl core::marker::Freeze for losat::api::ErrorMessage
 impl core::marker::Send for losat::api::ErrorMessage
 impl core::marker::Sync for losat::api::ErrorMessage

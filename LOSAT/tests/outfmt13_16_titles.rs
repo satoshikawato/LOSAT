@@ -462,7 +462,7 @@ fn the_title_before_a_last_batch_without_letters_is_not_refused() {
 }
 
 /// The library API (`examples/library_command_line`, the command line's arguments through
-/// `losat::api::run`; a failure ends with status 1) reads the whole query before it searches, so
+/// `losat::api::run`; a failure ends with the error's exit status) reads the whole query before it searches, so
 /// its batches meet no reader error; a last batch without letters stops it as it stops the
 /// command line. Its refusals look at the same reports and come where the command line's do
 /// (`refused_where_made`).
@@ -517,7 +517,7 @@ fn the_library_refuses_only_the_titles_that_ncbi_would_write_before_the_first_by
                 &what("lastempty"),
                 &library(&lastempty, &base, outfmt),
                 outfmt,
-                1,
+                3,
                 NO_DATA,
                 1,
             );
@@ -526,7 +526,7 @@ fn the_library_refuses_only_the_titles_that_ncbi_would_write_before_the_first_by
             let command_line = search(program, &noletters, &base, &[], "1");
             let command_line = run(command_line, outfmt, &dir);
             let stopped = library(&noletters, &base, outfmt);
-            not_refused(&what("noletters"), &stopped, outfmt, 1, NO_DATA, 0);
+            not_refused(&what("noletters"), &stopped, outfmt, 3, NO_DATA, 0);
             assert!(!stopped.stdout.is_empty(), "{}", what("noletters"));
             assert_eq!(
                 String::from_utf8_lossy(&stopped.stdout),

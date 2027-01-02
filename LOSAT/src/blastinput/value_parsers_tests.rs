@@ -11,7 +11,7 @@ fn each_constraint_reads_the_value_with_its_own_conversion() {
         crate::cli::try_parse_from(argv)
     };
     let illegal = |program: &str, name: &str, value: &str| match read(program, name, value) {
-        Err(crate::cli::ArgvError::Report(stderr)) => {
+        Err(crate::cli::ArgvError::Report(stderr, 1)) => {
             String::from_utf8_lossy(&stderr).contains("Illegal value")
         }
         _ => false,

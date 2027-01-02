@@ -14,7 +14,8 @@
 //! `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`,
 //! `blastdb_aliastool`, `blastdbcheck`, `blast_formatter` and `rpsbproc` go to their functions,
 //! with the standard streams of this process (the tools' fixture tests, `tests/masker_fixtures.rs`
-//! among them). A failure ends with status 1, whatever the command line's status for it.
+//! among them). A failure ends with the command line's status for it
+//! (`Error::exit_status`), but for a call of LOSAT Web's form (below), whose failure ends with 1.
 //!
 //! A test-only use of the example (`tests/multi_format_diff.py`): `-outfmt` may be given several
 //! times, each value one `(outfmt, writer)` of one `run` call, so that the formats of a call can be
@@ -81,7 +82,7 @@ fn main() -> ExitCode {
             if !message.is_empty() && !message.ends_with(b"\n") {
                 let _ = stderr.write_all(b"\n");
             }
-            // The command line's exit status, in the 8 bits of one.
+            // The error's exit status, in the 8 bits of one.
             ExitCode::from(status as u8)
         }
     }

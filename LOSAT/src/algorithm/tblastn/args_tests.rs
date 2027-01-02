@@ -26,7 +26,7 @@ fn tblastn_genetic_codes_are_read_as_ncbi_reads_them() {
 
 /// The posts of an argument error's report (`ArgvError::Report`): what follows NCBI's line of `=`.
 fn posts_of(error: crate::cli::ArgvError) -> String {
-    let crate::cli::ArgvError::Report(bytes) = error else {
+    let crate::cli::ArgvError::Report(bytes, 1) = error else {
         panic!("not a report: {error:?}");
     };
     let text = String::from_utf8(bytes).unwrap();

@@ -289,6 +289,31 @@ fn a_file_that_is_not_a_strategy_is_the_command_lines_error() {
         matches!(&error, Error::Input(message) if String::from_utf8_lossy(message).contains("Failed to read search strategy")),
         "{error:?}"
     );
+    assert_eq!(error.exit_status(), 1, "NCBI's options error");
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247
+// A strategy that ends after its header ends the command line's run well and without a word
+// (`CATCH_ALL`'s end of a `CEofException`). The library has no strategy to give: its own refusal,
+// with a text and the exit status 1, never an error that reads as a success.
+#[test]
+fn a_strategy_that_ends_after_its_header_is_the_librarys_refusal() {
+    let header = b"Blast4-request ::= ";
+    let file = std::env::temp_dir().join(format!("losat_header_only_{}", std::process::id()));
+    std::fs::write(&file, header).unwrap();
+    let command = std::process::Command::new(env!("CARGO_BIN_EXE_losat"))
+        .args(["blastp", "-import_search_strategy"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&file);
+    assert_eq!(command.status.code(), Some(0), "{command:?}");
+    assert!(command.stderr.is_empty(), "{command:?}");
+    let search = validate(Program::Blastp, &[]).unwrap();
+    let error = search.read_strategy(header).unwrap_err();
+    let refusal = "the search strategy ends before its first value";
+    assert_eq!(error, Error::Input(refusal.into()));
+    assert_eq!(error.exit_status(), 1);
 }
 
 #[test]
@@ -302,13 +327,19 @@ fn a_strategy_belongs_to_the_search_that_read_it() {
         error.to_string_lossy().contains("read for another search"),
         "{error}"
     );
+    assert_eq!(
+        error.exit_status(),
+        1,
+        "a refusal that only the library makes"
+    );
 }
 
 /// The errors of the arguments that a run of an import reads before its database arguments come in
 /// the command line's order, after the import's warnings: `-query_loc`'s, the `-out` file's
 /// (`run_to_file`; the run makes the file before the formats are read, so an error of `-query_loc`
 /// leaves none), the value of `-outfmt`, and the index arguments' after the formatting handler's
-/// warnings. The call's diagnostics and its error are the command line's standard error. Only a
+/// warnings. The call's diagnostics and its error are the command line's standard error, and the
+/// error has the command line's exit status. Only a
 /// value of `-outfmt` that does not parse is an error of the argv.
 #[test]
 fn an_error_of_the_arguments_comes_in_the_command_lines_order() {
@@ -354,10 +385,13 @@ fn an_error_of_the_arguments_comes_in_the_command_lines_order() {
         };
         let same_report = file == expected && (out.is_some() || report == frozen(&row.out));
         let argv_error = matches!(error, Error::Argv(_)) == (row.rc == "255");
-        if diagnostics != frozen(&row.err) || !same_report || !argv_error {
+        let same_status = error.exit_status().to_string() == row.rc;
+        if diagnostics != frozen(&row.err) || !same_report || !argv_error || !same_status {
             failed.push(format!(
-                "{} {error:?}: file {file:?}, report {} bytes, {:?}",
+                "{} {error:?}: status {} for {}, file {file:?}, report {} bytes, {:?}",
                 row.name,
+                error.exit_status(),
+                row.rc,
                 report.len(),
                 String::from_utf8_lossy(&diagnostics)
             ));

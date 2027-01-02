@@ -224,8 +224,8 @@ pub enum ArgvError {
     Printed(String),
     /// NCBI's report of an argument error (the usage, the line of `=` and the posts), or the top
     /// level's error: the bytes that the command line writes to its standard error, as without a
-    /// `-logfile` (exit status 1; the top level's 2).
-    Report(Vec<u8>),
+    /// `-logfile`, and the exit status with which it ends (1; the top level's 2).
+    Report(Vec<u8>, i32),
     /// LOSAT's refusal: its text, which the command line writes after `Error: ` (exit status 1).
     Refused(String),
 }
@@ -235,7 +235,7 @@ impl ArgvError {
     pub(crate) fn exit_status(&self) -> i32 {
         match self {
             ArgvError::Printed(_) => 0,
-            ArgvError::Report(_) => 1,
+            ArgvError::Report(_, status) => *status,
             ArgvError::Refused(_) => super::REFUSAL_STATUS,
         }
     }
@@ -245,7 +245,7 @@ impl std::fmt::Display for ArgvError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ArgvError::Printed(text) | ArgvError::Refused(text) => f.write_str(text),
-            ArgvError::Report(bytes) => f.write_str(&String::from_utf8_lossy(bytes)),
+            ArgvError::Report(bytes, _) => f.write_str(&String::from_utf8_lossy(bytes)),
         }
     }
 }
@@ -295,7 +295,7 @@ pub(crate) fn read_argv(
     let Some(tool) = argv.get(1).and_then(|word| word.to_str()).and_then(tool) else {
         let top_level = super::top_level(argv);
         return Err(match top_level.error {
-            true => ArgvError::Report(top_level.text.into_bytes()),
+            true => ArgvError::Report(top_level.text.into_bytes(), top_level.status),
             false => ArgvError::Printed(top_level.text),
         });
     };
@@ -348,9 +348,9 @@ pub(crate) fn read_argv(
             ))
         }
         // `out` is memory, whose write does not fail (`ReadEnd::WriteFailed`).
-        Err(ReadEnd::Exit(_) | ReadEnd::WriteFailed(_)) => {
+        Err(ReadEnd::Exit(status) | ReadEnd::WriteFailed(status)) => {
             drop(diag);
-            return Err(ArgvError::Report(stderr));
+            return Err(ArgvError::Report(stderr, status));
         }
         Err(ReadEnd::Refused(reason)) => return Err(ArgvError::Refused(reason)),
     };

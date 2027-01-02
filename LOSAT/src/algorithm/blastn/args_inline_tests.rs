@@ -39,7 +39,7 @@ fn task_takes_ncbis_tasks_and_the_help_names_them() {
         let argv = [
             "losat", "blastn", "-query", "q.fa", "-subject", "s.fa", "-task", other,
         ];
-        let Err(crate::cli::ArgvError::Report(bytes)) = crate::cli::try_parse_from(argv) else {
+        let Err(crate::cli::ArgvError::Report(bytes, 1)) = crate::cli::try_parse_from(argv) else {
             panic!("{other}: not NCBI's argument error");
         };
         let text = String::from_utf8(bytes).unwrap();

@@ -103,8 +103,8 @@ pub enum Error {
 /// The message of an [`Error`], and the exit status of the `losat` command for the same failure.
 ///
 /// It reads as its bytes (`Deref` to `[u8]`; `Vec::from` takes them), and is made from text or
-/// bytes with `into`, with the exit status 1 of LOSAT's own refusals. Two messages are equal where
-/// their bytes are: the exit status is not compared.
+/// bytes, owned or borrowed, with `into`, with the exit status 1 of LOSAT's own refusals. Two
+/// messages are equal where their bytes are: the exit status is not compared.
 #[derive(Clone)]
 pub struct ErrorMessage {
     bytes: Vec<u8>,
@@ -116,12 +116,29 @@ impl ErrorMessage {
     pub(crate) fn of_run(bytes: Vec<u8>, exit_status: i32) -> Self {
         Self { bytes, exit_status }
     }
+
+    /// The exit status (`Error::exit_status`).
+    pub(crate) fn exit_status(&self) -> i32 {
+        self.exit_status
+    }
 }
 
 impl From<Vec<u8>> for ErrorMessage {
     /// LOSAT's own refusal, exit status 1 (`cli::exit_status`).
     fn from(bytes: Vec<u8>) -> Self {
         Self::of_run(bytes, crate::cli::REFUSAL_STATUS)
+    }
+}
+
+impl From<&[u8]> for ErrorMessage {
+    fn from(bytes: &[u8]) -> Self {
+        bytes.to_vec().into()
+    }
+}
+
+impl<const N: usize> From<&[u8; N]> for ErrorMessage {
+    fn from(bytes: &[u8; N]) -> Self {
+        bytes.to_vec().into()
     }
 }
 
@@ -133,7 +150,7 @@ impl From<String> for ErrorMessage {
 
 impl From<&str> for ErrorMessage {
     fn from(text: &str) -> Self {
-        text.as_bytes().to_vec().into()
+        text.as_bytes().into()
     }
 }
 
@@ -147,6 +164,12 @@ impl std::ops::Deref for ErrorMessage {
     type Target = [u8];
 
     fn deref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl AsRef<[u8]> for ErrorMessage {
+    fn as_ref(&self) -> &[u8] {
         &self.bytes
     }
 }
@@ -180,18 +203,23 @@ impl Error {
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:177-264
-    /// The exit status with which the `losat` command ends for the same failure: NCBI BLAST+'s for
-    /// a failure that NCBI BLAST+ reports (a search's: 1 the arguments or the options, 2 the
-    /// database, 3 the engine, 4 out of memory, 6 a failed write, 255 any other, such as an
-    /// `-outfmt` value out of range; a tool's own), and 1 for LOSAT's own refusals, those that
-    /// only the library makes included. An error made from text has 1.
+    /// The exit status with which the `losat` command ends for the same failure. Where NCBI BLAST+
+    /// reports the failure it is NCBI BLAST+'s: a search's is 1 for the arguments, the options or
+    /// the input sequences, 2 for the database or a configuration file that does not parse, 3 for
+    /// the engine, 4 out of memory, and 255 for any other, such as an `-outfmt` value out of
+    /// range or a `-conffile` that does not open; a tool has its own. It is 6 for output that is
+    /// not written, also where NCBI BLAST+ ends well (a message that the file of `-logfile` does
+    /// not take), and 1 for LOSAT's own refusals, those that only the library makes included. An
+    /// error made from text has 1.
     ///
-    /// It is 0 in one case, where the command does not fail: the help text that
-    /// [`validate`](super::validate) and the search calls give as an [`Error::Argv`] for `-h` and
-    /// `-help`, which the command prints. A negative value `-N` says that the command is ended by
-    /// signal N, as Python's `subprocess` reports it.
+    /// It is 0 for a help text alone, where the command does not fail: [`validate`](super::validate)
+    /// and the search calls give the text of `-h`, `-help` and `-help-full`, which the command
+    /// prints, as an [`Error::Argv`]. A search strategy that ends right after its header, with
+    /// which the command ends well without a word, is a refusal of the library's
+    /// ([`Search::read_strategy`](super::Search::read_strategy)), 1. A negative value `-N` says
+    /// that the command is ended by signal N, as Python's `subprocess` reports it.
     pub fn exit_status(&self) -> i32 {
-        self.held().exit_status
+        self.held().exit_status()
     }
 
     /// The message as text, with one U+FFFD per maximal ill-formed subpart
@@ -232,7 +260,7 @@ impl Error {
     pub(crate) fn of_argv(error: crate::cli::ArgvError) -> Self {
         let status = error.exit_status();
         match error {
-            crate::cli::ArgvError::Report(text) => Error::written_argv(text, status),
+            crate::cli::ArgvError::Report(text, _) => Error::written_argv(text, status),
             crate::cli::ArgvError::Refused(text) | crate::cli::ArgvError::Printed(text) => {
                 Error::Argv(ErrorMessage::of_run(text.into_bytes(), status))
             }

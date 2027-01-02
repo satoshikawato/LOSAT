@@ -464,7 +464,7 @@ where
                 enc: &mut *enc,
                 run,
                 params,
-                query_unloaded: params.query_dropped && !query.found,
+                query_unloaded: params.query_dropped,
                 masks,
                 scratch: &mut *scratch,
                 hits: 0,
@@ -1066,7 +1066,6 @@ where
         result: query.result,
         masks: &searches.masks,
         joins_held: true,
-        found: query.found,
     };
     // The result's report starts at the held report's end (`base`): the encoders' offsets of its
     // posts and throw, and its lines, count from there; `search` is a range of `held.report`.

@@ -1307,7 +1307,6 @@ impl Document {
                 result,
                 masks: &q_masks,
                 joins_held: false,
-                found: false,
             };
 
             self.head.report_data()?;
@@ -1469,7 +1468,6 @@ impl Document {
                 result: ResultSet::Searched,
                 masks: &[],
                 joins_held: false,
-                found: false,
             };
             self.head.report_data()?;
             self.buf.clear();
@@ -1675,7 +1673,6 @@ fn write_held(
         result,
         masks: &masks,
         joins_held,
-        found: false,
     };
     let mut hit_posts = HitPosts::default();
     // The parts of the report written so far (`HitSink::drain`).

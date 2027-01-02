@@ -261,7 +261,6 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
             ),
             masks: xml.masks.get(q_idx).map_or(&[], Vec::as_slice),
             joins_held: show.joins_held,
-            found: false,
         };
         let hit_list = hit_lists.get(q_idx).and_then(Option::as_ref);
         let start = buf.len();

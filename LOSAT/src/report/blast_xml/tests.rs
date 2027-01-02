@@ -168,7 +168,6 @@ fn write_hits(writer: &mut BlastXmlWriter, matrix: &FormattingMatrix, out: &mut 
         result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
-        found: false,
     };
     writer.query(&run, &first, out, |_| Ok(())).unwrap();
     let second = XmlQuery {
@@ -180,7 +179,6 @@ fn write_hits(writer: &mut BlastXmlWriter, matrix: &FormattingMatrix, out: &mut 
         result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
-        found: false,
     };
     writer
         .query(&run, &second, out, |sink| {
@@ -270,7 +268,6 @@ fn a_later_call_continues_the_document() {
         result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
-        found: false,
     };
     writer.query(&run, &query, &mut out, |_| Ok(())).unwrap();
     let text = String::from_utf8(out.clone()).unwrap();
@@ -302,7 +299,6 @@ fn blastn_parameters_and_the_statistics_without_a_valid_context() {
         result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
-        found: false,
     };
     writer.query(&run, &query, &mut out, |_| Ok(())).unwrap();
     let text = String::from_utf8(out).unwrap();
@@ -330,7 +326,6 @@ fn a_db_len_of_minus_two_to_the_63_is_written_as_its_digits() {
         result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
-        found: false,
     };
     BlastXmlWriter::new(0)
         .query(&run, &query, &mut out, |_| Ok(()))
@@ -562,7 +557,6 @@ fn a_header_exception_comes_back_after_its_posts() {
         result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
-        found: false,
     };
     let mut writer = BlastXmlWriter::new(0);
     let mut out = Vec::new();
@@ -641,7 +635,6 @@ fn the_posts_of_a_cross_program_run_name_the_running_application() {
         result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
-        found: false,
     };
     let mut writer = BlastXmlWriter::new(0);
     let mut out = Vec::new();
@@ -719,7 +712,6 @@ fn a_hit_whose_lookup_throws_is_ncbis_catch() {
         result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
-        found: false,
     };
     let mut writer = BlastXmlWriter::new(1);
     let mut out = Vec::new();
@@ -830,7 +822,6 @@ fn long_hit_document(len: SubjectPos, hit_from: SubjectPos) -> String {
         result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
-        found: false,
     };
     let mut out = Vec::new();
     let mut writer = BlastXmlWriter::new(0);
@@ -914,7 +905,6 @@ fn a_phi_pattern_follows_the_filter_in_the_parameters() {
         result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
-        found: false,
     };
     let mut out = Vec::new();
     let mut writer = BlastXmlWriter::new(0);
@@ -992,7 +982,6 @@ fn hits_document5(
             result: ResultSet::Searched,
             masks: &[],
             joins_held: false,
-            found: false,
         };
         writer
             .query(&run, &query, &mut out, |sink| {

@@ -403,7 +403,6 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
             result: crate::report::blast_xml::ResultSet::of_batch(run.searched[q_idx]),
             masks: &masks,
             joins_held: show.joins_held,
-            found: false,
         };
         // What NCBI posts where it loads the subject of each `Hit` (`HitPosts`): the texts of the
         // subjects that the query's report reads one by one (`QueryWarnings::subject_read`) and

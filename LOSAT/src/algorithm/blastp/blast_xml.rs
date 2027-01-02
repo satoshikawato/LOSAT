@@ -281,7 +281,7 @@ fn write_documents<W: StructuredXml>(
         )
         .context("the earlier query that a result shows is not among the run's searched queries")?;
         let text = if drops {
-            dropped_text(before, record, &[], true)
+            dropped_text(record, &[], true)
         } else {
             names::query_text(
                 program,
@@ -437,7 +437,6 @@ fn write_documents<W: StructuredXml>(
             result: crate::report::blast_xml::ResultSet::of_batch(xml.searched[q_idx]),
             masks: &xml.masks[q_idx],
             joins_held: show.joins_held || xml.follows_query,
-            found: false,
         };
         // What NCBI posts where it loads the subject of each `Hit` (`HitPosts`): the texts of the
         // subjects that the query's report reads one by one (`QueryWarnings::subject_read`) and

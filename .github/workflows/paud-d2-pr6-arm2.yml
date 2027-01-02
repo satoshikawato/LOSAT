@@ -1,0 +1,65 @@
+name: PAUD-D2 diagonal cells on arm64
+on:
+  push:
+    branches: ['bench/paud-d2-pr6-arm2']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with: {toolchain: 1.92.0, components: clippy}
+      - run: cd LOSAT && cargo clippy --locked --lib --bins --all-features -- -D warnings
+      - run: cd LOSAT && cargo test --locked --lib -- diag_cells x_pair_seed x_dc x_diag
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arm: base, sha: 729a755c9d3b8dc829cd2910edeefdbbae126c05}
+          - {arm: scalar, sha: 036b46769d3c72c66f7522b62a974b6a2431eccd}
+          - {arm: neon, sha: ed2ce9b65c2446590ea0a9d1008788a4f0568310}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with: {toolchain: 1.92.0}
+      - run: git fetch -q --depth=1 origin ${{ matrix.sha }} && git checkout -q -f FETCH_HEAD && git log -1 --format=%H
+      - run: cd LOSAT && cargo build --release --locked --bin losat
+      - run: mkdir out && cp LOSAT/target/release/losat out/losat-${{ matrix.arm }} && sha256sum out/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: {name: 'bin-${{ matrix.arm }}', path: out/, retention-days: 7}
+  run:
+    needs: [build]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {part: w7, rounds: 9}
+          - {part: gen, rounds: 9}
+          - {part: blastn, rounds: 5}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false, sparse-checkout: bench/arm}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: {path: art}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: {name: work, path: art/work, run-id: 52539993254, github-token: '${{ github.token }}'}
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -q && sudo apt-get install -yq time "linux-tools-$(uname -r)"
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          chmod +x art/bin-*/losat-*; mkdir res; lscpu | tee res/cpu.txt
+          python3 -u bench/arm/diag.py art/work res ${{ matrix.part }} ${{ matrix.rounds }} art/bin-base/losat-base art/bin-scalar/losat-scalar art/bin-neon/losat-neon | tee res/log.txt
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: {name: 'res-${{ matrix.part }}', path: res/, retention-days: 30}

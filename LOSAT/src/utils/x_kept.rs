@@ -7,7 +7,7 @@
 //! groups in the first batch of queries). In threaded WebAssembly all threads share one allocator
 //! behind one lock, and an allocation for each group made them wait for it. So a thread takes its
 //! short buffers from an `XKept` and gives them back. Every buffer of an `XKept` has the same size;
-//! only the pages its users write are resident.
+//! of memory that is new from the system only the pages its users write are resident.
 
 use std::cell::RefCell;
 

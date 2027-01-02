@@ -163,9 +163,10 @@ use crate::utils::x_mapped::{x_pool_idle_bytes, x_sort_by_mapped, XPool};
 pub(super) static X_INDICES: XPool<usize> = XPool::new(x_pool_idle_bytes);
 
 /// No NCBI counterpart: the size of an index array that a thread keeps, in bytes. A longer one is
-/// freed after each use: with glibc that free gives the free memory at the top of the thread's
-/// heap back to the system. With kept arrays of 128 KiB it stayed: tblastx of many small groups at
-/// 16 threads had its peak RSS at 100 MiB instead of 66.
+/// freed after each use (from `X_MAPPED_FROM` on `X_INDICES` has it): with glibc that free gives
+/// the free memory at the top of the thread's heap back to the system. With kept arrays of 128 KiB
+/// it stayed: tblastx of many small groups at 16 threads had its peak RSS at 100 MiB instead of
+/// 66.
 const X_SHORT_INDEX_BYTES: usize = 32 << 10;
 
 thread_local! {

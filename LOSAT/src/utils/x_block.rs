@@ -11,8 +11,8 @@ use super::x_mapped::{x_pool_idle_bytes, XPool};
 static X_BLOCKS: XPool<u128> = XPool::new(x_pool_idle_bytes);
 
 /// No NCBI counterpart: the size of a block that a thread keeps, in bytes (a group of about 600
-/// HSPs). With glibc, blocks of 32 to 128 KiB that are freed at the top of the heap go back to the
-/// system, and the next ones are faulted in again.
+/// HSPs). With glibc at one thread, blocks of 32 to 128 KiB that are freed at the top of the heap
+/// go back to the system, and the next ones are faulted in again.
 const X_SHORT_BLOCK_BYTES: usize = 128 << 10;
 
 thread_local! {

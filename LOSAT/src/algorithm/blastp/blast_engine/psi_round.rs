@@ -1669,8 +1669,6 @@ struct DomainCall<'d> {
     gapped_k: Option<&'d [f64]>,
     /// The query's moved effective lengths of that search (`DeltaRun::cdd_domains`).
     moved_lengths: Option<crate::stats::setup::ContextEffLengths>,
-    /// `-db`, whose loader the scope asks after the domain database's (`DomainResults::scope_next`).
-    scope_next: Option<&'d super::database::BlastpDatabase>,
     /// The XML2 and JSON documents that the run's calls continue (`RoundsRun::xml2_carries`): the
     /// section joins its query's held report before the query's rounds, as NCBI's formatter
     /// holds it (`PrintOneResultSet` of the domain result, deltablast_app.cpp:371-375).
@@ -1910,7 +1908,6 @@ impl DomainCall<'_> {
                 lists: self.lists,
                 gapped_k: self.gapped_k,
                 moved_lengths: self.moved_lengths,
-                scope_next: self.scope_next,
                 batch_last: batches
                     .dropped_run(batches.searched_span(self.query))
                     .contains(self.query),
@@ -2309,9 +2306,6 @@ fn search_delta_batch(
     // (`BlastpReports::domain_results`): NCBI formats the results of that search
     // (`CDeltaBlast::GetDomainResults`), which `CDeltaBlast::Run` has made by now.
     let mut domain_held = Vec::with_capacity(sections * ids.len());
-    // `-db`, whose loader the scope asks after a domain loader of its own.
-    let scope_side = delta.scope_domain();
-    let scope_next = scope_side.as_deref().and(subject_source.database());
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:366-369
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:741-749
     // With one round NCBI prefetches the batch's domain results as one set, which counts the
@@ -2339,7 +2333,6 @@ fn search_delta_batch(
                 gapped_k: domains.gapped_k().map(std::slice::from_ref),
                 moved_lengths: (moved_lengths.iter())
                     .find_map(|&(moved, lengths)| (moved == index).then_some(lengths)),
-                scope_next,
                 xml2_carries,
                 record_hits,
                 apart,

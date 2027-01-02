@@ -1107,8 +1107,6 @@ fn name_subjects(
                 loads,
                 list.oid,
                 parsed,
-                None,
-                options.app.name(),
                 || subject_names(shown, &subjects[list.oid], list.oid, options.app.name()),
             )?);
         }

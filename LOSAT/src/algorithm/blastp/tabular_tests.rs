@@ -234,7 +234,6 @@ fn a_domain_sections_messages_name_deltablast() {
     }];
     let parsed: Vec<Option<Arc<ParsedSubject>>> = vec![None];
     let loads = crate::report::db_subject::HitLoads::default();
-    let caught = crate::report::query_bioseq::CaughtLength::of(None);
     let length = |_: usize| 300_usize;
     let lists = [Some(hit_list(vec![vec![hit((1, 40), (1, 40), 0)]], 1))];
     // The standard error of the organism report of the section's call (rpsblast's) that the
@@ -269,7 +268,6 @@ fn a_domain_sections_messages_name_deltablast() {
                 length: &length,
                 taxonomy: &taxonomy,
                 loads: &loads,
-                caught: &caught,
                 seen: Default::default(),
                 held: None,
                 rows_query: None,
@@ -509,115 +507,15 @@ fn every_occurrence_asks_for_the_records_of_its_own_query() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898
-// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
-// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
-// deltablast `-db pdbdual -rpsdb pdbdualdomn -show_domain_hits` with the prefetch off (NCBI
-// BLAST+ 2.17.0, `-outfmt "6 qseqid slen"`): the row of `pdbdual`'s dual record (OID 1, 220
-// long), whose own load throws, shows `slen` 200, that of the domain database's sequence that its
-// lookup gives for `pdb|1AB1|A` (`sequence::GetLength` asks the domain loader first, whether that
-// loader keeps the sequence or not), as the XML2 and JSON `Hit` does. Without a domain database
-// the record's own 220; a row that reads the subject block (`sseqid`) loads the subject, and the
-// `catch` of the throw leaves `slen` 0. A row of `slen` alone loads nothing (no throw recorded,
-// `HitLoads::default`), one after a load that threw in the report reads the same length.
-#[test]
-fn the_slen_of_a_subject_whose_load_throws_reads_the_domain_database_first() {
-    use crate::report::db_subject::{AfterThrow, HitLoads, LoadsBefore, RunThrow};
-    use crate::report::query_bioseq::CaughtLength;
-    fn pdbchain(name: &str) -> crate::seqdb::SeqDb {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/db_search/pdbchain")
-            .join(name);
-        crate::seqdb::SeqDb::open(path.to_str().unwrap(), crate::seqdb::SeqType::Protein).unwrap()
-    }
-    let dual_db = pdbchain("pdbdual");
-    let set = crate::algorithm::common::database::bioseq_lines(&dual_db, 1).unwrap();
-    let parsed = vec![Some(Arc::new(ParsedSubject::new(set).unwrap()))];
-    assert!(parsed[0].as_deref().unwrap().bioseq_load_throws());
-    let unread = HitLoads::default();
-    let thrown = HitLoads::of(
-        LoadsBefore::none(),
-        Some(RunThrow::every_row(AfterThrow::WritesRow)),
-        [(true, vec![Some(0)])],
-        |rank: usize| parsed[rank].as_deref(),
-        |_, _| 0,
-    );
-    assert!(unread.thrown_in(0, 0).is_none() && thrown.thrown_in(0, 0).is_some());
-    let ids: Vec<crate::algorithm::common::tabular::SubjectId> =
-        vec![Some(Arc::from(&b"pdb|1AB1|A"[..]))];
-    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"dual"[..])];
-    let length = |_: usize| 220_usize;
-    let slen = |domain: Option<&str>, loads: &HitLoads, fields: &str| {
-        let domain_db = domain.map(pdbchain);
-        let caught = CaughtLength::of(domain_db.as_ref());
-        let subjects = TabularSubjects::Database {
-            ids: &ids,
-            accessions: &[],
-            ordinals: &[1],
-            oids: crate::seqdb::OidMap::unrestricted(),
-            titles: &crate::report::subject_titles::SubjectTitle::texts(&titles),
-            parsed: &parsed,
-            sources: &[],
-            length: &length,
-            taxonomy: &[],
-            loads,
-            caught: &caught,
-            seen: Default::default(),
-            held: None,
-            rows_query: None,
-        };
-        let spec = custom_tabular_spec(fields, BlastpApp::Deltablast).unwrap();
-        // A local, dropped before the subjects and the lookups that its values borrow.
-        let values = subjects
-            .values(
-                0,
-                0,
-                None,
-                spec,
-                "DELTABLAST",
-                spec.light_length(),
-            )
-            .unwrap();
-        values.length
-    };
-    for (name, loads) in [("unread", &unread), ("thrown", &thrown)] {
-        assert_eq!(
-            slen(Some("pdbdualdomn"), loads, "6 qseqid slen"),
-            200,
-            "{name}"
-        );
-        assert_eq!(
-            slen(Some("pdbdualdoms"), loads, "6 qseqid slen"),
-            200,
-            "{name}"
-        );
-        assert_eq!(
-            slen(Some("pdbdualdom"), loads, "6 qseqid slen"),
-            220,
-            "{name}"
-        );
-        assert_eq!(slen(None, loads, "6 qseqid slen"), 220, "{name}");
-    }
-    assert_eq!(
-        slen(Some("pdbdualdomn"), &thrown, "6 qseqid sseqid slen"),
-        0
-    );
-    assert_eq!(slen(None, &thrown, "6 qseqid sseqid slen"), 0);
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256,291
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
-// deltablast `-rpsdb D -show_domain_hits -outfmt "6 qseqid slen"`: a row that reads the length
-// alone writes that of the sequence it is aligned to. NCBI's `sequence::GetLength` asks the scope
-// by the Seq-align id, and where nothing holds the sequence (the prefetch off, round 1) the domain
-// database's loader answers first, with its own sequence of that id or ordinal id: 200 for
-// `pdb|1AB1|A`, 364 and 369 for `dbs`' first two. NCBI BLAST+ 2.17.0 writes the lengths below for
-// the same rows without a domain database, and those of the domain section and of `pg` where
-// nothing of the other database is held for `gi|777`.
+// `-outfmt "6 qseqid slen"`: a row that reads the length alone writes that of the sequence it is
+// aligned to, also where NCBI's loader throws for the Seq-align id or gives no Bioseq. NCBI BLAST+
+// 2.17.0 writes the lengths below in a search without a domain database; with one,
+// `a_domain_database_with_a_hits_id_changes_nothing_of_the_hit` of the library's tests.
 #[test]
-fn the_slen_of_a_light_row_is_the_subjects_own_whatever_the_domain_database_holds() {
+fn the_slen_of_a_light_row_is_the_subjects_own() {
     use crate::report::db_subject::{AfterThrow, HitLoads, LoadsBefore, RunThrow};
-    use crate::report::query_bioseq::CaughtLength;
     use crate::seqdb::SeqDb;
     let open = |name: &str| {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -642,28 +540,22 @@ fn the_slen_of_a_light_row_is_the_subjects_own_whatever_the_domain_database_hold
         utf8: false,
     })
     .unwrap();
-    let (pdbn, pdbs, pdbm) = (
-        "pdbchain/pdbdualdomn",
-        "pdbchain/pdbdualdoms",
-        "pdbchain/pdbdualdom",
-    );
-    let (pdb_domains, delta) = ([pdbn, pdbs, pdbm], ["delta/deltatest"]);
-    let cases: [(_, usize, &[&str]); 8] = [
-        ((Some(loaded), 0, 220), 220, &pdb_domains),
+    let cases: [(_, usize); 8] = [
+        ((Some(loaded), 0, 220), 220),
         // Its load throws in NCBI's `-db` loader.
-        (of_db("pdbchain/pdbdual", 1), 220, &pdb_domains),
+        (of_db("pdbchain/pdbdual", 1), 220),
         // NCBI's lookup gives no Bioseq.
-        (of_db("pdbchain/pdbonly", 0), 220, &pdb_domains),
+        (of_db("pdbchain/pdbonly", 0), 220),
         // No parsed Seq-ids: `gnl|BL_ORD_ID|N`, which `deltatest` has for N below 3.
-        ((None, 0, 369), 369, &delta),
-        ((None, 1, 359), 359, &delta),
-        ((None, 3, 1203), 1203, &delta),
+        ((None, 0, 369), 369),
+        ((None, 1, 359), 359),
+        ((None, 3, 1203), 1203),
         // A domain section's `lcl|777 ^A gi|777`, and `-db`'s `gi|777`.
-        (of_db("dlz/dg", 1), 18, &["dlz/dg"]),
-        (of_db("dlz/pg", 0), 20, &["dlz/dg"]),
+        (of_db("dlz/dg", 1), 18),
+        (of_db("dlz/pg", 0), 20),
     ];
     let spec = custom_tabular_spec("6 qseqid slen", BlastpApp::Deltablast).unwrap();
-    for (number, ((subject, ordinal, own), right, domains)) in cases.into_iter().enumerate() {
+    for (number, ((subject, ordinal, own), right)) in cases.into_iter().enumerate() {
         let parsed = vec![subject.map(|subject| Arc::new(subject.into_own(ordinal)))];
         let ids: Vec<crate::algorithm::common::tabular::SubjectId> =
             vec![Some(Arc::from(&b"id"[..]))];
@@ -678,30 +570,24 @@ fn the_slen_of_a_light_row_is_the_subjects_own_whatever_the_domain_database_hold
                 |_, _| 0,
             )
         });
-        for domain in domains.iter().copied().map(Some).chain([None]) {
-            let domain_db = domain.map(open);
-            let caught = CaughtLength::of(domain_db.as_ref());
-            for loads in loads.iter().chain([&HitLoads::default()]) {
-                let subjects = TabularSubjects::Database {
-                    ids: &ids,
-                    accessions: &[],
-                    ordinals: &[ordinal],
-                    oids: crate::seqdb::OidMap::unrestricted(),
-                    titles: &crate::report::subject_titles::SubjectTitle::texts(&titles),
-                    parsed: &parsed,
-                    sources: &[],
-                    length: &length,
-                    taxonomy: &[],
-                    loads,
-                    caught: &caught,
-                    seen: Default::default(),
-                    held: None,
-                    rows_query: None,
-                };
-                let light = spec.light_length();
-                let values = subjects.values(0, 0, None, spec, "DELTABLAST", light);
-                assert_eq!(values.unwrap().length, right, "case {number}, {domain:?}");
-            }
+        for loads in loads.iter().chain([&HitLoads::default()]) {
+            let subjects = TabularSubjects::Database {
+                ids: &ids,
+                accessions: &[],
+                ordinals: &[ordinal],
+                oids: crate::seqdb::OidMap::unrestricted(),
+                titles: &crate::report::subject_titles::SubjectTitle::texts(&titles),
+                parsed: &parsed,
+                sources: &[],
+                length: &length,
+                taxonomy: &[],
+                loads,
+                seen: Default::default(),
+                held: None,
+                rows_query: None,
+            };
+            let values = subjects.values(0, 0, None, spec, "DELTABLAST");
+            assert_eq!(values.unwrap().length, right, "case {number}");
         }
     }
 }
@@ -752,7 +638,6 @@ fn the_organism_report_finds_each_pairs_batch_holder() {
     let held_length = |q_idx: usize, s_idx: usize| (q_idx == 1 && s_idx == 0).then_some(80_usize);
     let hit_loads = crate::report::db_subject::HitLoads::default();
     let no_length = |_: usize| 0;
-    let caught = crate::report::query_bioseq::CaughtLength::of(None);
     let subjects = |held: bool| TabularSubjects::Database {
         ids: &[],
         accessions: &[],
@@ -764,7 +649,6 @@ fn the_organism_report_finds_each_pairs_batch_holder() {
         length: &no_length,
         taxonomy: &[],
         loads: &hit_loads,
-        caught: &caught,
         seen: Default::default(),
         held: held.then_some((
             crate::report::pairwise::FoundRecords::new(&records),
@@ -907,7 +791,6 @@ fn an_occurrence_reads_the_throws_of_its_own_query() {
         length: &length,
         taxonomy: &[],
         loads: &loads,
-        caught: &crate::report::query_bioseq::CaughtLength::of(None),
         seen: seen.numbered_from(0),
         held: None,
         rows_query: None,
@@ -919,7 +802,6 @@ fn an_occurrence_reads_the_throws_of_its_own_query() {
                 0,
                 &spec,
                 BlastpApp::Psiblast.name(),
-                spec.light_length(),
             )
             .unwrap();
         let stopped = format!("{:?}", subjects.stopped_subject(row, 0, false));

@@ -13295,14 +13295,6 @@ impl FailedPrefetch<'_> {
     }
 }
 
-/// The Seq-id `gnl|BL_ORD_ID|n`.
-pub(crate) fn bl_ord_id(n: u32) -> crate::seqid::ParsedSeqId {
-    crate::seqid::ParsedSeqId::General(crate::seqid::model::Dbtag {
-        db: b"BL_ORD_ID".to_vec(),
-        tag: crate::seqid::model::ObjectId::Id(n as i32),
-    })
-}
-
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3280-3299 (`x_GetBioseqHandlesSorted`)
 // NCBI reference (598d8ae6): c++/src/objmgr/data_loader.cpp:764-769
 // The prefetch's loads go in the order of the map of their Seq-id handles; the lookup that throws

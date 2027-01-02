@@ -2988,7 +2988,7 @@ fn check_call_reports<'r>(
         &writers,
         answers,
         &mut *refusals,
-        |writers, _, (answer, kept)| -> Result<Vec<(usize, database::ShownRecords)>> {
+        |_, _, (answer, kept)| -> Result<Vec<(usize, database::ShownRecords)>> {
             let own_plans: Vec<BlastpReport>;
             let (plans, title_reads) = if (0..format_plans.len()).all(kept) {
                 (format_plans, title_reads)

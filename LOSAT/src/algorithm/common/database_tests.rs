@@ -3475,10 +3475,6 @@ fn every_ranks_read_is_its_read_where_a_subject_may_be_read_by_no_load() {
     assert_eq!(run.of(2, reports), SeqAligns);
     let reads = run.reads(reports).unwrap();
     assert_eq!(reads, [Loaded, Loaded, SeqAligns, Never]);
-    assert_eq!(
-        reads.iter().map(|read| read.shows()).collect::<Vec<_>>(),
-        [true, true, false, false]
-    );
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2735-2790

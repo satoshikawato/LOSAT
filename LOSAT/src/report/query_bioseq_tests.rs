@@ -4548,44 +4548,6 @@ fn pdbdual_dual(pdbdual: &crate::seqdb::SeqDb) -> ParsedSubject {
     ParsedSubject::new(set).unwrap()
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
-/// `ScopeDatabase::sequence_length`, through `ScopeLookups` as `SubjectNameCache::make_dropped`
-/// asks it: the length that a data loader gives NCBI's scope for the Seq-align id of a dropped
-/// query's caught `Hit` (line PS item PS-FQB-O3; rows `db.fqb.o3.dl.dom.it1.15` and
-/// `db.fqb.o3.dl.doms.it1.15`, NCBI BLAST+ 2.17.0: deltablast `-show_domain_hits -db pdbdual`
-/// writes `len` 220 with the domain database `pdbdualdom` and 200 with `pdbdualdoms` for the `Hit`
-/// of `pdbdual`'s dual record, whose own length is 220). The lookup of `pdb|1AB1|A` gives each
-/// database's dual record (OID 1, whose load throws): 220 long in `pdbdualdom` and `pdbdual`, 200
-/// in `pdbdualdoms`; an id that the lookup does not give has none (the scope asks its next loader).
-#[test]
-fn a_scope_databases_sequence_length_is_that_of_the_sequence_its_lookup_gives() {
-    let dual_db = open_protein_db("pdbchain/pdbdual");
-    let dual = pdbdual_dual(&dual_db);
-    for (name, length) in [
-        ("pdbchain/pdbdualdom", 220),
-        ("pdbchain/pdbdualdoms", 200),
-        ("pdbchain/pdbdual", 220),
-    ] {
-        let seqdb = open_protein_db(name);
-        let lookups = ScopeLookups::of(&seqdb);
-        let database = lookups.database(DOMAIN_DATABASE_SEQUENCE);
-        assert_eq!(
-            database
-                .sequence_length(dual.alignment_id(), "DELTABLAST")
-                .unwrap(),
-            Some(length),
-            "{name}"
-        );
-        assert_eq!(
-            database
-                .sequence_length(&id("gb|AB699999.1|"), "DELTABLAST")
-                .unwrap(),
-            None,
-            "{name}"
-        );
-    }
-}
-
 // Line RG-XT item X7-6 (DESIGN §3.4, probe p812) and X7-6c: the archive of a `-subject` search, in
 // which NCBI writes the found query's Bioseq in the subject record's place, writes the finds of
 // the program's rule (BLASTX's since X7-6c step 4a, TBLASTN's since step 4b), no find of a rule

@@ -74,12 +74,12 @@ fn the_hit_of_a_subject_whose_lookup_throws_has_the_catch_names_and_the_exceptio
     // A refusal of the names of a loaded subject passes through; nothing is made for one that
     // no report loads; a `Hit` that throws without parsed Seq-ids is LOSAT's internal error.
     let refused = || Err(anyhow::anyhow!("refused"));
-    assert!(HitNames::of(&loads, 1, parsed[1].as_deref(), None, "BLASTP", refused).is_err());
+    assert!(HitNames::of(&loads, 1, parsed[1].as_deref(), refused).is_err());
     assert!(matches!(
-        HitNames::of(&loads, 2, parsed[2].as_deref(), None, "BLASTP", refused),
+        HitNames::of(&loads, 2, parsed[2].as_deref(), refused),
         Ok(HitNames::Unread)
     ));
-    assert!(HitNames::of(&loads, 0, None, None, "BLASTP", refused).is_err());
+    assert!(HitNames::of(&loads, 0, None, refused).is_err());
     // Where the run writes another format, every subject is loaded and named.
     let every = HitLoads::of(
         crate::report::db_subject::LoadsBefore::none(),
@@ -89,7 +89,7 @@ fn the_hit_of_a_subject_whose_lookup_throws_has_the_catch_names_and_the_exceptio
         |_, _| 0,
     );
     assert!(matches!(
-        HitNames::of(&every, 0, parsed[0].as_deref(), None, "BLASTP", || {
+        HitNames::of(&every, 0, parsed[0].as_deref(), || {
             subjects.names(0, "BLASTP")
         }),
         Ok(HitNames::Names(names)) if names.lookup_throws.is_none()
@@ -116,7 +116,7 @@ fn the_hit_of_a_subject_whose_lookup_throws_has_the_catch_names_and_the_exceptio
     })
     .unwrap();
     let dual_names =
-        SubjectNames::of_thrown(&dual, dual.lookup_throws().unwrap(), None, "BLASTP").unwrap();
+        SubjectNames::of_thrown(&dual, dual.lookup_throws().unwrap());
     assert!(dual_names.unloaded);
     assert!(dual_names.lookup_throws.is_none());
     assert_eq!(dual_names.id, b"pdb|1AB1|A");

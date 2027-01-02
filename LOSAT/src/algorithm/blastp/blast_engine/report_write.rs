@@ -2298,30 +2298,6 @@ pub(super) fn write_custom_tabular(
             .as_ref()
             .map(|taxdb| taxdb.report_names(Some(args.formatter_app().name()))),
     };
-    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
-    // deltablast's `-show_domain_hits` domain database, whose loader NCBI's scope asks before
-    // `-db`'s for the length of a subject by its Seq-align id where the scope holds no Bioseq for
-    // it, in every row that prints that length alone (`TabularSpec::light_length`), whether the
-    // subject's load throws or not: the main calls' (`args.delta`); and a domain
-    // section's own database, which NCBI formats with the main search's scope, with `-db` as its
-    // next loader (`DomainResults::scope_next`; none where `-rpsdb` names `-db`). Its lookups open
-    // at the first such subject, once for the call.
-    let scope_domain = args
-        .delta
-        .as_deref()
-        .filter(|_| spec.light_length())
-        .and_then(super::DeltaRun::scope_domain);
-    let section_next = reports
-        .domain_results
-        .and_then(|results| results.scope_next)
-        .filter(|_| spec.light_length());
-    let caught = crate::report::query_bioseq::CaughtLength::of(
-        match (scope_domain.as_deref(), section_next) {
-            (Some(side), _) => Some(side.database().seqdb()),
-            (None, Some(_)) => database.map(|database| database.seqdb()),
-            (None, None) => None,
-        },
-    );
     // The holders that the reports of some query batches only write for a subject, by the pair
     // of a query of those batches and the subject (line DBID hlb).
     let batch_length = |q_idx: usize, s_idx: usize| Some(view.held.batch_holder(q_idx, s_idx)?.1);
@@ -2337,7 +2313,6 @@ pub(super) fn write_custom_tabular(
             length: &subject_length,
             taxonomy: &taxonomy,
             loads: view.hit_loads,
-            caught: &caught,
             seen: listed_titles
                 .as_ref()
                 .map_or_else(Default::default, database::ListedTitles::seen),

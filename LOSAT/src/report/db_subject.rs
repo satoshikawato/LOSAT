@@ -6577,14 +6577,12 @@ impl ParsedSubject {
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
     /// The length that NCBI writes after its `catch` of the load of this subject (`lookup_throws`)
     /// where a format reads it (`sequence::GetLength`: the tabular `slen`, the `len` of outfmt 13
-    /// to 16), `own` being the subject's own length and `domain` the length that the domain
-    /// database's loader reads for the Seq-align id ([`ParsedSubject::caught_length`]): where the
-    /// throw keeps the length (`throw_keeps_length`), the one that NCBI's scope reads without
-    /// the Bioseq (`caught_length`, else `own`); 0 where the lookup itself throws (the length is
-    /// not set).
-    pub fn thrown_length(&self, own: usize, domain: Option<usize>) -> usize {
+    /// to 16), `own` being the subject's own length: [`ParsedSubject::read_length`] where the
+    /// throw keeps the length (`throw_keeps_length`), 0 where the lookup itself throws (the
+    /// length is not set).
+    pub fn thrown_length(&self, own: usize) -> usize {
         if self.throw_keeps_length() {
-            self.caught_length(domain).unwrap_or(own)
+            self.read_length(own)
         } else {
             0
         }
@@ -6592,29 +6590,10 @@ impl ParsedSubject {
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
     /// The length that NCBI's `GetSequenceLength` reads by the Seq-align id without the Bioseq
-    /// in a scope without a domain database (the tabular `slen` of a row that loads nothing else
-    /// of the subject), `own` being the subject's own length: [`ParsedSubject::caught_length`],
-    /// else `own`.
+    /// (the tabular `slen` of a row that loads nothing else of the subject), `own` being the
+    /// subject's own length: [`ParsedSubject::given_length`], else `own`.
     pub fn read_length(&self, own: usize) -> usize {
-        self.caught_length(None).unwrap_or(own)
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2945-2961
-    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
-    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
-    /// The length that NCBI's scope reads by the Seq-align id where it holds no Bioseq for it
-    /// (`GetSequenceLength`, which asks its data loaders in their order), other than the
-    /// subject's own: that of the domain database of deltablast's `-show_domain_hits`, whose
-    /// loader the scope asks before `-db`'s, where its lookup gives a sequence for the id
-    /// (`domain`: `query_bioseq::CaughtLength`, the one reader of it), else that of `-db`'s
-    /// lookup where it gives another sequence whose Bioseq's build throws or whose Bioseq the
-    /// scope does not get for the id ([`ParsedSubject::given_length`]); `None` where the scope
-    /// reads the subject's own. The one rule of the tabular `slen` and the outfmt 13 to 16 `len`
-    /// of an empty handle ([`ParsedSubject::empty_handle`]) and after the `catch` of a load
-    /// ([`ParsedSubject::thrown_length`], `blast_xml::SubjectNames::of_caught_load`) and of the
-    /// `slen` of a row that loads nothing else of the subject ([`ParsedSubject::read_length`]).
-    pub fn caught_length(&self, domain: Option<usize>) -> Option<usize> {
-        domain.or_else(|| self.given_length())
+        self.given_length().unwrap_or(own)
     }
 
     /// The length of the sequence that NCBI's lookup of the Seq-align id gives where that is
@@ -11595,25 +11574,6 @@ struct ScopeEntry {
     loader_holds: bool,
 }
 
-/// EXPERIMENT (LOSAT_X_BPQBLOCK): what the loads of the block search's calls gave one subject
-/// with parsed Seq-ids that the one call of all queries merges in its record
-/// ([`HitLoads::run_shown`], `blastp::blast_engine::database::BlastpDatabase::shown_after_calls`):
-/// whether a lookup threw (`threw`: [`HitLoads::writes_shown_records`] reads the throws of every
-/// scope), the other sequence that a load gave (`shown`: in a run that keeps one scope the last,
-/// which that call's one record holds; else the first scope's, where its checks refuse first),
-/// and in a run that keeps one scope the holder written (`written`: `Some(None)` after a load
-/// that read the subject itself or gave another holder, as `HitLoads::note_shown` and
-/// `HitLoads::note_unwritten` leave it).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct RunShown {
-    pub threw: bool,
-    pub shown: Option<ShownInstead>,
-    pub written: Option<Option<(DbSequence, usize)>>,
-}
-
-impl RunShown {
-}
-
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-517
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2399
 /// The records of the scopes of a call's walk ([`HitLoads::scope_of`]), the scopes that the walk
@@ -12072,6 +12032,23 @@ impl ReportReads {
             }
         }
         reads
+    }
+
+    /// How report `report` reads its subjects.
+    #[cfg(test)]
+    fn read(&self, report: usize) -> Option<ReportRead> {
+        let first = self.first?;
+        let run = if report < first.end as usize {
+            first
+        } else {
+            let at = self.more.partition_point(|run| run.end as usize <= report);
+            *self.more.get(at)?
+        };
+        Some(ReportRead {
+            one_by_one: run.one_by_one,
+            batch: PrefetchAnswer::batch_numbered(run.batch),
+            prefetch_fails: run.prefetch_fails,
+        })
     }
 }
 
@@ -14674,15 +14651,6 @@ impl HitLoads {
                 || subject.fetched(true, HitLoad::Loaded).is_err())
     }
 
-    /// Whether the scope of the batch of some report of `reports` finds the subject `key` as a
-    /// query ([`HitLoads::found`]): for a batch's reports, NCBI's data loader loaded nothing of
-    /// it for the batch (the run's record of the batch's loads leaves it out). One search of the
-    /// found subjects by key ([`FoundSubjects::has_in`]), whatever the range's length.
-    #[cfg(test)]
-    pub fn found_in(&self, reports: std::ops::Range<usize>, key: usize) -> bool {
-        self.found.has_in(reports, key)
-    }
-
     /// The exception that the `Hit` of the subject `key` throws (`HitLoad::Throws`) in the reports
     /// that load it: the call's answer, which is each report's ([`HitLoads::thrown_in`]) where the
     /// call's reports are of one batch's scope (the scope finds the subject in every report of it
@@ -14789,38 +14757,6 @@ impl HitLoads {
             && self.shown.contains_key(&key)
             && !self.throws.contains_key(&key)
             && matches!(self.written.get(&key), Some(Some(_)))
-    }
-
-    /// EXPERIMENT (LOSAT_X_BPQBLOCK): what the call's loads gave the subject `key` that the one
-    /// call of all queries merges with the loads of the calls before in its record
-    /// ([`RunShown`]; `blastp::blast_engine::database::BlastpDatabase::shown_after_calls`): the
-    /// throw of any scope, the other sequence of the call's last load (a run that keeps one
-    /// scope, [`HitLoads::load`]) or of its first scope that gave one (else: where
-    /// [`HitLoads::record_scopes`] refuses first), and in a run that keeps one scope the holder
-    /// written (`Some(None)` where a load read the subject itself, `note_unwritten`).
-    #[cfg(test)]
-    pub fn run_shown(&self, key: usize) -> RunShown {
-        let records = &self.scoped;
-        let shown = if self.keeps_scope || !records.split {
-            self.shown.get(&key).copied()
-        } else {
-            (0..=records.current).find_map(|scope| {
-                records
-                    .entries
-                    .get(&(scope, key))
-                    .and_then(|entry| entry.shown)
-            })
-        };
-        let written = match self.written.get(&key) {
-            _ if !self.keeps_scope => None,
-            Some(&written) => Some(written),
-            None => self.loaded(key).then_some(None),
-        };
-        RunShown {
-            threw: self.throws.contains_key(&key),
-            shown,
-            written,
-        }
     }
 
     /// Whether the run keeps one scope where its formats write another sequence's record

@@ -8228,15 +8228,7 @@ fn a_lookup_that_gives_a_sequence_whose_bioseq_build_throws_stops_the_prefetch()
         crate::ncbi_exception::NcbiException::new(crate::seqdb::GET_BIOSEQ_SITE, no_target)
     );
     assert_eq!(other.given_length(), Some(220));
-    assert_eq!(other.thrown_length(200, None), 220);
-    // The domain database's length, where its loader gives a sequence for the id, comes first.
-    assert_eq!(
-        (
-            other.caught_length(Some(200)),
-            other.thrown_length(220, Some(200))
-        ),
-        (Some(200), 200)
-    );
+    assert_eq!(other.thrown_length(200), 220);
     assert_eq!(other.fetched(false, HitLoad::Throws), Ok(()));
     let words = other.prefetch_stop_words().unwrap();
     assert!(
@@ -8259,19 +8251,14 @@ fn a_lookup_that_gives_a_sequence_whose_bioseq_build_throws_stops_the_prefetch()
     ]]);
     assert!(own.bioseq_load_throws());
     assert_eq!(
-        (own.given_length(), own.thrown_length(200, None)),
-        (None, 200)
-    );
-    assert_eq!(
-        (own.caught_length(None), own.thrown_length(220, Some(200))),
+        (own.given_length(), own.thrown_length(200)),
         (None, 200)
     );
     let failed = lines(vec![vec![pdb_id("1AB1", Some(65), Some("A"))]]).resolved(ScopeResolution {
         found: Some(FoundInstead::Failed(LookupFailure::ncbi(no_target))),
         ..ScopeResolution::default()
     });
-    assert_eq!(failed.thrown_length(200, None), 0);
-    assert_eq!(failed.thrown_length(200, Some(180)), 0);
+    assert_eq!(failed.thrown_length(200), 0);
     let kept = lines(vec![vec![pdb_id("1AB1", Some(65), Some("A"))]]).resolved(ScopeResolution {
         found: Some(FoundInstead::Sequence(DbSequence::of_unrestricted(1))),
         gives: Some(DbSequence::of_unrestricted(1)),
@@ -8606,7 +8593,7 @@ fn another_sequence_without_a_bioseq_is_an_empty_handle() {
     // `pdb|1ABC|A` for the 300 letters of `pdb|1ABC|`), not a thrown length.
     assert_eq!(null.given_length(), Some(150));
     assert_eq!(null.read_length(7), 150);
-    assert_eq!(null.thrown_length(7, None), 0);
+    assert_eq!(null.thrown_length(7), 0);
     assert!(!null.bioseq_load_throws());
     // The outfmt 0 description line and heading of the `catch`, as for an empty handle of the
     // subject's own record.
@@ -9165,7 +9152,6 @@ fn a_walk_tells_the_last_registrant_of_a_handle_only_while_its_m_ids_hold_it() {
             batch: Some(0),
             last: ids.clone().into_present_after(start),
             answers: Default::default(),
-            walk: None,
         };
         assert!(order.last.len() <= LOADER_IDS);
         assert_eq!(order.last(0, 1), told.then_some(seq(3)), "{others}");
@@ -9298,10 +9284,6 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_loads_nothing_in_the_walk() {
             assert_eq!(loads.load(2), HitLoad::Loaded, "{case}");
             // The found key, by its report (the record of the batch's loads leaves it out).
             assert_eq!(loads.found(0, 2), found, "{case}");
-            assert_eq!(loads.found_in(0..2, 2), found, "{case}");
-            assert!(!loads.found_in(1..2, 2), "{case}");
-            assert!(!loads.found_in(0..0, 2), "{case}");
-            assert!(!loads.found_in(0..2, 3), "{case}");
             // The rows of the found key are the found query's, which look no taxid up (review 1
             // of line RG item X7-2a-2, B1); S3 is loaded for its own.
             assert_eq!(loads.loaded(2), !found, "{case}");
@@ -9380,11 +9362,6 @@ fn found_subjects_by_key_answer_as_the_scan_of_the_reports() {
             for start in 0..14 {
                 for end in 0..14 {
                     let old = scan_in(found, start..end, key);
-                    assert_eq!(
-                        loads.found_in(start..end, key),
-                        old,
-                        "{case} {start}..{end} key {key}"
-                    );
                     assert_eq!(
                         loads.loaded_in(start..end, key),
                         !old,
@@ -10245,7 +10222,6 @@ fn a_note_with_duplicate_subject_handles_answers_each_and_marks_asked() {
     // Batch 2's walk answered DUP -> H (line 1). Both x1 and x2 share DUP as their id handle.
     let order = WalkIds {
         batch: Some(2),
-        walk: None,
         last: Default::default(),
         answers: [(
             handle,

@@ -11164,10 +11164,6 @@ struct DomainResults<'a> {
     /// The effective lengths of the call's query where the domain search moved them
     /// (`delta_hooks::DeltaRun::cdd_domains`).
     moved_lengths: Option<crate::stats::setup::ContextEffLengths>,
-    /// `-db`, whose loader NCBI's scope asks after the domain database's for a subject's
-    /// Seq-align id (`ListedTitles::section_shown`), where the scope has a domain loader of its
-    /// own (`DeltaRun::scope_domain`); `None` where `-rpsdb` names `-db` (one loader).
-    scope_next: Option<&'a database::BlastpDatabase>,
     /// Whether the section's query is in its batch's trailing joined run
     /// (`QueryBatches::dropped_run`): no later section of the batch makes the XML2 or JSON report
     /// that holds the section's result (`BlastpReports::held_report_unmade`).

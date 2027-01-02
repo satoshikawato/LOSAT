@@ -374,8 +374,6 @@ pub(super) fn prepare<'a>(
             loads,
             s_idx,
             shown.parsed_subject(s_idx),
-            None,
-            PROGRAM,
             || match shown.oid(s_idx) {
                 None => match record.believed() {
                     Some(ids) => SubjectNames::of_believed(ids, record.title(), false),

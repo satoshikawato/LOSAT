@@ -129,9 +129,15 @@ impl Setting<'_> {
         self.given_to(&mut command, out);
         let run = command.args(["-outfmt", format]).run();
         let report = std::fs::read(out.join("o"));
+        let messages = of_reads(&run.stderr);
+        if run.code == Some(0) {
+            let report = Some(report.expect("the report"));
+            return Given { messages, report };
+        }
+        // The empty line after an error of NCBI's is no part of it.
         Given {
-            messages: of_reads(&run.stderr),
-            report: (run.code == Some(0)).then(|| report.expect("the report")),
+            messages: messages.trim_end().into(),
+            report: None,
         }
     }
 
@@ -173,11 +179,8 @@ impl Setting<'_> {
                         messages += "Error: ";
                     }
                     messages += &refusal;
-                    if !refusal.ends_with('\n') {
-                        messages += "\n";
-                    }
                     return Given {
-                        messages,
+                        messages: messages.trim_end().into(),
                         report: None,
                     };
                 }

@@ -130,9 +130,9 @@ impl Case {
         self.of_made_database(folder, &[], |index| format!("s{index}"))
     }
 
-    /// `of_database` of a database with parsed Seq-ids, whose reports walk the loads of NCBI's
-    /// data loader by them: accessions, which a prefetch resolves one by one (it resolves local
-    /// ids, whose order LOSAT does not know, as one group).
+    /// `of_database` of a database with parsed Seq-ids, by which the reports of TBLASTN and
+    /// PSI-BLAST walk the loads of NCBI's data loader: accessions, which a prefetch resolves one
+    /// by one (it resolves local ids, whose order LOSAT does not know, as one group).
     pub(super) fn of_parsed_database(self, folder: &std::path::Path) -> Self {
         let protein = self.has_protein_subjects();
         self.of_made_database(folder, &["-parse_seqids"], |index| {

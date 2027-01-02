@@ -115,13 +115,13 @@ fn ends_at(
     }
 }
 
-/// Whether `program` follows NCBI's loads of the reported subjects by their Seq-ids: BLASTN,
-/// BLASTX and TBLASTX show each hit as the sequence that it is aligned to (`ParsedSubject::into_own`) and look
-/// none up.
+/// Whether `program` follows NCBI's loads of the reported subjects by their Seq-ids: TBLASTN and
+/// PSI-BLAST. The others show each hit as the sequence that it is aligned to
+/// (`ParsedSubject::into_own`) and look none up.
 fn walks_loads(program: Program) -> bool {
     !matches!(
         program,
-        Program::Blastn | Program::Blastx | Program::Tblastx
+        Program::Blastn | Program::Blastp | Program::Blastx | Program::Tblastx
     )
 }
 
@@ -144,8 +144,8 @@ fn paths(program: Program, database: bool) -> Vec<&'static str> {
             Program::Blastn | Program::Blastx => &["reported subjects"],
             _ => &["shown subjects"],
         });
-        // The run's record of a batch's loads, for a later batch or round. BLASTP and TBLASTN make
-        // none: they hold their batches. The others have no loads to record (`walks_loads`).
+        // The run's record of a batch's loads, for a later batch or round. TBLASTN makes none:
+        // it holds its batches. The others have no loads to record (`walks_loads`).
         if program == Program::Psiblast {
             paths.push("recorded subjects");
         }
@@ -158,7 +158,7 @@ fn paths(program: Program, database: bool) -> Vec<&'static str> {
 const UNORDERED: &[&str] = &["unordered subjects"];
 
 /// Each program, `-db` and `-subject`, at 1 and 4 threads. In a child with a taxonomy database on the
-/// search path: without one BLASTP's prefetch posts nothing, and LOSAT does not follow it.
+/// search path: without one PSI-BLAST's prefetch posts nothing, and LOSAT does not follow it.
 #[test]
 fn a_stop_after_the_search_ends_each_step_of_the_reports() {
     let test = "a_stop_after_the_search_ends_each_step_of_the_reports";
@@ -192,10 +192,7 @@ fn a_stop_after_the_search_ends_each_step_of_the_reports() {
                             run_collect(&search, case.inputs().stop(signal), case.formats).map(drop)
                         },
                     );
-                    if database
-                        && walks_loads(program)
-                        && !matches!(program, Program::Blastp | Program::Psiblast)
-                    {
+                    if database && walks_loads(program) && program != Program::Psiblast {
                         let name = format!("{name}, two formats");
                         ends_at(&mut wrong, &name, threads, UNORDERED, &|signal| {
                             run_collect(&search, case.inputs().stop(signal), &["0", "6"]).map(drop)

@@ -1255,6 +1255,8 @@ fn block_subject(block: &SequenceBlock, i: usize) -> BlastpSubjectRef<'_> {
 /// over the sequence lengths of the index. A sequence without letters is not searched
 /// (blast_engine.c:1429-1432), so the offset does not move for it.
 ///
+/// (`diag_offset_over` on those lengths.)
+///
 /// No search result depends on this value: from a cleared table, every starting offset
 /// from `window` up to INT4_MAX / 4 gives the same decisions (a cleared entry reads as
 /// `diff >= window`, or `diff >= 0` for one hit, and its flag is 0). A block starts at
@@ -1269,13 +1271,23 @@ fn block_subject(block: &SequenceBlock, i: usize) -> BlastpSubjectRef<'_> {
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-fn diag_offset_after(db: &SeqDb, range: BlockRange, mut diag_offset: i32, window: i32) -> i32 {
-    let Ok(offsets) = db.volumes()[range.volume]
+fn diag_offset_after(db: &SeqDb, range: BlockRange, diag_offset: i32, window: i32) -> i32 {
+    db.volumes()[range.volume]
         .index()
         .sequence_offsets(range.first, range.end)
-    else {
-        return diag_offset;
-    };
+        .map_or(diag_offset, |offsets| {
+            diag_offset_over(&offsets, diag_offset, window)
+        })
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:160-172
+/// `diag_offset_after` over the sequence offsets `offsets` of a block
+/// (`IndexFile::sequence_offsets`).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn diag_offset_over(offsets: &[u32], mut diag_offset: i32, window: i32) -> i32 {
     for bounds in offsets.windows(2) {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:286-298

@@ -497,19 +497,36 @@ describe.skipIf(reactors === undefined)('letters that are not a record\'s own li
     expect(seen.strands).toEqual(new Set(['plus', 'minus']));
   });
 
-  it('a subject that the run finds as a query: that query\'s', async () => {
+  /** Two queries, and two subjects: one with the ID of the second query, without its version, and 120 of its 240 residues. */
+  function subjectWithAQuerysId() {
     const random = seeded(21);
     const [q1, q2] = [randomLetters(random, 300, AMINO_ACIDS), randomLetters(random, 240, AMINO_ACIDS)];
     const query = `>gb|KCW91003.1| one\n${q1}\n>gb|KCW91004.1| two\n${q2}\n`;
     const subject = `>gb|KCW91004| the ID of the second query, without its version\n${q2.slice(60, 180)}\n>lcl|other\n${q1.slice(100, 200)}\n`;
-    const letters = [q2, q1.slice(100, 200)];
-    const run = await searched(session, { program: 'blastp', query: { text: query }, subject: { text: subject }, parameters: [['-parse_deflines', true]] }, letters);
+    return { query, subject, found: q2, own: q2.slice(60, 180), other: q1.slice(100, 200) };
+  }
+
+  it('a subject that the run finds as a query (PSI-BLAST): that query\'s', async () => {
+    const { query, subject, found, other } = subjectWithAQuerysId();
+    const run = await searched(session, { program: 'psiblast', query: { text: query }, subject: { text: subject }, parameters: [['-parse_deflines', true]] }, [found, other]);
     // The record itself has other letters at these positions than sseq shows (ABI v2, `found`).
-    expect(run.sources.map(({ subject }) => [subject.position, subject.id, subject.length, subject.foundAs])).toContainEqual([0, 'KCW91004.1', q2.length, 1]);
+    expect(run.sources.map(({ subject }) => [subject.position, subject.id, subject.length, subject.foundAs])).toContainEqual([0, 'KCW91004.1', found.length, 1]);
     // Its title is that query's too.
     const headers = await headersOf(session, { sources: run.sources.filter(({ subject }) => subject.foundAs != null), region: { kind: 'hit' } });
     expect(headers.length).toBeGreaterThan(0);
     for (const header of headers) expect(header).toMatch(/^KCW91004\.1:\d+-\d+ two$/);
+    const seen = await checkExtraction(run);
+    expect(seen.records).toEqual(oids(2));
+  });
+
+  it('a subject with the ID of a query (BLASTP): its own', async () => {
+    const { query, subject, own, other } = subjectWithAQuerysId();
+    const run = await searched(session, { program: 'blastp', query: { text: query }, subject: { text: subject }, parameters: [['-parse_deflines', true]] }, [own, other]);
+    expect(run.sources.map(({ subject }) => [subject.position, subject.id, subject.length])).toContainEqual([0, 'KCW91004', own.length]);
+    expect(run.sources.filter(({ subject }) => subject.foundAs != null)).toEqual([]);
+    const headers = await headersOf(session, { sources: run.sources.filter(({ subject }) => subject.position === 0), region: { kind: 'hit' } });
+    expect(headers.length).toBeGreaterThan(0);
+    for (const header of headers) expect(header).toMatch(/^KCW91004:\d+-\d+ the ID of the second query, without its version$/);
     const seen = await checkExtraction(run);
     expect(seen.records).toEqual(oids(2));
   });

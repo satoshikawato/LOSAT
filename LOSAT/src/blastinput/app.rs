@@ -1405,6 +1405,22 @@ pub fn query_batch_size(default: u32) -> anyhow::Result<u32> {
     }
 }
 
+/// The batch size of a call whose records are one query batch of a run (`api::run_batches`, the
+/// programs' `one_query_batch`): no batch reaches it, so the call does not end its batch before its
+/// records end.
+pub(crate) const ONE_QUERY_BATCH: u32 = i32::MAX as u32;
+
+/// The query batch size of a call: `size`, the program's (`query_batch_size`), or where its records
+/// are one batch of a run (`one_query_batch`) `ONE_QUERY_BATCH`. The run has cut that batch, and
+/// the call cannot cut it again: it does not hold the earlier batches, by whose records the run
+/// counts a query that repeats an id (`query_batch::BatchCount`).
+pub(crate) fn call_batch_size(size: u32, one_query_batch: bool) -> u32 {
+    match one_query_batch {
+        true => ONE_QUERY_BATCH,
+        false => size,
+    }
+}
+
 /// Whether the environment variable `OLD_FSC` is set (to any value, the empty one too), with
 /// which NCBI's protein programs compute without the Gumbel block (finite-size correction).
 /// NCBI sets it itself for `-searchsp` (c++/src/algo/blast/blastinput/blast_args.cpp:303-307), so BLASTP, PSIBLAST, RPSBLAST, BLASTX

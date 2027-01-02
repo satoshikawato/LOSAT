@@ -33,6 +33,7 @@ owner	QueryFinds	XT's answer of a lookup in the queries	-
 owner	FindsQueries	the queries a report asks (`&dyn FindsQueries`; design 2.3)	-
 owner	QueryScopes	the batch's query scopes; `of_query` answers which queries a lookup finds (design 2.3)	-
 owner	QueryScopesFrom	the query scopes of one search, as QueryScopes	-
+owner	AnchoredBatchScopes	the query scopes of an anchored batch, as QueryScopes	-
 owner	GeneratedQueries	the generated `Query_N` ids a lookup finds (design 2.3 row 8)	-
 owner	BatchQueries	the batch's queries held for a lookup	-
 owner	ScopeIndex	both key indexes (seqid/relation.rs, report/db_subject.rs; design 2.1)	-
@@ -42,6 +43,7 @@ owner	ScopeLoads	HitLoads' answers in the scope of one report (line DBID-HLB hlb
 owner	RunLoads	the walk's loads of one run	-
 owner	CallReads	the prefetched reads of one call	-
 owner	PrefetchQueries	the queries the prefetch asks whether they take a subject	-
+owner	FindsAtPrefetch	the queries of a scope of -parse_deflines ids at a batch's prefetch, which PrefetchQueries asks (seqid/relation.rs)	feature/dbid-pig-rps-range
 owner	QueryBioseqs	the found and shown queries (XT renames it FoundShown)	-
 owner	FoundShown	XT's name of QueryBioseqs	-
 owner	SeenFrom	the found queries of one report (XT renames it FoundFrom)	-
@@ -64,11 +66,15 @@ not-a-site	BatchQueries::with_records	a builder attaching batch records for foun
 not-a-site	QueryScope::add	a builder of an owner's keys; std's name (about 940 calls of other types)	-
 not-a-site	ScopeIndex::add	a builder of an owner's keys; std's name (about 940 calls of other types)	-
 not-a-site	QueryIndex::add	a builder of an owner's keys; std's name (about 940 calls of other types)	-
+not-a-site	QueryScope::add_own	a builder: it adds a counted record's ids to the reader's scope of BatchCount, as QueryScope::add does; asks nothing	feature/rg-xt-pp-names-core
+not-a-site	QueryScopes::end_reading	a builder's end: it frees the handles and the letters of the run's scope once every batch is added; asks nothing	feature/rg-xt-pp-names-core
 not-a-site	ScopeIndex::extend	a builder of an owner's keys; std's name (about 400 calls of other types)	-
 not-a-site	QueryIndex::extend	a builder of an owner's keys; std's name (about 400 calls of other types)	-
 not-a-site	ScopeIndex::insert	a builder of an index; std's name	-
 not-a-site	PrefetchQueries::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	PrefetchQueries::of_finds	a constructor: it builds an owner of the finds that its caller holds, it asks nothing (BatchPrefetch::prefetch_fails_in asks it)	feature/dbid-pig-rps-range
+not-a-site	PrefetchQueries::shown_by	a builder setting the scope that the run's scopes hold already (QueryScopes::at_prefetch, whose calls count); asks nothing	feature/dbid-pig-rps-range
+not-a-site	FindsAtPrefetch::new	a constructor: it builds an owner, it asks nothing (its one caller is QueryScopes::at_prefetch)	feature/dbid-pig-rps-range
 not-a-site	PrefetchQueries::with_warning	a builder setting which call writes the batch's failed-prefetch warning; asks nothing	feature/ps-ps15b5
 not-a-site	QueryScope::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	ScopeBioseqs::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
@@ -76,10 +82,11 @@ not-a-site	ScopeWalk::prune_blobs	frees the blobs of the sequences that the data
 not-a-site	ScopeBioseqs::with_query_ids	a constructor: it builds an owner, it asks nothing (`ScopeBioseqs::new` with the queries' ids from its caller; the walk and query index constructors count as scope_walk and query_index_new)	#1958
 not-a-site	ScopeBioseqs::of_object	a constructor: it builds an owner, it asks nothing (`ScopeBioseqs::new` with the object's loaders and the `load_names` of its database, queries and result sets, a test of their ids' text; line RG-KB item 12i-d2)	feature/rg-kb-12id2
 not-a-site	ScopeBioseqs::deflines_field	a getter of what the walk of one Bioseq of the scope found of its own definition lines, by the Bioseq's index (DeflinesHeld): it looks up no Seq-id and decides no holder	#2295
+not-a-site	AnchoredBatchScopes::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	GeneratedQueries::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	QueryScopes::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	ScopeWalk::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
-typed	of	SeenFrom::of and QueryBioseqs::of (the query Bioseq the scope finds for a database sequence); also the constructors BatchQueries::of and HitLoads::of, called by their paths (HitLoads::of counts as scope_walk); a common name of other types (about 60 calls in LOSAT/src)	-
+typed	of	SeenFrom::of and QueryBioseqs::of (the query Bioseq the scope finds for a database sequence); also the constructors BatchQueries::of, AnchoredBatchScopes::of and HitLoads::of, called by their paths (HitLoads::of counts as scope_walk); a common name of other types (about 60 calls in LOSAT/src)	-
 typed	any	SeenFrom::any (whether a query takes some reported sequence); std's Iterator::any (about 890 calls in LOSAT/src)	-
 typed	load	HitLoads::load and ScopeWalk::load (the walk's answer for a subject); a common name of other types (about 720 calls in LOSAT/src)	-
 typed	held	BatchQueries::held (whether the refusal of a sequence found by a generated id waits for the prefetch); a common name of other types (about 80 calls in LOSAT/src)	-
@@ -88,6 +95,7 @@ not-a-site	QueryScopesFrom::first	the index of a call's first query (a getter); 
 not-a-site	QueryScopesFrom::run	the run's scopes (a getter); a common name of other types	-
 not-a-site	QueryScopes::judged_together	whether two of the scope's numbers are both of the last batch added or both of those before it (a comparison of two numbers with a batch's start); it asks no scope and decides nothing (SubjectFinds::resolve decides with it)	fix/rg-kb-subject-later-query
 not-a-site	QueryScopes::read_items	the scope's numbers of the queries read, from the end of the run's first batch (a getter of a range); it decides nothing (SubjectFinds::resolve decides with it)	feature/rg-xt-x76
+not-a-site	QueryScopes::with_held_by_match	a builder: which rule joins the run's held reports (HeldRule); no Seq-id is looked up	#2558
 typed	read	ScopeWalk::read (the lookup's answer for a read); std's name (about 190 calls in LOSAT/src)	-
 typed	peek	ScopeWalk::peek (the lookup's answer without a load); the readers' name (about 90 calls in LOSAT/src)	-
 typed	display	ScopeWalk::display (the sequence a title is shown instead of); std's Path::display (about 200 calls in LOSAT/src)	-

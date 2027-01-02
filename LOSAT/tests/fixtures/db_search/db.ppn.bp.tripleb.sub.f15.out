@@ -1,0 +1,239 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "subjects": [
+          "s_kcb9",
+          "s_kcw"
+        ]
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 1e-10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "KCW99999.1",
+            "query_title": "ppn tripleb 1",
+            "query_len": 320,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "s_kcb9",
+                    "title": "unnamed protein product"
+                  }
+                ],
+                "len": 200,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 424.091,
+                    "score": 1089,
+                    "evalue": 1.61125e-156,
+                    "identity": 200,
+                    "positive": 200,
+                    "query_from": 1,
+                    "query_to": 200,
+                    "hit_from": 1,
+                    "hit_to": 200,
+                    "align_len": 200,
+                    "gaps": 0,
+                    "qseq": "GRDHLWSTTWRTFNNALWYYRPVDCRPCCCQCSGGVTHLSMHRCMIHAPCWDPGAGKEEVVDCMLDAPYRMEEQIHFRLIQQNCSGNHADAVSPEHNPSWYGQGLNYYQEYRPKTCIKEHNWTGWIVPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKSDDKHDRSGQSTPQNPCMISQNEWTAYPFEVHEFPDHVHGH",
+                    "hseq": "GRDHLWSTTWRTFNNALWYYRPVDCRPCCCQCSGGVTHLSMHRCMIHAPCWDPGAGKEEVVDCMLDAPYRMEEQIHFRLIQQNCSGNHADAVSPEHNPSWYGQGLNYYQEYRPKTCIKEHNWTGWIVPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKSDDKHDRSGQSTPQNPCMISQNEWTAYPFEVHEFPDHVHGH",
+                    "midline": "GRDHLWSTTWRTFNNALWYYRPVDCRPCCCQCSGGVTHLSMHRCMIHAPCWDPGAGKEEVVDCMLDAPYRMEEQIHFRLIQQNCSGNHADAVSPEHNPSWYGQGLNYYQEYRPKTCIKEHNWTGWIVPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKSDDKHDRSGQSTPQNPCMISQNEWTAYPFEVHEFPDHVHGH"
+                  }
+                ]
+              },
+              {
+                "num": 2,
+                "description": [
+                  {
+                    "id": "s_kcw",
+                    "title": "unnamed protein product"
+                  }
+                ],
+                "len": 120,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 252.677,
+                    "score": 644,
+                    "evalue": 4.7886e-90,
+                    "identity": 120,
+                    "positive": 120,
+                    "query_from": 201,
+                    "query_to": 320,
+                    "hit_from": 1,
+                    "hit_to": 120,
+                    "align_len": 120,
+                    "gaps": 0,
+                    "qseq": "DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEIVDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF",
+                    "hseq": "DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEIVDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF",
+                    "midline": "DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEIVDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 27,
+              "eff_space": 77938,
+              "kappa": 0.041,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          }
+        ]
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "subjects": [
+          "s_kcb9",
+          "s_kcw"
+        ]
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 1e-10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "KCW99999.1",
+            "query_title": "ppn tripleb 2",
+            "query_len": 150,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "s_kcb9",
+                    "title": "unnamed protein product"
+                  }
+                ],
+                "len": 200,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 319.316,
+                    "score": 817,
+                    "evalue": 5.54455e-118,
+                    "identity": 150,
+                    "positive": 150,
+                    "query_from": 1,
+                    "query_to": 150,
+                    "hit_from": 1,
+                    "hit_to": 150,
+                    "align_len": 150,
+                    "gaps": 0,
+                    "qseq": "GRDHLWSTTWRTFNNALWYYRPVDCRPCCCQCSGGVTHLSMHRCMIHAPCWDPGAGKEEVVDCMLDAPYRMEEQIHFRLIQQNCSGNHADAVSPEHNPSWYGQGLNYYQEYRPKTCIKEHNWTGWIVPTRNMWHAENWTRNEDPIWGKHV",
+                    "hseq": "GRDHLWSTTWRTFNNALWYYRPVDCRPCCCQCSGGVTHLSMHRCMIHAPCWDPGAGKEEVVDCMLDAPYRMEEQIHFRLIQQNCSGNHADAVSPEHNPSWYGQGLNYYQEYRPKTCIKEHNWTGWIVPTRNMWHAENWTRNEDPIWGKHV",
+                    "midline": "GRDHLWSTTWRTFNNALWYYRPVDCRPCCCQCSGGVTHLSMHRCMIHAPCWDPGAGKEEVVDCMLDAPYRMEEQIHFRLIQQNCSGNHADAVSPEHNPSWYGQGLNYYQEYRPKTCIKEHNWTGWIVPTRNMWHAENWTRNEDPIWGKHV"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 21,
+              "eff_space": 35862,
+              "kappa": 0.041,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          }
+        ]
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "subjects": [
+          "s_kcb9",
+          "s_kcw"
+        ]
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 1e-10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "KCW99999",
+            "query_title": "ppn tripleb 3",
+            "query_len": 160,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "s_kcw",
+                    "title": "unnamed protein product"
+                  }
+                ],
+                "len": 120,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 254.603,
+                    "score": 649,
+                    "evalue": 2.31757e-93,
+                    "identity": 120,
+                    "positive": 120,
+                    "query_from": 1,
+                    "query_to": 120,
+                    "hit_from": 1,
+                    "hit_to": 120,
+                    "align_len": 120,
+                    "gaps": 0,
+                    "qseq": "DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEIVDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF",
+                    "hseq": "DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEIVDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF",
+                    "midline": "DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEIVDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 22,
+              "eff_space": 38088,
+              "kappa": 0.041,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

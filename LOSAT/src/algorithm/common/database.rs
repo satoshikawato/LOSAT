@@ -6003,8 +6003,8 @@ impl<'s> DisplayIdScope<'s> {
 /// holds the Seq-align id, which NCBI's lookup by display id asks, not the sequence's own (line
 /// DBID hr2dl, review B1 and N1: a query `ref|XX_000009.1|` and a holder's line
 /// `gi|9001|ref|XX_000009.1|`). `written` is the reported subjects' places
-/// (`parsed`) and the holders' records that psiblast places there after them (`held`, by rank in
-/// ascending order, `ListedTitles::show_holders`). A sequence whose
+/// (`parsed`) and the holders' records that psiblast and deltablast place there after them (`held`,
+/// by rank in ascending order, `ListedTitles::show_holders`). A sequence whose
 /// Seq-align id is a query's is refused in every format that shows it by the batch's check
 /// (`report::query_bioseq::check`, line RG item X7-1). The scope is asked for only where a
 /// reported sequence may be found in it: with `generated`, only a local display id can be a

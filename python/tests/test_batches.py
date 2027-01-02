@@ -90,8 +90,8 @@ def test_a_weak_pair_with_an_untitled_subject_is_refused_where_a_report_makes_ti
 
     # Such a pair of which one record has no title (`gb|AAA00001| part A`, `gb|AAA00001.1|`,
     # `x7s7/v_map_s.fa`): the pairwise report is refused as on the command line (row
-    # db.x7.s7.v.bp.map1.reject, of blastp until #2709: only psiblast still refuses, every other program
-    # writes each hit as the record that was hit); the table and the batches show each record as itself.
+    # db.x7.s7.v.ps.map1.reject: psiblast and deltablast refuse it, every other program writes each
+    # hit as the record that was hit); the table and the batches show each record as itself.
     x7s7 = FASTA.parent / "db_search" / "x7s7"
     search = Search("psiblast", parse_deflines=True, evalue=1e-3)
     records = Sequences.from_fasta(x7s7 / "v_map_q.fa"), Sequences.from_fasta(x7s7 / "v_map_s.fa")

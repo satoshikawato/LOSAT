@@ -18,12 +18,43 @@ Length=960
                                                                       Score   Total  Query    E      Max
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value   Ident
 
-1ABC Unknown                                                          494      494    34%    5e-143  94%       
+1ABC record one short                                                 494      494    34%    5e-143  94%       
 JHT00002.1 record two                                                 494      722    53%    5e-143  94%       
 1ABC_A record one                                                     494      494    34%    5e-143  94%       
 
 
-Sequence with id 1ABC no longer exists in database...alignment skipped
+>1ABC record one short
+Length=900
+
+ Score = 494 bits (267),  Expect = 5e-143
+ Identities = 310/331 (94%), Gaps = 2/331 (1%)
+ Strand=Plus/Plus
+
+Query  451  AAAAAAGATCATCAAGGTGATATGATGTTTTGTGAAGGTAATTCTCATGCTCATTGGGAT  510
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    AAAAAAGATCATCAAGGTGATATGATGTTTTGTGAAGGTAATTCTCATGCTCATTGGGAT  60
+
+Query  511  GTTGCTTGGTCTTCTTGGCTGGAAGGTGGTAAACAACGTCCGTATCGTGCTCCGCTGTGG  570
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   GTTGCTTGGTCTTCTTGGCTGGAAGGTGGTAAACAACGTCCGTATCGTGCTCCGCTGTGG  120
+
+Query  571  GATTGTCTGAATAAATCTAATTCTTTTACCTCTCCGCGTTCTATGTGGGATAAAATGCTG  630
+             | |||||||||   |||||||||||||||   ||||||||||||||| |||||||||||
+Sbjct  121  AAATGTCTGAATCGTTCTAATTCTTTTACCATGCCGCGTTCTATGTGGAATAAAATGCTG  180
+
+Query  631  TTTCTGCGTCCGCAAATGGGTGATCAACAATCTTCTAAACCGCAACTGACCACCAAAATT  690
+            ||||||||||||   |||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  TTTCTGCGTCCGTGGATGGGTGATCAACAATCTTCTAAACCGCAACTGACCACCAAAATT  240
+
+Query  691  TCTGTTTGTTGGCTGTGGTATAAATATATGCTGTCTGTTCAAGATTGTATGCGTAATGCT  750
+              ||||||||||||||||||||||||||||||| |  | |||||||||||||||||||||
+Sbjct  241  AATGTTTGTTGGCTGTGGTATAAATATATGCTGCCGCTGCAAGATTGTATGCGTAATGCT  300
+
+Query  751  TAT-TGTATTGTTCAAATGGCTAATCATCAT  780
+            ||| || | ||||||||||||||||||||||
+Sbjct  301  TATCTGCA-TGTTCAAATGGCTAATCATCAT  330
+
+
 >JHT00002.1 record two
 Length=960
 

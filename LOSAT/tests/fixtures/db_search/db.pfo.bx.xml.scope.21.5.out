@@ -55,35 +55,47 @@
 <Hit>
   <Hit_num>2</Hit_num>
   <Hit_id>ref|NP_100001.1|</Hit_id>
-  <Hit_def>Unknown</Hit_def>
-  <Hit_accession>Unknown</Hit_accession>
-  <Hit_len>0</Hit_len>
+  <Hit_def>ptitle 1 of the protein set</Hit_def>
+  <Hit_accession>NP_100001</Hit_accession>
+  <Hit_len>140</Hit_len>
   <Hit_hsps>
     <Hsp>
       <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>137.117</Hsp_bit-score>
       <Hsp_score>344</Hsp_score>
       <Hsp_evalue>2.34304e-46</Hsp_evalue>
-      <Hsp_query-from>0</Hsp_query-from>
-      <Hsp_query-to>0</Hsp_query-to>
-      <Hsp_hit-from>0</Hsp_hit-from>
-      <Hsp_hit-to>0</Hsp_hit-to>
+      <Hsp_query-from>238</Hsp_query-from>
+      <Hsp_query-to>450</Hsp_query-to>
+      <Hsp_hit-from>60</Hsp_hit-from>
+      <Hsp_hit-to>130</Hsp_hit-to>
+      <Hsp_query-frame>1</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
       <Hsp_identity>65</Hsp_identity>
-      <Hsp_qseq></Hsp_qseq>
-      <Hsp_hseq></Hsp_hseq>
+      <Hsp_positive>65</Hsp_positive>
+      <Hsp_gaps>0</Hsp_gaps>
+      <Hsp_align-len>71</Hsp_align-len>
+      <Hsp_qseq>PNCLRTTRSWGRQQEGHWGRPANCWDSIRDYMHNAIESEHVLEKKKGPDESREAQKRDRNPLYSVRFGKAI</Hsp_qseq>
+      <Hsp_hseq>PNGLSTTRPWGRQQEGHWGRPAYCWDRIRDYMHNAIESEHVLEKKKGPDESREAQKMDRNPLYSVRFGKAI</Hsp_hseq>
+      <Hsp_midline>PN L TTR WGRQQEGHWGRPA CWD IRDYMHNAIESEHVLEKKKGPDESREAQK DRNPLYSVRFGKAI</Hsp_midline>
     </Hsp>
     <Hsp>
       <Hsp_num>2</Hsp_num>
       <Hsp_bit-score>17.705</Hsp_bit-score>
       <Hsp_score>34</Hsp_score>
       <Hsp_evalue>0.383151</Hsp_evalue>
-      <Hsp_query-from>0</Hsp_query-from>
-      <Hsp_query-to>0</Hsp_query-to>
-      <Hsp_hit-from>0</Hsp_hit-from>
-      <Hsp_hit-to>0</Hsp_hit-to>
+      <Hsp_query-from>183</Hsp_query-from>
+      <Hsp_query-to>236</Hsp_query-to>
+      <Hsp_hit-from>106</Hsp_hit-from>
+      <Hsp_hit-to>124</Hsp_hit-to>
+      <Hsp_query-frame>3</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
       <Hsp_identity>9</Hsp_identity>
-      <Hsp_qseq></Hsp_qseq>
-      <Hsp_hseq></Hsp_hseq>
+      <Hsp_positive>12</Hsp_positive>
+      <Hsp_gaps>1</Hsp_gaps>
+      <Hsp_align-len>19</Hsp_align-len>
+      <Hsp_qseq>GPEESAKGQYLD*-PLYGT</Hsp_qseq>
+      <Hsp_hseq>GPDESREAQKMDRNPLYSV</Hsp_hseq>
+      <Hsp_midline>GP+ES + Q +D  PLY  </Hsp_midline>
     </Hsp>
   </Hit_hsps>
 </Hit>
@@ -137,61 +149,85 @@
 <Hit>
   <Hit_num>4</Hit_num>
   <Hit_id>ref|NP_100000.1|</Hit_id>
-  <Hit_def>Unknown</Hit_def>
-  <Hit_accession>Unknown</Hit_accession>
-  <Hit_len>0</Hit_len>
+  <Hit_def>ptitle 0 of the protein set</Hit_def>
+  <Hit_accession>NP_100000</Hit_accession>
+  <Hit_len>140</Hit_len>
   <Hit_hsps>
     <Hsp>
       <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>16.1642</Hsp_bit-score>
       <Hsp_score>30</Hsp_score>
       <Hsp_evalue>1.26676</Hsp_evalue>
-      <Hsp_query-from>0</Hsp_query-from>
-      <Hsp_query-to>0</Hsp_query-to>
-      <Hsp_hit-from>0</Hsp_hit-from>
-      <Hsp_hit-to>0</Hsp_hit-to>
+      <Hsp_query-from>10</Hsp_query-from>
+      <Hsp_query-to>81</Hsp_query-to>
+      <Hsp_hit-from>37</Hsp_hit-from>
+      <Hsp_hit-to>60</Hsp_hit-to>
+      <Hsp_query-frame>-1</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
       <Hsp_identity>8</Hsp_identity>
-      <Hsp_qseq></Hsp_qseq>
-      <Hsp_hseq></Hsp_hseq>
+      <Hsp_positive>12</Hsp_positive>
+      <Hsp_gaps>0</Hsp_gaps>
+      <Hsp_align-len>24</Hsp_align-len>
+      <Hsp_qseq>NGKQSVPSYEALVIAKLGAVSYIG</Hsp_qseq>
+      <Hsp_hseq>NGRQFYDIGENTGMFRLGFPKFIG</Hsp_hseq>
+      <Hsp_midline>NG+Q     E   + +LG   +IG</Hsp_midline>
     </Hsp>
     <Hsp>
       <Hsp_num>2</Hsp_num>
       <Hsp_bit-score>14.6234</Hsp_bit-score>
       <Hsp_score>26</Hsp_score>
       <Hsp_evalue>4.92592</Hsp_evalue>
-      <Hsp_query-from>0</Hsp_query-from>
-      <Hsp_query-to>0</Hsp_query-to>
-      <Hsp_hit-from>0</Hsp_hit-from>
-      <Hsp_hit-to>0</Hsp_hit-to>
+      <Hsp_query-from>257</Hsp_query-from>
+      <Hsp_query-to>286</Hsp_query-to>
+      <Hsp_hit-from>121</Hsp_hit-from>
+      <Hsp_hit-to>130</Hsp_hit-to>
+      <Hsp_query-frame>2</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
       <Hsp_identity>4</Hsp_identity>
-      <Hsp_qseq></Hsp_qseq>
-      <Hsp_hseq></Hsp_hseq>
+      <Hsp_positive>5</Hsp_positive>
+      <Hsp_gaps>0</Hsp_gaps>
+      <Hsp_align-len>10</Hsp_align-len>
+      <Hsp_qseq>LDHGDVSKKD</Hsp_qseq>
+      <Hsp_hseq>FTHGTYKKRD</Hsp_hseq>
+      <Hsp_midline>  HG   K+D</Hsp_midline>
     </Hsp>
     <Hsp>
       <Hsp_num>3</Hsp_num>
       <Hsp_bit-score>16.1642</Hsp_bit-score>
       <Hsp_score>30</Hsp_score>
       <Hsp_evalue>1.26676</Hsp_evalue>
-      <Hsp_query-from>0</Hsp_query-from>
-      <Hsp_query-to>0</Hsp_query-to>
-      <Hsp_hit-from>0</Hsp_hit-from>
-      <Hsp_hit-to>0</Hsp_hit-to>
+      <Hsp_query-from>10</Hsp_query-from>
+      <Hsp_query-to>81</Hsp_query-to>
+      <Hsp_hit-from>37</Hsp_hit-from>
+      <Hsp_hit-to>60</Hsp_hit-to>
+      <Hsp_query-frame>-1</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
       <Hsp_identity>8</Hsp_identity>
-      <Hsp_qseq></Hsp_qseq>
-      <Hsp_hseq></Hsp_hseq>
+      <Hsp_positive>12</Hsp_positive>
+      <Hsp_gaps>0</Hsp_gaps>
+      <Hsp_align-len>24</Hsp_align-len>
+      <Hsp_qseq>NGKQSVPSYEALVIAKLGAVSYIG</Hsp_qseq>
+      <Hsp_hseq>NGRQFYDIGENTGMFRLGFPKFIG</Hsp_hseq>
+      <Hsp_midline>NG+Q     E   + +LG   +IG</Hsp_midline>
     </Hsp>
     <Hsp>
       <Hsp_num>4</Hsp_num>
       <Hsp_bit-score>14.6234</Hsp_bit-score>
       <Hsp_score>26</Hsp_score>
       <Hsp_evalue>4.92592</Hsp_evalue>
-      <Hsp_query-from>0</Hsp_query-from>
-      <Hsp_query-to>0</Hsp_query-to>
-      <Hsp_hit-from>0</Hsp_hit-from>
-      <Hsp_hit-to>0</Hsp_hit-to>
+      <Hsp_query-from>257</Hsp_query-from>
+      <Hsp_query-to>286</Hsp_query-to>
+      <Hsp_hit-from>121</Hsp_hit-from>
+      <Hsp_hit-to>130</Hsp_hit-to>
+      <Hsp_query-frame>2</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
       <Hsp_identity>4</Hsp_identity>
-      <Hsp_qseq></Hsp_qseq>
-      <Hsp_hseq></Hsp_hseq>
+      <Hsp_positive>5</Hsp_positive>
+      <Hsp_gaps>0</Hsp_gaps>
+      <Hsp_align-len>10</Hsp_align-len>
+      <Hsp_qseq>LDHGDVSKKD</Hsp_qseq>
+      <Hsp_hseq>FTHGTYKKRD</Hsp_hseq>
+      <Hsp_midline>  HG   K+D</Hsp_midline>
     </Hsp>
   </Hit_hsps>
 </Hit>
@@ -264,87 +300,123 @@
 <Hit>
   <Hit_num>1</Hit_num>
   <Hit_id>ref|NP_100000.1|</Hit_id>
-  <Hit_def>Unknown</Hit_def>
-  <Hit_accession>Unknown</Hit_accession>
-  <Hit_len>0</Hit_len>
+  <Hit_def>ptitle 0 of the protein set</Hit_def>
+  <Hit_accession>NP_100000</Hit_accession>
+  <Hit_len>140</Hit_len>
   <Hit_hsps>
     <Hsp>
       <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>130.954</Hsp_bit-score>
       <Hsp_score>328</Hsp_score>
       <Hsp_evalue>7.72123e-42</Hsp_evalue>
-      <Hsp_query-from>0</Hsp_query-from>
-      <Hsp_query-to>0</Hsp_query-to>
-      <Hsp_hit-from>0</Hsp_hit-from>
-      <Hsp_hit-to>0</Hsp_hit-to>
+      <Hsp_query-from>1</Hsp_query-from>
+      <Hsp_query-to>201</Hsp_query-to>
+      <Hsp_hit-from>1</Hsp_hit-from>
+      <Hsp_hit-to>67</Hsp_hit-to>
+      <Hsp_query-frame>1</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
       <Hsp_identity>61</Hsp_identity>
-      <Hsp_qseq></Hsp_qseq>
-      <Hsp_hseq></Hsp_hseq>
+      <Hsp_positive>62</Hsp_positive>
+      <Hsp_gaps>0</Hsp_gaps>
+      <Hsp_align-len>67</Hsp_align-len>
+      <Hsp_qseq>MNIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIGWDQHILN</Hsp_qseq>
+      <Hsp_hseq>MDIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIGCFQSTQN</Hsp_hseq>
+      <Hsp_midline>M+IVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIG  Q   N</Hsp_midline>
     </Hsp>
     <Hsp>
       <Hsp_num>2</Hsp_num>
       <Hsp_bit-score>16.5494</Hsp_bit-score>
       <Hsp_score>31</Hsp_score>
       <Hsp_evalue>2.07099</Hsp_evalue>
-      <Hsp_query-from>0</Hsp_query-from>
-      <Hsp_query-to>0</Hsp_query-to>
-      <Hsp_hit-from>0</Hsp_hit-from>
-      <Hsp_hit-to>0</Hsp_hit-to>
+      <Hsp_query-from>139</Hsp_query-from>
+      <Hsp_query-to>186</Hsp_query-to>
+      <Hsp_hit-from>18</Hsp_hit-from>
+      <Hsp_hit-to>33</Hsp_hit-to>
+      <Hsp_query-frame>-1</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
       <Hsp_identity>8</Hsp_identity>
-      <Hsp_qseq></Hsp_qseq>
-      <Hsp_hseq></Hsp_hseq>
+      <Hsp_positive>9</Hsp_positive>
+      <Hsp_gaps>0</Hsp_gaps>
+      <Hsp_align-len>16</Hsp_align-len>
+      <Hsp_qseq>VPPDKFRKT*PEHPSV</Hsp_qseq>
+      <Hsp_hseq>VPPKIIRFTWHNHPSL</Hsp_hseq>
+      <Hsp_midline>VPP   R T   HPS+</Hsp_midline>
     </Hsp>
     <Hsp>
       <Hsp_num>3</Hsp_num>
       <Hsp_bit-score>16.1642</Hsp_bit-score>
       <Hsp_score>30</Hsp_score>
       <Hsp_evalue>3.52056</Hsp_evalue>
-      <Hsp_query-from>0</Hsp_query-from>
-      <Hsp_query-to>0</Hsp_query-to>
-      <Hsp_hit-from>0</Hsp_hit-from>
-      <Hsp_hit-to>0</Hsp_hit-to>
+      <Hsp_query-from>87</Hsp_query-from>
+      <Hsp_query-to>107</Hsp_query-to>
+      <Hsp_hit-from>30</Hsp_hit-from>
+      <Hsp_hit-to>36</Hsp_hit-to>
+      <Hsp_query-frame>-2</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
       <Hsp_identity>5</Hsp_identity>
-      <Hsp_qseq></Hsp_qseq>
-      <Hsp_hseq></Hsp_hseq>
+      <Hsp_positive>5</Hsp_positive>
+      <Hsp_gaps>0</Hsp_gaps>
+      <Hsp_align-len>7</Hsp_align-len>
+      <Hsp_qseq>HPSRLGW</Hsp_qseq>
+      <Hsp_hseq>HPSLEGW</Hsp_hseq>
+      <Hsp_midline>HPS  GW</Hsp_midline>
     </Hsp>
     <Hsp>
       <Hsp_num>4</Hsp_num>
       <Hsp_bit-score>130.954</Hsp_bit-score>
       <Hsp_score>328</Hsp_score>
       <Hsp_evalue>7.72123e-42</Hsp_evalue>
-      <Hsp_query-from>0</Hsp_query-from>
-      <Hsp_query-to>0</Hsp_query-to>
-      <Hsp_hit-from>0</Hsp_hit-from>
-      <Hsp_hit-to>0</Hsp_hit-to>
+      <Hsp_query-from>1</Hsp_query-from>
+      <Hsp_query-to>201</Hsp_query-to>
+      <Hsp_hit-from>1</Hsp_hit-from>
+      <Hsp_hit-to>67</Hsp_hit-to>
+      <Hsp_query-frame>1</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
       <Hsp_identity>61</Hsp_identity>
-      <Hsp_qseq></Hsp_qseq>
-      <Hsp_hseq></Hsp_hseq>
+      <Hsp_positive>62</Hsp_positive>
+      <Hsp_gaps>0</Hsp_gaps>
+      <Hsp_align-len>67</Hsp_align-len>
+      <Hsp_qseq>MNIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIGWDQHILN</Hsp_qseq>
+      <Hsp_hseq>MDIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIGCFQSTQN</Hsp_hseq>
+      <Hsp_midline>M+IVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIG  Q   N</Hsp_midline>
     </Hsp>
     <Hsp>
       <Hsp_num>5</Hsp_num>
       <Hsp_bit-score>16.5494</Hsp_bit-score>
       <Hsp_score>31</Hsp_score>
       <Hsp_evalue>2.07099</Hsp_evalue>
-      <Hsp_query-from>0</Hsp_query-from>
-      <Hsp_query-to>0</Hsp_query-to>
-      <Hsp_hit-from>0</Hsp_hit-from>
-      <Hsp_hit-to>0</Hsp_hit-to>
+      <Hsp_query-from>139</Hsp_query-from>
+      <Hsp_query-to>186</Hsp_query-to>
+      <Hsp_hit-from>18</Hsp_hit-from>
+      <Hsp_hit-to>33</Hsp_hit-to>
+      <Hsp_query-frame>-1</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
       <Hsp_identity>8</Hsp_identity>
-      <Hsp_qseq></Hsp_qseq>
-      <Hsp_hseq></Hsp_hseq>
+      <Hsp_positive>9</Hsp_positive>
+      <Hsp_gaps>0</Hsp_gaps>
+      <Hsp_align-len>16</Hsp_align-len>
+      <Hsp_qseq>VPPDKFRKT*PEHPSV</Hsp_qseq>
+      <Hsp_hseq>VPPKIIRFTWHNHPSL</Hsp_hseq>
+      <Hsp_midline>VPP   R T   HPS+</Hsp_midline>
     </Hsp>
     <Hsp>
       <Hsp_num>6</Hsp_num>
       <Hsp_bit-score>16.1642</Hsp_bit-score>
       <Hsp_score>30</Hsp_score>
       <Hsp_evalue>3.52056</Hsp_evalue>
-      <Hsp_query-from>0</Hsp_query-from>
-      <Hsp_query-to>0</Hsp_query-to>
-      <Hsp_hit-from>0</Hsp_hit-from>
-      <Hsp_hit-to>0</Hsp_hit-to>
+      <Hsp_query-from>87</Hsp_query-from>
+      <Hsp_query-to>107</Hsp_query-to>
+      <Hsp_hit-from>30</Hsp_hit-from>
+      <Hsp_hit-to>36</Hsp_hit-to>
+      <Hsp_query-frame>-2</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
       <Hsp_identity>5</Hsp_identity>
-      <Hsp_qseq></Hsp_qseq>
-      <Hsp_hseq></Hsp_hseq>
+      <Hsp_positive>5</Hsp_positive>
+      <Hsp_gaps>0</Hsp_gaps>
+      <Hsp_align-len>7</Hsp_align-len>
+      <Hsp_qseq>HPSRLGW</Hsp_qseq>
+      <Hsp_hseq>HPSLEGW</Hsp_hseq>
+      <Hsp_midline>HPS  GW</Hsp_midline>
     </Hsp>
   </Hit_hsps>
 </Hit>
@@ -520,7 +592,7 @@
 </Hit>
 <Hit>
   <Hit_num>4</Hit_num>
-  <Hit_id>gi|5001|ref|NP_100001.1|</Hit_id>
+  <Hit_id>ref|NP_100001.1|</Hit_id>
   <Hit_def>ptitle 1 of the protein set</Hit_def>
   <Hit_accession>NP_100001</Hit_accession>
   <Hit_len>140</Hit_len>

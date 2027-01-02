@@ -58,11 +58,11 @@ fn losat_as_here() -> Command {
 const BATCHES_CHILD: &str = "LOSAT_TEST_LIBRARY_RPS_BATCHES";
 
 /// A directory of the inflated files of `tests/db_search/rps`, removed at the end of its test.
-struct Databases(PathBuf);
+pub(crate) struct Databases(PathBuf);
 
 impl Databases {
     /// The files of the databases `names`: the `.gz` files inflated, the aliases as they are.
-    fn of(names: &[&str]) -> Self {
+    pub(crate) fn of(names: &[&str]) -> Self {
         static CALLS: AtomicUsize = AtomicUsize::new(0);
         let directory = std::env::temp_dir().join(format!(
             "losat_library_rps_{}_{}",
@@ -94,7 +94,7 @@ impl Databases {
     }
 
     /// The `-db` value of the database `name`.
-    fn name(&self, name: &str) -> String {
+    pub(crate) fn name(&self, name: &str) -> String {
         self.0.join(name).to_str().unwrap().to_string()
     }
 
@@ -367,6 +367,74 @@ fn every_format_is_the_command_lines() {
             &["-comp_based_stats", "3", "-num_threads", "4"],
         )
         .check_formats(FORMATS);
+    }
+}
+
+/// rpstblastn writes each hit with the record of its own profile, in the library as on the command
+/// line (PD-LOSAT-NCBI-DEFECTS fragment 2707), where a query has the profile's id: its own one
+/// under `-parse_deflines` (one query, and two of one id), or the generated `lcl|Query_1` of a
+/// query read without it (the database `rpscol`). Every format, the records, a session and its
+/// batches.
+#[test]
+fn a_profile_with_the_id_of_a_query_is_written_as_itself() {
+    const OWN_ID: &[&str] = &[
+        "-comp_based_stats",
+        "0",
+        "-evalue",
+        "1e-5",
+        "-parse_deflines",
+    ];
+    let databases = Databases::of(&["rps_mini", "rpscol"]);
+    for (query, db, options, id) in [
+        (
+            "../../db_search/kb12c/rq_gnl.fna",
+            "rps_mini",
+            OWN_ID,
+            "CDD:101",
+        ),
+        (
+            "../../db_search/kbx73/rep_rtbn.fna",
+            "rps_mini",
+            OWN_ID,
+            "CDD:101",
+        ),
+        ("col_qn.fna", "rpscol", &[], "Query_1"),
+    ] {
+        let case = Case::new(query, databases.name(db), options);
+        let context = case.context();
+        case.check_formats(FORMATS);
+
+        // The profile's id and length, and its title in the table: not those of the query.
+        let table = case.cli("6 saccver slen stitle qlen", &[]).stdout;
+        let table = String::from_utf8(table).unwrap();
+        let of_id: Vec<Vec<&str>> = table
+            .lines()
+            .map(|line| line.split('\t').collect())
+            .filter(|fields: &Vec<&str>| fields[0] == id)
+            .collect();
+        assert!(!of_id.is_empty(), "{context}: {table}");
+        for fields in &of_id {
+            assert_ne!(fields[1], fields[3], "{context}: {table}");
+            assert!(!fields[2].contains("rps query holding"), "{context}");
+        }
+        let records = case.records(&["6", "0", "5"]);
+        let written: Vec<(String, String)> = records
+            .iter()
+            .map(|hsp| {
+                let id = String::from_utf8_lossy(hsp.subject_id.as_bytes()).into_owned();
+                (id, hsp.subject_length.to_string())
+            })
+            .filter(|(subject, _)| subject == id)
+            .collect();
+        let expected: Vec<(String, String)> = of_id
+            .iter()
+            .map(|fields| (fields[0].to_string(), fields[1].to_string()))
+            .collect();
+        assert_eq!(written, expected, "{context}");
+
+        let mut session = case.session();
+        case.check_session(&mut session, &["0", "6", "15"]);
+        case.check_session_batches(&mut session);
     }
 }
 

@@ -213,3 +213,39 @@ fn a_freq_that_is_a_directory_on_the_first_volume_warns_and_drops_the_statistics
     std::fs::copy(fixtures.join("deltatest.freq"), dir.join("deltatest.freq")).unwrap();
     assert_eq!(checked(), (true, Vec::new()));
 }
+
+/// The blocks that a volume of another matrix gets (`QueryBlocks::of_matrix`) are those that the
+/// queries' set-up makes of that matrix (`rps_contexts`).
+#[test]
+fn a_later_volumes_query_blocks_are_the_set_ups_of_its_matrix() {
+    let queries: [Vec<u8>; 4] = [
+        (1..=22).chain(5..19).collect(),
+        vec![21; 40],
+        vec![10, 11, 11, 16, 7, 1, 19, 21, 21, 4, 5],
+        vec![20; 30],
+    ];
+    let frame = |letters: &Vec<u8>| QueryFrame {
+        frame: 0,
+        aa_seq: [&[0], letters.as_slice(), &[0]].concat().into(),
+        aa_seq_nomask: None,
+        aa_len: letters.len(),
+        orig_len: letters.len(),
+        seg_masks: Vec::new(),
+    };
+    let frames: Vec<Vec<QueryFrame>> = queries.iter().map(|q| vec![frame(q)]).collect();
+    let values = |block: &KarlinParams| (block.lambda, block.k, block.h);
+    for matrix in [
+        ScoringMatrix::Blosum45,
+        ScoringMatrix::Blosum62,
+        ScoringMatrix::Pam30,
+    ] {
+        let (_, _, contexts) =
+            prepare_matrix_lookup_query_for_word_size(&frames, 3, false, matrix, None);
+        let letters = queries.iter().map(|query| Some(query.as_slice()));
+        let blocks = QueryBlocks::of_matrix(matrix, letters, &[0, 1, 1, 3]);
+        for (ctx, block) in contexts.iter().zip(&blocks.queries) {
+            let set_up = ctx.is_valid.then_some(&ctx.karlin_params);
+            assert_eq!(block.as_ref().map(values), set_up.map(values));
+        }
+    }
+}

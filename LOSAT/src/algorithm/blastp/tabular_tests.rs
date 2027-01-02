@@ -263,7 +263,7 @@ fn a_domain_sections_messages_name_deltablast() {
                 accessions: &[],
                 ordinals: &[0],
                 oids: crate::seqdb::OidMap::unrestricted(),
-                titles: &titles,
+                titles: &crate::report::subject_titles::SubjectTitle::texts(&titles),
                 parsed: &parsed,
                 sources: &[],
                 length: &length,
@@ -557,7 +557,7 @@ fn the_slen_of_a_subject_whose_load_throws_reads_the_domain_database_first() {
             accessions: &[],
             ordinals: &[1],
             oids: crate::seqdb::OidMap::unrestricted(),
-            titles: &titles,
+            titles: &crate::report::subject_titles::SubjectTitle::texts(&titles),
             parsed: &parsed,
             sources: &[],
             length: &length,
@@ -684,7 +684,7 @@ fn the_slen_of_a_loaded_subject_reads_the_domain_database_where_nothing_holds_it
             accessions: &[],
             ordinals: &[0],
             oids: crate::seqdb::OidMap::unrestricted(),
-            titles: &titles,
+            titles: &crate::report::subject_titles::SubjectTitle::texts(&titles),
             parsed,
             sources: &[],
             length: &length,
@@ -851,7 +851,7 @@ fn a_domain_section_subject_whose_db_load_throws_writes_the_catch_of_the_load() 
             accessions: &[],
             ordinals: &[0],
             oids: crate::seqdb::OidMap::unrestricted(),
-            titles: &titles,
+            titles: &crate::report::subject_titles::SubjectTitle::texts(&titles),
             parsed: &parsed,
             sources: &[],
             length: &length,
@@ -1079,7 +1079,7 @@ fn the_slen_of_a_subject_without_parsed_ids_reads_the_domain_database_by_its_oid
             accessions: &[],
             ordinals: &ordinals,
             oids: crate::seqdb::OidMap::unrestricted(),
-            titles: &titles,
+            titles: &crate::report::subject_titles::SubjectTitle::texts(&titles),
             parsed: &parsed,
             sources: &[],
             length: &length,
@@ -1181,7 +1181,7 @@ fn the_slen_of_a_domain_sections_light_row_reads_the_domain_database_first() {
             accessions: &[],
             ordinals: &[1],
             oids: crate::seqdb::OidMap::unrestricted(),
-            titles: &titles,
+            titles: &crate::report::subject_titles::SubjectTitle::texts(&titles),
             parsed: &parsed,
             sources: &[],
             length: &length,
@@ -1295,7 +1295,7 @@ fn a_db_reports_light_row_takes_what_the_domain_prefetch_loaded() {
             accessions: &[],
             ordinals: &[0],
             oids: crate::seqdb::OidMap::unrestricted(),
-            titles: &titles,
+            titles: &crate::report::subject_titles::SubjectTitle::texts(&titles),
             parsed: &parsed,
             sources: &[],
             length: &length,
@@ -1480,8 +1480,8 @@ fn the_organism_report_finds_each_pairs_batch_holder() {
 #[test]
 fn an_occurrence_reads_the_throws_of_its_own_query() {
     use crate::report::db_subject::{
-        AfterThrow, FoundInstead, LoadsBefore, ReportKeys, ReportRead, RunLoads, RunThrow,
-        NO_HOLDER_LINES,
+        AfterThrow, CallReads, FoundInstead, HitLoads, LoadsBefore, ReportKeys, ReportRead,
+        RunThrow, NO_HOLDER_LINES,
     };
     use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
     use crate::seqid::defline_set::{BlastDefline, DeflineSet};
@@ -1517,15 +1517,17 @@ fn an_occurrence_reads_the_throws_of_its_own_query() {
             ReportKeys::Entries(vec![Some(0)]),
         )
     };
-    let loads = RunLoads::new(Some(RunThrow::every_row(AfterThrow::WritesRow))).loads(
-        (
-            LoadsBefore::none(),
-            [(0, 0)].into_iter().collect(),
-            NO_HOLDER_LINES,
-        ),
+    let call = CallReads {
+        found: [(0, 0)].into_iter().collect(),
+        ..CallReads::default()
+    };
+    let loads = HitLoads::of_call(
+        LoadsBefore::none(),
+        Some(RunThrow::every_row(AfterThrow::WritesRow)),
         (0..2).map(report),
         |key| parsed.get(key).and_then(Option::as_deref),
         |_, _| 0,
+        (&call, NO_HOLDER_LINES),
     );
     let mut seen = FoundShown::default();
     let query = QueryRecordRef {

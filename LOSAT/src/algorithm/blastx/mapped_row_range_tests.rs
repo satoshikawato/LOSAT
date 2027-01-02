@@ -153,7 +153,6 @@ fn run_report(
         None => ShownSubjects::Fasta {
             path: Path::new("subject.faa"),
             parsed: &no_parsed,
-            seen: Default::default(),
         },
         Some(reported) => ShownSubjects::Database {
             name: b"db",
@@ -254,23 +253,21 @@ fn run_report(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
-// `nident` alone with an engine's count of 0 (ten identical columns): the row of the hit's own
-// letters shows their count and its frames; one whose letters are a holder's, another database
-// sequence's, keeps NCBI's 0 and 0 (`TabularSpec::keeps_engine_count`). With identities, or with
-// another field of the alignment, NCBI counts the holder's letters, and so does LOSAT.
+// `nident` alone with an engine's count of 0 (ten identical columns): the row shows the count of
+// the hit's own letters and its frames, a `-subject` record's and a database sequence's alike.
 #[test]
-fn nident_alone_counts_no_holders_letters() {
+fn nident_alone_counts_the_letters_of_the_hit() {
     use super::database::ReportedSubjects;
-    let row = |fields: &str, identity: usize, held: Option<bool>| {
-        let database = held.map(ReportedSubjects::of_one);
-        let report = run_report(vec![Sub(10)], fields, identity, database.as_ref());
+    let row = |fields: &str, identity: usize, database: Option<&ReportedSubjects>| {
+        let report = run_report(vec![Sub(10)], fields, identity, database);
         assert!(report.error.is_none(), "{fields}: {:?}", report.error);
         report.stdout
     };
-    let alone = "6 nident frames";
-    assert_eq!(row(alone, 0, None), "10\t1/0\n");
-    assert_eq!(row(alone, 0, Some(false)), "10\t1/0\n");
-    assert_eq!(row(alone, 0, Some(true)), "0\t0/0\n");
-    assert_eq!(row(alone, 3, Some(true)), "10\t1/0\n");
-    assert_eq!(row("6 nident length", 0, Some(true)), "10\t10\n");
+    let reported = ReportedSubjects::of_one();
+    for database in [None, Some(&reported)] {
+        for identity in [0, 3] {
+            assert_eq!(row("6 nident frames", identity, database), "10\t1/0\n");
+        }
+        assert_eq!(row("6 nident length", 0, database), "10\t10\n");
+    }
 }

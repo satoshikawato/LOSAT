@@ -5,26 +5,41 @@
 //! A missing file, a short row or a number that does not parse panics, as `unwrap` does in a test.
 //! `Trace::rows` returns every row of a record and does not count them: a test that needs a number
 //! asserts it, and a test that compares the list with the Rust side fails on a row too many or too
-//! few. Two readers leave rows out on purpose, and say so: `Trace::table` (the header line) and
-//! `traceback_outputs` (the passes that ended at a fence).
+//! few. Some readers leave rows out on purpose, and say so: `Trace::table` (the header line),
+//! `Trace::first` (the later rows), `Trace::events` (the other events), `traceback_outputs` (the
+//! passes that ended at a fence) and `link_rows_by_oid` (the events that the test does not take or
+//! that have no subject).
 //!
 //! No NCBI counterpart: test plumbing. Each trace file comes from a comparison-only probe of NCBI's
 //! code (`docs/evidence/tlosan_stage_c/ncbi_*_trace.c`, `docs/evidence/tlosan_stage_d/`); the
 //! parsers name the probe that defines their columns, and the test that reads a file cites the NCBI
 //! code that the probe follows.
 
-use super::search_gapped::{GappedHsp, PreliminaryEvent, PreliminaryProfile, PreliminaryStages};
+use super::search_gapped::{
+    preliminary_hsps_of_letters, GappedHsp, PreliminaryEvent, PreliminaryProfile, PreliminaryStages,
+};
 use super::search_init::InitHsp;
 use super::search_seed::Seed;
-use super::stage_d_linking::LinkedHspList;
+use super::stage_d_kappa_params::{local_extension_final_xdrop, local_kappa_redo_params};
+use super::stage_d_linking::{link_preliminary_hsps, reap_by_evalue, LinkedHsp, LinkedHspList};
 use super::stage_d_stats::{
-    local_parameters_for_call, LocalParameterCall, LocalParameterOptions, LocalSubjectParameters,
+    local_parameters_for_call, LocalLinkParameters, LocalParameterCall, LocalParameterOptions,
+    LocalSubjectParameters,
 };
+use crate::common::GapEditOp;
 use crate::config::{ProteinScoringSpec, ScoringMatrix};
+use crate::core::composition_adjustment::adjust_scores::read_aa_composition;
+use crate::core::composition_adjustment::redo_alignment::{
+    build_query_word_hashes, BlastCompoAdjustMode, BlastCompoAlignment, BlastCompoQueryInfo,
+    BlastCompoSequenceData, BlastRedoAlignParams,
+};
 use crate::stats::spouge::{lookup_protein_gumbel_params, BlastGumbelBlk};
 use crate::stats::tables::{
     lookup_protein_params_gapped, lookup_protein_params_ungapped, KarlinParams,
 };
+use crate::utils::matrix::{aa_char_to_ncbistdaa, BLASTAA_SIZE};
+use crate::utils::seg::SegParams;
+use std::collections::HashMap;
 use std::fmt::Debug;
 use std::fs;
 use std::str::FromStr;
@@ -218,6 +233,19 @@ impl Trace {
         self.raw(key).into_iter().map(Row::new).collect()
     }
 
+    /// The first row of `key`; a trace without one panics. Later rows of `key` are left out and not
+    /// counted.
+    pub(super) fn first(&self, key: &str) -> Row<'_> {
+        self.rows(key).remove(0)
+    }
+
+    /// The rows of `record` whose third field is `event` (`redo_enter` of a `K_CALL`, `redone` of
+    /// a `K_ALIGN`). The rows of other events are left out.
+    pub(super) fn events(&self, record: &str, event: &str) -> Vec<Row<'_>> {
+        let rows = self.rows(record);
+        rows.into_iter().filter(|row| row.str(2) == event).collect()
+    }
+
     /// Every line.
     pub(super) fn lines(&self) -> Vec<Row<'_>> {
         self.text.lines().map(Row::new).collect()
@@ -250,15 +278,15 @@ impl<'a> Row<'a> {
     }
 
     /// The record, the first field.
-    pub(super) fn name(&self) -> &str {
+    pub(super) fn name(&self) -> &'a str {
         self.fields[0]
     }
 
-    pub(super) fn fields(&self) -> &[&str] {
+    pub(super) fn fields(&self) -> &[&'a str] {
         &self.fields
     }
 
-    pub(super) fn str(&self, index: usize) -> &str {
+    pub(super) fn str(&self, index: usize) -> &'a str {
         self.fields[index]
     }
 
@@ -267,6 +295,25 @@ impl<'a> Row<'a> {
         T::Err: Debug,
     {
         self.fields[index].parse().unwrap()
+    }
+
+    /// The field `index` parsed as an f64, as its bits.
+    pub(super) fn bits(&self, index: usize) -> u64 {
+        self.get::<f64>(index).to_bits()
+    }
+
+    /// A `K_ADJUSTED` row of NCBI's Kappa probe (`ncbi_kappa_composition_trace.c`): the record, the
+    /// event and the scores of the composition-adjusted matrix (`BLASTAA_SIZE` rows of
+    /// `BLASTAA_SIZE` numbers).
+    pub(super) fn matrix(&self) -> [[i32; BLASTAA_SIZE]; BLASTAA_SIZE] {
+        assert_eq!(self.fields.len(), 2 + BLASTAA_SIZE * BLASTAA_SIZE);
+        let mut scores = [[0i32; BLASTAA_SIZE]; BLASTAA_SIZE];
+        for (row, cells) in self.fields[2..].chunks_exact(BLASTAA_SIZE).enumerate() {
+            for (col, value) in cells.iter().enumerate() {
+                scores[row][col] = value.parse().unwrap();
+            }
+        }
+        scores
     }
 
     /// The call number of a `CAND`, `INIT`, `GAPPED_HSP`, `APPEND_OUT_HSP` or `MERGE_*` row, its
@@ -334,6 +381,12 @@ impl<'a> Row<'a> {
         (self.get(4), hsp)
     }
 
+    /// A `K_TRACE_PRELIM` row of NCBI's Kappa probe (`ncbi_kappa_traceback_trace.c`): the HSP that
+    /// the preliminary stage hands to Kappa (`blast_kappa.c:3577-3595`).
+    pub(super) fn prelim_hsp(&self) -> GappedHsp {
+        self.hsp_at([3, 5, 6, 7, 8, 9, 10, 11])
+    }
+
     /// A `CAND` row: the seed, placed in the frame and chunk that `place` gives for the row's call
     /// (`frame_call`, `long_chunk_call`); `ncbi_candidate_trace.c`, `aa_ungapped.c:478-505`.
     pub(super) fn seed(&self, place: impl Fn(usize) -> (i8, u32)) -> Seed {
@@ -346,9 +399,11 @@ impl<'a> Row<'a> {
         }
     }
 
-    /// An `INIT` row placed in `(frame, chunk_offset)`. Its six fields (`InitRow`) begin at column
-    /// `first`: 3 in `wordfinder.stderr` and `frame_chunks.tsv` (`ncbi_wordfinder_trace.c`,
-    /// `aa_ungapped.c:200-234`).
+    /// An initial HSP placed in `(frame, chunk_offset)`. Its six fields (`InitRow`) begin at column
+    /// `first`: 3 in an `INIT` row (`wordfinder.stderr`, `frame_chunks.tsv`, `trace.tsv`). The
+    /// tables `ncbi_init_trace.tsv` hold the same fields without the record name: from column 4
+    /// after call, subject, frame and index, or in `code32_20260923` from column 2 after frame and
+    /// index. All come from `ncbi_wordfinder_trace.c` (`aa_ungapped.c:200-234`).
     pub(super) fn init_hsp(&self, first: usize, (frame, chunk_offset): (i8, u32)) -> InitHsp {
         InitHsp {
             frame,
@@ -595,25 +650,314 @@ pub(super) fn default_local_parameters(
     }
 }
 
+impl DefaultParameters {
+    /// `gapped` with the lambda of the scaled matrices of Kappa's redo (scale factor 32).
+    pub(super) fn scaled(&self) -> KarlinParams {
+        KarlinParams {
+            lambda: self.gapped.lambda / 32.0,
+            ..self.gapped
+        }
+    }
+
+    /// The link parameters of the links after Kappa's redo: those of the first call, with the
+    /// small-gap cutoff 0.
+    pub(super) fn post_link(&self) -> LocalLinkParameters {
+        LocalLinkParameters {
+            cutoff_small_gap: 0,
+            ..self.parameters.link.unwrap()
+        }
+    }
+
+    /// Rust's preliminary stage (`preliminary_hsps_of_letters`) of `queries` (letters) against
+    /// `subject`, with SEG and the cutoffs of the first call for each query context.
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:870-899;
+    /// c++/src/algo/blast/core/blast_kappa.c:3577-3595
+    pub(super) fn stage_c(
+        &self,
+        queries: &[&[u8]],
+        subject: &[u8],
+        db_gencode: u8,
+    ) -> Vec<(usize, GappedHsp)> {
+        let seg = SegParams::default();
+        let cutoffs = &self.parameters.cutoffs;
+        let word_xdrop: Vec<_> = cutoffs.iter().map(|cutoff| cutoff.word_xdrop).collect();
+        let word_cutoff: Vec<_> = cutoffs.iter().map(|cutoff| cutoff.word_cutoff).collect();
+        let hit_cutoff: Vec<_> = cutoffs.iter().map(|cutoff| cutoff.hit_cutoff).collect();
+        let profile = PreliminaryProfile {
+            seg: Some(&seg),
+            word_xdrop: &word_xdrop,
+            word_cutoff: &word_cutoff,
+            gapped_cutoff: &hit_cutoff,
+            ..PROFILE
+        };
+        preliminary_hsps_of_letters(queries, subject, db_gencode, profile).unwrap()
+    }
+
+    /// The link of `hsps` (context, HSP) of a subject of `subject_length` bases that stage D runs
+    /// before Kappa, for query contexts of `query_lengths`.
+    pub(super) fn link(
+        &self,
+        hsps: &[(usize, GappedHsp)],
+        query_lengths: &[i32],
+        subject_length: i32,
+    ) -> LinkedHspList {
+        link_preliminary_hsps(
+            hsps,
+            query_lengths,
+            &self.parameters.lengths,
+            subject_length,
+            &vec![self.gapped; query_lengths.len()],
+            Some(&self.gumbel),
+            self.parameters.link.as_ref().unwrap(),
+        )
+        .unwrap()
+    }
+
+    /// The parameters of Kappa's redo for query contexts with the validity `valid` and a longest
+    /// query of `max_query_length`: composition matrix adjustment, gap costs 11 and 1.
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2352-2390,2418-2479:
+    /// s_GetAlignParams reads the initial hit cutoffs and scaled score block.
+    pub(super) fn redo_params(
+        &self,
+        valid: &[bool],
+        max_query_length: i32,
+    ) -> BlastRedoAlignParams {
+        local_kappa_redo_params(
+            ScoringMatrix::Blosum62,
+            11,
+            1,
+            &vec![self.gapped; valid.len()],
+            valid,
+            &self.parameters,
+            max_query_length,
+            BlastCompoAdjustMode::CompositionMatrixAdjust,
+            false,
+            25.0,
+            local_extension_final_xdrop(15.0, 25.0, self.gapped.lambda).unwrap(),
+        )
+        .unwrap()
+    }
+}
+
+/// Asserts that the gapping parameters and the cutoff of a redo are those of NCBI's call: `call`
+/// is a `K_TRACE_ENTER` row (`ncbi_kappa_traceback_trace.c`: x-drop, gap open, gap extend), `redo` a
+/// `K_CALL redo_enter` row (`ncbi_kappa_mode2_trace.c`: cutoff score, lambda); `scaled_lambda` is
+/// the lambda of the scaled matrices.
+pub(super) fn assert_redo_params(
+    params: &BlastRedoAlignParams,
+    call: &Row,
+    redo: &Row,
+    scaled_lambda: f64,
+) {
+    assert_eq!(params.gapping_params.x_dropoff, call.get(8));
+    assert_eq!(params.gapping_params.gap_open, call.get(9));
+    assert_eq!(params.gapping_params.gap_extend, call.get(10));
+    assert_eq!(params.cutoff_score, redo.get(11));
+    assert_eq!(scaled_lambda.to_bits(), redo.bits(4));
+}
+
+/// The letters (FASTA protein bytes) as NCBISTDAA.
+pub(super) fn to_ncbistdaa(letters: &[u8]) -> Vec<u8> {
+    letters.iter().copied().map(aa_char_to_ncbistdaa).collect()
+}
+
+/// A query (NCBISTDAA) as the redo takes it, with the effective search space of its context.
+pub(super) fn compo_query_info(query: &[u8], eff_search_space: f64) -> BlastCompoQueryInfo {
+    BlastCompoQueryInfo {
+        origin: 0,
+        seq: BlastCompoSequenceData::from_ncbistdaa(query),
+        composition: read_aa_composition(query),
+        eff_search_space,
+        words: Some(build_query_word_hashes(query)),
+        without_selenocysteine: std::sync::OnceLock::new(),
+    }
+}
+
+/// The HSP of a redone alignment, without gapped starts.
+pub(super) fn alignment_hsp(alignment: &BlastCompoAlignment) -> GappedHsp {
+    GappedHsp {
+        frame: alignment.frame as i8,
+        score: alignment.score,
+        q_start: alignment.query_start,
+        q_end: alignment.query_end,
+        q_gapped_start: 0,
+        s_start: alignment.match_start,
+        s_end: alignment.match_end,
+        s_gapped_start: 0,
+    }
+}
+
+/// Asserts that a redone alignment is the `K_ALIGN redone` row `row` of NCBI's Kappa probe
+/// (`ncbi_kappa_mode2_trace.c`): score, matrix adjust rule, query and subject ends, frame. `what`
+/// says which alignment it is.
+pub(super) fn assert_alignment_row(alignment: &BlastCompoAlignment, row: &Row, what: &str) {
+    assert_eq!(alignment.score, row.get(5), "{what} score");
+    assert_eq!(
+        alignment.matrix_adjust_rule as i32,
+        row.get(6),
+        "{what} rule"
+    );
+    assert_eq!(alignment.query_start, row.get(8), "{what} qstart");
+    assert_eq!(alignment.query_end, row.get(9), "{what} qend");
+    assert_eq!(alignment.match_start, row.get(10), "{what} sstart");
+    assert_eq!(alignment.match_end, row.get(11), "{what} send");
+    assert_eq!(alignment.frame, row.get(12), "{what} frame");
+}
+
+/// The edit script as the probes print it: `3:n` for a substitution run, `0:n` a deletion, `6:n`
+/// an insertion.
+pub(super) fn edit_ops(script: &[GapEditOp]) -> Vec<String> {
+    script
+        .iter()
+        .map(|op| match op {
+            GapEditOp::Sub(n) => format!("3:{n}"),
+            GapEditOp::Del(n) => format!("0:{n}"),
+            GapEditOp::Ins(n) => format!("6:{n}"),
+        })
+        .collect()
+}
+
+/// Asserts that the HSPs of a Rust link or reap are the `D_HSP` rows `rows` (`what` says which):
+/// the number, and for each the score, the linked count and the E-value bit for bit. A message
+/// names the index of the HSP.
+pub(super) fn assert_linked_rows(hsps: &[LinkedHsp], rows: &[Row], what: &str) {
+    assert_eq!(hsps.len(), rows.len(), "{what} count");
+    for (index, (hsp, row)) in hsps.iter().zip(rows).enumerate() {
+        assert_eq!(hsp.hsp.score, row.get(10), "{what} HSP {index} score");
+        assert_eq!(hsp.num, row.get(12), "{what} HSP {index} num");
+        assert_eq!(
+            hsp.evalue.to_bits(),
+            row.bits(13),
+            "{what} HSP {index} E-value"
+        );
+    }
+}
+
+/// Asserts that the HSPs of a Rust link are the `K_TRACE_PRELIM` rows of call `redo_index` in
+/// Kappa's trace.
+pub(super) fn assert_prelim_rows(hsps: &[LinkedHsp], kappa: &Trace, redo_index: usize) {
+    let rows = kappa.rows(&format!("K_TRACE_PRELIM\t{redo_index}"));
+    assert_eq!(hsps.len(), rows.len(), "redo {redo_index} prelim count");
+    for (index, (linked, row)) in hsps.iter().zip(rows).enumerate() {
+        assert_eq!(
+            linked.hsp,
+            row.prelim_hsp(),
+            "redo {redo_index} prelim HSP {index}"
+        );
+    }
+}
+
+/// The query contexts of call 0 as (query index, frame base, length, is valid): its
+/// `QUERY_CONTEXT` rows (`ncbi_gapped_trace.c`, `blast_query_info.c:68-96`).
+pub(super) fn query_contexts(trace: &Trace) -> Vec<(usize, i32, usize, bool)> {
+    let rows = trace.rows("QUERY_CONTEXT\t0");
+    let contexts = rows.iter();
+    contexts
+        .map(|row| (row.get(3), row.get(4), row.get(5), row.str(7) == "1"))
+        .collect()
+}
+
+/// The `D_HSP` rows of the preliminary links of stage D (`ncbi_d_call_trace.c`), by the oid of their
+/// subject.
+pub(super) struct OidRows<'a> {
+    pub before: HashMap<usize, Vec<Row<'a>>>,
+    pub after: HashMap<usize, Vec<Row<'a>>>,
+}
+
+/// The `link_before` and `link_after` rows of the events that `is_event` accepts. The subject of
+/// an event is the fourth field of its `D_LIST link_before` row; `NULL` is no subject. The rows of
+/// the other events, and of events without a subject, are left out.
+pub(super) fn link_rows_by_oid(trace: &Trace, is_event: impl Fn(usize) -> bool) -> OidRows<'_> {
+    let mut event_oid = HashMap::new();
+    for row in trace.rows("D_LIST") {
+        let event: usize = row.get(1);
+        if is_event(event) && row.str(2) == "link_before" && row.str(3) != "NULL" {
+            event_oid.insert(event, row.get::<usize>(3));
+        }
+    }
+    let mut by_oid = OidRows {
+        before: HashMap::new(),
+        after: HashMap::new(),
+    };
+    for row in trace.rows("D_HSP") {
+        let Some(&oid) = event_oid.get(&row.get::<usize>(1)) else {
+            continue;
+        };
+        match row.str(2) {
+            "link_before" => by_oid.before.entry(oid).or_default().push(row),
+            "link_after" => by_oid.after.entry(oid).or_default().push(row),
+            _ => {}
+        }
+    }
+    by_oid
+}
+
+/// Runs Rust's preliminary stages (stage C, link, reap) of `query` (letters) against each of
+/// `subjects` and asserts each against the rows of its oid (`rows`): the HSPs before the link
+/// with their subject gapped start, the HSPs after it with their score, linked count and E-value.
+/// Returns the (oid, list) of the subjects that keep an HSP, in oid order.
+pub(super) fn retained_lists(
+    query: &[u8],
+    subjects: &[&[u8]],
+    defaults: &DefaultParameters,
+    rows: &OidRows,
+) -> Vec<(usize, LinkedHspList)> {
+    let mut retained: Vec<(usize, LinkedHspList)> = Vec::new();
+    for (oid, subject) in subjects.iter().enumerate() {
+        let preliminary = defaults.stage_c(&[query], subject, 1);
+        let expected = rows.before.get(&oid).map(Vec::as_slice).unwrap_or(&[]);
+        assert_eq!(preliminary.len(), expected.len(), "OID {oid} prelink count");
+        for (index, ((context, hsp), row)) in preliminary.iter().zip(expected).enumerate() {
+            let (row_context, row_hsp) = row.d_hsp();
+            assert_eq!(
+                context_row(&(*context, *hsp)),
+                context_row(&(row_context, row_hsp)),
+                "OID {oid} prelink HSP {index}"
+            );
+            assert_eq!(
+                hsp.s_gapped_start, row_hsp.s_gapped_start,
+                "OID {oid} prelink HSP {index} gapped start"
+            );
+        }
+        if preliminary.is_empty() {
+            continue;
+        }
+        let mut linked = defaults.link(&preliminary, &[query.len() as i32], subject.len() as i32);
+        let expected_linked = rows.after.get(&oid).map(Vec::as_slice).unwrap_or(&[]);
+        assert_linked_rows(&linked.hsps, expected_linked, &format!("OID {oid} linked"));
+        reap_by_evalue(&mut linked, defaults.parameters.prelim_evalue);
+        if !linked.hsps.is_empty() {
+            retained.push((oid, linked));
+        }
+    }
+    retained
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1765-1810:
 /// Asserts that `list`, the output of a Rust link, is the list of the `link_after` rows of `event`
 /// in the stage D trace (context, frame, offsets, score, num and E-value bit for bit) and has its
-/// best E-value.
+/// best E-value. `what` names the trace; a message adds the event, the index of the HSP and the
+/// field.
 pub(super) fn assert_stage_d_link_list_matches_trace(
     list: &LinkedHspList,
     trace: &Trace,
     event: usize,
+    what: &str,
 ) {
+    let what = format!("{what} link event {event}");
     let expected = trace.rows(&format!("D_HSP\t{event}\tlink_after"));
-    assert_eq!(list.hsps.len(), expected.len());
-    for (actual, row) in list.hsps.iter().zip(expected) {
+    assert_linked_rows(&list.hsps, &expected, &what);
+    for (index, (actual, row)) in list.hsps.iter().zip(&expected).enumerate() {
         assert_eq!(
             context_row(&(actual.context, actual.hsp)),
-            context_row(&row.d_hsp())
+            context_row(&row.d_hsp()),
+            "{what} HSP {index} (context, (score, frame, q_start, q_end, s_start, s_end))"
         );
-        assert_eq!(actual.num, row.get::<i32>(12));
-        assert_eq!(actual.evalue.to_bits(), row.get::<f64>(13).to_bits());
     }
-    let list_row = &trace.rows(&format!("D_LIST\t{event}\tlink_after"))[0];
-    assert_eq!(list.best_evalue.to_bits(), list_row.get::<f64>(6).to_bits());
+    let list_row = trace.first(&format!("D_LIST\t{event}\tlink_after"));
+    assert_eq!(
+        list.best_evalue.to_bits(),
+        list_row.bits(6),
+        "{what} best E-value"
+    );
 }

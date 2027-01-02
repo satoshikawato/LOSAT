@@ -1,6 +1,6 @@
 //! Tests of the database writer against databases written by makeblastdb
 //! 2.17.0: the fixtures of `LOSAT/tests/seqdb` and the runs recorded in
-//! `tests/makeblastdb_app_cases.rs`. The tests run no NCBI program.
+//! `LOSAT/tests/unit/makeblastdb_cases`. The tests run no NCBI program.
 
 use std::path::{Path, PathBuf};
 
@@ -14,14 +14,10 @@ use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::seqdb::SeqType;
 use crate::utils::test_dir::TempDir;
 
-mod makeblastdb_app_cases;
-use makeblastdb_app_cases::APP_CASES;
-mod makeblastdb_v5_cases;
-use makeblastdb_v5_cases::{Expected, V5Case, V5_CASES};
-mod makeblastdb_parse_cases;
-use makeblastdb_parse_cases::{ParseCase, PARSE_CASES};
-mod makeblastdb_fix_cases;
-use makeblastdb_fix_cases::{FixCase, FIX_CASES};
+mod case_files;
+use case_files::{
+    app_cases, fix_cases, parse_cases, v5_cases, Expected, FixCase, ParseCase, V5Case,
+};
 
 /// The platform of every expected file here: makeblastdb 2.17.0 on Linux x86-64. The tests
 /// write its files on whatever platform they run on (`Platform`).
@@ -534,7 +530,7 @@ fn an_existing_database_of_the_same_name_is_removed() {
     assert_same_database(&tmp, "db", &fixtures.join("db"), "prot_v4");
 }
 
-/// The log with the markers of `makeblastdb_app_cases.rs` in place of the
+/// The log with the markers of `makeblastdb_cases/app.tsv` in place of the
 /// build time, the output path and the seconds of the timed line.
 pub(super) fn log_with_markers(log: &[u8]) -> Vec<u8> {
     let lines: Vec<Vec<u8>> = log
@@ -571,14 +567,16 @@ pub(super) fn replace_bytes(text: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
 }
 
 /// `losat makeblastdb` from its arguments to its exit status on the inputs of
-/// `makeblastdb_app_cases.rs`: the files, the log, the messages and the exit
+/// `makeblastdb_cases/app.tsv`: the files, the log, the messages and the exit
 /// status are makeblastdb's.
 #[test]
 fn makedb_runs_as_makeblastdb_on_edge_inputs() {
-    for case in APP_CASES {
+    let cases = app_cases();
+    assert_eq!(cases.len(), 13);
+    for case in &cases {
         let tmp = TempDir::unique(&format!("writedb-{}", case.name));
         let input = base_in(&tmp, "in.fa");
-        std::fs::write(&input, case.input).unwrap();
+        std::fs::write(&input, &case.input).unwrap();
         let out_dir = tmp.join("out");
         std::fs::create_dir(&out_dir).unwrap();
         let base = out_dir.join("db").to_string_lossy().into_owned();
@@ -586,10 +584,10 @@ fn makedb_runs_as_makeblastdb_on_edge_inputs() {
             input: std::ffi::OsString::from(&input),
             input_type: "fasta".to_string(),
             dbtype: if case.protein { "prot" } else { "nucl" }.to_string(),
-            title: Some(std::ffi::OsString::from(case.title)),
+            title: Some(std::ffi::OsString::from(&case.title)),
             out: Some(std::ffi::OsString::from(&base)),
             blastdb_version: 4,
-            max_file_sz: std::ffi::OsString::from(case.max_file_sz.unwrap_or("3GB")),
+            max_file_sz: std::ffi::OsString::from(case.max_file_sz.as_deref().unwrap_or("3GB")),
             metadata_output_prefix: None,
             logfile: None,
             parse_seqids: false,
@@ -608,7 +606,7 @@ fn makedb_runs_as_makeblastdb_on_edge_inputs() {
         let now = time_of(if case.date.is_empty() {
             "Oct 12, 2026  9:00 PM"
         } else {
-            case.date
+            &case.date
         });
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let status = run_with(
@@ -620,23 +618,23 @@ fn makedb_runs_as_makeblastdb_on_edge_inputs() {
             &mut out,
             &mut err,
         );
-        let name = case.name;
+        let name = &case.name;
         let show = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
         let err = replace_bytes(&err, input.as_bytes(), b"<IN>");
         let err = replace_bytes(&err, base.as_bytes(), b"<OUT>");
         assert!(
             // NCBI's standard error in LOSAT's words (`crate::wording::losat_bytes`).
-            crate::wording::losat_bytes(case.stderr) == err,
+            crate::wording::losat_bytes(&case.stderr) == err,
             "{name}: standard error\n{}\nexpected\n{}",
             show(&err),
-            show(case.stderr)
+            show(&case.stderr)
         );
         let log = log_with_markers(&out);
         assert!(
             log == case.stdout,
             "{name}: standard output\n{}\nexpected\n{}",
             show(&log),
-            show(case.stdout)
+            show(&case.stdout)
         );
         assert_eq!(status, case.status, "{name}: exit status");
         // The recorded files are those of the volumes; makeblastdb also
@@ -659,14 +657,14 @@ fn makedb_runs_as_makeblastdb_on_edge_inputs() {
             .map(|(rest, _)| format!("db{rest}"))
             .collect();
         assert_eq!(written, expected, "{name}: files");
-        for (rest, bytes) in case.files {
+        for (rest, bytes) in &case.files {
             let actual = std::fs::read(out_dir.join(format!("db{rest}"))).unwrap();
             assert!(
                 actual == *bytes,
                 "{name}: db{rest}: {} bytes written, {} expected; first difference at byte {:?}",
                 actual.len(),
                 bytes.len(),
-                actual.iter().zip(*bytes).position(|(a, b)| a != b)
+                actual.iter().zip(bytes).position(|(a, b)| a != b)
             );
         }
     }
@@ -1791,7 +1789,7 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     h
 }
 
-/// A stream or log of a run with the markers of `makeblastdb_v5_cases.rs`: the output
+/// A stream or log of a run with the markers of `makeblastdb_cases/v5.tsv`: the output
 /// directory `dir` as `<D>`, the build time as `<T>`, the seconds of the timed line as `<S>`.
 /// On Windows the directory's `\` are written as `/`, as in the recorded Linux runs.
 fn v5_markers(bytes: &[u8], dir: &str) -> Vec<u8> {
@@ -1882,17 +1880,17 @@ fn oid_list_path_on_windows(stderr: &[u8], words: &[String]) -> Vec<u8> {
     )
 }
 
-/// Replays a case of `makeblastdb_v5_cases.rs` through the parser and `run_with` in a directory
+/// Replays a case of `makeblastdb_cases/v5.tsv` through the parser and `run_with` in a directory
 /// of its own: every run's exit status and streams, the log file and every file are
 /// makeblastdb's (the date of the database is the recorded one).
 fn run_v5_case(case: &V5Case) {
-    let name = case.name;
+    let name = &case.name;
     let tmp = TempDir::unique(&format!("writedb-v5-{name}"));
     let dir = tmp.to_string_lossy().into_owned();
     let now = time_of(if case.date.is_empty() {
         "Oct 12, 2026  9:00 PM"
     } else {
-        case.date
+        &case.date
     });
     let show = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     for (k, run) in case.runs.iter().enumerate() {
@@ -1918,7 +1916,7 @@ fn run_v5_case(case: &V5Case) {
         );
         let (out, err) = (v5_markers(&out, &dir), v5_markers(&err, &dir));
         // NCBI's standard error in LOSAT's words (`crate::wording::losat_bytes`).
-        let expected_err = crate::wording::losat_bytes(run.stderr);
+        let expected_err = crate::wording::losat_bytes(&run.stderr);
         let expected_err = if cfg!(windows) {
             oid_list_path_on_windows(&expected_err, &words)
         } else {
@@ -1934,7 +1932,7 @@ fn run_v5_case(case: &V5Case) {
             out == run.stdout,
             "{name} run {k}: standard output\n{}\nexpected\n{}",
             show(&out),
-            show(run.stdout)
+            show(&run.stdout)
         );
         assert_eq!(status, run.status, "{name} run {k}: exit status");
     }
@@ -1942,12 +1940,12 @@ fn run_v5_case(case: &V5Case) {
         .ok()
         .map(|log| v5_markers(&log, &dir));
     // NCBI's log in LOSAT's words (`crate::wording::losat_bytes`).
-    let expected_log = case.log.map(crate::wording::losat_bytes);
+    let expected_log = case.log.as_deref().map(crate::wording::losat_bytes);
     assert!(
         log.as_deref() == expected_log.as_deref(),
         "{name}: log file\n{:?}\nexpected\n{:?}",
         log.as_deref().map(show),
-        case.log.map(show)
+        case.log.as_deref().map(show)
     );
     let mut written: Vec<String> = std::fs::read_dir(&tmp)
         .unwrap()
@@ -1957,9 +1955,9 @@ fn run_v5_case(case: &V5Case) {
         .filter(|file| file != "mk.log")
         .collect();
     written.sort();
-    let expected: Vec<&str> = case.files.iter().map(|(file, _)| *file).collect();
+    let expected: Vec<&str> = case.files.iter().map(|(file, _)| file.as_str()).collect();
     assert_eq!(written, expected, "{name}: files");
-    for (file, content) in case.files {
+    for (file, content) in &case.files {
         let actual = mask_column_date(file, std::fs::read(tmp.join(file)).unwrap());
         match content {
             Expected::Bytes(bytes) => assert!(
@@ -1967,7 +1965,7 @@ fn run_v5_case(case: &V5Case) {
                 "{name}: {file}: {} bytes written, {} expected; first difference at byte {:?}",
                 actual.len(),
                 bytes.len(),
-                actual.iter().zip(*bytes).position(|(a, b)| a != b)
+                actual.iter().zip(bytes).position(|(a, b)| a != b)
             ),
             Expected::Digest(len, digest) => assert_eq!(
                 (actual.len(), fnv1a(&actual)),
@@ -2002,7 +2000,9 @@ pub(super) fn mask_column_date(file: &str, mut bytes: Vec<u8>) -> Vec<u8> {
 }
 
 fn run_v5_cases(prefix: &str) {
-    let cases: Vec<&V5Case> = V5_CASES
+    let all = v5_cases();
+    assert_eq!(all.len(), 100);
+    let cases: Vec<&V5Case> = all
         .iter()
         .filter(|case| case.name.starts_with(prefix))
         .collect();
@@ -2215,21 +2215,21 @@ fn input_files_that_cannot_be_opened_are_skipped() {
     }
 }
 
-/// Runs a case of `makeblastdb_parse_cases.rs` through the parser and `run_with` in a directory
+/// Runs a case of `makeblastdb_cases/parse.tsv` through the parser and `run_with` in a directory
 /// of its own, its input written there: the exit status, the streams and every file are
 /// makeblastdb's (the date of the database is the recorded one).
 fn run_parse_case(case: &ParseCase) {
-    let name = case.name;
+    let name = &case.name;
     let tmp = TempDir::unique(&format!("writedb-parse-{name}"));
     let dir = tmp.to_string_lossy().into_owned();
-    std::fs::write(tmp.join("in.fa"), case.input).unwrap();
-    if let Some(taxmap) = case.taxmap {
+    std::fs::write(tmp.join("in.fa"), &case.input).unwrap();
+    if let Some(taxmap) = &case.taxmap {
         std::fs::write(tmp.join("in.taxmap"), taxmap).unwrap();
     }
     let mut words = vec!["-in".to_string(), format!("{dir}/in.fa")];
     words.extend(case.words.iter().map(|word| word.replace("{D}", &dir)));
     let args = parse_makedb_words(&words);
-    let now = time_of(case.date);
+    let now = time_of(&case.date);
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let status = run_with(
         &args,
@@ -2244,7 +2244,7 @@ fn run_parse_case(case: &ParseCase) {
     let (out, err) = (v5_markers(&out, &dir), v5_markers(&err, &dir));
     // NCBI's standard error in LOSAT's words (`crate::wording::losat_bytes`).
     assert!(
-        crate::wording::losat_bytes(case.stderr) == err,
+        crate::wording::losat_bytes(&case.stderr) == err,
         "{name}: standard error\n{}",
         show(&err)
     );
@@ -2252,7 +2252,7 @@ fn run_parse_case(case: &ParseCase) {
         out == case.stdout,
         "{name}: standard output\n{}\nexpected\n{}",
         show(&out),
-        show(case.stdout)
+        show(&case.stdout)
     );
     assert_eq!(status, case.status, "{name}: exit status");
     let mut written: Vec<String> = std::fs::read_dir(&tmp)
@@ -2261,9 +2261,9 @@ fn run_parse_case(case: &ParseCase) {
         .filter(|file| file != "in.fa" && file != "in.taxmap")
         .collect();
     written.sort();
-    let expected: Vec<&str> = case.files.iter().map(|(file, _)| *file).collect();
+    let expected: Vec<&str> = case.files.iter().map(|(file, _)| file.as_str()).collect();
     assert_eq!(written, expected, "{name}: files");
-    for (file, content) in case.files {
+    for (file, content) in &case.files {
         let actual = std::fs::read(tmp.join(file)).unwrap();
         match content {
             Expected::Bytes(bytes) => assert!(
@@ -2271,7 +2271,7 @@ fn run_parse_case(case: &ParseCase) {
                 "{name}: {file}: {} bytes written, {} expected; first difference at byte {:?}",
                 actual.len(),
                 bytes.len(),
-                actual.iter().zip(*bytes).position(|(a, b)| a != b)
+                actual.iter().zip(bytes).position(|(a, b)| a != b)
             ),
             Expected::Digest(len, digest) => assert_eq!(
                 (actual.len(), fnv1a(&actual)),
@@ -2291,8 +2291,9 @@ fn run_parse_case(case: &ParseCase) {
 /// version 4.
 #[test]
 fn parse_seqids_databases_are_makeblastdb_s() {
-    assert_eq!(PARSE_CASES.len(), 9);
-    for case in PARSE_CASES {
+    let cases = parse_cases();
+    assert_eq!(cases.len(), 9);
+    for case in &cases {
         run_parse_case(case);
     }
 }
@@ -2315,15 +2316,15 @@ fn build_tree_masked(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Runs a case of `makeblastdb_fix_cases.rs` through the parser and `run_with` in a directory of
+/// Runs a case of `makeblastdb_cases/fix.tsv` through the parser and `run_with` in a directory of
 /// its own, with its input file, standard input and directory: the exit status and the streams
 /// are makeblastdb's, and after a successful run every file (the date of the database is the
 /// recorded one; the files left by a failed run are not compared, makedb-v5 DECISIONS 11).
 fn run_fix_case(case: &FixCase) {
-    let name = case.name;
+    let name = &case.name;
     let tmp = TempDir::unique(&format!("writedb-fix-{name}"));
     let dir = tmp.to_string_lossy().into_owned();
-    std::fs::write(tmp.join("in.fa"), case.input).unwrap();
+    std::fs::write(tmp.join("in.fa"), &case.input).unwrap();
     if case.mapdir {
         std::fs::create_dir(tmp.join("mapdir")).unwrap();
     }
@@ -2336,10 +2337,10 @@ fn run_fix_case(case: &FixCase) {
     let now = time_of(if case.date.is_empty() {
         "Oct 30, 2026  9:00 PM"
     } else {
-        case.date
+        &case.date
     });
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let mut stdin = case.stdin;
+    let mut stdin = case.stdin.as_slice();
     let status = run_with(
         &args,
         &ApplicationSettings::default(),
@@ -2367,16 +2368,16 @@ fn run_fix_case(case: &FixCase) {
     }
     assert!(
         // NCBI's standard error in LOSAT's words (`crate::wording::losat_bytes`).
-        crate::wording::losat_bytes(&build_tree_masked(case.stderr)) == err,
+        crate::wording::losat_bytes(&build_tree_masked(&case.stderr)) == err,
         "{name}: standard error\n{}\nexpected\n{}",
         show(&err),
-        show(case.stderr)
+        show(&case.stderr)
     );
     assert!(
         out == case.stdout,
         "{name}: standard output\n{}\nexpected\n{}",
         show(&out),
-        show(case.stdout)
+        show(&case.stdout)
     );
     assert_eq!(status, case.status, "{name}: exit status");
     if case.status != 0 {
@@ -2388,9 +2389,9 @@ fn run_fix_case(case: &FixCase) {
         .filter(|file| file != "in.fa" && file != "mapdir")
         .collect();
     written.sort();
-    let expected: Vec<&str> = case.files.iter().map(|(file, _)| *file).collect();
+    let expected: Vec<&str> = case.files.iter().map(|(file, _)| file.as_str()).collect();
     assert_eq!(written, expected, "{name}: files");
-    for (file, content) in case.files {
+    for (file, content) in &case.files {
         let actual = std::fs::read(tmp.join(file)).unwrap();
         match content {
             Expected::Bytes(bytes) => assert!(
@@ -2398,7 +2399,7 @@ fn run_fix_case(case: &FixCase) {
                 "{name}: {file}: {} bytes written, {} expected; first difference at byte {:?}",
                 actual.len(),
                 bytes.len(),
-                actual.iter().zip(*bytes).position(|(a, b)| a != b)
+                actual.iter().zip(bytes).position(|(a, b)| a != b)
             ),
             Expected::Digest(len, digest) => assert_eq!(
                 (actual.len(), fnv1a(&actual)),
@@ -2418,8 +2419,9 @@ fn run_fix_case(case: &FixCase) {
 /// `-taxid_map ""` is "File is not accessible" without a name (review B S1, S2, N1).
 #[test]
 fn review_fix_cases_are_makeblastdb_s() {
-    assert_eq!(FIX_CASES.len(), 14);
-    for case in FIX_CASES {
+    let cases = fix_cases();
+    assert_eq!(cases.len(), 14);
+    for case in &cases {
         run_fix_case(case);
     }
 }

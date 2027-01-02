@@ -388,12 +388,10 @@ export LOSAT_X_BNDBSMALL=1
 export LOSAT_X_BNDBSTREAM=1
 export LOSAT_X_BNDBWIDE=1
 export LOSAT_X_BNDCONE=1
-export LOSAT_X_BNDECODE=1
 export LOSAT_X_BNEXTFIRST=1
 export LOSAT_X_BNFEWSUBJ=1
 export LOSAT_X_BNFLANKS=1
 export LOSAT_X_BNHITGROUP=1
-export LOSAT_X_BNHLGROW=1
 export LOSAT_X_BNMAPPED=1
 export LOSAT_X_BNPACKPAR=1
 export LOSAT_X_BNPOPCNT=1
@@ -412,7 +410,6 @@ export LOSAT_X_BNTABPAR=1
 export LOSAT_X_BNTBRANGE=1
 export LOSAT_X_BPCELL128=1
 export LOSAT_X_BPCLUT=1
-export LOSAT_X_BPCLUTSCANBF=1
 export LOSAT_X_BPDBCUT=1
 export LOSAT_X_BPDBKEEP=1
 export LOSAT_X_BPDBWIDE=1
@@ -422,7 +419,6 @@ export LOSAT_X_BPFFILL=1
 export LOSAT_X_BPGAP=1
 export LOSAT_X_BPGAP128=1
 export LOSAT_X_BPGAP16=1
-export LOSAT_X_BPGAPBAND=1
 export LOSAT_X_BPHITBF=1
 export LOSAT_X_BPHITSFLAT=1
 export LOSAT_X_BPIHPOOL=1
@@ -437,14 +433,12 @@ export LOSAT_X_BPRECOUNTO=1
 export LOSAT_X_BPREDOLPT=1
 export LOSAT_X_BPREDOPAR=1
 export LOSAT_X_BPSEGWIN=4096
-export LOSAT_X_BPSTRIPEFILL=1
 export LOSAT_X_BPSUBJRUN=1
 export LOSAT_X_BPTREECELLS=1
 export LOSAT_X_BPUNGAPSENT=1
 export LOSAT_X_BXBUILDPAR=1
 export LOSAT_X_BXCAPFILL=4
 export LOSAT_X_BXCHUNKFLOW=1
-export LOSAT_X_BXCHUNKSLICE=1
 export LOSAT_X_BXCLUTPOOL=1
 export LOSAT_X_BXCROSS=1
 export LOSAT_X_BXCROSS128=1
@@ -466,10 +460,9 @@ export LOSAT_X_BXTASKRES=1
 export LOSAT_X_BXUNGAPSENT=1
 export LOSAT_X_BXUNITCAP=8
 export LOSAT_X_BXW4CAP=1
-export LOSAT_X_CHAINRUN=1
 export LOSAT_X_CLUTBLOCK=1
-export LOSAT_X_CLUTPAIRS=1
 export LOSAT_X_COPYHOLD=1
+export LOSAT_X_COPYTWO=1
 export LOSAT_X_CSRQSKEEP=1
 export LOSAT_X_DBIDXREAD=1
 export LOSAT_X_DCCSR=1
@@ -479,7 +472,6 @@ export LOSAT_X_DCLATEST=1
 export LOSAT_X_DCQSAHEAD=1
 export LOSAT_X_DCSEEDLEAN=1
 export LOSAT_X_DIAGLV=1
-export LOSAT_X_DIAGLV2=1
 export LOSAT_X_DISCLUTPAR=1
 export LOSAT_X_DP32=1
 export LOSAT_X_DPEDGE=1
@@ -487,7 +479,6 @@ export LOSAT_X_DPEMASK=1
 export LOSAT_X_DPNEON2=1
 export LOSAT_X_DPNIBBLE=1
 export LOSAT_X_DPNTSO=1
-export LOSAT_X_DUSTREG=1
 export LOSAT_X_FOLDLEAN=1
 export LOSAT_X_GREEDYROWFUSE=1
 export LOSAT_X_LISTSTEP=1
@@ -519,17 +510,13 @@ export LOSAT_X_SEEDCOMPACT=1
 export LOSAT_X_SEEDPIECE=1
 export LOSAT_X_SEEDUNMAP=1
 export LOSAT_X_TBNBATCHRULE=1
-export LOSAT_X_TBNDIAGPACK=1
 export LOSAT_X_TBNFLOWHELP=1
-export LOSAT_X_TBNHITSTEP=1
 export LOSAT_X_TBNKEEPFEW=1
 export LOSAT_X_TBNLINKCTX=1
-export LOSAT_X_TBNLINKSETS=1
 export LOSAT_X_TBNLOOPFREE=1
 export LOSAT_X_TBNLUTLEAN=1
 export LOSAT_X_TBNOWNPOOLS=1
 export LOSAT_X_TBNPAGES=1
-export LOSAT_X_TBNPAIRCAP=1
 export LOSAT_X_TBNREAPIDX=1
 export LOSAT_X_TBNREDOLPT=1
 export LOSAT_X_TBNSCANBYTE=1
@@ -541,6 +528,7 @@ export LOSAT_X_TBNUNITXLATE=1
 export LOSAT_X_TBNXLATE128=1
 export LOSAT_X_TBNXLATESIMD=1
 export LOSAT_X_TBXBOARD=1
+export LOSAT_X_TBXCELLCOPY=1
 export LOSAT_X_TBXCTXTABLE=1
 export LOSAT_X_TBXEXTBATCH=256
 export LOSAT_X_TBXFEWGROUPS=1
@@ -810,8 +798,8 @@ What runs per target:
   diagonal entries;
   the codons of packed subjects 64 at a time (`LOSAT_X_TBNXLATE128`; 16 on wasm32);
   the vector forms of the scan on presence bytes, as with AVX2: for every table of tblastn's units and of
-  blastx's direct loop (`LOSAT_X_TBNSCANBYTE`, `LOSAT_X_BXSCANBYTE`, with `LOSAT_X_LISTSTEP`, `LOSAT_X_CHAINRUN` and
-  `LOSAT_X_COPYHOLD`; little-endian only), but not for tblastx's tables of
+  blastx's direct loop (`LOSAT_X_TBNSCANBYTE`, `LOSAT_X_BXSCANBYTE`, with `LOSAT_X_LISTSTEP`, `LOSAT_X_COPYHOLD` and
+  `LOSAT_X_COPYTWO`; little-endian only), but not for tblastx's tables of
   the full backbone, which keep NCBI's loop (`LOSAT_X_TBXSCANBYTE`);
   the block scan of tblastn's and blastx's compressed tables of word sizes 5 to 7 (`LOSAT_X_CLUTBLOCK`; little-endian only),
   as with AVX2;
@@ -1128,12 +1116,12 @@ Same values, faster computation:
   AVX-512) and `LOSAT_X_NEWTONEXACT_PROF=1` (diagnostic build; cycle counters per phase) are separate variables and stay.
 - NEWTONLANES, NEWTONLANES8 (graduated 2026-10-22; no variables, no `LOSAT_X_NEWTONLANESSHADOW`; class
   conditional / platform, the names stay in `GRADUATED` as the keys of `x_reach!`) Newton problems of the
-  composition adjustment solved ahead, four problems side by side (one per AVX2 lane, each lane with the
-  operations of `x_newton_exact`; `core/composition_adjustment/x_newton_lanes.rs`): blastp the first
-  adjustment of the next 16 matches of a query (serial and query-parallel redo; the single-query
-  match-parallel redo solves none), tblastn the adjustments of the coming windows of a match (at least 32
-  problems; the window ranges, translation + SEG, computed ahead are handed to the redo loop). A call uses a
-  stored result only when its input (q, row and column probabilities, relative entropy) has the same bits;
+  composition adjustment solved ahead, four problems side by side (one per AVX2 lane, each lane with the operations of
+  `x_newton_exact`; `core/composition_adjustment/x_newton_lanes.rs`): blastp, and psiblast's first round, the first
+  adjustment of the next 16 matches of a query (serial and query-parallel redo; the single-query match-parallel redo
+  solves none), tblastn the adjustments of the coming windows of a match (at least 64 problems at a time, fewer where
+  the match has no more; the window ranges, translation + SEG, computed ahead are handed to the redo loop). A call
+  uses a stored result only when its input (q, row and column probabilities, relative entropy) has the same bits;
   otherwise the exact module runs. NEWTONLANES8 (aarch64 only; in the strict set from 2026-10-15 to
   2026-10-22): batches of five or more problems use eight lanes (`F8`, four 128-bit NEON operations per
   value); once the queue is empty and at most four lanes hold a problem, those problems move to four lanes
@@ -1211,29 +1199,13 @@ Same values, faster computation:
   of the cycles, the report stage x0.63 and x0.46. TBLASTN was not timed.
 - DUSTFAST, DUSTRING (graduated 2026-10-22; no variables, no `LOSAT_X_DUSTSHADOW`) DUST perfect-interval
   list built in one merge, window kept in a ring buffer. Always run: `find_perfect` is the
-  merge (the literal `std::list` port was deleted), and `DustMasker::mask_range` uses the ring buffer (the
-  window is at most 64, `DustParams::new`). `DustMasker::mask_range_reference`, the port of
+  merge (the literal `std::list` port was deleted), and `DustMasker::mask_range` uses a ring buffer (the
+  window is at most 64, `DustParams::new`; DUSTREG below). `DustMasker::mask_range_reference`, the port of
   `CSymDustMasker::operator()`, is test code (`utils/dust_tests.rs`): the unit test compares the ring buffer
   with it on random sequences.
-- `LOSAT_X_DUSTREG=1` (DUST: BLASTN's query masking in every task, `dustmasker`, and the sdust step of
-  `windowmasker`; speed; in the strict set from the pull request that added it, 2026-11-23: on unless it is `0`)
-  the symdust loop in `utils/x_dust_regs.rs` (`DustMasker::x_mask_range_regs`). `XTripletWindow` kept the
-  window's scalars in the struct that holds its arrays, and the calls of `find_perfect` took its address, so
-  every scalar was loaded and stored on every letter (line FR s1, H1 §1.2). Here the scalars are a value the
-  loop keeps in registers; the ring of triplets is written twice, so the window is one slice; a full window's
-  letters run without its length (`x_run_full`: `start` follows `pos`, and the three tests of
-  `needs_processing` are one comparison with a table of the thresholds divided by ten that has `u32::MAX`
-  past its end); and `find_perfect` tests each triplet with one comparison against a threshold chosen by a
-  conditional move (`x_gate_limit`), where a branch on whether the triplet was already in the suffix was
-  mispredicted on about every fifth iteration in cDNA. `=0` runs `XTripletWindow` (`x_mask_range`). The same
-  intervals: the unit test compares both with the port of `CSymDustMasker::operator()` on 3,000 random
-  sequences of every kind the masker distinguishes (30,000 in the probe). Measured (ws node 1, dev 49682c228
-  against 82d57d241 and its `=0`, warm-up and rotated rounds, medians of the per-round ratios, every output
-  identical to NCBI BLAST+ 2.17.0's): megablast Sakai x MG1655, one thread, wall x0.954 and cycles x0.950 (15
-  of 15 rounds faster); dc-megablast of 31,168 D. melanogaster cDNAs x 3 Mb of its genome, one thread x0.945
-  and x0.944 (7/7), 16 threads x0.958 and x0.952; blastn of the same pair, 16 threads, x0.990 and x0.986 (8/9);
-  max RSS x0.996 to x1.0002; `=0` x0.976 to x1.012 against dev. DUST's own cycles in the one-thread cDNA run
-  (perf record, node 1): 7.06 G on dev 5db244bec, 4.56 G here (line FR's floor 2.4 to 3.0 G).
+- DUSTREG (graduated 2027-01-01; no variable, no previous path): DUST's loop (BLASTN's query masking, `dustmasker`, the
+  sdust step of `windowmasker`) keeps the window's scalars in registers and its triplets in a ring written twice
+  (`utils/x_dust_regs.rs` `DustMasker::x_mask_range_regs`).
 - KARLINFAST (graduated 2026-10-22; no variable) Karlin K convolution in eight lanes (same per-lane
   order). Always run where `first == 0` and eight positions remain; the scalar loop runs for `first != 0`
   and for the remaining positions. The unit test that compared the lanes with the scalar-only run went
@@ -1679,7 +1651,8 @@ Rebuilding less:
   (0.72 MB) are one block, so one thread searches. With it both are about 64 blocks at 16 threads; a database of at
   least 4 x threads MiB keeps blocks of 1 MiB, and one thread is unchanged. The cut only moves where blocks end: the
   merge in ordinal order makes each sequence's decisions those of the one-thread loop, whatever the worker's scratch
-  searched before it (`diag_spec.rs`; not with two hits where stored soft masks are out of order). A search that fails (a damaged database)
+  searched before it (`diag_spec.rs`; a two-hit search on the diagonal hash whose stored soft masks are out of order
+  has no parallel stage). A search that fails (a damaged database)
   returns the one-thread order's error: the blocks of 1 MiB are read again in order up to the first error, because a
   smaller block can meet another error first or name another byte range. Memory: a worker holds one block of at most
   the cut (or one longer sequence); more threads search at once, each with its scratch, as in the parallel `-subject`
@@ -1746,8 +1719,8 @@ Rebuilding less:
   arenas kept the freed space to the end (103 MiB free in them at exit; probe of the live allocations by thread and
   region, v4-B session 10). The order of the merges is the one-thread order, every block is searched once, and a
   thread keeps one scratch for the blocks it claims in increasing order (the hand-over makes each sequence's decisions
-  those of the one-thread loop, whatever the scratch searched before it: `diag_spec.rs`; not with two hits where
-  stored soft masks are out of order); a failed search returns the first
+  those of the one-thread loop, whatever the scratch searched before it: `diag_spec.rs`; a two-hit search on the
+  diagonal hash whose stored soft masks are out of order has no parallel stage); a failed search returns the first
   error in ordinal order after merging the blocks before it, as a round does, and blocks not yet claimed are not
   searched. Memory measured on the workstation (node 0, untimed, v4-MEM's `mem_run.py`: VmHWM and RssAnon every 50 ms;
   both arms and NCBI 2.17.0 `-db` in the same run; every output equal to NCBI's `-num_threads 1` output; v4-B
@@ -1806,21 +1779,21 @@ Rebuilding less:
 - `LOSAT_X_BNDCONE=1` (BLASTN `-task dc-megablast`, speed; in the strict set from the pull request that added it
   (perf/dc-one-thread, evidence at the end of this entry): on unless it is `0`; acts only where a chunk in scope has
   one thread: a search with no pool of two threads or more, and, since #2552, a subject or a chunk of a long
-  subject searched as a task of the pool; nothing while
+  subject searched as a task of the pool, or a subject of several that are searched in order on one table; nothing while
   `LOSAT_X_PAIRPARDISC` / `LOSAT_X_PAIRPARDISCARR` is `0`) the seed stages of `LOSAT_X_PAIRPARDISC` (diagonal hash) and
   `LOSAT_X_PAIRPARDISCARR` (diagonal array) also run on one thread: a chunk in their scope (masked or not, `scan_range` 0, no
   debug or trace) is scanned and folded on this thread, since #2552 each scan range as one strip with one fold per 4,096
   seeds and one at the end (`run_ranges_alone`; before, in the strips of two or more threads) (`blastn/blast_engine/x_pair_seed_disc.rs`); megablast given `-template_type` (a
   discontiguous table) takes them too. Before, such a chunk took the reference fold (`extend_offset_pairs`), which
-  keeps neither the memo of `LOSAT_X_DIAGLV2` nor the lean folds of `LOSAT_X_FOLDLEAN` (it reads the CSR table of
+  does not have the lean folds of `LOSAT_X_FOLDLEAN` (it reads the CSR table of
   `LOSAT_X_DCCSR` as the stage does). Exact for the stages' reason: the owner folds every
   pair in the reference order with the reference statements whatever the number of threads (their entries). Until #2552 the subject and chunk tasks of a
   search on two threads or more (many subjects on a pool) kept the reference fold in every worker; since then each task
   runs the stage on its own thread, with no pool or lock of its own, and `=0` gives it the reference fold as before.
   The dated measurements below are of the earlier scope. Reach: recorded where a chunk in the scope has one thread. Tests:
   `LOSAT/tests/blastn_pairpar_disc.rs` and `blastn_pairpar_disc_arr.rs` (`the_stage_runs_at_one_thread`: the same
-  bytes as the reference, the stage's chunks counted, none with the switch `0`), `blastn_diag_lv.rs` (the memo
-  answers at one thread with the switch).
+  bytes as the reference, the stage's chunks counted, none with the switch `0`), `blastn_diag_lv.rs` (the lean
+  folds run at one thread with the switch).
   Evidence (ws, node 1 timed, dev c9303778 against perf/dc-one-thread 84c92737, medians of the per-pair ratios, pairs
   in rotated order, every output dev's; v4-A15 pr4, megablast pr6 and mbctr_s8): one thread, 31,168 dmel cDNAs against 3 Mb of dmel genome with
   `-subject` 20.06 -> 14.50 s (x0.723, 6 of 6 pairs) and as `-db` 20.08 -> 14.47 s (x0.721); 1,775 cDNAs x0.730 (20
@@ -1838,30 +1811,10 @@ Rebuilding less:
   on the 31,168 / 1,775 cDNAs x0.726 / x0.732 (peak RSS +13 MiB on the 31,168, the four slots' strips), by default at
   4 threads x1.001 / x0.999; megablast at one thread x0.9997 with the switch at `0` x0.9996 (the layout difference
   above is gone in this binary), 16 threads unchanged.
-- `LOSAT_X_BNDECODE=1` (BLASTN `-db`, every task, speed; in the strict set from the pull request that added it,
-  2026-11-17 (perf/dt16-nadecode); `=0` runs the previous decode) makes a database sequence's BLASTNA letters four bases
-  per stored byte: each stored 2-bit byte gives its four letters at once from a table of 256 entries
-  (`seqdb/volume.rs` `X_PACKED_TO_BLASTNA`, the form of `nucleotide_iupac`'s `PACKED_TO_IUPAC`), and each ambiguity run
-  writes its BLASTNA letter (`x_blastna_by_byte`), for the whole sequence (`nucleotide_blastna` and its mapped form,
-  the preliminary search's and the traceback's) and for the traceback's ranges (`x_nucleotide_blastna_ranges`,
-  `LOSAT_X_BNTBRANGE`). Cause removed: the decode made each base's NCBI8na value from its two bits one base at a time
-  (a shift by the base's place in its byte, an index of the stored bytes per base) and then read and mapped every byte
-  again with `NCBINA8_TO_BLASTNA8` (NCBI's `s_SeqDBMapNA2ToNA8` and `s_SeqDBMapNcbiNA8ToBlastNA8`, two passes); that map
-  is per byte, so mapping each letter where it is written gives the same bytes. The form holds for every sequence
-  (no rule; a range that starts or ends inside a stored byte takes that byte's bases one by one). Tests: the lib test
-  `seqdb::volume::tests::the_by_byte_decode_equals_the_by_base_decode` (600 random sequences with every stored byte
-  value, ordered and shuffled runs of every code, offsets of 2^31 and more, runs past the end; the whole sequence and
-  ranges cut inside stored bytes, against `=0`'s functions), and `LOSAT/tests/blastn_db_search.rs`
-  (`the_by_byte_decode_gives_the_reports_of_the_decode_by_base`: EDL933 as a database, 2,466 ambiguity runs of 11 codes,
-  queries across 24 of them; the reports of the default and of `=0`, with and without `LOSAT_X_BNTBRANGE`, the same,
-  and `sseq` shows the codes).
-  Evidence (ws, base dev 24652e373, every report the same as dev's): cycles (perf stat, node 0, one timed core, both
-  arms alternating, 3 runs, medians) BlobToolKit x0.869 (instructions x0.715), MOB-suite x0.928 (x0.831), Kaptive's
-  exact match x0.976 (x0.979), ECTyper x0.997 (x0.990), and QIIME 2, rBLAST, ABRicate's ncbi, pyani, BRIG, Easyfig and
-  SISTR within 0.5 % (instructions x0.995 to x1.000); time (node 0, one timed core, alternating, warm-up + 5 rounds,
-  medians) MOB-suite x0.927 (each of the five pairs faster), BlobToolKit x0.922, mlst x0.980 to x1.000; max RSS within
-  0.6 % (MOB-suite 86.5 / 87.0 MiB, BlobToolKit 220.8 / 221.8 MiB; x0.994 and x0.999 in a second run). The decode's
-  share of MOB-suite's cycles 8.6 % -> 1.5 % (perf record).
+- BNDECODE (graduated 2027-01-02; no variable, no previous path): a `-db` sequence's BLASTNA letters are made four
+  bases per stored byte from a table of 256 entries, and each ambiguity run writes its BLASTNA letter
+  (`seqdb/volume.rs` `X_PACKED_TO_BLASTNA`, `x_blastna_by_byte`; from the file `x_blastna_from_file`): for the whole
+  sequence and for the traceback's ranges (`LOSAT_X_BNTBRANGE`).
 - `LOSAT_X_BNEXTFIRST=1` (BLASTN, two-stage tables but the small-query one, window 0 or above; speed; in the strict
   set from the pull request that added it (perf/bn-ext-first, 2026-11-16); `=0` keeps the order before) looks up a
   hit's query context later than at the hit's start (`pair_extend::extend_offset_pairs`), in one of two forms that the
@@ -2158,7 +2111,7 @@ Rebuilding less:
   an `-ungapped` search where the block does not hold all of the sequence, read only the last stored byte and the
   ambiguity data of a sequence of `LOSAT_X_BNTBRANGEMIN` bases or more (default 1,048,576) and decode its letters from
   the file in pieces of at most 64 KiB (`seqdb/volume.rs` `XListedLetters`; `database.rs` `x_read_listed`), as NCBI
-  touches only the bytes it decodes (`seqdbvol.cpp:1540-1592`); `=0`, `LOSAT_X_BNDECODE=0`, WebAssembly and a damaged database's irregular offsets read
+  touches only the bytes it decodes (`seqdbvol.cpp:1540-1592`); `=0`, WebAssembly and a damaged database's irregular offsets read
   the sequence whole. With `LOSAT_X_STATS=1`,
   `[X_STATS] BNREAD reads=<n> bufs_high=<n>` counts the preliminary stage's reads of chunks and the most of their
   buffers in use at once. Tests:
@@ -2294,8 +2247,8 @@ Rebuilding less:
   the titles of the reported subjects only (`blastp/blast_engine/database/x_listed_lean.rs`). Without it
   `ListedSubjects::read_titles` makes one record per listed subject, with its letters in ASCII and its title (empty for a
   subject in no final hit list), and the `stitle` field copies every title into an `Arc` (outfmt 0 did so too
-  until #2553). With it the same titles are read in the same order with the same errors into one `Arc` per reported subject (the others share one
-  empty title), outfmt 0 and `stitle` borrow them, and the two readers of letters (the recount of the HSPs with
+  until #2553). With it the same titles are read in the same order with the same errors into one title per reported subject (that of a
+  subject with parsed Seq-ids is its record's, not copied; the others share one empty title), outfmt 0 and `stitle` borrow them, and the two readers of letters (the recount of the HSPs with
   pyrrolysine, `recount_pyrrolysine_identities`, and the O of rendered rows, `restore_displayed_o`) read a stored residue
   as `ncbistdaa_to_ascii` gives it, which is how the records' letters are made (`blast_engine.rs` `ShownSubjects`), so
   reports and errors do not change. Evidence 2026-10-20 (perf/bp-db-tail, workstation,
@@ -2804,9 +2757,10 @@ Rebuilding less:
   flat table declines, past its builder's bound on the appends (`XFlatBuild::TooLarge`); exact blastp builds no compressed
   table and records nothing since #2389) the compressed lookup table (`CompressedAaLookupTable`) is
   built flat in three passes (`tblastx/lookup/x_clut_direct.rs`, exactness argument in its header): a count pass
-  makes the reference builder's appends in its order (the words of `add_word_hits`, the neighbors' last letter
-  taken as a prefix of the sorted row) and records the cell of each append; a layout pass places each cell's hits
-  in one slice of one array (an array of starts, and the reference's PV array and longest chain from the counts);
+  makes the reference builder's appends, a query offset's in another order (the words of `add_word_hits`, the
+  neighbors' last two letters taken as a prefix of the row of their pair, CLUTPAIRS) and records the cell of each
+  append; a layout pass places each cell's hits in one slice of one array (an array of starts, and the reference's PV
+  array and longest chain from the counts);
   a fill pass writes the hits in the order of their appends and then moves the hits of each cell of more than 5
   to NCBI's scan order (`x_emission_position`: the first three, the overflow cell filled last, then the older
   cells newest first). The overflow cells take as many banks as the words need, as the reference's (approved
@@ -2843,101 +2797,16 @@ Rebuilding less:
   at 1 thread and 31.2 -> 5.9 s at 16. At one thread without and with the flat table (without -> with
   `BPCLUT`; four jobs run at once on four cores): human x yeast 110.9 -> 94.3 s and 103 -> 68 MB,
   Arabidopsis x zebrafish 366.9 -> 352.7 s and 96 -> 88 MB.
-- `LOSAT_X_BPCLUTSCANBF=1` (BLASTP `-task blastp-fast`, speed; in the strict set from the pull request that
-  added it, 2026-10-23, line v4-G #11; `=0` turns it off; acts in the two-hit fused loop on the flat
-  compressed table of `LOSAT_X_BPCLUT`, on every table since 2026-11-02, class always: it records nothing in
-  `LOSAT_X_REACH`, its sides are `LOSAT_X_BPCLUT`'s; the reference compressed table keeps its scan, and so do
-  `-window_size 0` (the one-hit `scan_subject` in `blastp/blast_engine.rs`) and a subject with lower case under
-  `-lcase_masking` (`x_soft_subject::x_scan_two_hit_ranges`), which scan the flat table with the reference scan) the flat table's scan (`tblastx/lookup/x_clut_direct.rs`
-  `for_each_cell::<true, _>`) writes every subject offset that reaches `PV_TEST` at the end of its list and
-  advances the list's length by the presence bit, the form of the standard table's `x_scan_cells_bf` (BPSCANBF). The
-  offsets, their indices and their order are those of the loop with the branch, so the cells visited and the
-  report are the same (the lib test `flat_scans_give_the_reference_scans_hits` compares both lists with the
-  reference scan, `the_flat_loop_is_the_fused_loop_on_the_reference_table` both instances of the fused loop with
-  the reference table's loop, and `tests/blastp_fast_scan_bf.rs` the reports with `=0`'s). Every flat table takes
-  the branch-free list: until 2026-11-02 natively a table with fewer than 500 used cells per 10,000
-  (`LOSAT_X_BPCLUTSCANBFMIN`, built-in 500, 0 on wasm32; the table counted its cells with hits) kept the loop with
-  the branch, a break-even measured in #437 when the list was `for_each_cell::<true, _>` with the branchy test
-  (branch-free / branch cycles 1.071 at 2.3 % of the cells used, 1.001 at 4.4 %, 0.956 at 7.3 %, 0.845 at 14.9 %,
-  0.800 at 22.6 %); the list that the loops after it use now (`x_list_pairs_lean`, two offsets per step, with the
-  staged test) wins at every density, so the rule, the variable and the count are gone. Measured 2026-11-02 on
-  the workstation (node 0, one thread, `cycles:u`, 6 rounds, dev 995281681 with the rule forced both ways, every
-  report identical; UniRef50 2026_03 volume 00 `-db`): on the tables that kept the branch, forcing the list took
-  x0.676 the cycles of the search with 42 residues, x0.637 with 357 residues, x0.602 with 2 proteins (739
-  residues) and x0.678-0.684 with 10, 20 and 30 residues, 6 of 6 rounds below 1, user instructions x0.64-0.67;
-  forcing the branch on the tables that take the list cost x1.18-1.98 (3 proteins x1.725, 5 proteins x1.975, 10
-  proteins x1.608, OrthoFinder's 1/10 of the Arabidopsis proteins x the zebrafish proteome x1.266, the human
-  proteins x the yeast proteome x1.184). blastp-fast's compressed table has words of 5 letters only in LOSAT (6 and
-  7 are refused), so its presence bits are one per cell (NCBI's coarser shift needs a backbone of more than 8 x
-  262,144 cells), and `x_pairs_fit` fails only for subjects shorter than a word. The switch has no rule of its
-  own, so `LOSAT_X_REACH` records nothing for it. The branch-free instance (`blastp/x_seed_fused_clut.rs`
-  `x_scan_flat_bf`) is out of line with a closure of its own type, so the instance with the branch (`=0`) is
-  compiled as without it. In WebAssembly the loop with the branch was the slower one at every density measured
-  (the serial WASI command in Node 26, one instance per search in one process, 3 rounds, workstation node 0:
-  branch-free / branch time 0.81 at 1.2 %, 0.80 at 2.3 %, 0.70 at 7.3 %, 0.81 at 31.6 %; the 357-residue protein
-  13.33 -> 10.62 s, 10 proteins 51.87 -> 42.10 s). The forms that put the scan in a function of its own, or both
-  lists inline before one visit loop,
-  ran 0.5-10 % more cycles with the branch. Timed 2026-10-23 on the workstation (node 0 CPUs 8-11; dev cd8e0f89
-  and this change's code at 4cd3b735 in turn, its arms `LOSAT_X_BPSCANBF=0` (the branch, at 4cd3b735 still that
-  switch) and `LOSAT_X_BPSCANBFMIN=0` (the branch-free list) standing for the list the built-in 500 then chose; 3
-  rounds, one output hash per case; UniRef50 2026_03 volume 00 `-db`, `-evalue 1e-5`): one thread, a 42-residue
-  protein (1.2 % of the cells used) 7.37 -> 7.26 s and the 357-residue protein (2.3 %) 8.35 -> 8.18 s (the branch;
-  that instance runs 6 G fewer instructions than dev's), 3 proteins of 1,005 residues (7.3 %) 10.33 -> 9.68 s, 10
-  proteins of 4,639 residues (31.6 %) 34.27 -> 27.95 s (branch misses 1.18 G -> 0.55 G); 100 proteins of 58,139
-  residues at 4 threads (two blocks, 91 % and 23 %) 70.92 -> 66.84 s; max RSS unchanged. In the strict set from
-  its first pull request (no measured case slower; AGENTS.md "Speed-up switches").
-- `LOSAT_X_CLUTPAIRS=1` (BLASTP `-task blastp-fast` or a `-word_size` above 4, BLASTX and TBLASTN with a compressed
-  table (`-word_size` 5 to 7; their `-fast` tasks' 5), speed; in the strict set from the pull request that added it,
-  2026-11-17, line v4-BPF s14-s15; `=0` turns it off; acts in the serial builders and the pool's; class always: it
-  records nothing in `LOSAT_X_REACH`, its sides are `LOSAT_X_BPCLUT`'s) takes the cells of the two innermost
-  positions of a query word's neighbouring words from a row per pair of query letters, instead of the two innermost
-  loops of NCBI's `s_CompressedAddWordHitsCore` (`tblastx/lookup/x_clut_direct.rs` `XPairTable`, `XPairRow`,
-  `XWords::neighbors_paired` for positions w - 2 and w - 1, `neighbors_below_last_paired` for w - 3 and w - 2 of the
-  pool's waves; the exactness argument is in that file's header). The structural cause: at each node of the last two
-  positions the reference loops over the sorted letters of position w - 2 with a bound test per letter, and for each
-  over those of w - 1, a short pair of loops (blastp-fast, human x yeast proteomes `-db`: 643.9 M nodes,
-  964.7 M appends, 2.6 appends per node) whose tests and missed branches took about 33 cycles per append (line v4-BPF
-  s13). A row holds the pairs (i, j) of ranks in the two letters' sorted rows, in the order of the sum descending and
-  then of k = i * A + j (the stable sort by sum), as i16 sums and one-byte codes `char_a[i] + A * char_b[j]` in
-  groups of 16; the pairs a node reaches are a prefix of the row (sum >= threshold - (score - row_max[b])), which
-  `XPairRow::emit` counts 16 at a time without a branch, and their cells are `partial + code * A^(w-2)`. It holds
-  for every input: a query offset gets the loops' cells, each once, in another order within the offset, and every
-  test of the passes (the count chunks, the refusal, the bucket and piece cuts) runs at the end of an offset, so the
-  table is the same. A row is made when first read, 16 pairs at a time, by a merge of the two sorted rows that keeps
-  the key of each candidate row's next pair (`XPairRow::make`). The table depends only on the matrix and the
-  alphabet: the builds that run at once share one (BLASTX's query batches on the pool's tasks,
-  `LOSAT_X_BXCHUNKFLOW`'s flow across chunks), freed when the last of them ends; memory about 1 KiB per row read, at most 0.52 MiB and
-  12.25 KiB of `OnceLock`s (a table of each build had kept 184 tables' rows at 16 threads in blastx-fast, 800
-  queries: max RSS +5.2 MiB; one kept for the process kept its rows during the search: UniRef50, one thread, +292 KiB).
-  Tests: the lib tests `pair_tables_hold_every_matrix` (every NCBI matrix and compressed alphabet: the rows' order is
-  the stable sort's, and `emit` gives a scan's cells at every key, the ends of i32 included) and
-  `paired_cells_are_the_loops_cells` (word sizes 5 to 7, every matrix, thresholds from all words to few, letters
-  outside the alphabet, the waves' letter ranges: the same cells, each once), and `tests/compressed_clut_pairs.rs`
-  (common suite: blastp-fast, blastx-fast, blastx `-word_size 6`, tblastn-fast and tblastn `-word_size 6` at 1 and 2
-  threads, the default's reports and messages equal `=0`'s). With `LOSAT_X_STATS`, `main` prints `[X_STATS] CLUTPAIRS
-  tables= rows= groups=` (tables made, rows made, groups of 16 pairs made). Instructions, ws node 0 (2026-11-17, one
-  thread, dev d49e8e388 / this build with `=0` / this build, one run each, `perf stat -e instructions:u`): blastp-fast
-  human x yeast `-db` x0.935, 2,388 human queries x yeast x0.936, 2,763 Arabidopsis queries x zebrafish x0.986, 20
-  queries x WSSV `-subject` x0.814, one 318-letter human protein x WSSV x0.996 (BLOSUM45 x0.941),
-  UniRef50 `-db` with 3 and 10 queries x1.000 and x0.9999; blastx-fast 800 and 50 cDNAs x yeast `-db` x0.902 and x0.906, one cDNA x WSSV x0.909; tblastn-fast 30
-  C. elegans proteins x its genome x0.998, one x1.000; exact blastp (no compressed table) x1.000; outputs identical
-  in every arm (NCBI BLAST+ 2.17.0's bytes where it ran). Time, ws node 1 (2026-11-17, 16 cores, siblings idle, 8
-  rounds, arm order rotating, max RSS in the same runs), `-outfmt 6 -num_threads 16`, dev / `=0` / this build:
-  blastp-fast human x yeast `-subject` 4.388 / 4.389 / 4.280 s (x0.975, 8/8 rounds faster), its first 3,000 queries
-  0.416 / 0.416 / 0.401 s (x0.963, 7/8), the same pair `-db` 4.784 / 4.784 / 4.659 s (x0.974, 8/8), blastx-fast 800
-  cDNAs x yeast `-db` 1.157 / 1.163 / 1.093 s (x0.945, 8/8); the median per-round max RSS difference to dev -2.0,
-  +1.2, -1.0 and +1.5 MiB (108, 77, 98, 83 MiB); runs of tens of milliseconds within the null arm's spread (one cDNA
-  x WSSV, 40 rounds, mean 45.8 / 44.9 / 45.2 ms; one protein x WSSV, 24 rounds, 35.3 / 35.7 / 36.0 ms, CPU time
-  51.3 / 51.9 / 50.7 ms). WebAssembly (the serial WASI module, one core, 4 rounds, `=0` / this build): 2,388 human
-  queries x yeast x0.978, 3 queries x UniRef50 `-db` x0.960, 20 queries x WSSV x0.932. At one thread (ws node 1, one
-  core, sibling idle, dev / `=0` / this build): human x yeast `-db` 56.999 / 57.248 / 55.028 s (x0.965, 3/3 rounds),
-  2,388 human queries x yeast 5.670 / 5.670 / 5.446 s (x0.961, 8/8), 2,763 Arabidopsis queries x zebrafish 20.309 /
-  20.367 / 20.123 s (x0.991, 4/4), 20 queries x WSSV 1.048 / 1.050 / 0.930 s (x0.887, 8/8), blastx-fast 800 cDNAs x
-  yeast 14.250 / 14.354 / 13.578 s (x0.953, 4/4), max RSS -0.1 to +1.0 MiB of dev (at most +1.1 %); the runs of a
-  few queries (UniRef50 `-db` 3 and 10 queries, tblastn-fast 30 C. elegans proteins and one, one protein or cDNA x
-  WSSV) x0.984 to x1.007 of dev with the null arm x0.977 to x1.004, and the max RSS of `=0` in runs whose
-  environments have one length (UniRef50 10 queries 16,056 / 16,058 KiB, tblastn-fast 30 proteins 36,724 / 36,740
-  KiB, medians of 4; an environment variable of another length had moved it by up to 56 KiB).
+- BPCLUTSCANBF (graduated 2027-01-01; no variable, no previous path): the two-hit loop of `blastp-fast` (and of `blastp`
+  with `-word_size` 5 to 7) lists the subject's words with hits in the flat compressed table without a branch on the presence bit
+  (`tblastx/lookup/x_clut_direct.rs` `for_each_cell`, `x_list_pairs_lean`). The loop after the list:
+  `LOSAT_X_BPFFILL`'s entry.
+- CLUTPAIRS (graduated 2027-01-01; no variable, no previous path): the flat compressed tables of `LOSAT_X_BPCLUT`
+  (blastp, blastx and tblastn) take the cells of a neighbouring word's two innermost positions from a row per pair of
+  query letters, not from two loops (`tblastx/lookup/x_clut_direct.rs` `XPairTable`, `XPairRow`; positions w - 2 and
+  w - 1 in `XWords::neighbors`, w - 3 and w - 2 in `neighbors_below_last`, which the waves of word sizes 6 and 7 run).
+  With `LOSAT_X_STATS`, `main` prints `[X_STATS] CLUTPAIRS tables= rows= groups=` (tables made, rows made, groups of 16
+  pairs made).
 - `LOSAT_X_CLUTBLOCK=1` tblastn, blastx (speed; in the strict set from the pull request that added it, 2026-12-24,
   line SPD-TBN item C6; `=0` turns it off; class platform: x86-64 CPUs with AVX2 and POPCNT, since 2026-12-31
   little-endian aarch64 (NEON) and since 2027-01-01 wasm32 with simd128; `tblastx/lookup/x_clut_scan.rs`
@@ -3064,22 +2933,19 @@ Rebuilding less:
   The loop after the list. Until 2026-11-02 three more strict-set switches, `LOSAT_X_BPFSEED`,
   `LOSAT_X_BPFSTAGE` and `LOSAT_X_BPFLEAN`, chose its form; they were folded into it (line SF S3, family
   bpf-seed-loop) and select nothing now: no variable is read, so `=0` and `=1` give the same run. What runs, in
-  `blastp/x_seed_fused_clut.rs`: on a table that takes the branch-free list (every flat table), a subject
-  where `XHitBf::fits` holds (`1 <= wordsize < window`, `0 <= diag_offset` and `diag_offset + length + 2 window <
-  2^30`) runs `x_scan_flat_lean` if `XFlatCompressedLookup::x_pairs_fit` holds (a subject of a word or more, which
+  `blastp/x_seed_fused_clut.rs`: a subject where `XHitBf::fits` holds (`1 <= wordsize < window`, `0 <= diag_offset`
+  and `diag_offset + length + 2 window < 2^30`) runs `x_scan_flat_lean` if `XFlatCompressedLookup::x_pairs_fit` holds (a subject of a word or more, which
   keeps its sentinel, with the 15-letter alphabet and words of 2 to 6 letters), else `x_scan_flat_fseed_loop`; a
   subject where `XHitBf::fits` fails runs `x_scan_flat_bf` (wasm32 too since 2026-11-18; until then it ran
-  `x_scan_flat_bf` on every subject). Only
-  `LOSAT_X_BPCLUTSCANBF=0` keeps the loop with the branch (`x_scan_flat_in::<false, _>`). With `LOSAT_X_STATS` (and the `xstats` feature) `main` prints
-  `[X_STATS] BPFLAT lean=N fseed=N bf=N branch=N` at exit when one of them is not zero: the subjects that
+  `x_scan_flat_bf` on every subject). With `LOSAT_X_STATS` (and the `xstats` feature) `main` prints
+  `[X_STATS] BPFLAT lean=N fseed=N bf=N` at exit when one of them is not zero: the subjects that
   `x_scan_flat_lean` (a subject of a word or more), `x_scan_flat_fseed_loop` (a subject shorter than a
-  word), `x_scan_flat_bf` (past `XHitBf::fits`) and the loop with the branch (only
-  `=0`) scanned; `tests/blastp_fast_scan_bf.rs` reads it. `x_scan_flat_fseed_loop`
+  word) and `x_scan_flat_bf` (past `XHitBf::fits`) scanned; `tests/blastp_fast_scan_bf.rs` reads it. `x_scan_flat_fseed_loop`
   gives each hit to blastp's branch-free two-hit test (`XHitBf::test`) first, a flag-1 entry or a candidate on to
   `x_test_hit`, and reads no diagonal entry ahead; `x_scan_flat_lean` makes the list two offsets per step in a loop
   of its own (`x_list_pairs_lean`, `x_pairs_loop`), stages each cell's hits in runs of 8 (`x_lean_copy`, 1,024
   places) and tests them in order in an out-of-line loop (`x_stage_test`), with the hits, their order, the tests,
-  the entries and the calls of `x_scan_flat_fseed_loop`, so the report is the same as with the loop with the branch
+  the entries and the calls of `x_scan_flat_fseed_loop`, so the report is the same as with the reference table
   (lib tests `the_flat_loop_is_the_fused_loop_on_the_reference_table`, `the_lean_loop_is_the_branch_free_test_loop`,
   `the_lean_loop_copies_the_last_cell_of_the_hits`, `the_fused_loop_takes_either_loop_with_the_same_outcomes`;
   `tests/blastp_fast_scan_bf.rs` the reports). Why they were folded: each `=0` was slower on every input measured
@@ -3349,10 +3215,9 @@ Rebuilding less:
   `0 <= diag_offset` and `diag_offset + length + 2 window < 2^30` (otherwise the loop without the test runs: a
   window equal to the word size, or a subject of about 2^29 letters or a `-window_size` near 2^29). The
   AVX2 batches of `LOSAT_X_BPDIAG` (the x86-64 default) and blastp-fast's loop on the reference compressed
-  table keep their own tests; blastp-fast's loop on the flat table with the branch-free list takes the test always, natively
-  (`x_scan_flat_fseed_loop`; `LOSAT_X_BPHITBF=0` does not turn it off there). With `LOSAT_X_BPDIAG=0` 72-74 % of the hits of WSSV x
-  PajaWSV and of 300 yeast
-  proteins x the fly proteome are too far, 18.6-18.8 % overlap, 2.5-3.7 % meet a flag-1 entry and 4.7-5.3 %
+  table keep their own tests; blastp-fast's loop on the flat table takes the test wherever the rule above holds, on
+  every target, also with `LOSAT_X_BPHITBF=0` (`x_scan_flat_fseed_loop`). With `LOSAT_X_BPDIAG=0` 72-74 % of the
+  hits of WSSV x PajaWSV and of 300 yeast proteins x the fly proteome are too far, 18.6-18.8 % overlap, 2.5-3.7 % meet a flag-1 entry and 4.7-5.3 %
   are candidates (v4-A10 probe bp1). With `LOSAT_X_STATS` (and the `xstats` feature) `main` prints
   `[X_STATS] BPHITBF subjects=N` at exit when N is not zero (N: the subjects this loop scanned).
   Measured 2026-10-20 on the workstation (node 0, one physical core, its HT sibling idle, warmed 3 s before
@@ -3672,8 +3537,7 @@ Rebuilding less:
   writes are those of `=0` also after a failed write (decision X-171-3); where the bytes differ the output takes nothing more and the run
   ends with a LOSAT internal error. NCBI's failure of a batch after the
   reports of the batches before (a definition line that does not read, a search space past `Int8`, a setup count
-  LOSAT refuses; with `-db` or `-subject`, `-use_sw_tback`'s failed or endless redo and unified P-values refused for
-  a batch) is written as the search of all queries writes it: the run is taken back to the block's start
+  LOSAT refuses; with `-db` or `-subject`, `-use_sw_tback`'s failed or endless redo) is written as the search of all queries writes it: the run is taken back to the block's start
   (the taxonomy run, the header reads and the load texts) and the block's batches before the failed one are
   searched again as one call. An empty database takes the search of all queries, and so does psiblast's one round
   in outfmt 13 to 16 against a database in which a sequence has parsed Seq-ids or a taxonomy database whose
@@ -3726,28 +3590,11 @@ Rebuilding less:
   percent. A run ignores the variable and searches the blocks of `LOSAT_X_BPQBLOCK` one at a time, as it did with
   `LOSAT_X_BPQSLOTS=0`; the reports are unchanged. The entry and its evidence are in the history of this file
   (dev b1af130b).
-- `LOSAT_X_BPSTRIPEFILL=1` (BLASTP `-task blastp-fast`, speed; in the strict set from the pull request that added
-  it, 2026-10-28, on unless it is `0`; acts wherever `LOSAT_X_BPLKPFLAT`'s one-latch build of the flat table of
-  `LOSAT_X_BPCLUT` runs, so with more than one thread) builds each stripe of that table from one read of the query
-  chunks' parts (`tblastx/lookup/x_clut_par.rs` `x_stripe_fill`, exactness argument in its header): the stripe
-  copies its part of each chunk, in chunk order, while it counts its cells, then lays out and fills from the copy;
-  before, `x_stripe_build` read the 128 parts (at 16 threads) twice, once to count and once to fill, and the second
-  read of short parts written by other cores stalled (line BPF `REPORT.md` §13-§14: the stripes pass was about 14 %
-  of the cycles of the human x yeast search at 16 threads, with a cycles per instruction of 0.565 against 0.395 for
-  the serial bucket fill). The overflow cells of NCBI's table are counted only when some table's appends pass
-  its capacity (an append takes at most one, so otherwise the capacity test cannot refuse). Memory: each task of
-  the pass keeps a copy as large as the largest stripe it took (4 bytes an append) beside the stripe's counts.
-  At one thread nothing changes (the serial builder runs). A form that wrote the chunks'
-  appends straight into the table's hits instead (line BPF s10, `exp/bpf-s8` 3c405fdb) was as fast and took
-  20-35 MiB more (its scattered stores stalled in turn).
-  Measured 2026-10-28 on the workstation (node 1 CPUs 32-47 / 32-39, siblings idle, `--membind=1`, CPUs warmed 3 s
-  before every run, 8 rounds in alternating order, dev 4403cc12 against 1cbb5109, one output hash per case and
-  thread count; line BPF `results/s10ab`), `-task blastp-fast`, wall at 16 / 8 threads: human x yeast (Species4 x
-  Species6 `-subject`) 4.550 -> 4.447 s (x0.977) / 8.270 -> 8.044 s (x0.973); its first 3,000 proteins 0.458 ->
-  0.448 (x0.978) / 0.778 -> 0.758 (x0.974); Species4 x Species6 `-db` 4.723 -> 4.607 (x0.976) / 8.389 -> 8.157
-  (x0.972); Species0 x Species3 `-db` 14.204 -> 14.161 (x0.997) / 27.049 -> 26.852 (x0.993). Cycles x0.964-0.970
-  (x0.993 on Species0 x Species3), instructions x0.989-0.991; the median of the per-round max RSS differences
-  -5.2 to +1.5 MiB (no rise); one-thread instructions the same (the serial builder).
+- BPSTRIPEFILL (graduated 2027-01-01; no variable, no previous path): the one-latch stripes pass of the flat compressed
+  lookup table (`LOSAT_X_BPLKPFLAT`; BLASTX's builds in parts) reads each stripe's parts of the query chunks once
+  (`tblastx/lookup/x_clut_par.rs` `x_stripe_fill`); rayon's pass (`LOSAT_X_BPLKPFLAT=0`) keeps `x_stripe_build`. This
+  builder runs only where the bucket fill does not build the table (`LOSAT_X_BPFFILL=0`, or too many query letters in one
+  table).
 - `LOSAT_X_BPRECOUNTO=1` (BLASTP, speed; in the strict set from the pull request that added it, 2026-10-28, on unless
   it is `0`; acts on every blastp report's recount of the shown letters) tests each query's letters for a pyrrolysine (O), and
   each subject's for an O or a gap character (`-`), once per call of `recount_shown_identities` (`blastp/blast_engine.rs`
@@ -3783,7 +3630,7 @@ Rebuilding less:
   two bytes a column, less than one where the columns that differ are two identities apart; the piece in which a query
   begins counts, in a report with header lines (outfmt 7), them and the query's title, and 32 bytes for each post at its
   queries' starts (where the report has warnings) and ends (the query's last flush)), the pieces are taken in windows
-  that count at least 147,456 bytes per thread, each piece at its estimated bytes, those posts and 544 (`PIECE_COST`,
+  that count at least 147,456 bytes per thread, each piece at its estimated bytes, those posts and 504 (`PIECE_COST`,
   what it holds besides them; `Piece::cost`), each piece of a window is formatted into a buffer of its own (the default
   fields by `write_query_header` and `write_hsp_rows`, the two parts of the serial function of one query,
   `write_query_rows`, `blastn/hsp.rs`; a field list by the serial writer's own function of a query's lines,
@@ -3803,7 +3650,7 @@ Rebuilding less:
   whose id fails, and a `-db` HSP starting left of its query's record; for a field list a subject whose lookups do not
   all find what they ask (`SubjectRows::of`, which asks `SubjectValues::finds_every_lookup` once for each distinct
   subject, and once for each query whose report shows a query Bioseq for it, on the pool before the report). Memory: the
-  formatted bytes of one window (147,456 bytes x threads, less 544 and the posts at its queries' starts and ends for
+  formatted bytes of one window (147,456 bytes x threads, less 504 and the posts at its queries' starts and ends for
   each of its pieces: about 4.4 MiB at 32 threads with ~100-byte rows in queries of about 33 rows), also for one query
   of many rows or many queries without rows, and the ends of their writes, reserved by rows so that their buffer does
   not grow: 29 bytes a row of the default fields, the most writes such a row makes (24 to 29, a byte each but for a
@@ -3811,8 +3658,8 @@ Rebuilding less:
   14 for a query's outfmt 7 header lines (`HEADER_ENDS`), two bytes a row of a field list. At worst a window writes 3.5
   times its estimate (numbers and the strand are counted at six bytes with their delimiter and write at most 20
   characters and the delimiter); a piece's buffer starts at its estimate and doubles as it grows, so it holds at most 4
-  times it, and the piece's other blocks, but for the ends and the posts, at most `PIECE_COST` (544 B on a 64-bit
-  target, 2 x 64 + 336 + 32 + 32 + 16: its `Piece` twice for the growth of the window's `Vec`, its `PieceLines`, and the
+  times it, and the piece's other blocks, but for the ends and the posts, at most `PIECE_COST` (504 B on a 64-bit
+  target, 2 x 64 + 296 + 32 + 32 + 16: its `Piece` twice for the growth of the window's `Vec`, its `PieceLines`, and the
   least chunks of glibc's malloc beyond its bytes, for its ends, and beyond its posts' bytes, which `PieceLines::new`
   reserves exactly), which the window counts for each piece (a window of fewer than four pieces holds room for four in
   each of its two `Vec`s, at most ~1.6 KB, still within 4 times what it counts) (PAUD-D1B, 2026-12-25: Owner-delegated,
@@ -3820,7 +3667,7 @@ Rebuilding less:
   MiB per thread, ~18 MiB at 32 threads, and 4 times the window's last piece. Every piece but the report's last reaches
   36,864 B with its posts (a piece runs on from one query to the next; PAUD-D1B, 2026-12-25: Owner-delegated, P2 / P3 /
   P4, rejected: fewer allocations per piece of one query, a per-PR P4 exception, flushes as cuts in the piece's buffer),
-  so that a window holds at most four pieces a thread and one more and 544 is less than 1.5 % of what each counts:
+  so that a window holds at most four pieces a thread and one more and 504 is less than 1.5 % of what each counts:
   queries of few rows share their pieces, and what such a query holds besides its rows' bytes and the ends of its writes
   are its posts, 32 B at its end (its flush) and, where the report has warnings, 32 at its start, which its piece's
   estimate counts and `PieceLines::new` reserves exactly (in outfmt 6 a run of queries without rows makes a piece of
@@ -5043,27 +4890,9 @@ Scheduling (each value computed by one thread with the original function; order 
   849.7 MiB.
   The switch graduates no earlier than this site's own lifetime: 7 days on `dev` after that pull request merges, and
   two full-set platform-checks runs after it reaches `main` (AGENTS.md, Speed-up switches, Lifetime).
-- `LOSAT_X_BNHLGROW=1` (BLASTN, memory, every task, `-subject` and `-db`; in the strict set from the pull request that
-  added it (perf/bn-hl-grow): on unless it is `0`) a hit list's array (`blastn/hsp.rs` `HitList`, the preliminary
-  stage's lists per query and the final ones) is no longer reserved to NCBI's array size when a list comes
-  (`kStartValue` = 100 lists, then doubled, `blast_hits.c:3219-3240`): it doubles from 4 as lists come and never holds
-  more room than that size (`HitList::x_room_for_one`, `reserve_exact`). NCBI's array holds pointers (800 bytes for
-  100), LOSAT's holds the lists themselves (40 bytes each), so a search of many short queries with few subjects each
-  kept about 4 KB per query and per hit list (blastn-short of 30,000 reads: 114 MiB at one thread; v4-MF's arm
-  MF_HLCAP). `hsplist_current`, the number `Blast_HitListUpdate` compares with the count, is NCBI's as before; only
-  the capacity changes, and nothing but `push` reads it, so reports do not change (lib test
-  `hit_list_array_grows_as_lists_come_within_ncbi_array_size`; `tests/blastn_hl_grow.rs` compares reports with `=0`:
-  `-subject` and `-db`, 1 and 4 threads, lists past 100 subjects and lists cut by `-max_target_seqs 50`). An array
-  that its owner fills without `update` is left to `push`, as before. Evidence 2026-10-26 (v4-D12 s15, workstation,
-  head bfbc83c6 on dev ce281c9a; 30,000 reads of 24 letters against dmel_dna_3M, `-task blastn-short -evalue 0.001`,
-  every report identical and the same as NCBI's): peak RssAnon, MiB, switch / `=0`: one thread (node 0, 2 runs) 99.2,
-  99.4 / 185.4, 187.3 (NCBI 328.7); max RSS (largest VmHWM sample, node 1, 3 runs, median) `-subject` 16 threads 198.8
-  / 304.6, 32 threads 334.4 / 436.8, 48 threads 433.5 / 536.4 (NCBI `-subject` 389.3, one thread: NCBI does not thread
-  a subject search); `-db` (2 runs) 32 threads 296.6, 301.3 / 408.9, 391.5 (NCBI 444.3), 48 threads 396.4, 397.0 /
-  493.4, 502.0 (NCBI 493.7). Time: one thread, `perf stat` `:u` against `=0`, 4 rounds rotated with an A/A arm (`=0`
-  again): instructions x0.99998, cycles x0.9993 (0.986-1.012) where the A/A arm read x0.9970 (0.984-1.010), minor
-  faults 94.1k -> 40.6k, system time 0.15 -> 0.07 s; 16 threads (node 1, CPUs warmed 3 s before each run), 20 pairs in
-  alternating order: wall x0.961 (median; geometric mean x0.962; 20 of 20 pairs below 1), minor faults 115k -> 60k.
+- BNHLGROW (graduated 2027-01-02; no variable, no previous path): a hit list's array (`blastn/hsp.rs` `HitList`, of
+  blastn and tblastx, the preliminary lists and the final ones) doubles from 4 as lists come, up to NCBI's array size
+  (`HitList::x_room_for_one`), which would be 100 lists of 40 bytes from a query's first subject on.
 - BNLUTDROP (graduated 2026-10-27, in the set since 2026-10-24 (perf/mb-lut-drop, evidence at the end of this
   entry); no variable; always on) (BLASTN, every task, `-subject` and `-db`) a query batch drops its lookup tables
   when its preliminary stage ends, before its traceback (`blastn/blast_engine/x_lut_drop.rs`), where NCBI's traceback
@@ -5563,7 +5392,7 @@ Scheduling (each value computed by one thread with the original function; order 
 - `LOSAT_X_DCLATEST=1` (BLASTN `-task dc-megablast`, and megablast given template options, wherever
   `LOSAT_X_PAIRPARDISC`'s stage of the diagonal hash runs: a query block over 8000 letters, a subject searched
   by its owner on two threads or more, or, with `LOSAT_X_BNDCONE`, one thread (since #2552 also a subject or
-  chunk task of the pool), masked or not, with or without
+  chunk task of the pool, or a subject of several that are searched in order on one table), masked or not, with or without
   `LOSAT_X_PAIRPARFOLD`'s partitions, except in a `-db_soft_mask` search where a sequence has masks out of order; in the strict set from the pull request that added it, 2026-11-24: `LOSAT_X_DCLATEST=0` turns
   it off) folds the stage's seeds into a map of each diagonal's latest insert (`blast_engine/x_dc_latest.rs`,
   argument in its header) instead of NCBI's diagonal hash (512 buckets of chains whose stale cells later
@@ -5583,9 +5412,8 @@ Scheduling (each value computed by one thread with the original function; order 
   The maps live in the subject scratch from chunk to chunk: NCBI moves the hash offset past every level of
   a chunk after it, so every entry is dead at the next chunk, and a map whose largest level is not below
   the next stage's first bound (only after the offset's clear at `INT4_MAX / 4`, where NCBI empties its
-  table) is emptied. The chunk's diagonal hash is neither read nor changed by the stage, so
-  `LOSAT_X_DIAGLV2`'s memo is not made there (its strips path runs with `-db_soft_mask` on masks out of order,
-  whose chunks go to the chains, and with `LOSAT_X_DCLATEST=0`); the
+  table) is emptied. The chunk's diagonal hash is neither read nor changed by the stage
+  (the stage runs on its chains with `-db_soft_mask` on masks out of order and with `LOSAT_X_DCLATEST=0`); the
   reference fold outside the stage keeps the chains. The strips stage's chains take their window once per chunk
   without NCBI's step to 0 (`diag_hash_insert_window`: 2w - wl + 1 below the word length wl), so with
   `-window_size` w in the band 2w + 2 < wl (w at most 6, 7 or 9 for templates 16, 18 or 21) they can drop
@@ -5599,7 +5427,8 @@ Scheduling (each value computed by one thread with the original function; order 
   the search reads has masks out of the order of their start, every chunk of the search goes to the chains, those
   whose ranges ascend too (`prelim_subject.rs` `ranges_can_step_back`, decided once for the search by the check of
   the masks before the first subject, `ResolvedMask::check_losat_limits`; `LOSAT_X_REACH` records the reference side), on every
-  path that folds on the maps (the owner's map, the partitions', one thread or many). `[TIMING] x_dc_latest:
+  path that folds on the maps (the owner's map, the partitions', one thread or many). Such a search takes its
+  sequences and their chunks in order at any thread count (`ScanBatch::one_table`). `[TIMING] x_dc_latest:
   stages= back= grows= buckets= reg_calls=` counts the stages folded on the maps, the chunks sent to the chains
   because the search's ranges can step back, the maps' growths, their largest size and the calls of the fold with the map
   in registers (`LOSAT_X_DCFOLDREG`, above). The unit tests of `x_dc_latest.rs`
@@ -6297,69 +6126,27 @@ Scheduling (each value computed by one thread with the original function; order 
   the candidate set on): at 16 threads dc-megablast of 1,775 / 3,492 / 31,168 cDNAs against 3 Mb -8.6 / -8.1 / -12.0
   % wall, of 3,492 at 8 threads -26.5 %; plain blastn -2.0 % (its PR: x0.997 at 16 threads, x1.003 at one); max RSS
   unchanged.
-- `LOSAT_X_DIAGLV2=1` (in the strict set since 2026-10-22 (perf/dc-fold-lean, evidence at the end of this entry): on unless it is `0`)
-  blastn with a two-hit diagonal hash (window above 0: dc-megablast), `-subject` and `-db`, with `LOSAT_X_DIAGLV`
-  on: the table also keeps per bucket the latest insert's `(diag, level, hit_len, hit_saved)` and `other`, an upper
-  bound of the levels of the bucket's other cells (every insert raises `other` to the previous latest level, then
-  becomes the latest). A retrieve that `LOSAT_X_DIAGLV`'s bound does not skip is answered without the walk when
-  `other` lies below the seed's bound: the latest insert's values for its diagonal (the latest insert's cell is the
-  first cell of its diagonal in the chain: an insert stops at the first cell of its diagonal or the first stale
-  cell and writes there, or appends at the head, and no insert of the bucket came after it), no cell for any other
-  diagonal (any cell it would find lies below the bound and makes the decisions of no cell, `LOSAT_X_DIAGLV`'s
-  argument). The insert is unchanged apart from the memo, so the table and the hit list are the reference's
-  (`blastn/blast_engine/x_diag_lv.rs`, (iv) to (vi) in its header). The table clear, `copy_hash`, the stage copy
-  and the merge of `LOSAT_X_PAIRPARFOLD` keep the memo with the chains. Only the strips fold of `LOSAT_X_PAIRPARDISC`
-  keeps and reads it, from stage to stage: a stage makes it again from `LOSAT_X_DIAGLV`'s bounds at its start only where
-  the reference fold took a chunk with the table since (`x_lv2_begin`, `x_lv2_reset`: no latest insert, `other` the
-  bucket's bound, which answers no cell exactly where the bound skips), so the reference fold
-  (`extend_offset_pairs`: one thread without `LOSAT_X_BNDCONE`, the subject and chunk tasks of a pool included; until #2552 every worker with many subjects) runs the code before the switch
-  (`DiagHashTable::insert_of`, `retrieve_below::<false>`) and may change the table between stages. (Keeping the memo
-  in the reference fold made 100 16S queries against a 16S database at 16 threads x1.008 slower, where the walks it
-  saves are one cell long.) One-hit tables (megablast, blastn, blastn-short) keep no memo, and the one-hit strips folds
-  (PAIRPAR, `LOSAT_X_PAIRPARNA`) take the same memo-free calls. The dc strips stage runs an instance per state
-  of the table's memo (`MEMO`, with `LOSAT_X_FOLDLEAN`'s `LEAN`: see there); with the switch off (or `LOSAT_X_DIAGLV`
-  off) it is the instance without the memo.
-  Tests: the unit tests of `x_diag_lv.rs` (`the_memo_makes_the_decisions_of_retrieve`: the bucket's walk
-  finds the latest insert's values in the first cell of its diagonal and every other cell at or below
-  `other`, and every answer makes the decisions of the walk), the dc strips stage test of `x_pair_seed_disc.rs` (the memo
-  on 1 to 8 threads and 2 to 16 partitions), the partition tests of `x_pair_seed_part.rs`,
-  `LOSAT/tests/blastn_diag_lv.rs` (`the_memo_and_the_lean_folds_give_the_same_report`: dc-megablast at 1 and 4
-  threads with each switch, the memo answering; megablast keeps no memo).
-  Evidence (ws, node 1 timed, dev f664ceee against perf/dc-fold-lean 33397e4a, medians of the per-pair ratios,
-  pairs in rotated order, every output dev's; v4-A15 ab9 and the many-pair runs fin6; both switches on unless
-  named): 31,168 dmel cDNAs
-  against 3 Mb of dmel genome with `-subject`, 16 threads 1.842 -> 1.611 s (x0.872, 8 of 8 pairs; cycles:u 69.35
-  -> 59.37 G, instructions 167.81 -> 150.18 G), 8 threads 3.083 -> 2.660 s (x0.862), 1 thread x0.998 (then the
-  reference fold, no memo; since `LOSAT_X_BNDCONE` one thread runs the strips stage too, and since #2552 so do
-  subject and chunk tasks: see there); the same queries against that genome as `-db`, 16 threads 2.065 -> 1.786 s (x0.864);
-  1,775 cDNAs x0.890 (16 threads, 60 pairs) and x0.997 (1 thread); 236 cDNAs (a small table: the memo answers 7 %
-  of the retrieves) x0.995 / x0.985 / x0.981 / x1.001 at 16 / 8 / 4 / 1 threads (300 / 150 / 80 / 60 pairs); 100
-  16S queries against a 16S `-db` (every worker in the reference fold) x0.996 with dev's instructions; megablast
-  and blastn (no memo) with dev's instructions: the 31,168 cDNAs with blastn at 16 threads x1.002 [0.999-1.004]
-  (16 pairs, CPU time x0.999), megablast at 1 thread x0.998, 100 16S queries with megablast at 16 threads x0.999.
-  Both switches off: x0.991 (31,168 cDNAs, 16 threads, instructions x0.9996) and x0.990 (236 cDNAs, 16 threads).
-  Each switch alone (ab6, 85bf2fd2 against dev 249c7454, 31,168 cDNAs at 16 threads): this switch x0.927,
-  `LOSAT_X_FOLDLEAN` x0.957. Before the partition states had their own lines, 236 cDNAs at 16 threads were x1.014
-  (both off x1.025: the same instructions, memory-ordering machine clears x1.37). Memory (RssAnon at the peak, the
-  same runs): `-subject` at 16 threads 417,916 -> 415,444 kB (`MALLOC_ARENA_MAX=1`: 382,040 -> 374,184 kB);
-  `-db` at 16 threads with `MALLOC_ARENA_MAX=1` 118,408 -> 118,688 kB, within the runs' spread (with the default
-  arenas it takes two values, by where the arenas lie).
 - `LOSAT_X_FOLDLEAN=1` (in the strict set since 2026-10-22 (perf/dc-fold-lean, evidence at the end of this entry): on unless it is `0`)
   blastn dc-megablast, the strips folds of `LOSAT_X_PAIRPARDISC` (`fold_two_hit`, diagonal hash) and
   `LOSAT_X_PAIRPARDISCARR` (`fold_two_hit_array`, diagonal array): the stage runs one instance per state of the
-  switch (`LEAN`) and of the table's memo (`MEMO`, `LOSAT_X_DIAGLV2`), `seed_stage_of::<LEAN, MEMO>` /
-  `seed_stage_array_of::<LEAN>`, so with the switch off on a table without the memo it is the code before the two
-  switches (the same instructions apart from the layout: the field offsets of the table, which gained the memo, and
-  the partition states' indexing). The `LEAN`
+  switch (`LEAN`; `MAP` for the maps of `LOSAT_X_DCLATEST`), `seed_stage_of::<LEAN, MAP>` /
+  `seed_stage_array_of::<LEAN>`, so with the switch off it is the code before it. The `LEAN`
   instance takes `s_TypeOfWord`'s early return
   itself (na_ungapped.c:531 `if (word_length == lut_word_length) return 1;`, always so for a discontiguous word: no call, no
   arguments, the offsets unchanged and nothing extended) and inlines the diagonal-hash insert
-  (`DiagHashTable::insert_inl`: the statements of `insert_plain`, or of `insert_memo` with the memo). Same statements in the same order. The reference
+  (`DiagHashTable::insert_inl`: the statements of `insert_history`). Same statements in the same order. The reference
   fold (`extend_offset_pairs`) is not changed (one-thread searches, and since #2552 subject and chunk tasks,
   reach the strips folds with `LOSAT_X_BNDCONE`).
-  Tests: the dc strips stage tests of `x_pair_seed_disc.rs` (both instances on a table with bounds and memo),
-  `LOSAT/tests/blastn_diag_lv.rs` (`the_memo_and_the_lean_folds_give_the_same_report`).
-  Evidence: with `LOSAT_X_DIAGLV2`'s (above); this switch alone (ab6) x0.957 on 31,168 cDNAs at 16 threads
+  Tests: the dc strips stage tests of `x_pair_seed_disc.rs` (both instances on tables with and without bounds),
+  `LOSAT/tests/blastn_diag_lv.rs` (`the_lean_folds_give_the_same_report`).
+  Evidence (ws, node 1 timed, dev f664ceee against perf/dc-fold-lean 33397e4a, medians of the per-pair ratios,
+  pairs in rotated order, every output dev's; v4-A15 ab9 and the many-pair runs fin6), taken with a memo of the
+  latest insert of each bucket of the diagonal hash, since removed (#2740), and not by this switch alone: 31,168
+  dmel cDNAs against 3 Mb of dmel genome with `-subject`, 16 threads 1.842 -> 1.611 s (x0.872, 8 of 8 pairs), 8
+  threads 3.083 -> 2.660 s (x0.862), 1 thread x0.998 (then the reference fold); the same queries against that genome
+  as `-db`, 16 threads 2.065 -> 1.786 s (x0.864); 1,775 cDNAs x0.890 (16 threads, 60 pairs); 236 cDNAs x0.995 /
+  x0.985 / x0.981 at 16 / 8 / 4 threads. Peak RssAnon of the 31,168 cDNAs with `-subject` at 16 threads 417,916 ->
+  415,444 kB. This switch alone (ab6, 85bf2fd2 against dev 249c7454): x0.957 on 31,168 cDNAs at 16 threads
   (instructions 166.53 -> 152.44 G) and x0.983 on 236 cDNAs at 8 threads.
 - `LOSAT_X_PAIRPARFOLD=1` (in the strict set since 2026-10-17 (perf/perfmb-default-bundle, evidence at the end of this entry): on unless it is `0`) blastn, where the strips paths of PAIRPAR (one-hit fold: megablast, blastn) and
   `LOSAT_X_PAIRPARDISC` (two-hit fold: dc-megablast) run, on a pool of 2+ threads: the diagonal-hash fold
@@ -6974,8 +6761,8 @@ Scheduling (each value computed by one thread with the original function; order 
   at that word and the next call resumes there, as NCBI's `s_BlastAaScanSubject`
   (`blast_aascan.c:75-127`) does, so every call returns NCBI's pairs and scan range (test
   `x_scan_bf_equals_ncbi_scan_on_random_subjects` against `s_blast_aa_scan_subject_one_range` on
-  random subjects, with offset arrays down to the longest chain). A backbone cell's hits are copied
-  as three pairs, so the offset array has three entries more. Before, `LOSAT_X_TBNSCANBF=0` scanned with the reference
+  random subjects, with offset arrays down to the longest chain). The hits of a cell of up to three
+  are written as four pairs (`LOSAT_X_TBXCELLCOPY`; three with `=0`), so the offset array has three entries more. Before, `LOSAT_X_TBNSCANBF=0` scanned with the reference
   loop; that call went from `x_scan_unit` (the loop stays in `tblastx/blast_aascan.rs` for the unit tests
   and the other programs). Tblastx and blastp keep their scans, and blastx scans
   this way always (BXSCANBF, graduated 2026-10-26). With `LOSAT_X_STATS=1` a line `[X_STATS] TBNSCANBF
@@ -6989,10 +6776,11 @@ Scheduling (each value computed by one thread with the original function; order 
   protein at one thread 0.79 (31.3 -> 24.6 s, NCBI 31.3 s). With many query proteins the bit is set
   at most words and the branch is predicted: 0.98-0.99 (fly genome x one batch at 1 / 8 threads, E.
   coli MG1655 x 16 batches at 8, 16S x one batch at 8). For tblastn's table (word size 3, 5-bit
-  letters) the candidate loop has its shifts as constants (`x_candidates::<3, 5>`; other tables take
-  the general loop): a further 0.97 of the time on the one-protein cases (cycles 96.9 G -> 93.4 G),
-  the same CPU time on the many-protein ones. With the table's mask (`0x7FFF`) it is a counted loop
-  (`x_candidates_w3c5`, #273: cycles -6.0 % on the human and zebrafish genomes x one protein). An
+  letters) the candidate loop got its shifts as constants: a further 0.97 of the time on the
+  one-protein cases (cycles 96.9 G -> 93.4 G), the same CPU time on the many-protein ones. With
+  the table's mask (`0x7FFF`) as a constant too it is a counted loop (#273: cycles -6.0 % on the
+  human and zebrafish genomes x one protein), which serves the tables of 2 and 4 letters as well
+  since 2027-01-02 (`x_candidates_c5`); words of one letter take the general loop (`x_candidates`). An
   AVX2 form of the loop (`vpgatherdd` of the presence words) cut instructions by a third but was 2-7
   % slower (IPC 3.6 -> 2.3) and is not used.
 - `LOSAT_X_TBNFLOWHELP=1` tblastn (speed; in the strict set from the pull request that added it, 2026-10-23;
@@ -7055,7 +6843,8 @@ Scheduling (each value computed by one thread with the original function; order 
   presence vector with one byte per index (32 KB, built once per table, for
   the tables this scan takes only). The copy then
   takes each candidate once: while three hits for every candidate left fit in the offset array (one
-  test, made again only after a cell of more hits), a cell of up to three hits is written without a
+  test, made again only after a cell of more hits; by default the vector forms do so up to a block's first such cell,
+  `LOSAT_X_COPYTWO`), a cell of up to three hits is written without a
   test (one 32-byte store with AVX2, two of 16 bytes with NEON or simd128); a cell of more hits takes NCBI's test and is copied
   from the overflow array four pairs at a time; a candidate met while the block could fill the array takes
   NCBI's test, so the scan stops at the same word and every call returns NCBI's pairs and scan range
@@ -7074,9 +6863,9 @@ Scheduling (each value computed by one thread with the original function; order 
   x0.994-1.000.
   Tables of other shapes, tables that are not sparse without the vector forms and
   `LOSAT_X_TBNSCANBYTE=0` keep the scan before (`TBNSCANBF`).
-  With `LOSAT_X_STATS=1` a line `[X_STATS] TBNSCANBYTE units= calls= vector= runs= steps= holds=` gives
+  With `LOSAT_X_STATS=1` a line `[X_STATS] TBNSCANBYTE units= calls= vector= twos= steps= holds=` gives
   the units and scan calls taken this way, whether the vector forms ran (`vector=`, until 2026-12-31 `avx2=`), and the
-  calls that wrote chains as runs (`LOSAT_X_CHAINRUN`), listed by masks (`LOSAT_X_LISTSTEP`) and listed subject offsets and
+  calls that copied in two steps (`LOSAT_X_COPYTWO`), listed by masks (`LOSAT_X_LISTSTEP`) and listed subject offsets and
   copied on held pointers (`LOSAT_X_COPYHOLD`) (`tests/tblastn_scan_byte.rs` reads it). Timed on the workstation (one booked
   core, against `TBNSCANBF`, same output): one protein x the human genome `-db` x0.754 (20.75 ->
   15.65 s; cycles x0.720), fly proteins x the fly genome `-db` x0.988-0.990, 16 batches x E. coli
@@ -7400,106 +7189,22 @@ Scheduling (each value computed by one thread with the original function; order 
   base, 12 rounds; one thread on one idle core of node 0): `dmel_b4.faa` at 1 / 8 / 16 / 32 x1.0002 / x0.9987 / x0.9966 /
   x1.0002 (cycles x0.9992 / x0.9991 / x0.9980 / x0.9991); the 2 MB cut at 8 / 16 / 32 x0.9968 / x1.0013 / x0.9897;
   `abr_genes` at 8 / 32 x0.9811 / x0.9722 (instructions x1.00001 / x1.00042).
-- `LOSAT_X_TBNPAIRCAP=1` tblastn (memory; in the strict set from the pull request that added it, 2026-10-26;
-  `=0` turns it off; `tblastn/search_seed.rs` `x_scan_plan`, `X_PAIR_ROOM`): the offset-pair array that a unit's scan
-  calls fill (one per running unit; the units a thread runs one after another share theirs, `XUnitBuffers`) holds
-  32,768 + the longest chain of the lookup table, never more
-  than the 1024 x the longest chain it held before (a table whose longest chain is below 33 keeps that). NCBI's array
-  holds 4,096 + the longest chain (`lookup_wrap.c:264-266` `GetOffsetArraySize`; `blast_engine.c:992,1040-1041`
-  allocates one per thread, `aa_ungapped.c:504-505` passes its size to scansub). The size only decides where a scan
-  call stops on a full array; the next call resumes there, so the pairs reach the two-hit loop in the same order at
-  any size (unit tests `x_scan_bf_equals_ncbi_scan_on_random_subjects`, which also compares the pairs of all sizes in
-  scan order, and the two scan tests of `x_scan_byte.rs`, at 4,096 and 32,768 + the longest chain among others;
-  `tests/tblastn_scan_byte.rs` `the_offset_array_size_changes_only_the_scan_calls`: 115 proteins x MelaMJNV, the same
-  report with and without the switch at one and four threads, 646 scan calls against 339). The
-  1024 x of an early diagnostic was 864 KiB for the fly proteins of `dmel_b4.faa` (longest chain 108), against NCBI's
-  33 KiB, and the thread count multiplied it. NCBI's own size costs time here: a call that stops starts the rest of its
-  block of words again (`TBNSCANBYTE`), and at one thread `dmel_b4.faa` x zebrafish cDNAs (`-db`) took 1.0041 of the
-  instructions with 4,096 + the longest chain, 1.0016 with 8,192, 1.0004 with 16,384 and 1.0001 with 32,768 (the
-  outputs the same; with 4,096 the time at 8 / 16 threads was x1.0032 / x1.0076, 8 pairs). Always: every tblastn scan
-  plan whose longest chain is 33 or more.
-  Measured 2026-10-26 on the workstation (2x Xeon Gold 6338; base dev ce281c9a; every output of a case the same bytes in
-  every arm). Peak memory (max of `/usr/bin/time` %M and a 2 ms VmHWM sample, node 0, untimed, medians of 3 rounds in
-  rotating order, NCBI BLAST+ 2.17.0 in the same rounds): `dmel_b4.faa` x zebrafish cDNAs (`-db`, `-evalue 1e-5
-  -max_target_seqs 5`) at 1 / 16 / 32 / 40 / 48 threads 28 / 89 / 151 / 176 / 207 -> 26 / 69 / 104 / 122 / 139 MiB
-  (NCBI 118 / 137 / 149 / 156 / 162); the 595 proteins of AP027131 x AP027133 (`-db_gencode 4`) `-db` at 16 / 32 / 48
-  63 / 97 / 114 -> 60 / 88 / 107 MiB (NCBI 115 / 117 / 116), `-subject` 62 / 90 / 120 -> 55 / 74 / 93 MiB (NCBI
-  `-subject` runs one thread: 81). Time (node 1, cores warmed 3 s before each run, arms alternating in
-  order, `perf stat`): the `dmel_b4.faa` case at 1 thread x1.0000 (8 pairs; instructions x1.00006, `=0` x1.00002); at
-  8 / 16 / 32 threads x0.9994 / x1.0025 / x0.9979 against the base (16 rounds), where `=0` in the same binary, the code
-  path of the base, read x1.0001 / x1.0055 / x1.0039 (the layout of the new binary), so that the switch against `=0`
-  in one binary is x0.9986 / x0.9978 / x0.9900 (11 / 11 / 12 of 16 faster; instructions x1.00002); AP027131 `-subject`
-  x0.9963 at 1 thread (8 of 8 faster) and x0.9986 at 16.
-- `LOSAT_X_TBNDIAGPACK=1` tblastn (memory and speed; in the strict set from the pull request that added it,
-  2026-10-29; `=0` turns it off; `tblastn/search_init.rs` `XDiagCells`, `x_packs`, `tblastn/x_tbn_hitbf.rs`
-  `XDiagCell`): the diagonal table of the two-hit word finder (one per running unit; the units a thread runs one
-  after another share it, `XUnitBuffers`) holds NCBI's `DiagStruct` in four bytes (`blast_extend.h:51-55`:
-  `last_hit` in bits 0-30, `flag` in bit 31) instead of eight-byte `(last_hit, flag)` pairs: 128 KiB instead of 256
-  KiB for a query batch of 20,000 letters. The values fit: `last_hit` starts at 0 and is set to `s + offset` or
-  `s_last_off - (wordsize - 1) + offset`, the offset runs from the window to below INT4_MAX / 4 + the window + the
-  longest unit (at most 5,000,000 residues), so with a window above the word size and at most 2^28 every value is
-  below 2^30 and not negative, inside NCBI's signed 31 bits too; another window keeps the pairs (LOSAT's TBLASTN
-  takes window 40 with word size 3 and 60 with 2, both packed). A flag-0 cell read as `i32` is then
-  its `last_hit` and a flag-1 cell is negative, so the branch-free loop (`x_hits_bf`) reads one word per hit. The
-  tables give the same init HSPs and the same values in every cell (unit tests
-  `x_hits_bf_on_packed_cells_equals_pair_cells`, and `x_pairs_bf_gives_the_hits_and_table_of_pairs` on both
-  layouts against `pairs` on pairs). Always: every tblastn search with the default window.
-  Measured 2026-10-29 on the workstation (2x Xeon Gold 6338; base dev 593fff35; every output of a case the same
-  bytes in every arm). Peak memory (max of `/usr/bin/time` %M and a 2 ms VmHWM sample, node 0, untimed, at most 16
-  CPUs for every run, medians of 4 rounds in rotating order, NCBI BLAST+ 2.17.0 in the same rounds): the 595 proteins
-  of AP027131 x AP027133 (`-db_gencode 4`) `-subject` at 16 / 32 / 40 / 48 threads 56 / 75 / 83 / 94 -> 55 / 72 / 80
-  / 88 MiB (NCBI `-subject` runs one thread: 81), `-db` at 48 104 -> 101 (NCBI 117); `dmel_b4.faa` x zebrafish cDNAs
-  (`-db`) at 16 / 32 / 40 / 48 69 / 103 / 120 / 138 -> 67 / 101 / 116 / 132 (NCBI 137 / 150 / 156 / 162); with `=0`
-  in the same binary 56 / 75 / 83 / 93, 105, 68 / 104 / 120 / 137 (the base's). At one thread (`perf stat` of a
-  probe build with the same cells, 3 runs each, node 0, untimed): AP027131 `-subject` instructions x0.99995, cycles
-  x0.989; the `dmel_b4.faa` case instructions x1.00004, cycles x0.946 (64.8 -> 61.2 s): half the table's bytes on
-  the random reads of the two-hit test. Time (node 1, cores warmed 3 s before each run, arms alternating in order,
-  `perf stat`; the PR's binary against the base, and `=0` in the PR's binary): `dmel_b4.faa` at 1 / 8 / 16 / 32
-  threads x0.953 / x0.955 / x0.956 / x0.958 (8 of 8, 12 of 12 each faster; instructions x0.9987; `=0` x0.9992 /
-  x1.0005 / x1.0002 / x0.9998); AP027131 `-subject` at 1 / 16 / 32 x0.991 / x0.995 / x0.990 (12, 7, 8 of 12 faster;
-  `=0` x1.0001 / x1.0007 / x1.0000).
-- `LOSAT_X_TBNHITSTEP=1` tblastn (speed; in the strict set from the pull request that added it, 2026-11-23;
-  `=0` turns it off; `tblastn/x_tbn_hitbf.rs` `x_hits_steps`, `x_hit_step`, `XDiagCell::PACKED`, `x_hit_steps`;
-  `tblastn/search_init.rs` `x_pairs_bf_with`): the two-hit loop of the units (`x_hits_bf`: the too-far and overlap
-  outcomes without a branch) takes each hit's outcomes from one compare, two hits a step. With `dw = diff - wordsize`
-  and `k = window - wordsize`, a candidate is `dw` below `k` unsigned and too far is `dw >= k` signed whenever
-  `diff - wordsize` is exact: in 32 bits on a packed table (a flag-0 cell's last_hit in [0, 2^31), `s + offset` in
-  [window, 2^31) by `x_packs`), in 64 bits on `(last_hit, flag)` cells (any window, NCBI's wrapped `diff`). The loop
-  before compared `diff - wordsize` with `k` and `diff` with the window, with a copy of `diff` for the second. Cause
-  removed: retirement-bound, 18 issued µops per hit on the workstation's Ice Lake cores (the cell's store with an
-  index is two), of which the second compare, the copy and the loop's add and branch (once per hit) are 4; now 15
-  (the loop's control once per two hits). The hits taken and the cells left are those of `x_hits_bf` (unit tests
-  `x_hits_bf_takes_the_reference_outcomes`, against the reference's statements on random tables with windows up to
-  i32::MAX and wrapping offsets, and `x_hits_bf_on_packed_cells_equals_pair_cells` on both layouts;
-  `tests/tblastn_scan_byte.rs` `the_hit_steps_change_no_report`: the report of `=0` at one and four threads). Always:
-  every tblastn search whose two-hit window is above the word size.
-  Measured 2026-11-24 on the workstation (2x Xeon Gold 6338, node 1, one core, `-num_threads 1`, against dev 016d73cad
-  built in a tree path of the same length, a warm-up and 5 rounds, arm order rotated; every output the same bytes): one
-  protein x the human genome (`-db`) cycles x0.968 (35.15 -> 34.03 G, 11.46 -> 11.11 s, instructions x0.962, max RSS
-  107,372 KiB in both; `=0` x0.995); 40 BUSCO proteins x yeast (`-db`) x0.927 (3.480 -> 3.226 G, 1.131 -> 1.052 s,
-  instructions x0.928; `=0` x0.988); TBLASTX AP027131 x AP027133 (gencode 4) and BLASTX of 5 cDNAs and of a 50 kb
-  genomic query x dmel proteins x0.9985, x0.999 and x0.996 with the instructions of dev (they do not take this loop).
-  Wasm (the serial WASI command, one Node process, `=1` / `=0` / `=1` as an A/A arm, a warm-up and 6 rounds): the BUSCO
-  case x0.980 (the A/A arm x0.981).
-- `LOSAT_X_CHAINRUN=1` tblastn, tblastx, blastx (speed; in the strict set from the pull request that added it, 2026-11-16;
-  `=0` turns it off; `tblastx/x_scan_byte_vector.rs` `write_chain_vector`, `copy_vector_run`, `copy_hold_run`;
-  `X_CHAIN_RUN`): the vector copy (AVX2, NEON on aarch64, simd128 on wasm32) of the scan on
-  presence bytes (`LOSAT_X_TBNSCANBYTE`'s units, `LOSAT_X_TBXSCANBYTE`'s tables, BLASTX's direct loop under
-  `LOSAT_X_BXSCANBYTE`) writes the first 24 pairs of a cell of more than 3 hits (an overflow chain) as one run (six
-  32-byte stores with AVX2), without reading the cell's hit count, when the overflow array holds 24 query offsets from the chain's start, and loops four pairs at a time only
-  past them; a chain nearer the array's end, a cell of up to 3 hits (one store) and the plain loops
-  copy as before. Cause removed: the copy's loop over a chain ended at the cell's hit count, which changes
-  from candidate to candidate, so its last test was a mispredicted branch for most chains. BUSCO's eukaryota ancestral
-  variants x the yeast genome (`-db`, one thread; 1.26 G candidate words, 11.9 hits each on average, 84 % chains, 88 %
-  of the chains of at most 24 hits): 69 % of the search's 2.48 G mispredicted branches were in the copy, which took 31 %
-  of the cycles at 1.1 instructions per cycle, while L2 misses stalled 0.5 % of the cycles (a prefetch of the cells and
-  chains 8-16 candidates ahead gained nothing). The pairs past a cell's hits are not part of the result, as before; the
-  offset arrays have 20 entries of slack instead of 4. The pairs and the `s_range` of every call are NCBI's (unit tests
-  `x_scan_byte_equals_ncbi_scan_on_random_subjects`, with chains past 24 hits and chains too near the overflow array's
-  end for a run, and `the_last_overflow_chain_is_copied_exactly`, both forms of the vector copy against NCBI's scan;
-  `tests/tblastn_scan_byte.rs` `the_chain_runs_change_no_report`: the report of `=0` at one and four threads, and
-  `runs=` in the `[X_STATS] TBNSCANBYTE` line counts the scan calls that took the runs; `tests/blastx_scan_byte.rs`: the
-  direct loop without the runs gives the same reports). Where: the vector copy (platform).
+- TBNPAIRCAP (graduated 2027-01-01; no variable, no previous path): the offset-pair array that a tblastn unit's scan
+  calls fill holds 32,768 + the longest chain of the lookup table, at most 1024 x the longest chain
+  (`tblastn/search_seed.rs` `x_scan_plan`; `X_PAIR_ROOM` gives the measurements behind the size); NCBI's holds 4,096 +
+  the longest chain, which the units of `LOSAT_X_TBNSCANRESUME` take. The size only decides where a scan call stops.
+- TBNDIAGPACK (graduated 2027-01-01; no variable, no previous path): the diagonal table of tblastn's two-hit word finder
+  holds NCBI's four-byte `DiagStruct` where the table's values fit it: every window above the word size and up to 2^28
+  (`tblastn/search_init.rs` `XDiagCells`, `x_packs`); other windows, and the subjects whose units run in order on NCBI's
+  own table start, keep `(last_hit, flag)` pairs.
+- TBNHITSTEP (graduated 2027-01-01; no variable, no previous path): the two-hit loop of tblastn's units (TBNHITBF,
+  graduated) takes each hit's too-far and overlap outcomes from one compare, two hits a step
+  (`tblastn/x_tbn_hitbf.rs` `x_hits_steps`, `x_hit_step`; exactness argument in its header).
+- CHAINRUN (in the set 2026-11-16 to 2027-01-02; no variable any more): the vector copy of the scan on presence bytes
+  writes the first 24 pairs of an overflow chain as one run, without reading its hit count, where the overflow array holds
+  24 query offsets from the chain's start (`tblastx/x_scan_byte_vector.rs` `write_chain_vector`, `X_CHAIN_RUN`).
+  `LOSAT_X_COPYTWO` took its place in the default copy, which writes the chains in a step of their own and never past their
+  hits; the copies of `LOSAT_X_COPYTWO=0` and `LOSAT_X_COPYHOLD=0` always write the runs.
   Measured 2026-11-16 on the workstation (2x Xeon Gold 6338, node 1, one core, `-num_threads 1`, against dev 275442da2
   built in a tree path of the same length, 4 timed rounds after a warm-up, arms alternating; every output the same bytes;
   `tool-speed-20261115/results/c1/ab_crun.tsv`): BUSCO scer x0.856 (78.63 -> 67.31 s, max RSS x0.972), BUSCO test
@@ -7538,6 +7243,38 @@ Scheduling (each value computed by one thread with the original function; order 
   -4.10 %), 40 BUSCO proteins x yeast -0.46 %, ViPTree's TBLASTX of 40 Autographivirales genomes (`-db`) +0.10 %,
   TBLASTX AP027131 x AP027133 (gencode 4, `-subject`) +0.14 %, BLASTX of a 50 kb genomic query x dmel proteins +0.22 %
   (the last three within the spread of a second copy of the arm before, 0.36-0.50 % a round).
+- `LOSAT_X_COPYTWO=1` tblastn, tblastx, blastx (speed; in the strict set from the pull request that added it, 2027-01-02;
+  `=0` turns it off; `tblastx/x_scan_byte_vector.rs` `copy_two`, `X_CHAIN_FIXED`): the vector copy of the scan on presence
+  bytes, where its list holds subject offsets (`LOSAT_X_COPYHOLD`; `LOSAT_X_TBNSCANBYTE`'s units, `LOSAT_X_TBXSCANBYTE`'s
+  tables, BLASTX's direct loop under `LOSAT_X_BXSCANBYTE`), copies a block's hits in two steps. Cause removed: the copy
+  before branches for every candidate word on whether the cell's hits are its own entries (up to 3) or a chain of the
+  overflow array, which is hard to predict for a table that has both, as the tables of a few proteins or more have, and
+  again on the chain's end. Now the cells up to a block's first chain are copied as before; from there the four integers of
+  every candidate's cell (its entries and its hit count) are written as four pairs and the places of the chains are listed,
+  and then the listed chains are written in those places, with the cursor and the count read back from the pairs of the
+  first step: 16 hits without a branch on the count (the last four of a shorter chain more than once), the rest four at a
+  time. From the first chain on every candidate takes NCBI's test of the offset array's room. Nothing is written past a chain's hits. A table whose candidates are nearly all cells of up to 3 hits, one
+  protein's, stays in the loop it had. The pairs and the `s_range` of every call are NCBI's (unit tests
+  `the_copy_stage_equals_ncbis_statements_at_every_exit`, `x_scan_byte_equals_ncbi_scan_on_random_subjects`,
+  `the_last_overflow_chain_is_copied_exactly`; `tests/scan_byte_copy_hold.rs`: tblastn, tblastx and blastx reports of `=0`
+  at one and two threads; `tests/tblastn_scan_byte.rs` `the_two_step_copy_changes_no_report`, and `twos=` in the `[X_STATS]
+  TBNSCANBYTE` line counts the scan calls that took it). Where: the vector forms (platform); no rule on size or threads.
+  Measured 2027-01-02, one thread, GitHub's runners (arm64: Neoverse N2 and V3; x86-64: AMD EPYC 7763 and 9V74, Intel Xeon
+  6973P-C, 6975P-C and 8573C; V3 for the searches of one and of 40 proteins only), paired rounds against dev edff333742,
+  every output the same bytes, wall time: proteins against the fly genome, tblastn `-db`: 4 x0.96 on arm64 and x0.90 to 0.92 on x86-64, 16 x0.85 to 0.86 and x0.81 to 0.82,
+  64 x0.95 and x0.94 to 0.95, one x1.00 and x0.99 to 1.00; 40 proteins against E. coli EDL933 x0.98 and x0.97 to 0.99, one
+  x0.99 to 1.00 on both. blastx against a protein database: 1,500 bases x0.91 and x0.83 to 0.85; five such queries x0.98 and
+  x1.00, 10,000 bases x0.99 and x1.00, 50,000 bases x0.99 and x1.00; 300 bases x1.01 on Neoverse N2 (65 ms), x0.98 on
+  x86-64 with `=0` too. On N2 the searches of tblastn and blastx take 1.7 to 4.3 % more instructions, one protein's 0.1 to
+  0.2 % fewer. tblastx on x86-64 (arm64 keeps NCBI's loop): AP027131 x AP027133 and 50,000 bases
+  against EDL933 x0.98 to 0.99. Max RSS x0.992 to 1.013. On arm64 it is 128 KB
+  higher in most tblastn and blastx searches, with `=0` too (40 proteins: 128 KB less in one run; 256 KB more in two
+  others, there with 188 KB more `RssAnon`). With the switch on the rise is pages of the program and its libraries, the only
+  files mapped. At the peak, on Neoverse V3, `RssAnon` is the same as dev's
+  and `RssFile` 128 KB higher with one and with 40 proteins against EDL933 and 64 KB with blastx's 300 and 1,500 bases
+  (GitHub run 53229009851, both values of one read of `/proc/<pid>/status`, medians of 25 rounds; max RSS moves in steps of
+  128 KB there). On x86-64 tblastn's medians are 0.04 to 0.5 MB higher in 17 of 18 cases, in rounds that lie 2 MB apart in
+  every arm; blastx's are not.
 - `LOSAT_X_LISTSTEP=1` tblastn, tblastx, blastx (speed; in the strict set from the pull request that added it, 2026-11-23;
   `=0` turns it off; `tblastx/x_scan_byte_vector.rs` `list_mask`, `X_MASK_POS`, `opaque_entry`, `opaque_bits`,
   `X_LIST_STEP`; `x_scan_byte_lanes.rs` `put_lanes16`, `bits_set`): the vector candidate stage of the scan on presence
@@ -7589,15 +7326,15 @@ Scheduling (each value computed by one thread with the original function; order 
   words where a scan call stops on a full offset array (the block's indexes and candidates and the candidate that did
   not fit), and the next call of the same range copies on from that candidate instead of making the block's
   candidates again; the offset array of such a unit then holds NCBI's 4,096 + the longest chain
-  (`lookup_wrap.c:264-266` `GetOffsetArraySize`) instead of `LOSAT_X_TBNPAIRCAP`'s 32,768 + it (never more than the
+  (`lookup_wrap.c:264-266` `GetOffsetArraySize`) instead of 32,768 + it (TBNPAIRCAP, graduated; never more than the
   plan's size): 33 KiB instead of 257 KiB per running unit for the fly proteins of `dmel_b4.faa` (longest chain 108).
   A stop then costs one call of the scan and of the two-hit loop, not a block of up to 256 words made again (which
-  took 1.0041 of the instructions at this size, `LOSAT_X_TBNPAIRCAP`). The pairs and the `s_range` of every call are
-  NCBI's at any size (unit tests `x_scan_byte_equals_ncbi_scan_on_random_subjects` and
+  took 1.0041 of the instructions at this size, `X_PAIR_ROOM` in `tblastn/search_seed.rs`). The pairs and the
+  `s_range` of every call are NCBI's at any size (unit tests `x_scan_byte_equals_ncbi_scan_on_random_subjects` and
   `the_last_overflow_chain_is_copied_exactly`, both with and without the kept block; the first counts that the call
   after every stop finds its block kept for it; `tests/tblastn_scan_byte.rs` `the_offset_array_size_changes_only_the_scan_calls`: the same
-  report at one and four threads with both switches, `=0` and neither). The units of the branch-free scan
-  (`tblastx/x_aascan_bf.rs`: tables that are not sparse without the vector forms) keep `LOSAT_X_TBNPAIRCAP`'s size.
+  report at one and four threads with the switch and `=0`). The units of the branch-free scan
+  (`tblastx/x_aascan_bf.rs`: tables that are not sparse without the vector forms) keep TBNPAIRCAP's size.
   Where:
   the units that take TBNSCANBYTE's scan (platform).
   Measured 2026-10-29 on the workstation (2x Xeon Gold 6338; base dev d6208db9; every output of a case the same bytes
@@ -7672,12 +7409,11 @@ Scheduling (each value computed by one thread with the original function; order 
   genome: 85,908 HSPs, 159 million admissibility tests, 13 links). An admissible merged set has
   increasing subject starts, each at most `longest_intron` after the end before it, so a set whose
   subject range lies more than `longest_intron` from the head set's cannot be admissible. The HSPs
-  alone in their set are looked up by context, frame sign and subject start, the HSPs of linked sets
-  are always kept (their ranks sorted, so a head takes those in its window by two binary searches;
-  since `TBNLINKSETS`, 2026-10-26, only the sets the lookup meets, unless `LOSAT_X_TBNLINKSETS=0`),
-  and the candidates are tested in NCBI's order with NCBI's tests; a window with no more HSPs than
-  the subject starts looked up is tested whole, as NCBI does, so every link, number and E-value is
-  NCBI's (unit test `x_chosen_candidates_give_the_links_of_the_whole_window` against the whole
+  alone in their set are looked up by context, frame sign and subject start, the HSPs of a linked
+  set are kept when the lookup meets one of them (TBNLINKSETS, graduated; at the timings below every
+  linked set was kept), and the candidates are tested in NCBI's order with NCBI's tests; a window with
+  no more HSPs than the subject starts looked up is tested whole, as NCBI does, so every link, number
+  and E-value is NCBI's (unit test `x_chosen_candidates_give_the_links_of_the_whole_window` against the whole
   window on random lists; the whole-window loop stays in `link_preliminary_hsps` for that test only).
   With `LOSAT_X_STATS=1` a line `[X_STATS] TBNLINKWIN heads= window= chosen= sets=` gives the heads, the
   candidates of their windows, the candidates tested and the sets the lookup brought in. blastx
@@ -7720,40 +7456,11 @@ Scheduling (each value computed by one thread with the original function; order 
   Max RSS (`time` %M): 35 x human genome x0.994 at 32 threads and x0.991 at 16, x human cDNA 143 -> 121 MiB (x0.85,
   3 of 3), other cases x0.98-1.01 at 32 threads; at one thread the fly case reads 49.0 or 54.6 MiB in either arm
   (the A/B's pair 49.0 -> 54.6 MiB, a later run of 3 pairs on the same core 54.6 -> 49.0 MiB in each pair).
-- `LOSAT_X_TBNLINKSETS=1` tblastn (speed; in the strict set from the pull request that added it, 2026-10-26;
-  `=0` turns it off; `tblastn/stage_d_linking/x_link_window.rs` `XLinkWindow::candidates`): the linking candidates
-  of a head whose query-offset window holds more HSPs than its subject lookup (TBNLINKWIN, graduated) take a set of
-  two or more only when the lookup meets one of the set's HSPs, and then every HSP of that set in the window. Before,
-  every HSP of every set in the window was a candidate: repeat-family queries against a genome form thousands of
-  small sets, and every head tested all of them again (the B11i probe, 35 human proteins x the human genome `-db`
-  at 8 threads: 12.47 M heads chose 18.85 G candidates, 18.83 G of them HSPs of sets, and of the 9.60 G set HSPs
-  tested past NCBI's skip of 1719, 0.47 M (0.005 %) belonged to a set whose subject range meets the head set's
-  range +- `longest_intron`; chr1 x one query: 13,272 sets of at most 3, 11,734 candidates per head). A set of two or
-  more is itself an admissible merge, so each gap inside it is at most `longest_intron`; when its subject range
-  meets [lowest start - `longest_intron`, highest end + `longest_intron`] of the head set (which every admissible
-  set does), one of its HSPs meets that range, and the lookup (subject starts within `longest_intron` plus the
-  longest HSP of the list) finds it. The set is brought in once, by its first HSP met (the starts of a set increase
-  along its chain); the HSPs of a set share its sum score, number and E-value, and all of its HSPs in the window
-  stay candidates in NCBI's order, so NCBI's skip (`link_hsps.c` 1719) and tests (1407-1491) choose the same link
-  (unit test `x_chosen_candidates_give_the_links_of_the_whole_window`: random lists and lists of repeat copies of two
-  to five pieces over the whole subject, switch on and off, against NCBI's whole window; `tests/tblastn_link_window.rs`:
-  the 115 proteins of PemoMJNVA x MelaMJNV, the switch on and off at 1 and 2 threads). The sorted list of set HSPs
-  and its upkeep after each link are not kept while the switch is on. With `LOSAT_X_STATS=1` the
-  `[X_STATS] TBNLINKWIN` line ends with `sets=`, the sets the lookup brought in (0 with `=0`). Always: every
-  linking call whose heads take the lookup (a head's window longer than its lookup) takes this path.
-  Cost and floor: the preliminary linking was 902 of the 1,405 thread-s of the preliminary stage (35 proteins at 8
-  threads, session 10 of v4-B10); the floor is the lookup, about 1 us per head (298 thread-s of lookup and 631 of
-  tests for 12.47 M heads, loaded). Measured 2026-10-26 on the workstation (2x Xeon Gold 6338, cores warmed 3 s
-  before each run, pairs alternating in order, `perf stat` walls; base 9d477f4f; every output of a case the same
-  bytes in every arm; options `-evalue 1e-5 -max_target_seqs 5 -outfmt 6`): the first batch of HsG_b4 (35 human
-  proteins x `-db hsap_dna`) at 8 threads 212.1 -> 90.8 s (x0.433, 3 pairs, node 0 cores 24-31 with their siblings
-  idle, load 15-42; user 1,487 -> 706 s, instructions x0.515, max RSS x0.918; `=0` 211.0 s), at 16 threads 186.3 ->
-  48.3 s (x0.259) and at 32 threads 176.1 -> 42.9 s (x0.243; 3 pairs each, node 1; max RSS x1.00-1.01); at 1 thread
-  16 proteins x E. coli and fly proteins x the fly genome 81.416 / 81.404 / 81.416 G and 127.222 / 127.132 / 127.221 G
-  instructions (base, default, `=0`). Light cases (node 1, 8 pairs at 8 / 16 threads, instructions x0.9985-0.9999,
-  max RSS within 2 %): 16 proteins x E. coli x0.992 / x0.995, fly proteins x 5,000 16S x1.006 / x1.016 (0.10-0.15 s
-  runs; per-round ratios 0.92-1.09), the same around fly 2L (`-subject`) x0.999 / x0.979, against the fly genome
-  x0.995 / x0.991, one protein against the zebrafish genome x0.996 / x1.002.
+- TBNLINKSETS (graduated 2027-01-01; no variable, no previous path): a linked set of two or more is a linking candidate
+  of a head only when the head's subject lookup (TBNLINKWIN, graduated) meets one of the set's HSPs, and then every HSP
+  of it in the head's window is (`tblastn/stage_d_linking/x_link_window.rs` `XLinkWindow::candidates`; why no link is
+  lost: the header of that file). Before, every head tested every set in its window again: 35 human proteins x the human
+  genome took x0.24-0.43 of the time at 8 to 32 threads (2026-10-26).
 - `LOSAT_X_TBNREAPIDX=1` tblastn (speed; in the strict set from the pull request that added it, 2026-10-26;
   `=0` turns it off; `tblastn/kappa/x_reap_index.rs` `x_reap_keep`, used by `kappa.rs`
   `reap_contained_postredo_hsps`): after the composition-based redo of a match, NCBI removes every HSP whose two end
@@ -7862,7 +7569,7 @@ Scheduling (each value computed by one thread with the original function; order 
   ranges as NCBI's `s_BlastAaScanSubject` (`blast_aascan.c:48-131`) does and scan each range with
   the branch-free loop of tblastn (TBNSCANBF, graduated; `tblastx/x_aascan_bf.rs` `x_scan_one_range_bf`), passing
   on the room the earlier ranges of the call left, so every call returns NCBI's pairs and scan range
-  (test `x_scan_subject_bf_equals_ncbi_scan_on_random_subjects` against `s_blast_aa_scan_subject`:
+  (test `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects` against `s_blast_aa_scan_subject`:
   TBLASTX tables, subjects of one or many ranges, offset arrays down to the longest chain). The
   offset arrays get three entries more while the switch is on. Only a table whose presence bits
   are set in fewer than half of its backbone cells is scanned this way (`x_scan_bf_for`, decided once
@@ -7883,6 +7590,43 @@ Scheduling (each value computed by one thread with the original function; order 
   subject frame once with the batch's table: 0.99 (47.33 ->
   46.91 s). Joined the strict set on these timings (no case slower; Owner decision of 2026-10-17 that
   the branch-free scans of blastp / blastx / tblastx join the set once each shows no loss).
+- `LOSAT_X_TBXCELLCOPY=1` TBLASTX, TBLASTN, BLASTX (speed; in the strict set from the pull request that added it,
+  2027-01-01, on by default; `=0` turns it off; `tblastx/x_scan_bf.rs` `x_copy_block`): wherever a compacted group table of
+  TBLASTX's unit path is scanned (the tables of short queries), and, since 2027-01-02, in the branch-free scan of a table of
+  the full backbone (`tblastx/x_aascan_bf.rs` `x_scan_one_range_bf`: TBLASTN's units and BLASTX's direct loop
+  where the scan on presence bytes does not run, that is at `-word_size 2` and `4`, and at 3 for tables that are not
+  sparse on CPUs without its vector forms (for BLASTX on x86-64 and wasm32 only the tables `LOSAT_X_BXDIAG`'s fused loop
+  does not take, those of short queries); TBLASTX's reference frame loop), on every target. The scans branched, for
+  every candidate word, on whether the cell's hits are its own entries or a run of the overflow array, a branch that is
+  hard to predict. Now the hits of a block of 256 words are copied in two steps: the four integers of every
+  candidate's cell (its entries
+  and its count) are written as four pairs, and the place of the pairs of a cell of more than three hits is listed;
+  then the runs of the listed cells are written in those places, four pairs at a time, with the cursor and the count
+  read back from the pairs of the first step. The candidates and the rank that finds a word's cell are as before, no
+  table is added, and nothing is written past the three entries the offset arrays have after their end. Every call
+  returns NCBI's pairs and scan range (tests `x_scan_compact_equals_ncbi_scan_on_made_tables`, words of 1 to 4
+  letters, and `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects`, against `s_blast_aa_scan_subject`;
+  `tests/tblastx_cell_copy.rs` for whole searches). `LOSAT_X_STATS` prints `[X_STATS] TBXCELLCOPY calls=`. The same
+  pull request made the counted word loop of 3 letters that lists the candidates (`x_aascan_bf.rs` `x_candidates_c5`,
+  shifts and mask as constants) serve words of 2 and 4 letters too; `=0` has it, and so have blastp (`blastp-short` by
+  default), blastx and tblastn at those word sizes: one protein against the fly genome, tblastn `-word_size 4`, takes
+  ×0.96 to 0.97 of dev's time on Neoverse N2, ×0.98 on AMD EPYC 9V74 and Intel Xeon 8370C, ×1.00 on EPYC 9V45 and
+  ×1.01 on EPYC 7763 and Xeon 6975P-C; the blastp and blastx searches timed take ×0.97 to 1.01. One thread, GitHub's
+  runners, paired rounds against dev 870de3861f, reports equal (arm64: Neoverse N2; x86-64: AMD and Intel;
+  2027-01-02), against E. coli EDL933 and the fly genome: wall time with a query of 1,500 bases ×0.78 to 0.82 on arm64
+  and ×0.73 to 0.78 on x86-64, with five such queries ×0.81 to 0.84 and ×0.75 to 0.85, with 300 bases ×0.98 and ×0.94
+  to 0.97; at `-word_size 4` with 1,500 bases ×0.79 to 0.83 and ×0.72 to 0.79, with five ×0.82 to 0.83 and ×0.90 to
+  0.91, with 300 bases ×0.98 to 1.00 and ×0.91 to 0.98; at `-word_size 2` with 300 bases ×0.85 to 0.86 and ×0.86. Max
+  RSS ×0.998 to 1.008.
+  The scan of a full backbone, 2027-01-02, one thread, GitHub's runners (arm64: Neoverse N2, and V3 for tblastn; x86-64: AMD
+  EPYC 9V74 for tblastn, EPYC 9V45 and Intel Xeon 6975P-C for blastx), paired rounds against dev edff333742, every output the
+  same bytes, wall time: tblastn `-word_size 4`, one protein against the fly genome x0.93 to 0.96 on arm64 and x0.96 to
+  0.97 on x86-64, 16 proteins against E. coli EDL933 x0.76 to 0.79 and x0.86 to 0.87; `-word_size 2`, one protein against EDL933
+  x0.95 to 0.97 and x0.95. blastx against a protein database, `-word_size 4`: 1,500 bases x0.82 to 0.83 and x0.78 to 0.80,
+  300 bases x0.97 to 0.98 and x0.93 to 0.95, five queries of 1,500 bases x0.91 and x1.00 to 1.01 (the fused loop takes them
+  on x86-64); `-word_size 2`, 300 bases x0.93 and x0.88 to 0.89. Ten tblastx searches (queries of 300 to
+  10,000 bases; Neoverse N2 and V3, EPYC 9V74, Xeon 6975P-C and Platinum 8573C), whose scan did not change, x0.99 to 1.02
+  (a second dev arm x0.99 to 1.01). Max RSS x0.992 to 1.010.
 - `LOSAT_X_TBXSCANBYTE=1` TBLASTX (speed; in the strict set from the pull request that added it,
   2026-11-16, on by default; `=0` turns it off; `tblastx/x_scan_bf.rs` `x_scan_subject_byte`): the
   unit path's group tables of the full backbone, those `LOSAT_X_TBXSCANBF` leaves to NCBI's loop
@@ -7891,7 +7635,8 @@ Scheduling (each value computed by one thread with the original function; order 
   exactness argument in its header): the table indexes of a block of 256 words made 16 at a time from
   the letters, candidates listed from a presence vector of one byte per index (32 KB per group table,
   made once the query batch's tables are built and freed with the table), and each candidate copied
-  once, NCBI's room test kept where the block could fill the offset array. NCBI's range walk (`s_BlastAaScanSubject`, `blast_aascan.c:48-131`) is kept around
+  once, NCBI's room test kept where the block could fill the offset array and from a block's first overflow chain on
+  (`LOSAT_X_COPYTWO`). NCBI's range walk (`s_BlastAaScanSubject`, `blast_aascan.c:48-131`) is kept around
   it, so every call returns NCBI's pairs and scan range (test
   `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects`, byte arm, against
   `s_blast_aa_scan_subject`). The offset arrays get `X_SCAN_BYTE_SLACK` (20) entries more while the
@@ -7905,7 +7650,7 @@ Scheduling (each value computed by one thread with the original function; order 
   and x1.003 (28 rounds on two cores, 95 % interval of the median 1.000-1.005, middle half of the rounds 0.999-1.007),
   with gencode 4 x1.001 and x1.005 (5 and 8 rounds, 0.956-1.010). The rise is inside the spread of the rounds and the
   other searches take less, so the vector forms stay there. With `LOSAT_X_COPYHOLD=0`, `LOSAT_X_LISTSTEP=0` or
-  `LOSAT_X_CHAINRUN=0` AP027131 x AP027133 takes x1.004, x1.006 and x1.007 (the same 28 rounds). Timed on the
+  without the chain runs (`CHAINRUN`) AP027131 x AP027133 takes x1.004, x1.006 and x1.007 (the same 28 rounds). Timed on the
   workstation (ad-DT-5, line DT;
   one booked core of node 0, same output in every run): ViPTreeGen's `-num_threads 1` searches, wall
   time against dev 817cb3049 (warm-up and 5 rounds, arms alternating): Autographivirales.40 x0.970
@@ -8158,7 +7903,7 @@ Scheduling (each value computed by one thread with the original function; order 
   (costs past `fits16`, which no matrix and gap cost pair blastp supports is, or a best score past
   `limit16`, about 32,700) the reference function runs, as before the switch, and so it does with
   `LOSAT_X_BPGAP16=0`. The rows return why they stopped (`XStop`): only where they reached the
-  letters `col` holds (`LOSAT_X_BPGAPBAND`) do the arrays double and the rows run again; a best
+  letters `col` holds (BPGAPBAND, below) do the arrays double and the rows run again; a best
   score past `limit16` or a letter code of 28 or more ends the try at once (before, it doubled the
   arrays up to `full` and ran the rows again each time). The AVX2 rows compute as before: the
   choice (`x_rows`, `restricted_fast`) and the stop reason are new, and `fill_col` has one
@@ -8181,48 +7926,9 @@ Scheduling (each value computed by one thread with the original function; order 
   paths (`restricted_rows_avx2` +21 bytes, `restricted_rows16_avx2` +18); the build before the stop
   reason, whose AVX2 functions were dev's machine code, measured native cycles x1.0023 in the same
   setting.
-- `LOSAT_X_BPGAPBAND=1` (BLASTP, memory; in the strict set from the pull request that added it (perf/bp-gap-band,
-  v4-D12 s23-s25, `DECISIONS` 66-70): on unless it is `0`; acts only where `LOSAT_X_BPGAP` runs its vector rows) the
-  restricted gapped alignment's arrays (`XRestrictedScratch` in `blastp/x_restricted_gap.rs`: the score rows `h`, the
-  column gaps `e10`, the column letters `col`, and the 16-bit rows' `h16` and `e16`) hold the cells the band reaches
-  instead of the subject letters left or right of the seed (`len2`). NCBI starts `dp_mem` at `num_extra_cells + 100`
-  cells, `num_extra_cells = x_dropoff / gap_extend + 3` (`blast_gapalign.c:1040-1051`), and in the row loop grows it to
-  `MAX(last_b_index + num_extra_cells + 100, 2 * dp_mem_alloc)` (`1261-1269`). The scratch sized and filled its
-  arrays for `len2` and never shrank them, so each thread kept arrays for the longest subject it had aligned, about
-  15.4 bytes per letter (UniRef50 q100 at 32 threads: 16.3 MiB held, 26.6 MiB of capacity; sized by the furthest cell
-  each scratch's band reached, 0.7 MiB). With the switch `restricted_fast` starts the arrays at `ahead + 100` cells,
-  `ahead` = `(x_dropoff + 2 * max) / gap_extend + 3 + ROW_AHEAD` (`max` the largest matrix entry: a row's band
-  extension starts from a score at most `best_score + 2 * max`; `ROW_AHEAD` = 47 cells the rows read past `b_size`;
-  `len2` without a gap extension cost, as NCBI's `N + 3`), and gives `col` `held - ahead` letters (`band_col`):
-  `fill_col` returns false past them, so the rows stop (None) before a row's band passes the cells held; the arrays
-  then double (NCBI's `2 * dp_mem_alloc`, up to `len2 + ahead + 2 + TAIL` cells, where the rows copy every letter) and
-  the rows run again from row 0, as the 16-bit rows do when they hand over to the 32-bit rows (3,000 human proteins x
-  `BlastDBSpecies6`: 77 stops in 1.54 M alignments). `col`'s length depends on the arrays only; with `=0`, or without a
-  gap extension cost, the arrays hold `len2` cells and `col` only grows, as before. The row functions are those of
-  the build before the switch: growing the arrays inside the row loop (a comparison per row, or in the letter-copy
-  block) changed the register allocation of the 16-bit rows, +2.0 to +3.0 % of their instructions with the switch on
-  or off; this form reads x1.00029 of the dev base's instructions there and x1.00030 in OrthoFinder Blast0_6
-  (callgrind, one thread). The cells the rows read and write, and every value, are those of the arrays of `len2`
-  (lib tests `x_bpgapband_reused_scratch_matches_reference`, `x_bpgapband_arrays_hold_the_band_not_the_subject`, and
-  every restricted-alignment test of `check()` also with the switch on, on a scratch of its own;
-  `tests/blastp_restricted_gapped.rs` `restricted_gapped_alignments_match_ncbi_with_and_without_the_switch` compares
-  NCBI BLAST+ 2.17.0's rows with `=0` too).
-  Evidence 2026-10-29/30 (v4-D12 s24-s25, workstation, head d78bb8a8 on dev 593fff35; arms default, `=0`, and the
-  dev base built the same way, 8 rounds rotated, peak RssAnon from 2 ms samples; every report identical across
-  arms): UniRef50 q100 `-evalue 0.001` at 32 threads (node 1, membind 1) 141.2 [139.3-143.5] MiB against the dev
-  base 161.2 [159.0-162.7] and `=0` 161.6 [156.8-162.4] (17.9-22.0 MiB lower in 8 of 8 rounds; wall x1.0027
-  [0.9955-1.0138] of the dev base, `=0` x1.0000 [0.9969-1.0042], in runs not warmed beside the sampler); q100
-  against a third of UniRef50 at 16 threads (two runs side by side, 12 slots) 67.8 [59.0-86.5] against 69.6
-  [63.2-77.8] and `=0` 66.2 [63.3-72.2] (1.0-5.6 MiB lower than the dev base in the same slot, 4 of 4; this
-  case's peak spreads by +-16 MiB between slots, the arrays are 0.1 MiB of it); 3,000 human x `BlastDBSpecies6`
-  at 16 threads 37.4 [37.1-37.5] against 38.2 [38.1-38.6] and `=0` 38.3 (8 of 8 lower); one thread (node 0)
-  human 12.9 against 13.0, OrthoFinder Blast0_6 19.2 against 19.2 MiB. Time: one thread (`perf stat` `:u`, node
-  0, CPUs 18-19) instructions x1.0003 of the dev base in both cases (callgrind: x1.00029 and x1.00030, the
-  16-bit rows +0.02 %), cycles human x0.9932 (7 of 8 rounds below 1; `=0` x0.9978), Blast0_6 x0.9405 with `=0`
-  x0.9423, the binary's placement (both arms of the branch 139.1 G cycles, the dev base 146.5-148.3 G in three
-  runs), not a gain of the switch; 16 threads (node 1 CPUs 32-47 warmed 3 s, 8 rounds) Swiss-Prot q100
-  instructions x1.0000, cycles x1.0006 (`=0` x1.0012), wall x1.0008 (`=0` x1.0000); human instructions x1.0003,
-  cycles x1.0012 (`=0` x1.0031), wall x1.0015 (`=0` x0.9985).
+- BPGAPBAND (graduated 2027-01-01; no variable, no previous path): the arrays of BLASTP's restricted gapped alignment
+  (`XRestrictedScratch` in `blastp/x_restricted_gap.rs`) hold the cells the band reaches, as NCBI's `dp_mem`, not the
+  subject's letters; where the rows reach the last letter held, the arrays double and the rows run again.
 - PAIRPAR, TBLASTX half (graduated 2026-10-22; no variable, no `LOSAT_X_PAIRPARSHADOW`; class
   conditional, the name stays in `GRADUATED` for the reach table; it was in the strict set; the
   blastn half is above) TBLASTX seed stage (scan, two-hit test, ungapped extension) of each subject
@@ -9146,17 +8852,8 @@ Scheduling (each value computed by one thread with the original function; order 
   `LOSAT_X_BXCLUTPOOL`, EDL933 (5.6 Mb) x AMRProt, ABRicate's call, peak `RssAnon` at 1 / 4 / 8 / 16 threads
   151 / 224 / 312 / 466 -> 71 / 102 / 127 / 168 MiB (NCBI 111 / 124 / 124 / 124), time x1.024 / 0.976 / 0.991 / 0.995
   (ws node 1, 3 rounds, binary c31d3d586 against dev 88bd1240d).
-- `LOSAT_X_BXCHUNKSLICE=1` (BLASTX, memory on a long query; in the strict set from the pull request that
-  added it, 2026-11-02: on unless `=0`): a chunk of a split query is prepared from a record holding the chunk's
-  letters alone, instead of a copy of the whole record cut down to them (for a 5.5 Mb query, 569
-  copies of 5.3 MiB, 3 GiB of copying). The copy was the largest block each thread that prepared chunks ever held in
-  its glibc arena, and the arena kept that much resident through the search after the block was freed. The record
-  equals the one cut from a copy in every field (unit tests `a_chunks_record_equals_the_one_cut_from_a_copy`,
-  `a_split_querys_chunks_are_prepared_as_from_a_copy`); reports: `tests/blastx_fast_flat.rs`. EDL933 (5.5 Mb) x AMRProt,
-  ABRicate's call, peak `RssAnon` at 1 / 4 / 8 / 16 threads 72.6 / 102.3 / 124.2 / 167.8 -> 69.2 / 91.2 / 94.5 / 102.0
-  MiB (NCBI 111.2 / 124.4 / 124.4 / 124.4), time x0.964 / 0.999 / 1.001 / 0.998 (`=0` at 4 / 8 / 16 threads: 101.5 /
-  123.2 / 166.6 MiB; ws, 3 rounds, binary f68040d47 against dev d2ef1913f; 1 thread on node 0, the others on node 1).
-  A query that is not split does not reach this path.
+- BXCHUNKSLICE (graduated 2027-01-01; no variable, no previous path): a chunk of a split BLASTX query is prepared from a
+  record of the chunk's letters alone, not from a copy of the whole record (`blastx/split.rs` `x_chunk_record`).
 - `LOSAT_X_BXCAPFILL=1` or `=f` (BLASTX, memory with few subjects; in the strict set from the pull request that
   added it, 2026-10-25: on unless `=0`; a value switch, f from 2 to 64 tasks per thread, otherwise 4; acts where
   `LOSAT_X_BXUNITCAP` caps, and for a reader batch searched whole, below): the capped units
@@ -9712,7 +9409,7 @@ Scheduling (each value computed by one thread with the original function; order 
   standard lookup table on presence bytes: the table indexes of a block of 256 words made from the letters at once
   (16 at a time in the vector forms), the candidates listed from one byte per index (32 KB, built the first time the
   direct loop scans with the table and kept with it, in `Lookup::Standard`), the hits of a block copied with one capacity
-  test, NCBI's test where the block could fill the offset array; every call returns NCBI's pairs and scan range
+  test, NCBI's test where the block could fill the offset array and from its first overflow chain on (`LOSAT_X_COPYTWO`); every call returns NCBI's pairs and scan range
   (unit test `x_scan_byte_gives_ncbi_scan_calls_on_blastx_tables` against `s_blast_aa_scan_subject_one_range` on
   `Lookup::new` tables, both forms; the direct-loop test with its arms). The offset array has `X_SCAN_BYTE_SLACK` (20) entries more. CPU
   policy of `LOSAT_X_TBNSCANBYTE`: the vector forms where the CPU has them (AVX2 and POPCNT; little-endian aarch64

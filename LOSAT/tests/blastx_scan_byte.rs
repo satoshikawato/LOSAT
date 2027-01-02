@@ -169,11 +169,11 @@ fn the_scan_on_presence_bytes_gives_the_reports_of_the_scans_before() {
                     blastx(&args, &[DIRECT, SPARSE]),
                     Some((sparse, !sparse)),
                 ),
-                // The vector copy without its chain runs (`LOSAT_X_CHAINRUN=0`; the direct arm has
-                // them where the CPU has the vector forms).
+                // The vector copy that tests every cell (`LOSAT_X_COPYTWO=0`; the direct arm copies
+                // in two steps where the CPU has the vector forms).
                 (
-                    "direct, no chain runs",
-                    blastx(&args, &[DIRECT, ("LOSAT_X_CHAINRUN", "0")]),
+                    "direct, one-step copy",
+                    blastx(&args, &[DIRECT, ("LOSAT_X_COPYTWO", "0")]),
                     Some(default_sides(sparse)),
                 ),
                 // The vector candidate stage without its list by masks (`LOSAT_X_LISTSTEP=0`).

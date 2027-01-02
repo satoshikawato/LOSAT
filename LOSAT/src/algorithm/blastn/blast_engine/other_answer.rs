@@ -13,7 +13,6 @@ use super::database::{self, BlastnDatabase, DatabaseTitles};
 use crate::algorithm::blastn::args::BlastnArgs;
 use crate::algorithm::blastn::hsp::{BlastnHitList, BlastnOutputFormat};
 use crate::algorithm::common::database as shared;
-use crate::report::db_subject::RunLoads;
 use crate::report::diag_log::Posts;
 use crate::report::query_warnings::QueryReads;
 use crate::report::tabular::SubjectFetch;
@@ -27,9 +26,9 @@ pub(super) fn by_other(output_formats: &[BlastnOutputFormat]) -> Vec<Option<usiz
     )
 }
 
-/// The runs alone of the call's formats of the other answer, by the format's index, each with its
-/// own record of its reports' loads, kept across the call's batches.
-pub(super) struct OtherAnswerRuns(Vec<(usize, RunLoads)>);
+/// The runs alone of the call's formats of the other answer, by the format's index, kept
+/// across the call's batches.
+pub(super) struct OtherAnswerRuns(Vec<usize>);
 
 /// A query batch as those runs read it, before its reports.
 pub(super) struct AnswerBatch<'a> {
@@ -43,29 +42,13 @@ pub(super) struct AnswerBatch<'a> {
     pub(super) span: Range<usize>,
     /// The batch's final hit lists.
     pub(super) hit_lists: &'a [Option<BlastnHitList>],
-    /// The final hit lists of the batches before it, and their queries.
-    pub(super) held: (&'a [Option<BlastnHitList>], &'a [Range<usize>]),
     /// The `-query_loc` offsets, and the number of the batch's first query in them.
     pub(super) placements: (&'a crate::blastinput::seq_range::Placements, usize),
-    /// NCBI's scope at the batch's prefetch.
-    pub(super) scope: &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
-    /// The subjects that the scope finds as queries.
-    pub(super) seen: crate::report::query_bioseq::FoundFrom<'a>,
 }
 
 impl OtherAnswerRuns {
-    pub(super) fn new(output_formats: &[BlastnOutputFormat], html: bool) -> Self {
-        Self(
-            by_other(output_formats)
-                .into_iter()
-                .flatten()
-                .map(|index| {
-                    let own = std::slice::from_ref(&output_formats[index]);
-                    let run = RunLoads::new(database::after_throw(own, &[], html));
-                    (index, run)
-                })
-                .collect(),
-        )
+    pub(super) fn new(output_formats: &[BlastnOutputFormat]) -> Self {
+        Self(by_other(output_formats).into_iter().flatten().collect())
     }
 
     /// The texts of the reads of the batch that each run alone makes, in its own state
@@ -79,15 +62,13 @@ impl OtherAnswerRuns {
         formats: &mut [crate::api::local_blast::FormatOutput<'_>],
         warnings: &mut [Posts],
     ) -> Result<()> {
-        for (index, run) in &self.0 {
+        for index in &self.0 {
             let format = &output_formats[*index];
             let refusal = &mut formats[*index].refusal;
-            if run.ended() || refusal.refused() {
+            if refusal.refused() {
                 continue;
             }
-            let posts = batch
-                .database
-                .as_answer_run(*index, || batch.posts(format, run));
+            let posts = batch.database.as_answer_run(*index, || batch.posts(format));
             match posts {
                 Ok(posts) => {
                     for (query, own) in warnings.iter_mut().zip(&posts) {
@@ -110,9 +91,9 @@ impl AnswerBatch<'_> {
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:297-312
     /// The posts of the batch's queries that the run alone of `format` makes with its reads of the
     /// subjects: those of the batch's prefetch where it runs, at the batch's first query, then,
-    /// where it is off or fails, those of each query's reads one by one. The rows' own lookups of
+    /// where it is off, those of each query's reads one by one. The rows' own lookups of
     /// the taxonomy database are not modelled (`shared::RowLookups::None`).
-    fn posts(&self, format: &BlastnOutputFormat, run: &RunLoads) -> Result<Vec<Posts>> {
+    fn posts(&self, format: &BlastnOutputFormat) -> Result<Vec<Posts>> {
         let Self {
             database,
             titles,
@@ -132,36 +113,14 @@ impl AnswerBatch<'_> {
         let prefetch_format = format.prefetch_format();
         let rows = database::format_rows(Some(format));
         let seq_aligns = database::seq_aligns_of(hit_lists, gapped);
-        // The batch's finds, numbered as `hit_lists`.
-        let seen = self.seen.narrow(self.span.clone());
-        let read = database::batches_prefetch(
-            prefetch_format,
-            (hit_lists, Some(titles)),
-            (0, seen),
-            &[],
-            gapped,
-        )
-        .report_read(0, start);
+        let read = database::batches_prefetch(prefetch_format, hit_lists, 0, &[], gapped)
+            .report_read(0, start);
         if seq_aligns > 0 && !shared::prefetch_off(prefetch_format, seq_aligns) {
-            let queries = shared::PrefetchQueries::new(start, read.batch, self.scope)
-                .where_reports_unchanged_by_load_throws(database::reports_unchanged_by_load_throws(
-                    own,
-                ))
-                .finding(self.seen, self.span.clone());
-            let loads = database.batch_prefetch(
-                (titles, run),
-                database::LoadedBefore {
-                    hits: self.held.0,
-                    spans: self.held.1,
-                    format: prefetch_format,
-                    limit: shared::prefetch_seqs_limit(),
-                    rows,
-                    cuts: shared::XmlCuts::NONE,
-                },
-                hit_lists,
-                gapped,
-                &queries,
-            )?;
+            let queries = shared::PrefetchQueries::without_queries(start, read.batch)
+                .where_reports_unchanged_by_load_throws(
+                    database::reports_unchanged_by_load_throws(own),
+                );
+            let loads = database.batch_prefetch(titles, hit_lists, &queries)?;
             posts[0].append(&loads);
         }
         if read.one_by_one && (taxdb_found || database.db.scope_utf8_seen()) {
@@ -171,7 +130,6 @@ impl AnswerBatch<'_> {
                 places: true,
                 ..database::QueryFetches::of(
                     (database, titles),
-                    (run, self.seen),
                     Some(format.report_format()),
                     (
                         shared::RowLookups::None,
@@ -187,9 +145,8 @@ impl AnswerBatch<'_> {
             let mut reads = vec![QueryReads::new(); hit_lists.len()];
             fetches.batch(
                 hit_lists,
-                start,
                 placements_first,
-                (rows != SubjectFetch::Never, read.prefetch_fails),
+                rows != SubjectFetch::Never,
                 &mut reads,
             )?;
             for (query, reads) in posts.iter_mut().zip(reads) {

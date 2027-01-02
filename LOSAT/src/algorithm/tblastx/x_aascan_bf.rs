@@ -18,10 +18,12 @@
 //! there. The words after it in the block were looked at but not used; the next call looks at
 //! them again. The offset pairs and the `s_range` values of every call are NCBI's.
 //!
-//! The hits of a backbone cell (at most `AA_HITS_PER_CELL`) are copied as `AA_HITS_PER_CELL`
-//! pairs and the count advanced by the cell's count, so the offset array must have
-//! `X_SCAN_BF_SLACK` entries after `array_size`; the entries past the returned count are not
-//! part of the result.
+//! The hits of the listed words are copied a block at a time in two steps, without a branch on
+//! whether a cell's hits are its own entries or a run of the overflow array (LOSAT_X_TBXCELLCOPY,
+//! `tblastx/x_scan_bf.rs` `x_copy_block`). It writes up to three pairs after a cell's hits, so the
+//! offset array must have `X_SCAN_BF_SLACK` entries after `array_size`; the entries past the
+//! returned count are not part of the result. With `LOSAT_X_TBXCELLCOPY=0` a cell's own entries are
+//! copied as `AA_HITS_PER_CELL` pairs, a run by a loop over its length.
 //!
 //! The unit path of every search scans with this loop where `tblastx/x_scan_byte.rs` does not (the former
 //! switch `LOSAT_X_TBNSCANBF` graduated on 2026-10-26). With `LOSAT_X_STATS` set,
@@ -39,6 +41,7 @@ use crate::algorithm::tblastx::blast_aascan::{
 use crate::algorithm::tblastx::lookup::{
     BlastAaLookupTable, XCell, AA_HITS_PER_CELL, PV_ARRAY_BTS, PV_ARRAY_MASK,
 };
+use crate::algorithm::tblastx::x_scan_bf::{x_cell_copy_call, x_copy_block};
 use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -46,7 +49,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub(crate) const X_BLOCK: usize = 256;
 
 /// Offset-array entries needed after `array_size` (a cell's
-/// hits are written as `AA_HITS_PER_CELL` pairs, also when the array is full).
+/// hits are written as `AA_HITS_PER_CELL` pairs, also when the array is full; `x_scan_bf.rs`
+/// `x_copy_block` writes one pair more, for cells of one hit or more).
 pub(crate) const X_SCAN_BF_SLACK: usize = AA_HITS_PER_CELL;
 
 // No NCBI counterpart: LOSAT_X_STATS counters that tell which scan ran; they do not change any
@@ -108,6 +112,24 @@ pub(crate) fn x_scan_one_range_bf_at<B: XScanBase>(
     s_range: &mut [i32; 3],
     base: B,
 ) -> i32 {
+    let scan = if x_cell_copy_call() {
+        x_scan_one_range_bf_by::<true, B>
+    } else {
+        x_scan_one_range_bf_by::<false, B>
+    };
+    scan(lookup, subject, offset_pairs, array_size, s_range, base)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127 (as above)
+/// `x_scan_one_range_bf_at` with LOSAT_X_TBXCELLCOPY on or off (`COPY`).
+pub(super) fn x_scan_one_range_bf_by<const COPY: bool, B: XScanBase>(
+    lookup: &BlastAaLookupTable,
+    subject: &[u8],
+    offset_pairs: &mut [BlastOffsetPair],
+    array_size: i32,
+    s_range: &mut [i32; 3],
+    base: B,
+) -> i32 {
     if s_range[1] > s_range[2] {
         return 0;
     }
@@ -157,6 +179,34 @@ pub(crate) fn x_scan_one_range_bf_at<B: XScanBase>(
                 base,
             )
         };
+        if COPY {
+            // SAFETY: the first `n` candidates were written above. The presence bit of each is set,
+            // so the backbone has a cell at its index (as below), of one hit or more: every builder
+            // sets a bit only for a cell with hits. A cell of more than `AA_HITS_PER_CELL` hits has
+            // its run inside the overflow array; the array has `X_SCAN_BF_SLACK` entries after
+            // `array_size` (asserted above).
+            let stop = unsafe {
+                x_copy_block(
+                    &cand,
+                    n,
+                    |ix| {
+                        debug_assert!(ix < lookup.backbone.len());
+                        backbone.add(ix)
+                    },
+                    &lookup.overflow,
+                    dest,
+                    &mut totalhits,
+                    array_size,
+                )
+            };
+            if let Some(s_off) = stop {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:118-123
+                s_range[1] = (s_off - base.get()) as i32;
+                return totalhits;
+            }
+            block_first = block_last + 1;
+            continue;
+        }
         for c in &cand[..n] {
             // SAFETY: the first `n` candidates were written above.
             let c = unsafe { c.assume_init() };
@@ -235,17 +285,20 @@ fn x_bits_in_backbone(lookup: &BlastAaLookupTable) -> bool {
     }
 }
 
-/// The mask of a table of word size 3 and 5-bit letters.
-const X_MASK_W3C5: usize = (1 << 15) - 1;
+/// The mask of a table of `word` 5-bit letters.
+const fn x_mask_c5(word: usize) -> usize {
+    (1 << (5 * word)) - 1
+}
 
-/// `x_candidates::<3, 5>` for the mask `X_MASK_W3C5`, as a
-/// counted loop over the new letters with the candidate's position kept shifted: the same
-/// rolling index (`ComputeTableIndexIncremental`), presence test and candidates.
+/// [`x_candidates`] for a table of `WORD` 5-bit letters and the mask `x_mask_c5(WORD)`, as a
+/// counted loop over the new letters with the shifts and the mask as constants and the
+/// candidate's position kept shifted: the same rolling index (`ComputeTableIndexIncremental`),
+/// presence test and candidates.
 ///
 /// # Safety
-/// As [`x_block_candidates`], for a table of word size 3 whose mask is `X_MASK_W3C5`.
+/// As [`x_block_candidates`], for a table of word size `WORD` whose mask is `x_mask_c5(WORD)`.
 #[inline(always)]
-unsafe fn x_candidates_w3c5<C: XCell, B: XScanBase>(
+unsafe fn x_candidates_c5<const WORD: usize, C: XCell, B: XScanBase>(
     subject: &[u8],
     cells: XScanCells<'_, C>,
     block: (usize, usize),
@@ -253,13 +306,15 @@ unsafe fn x_candidates_w3c5<C: XCell, B: XScanBase>(
     cand: &mut [MaybeUninit<u64>; X_BLOCK],
     base: B,
 ) -> usize {
-    debug_assert!(block.0 <= block.1 && block.1 - block.0 < X_BLOCK && block.1 + 2 < subject.len());
-    debug_assert_eq!(cells.mask(), X_MASK_W3C5);
+    debug_assert!(
+        block.0 <= block.1 && block.1 - block.0 < X_BLOCK && block.1 + WORD <= subject.len()
+    );
+    debug_assert!(cells.word_length() == WORD && cells.mask() == x_mask_c5(WORD));
     let pv = cells.pv_ptr();
     let words = block.1 - block.0 + 1;
-    // SAFETY: the new letter of the word at `s` is `subject[s + 2]`, read for `s <= block.1`,
-    // and `block.1 + 3 <= subject.len()` (the caller's contract).
-    let letters = unsafe { subject.as_ptr().add(block.0 + 2) };
+    // SAFETY: the new letter of the word at `s` is `subject[s + WORD - 1]`, read for
+    // `s <= block.1`, and `block.1 + WORD <= subject.len()` (the caller's contract).
+    let letters = unsafe { subject.as_ptr().add(block.0 + WORD - 1) };
     let out = cand.as_mut_ptr().cast::<u64>();
     let mut ix = *index;
     let mut n = 0usize;
@@ -268,9 +323,9 @@ unsafe fn x_candidates_w3c5<C: XCell, B: XScanBase>(
         // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:121-127
         // SAFETY: as above.
         let new_char = unsafe { *letters.add(k) } as usize;
-        ix = ((ix << 5) | new_char) & X_MASK_W3C5;
+        ix = ((ix << 5) | new_char) & x_mask_c5(WORD);
         // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:55-57 (PV_TEST)
-        // SAFETY: `ix <= X_MASK_W3C5`, the table's mask, so its entry `ix >> 5` is in the
+        // SAFETY: `ix <= x_mask_c5(WORD)`, the table's mask, so its entry `ix >> 5` is in the
         // presence vector (`XScanCells::new`), whatever the letter codes.
         let bit = (unsafe { *pv.add(ix >> PV_ARRAY_BTS) } >> (ix & PV_ARRAY_MASK)) & 1;
         // SAFETY: `n <= k < X_BLOCK`.
@@ -310,30 +365,32 @@ pub(crate) unsafe fn x_block_candidates<C: XCell, B: XScanBase>(
     cand: &mut [MaybeUninit<u64>; X_BLOCK],
     base: B,
 ) -> usize {
-    let (word_length, charsize) = (cells.word_length(), cells.charsize());
-    // tblastn's and blastx's table (word size 3, 5-bit letters) with the shifts and the mask as
-    // constants.
-    // SAFETY: the caller's contract is that of the three candidate loops, each called for the
-    // table shape it reads (`x_candidates_w3c5` only when `cells.mask()` is `X_MASK_W3C5`).
+    // The tables of two to four 5-bit letters (every table of these word sizes that the builders
+    // make) with the shifts and the mask as constants; words of one letter take the general loop.
+    let c5 = |word| {
+        cells.word_length() == word && cells.charsize() == 5 && cells.mask() == x_mask_c5(word)
+    };
+    // SAFETY: the caller's contract is that of the candidate loops, each called for the table
+    // shape it reads (`x_candidates_c5::<WORD>` only when `c5(WORD)`).
     unsafe {
-        if word_length == 3 && charsize == 5 && cells.mask() == X_MASK_W3C5 {
-            x_candidates_w3c5(subject, cells, block, index, cand, base)
-        } else if word_length == 3 && charsize == 5 {
-            x_candidates::<3, 5, C, B>(subject, cells, block, index, cand, base)
+        if c5(3) {
+            x_candidates_c5::<3, C, B>(subject, cells, block, index, cand, base)
+        } else if c5(4) {
+            x_candidates_c5::<4, C, B>(subject, cells, block, index, cand, base)
+        } else if c5(2) {
+            x_candidates_c5::<2, C, B>(subject, cells, block, index, cand, base)
         } else {
-            x_candidates::<0, 0, C, B>(subject, cells, block, index, cand, base)
+            x_candidates(subject, cells, block, index, cand, base)
         }
     }
 }
 
-/// [`x_block_candidates`] for one table shape. `WORD` and
-/// `CHARSIZE` are the table's word size and letter width when known at compile time (they are
-/// then `cells`'), 0 to read them from `cells`.
+/// [`x_block_candidates`] for any table shape, read from `cells`.
 ///
 /// # Safety
 /// As [`x_block_candidates`].
 #[inline(always)]
-unsafe fn x_candidates<const WORD: usize, const CHARSIZE: usize, C: XCell, B: XScanBase>(
+unsafe fn x_candidates<C: XCell, B: XScanBase>(
     subject: &[u8],
     cells: XScanCells<'_, C>,
     block: (usize, usize),
@@ -341,13 +398,7 @@ unsafe fn x_candidates<const WORD: usize, const CHARSIZE: usize, C: XCell, B: XS
     cand: &mut [MaybeUninit<u64>; X_BLOCK],
     base: B,
 ) -> usize {
-    let word_length = if WORD != 0 { WORD } else { cells.word_length() };
-    let charsize = if CHARSIZE != 0 {
-        CHARSIZE
-    } else {
-        cells.charsize()
-    };
-    debug_assert!(word_length == cells.word_length() && charsize == cells.charsize());
+    let (word_length, charsize) = (cells.word_length(), cells.charsize());
     debug_assert!(
         block.0 <= block.1 && block.1 - block.0 < X_BLOCK && block.1 + word_length <= subject.len()
     );

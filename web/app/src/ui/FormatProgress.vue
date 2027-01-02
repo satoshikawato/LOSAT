@@ -15,7 +15,7 @@ import { useStore } from './useStore';
 const props = defineProps<{ coordinator: Coordinator; job: FormatJobView }>();
 const emit = defineEmits<{ 'focus-lost': [] }>();
 const app = useStore(props.coordinator.state);
-const root = ref<HTMLElement>();
+const root = ref<HTMLElement | null>(null);
 useKeepFocus(root, () => emit('focus-lost'), { unmount: true });
 
 const now = ref(Date.now());

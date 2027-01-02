@@ -21,14 +21,10 @@ fn lookup_query_with_karlin_blocks_on_a_pool_is_the_references() {
     use crate::algorithm::tblastx::lookup::{
         prepare_blosum62_lookup_query_for_word_size, x_prepare_blosum62_lookup_query_in_pool,
     };
+    use crate::utils::random_tests::Random;
     let letters = b"ACDEFGHIKLMNPQRSTVWYBZXUO*";
-    let mut state = 0x2545_f491_4f6c_dd1du64;
-    let mut below = |n: usize| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        (state % n as u64) as usize
-    };
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
+    let mut below = |n: usize| random.below(n);
     let mut sequences: Vec<Vec<u8>> = Vec::new();
     for _ in 0..40 {
         let length = 1 + below(400);

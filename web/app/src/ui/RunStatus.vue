@@ -22,7 +22,7 @@ import { useStore } from './useStore';
 const props = defineProps<{ coordinator: Coordinator; run: AnyRunView; runs: readonly AnyRunView[] }>();
 /** The focus was on a button that left (Cancel, or the whole block as the run ended): the panel moves it (WA2-AX-04). */
 const emit = defineEmits<{ 'focus-lost': [] }>();
-const root = ref<HTMLElement>();
+const root = ref<HTMLElement | null>(null);
 
 /** A run that prints the command line's help or version runs no search (line WQA's D20 round 3). */
 const printed = computed(() => props.run.snapshot.prints !== undefined);

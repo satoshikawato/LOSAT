@@ -1156,6 +1156,37 @@ fn subject_starts_past_int4_merge_as_their_values() {
     );
 }
 
+// The copies of one record are one Bioseq, whose rows stand together, also where another subject's
+// HSP lies between theirs; each row is the copy's whose HSP it holds.
+#[test]
+fn a_row_of_a_record_with_copies_is_the_copys_whose_hsp_it_holds() {
+    let mut hsps = Hsps::default();
+    for (bioseq, own, start) in [(3, 3, 0), (1, 1, 0), (3, 4, 0), (3, 3, 20)] {
+        hsps.push_dense_seg(
+            SeqKey::Query,
+            bioseq,
+            Stored::of(&[start, start]).view(),
+            &[10],
+            0,
+            0,
+            HspStrands::default(),
+        );
+        if own != bioseq {
+            hsps.set_copy(own);
+        }
+    }
+    let rows = |group: &[usize]| {
+        let merged = super::aln_mix::merge(&hsps, group);
+        merged.expect("a merge").expect("a Dense-seg").ids
+    };
+    let of = SeqKey::Subject;
+    assert_eq!(
+        rows(&[0, 1, 2, 3]),
+        [SeqKey::Query, of(3), of(4), of(3), of(1)]
+    );
+    assert_eq!(rows(&[1, 2]), [SeqKey::Query, of(1), of(4)]);
+}
+
 // The rows of a match swap with their starts when the second row is the refseq (`m_AlnSeq2`,
 // `aln_mix::merge`): a start past 2^32 of a subject row travels with its row, so the merged
 // Dense-seg's starts are the ones of a start of 0 moved by that start, for the subject's cells
@@ -2359,7 +2390,9 @@ fn blastx_group(
     let titles: Vec<std::sync::Arc<[u8]>> = vec![std::sync::Arc::from(&b"t"[..])];
     let group = crate::report::x_pairwise_par::QueryGroup::new(
         &[(0, &hit)],
-        crate::report::subject_titles::SubjectTitles::Shared(&titles),
+        crate::report::subject_titles::SubjectTitles::Shared(
+            &crate::report::subject_titles::SubjectTitle::texts(&titles),
+        ),
         |_, _| false,
     )
     .unwrap();

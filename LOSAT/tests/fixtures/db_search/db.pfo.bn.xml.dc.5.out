@@ -102,67 +102,85 @@
 </Hit>
 <Hit>
   <Hit_num>2</Hit_num>
-  <Hit_id>lcl|ENST00000320868.9</Hit_id>
-  <Hit_def>Unknown</Hit_def>
-  <Hit_accession>Unknown</Hit_accession>
-  <Hit_len>0</Hit_len>
+  <Hit_id>ENST00000320868.9</Hit_id>
+  <Hit_def>cdna chromosome:GRCh38:16:176680:177522:1 gene:ENSG00000206172.10 gene_biotype:protein_coding transcript_biotype:protein_coding gene_symbol:HBA1 description:hemoglobin subunit alpha 1 [Source:HGNC Symbol;Acc:HGNC:4823] &gt;lcl|ENSDART00000101734.5 cdna chromosome:GRCz11:3:55127549:55128258:-1 gene:ENSDARG00000088330.5 gene_biotype:protein_coding transcript_biotype:protein_coding gene_symbol:hbae1.2 description:hemoglobin, alpha embryonic 1.2 [Source:ZFIN;Acc:ZDB-GENE-170302-1]</Hit_def>
+  <Hit_accession>ENST00000320868.9</Hit_accession>
+  <Hit_len>577</Hit_len>
   <Hit_hsps>
     <Hsp>
       <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>1041.83</Hsp_bit-score>
       <Hsp_score>1154</Hsp_score>
       <Hsp_evalue>0</Hsp_evalue>
-      <Hsp_query-from>0</Hsp_query-from>
-      <Hsp_query-to>0</Hsp_query-to>
-      <Hsp_hit-from>0</Hsp_hit-from>
-      <Hsp_hit-to>0</Hsp_hit-to>
+      <Hsp_query-from>1</Hsp_query-from>
+      <Hsp_query-to>577</Hsp_query-to>
+      <Hsp_hit-from>1</Hsp_hit-from>
+      <Hsp_hit-to>577</Hsp_hit-to>
+      <Hsp_query-frame>1</Hsp_query-frame>
+      <Hsp_hit-frame>1</Hsp_hit-frame>
       <Hsp_identity>577</Hsp_identity>
-      <Hsp_qseq></Hsp_qseq>
-      <Hsp_hseq></Hsp_hseq>
+      <Hsp_positive>577</Hsp_positive>
+      <Hsp_gaps>0</Hsp_gaps>
+      <Hsp_align-len>577</Hsp_align-len>
+      <Hsp_qseq>ACTCTTCTGGTCCCCACAGACTCAGAGAGAACCCACCATGGTGCTGTCTCCTGCCGACAAGACCAACGTCAAGGCCGCCTGGGGTAAGGTCGGCGCGCACGCTGGCGAGTATGGTGCGGAGGCCCTGGAGAGGATGTTCCTGTCCTTCCCCACCACCAAGACCTACTTCCCGCACTTCGACCTGAGCCACGGCTCTGCCCAGGTTAAGGGCCACGGCAAGAAGGTGGCCGACGCGCTGACCAACGCCGTGGCGCACGTGGACGACATGCCCAACGCGCTGTCCGCCCTGAGCGACCTGCACGCGCACAAGCTTCGGGTGGACCCGGTCAACTTCAAGCTCCTAAGCCACTGCCTGCTGGTGACCCTGGCCGCCCACCTCCCCGCCGAGTTCACCCCTGCGGTGCACGCCTCCCTGGACAAGTTCCTGGCTTCTGTGAGCACCGTGCTGACCTCCAAATACCGTTAAGCTGGAGCCTCGGTGGCCATGCTTCTTGCCCCTTGGGCCTCCCCCCAGCCCCTCCTCCCCTTCCTGCACCCGTACCCCCGTGGTCTTTGAATAAAGTCTGAGTGGGCGGCA</Hsp_qseq>
+      <Hsp_hseq>ACTCTTCTGGTCCCCACAGACTCAGAGAGAACCCACCATGGTGCTGTCTCCTGCCGACAAGACCAACGTCAAGGCCGCCTGGGGTAAGGTCGGCGCGCACGCTGGCGAGTATGGTGCGGAGGCCCTGGAGAGGATGTTCCTGTCCTTCCCCACCACCAAGACCTACTTCCCGCACTTCGACCTGAGCCACGGCTCTGCCCAGGTTAAGGGCCACGGCAAGAAGGTGGCCGACGCGCTGACCAACGCCGTGGCGCACGTGGACGACATGCCCAACGCGCTGTCCGCCCTGAGCGACCTGCACGCGCACAAGCTTCGGGTGGACCCGGTCAACTTCAAGCTCCTAAGCCACTGCCTGCTGGTGACCCTGGCCGCCCACCTCCCCGCCGAGTTCACCCCTGCGGTGCACGCCTCCCTGGACAAGTTCCTGGCTTCTGTGAGCACCGTGCTGACCTCCAAATACCGTTAAGCTGGAGCCTCGGTGGCCATGCTTCTTGCCCCTTGGGCCTCCCCCCAGCCCCTCCTCCCCTTCCTGCACCCGTACCCCCGTGGTCTTTGAATAAAGTCTGAGTGGGCGGCA</Hsp_hseq>
+      <Hsp_midline>|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||</Hsp_midline>
     </Hsp>
   </Hit_hsps>
 </Hit>
 <Hit>
   <Hit_num>3</Hit_num>
-  <Hit_id>lcl|ENST00000251595.11</Hit_id>
-  <Hit_def>Unknown</Hit_def>
-  <Hit_accession>Unknown</Hit_accession>
-  <Hit_len>0</Hit_len>
+  <Hit_id>ENST00000251595.11</Hit_id>
+  <Hit_def>cdna chromosome:GRCh38:16:172876:173710:1 gene:ENSG00000188536.15 gene_biotype:protein_coding transcript_biotype:protein_coding gene_symbol:HBA2 description:hemoglobin subunit alpha 2 [Source:HGNC Symbol;Acc:HGNC:4824]</Hit_def>
+  <Hit_accession>ENST00000251595.11</Hit_accession>
+  <Hit_len>576</Hit_len>
   <Hit_hsps>
     <Hsp>
       <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>948.055</Hsp_bit-score>
       <Hsp_score>1050</Hsp_score>
       <Hsp_evalue>0</Hsp_evalue>
-      <Hsp_query-from>0</Hsp_query-from>
-      <Hsp_query-to>0</Hsp_query-to>
-      <Hsp_hit-from>0</Hsp_hit-from>
-      <Hsp_hit-to>0</Hsp_hit-to>
+      <Hsp_query-from>1</Hsp_query-from>
+      <Hsp_query-to>577</Hsp_query-to>
+      <Hsp_hit-from>1</Hsp_hit-from>
+      <Hsp_hit-to>576</Hsp_hit-to>
+      <Hsp_query-frame>1</Hsp_query-frame>
+      <Hsp_hit-frame>1</Hsp_hit-frame>
       <Hsp_identity>557</Hsp_identity>
-      <Hsp_qseq></Hsp_qseq>
-      <Hsp_hseq></Hsp_hseq>
+      <Hsp_positive>557</Hsp_positive>
+      <Hsp_gaps>1</Hsp_gaps>
+      <Hsp_align-len>577</Hsp_align-len>
+      <Hsp_qseq>ACTCTTCTGGTCCCCACAGACTCAGAGAGAACCCACCATGGTGCTGTCTCCTGCCGACAAGACCAACGTCAAGGCCGCCTGGGGTAAGGTCGGCGCGCACGCTGGCGAGTATGGTGCGGAGGCCCTGGAGAGGATGTTCCTGTCCTTCCCCACCACCAAGACCTACTTCCCGCACTTCGACCTGAGCCACGGCTCTGCCCAGGTTAAGGGCCACGGCAAGAAGGTGGCCGACGCGCTGACCAACGCCGTGGCGCACGTGGACGACATGCCCAACGCGCTGTCCGCCCTGAGCGACCTGCACGCGCACAAGCTTCGGGTGGACCCGGTCAACTTCAAGCTCCTAAGCCACTGCCTGCTGGTGACCCTGGCCGCCCACCTCCCCGCCGAGTTCACCCCTGCGGTGCACGCCTCCCTGGACAAGTTCCTGGCTTCTGTGAGCACCGTGCTGACCTCCAAATACCGTTAAGCTGGAGCCTCGGTGGCCATGCTTCTTGCCCCTTGGGCCTCCCCCCAGCCCCTCCTCCCCTTCCTGCACCCGTACCCCCGTGGTCTTTGAATAAAGTCTGAGTGGGCGGCA</Hsp_qseq>
+      <Hsp_hseq>ACTCTTCTGGTCCCCACAGACTCAGAGAGAACCCACCATGGTGCTGTCTCCTGCCGACAAGACCAACGTCAAGGCCGCCTGGGGTAAGGTCGGCGCGCACGCTGGCGAGTATGGTGCGGAGGCCCTGGAGAGGATGTTCCTGTCCTTCCCCACCACCAAGACCTACTTCCCGCACTTCGACCTGAGCCACGGCTCTGCCCAGGTTAAGGGCCACGGCAAGAAGGTGGCCGACGCGCTGACCAACGCCGTGGCGCACGTGGACGACATGCCCAACGCGCTGTCCGCCCTGAGCGACCTGCACGCGCACAAGCTTCGGGTGGACCCGGTCAACTTCAAGCTCCTAAGCCACTGCCTGCTGGTGACCCTGGCCGCCCACCTCCCCGCCGAGTTCACCCCTGCGGTGCACGCCTCCCTGGACAAGTTCCTGGCTTCTGTGAGCACCGTGCTGACCTCCAAATACCGTTAAGCTGGAGCCTCGGTAGCCGTTCCTCCTGCCCGCTGGGCCTCCCAACGGGCCCTCCTCCCCTCCTTGCA-CCGGCCCTTCCTGGTCTTTGAATAAAGTCTGAGTGGGCAGCA</Hsp_hseq>
+      <Hsp_midline>|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||| ||| | | || |||||  ||||||||||  | | |||||||||||| | |||| |||  ||  | ||||||||||||||||||||||||||| |||</Hsp_midline>
     </Hsp>
   </Hit_hsps>
 </Hit>
 <Hit>
   <Hit_num>4</Hit_num>
-  <Hit_id>lcl|ENSDART00000113098.5</Hit_id>
-  <Hit_def>Unknown</Hit_def>
-  <Hit_accession>Unknown</Hit_accession>
-  <Hit_len>0</Hit_len>
+  <Hit_id>ENSDART00000113098.5</Hit_id>
+  <Hit_def>cdna chromosome:GRCz11:3:55100045:55100936:1 gene:ENSDARG00000097011.3 gene_biotype:protein_coding transcript_biotype:protein_coding gene_symbol:hbaa1 description:hemoglobin, alpha adult 1 [Source:ZFIN;Acc:ZDB-GENE-980526-79] &gt;lcl|FBtr0337025 cdna primary_assembly:BDGP6.54:3R:6607913:6608914:-1 gene:FBgn0250846 gene_biotype:protein_coding transcript_biotype:protein_coding gene_symbol:glob2 description:globin 2</Hit_def>
+  <Hit_accession>ENSDART00000113098.5</Hit_accession>
+  <Hit_len>651</Hit_len>
   <Hit_hsps>
     <Hsp>
       <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>77.0278</Hsp_bit-score>
       <Hsp_score>84</Hsp_score>
       <Hsp_evalue>4.09383e-17</Hsp_evalue>
-      <Hsp_query-from>0</Hsp_query-from>
-      <Hsp_query-to>0</Hsp_query-to>
-      <Hsp_hit-from>0</Hsp_hit-from>
-      <Hsp_hit-to>0</Hsp_hit-to>
+      <Hsp_query-from>278</Hsp_query-from>
+      <Hsp_query-to>424</Hsp_query-to>
+      <Hsp_hit-from>359</Hsp_hit-from>
+      <Hsp_hit-to>505</Hsp_hit-to>
+      <Hsp_query-frame>1</Hsp_query-frame>
+      <Hsp_hit-frame>1</Hsp_hit-frame>
       <Hsp_identity>105</Hsp_identity>
-      <Hsp_qseq></Hsp_qseq>
-      <Hsp_hseq></Hsp_hseq>
+      <Hsp_positive>105</Hsp_positive>
+      <Hsp_gaps>0</Hsp_gaps>
+      <Hsp_align-len>147</Hsp_align-len>
+      <Hsp_qseq>CTGTCCGCCCTGAGCGACCTGCACGCGCACAAGCTTCGGGTGGACCCGGTCAACTTCAAGCTCCTAAGCCACTGCCTGCTGGTGACCCTGGCCGCCCACCTCCCCGCCGAGTTCACCCCTGCGGTGCACGCCTCCCTGGACAAGTTC</Hsp_qseq>
+      <Hsp_hseq>CTGGCCGCCCTGAGCGAACTCCATGCCTTCAAGCTGCGTGTTGACCCGGCCAACTTCAAGATCCTGTCACACAATGTCATTGTGGTCATCGCCATGCTCTTCCCTGCAGACTTCACCCCTGAGGTTCACGTGTCAGTCGACAAGTTC</Hsp_hseq>
+      <Hsp_midline>||| ||||||||||||| || || ||   |||||| || || ||||||| |||||||||| ||||    |||    |  | |||  | | |||   | | |||| || || |||||||||| ||| ||||  ||  | |||||||||</Hsp_midline>
     </Hsp>
   </Hit_hsps>
 </Hit>

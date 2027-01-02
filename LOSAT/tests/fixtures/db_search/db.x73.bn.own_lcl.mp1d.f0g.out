@@ -18,11 +18,11 @@ Length=480
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-kco1q own_lcl pos1                                                    665     0.0  
+kco1kc12c own_lcl subject                                             665     0.0  
 
 
->kco1 q own_lcl pos1
-Length=480
+>kco1 kc12c own_lcl subject
+Length=360
 
  Score = 665 bits (360),  Expect = 0.0
  Identities = 360/360 (100%), Gaps = 0/360 (0%)

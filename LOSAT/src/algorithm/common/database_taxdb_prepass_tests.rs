@@ -1093,19 +1093,15 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
     assert_eq!(instead, Some(vec![oid(first), oid(second)]));
     assert!(run.loaded().is_empty());
     // Line DBID hr-1: the run's record is made in every run (the walks of the reports' loads
-    // read it, not only a prefetch's stop), each record's subjects made once; whether a
-    // prefetch of the run can stop is still asked of the database (BLASTX's scopes).
-    let closed = open(&["ldp"]);
+    // read it, not only a prefetch's stop), each record's subjects made once.
     let run = TaxdbRun::default();
     let mut made = 0;
     run.note_loaded(0, || {
         made += 1;
         std::iter::empty::<PrefetchSubject<'_>>()
     });
-    assert!(!run.prefetch_can_stop(&closed) && made == 1);
+    assert_eq!(made, 1);
     assert!(run.loaded().is_empty());
-    let open_gate = open(&["lda", "ldp"]);
-    assert!(TaxdbRun::default().prefetch_can_stop(&open_gate));
     // Review 4, L3: `ldd` and `ldh` hold one Seq-align id, gi|9000, and the stopping
     // accession: a load of the later one (recorded) by that id loads the first (NCBI's
     // `x_GetOid` takes the lookup's first OID), so the record registers `ldd`, and the
@@ -1864,18 +1860,24 @@ fn the_record_before_a_stop_holds_only_what_ncbis_reports_and_prefetches_loaded(
         traceback: vec![1, holder],
         shown: vec![1],
     };
-    assert_eq!(record(&mts1, Some(1), XmlCuts::NONE), [1]);
+    assert_eq!(record(&mts1, Some(1), XmlCuts::of(false, &|_| false)), [1]);
     assert_eq!(
         native(stop(
-            &record(&mts1, Some(1), XmlCuts::NONE),
+            &record(&mts1, Some(1), XmlCuts::of(false, &|_| false)),
             &stop_queries(1)
         )),
         (1, error.clone())
     );
     // The prefetch on loads the whole traceback, the holder too: NCBI gives the holder for
     // the accession and goes on, which LOSAT refuses.
-    assert_eq!(record(&mts1, None, XmlCuts::NONE), [1, holder]);
-    refused(stop(&record(&mts1, None, XmlCuts::NONE), &stop_queries(1)));
+    assert_eq!(
+        record(&mts1, None, XmlCuts::of(false, &|_| false)),
+        [1, holder]
+    );
+    refused(stop(
+        &record(&mts1, None, XmlCuts::of(false, &|_| false)),
+        &stop_queries(1),
+    ));
     // H2: query 0's outfmt 5 report shows both, but NCBI's XML stream cuts its Iteration
     // before its hits: it loads neither, so the stop is sure; the texts of opening that the
     // model of its reads left go to no load before the stop (NCBI writes its error alone).
@@ -4027,6 +4029,137 @@ fn one_by_one_query_reads_stops_at_throw_and_collapses_joined_copies() {
         one_by_one_query_reads([0, 1, 2, 3], parsed, loads.merged(), false, false),
         vec![0, 1, 2, 3]
     );
+}
+
+// A program that shows every hit as its own sequence: two sequences with the same definition lines
+// and other letters (records 0 and 1) are two `Hit`s, each read; the copies of record 1, one
+// `Hit`, are read once, as the copy of the lowest ordinal id, wherever it stands in the hit list.
+#[test]
+fn copy_reads_read_each_own_record_once_as_its_first_copy() {
+    use crate::report::db_subject::{HitLoads, ParsedSubject};
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::ParsedSeqId;
+
+    let subjects = [0, 1, 1, 1].map(|record| {
+        let set = DeflineSet::from(vec![BlastDefline {
+            ids: vec![ParsedSeqId::Gi(1)],
+            ..BlastDefline::default()
+        }]);
+        ParsedSubject::new(set).unwrap().into_own(record)
+    });
+    let reads = |ranks: &[usize], copies: CopyReads| {
+        let reads = copies.report_reads(ranks.iter().copied(), |rank| subjects.get(rank));
+        Vec::from_iter(reads.into_iter().map(|(_, read)| read))
+    };
+    assert_eq!(reads(&[0, 1], CopyReads::AtHit), [0, 1]);
+    assert_eq!(reads(&[3, 1, 2, 0], CopyReads::AtHit), [1, 0]);
+    assert_eq!(reads(&[3, 0, 2], CopyReads::AtHit), [3, 0, 2]);
+    assert_eq!(reads(&[3, 1, 2, 0], CopyReads::Each), [3, 1, 2, 0]);
+    // BLASTN's XML and JSON read a `Hit` at its first subject in the hit list.
+    let loads = HitLoads::default();
+    let at_first = one_by_one_query_reads(
+        [3, 1, 2],
+        |rank| subjects.get(rank),
+        loads.merged(),
+        true,
+        false,
+    );
+    assert_eq!(at_first, [3]);
+    // A copy is loaded where another query's hit, or another hit of the query, is named by it.
+    let loaded = |queries: &[&[usize]]| {
+        let queries = queries.iter().map(|ranks| ranks.iter().copied());
+        Vec::from_iter(named_hit_subjects(
+            queries,
+            |rank| subjects.get(rank),
+            CopyReads::AtHit,
+        ))
+    };
+    assert_eq!(loaded(&[&[3, 1, 0], &[2, 1]]), [0, 1]);
+    assert_eq!(loaded(&[&[1, 2], &[3]]), [1, 3]);
+    assert_eq!(loaded(&[&[1, 0, 2]]), [0, 1, 2]);
+    assert!(!is_later_copy(1, Some(&subjects[1])) && is_later_copy(2, Some(&subjects[2])));
+    assert!(!is_later_copy(2, None));
+    // How the first format reads the copies, by its number and, for a table, its fields; a table's
+    // read comes at the first of the hit's rows, the other reports ask for it by the copy read.
+    use crate::blastinput::app::ReportFormat;
+    use crate::report::archive::options::RequestKind;
+    use crate::report::tabular::TabularSpec;
+    let report_reads = |outfmt: &str| {
+        let choice = crate::blastinput::app::parse_formatting_string(outfmt).unwrap();
+        let format = ReportFormat::from_number(choice.number).unwrap();
+        let fields = TabularSpec::of_app(format, &choice, RequestKind::Blastx);
+        CopyReads::of_first_format(Some(format), fields.as_ref(), true)
+            .report_reads([3, 1, 2, 0], |rank| Some(&subjects[rank]))
+    };
+    for hits in ["0", "3", "5", "8", "12", "15", "18"] {
+        assert_eq!(report_reads(hits), [(1, 1), (0, 0)], "{hits}");
+    }
+    for table in ["6", "7", "10", "20", "6 nident", "7 sseqid stitle"] {
+        assert_eq!(report_reads(table), [(3, 1), (0, 0)], "{table}");
+    }
+    for table in [
+        "6 staxid",
+        "7 staxids",
+        "10 ssciname",
+        "20 sseqid sskingdoms",
+    ] {
+        let each = [(3, 3), (1, 1), (2, 2), (0, 0)];
+        assert_eq!(report_reads(table), each, "{table}");
+    }
+}
+
+// Three copies of one record, `lcl|Subject_1` without a title, of which the second has a taxid: a table
+// that prints the word of the title that is made with the organism's name reads that copy at its own
+// row, in the prefetch too. Every other report reads the first copy alone, as the table does where no
+// printed id holds the word. Of a protein database the word hangs on the taxid only where the title
+// ends in ']'.
+#[test]
+fn a_copy_whose_printed_id_hangs_on_its_taxid_is_read_at_its_own_row() {
+    use crate::blastinput::app::ReportFormat;
+    use crate::report::archive::options::RequestKind;
+    use crate::report::db_subject::ParsedSubject;
+    use crate::report::tabular::TabularSpec;
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ObjectId, ParsedSeqId};
+    let copies = |title: Option<&str>| {
+        [None, Some(9606), None].map(|taxid| {
+            let local = ParsedSeqId::Local(ObjectId::Str(b"Subject_1".to_vec()));
+            let set = DeflineSet::from(vec![BlastDefline {
+                title: title.map(|title| title.as_bytes().to_vec()),
+                ids: vec![local],
+                taxid,
+                ..BlastDefline::default()
+            }]);
+            ParsedSubject::new(set).unwrap().into_own(0)
+        })
+    };
+    let reads = |subjects: &[ParsedSubject; 3], outfmt: &str, protein: bool| {
+        let choice = crate::blastinput::app::parse_formatting_string(outfmt).unwrap();
+        let format = ReportFormat::from_number(choice.number).unwrap();
+        let fields = TabularSpec::of_app(format, &choice, RequestKind::Blastx);
+        let copies = CopyReads::of_first_format(Some(format), fields.as_ref(), protein);
+        let parsed = |rank: usize| subjects.get(rank);
+        let prefetched = named_hit_subjects([[0, 1, 2]], parsed, copies);
+        let reads = copies.report_reads([0, 1, 2], parsed);
+        let of_reads = reads.iter().map(|&(_, read)| read);
+        assert!(of_reads.eq(prefetched), "{outfmt}");
+        reads
+    };
+    let (each, first) = (vec![(0, 0), (1, 1), (2, 2)], vec![(0, 0)]);
+    let untitled = copies(None);
+    for table in ["6", "7 sacc", "10 sallseqid evalue", "20 saccver"] {
+        assert_eq!(reads(&untitled, table, false), each, "{table}");
+        assert_eq!(reads(&untitled, table, true), first, "{table}");
+    }
+    for other in ["6 evalue", "6 stitle salltitles", "0", "5", "15"] {
+        assert_eq!(reads(&untitled, other, false), first, "{other}");
+    }
+    let bracket = copies(Some("alpha, partial [Homo sapiens]"));
+    assert_eq!(reads(&bracket, "6", true), each);
+    assert_eq!(reads(&bracket, "6", false), first);
+    let titled = copies(Some("alpha"));
+    assert_eq!(reads(&titled, "6", false), first);
+    assert_eq!(reads(&titled, "6", true), first);
 }
 
 // Review 4 of line RG-KB item 9b-2, R4-N2 and KB-9b2-r18-2: the check of a batch's prefetch loads

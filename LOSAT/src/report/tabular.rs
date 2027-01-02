@@ -2724,6 +2724,30 @@ impl<'a> TabularWriter<'a> {
         !self.sets_subject(subject)
     }
 
+    /// Whether the row of `subject`, whose lookup fails, shows values that a row of `rows` before
+    /// it set (`FailedStage`, `kept_by_failed_row`): the titles and the taxonomy of the last hit
+    /// found, its id where `SetSubjectId` was not reached, and in `sall*` the ids of the rows
+    /// before. No row of a list without those fields, and no first row, does.
+    pub fn keeps_hit_before(&self, rows: &TabularRows, subject: &TabularSubject<'_>) -> bool {
+        let Some(stage) = self.spec.failed_stage(subject.lookup) else {
+            return false;
+        };
+        let (spec, found) = (self.spec, rows.last_found.is_some());
+        let id_kept = stage == FailedStage::Bioseq && !rows.subject_id_emptied;
+        (found && spec.fields.iter().any(|&field| kept_by_failed_row(field)))
+            || (found
+                && id_kept
+                && spec.has_any(&[
+                    SubjectSeqId,
+                    SubjectGi,
+                    SubjectAccession,
+                    SubjectAccessionVersion,
+                ]))
+            || ((found || rows.failed_ids.is_some())
+                && stage != FailedStage::SubjectIds
+                && spec.has_any(&[SubjectAllSeqIds, SubjectAllGis, SubjectAllAccessions]))
+    }
+
     /// One row (`SetFields` then `Print`) of the result set whose formatter state is `rows`,
     /// appended to `out`. A row whose subject lookup fails (`fails`) is given `kept`, the subject
     /// of `rows.last_found()` (`None` before a row that found its subject), whose titles,

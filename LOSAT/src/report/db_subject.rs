@@ -1967,7 +1967,7 @@ impl IdMatch {
                 ..id.rank
             })
             .collect();
-        let ends: Vec<Resolved> = weak_match_ends_of(&ranks, |at| ids[at].definite, |_| None)
+        let ends: Vec<Resolved> = weak_match_ends_of(&ranks, |at| ids[at].definite)
             .into_iter()
             .flatten()
             .map(|at| ids[at].resolved)
@@ -9007,6 +9007,12 @@ pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
             .all(|(a, b)| without_taxid(a) == without_taxid(b))
 }
 
+/// Whether two subjects of blast_formatter's hits ([`ParsedSubject::in_hit`]) are of one hit;
+/// `None` where one is not of such a hit.
+pub(crate) fn in_one_hit(a: &ParsedSubject, b: &ParsedSubject) -> Option<bool> {
+    Some(a.hit? == b.hit?)
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:478-487 (cited at
 // `joined_in_reports`)
 /// Whether `later`, which follows `earlier` in a hit list, is shown in `earlier`'s hit by the
@@ -9018,8 +9024,8 @@ pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
 /// two, each alignment showing its own record (`pairwise::section_hsps`). Two subjects of
 /// blast_formatter's hits ([`ParsedSubject::in_hit`]): whether the hits are one.
 pub fn joins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
-    if let (Some(earlier), Some(later)) = (earlier.hit, later.hit) {
-        return earlier == later;
+    if let Some(one) = in_one_hit(earlier, later) {
+        return one;
     }
     if let Some(joined) = joined_as_own(earlier, later) {
         return joined;
@@ -12766,19 +12772,6 @@ impl HitLoads {
             && domain.is_empty()
             && section_throws.is_empty()
             && scoped.is_resting()
-    }
-
-    /// The loads of a report whose subjects `thrown` (by key, with the exception) throw where the
-    /// report loads them, every other subject loaded: blast_formatter's subjects whose lookup in
-    /// the database throws on the id (`blast_formatter::tabular::SubjectSource::load_throws`),
-    /// which its writers load one by one after the failed prefetch.
-    pub fn of_throws(
-        thrown: impl IntoIterator<Item = (usize, crate::ncbi_exception::NcbiException)>,
-    ) -> Self {
-        Self {
-            throws: thrown.into_iter().collect(),
-            ..Self::default()
-        }
     }
 
     /// [`HitLoads::of_noted`] without the walk's `m_Ids`, for the tests of the loads alone.

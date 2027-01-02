@@ -1,5 +1,6 @@
 use super::*;
 use crate::common::Hit;
+use crate::report::pairwise::SeqAlignIds;
 use std::collections::HashMap;
 use std::io::Write;
 use std::sync::Arc;
@@ -1656,7 +1657,7 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
         hits: Some(1),
         hsps: None,
     };
-    let group_of = |ids: &[(u32, crate::seqid::ParsedSeqId)], joins: fn(u32, u32) -> bool| {
+    let group_of = |ids: &[SeqAlignIds], joins: fn(u32, u32) -> bool| {
         QueryGroup::sorted(
             &query_hits,
             SubjectTitles::NONE,
@@ -1670,7 +1671,7 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
         )
         .unwrap()
     };
-    let same = [(0, id(b"A")), (1, id(b"B")), (2, id(b"A"))];
+    let same = [(0, id(b"A")), (1, id(b"B")), (2, id(b"A"))].map(SeqAlignIds::from);
     let group = group_of(&same, |_, _| false);
     assert_eq!(group.subject_order, vec![0, 1]);
     assert_eq!(group.subject_hit_indices[&0], vec![0, 2]);
@@ -1685,7 +1686,7 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
         QueryGroup::sorted_reads(&[0, 1, 2], &scores, SortReread::Read(&same), sort, false)
             .unwrap();
     assert_eq!(groups, vec![vec![0, 2], vec![1]]);
-    let reads_of = |ids: &[(u32, crate::seqid::ParsedSeqId)], alignments: usize| {
+    let reads_of = |ids: &[SeqAlignIds], alignments: usize| {
         let reading = crate::report::pairwise::PairwiseReading {
             sort,
             joining_sorts: [None; 2],
@@ -1712,13 +1713,13 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
     assert_eq!((reads.described, reads.aligned), (vec![(0, 0), (1, 0)], 1));
     // `A.1` `Match`es `A` (no version): one hit; `A.1` and `A.2` do not: two.
     let (a1, a2) = (versioned(b"A", Some(1)), versioned(b"A", Some(2)));
-    let unversioned = [(0, a1.clone()), (1, id(b"B")), (2, id(b"A"))];
+    let unversioned = [(0, a1.clone()), (1, id(b"B")), (2, id(b"A"))].map(SeqAlignIds::from);
     assert_eq!(
         group_of(&unversioned, |_, _| false).subject_order,
         vec![0, 1]
     );
     assert_eq!(reads_of(&unversioned, 1).hits, vec![vec![0, 2], vec![1]]);
-    let two_versions = [(0, a1), (1, id(b"B")), (2, a2)];
+    let two_versions = [(0, a1), (1, id(b"B")), (2, a2)].map(SeqAlignIds::from);
     assert_eq!(
         group_of(&two_versions, |_, _| false).subject_order,
         vec![0, 2, 1]
@@ -1728,7 +1729,7 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
         vec![vec![0], vec![2], vec![1]]
     );
     // Ids that do not `Match`: two hits, even where the subjects would join.
-    let other = [(0, id(b"A")), (1, id(b"B")), (2, id(b"C"))];
+    let other = [(0, id(b"A")), (1, id(b"B")), (2, id(b"C"))].map(SeqAlignIds::from);
     let joins_0_2: fn(u32, u32) -> bool = |before, s_idx| (before, s_idx) == (0, 2);
     assert_eq!(group_of(&other, joins_0_2).subject_order, vec![0, 2, 1]);
     // No ids (a search): the subjects' `rejoins` decide.
@@ -1799,7 +1800,8 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
         (0, versioned(Some(1))),
         (1, versioned(None)),
         (2, versioned(Some(2))),
-    ];
+    ]
+    .map(SeqAlignIds::from);
     let none = |_: u32, _: u32| false;
     let group = QueryGroup::sorted(
         &query_hits,
@@ -1839,7 +1841,7 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
             alignments: 1,
         },
     };
-    let reads_of = |ids: &[(u32, crate::seqid::ParsedSeqId)]| {
+    let reads_of = |ids: &[SeqAlignIds]| {
         let rows = rows.iter().map(|row| (row.hit.s_idx, row));
         let scores = |row: &&PairwiseHit| super::super::hit_sort::HspScores::of(row);
         let none = |_: u32, _: u32| false;

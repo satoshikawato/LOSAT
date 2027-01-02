@@ -1,0 +1,1 @@
+Error: the archive does not tell which query each hit or mask is of: queries have one Seq-id or like ones (such as gb|X| and gb|X.1|), or the hits are in another order than the queries; run the search again with the wanted -outfmt

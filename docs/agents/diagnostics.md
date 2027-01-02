@@ -1678,7 +1678,8 @@ Rebuilding less:
   took x1.16 on core_nt. The list: `stream_blocks` lists a segment's blocks on one thread while the others wait, at every
   query batch, and `next_block` reads two index entries and 1,024 more for each block; 81,218 blocks of 256 KiB of
   ref_prok_rep_genomes took 183 ms per batch against 59 ms for its 26,469 blocks of 1 MiB, and that made a first form
-  without the new list x1.003-1.011 slower there. `SeqDb::x_next_blocks` reads a volume's sequence offsets 16 Ki entries at a time and keeps them
+  without the new list x1.003-1.011 slower there. `SeqDb::x_next_blocks` reads a volume's sequence offsets up to 16 Ki
+  entries at a time (`BlockLister`: 1,024 first, doubled at each read) and keeps them
   for the next blocks (`Volume::x_listed_block_end`): 5-7 ms per batch (probe exp/d12s30-wait). The cut, the window and
   the list decide only which thread searches which sequences when, so reports are unchanged for the reasons given under
   `LOSAT_X_BNDBSTREAM`, and the listed blocks are `next_block`'s (seqdb tests against `next_block` and `block_end` on
@@ -2689,9 +2690,11 @@ Rebuilding less:
   one thread too), so that a kept buffer stays in its worker's arena instead of a mapping of its own beside it (a
   block of 1 MiB or more, a protein of a million residues or more, takes a buffer of `X_BYTES` and gives it back,
   `SeqDb::x_read_block_into`, as BLASTN's blocks; the worker keeps its own buffer);
-  (2) the workers take the blocks one at a time in ordinal order and put each block's results into a window of 8
-  blocks per worker; the worker that ends the oldest block not yet merged merges it and the later blocks already
-  ended, in ordinal order, and a worker takes block j only once the blocks before j - W are merged (W, the window).
+  (2) the workers take the blocks in ordinal order, in units (`XUnits`: as many blocks as fit one block's bytes and one
+  of 4 parts per worker of the bytes left, at least one block: mostly one block of a whole database, many where a list
+  such as `-seqidlist` leaves sequences out, which ends a block at each of them), and put each unit's results into a
+  window of 8 units per worker (below, a block is a unit); the worker that ends the oldest block not yet merged merges
+  it and the later blocks already ended, in ordinal order, and a worker takes block j only once the blocks before j - W are merged (W, the window).
   No round ends, where every worker waited for the round's last block and its merge: with 96 KiB blocks the rounds
   were 11 times as many (Swiss-Prot at 16 threads 2 -> 17, UniRef50 at 32 threads about 74 -> 794);
   (3) the index check (`seqdb/index.rs`) and the header pieces of the title checks read 64 KiB at a time, and

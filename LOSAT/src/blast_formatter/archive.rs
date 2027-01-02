@@ -18,16 +18,15 @@
 //! with LOSAT's refusal (`refusals::Refusal`) at the point where NCBI meets it.
 
 use std::ffi::OsStr;
-use std::hash::Hasher;
 use std::io::{Read, Write};
 use std::path::Path;
 
-use rustc_hash::FxHasher;
+use rustc_hash::FxHashSet;
 
 use super::archive_out;
-use super::archive_places::SharedIds;
 use super::formatter_options::FormatterOptions;
 use super::formatting::{extract_formatting, sam_check};
+use super::own_record::{HitIds, Hits};
 use super::refusals::{self, formats_of, FormatsName, Refusal};
 use super::search_program::{blast_type, program_type, ProgramType};
 use super::{Options, PROGRAM};
@@ -80,9 +79,6 @@ use crate::report::serial::seqalign::{
 use crate::report::serial::seqalign_read::ReadAlign;
 use crate::report::tabular::TabularSpec;
 use crate::seqdb::{DbList, DbUse, SeqDb, SeqDbError, SeqType, TaxidList};
-use crate::seqid::defline_set::{compare, match_keys_hashed, Sic};
-use crate::seqid::mask_handle::with_handle_key;
-use crate::seqid::relation::{hash_handle_bytes, AddedHandles};
 use crate::seqid::ParsedSeqId;
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:506-529
@@ -1056,16 +1052,29 @@ impl<'r, 'o> Run<'r, 'o> {
             .results
             .alignment_sets(&request.queries)
             .map_err(stop_error)?;
+        let query_ids = request.queries.query_ids().map_err(stop_error)?;
         let masks = search
             .results
-            .masks(request.queries.num_queries(), || {
+            .masks(request.queries.num_queries(), query_ids, || {
                 request.query_is_translated()
             })
             .map_err(stop_error)?;
         let alignments = search.results.alignments();
+        let ids_tell = HitIds::default();
         let iteration = Self::iteration(self.psi_step, search_options.program);
+        // The hits of a `-subject` object are shown with its own records, so they are read by the
+        // options of its own search. NCBI keeps the first search's: a TBLASTN search after a
+        // BLASTP one has genetic code 0, whose exception ends the report, a TBLASTX search after
+        // a gapped one keeps its HSPs joined, and a protein search after a BLASTN one counts no
+        // positives.
+        let own_options = match request.subject {
+            Subject::Database(_) => None,
+            _ => archive_request(request).ok(),
+        };
         let args = super::structured::ObjectArgs {
             queries: &request.queries,
+            subject: &request.subject,
+            program: &request.program,
             service: &request.service,
             results: &search.results,
             sets: &sets,
@@ -1073,16 +1082,33 @@ impl<'r, 'o> Run<'r, 'o> {
             masks: &masks,
             settings: self.settings,
             options: search_options,
+            searched: own_options.as_ref().unwrap_or(search_options),
             database,
             taxdb: &self.taxdb,
             loaders: &self.loaders,
             iteration,
+            range_start: super::own_record::range_start(request),
             subject_index: &self.subject_index,
             seq_ids: search.seq_ids,
+            hit_ids: &ids_tell,
         };
-        document.object(&args, None, &mut self.output, diag)?;
+        let hit_ids = document.own_hits(&args, request)?;
+        let args = super::structured::ObjectArgs {
+            hit_ids: &hit_ids,
+            ..args
+        };
+        document.object(&args, &mut self.output, diag)?;
+        let queries = QueryKind::of(&request.queries);
+        let Request {
+            queries: records,
+            subject,
+            program,
+            service,
+            ..
+        } = search.request;
+        document.keep_queries([program, service], records, subject);
         Ok(Formatted {
-            queries: QueryKind::of(&request.queries),
+            queries,
             outfmt: parse_formatting_string(&self.options.outfmt).map_or(-1, |c| c.number),
             has_alignments,
             shown: self.shown,
@@ -1205,13 +1231,6 @@ impl<'r, 'o> Run<'r, 'o> {
                 None
             }
         };
-        // The format 11 asks the scope for each Bioseq of the request, its queries too.
-        let archive_format = formatting.choice.number == output_format::ARCHIVE_FORMAT;
-        let shared = if archive_format && database.is_none() {
-            SharedIds::of(&request.queries.bioseqs(), &request.subject.bioseqs())
-        } else {
-            None
-        };
         let database = match database {
             Some((outcome, warnings)) => {
                 warnings.write(&mut self.output, diag);
@@ -1223,9 +1242,8 @@ impl<'r, 'o> Run<'r, 'o> {
         self.output
             .begin_object(Site::of_format(formatting.choice.number), diag)?;
         if database.is_none() {
-            let ids_shared = !archive_format || shared.is_some();
             let (warnings, end) =
-                setup_subjects(&request.subject, search_options.program, ids_shared)?;
+                setup_subjects(&request.subject, &request.queries, search_options.program)?;
             post_line(&mut self.output, diag, &warnings);
             if let Some(end) = end {
                 return Err(end);
@@ -1259,7 +1277,43 @@ impl<'r, 'o> Run<'r, 'o> {
                 .expect("the options of the first search object")
                 .matrix_name = Some(matrix);
         }
-        if archive_format {
+        let ids_tell = HitIds::default();
+        let iteration = Self::iteration(self.psi_step, search_options.program);
+        let inputs = super::tabular::ObjectInputs {
+            settings: self.settings,
+            options: search_options,
+            searched: search_options,
+            believe: self.options.parse_deflines,
+            choice: &formatting.choice,
+            formatter: self
+                .formatter_options
+                .as_ref()
+                .expect("the options of the first search object"),
+            matrix_name: matrix_name.as_deref(),
+            hitlist: self.hitlist as u32,
+            database: database.map(|database| (database.name.as_slice(), &database.db)),
+            taxdb: &self.taxdb,
+            loaders: &self.loaders,
+            iteration,
+            subject_index: &self.subject_index,
+            seq_ids: search.seq_ids,
+            seq_loc_list: matches!(request.queries, Queries::SeqLocList(_)),
+            pssm: matches!(request.queries, Queries::Pssm(_)),
+            hit_ids: &ids_tell,
+        };
+        if formatting.choice.number == output_format::ARCHIVE_FORMAT {
+            // The queries that are locations are looked up (`archive_out::located_endpoint`).
+            if request.queries.seq_locs().next().is_some() {
+                let sets = search
+                    .results
+                    .alignment_sets(&request.queries)
+                    .map_err(stop_error)?;
+                let alignments = search.results.alignments();
+                own_hits(&inputs, request, &sets, &alignments, Hits::Copied)?;
+            }
+            if database.is_none() {
+                super::own_record::check_listed(request, self.loaders.first_object())?;
+            }
             let name = self.database.as_ref().map(|(name, _)| name.as_slice());
             return archive_out::write_archive(
                 &search,
@@ -1271,7 +1325,6 @@ impl<'r, 'o> Run<'r, 'o> {
                 &self.loaders,
                 self.options.parse_deflines,
                 self.psi_step,
-                shared.as_ref(),
                 &mut self.output,
                 &mut self.buf,
                 diag,
@@ -1281,9 +1334,10 @@ impl<'r, 'o> Run<'r, 'o> {
             .results
             .alignment_sets(&request.queries)
             .map_err(stop_error)?;
+        let query_ids = request.queries.query_ids().map_err(stop_error)?;
         let masks = search
             .results
-            .masks(request.queries.num_queries(), || {
+            .masks(request.queries.num_queries(), query_ids, || {
                 request.query_is_translated()
             })
             .map_err(stop_error)?;
@@ -1310,17 +1364,24 @@ impl<'r, 'o> Run<'r, 'o> {
         if !structured && !reported && prefetch_seqs_limit()? == Some(i32::MAX) {
             return Err(Refusal::Prefetch(formatting.choice.number).into());
         }
-        let iteration = Self::iteration(self.psi_step, search_options.program);
+        let alignments = search.results.alignments();
+        let hit_ids = match database {
+            _ if structured || reported => {
+                own_hits(&inputs, request, &sets, &alignments, Hits::Shown)?
+            }
+            Some(_) => HitIds::default(),
+            None => super::own_record::hit_ids(request, &alignments, self.loaders.first_object()),
+        };
         if structured {
-            // The document keeps the queries and the `-subject` Bioseqs of object 1 for the
-            // objects after it.
+            let range_start = super::own_record::range_start(&search.request);
+            // The document keeps the object's queries for the rounds after it.
             let Request {
                 queries,
                 subject,
+                program,
                 service,
                 ..
             } = search.request;
-            let subjects = database.is_none().then_some(subject);
             let out_path = Path::new(&self.options.out);
             let open_args = super::structured::OpenArgs {
                 options: search_options,
@@ -1334,14 +1395,14 @@ impl<'r, 'o> Run<'r, 'o> {
                 believe: self.options.parse_deflines,
                 out_path,
                 database: database.map(|d| (d.name.as_slice(), d.protein, &d.db)),
-                subjects,
+                subjects: database.is_none().then_some(&subject),
                 side_file_sink: self.output.files.side_file_sink(out_path),
             };
-            let (mut doc, obj1) =
-                super::structured::Document::open(open_args, &mut self.output, diag)?;
-            let alignments = search.results.alignments();
+            let mut doc = super::structured::Document::open(open_args, &mut self.output, diag)?;
             let obj_args = super::structured::ObjectArgs {
                 queries: &queries,
+                subject: &subject,
+                program: &program,
                 service: &service,
                 results: &search.results,
                 sets: &sets,
@@ -1349,38 +1410,25 @@ impl<'r, 'o> Run<'r, 'o> {
                 masks: &masks,
                 settings: self.settings,
                 options: search_options,
+                searched: search_options,
                 database: database.map(|d| &d.db),
                 taxdb: &self.taxdb,
                 loaders: &self.loaders,
                 iteration,
+                range_start,
                 subject_index: &self.subject_index,
                 seq_ids: search.seq_ids,
+                hit_ids: &hit_ids,
             };
-            let outcome = doc.object(&obj_args, obj1, &mut self.output, diag);
-            doc.remember_obj1_queries(queries);
+            let outcome = doc.object(&obj_args, &mut self.output, diag);
+            doc.keep_queries([program, service], queries, subject);
             self.structured = Some(doc);
             return outcome;
         }
-        let alignments = search.results.alignments();
         if reported {
             let inputs = super::tabular::ObjectInputs {
-                settings: self.settings,
-                options: search_options,
-                believe: self.options.parse_deflines,
-                choice: &formatting.choice,
-                formatter: self
-                    .formatter_options
-                    .as_ref()
-                    .expect("the options of the first search object"),
-                matrix_name: matrix_name.as_deref(),
-                hitlist: self.hitlist as u32,
-                database: database.map(|database| (database.name.as_slice(), &database.db)),
-                taxdb: &self.taxdb,
-                loaders: &self.loaders,
-                iteration,
-                subject_index: &self.subject_index,
-                seq_ids: search.seq_ids,
-                seq_loc_list: matches!(request.queries, Queries::SeqLocList(_)),
+                hit_ids: &hit_ids,
+                ..inputs
             };
             // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:877-885
             // The `@PG` line's command line, the run's (`OpenFiles::cmdline_args`): the process's
@@ -1447,7 +1495,7 @@ impl<'r, 'o> Run<'r, 'o> {
             if set.is_empty() {
                 continue;
             }
-            let pruned = prune_seqalign(set, number).map_err(stop_error)?;
+            let pruned = prune_seqalign(set, number, &hit_ids).map_err(stop_error)?;
             let (task, program_number) = blast_type(search_options.program)?;
             let desc = AnnotDesc {
                 task,
@@ -1729,11 +1777,33 @@ fn unwritable(error: SerialError, format: SerialFormat) -> anyhow::Error {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:690-698
 /// `PruneSeqalign` of a Seq-align set to `number`, the hit list size (`m_HitlistSize`): the
 /// Seq-aligns of the first `number` subjects, a new subject where the subject's id (row 1) does
-/// not match the one before; a `disc` Seq-align counts as one more and is kept without the
-/// check. NCBI writes the Seq-annot of a query with alignments also when nothing is left.
-pub(super) fn prune_seqalign<'a, A: Pruned<'a>>(set: &[A], number: u32) -> Result<Vec<A>, Stop> {
-    let kept = prune_seqalign_len(set, number, |_, _| {})?;
+/// not match the one before or names another record (`HitIds`); a `disc` Seq-align counts as one
+/// more and is kept without the check. NCBI writes the Seq-annot of a query with alignments also
+/// when nothing is left.
+pub(super) fn prune_seqalign<'a, A: Pruned<'a>>(
+    set: &[A],
+    number: u32,
+    hit_ids: &HitIds,
+) -> Result<Vec<A>, Stop> {
+    let kept = prune_seqalign_len(set, number, hit_ids, |_, _| {})?;
     Ok(set[..kept].to_vec())
+}
+
+/// The proof of the object's hits before its first byte (`own_record`), and which are of one hit.
+pub(super) fn own_hits(
+    inputs: &super::tabular::ObjectInputs<'_>,
+    request: &Request,
+    sets: &[std::ops::Range<usize>],
+    alignments: &[V<'_>],
+    hits: Hits,
+) -> anyhow::Result<HitIds> {
+    if inputs.database.is_some() {
+        if inputs.seq_loc_list {
+            super::own_record::prove_located(inputs, request, sets, alignments)?;
+        }
+        return Ok(HitIds::default());
+    }
+    super::own_record::prove(inputs, request, sets, alignments, hits)
 }
 
 /// `prune_seqalign` as the number of Seq-aligns it keeps (the first ones of `set`), each of which
@@ -1743,6 +1813,7 @@ pub(super) fn prune_seqalign<'a, A: Pruned<'a>>(set: &[A], number: u32) -> Resul
 pub(super) fn prune_seqalign_len<'a, A: Pruned<'a>>(
     set: &[A],
     number: u32,
+    hit_ids: &HitIds,
     mut kept: impl FnMut(Option<&'a ParsedSeqId>, bool),
 ) -> Result<usize, Stop> {
     let mut previous: Option<&ParsedSeqId> = None;
@@ -1753,8 +1824,7 @@ pub(super) fn prune_seqalign_len<'a, A: Pruned<'a>>(
             kept(None, true);
         } else {
             let subject = align.subject_id()?;
-            let new_subject =
-                previous.is_none_or(|previous| compare(subject, previous) != Sic::Yes);
+            let new_subject = previous.is_none_or(|previous| !hit_ids.same(subject, previous));
             if new_subject {
                 count = count.wrapping_add(1);
             }
@@ -1916,13 +1986,13 @@ fn check_subjects(subject: &Subject) -> anyhow::Result<()> {
 /// (`BL2SEQ_LEGACY` unset, `s_InitializeSubject`): `MakeSeqSrc` sets up the subjects
 /// (`SetupSubjects_OMF`), which reads each subject Bioseq whole, in order
 /// (`queries::check_setup_letters`, by the program's subject molecule, `GetSubjectEncoding`;
-/// the programs for which that function aborts set up nothing here), by its Seq-id: the letters
-/// and the title are those of the first added Bioseq that holds it (`AddedHandles::first_holder`;
-/// itself where no two share an id, [`handles_repeat`], and for a best id without a handle
-/// here, a `giim` id, where NCBI's scope finds none and ends the run: `Cannot resolve gim|5:
-/// unknown`). A Bioseq of 0 letters is skipped with the warning `<id> <title>: Subject sequence
-/// contains no data` (`GetSeqIdString` of the id that `FindBestChoice` with `BestRank` picks, the
-/// found one's first title; probes `of6_s_empty`, `of6_e_*` of agent E3, 2026-11-27). An XML or
+/// the programs for which that function aborts set up nothing here), each from itself (NCBI reads
+/// the first Bioseq that shares its Seq-id). The list of an archive can hold a query's record in the
+/// place of a subject with the query's Seq-id: one of the other molecule is no subject of the
+/// search and is not read; `own_record::prove` tells the hits that lost their sequence by it. A
+/// Bioseq of 0 letters is skipped with the warning `<id> <title>: Subject sequence contains no
+/// data` (`GetSeqIdString` of the id that `FindBestChoice` with `BestRank` picks, its first title;
+/// probes `of6_s_empty`, `of6_e_*` of agent E3, 2026-11-27). An XML or
 /// JSON document has the one formatter of its first object, and sets up no subject of the objects
 /// after it.
 /// The first exception (rethrown at the setup with its message, `NCBI_RETHROW_SAME`: at line 793 a
@@ -1931,13 +2001,12 @@ fn check_subjects(subject: &Subject) -> anyhow::Result<()> {
 /// before the object's first byte (probes `of6_slen_huge`, `of6_slen_short`, `of8_slen_big`,
 /// `of6_s_*`, `of6_c_*`, `of6_e_nodata`); a read that LOSAT does not reproduce is refused (`Err`,
 /// before any warning). A Bioseq that declares 4294967295 letters and reads (a delta whose segments
-/// resolve) ends there at its length (`query_length`), the same way. `ids_shared` is `false` where
-/// the caller knows that no two Bioseqs share an id. The warnings of the Bioseqs before NCBI's end,
-/// and that end.
+/// resolve) ends there at its length (`query_length`), the same way. The warnings of the Bioseqs
+/// before NCBI's end, and that end.
 fn setup_subjects(
     subject: &Subject,
+    queries: &Queries,
     program: EProgram,
-    ids_shared: bool,
 ) -> anyhow::Result<(Vec<u8>, Option<anyhow::Error>)> {
     let mut warnings = Vec::new();
     if std::env::var_os("BL2SEQ_LEGACY").is_some() {
@@ -1962,19 +2031,19 @@ fn setup_subjects(
         }
     };
     let bioseqs = subject.bioseqs();
-    let ids_of = |at: usize| bioseqs[at].ids();
-    let repeat = ids_shared
-        && bioseqs.len() > 1
-        && handles_repeat(bioseqs.iter().flat_map(|bioseq| bioseq.ids()));
-    let added = repeat.then(|| {
-        let ids = (0..bioseqs.len()).flat_map(|at| ids_of(at).map(move |id| (at, id)));
-        AddedHandles::new(ids, ids_of)
-    });
+    let mut query_ids: Option<FxHashSet<&ParsedSeqId>> = None;
     for (index, &bioseq) in bioseqs.iter().enumerate() {
-        let first =
-            (added.as_ref()).and_then(|added| added.first_holder(bioseq.best_id()?, ids_of));
-        let found = bioseqs[first.unwrap_or(index)];
-        let end: anyhow::Error = match check_setup_letters(bioseq, found, protein) {
+        // 1 dna, 2 rna, 3 aa, 4 na.
+        if matches!((bioseq.molecule(), protein), (1 | 2 | 4, true) | (3, false)) {
+            let ids = query_ids.get_or_insert_with(|| {
+                let ids = queries.query_ids().unwrap_or_default();
+                ids.into_iter().flatten().collect()
+            });
+            if bioseq.ids().any(|id| ids.contains(id)) {
+                continue;
+            }
+        }
+        let end: anyhow::Error = match check_setup_letters(bioseq, protein) {
             // The location of the subject is `0` to `length - 1` of its declared length
             // (`s_ConvertSubjects2TSeqLocVector`): after a read, `GetLength` of one that declares
             // 4294967295 letters (`kInvalidSeqPos`) throws (`query_length`).
@@ -1990,7 +2059,7 @@ fn setup_subjects(
                     crate::seqid::label::content(id, false, &mut warnings);
                     warnings.push(b' ');
                 }
-                warnings.extend_from_slice(found.title().unwrap_or_default());
+                warnings.extend_from_slice(bioseq.title().unwrap_or_default());
                 warnings.extend_from_slice(b": Subject sequence contains no data\n");
                 continue;
             }
@@ -2017,46 +2086,6 @@ fn setup_subjects(
         return Ok((warnings, Some(end)));
     }
     Ok((warnings, None))
-}
-
-/// The hashed keys of `CSeq_id::Match` of `id`, which two ids of one handle, and two that match,
-/// share. A PDB id's is the molecule without case and the chain, as its match key keeps the letter
-/// case of the molecule that its handle leaves out.
-#[inline]
-pub(super) fn alike_key(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
-    if let ParsedSeqId::Pdb(pdb) = id {
-        let mut key = FxHasher::default();
-        pdb.mol
-            .iter()
-            .for_each(|letter| key.write_u8(letter.to_ascii_uppercase()));
-        let chain = [pdb.chain.unwrap_or_default() as u8];
-        key.write(pdb.chain_id.as_deref().unwrap_or(&chain));
-        emit(key.finish());
-    } else {
-        match_keys_hashed::<FxHasher>(id, emit);
-    }
-}
-
-/// Whether two of the Seq-ids `ids` have one handle (or two of one hash): elsewhere each id has one
-/// holder. The handles are made only of ids that share a cheaper key, as two ids of one handle do
-/// ([`alike_key`]).
-fn handles_repeat<'a>(ids: impl Iterator<Item = &'a ParsedSeqId>) -> bool {
-    let mut keys = Vec::with_capacity(ids.size_hint().0);
-    for id in ids {
-        alike_key(id, |key| keys.push((key, id)));
-    }
-    keys.sort_unstable_by_key(|&(key, _)| key);
-    let alike = keys.chunk_by(|a, b| a.0 == b.0).filter(|ids| ids.len() > 1);
-    let mut handles = Vec::new();
-    for ids in alike {
-        handles.clear();
-        handles.extend((ids.iter()).filter_map(|(_, id)| with_handle_key(id, hash_handle_bytes)));
-        handles.sort_unstable();
-        if handles.windows(2).any(|two| two[0] == two[1]) {
-            return true;
-        }
-    }
-    false
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:231-255
@@ -2304,7 +2333,7 @@ fn read_error(error: ReadError) -> anyhow::Error {
 /// Where NCBI's code stops on the archive (`Stop`), as the run ends there: the serial exceptions
 /// of a CHOICE or an unset member are `invalid_archive` (the loop's `catch`); an exception is
 /// `exception_error`'s; a null pointer (an element stated as `NULL` in a list too), an `abort`
-/// and a read of memory the input does not decide are refused.
+/// and a read of memory the input does not decide are refused, and hits out of the queries' order.
 pub(super) fn stop_error(stop: Stop) -> anyhow::Error {
     match stop {
         Stop::Exception(exception) => exception_error(&exception),
@@ -2313,6 +2342,7 @@ pub(super) fn stop_error(stop: Stop) -> anyhow::Error {
             Refusal::Undecided(what).into()
         }
         Stop::NullElement => Refusal::Undecided("an element stated as NULL in a list").into(),
+        Stop::HitsOutOfOrder => Refusal::HitsOutOfOrder.into(),
     }
 }
 

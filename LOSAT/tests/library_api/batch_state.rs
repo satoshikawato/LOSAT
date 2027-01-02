@@ -1,8 +1,8 @@
-//! What a query batch of `run_batches` takes from the batches before it, against the command line,
+//! What a query batch of `run_batches` takes from the other batches, against the command line,
 //! whose one run searches every batch. A later batch starts without the record of the run's loads
 //! (`common::database::TaxdbRun::begin_search`) and without the queries before it. A program that
 //! writes every hit with the record of the sequence that was hit reads neither, so its batches
-//! are the run's; psiblast still reads the loads.
+//! are the run's; psiblast and tblastn still read the loads.
 
 use super::columns::check_columns;
 use super::*;
@@ -18,14 +18,15 @@ fn in_a_child(name: &str, set: &[(&str, &str)]) {
     run_in_child(&format!("batch_state::{name}"), &set);
 }
 
-/// The search of a case where this process is its child: `-db` and the rows of the command line.
+/// The search of a case where this process is its child: two batches over `-db`, and the rows of
+/// the command line.
 fn check_in_the_child(program: Program, query: &str, db: &str, column: &str, options: &[&str]) {
     if std::env::var_os(BATCH_STATE_CHILD).is_none() {
         return;
     }
     let db: Vec<String> = db.split(' ').map(engine_tests).collect();
     let query = PathBuf::from(engine_tests(query));
-    check_columns(
+    let (report, batches) = check_columns(
         &[column],
         program,
         &query,
@@ -33,9 +34,12 @@ fn check_in_the_child(program: Program, query: &str, db: &str, column: &str, opt
         None,
         options,
     );
+    assert_eq!(batches, 2);
+    assert!(!report.is_empty());
 }
 
-/// Row `db.id.prd.ms.r2.pf1`: query 1 reads a sequence by an id that query 2's PSSM asks again.
+/// Row `db.id.prd.ms.r2.pf1`: query 1's read of T loads S, whose ids NCBI then knows, so query 2's
+/// PSSM reads S; a later batch looks the id up and reads O.
 #[test]
 #[ignore = "psiblast still reads the loads of the batches before, which a later batch lacks"]
 fn a_pssm_reads_the_sequence_that_an_earlier_batch_loaded() {
@@ -75,8 +79,9 @@ fn query_number_child() {
     );
 }
 
-/// Row `db.sortjoin.blastp.found.first.b1.6.qcov`: NCBI joins two sequences to one hit by what the
-/// batch after this one loads; LOSAT writes each with its own coverage.
+/// Row `db.sortjoin.blastp.found.first.b1.6.qcov`: NCBI's reports join two sequences
+/// whose ids match to one hit. Before #2709 LOSAT wrote that only where the batch after this one
+/// loaded both; now each has its own coverage.
 #[test]
 fn the_coverage_of_two_sequences_does_not_read_the_batch_after() {
     in_a_child("joined_hit_child", &[("BATCH_SIZE", "1")]);

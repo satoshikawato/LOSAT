@@ -1097,8 +1097,8 @@ fn write_xml_of<const PHI: bool>(
     // reads their letters query by query and formats them serially, so a window of
     // several queries would hold more rows for no gain (300 proteins x Swiss-Prot,
     // 8 threads: 46.0 MB with windows, 39.6 MB a query at a time, the same time).
-    // PHI-BLAST's: a result's rows are made from its batch's searched query, then carry the
-    // result's index (as in `write_custom_tabular`).
+    // PHI-BLAST's: a result's rows are made from its query, then carry the result's index (as in
+    // `write_custom_tabular`).
     let phi_rows = |window: Range<usize>| -> Result<Vec<PairwiseHit>> {
         let (Some(phi), Some(results)) = (phi.as_ref(), phi_results.as_ref()) else {
             return Ok(Vec::new());
@@ -1292,8 +1292,8 @@ fn write_phi_xml(
                 _ => XmlStats::NONE,
             })
             .collect();
-        // Each result's messages are those of its batch's query of the same index
-        // (`PhiCall::message_queries`), under that query's id.
+        // The query's first result has its messages (`PhiCall::message_queries`), under the
+        // query's id.
         let message_queries = phi.call.message_queries(batch);
         let message_records: Vec<FastaRecord> = message_queries
             .iter()
@@ -2775,10 +2775,10 @@ pub(super) fn write_custom_tabular(
     Ok(())
 }
 
-/// psiblast `-phi_pattern`: the batches of PHI-BLAST's organism report
-/// (`tabular::write_phi_tax_report`), each with its queries' messages and its results, as the
-/// tables' (`write_custom_tabular`): one for each occurrence of its query with letters, or one
-/// result without a Seq-align set where nothing is searched.
+/// psiblast `-phi_pattern`: the queries of PHI-BLAST's organism report
+/// (`tabular::write_phi_tax_report`), each with its messages (`PhiCall::result_warnings`) and its
+/// results, as the tables' (`write_custom_tabular`): one for each occurrence, one without hits for
+/// a query without letters, or one without a Seq-align set where nothing is searched.
 #[cold]
 fn phi_tax_batches(phi: &PhiPairwise<'_>) -> Vec<tabular::PhiTaxBatch> {
     phi.call

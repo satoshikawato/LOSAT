@@ -6559,7 +6559,7 @@ impl SortColumnValues<Option<i64>> {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:596-610
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:150-151,450-456
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4272-4275
-        // A query of length 0 has no cover (decision D-78-Q2): the table's own arithmetic divides
+        // A query of length 0 has no cover: the table's own arithmetic divides
         // by that 0, an `(int)` cast that C++ leaves undefined. The text is `N/A`
         // (`query_cover_text`), as NCBI's tabular writes `qcovs` (query coverage per subject):
         // `InsertSubjectScores` returns at a query length of 0 or less, without a

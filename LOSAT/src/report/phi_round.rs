@@ -97,7 +97,7 @@ impl RowDecoration for PatternRow<'_> {
 /// The outfmt 0 to 4 report of query `q_idx` of PHI-BLAST's round: `occurrence_hits[i]` are the
 /// rows of the HSPs of occurrence `i` (its result set), in its result's order, after the messages
 /// `result_warning` of the results (`query_warnings::phi_result_warning`), and the footer
-/// `footer`; the caller wrote the posts of the batch's queries (`warnings` are the batch's,
+/// `footer`; the caller wrote the query's posts (`warnings` are those of its batch,
 /// `QueryWarnings::phi_batch`). No prolog, no epilog. `info` is `None` where NCBI's table had no
 /// Karlin block and nothing was searched: no pattern block, no hits. `sequences`: the report's
 /// sequences, which give outfmt 1 to 4 (`config.view`) the occurrences' alignments, each one

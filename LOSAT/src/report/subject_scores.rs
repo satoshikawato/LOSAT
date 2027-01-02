@@ -17,8 +17,7 @@ use crate::api::local_blast::PhiOccurrence;
 #[derive(Clone, Debug, PartialEq)]
 pub struct SubjectScores {
     /// The query, as `Hit::q_idx` of the final hit list counts; in psiblast's PHI-BLAST round,
-    /// the query whose result holds the table (`PhiOccurrence::query`: the first query of the
-    /// batch, which NCBI's reports name).
+    /// the query that was searched, whose result holds the table (`PhiOccurrence::query`).
     pub q_idx: u32,
     /// The subject, as `Hit::s_idx` of the final hit list counts.
     pub s_idx: u32,
@@ -42,8 +41,8 @@ pub struct TableRow {
     pub total_score: f64,
     /// The part of the query that the subject's HSPs cover together, in percent of the length of
     /// the query record (the report's `Length=`, not a `-query_loc` range), rounded to a whole
-    /// number; 99 where that is above 100, as NCBI's table writes it. `None` for a query of length
-    /// 0 (`SortColumnValues::of`), whose text is `N/A`.
+    /// number; 99 where that is above 100, as NCBI's table writes it. `None`, whose text is `N/A`,
+    /// for a query of length 0 (`SortColumnValues::of`), to which no search gives a hit.
     pub query_cover: Option<i64>,
     /// The E-value of the HSP of the highest bit score, the first of equals.
     pub e_value: f64,

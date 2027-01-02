@@ -1358,7 +1358,7 @@ pub(super) fn write_phi_tax_report(
     };
     let mut result = 0;
     for batch in batches {
-        // The batch's posts here; its results read the subjects of its query with letters.
+        // The query's posts here, before its results.
         let mut batch_warnings = QueryWarnings::phi_batch(
             warnings.as_deref_mut(),
             batch.queries.clone(),

@@ -2264,13 +2264,13 @@ fn the_prefetch_looks_up_the_sequences_with_hsps_once_per_run() {
 }
 
 // A masked database search's rows show their own sequence's stored masks
-// (`run::own_mask_keys`; NCBI shows two sequences of one Seq-id the later's, by its map of the
-// masks by Seq-id: `PD-LOSAT-NCBI-DEFECTS`), read by rank (no (query, rank) entry is kept); a rank
-// whose Seq-align id is not its first Seq-id shows none, as in NCBI (line DBID hr2dl, D-11).
+// (`db_mask_search::own_mask_keys`; NCBI shows two sequences of one Seq-id the later's, by its map
+// of the masks by Seq-id: `PD-LOSAT-NCBI-DEFECTS`), read by rank (no (query, rank) entry is kept);
+// a rank whose Seq-align id is not its first Seq-id shows none, as in NCBI (line DBID hr2dl, D-11).
 #[test]
 fn database_rows_show_their_own_sequences_masks() {
     use crate::algorithm::blastn::pairwise::{pairwise_hits, DisplayMasks, Rows};
-    use crate::algorithm::common::db_mask_search::DbRowMasks;
+    use crate::algorithm::common::db_mask_search::{own_mask_keys, DbRowMasks};
     use crate::blastinput::fasta_reader::FastaRecord;
     let list = |oid: u32| BlastnHspList {
         oid,
@@ -2308,9 +2308,7 @@ fn database_rows_show_their_own_sequences_masks() {
             let range = (hsp.internal_s_offset_0, hsp.internal_s_end_0);
             (hsp.q_idx, hsp.s_idx, range)
         });
-    let shown = DbRowMasks::new(stored, ranges, |rank| {
-        super::super::own_mask_keys(rank, keys(rank))
-    });
+    let shown = DbRowMasks::new(stored, ranges, |rank| own_mask_keys(rank, keys(rank)));
     assert_eq!(shown.kept_by_seq_id(), 0);
     let masks = DisplayMasks {
         query: &[Vec::new()],

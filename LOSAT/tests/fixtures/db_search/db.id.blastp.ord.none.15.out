@@ -1,0 +1,70 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "tests/db_search/ids/pord_v5"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 1e-20,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_1",
+          "query_title": "pordq3 query of record 3",
+          "query_len": 220,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|6",
+                  "accession": "6",
+                  "title": "ordinal id of no sequence here"
+                }
+              ],
+              "len": 220,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 465.307,
+                  "score": 1196,
+                  "evalue": 9.26509e-174,
+                  "identity": 220,
+                  "positive": 220,
+                  "query_from": 1,
+                  "query_to": 220,
+                  "hit_from": 1,
+                  "hit_to": 220,
+                  "align_len": 220,
+                  "gaps": 0,
+                  "qseq": "MMGIEYQARHVTAHNCFQVVKPAFNKVVETPQVLIHINHWTDGQIRAVGWHSPKTLNDTRVTSGYNRQQFMECHTSTAIFENAEMQDCDVIMGCPFNDCVKFNDNQKYTKDDTYNAWCGKHFITMKCEQIINQIMMWPDKMDIHQLCIHQSYKPNNHPAFSMQVMTGEFTTSIFVLVNHPRPLTDALGIVQICRLRNAEPKQRIEVCLPCTLDIEYWVIC",
+                  "hseq": "MMGIEYQARHVTAHNCFQVVKPAFNKVVETPQVLIHINHWTDGQIRAVGWHSPKTLNDTRVTSGYNRQQFMECHTSTAIFENAEMQDCDVIMGCPFNDCVKFNDNQKYTKDDTYNAWCGKHFITMKCEQIINQIMMWPDKMDIHQLCIHQSYKPNNHPAFSMQVMTGEFTTSIFVLVNHPRPLTDALGIVQICRLRNAEPKQRIEVCLPCTLDIEYWVIC",
+                  "midline": "MMGIEYQARHVTAHNCFQVVKPAFNKVVETPQVLIHINHWTDGQIRAVGWHSPKTLNDTRVTSGYNRQQFMECHTSTAIFENAEMQDCDVIMGCPFNDCVKFNDNQKYTKDDTYNAWCGKHFITMKCEQIINQIMMWPDKMDIHQLCIHQSYKPNNHPAFSMQVMTGEFTTSIFVLVNHPRPLTDALGIVQICRLRNAEPKQRIEVCLPCTLDIEYWVIC"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 5,
+            "db_len": 1100,
+            "hsp_len": 33,
+            "eff_space": 174845,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+]
+}

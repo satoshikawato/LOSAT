@@ -526,8 +526,9 @@ fn encode_iupac(letter: u8) -> u8 {
 /// of a pool and one after another, gives the list of a walk over the whole sequence's letters, made
 /// here: a sequence of exactly one unit and one of three, with HSPs at its first and last base, past
 /// its end, over the ends of units and over a whole unit, with ambiguity runs and hard masks over
-/// those ends, and HSPs that the cutoff, the identity and the e-value drop. Each unit is unpacked
-/// once, and the error of several is that of the first by place.
+/// those ends, and HSPs that the cutoff, the identity and the e-value drop. Each run of HSPs of a unit
+/// less than 1,024 letters apart is unpacked once, nothing else is, and the error of several units is
+/// that of the first by place.
 #[test]
 fn units_of_a_sequence_give_the_list_of_the_whole_sequence() {
     use super::super::{
@@ -688,13 +689,31 @@ fn units_of_a_sequence_give_the_list_of_the_whole_sequence() {
                 );
                 let mut reads = reads.into_inner().unwrap();
                 reads.sort_unstable();
-                assert_eq!(reads.len(), units, "{reads:?}");
-                assert_eq!((reads[0].0, reads[units - 1].1), (0, length));
+                // The runs, by a walk over the HSPs in the order of their places.
+                let mut places: Vec<(usize, usize)> = (hits.iter())
+                    .map(|hit| (hit.prelim_ss, hit.prelim_se.min(length)))
+                    .collect();
+                places.sort_unstable();
+                let mut runs: Vec<(usize, usize)> = Vec::new();
+                for (from, to) in places {
+                    match runs.last_mut() {
+                        Some(run)
+                            if run.0 / 5_000_000 == from / 5_000_000 && from <= run.1 + 1024 =>
+                        {
+                            run.1 = run.1.max(to);
+                        }
+                        _ => runs.push((from, to)),
+                    }
+                }
+                runs.sort_unstable();
+                assert!(runs.len() > 50 * units);
+                assert_eq!(reads, runs);
                 let error = stage(&mut hits.clone(), &|from, _, _| match from {
-                    0 if units > 1 => Ok(()),
+                    ..5_000_000 if units > 1 => Ok(()),
                     _ => Err(anyhow::anyhow!("no letters from {from}")),
                 });
-                let first = reads[usize::from(units > 1)].0;
+                let failing = |read: &&(usize, usize)| units == 1 || read.0 >= 5_000_000;
+                let first = reads.iter().find(failing).unwrap().0;
                 assert_eq!(
                     error.unwrap_err().to_string(),
                     format!("no letters from {first}")

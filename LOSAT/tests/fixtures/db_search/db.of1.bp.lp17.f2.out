@@ -32,11 +32,10 @@ lp17 copies                                                           115     2e
 
 
 lp17  1    VAVFLCWDYSDLWPWKSLPPHVTWVDMATSFLYMCHIMHQAFAVKGMFGRPCVL  54
-lp17  189  VAVFL-------------------------------------------------  193
-                                                                 
-                                                                 
-                                                            YNVEDK
-lp17  200       CWDYSDLWPWKSLPPHVTWVDMATSFLYMCEIMHQTFAVKGMFGSPCVL  248
+lp17  189  VAVFLCWDYSDLWPWKSLPPHVTWVDMATSFLYMCEIMHQTFAVKGMFGSPCVL  248
+                \                                                
+                |                                                
+           YNVEDK
 lp17  377  VAVFLCWDY---WWWKSLPPHVTWVDMATSFLYMCHIMHQAFAVKGMFGRWCVL  427
 lp17  90   VAVFLCWDYSDLWPWKSLPPHVTWVDMATSFLYMCHIMHQAFAVKGMFGRPCVL  149
                              \                                   

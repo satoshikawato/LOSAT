@@ -1,8 +1,13 @@
 //! EXPERIMENT (LOSAT_X_BPDBKEEP): the parallel stage of `x_db_keep.rs`, in builds with threads: one
 //! search scratch and one block buffer per worker of the pool, the blocks taken in a window.
 //!
-//! The workers take the blocks one at a time in ordinal order (the block and the one-thread
-//! order's diagonal offset of its first sequence, under one lock) and put each block's results into
+//! The workers take the blocks in ordinal order, in units: as many blocks as fit the bytes of one
+//! block, or fewer towards the end, at least one (`XUnits`; the blocks and the one-thread order's
+//! diagonal offset of the first sequence, under one lock). Most units of a whole database are one
+//! block. A list (`-seqidlist`, `-taxids`) ends a block at every sequence that it leaves out, so
+//! that a block of scattered sequences is one sequence: taken one by one, 100,000 of them cost the
+//! 8 threads 45,000 context switches. In the rest of this header, and in the names of the window, a
+//! block is a unit. The workers put each block's results into
 //! a window of slots (`XWindowSize`); the worker that ends the oldest block not yet merged merges
 //! it and every later block already ended, in ordinal order. A worker takes block j only once the
 //! blocks before j - W are merged (W, the window), and otherwise waits, so the results held for the
@@ -11,7 +16,8 @@
 //!
 //! Why the reports do not change: each block is searched as a task of `search_blocks_of` searches
 //! it, from `prepare_independent_subject` at the one-thread order's diagonal offset of its first
-//! sequence, with a scratch that may have searched an earlier block (as a task's scratch does for
+//! sequence (the next blocks of its unit go on from there, as the one-thread loop does), with a
+//! scratch that may have searched an earlier block (as a task's scratch does for
 //! its next block); the blocks, their reads and checks are those of `search_blocks_of`, and the
 //! results of the blocks go to the hit lists in ordinal order, as the merge of its rounds puts
 //! them. A search that fails returns the first error in ordinal order, the error of the rounds of
@@ -42,15 +48,15 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use anyhow::Result;
 
 use crate::algorithm::common::database::ScanEnd;
-use crate::seqdb::{BlockRange, SeqDb};
+use crate::seqdb::{BlockLister, BlockRange, SeqDb};
 use crate::utils::threading::SearchPool;
 
 use super::super::super::hsp::BlastpHspList;
 use super::super::super::x_prelim_compact::XPrelimHsp;
-use super::x_db_cut::x_sequence_bytes;
+use super::x_db_cut::{x_sequence_bytes, X_BLOCKS_PER_THREAD};
 use super::x_db_keep::x_read_search_block_into;
 use super::{
-    block_subject, diag_offset_after, BlastpDatabase, BlastpSubjectRef, BlastpSubjectResult,
+    block_subject, diag_offset_over, BlastpDatabase, BlastpSubjectRef, BlastpSubjectResult,
     BlastpSubjectScratch, PrelimSink,
 };
 
@@ -113,52 +119,149 @@ struct XKit {
     bytes: Vec<u8>,
 }
 
-/// The task of `search_blocks_of` for block `range` with the worker's `kit`: the block read
-/// into the kit's buffer (given back to it), its sequences searched from the diagonal offset
-/// `first_diag_offset`, and the results of the sequences with HSP lists.
-fn x_search_block<K>(
+// No NCBI counterpart (scheduling only): which blocks a worker takes at a time.
+/// Where the taking of the blocks stands.
+pub(super) struct XUnits {
+    /// The ordinal id after the last block taken, and the one-thread order's diagonal offset of
+    /// the first sequence from there.
+    next_ordinal: u32,
+    diag_offset: i32,
+    blocks: BlockLister,
+    /// The block from `next_ordinal` on, when the last unit had no room for it.
+    ahead: Option<BlockRange>,
+    /// The bytes of the sequences from `next_ordinal` on (`x_sequence_bytes`), and the units that
+    /// they make at least where their blocks are small enough (`X_BLOCKS_PER_THREAD` per worker).
+    left: u64,
+    parts: u64,
+}
+
+impl XUnits {
+    /// The units of `workers` workers for a database of `sequence_bytes` (`x_sequence_bytes`).
+    pub(super) fn new(window: i32, sequence_bytes: u64, workers: usize) -> Self {
+        Self {
+            next_ordinal: 0,
+            diag_offset: window,
+            blocks: BlockLister::new(),
+            ahead: None,
+            left: sequence_bytes,
+            parts: X_BLOCKS_PER_THREAD.saturating_mul(workers.max(1) as u64),
+        }
+    }
+
+    /// Takes the next blocks (of at most `block_bytes`) into `unit`, as many as fit `block_bytes` of
+    /// letters and sentinel bytes together, at least one; empty when no block is left. A unit is also
+    /// at most one of `parts` of the bytes left: the sequences of a short list are a unit each, and
+    /// the units of a long one get smaller towards its end, where the workers so end together. A block
+    /// whose index entries cannot be read is the last of its unit: its read meets the same error.
+    /// Returns the diagonal offset of its first sequence.
+    pub(super) fn take(
+        &mut self,
+        db: &SeqDb,
+        window: i32,
+        block_bytes: u64,
+        unit: &mut Vec<BlockRange>,
+    ) -> i32 {
+        unit.clear();
+        let first_diag_offset = self.diag_offset;
+        let mut room = block_bytes.min(self.left / self.parts);
+        loop {
+            let next = self.ahead.take();
+            let Some(range) = next.or_else(|| self.blocks.next(db, self.next_ordinal, block_bytes))
+            else {
+                break;
+            };
+            let offsets = self.blocks.offsets(db, range);
+            let bytes = match offsets.as_deref() {
+                Ok([first, .., last]) => u64::from(last.saturating_sub(*first)),
+                _ => u64::MAX,
+            };
+            if bytes > room && !unit.is_empty() {
+                self.ahead = Some(range);
+                break;
+            }
+            if let Ok(offsets) = &offsets {
+                self.diag_offset = diag_offset_over(offsets, self.diag_offset, window);
+            }
+            self.next_ordinal = range.end_ordinal();
+            unit.push(range);
+            self.left = self.left.saturating_sub(bytes);
+            room = room.saturating_sub(bytes);
+            if room == 0 {
+                break;
+            }
+        }
+        first_diag_offset
+    }
+}
+
+// No NCBI counterpart: what a worker hands to the merge.
+/// The results of a unit: those of its sequences with HSP lists and its scan, up to the block that
+/// failed.
+#[derive(Default)]
+struct XFound {
+    results: Vec<BlastpSubjectResult>,
+    end: ScanEnd,
+    error: Option<anyhow::Error>,
+}
+
+/// The tasks of `search_blocks_of` for the blocks of `unit` with the worker's `kit`: each block read
+/// into the kit's buffer (given back to it), its sequences searched, the first from the diagonal
+/// offset `first_diag_offset`. Ends at a block that fails or where the scan stops.
+fn x_search_unit<K>(
     db: &SeqDb,
     program: &str,
-    range: BlockRange,
+    unit: &[BlockRange],
     first_diag_offset: i32,
     kit: &mut XKit,
     process_subject: &K,
-) -> Result<(Vec<BlastpSubjectResult>, ScanEnd)>
+) -> XFound
 where
     K: Fn(&mut BlastpSubjectScratch, usize, BlastpSubjectRef<'_>, &mut BlastpSubjectResult) + Sync,
 {
-    let block = x_read_search_block_into(db, range, &mut kit.bytes, program)?;
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-    let (read, stopped) = (block.len(), block.stopped_at_negative());
     kit.scratch.prepare_independent_subject(first_diag_offset);
-    let mut with_hits = Vec::new();
+    let mut found = XFound::default();
     let mut subject_result = BlastpSubjectResult::new(0);
-    for i in 0..block.len() {
-        let s_idx = range.first_ordinal as usize + i;
-        process_subject(
-            &mut kit.scratch,
-            s_idx,
-            block_subject(&block, i),
-            &mut subject_result,
-        );
-        if !subject_result.x_compact_hsp_lists.is_empty() {
-            with_hits.push(std::mem::replace(
+    for &range in unit {
+        let block = match x_read_search_block_into(db, range, &mut kit.bytes, program) {
+            Ok(block) => block,
+            Err(error) => {
+                found.error = Some(error);
+                break;
+            }
+        };
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+        let (read, stopped) = (block.len(), block.stopped_at_negative());
+        for i in 0..block.len() {
+            let s_idx = range.first_ordinal as usize + i;
+            process_subject(
+                &mut kit.scratch,
+                s_idx,
+                block_subject(&block, i),
                 &mut subject_result,
-                BlastpSubjectResult::new(0),
-            ));
+            );
+            if !subject_result.x_compact_hsp_lists.is_empty() {
+                found.results.push(std::mem::replace(
+                    &mut subject_result,
+                    BlastpSubjectResult::new(0),
+                ));
+            }
+        }
+        block.x_into_kept(&mut kit.bytes);
+        let counted = std::mem::take(&mut kit.scratch.counted);
+        if found
+            .end
+            .extend(ScanEnd::of_block(range, read, stopped, counted))
+        {
+            break;
         }
     }
-    block.x_into_kept(&mut kit.bytes);
-    let counted = std::mem::take(&mut kit.scratch.counted);
-    Ok((with_hits, ScanEnd::of_block(range, read, stopped, counted)))
+    found
 }
 
 /// No NCBI counterpart (scheduling only): the heap bytes of a block's results while they wait.
-fn x_kept_bytes(found: &Result<(Vec<BlastpSubjectResult>, ScanEnd)>) -> usize {
+fn x_kept_bytes(found: &XFound) -> usize {
     use std::mem::size_of;
-    let Ok((results, _)) = found else {
-        return 0;
-    };
+    let results = &found.results;
     results
         .iter()
         .map(|result| {
@@ -177,10 +280,7 @@ fn x_kept_bytes(found: &Result<(Vec<BlastpSubjectResult>, ScanEnd)>) -> usize {
 // computes.
 /// The window of `x_search_window`, under its lock.
 struct XWindow<'a, P> {
-    /// The ordinal id after the last block taken, and the one-thread order's diagonal offset of
-    /// the first sequence from there.
-    next_ordinal: u32,
-    diag_offset: i32,
+    units: XUnits,
     /// The blocks taken (the index of the next block to take).
     taken: usize,
     /// The blocks merged (the index of the next block to merge). The slot of this block is empty:
@@ -188,7 +288,7 @@ struct XWindow<'a, P> {
     merged: usize,
     /// The results of the blocks taken and not merged and their heap bytes, block j in slot j mod
     /// the window.
-    slots: Vec<Option<(Result<(Vec<BlastpSubjectResult>, ScanEnd)>, usize)>>,
+    slots: Vec<Option<(XFound, usize)>>,
     /// The blocks within this many of the oldest not merged are taken whatever the bytes.
     floor: usize,
     /// The heap bytes of the results in `slots`, and the most of them above which only the blocks
@@ -258,6 +358,7 @@ fn x_window_worker<S, K, P>(
 {
     let _stop_on_panic = XStopOnPanic(shared);
     let mut kit: Option<XKit> = None;
+    let mut unit = Vec::new();
     let mut state = shared.lock();
     loop {
         if state.stopped {
@@ -271,20 +372,18 @@ fn x_window_worker<S, K, P>(
                 .unwrap_or_else(PoisonError::into_inner);
             continue;
         }
-        let Some(range) = db.next_block(state.next_ordinal, block_bytes) else {
+        let first_diag_offset = state.units.take(db, window, block_bytes, &mut unit);
+        if unit.is_empty() {
             return;
-        };
+        }
         let index = state.taken;
-        let first_diag_offset = state.diag_offset;
         state.taken += 1;
-        state.diag_offset = diag_offset_after(db, range, state.diag_offset, window);
-        state.next_ordinal = range.end_ordinal();
         drop(state);
         let kit = kit.get_or_insert_with(|| XKit {
             scratch: new_scratch(),
             bytes: Vec::new(),
         });
-        let found = x_search_block(db, program, range, first_diag_offset, kit, process_subject);
+        let found = x_search_unit(db, program, &unit, first_diag_offset, kit, process_subject);
         let bytes = x_kept_bytes(&found);
         state = shared.lock();
         if state.stopped {
@@ -301,22 +400,18 @@ fn x_window_worker<S, K, P>(
         while let Some((found, bytes)) = merge.slots[merge.merged % width].take() {
             merge.merged += 1;
             merge.waiting_bytes -= bytes;
-            match found {
-                Ok((block_results, block_end)) => {
-                    for mut subject_result in block_results {
-                        merge.sink.add(&mut subject_result);
-                    }
-                    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-                    if merge.end.extend(block_end) {
-                        merge.stopped = true;
-                        break;
-                    }
-                }
-                Err(error) => {
-                    merge.error = Some(error);
-                    merge.stopped = true;
-                    break;
-                }
+            for mut subject_result in found.results {
+                merge.sink.add(&mut subject_result);
+            }
+            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+            if merge.end.extend(found.end) {
+                merge.stopped = true;
+                break;
+            }
+            if found.error.is_some() {
+                merge.error = found.error;
+                merge.stopped = true;
+                break;
             }
         }
         shared.merged.notify_all();
@@ -348,8 +443,7 @@ where
     let workers = pool.threads().max(1);
     let shared = XShared {
         window: Mutex::new(XWindow {
-            next_ordinal: 0,
-            diag_offset: window,
+            units: XUnits::new(window, x_sequence_bytes(database), workers),
             taken: 0,
             merged: 0,
             slots: std::iter::repeat_with(|| None).take(size.width).collect(),

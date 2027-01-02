@@ -48,7 +48,9 @@ QMGLWHCCWVISDLYDWG"
         {
           id {
             genbank {
-              name "LOCN"
+              name "LOCN",
+              accession "AAA00001",
+              version 1
             }
           },
           descr {
@@ -57,27 +59,31 @@ QMGLWHCCWVISDLYDWG"
               data {
                 {
                   label str "DefLine",
-                  data str ">gb||LOCN the name alone"
+                  data str ">gb|AAA00001.1|LOCN first, a name with an accession"
                 }
               }
             },
-            title "the name alone"
+            title "first, a name with an accession"
           },
           inst {
             repr raw,
             mol aa,
-            length 300,
-            seq-data ncbieaa "QGGWGPKNTVYLVLRAGNNRFPNKQIFMQPCTWWPVGQLPCCFFTHIK
-ETENESKFIQNSNSAMVDDNELEARQNDGSLDISIPIASHFCKETCLCQEMFGNPNEVQDYMQHQWCNSLEFSHSRKM
-ECKLIHYCWYTIEFWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQIDADP
-SYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPDMYVKNIVRLFTANIFQCDYTADNAPIDDRCCEFHDTEWCNSK
-QMGLWHCCWVISDLYDWG"
+            length 450,
+            seq-data ncbieaa "MPLRVEIMMMMQSNVMQWIADFRIKTCGCNAQKEEHALWFYKAPWHWV
+SEQRHYPSYKQTWAKMSVLTDCTVRNMRILIMHCDFAHKQHGARHVKNEWAILVCKYYEWIWVTIKILQYKDNHKHYN
+ASNKIAHLCTFKSCDLIKSQPAFRQGGWGPKNTVYLVLRAGNNRFPNKQIFMQPCTWWPVGQLPCCFFTHIKETENES
+KFIQNSNSAMVDDNELEARQNDGSLDISIPIASHFCKETCLCQEMFGNPNEVQDYMQHQWCNSLEFSHSRKMECKLIH
+YCWYTIEFWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQIDADPSYFKHY
+RMHDTLHGCIFNINAQKAKISQRQRSNSPDMYVKNIVRLFTANIFQCDYTADNAPIDDRCCEFHDTEWCNSKQMGLWH
+CCWVISDLYDWG"
           }
         },
         {
           id {
-            genbank {
-              name "LOCN"
+            embl {
+              name "LOCN",
+              accession "CAA00002",
+              version 2
             }
           },
           descr {
@@ -86,21 +92,22 @@ QMGLWHCCWVISDLYDWG"
               data {
                 {
                   label str "DefLine",
-                  data str ">gb||LOCN the name alone"
+                  data str ">emb|CAA00002.2|LOCN second, the name with a
+ higher version"
                 }
               }
             },
-            title "the name alone"
+            title "second, the name with a higher version"
           },
           inst {
             repr raw,
             mol aa,
-            length 300,
-            seq-data ncbieaa "QGGWGPKNTVYLVLRAGNNRFPNKQIFMQPCTWWPVGQLPCCFFTHIK
-ETENESKFIQNSNSAMVDDNELEARQNDGSLDISIPIASHFCKETCLCQEMFGNPNEVQDYMQHQWCNSLEFSHSRKM
-ECKLIHYCWYTIEFWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQIDADP
-SYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPDMYVKNIVRLFTANIFQCDYTADNAPIDDRCCEFHDTEWCNSK
-QMGLWHCCWVISDLYDWG"
+            length 340,
+            seq-data ncbieaa "FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLC
+NCVRVHQGTFEQIDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPDSVLQQVPMQWARWMLSVTMDSNTFN
+HRYNHCLMTLFKYWDHHHSCHMDTRHAGICWSHQSWQKSQIVPYCIVPMVLVSAQGWMPNELGGHTCHLANQECSPWM
+YTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRRGVDRFMAKCLLFIDLPPTWSMYAWECIIAQGALIAPA
+ETFLANVMEWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC"
           }
         }
       },

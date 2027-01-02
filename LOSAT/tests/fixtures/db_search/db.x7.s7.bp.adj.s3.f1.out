@@ -27,7 +27,8 @@ Length=290
                                                                       Score   Total  Query    E     Max
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
-LOCUSY y                                                              274      383    69%    1e-98  92%       
+LOCUSY y                                                              108      108    17%    3e-35  100%      
+LOCUSY x                                                              274      274    51%    1e-98  92%       
 rnd m                                                                 159      159    34%    4e-54  80%       
 
 

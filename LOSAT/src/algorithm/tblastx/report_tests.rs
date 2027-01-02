@@ -53,7 +53,6 @@ fn rows_keep_the_seqalign_identities_of_their_hsps() {
         &hits,
         Some(&identities),
         &queries,
-        &subjects,
         SubjectLetters::Records(&subjects),
         &[TblastxQueryStats::default()],
         &code,

@@ -26,7 +26,8 @@
 //!   blocks follow each other in ordinal order, so every sequence is searched once, in the order of
 //!   its ordinal id, as in NCBI's loop with one thread (blast_engine.c:1407-1413, cited above
 //!   `search_blocks`);
-//! - every block starts from a cleared diagonal table at the offset that the one-thread order gives
+//! - every block (every unit of blocks in the window of `x_db_window.rs`, whose later blocks go on
+//!   from there as the one-thread loop does) starts from a cleared diagonal table at the offset that the one-thread order gives
 //!   its first sequence (`prepare_independent_subject`, `diag_offset_after`, the recurrence of
 //!   `Blast_ExtendWordExit`, blast_extend.c:166-173 cited above `diag_offset_after`) and advances it
 //!   inside the block as the one-thread loop does, so each sequence is searched with the decisions

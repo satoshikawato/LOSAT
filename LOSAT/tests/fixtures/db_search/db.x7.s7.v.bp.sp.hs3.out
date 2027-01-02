@@ -28,7 +28,8 @@ Length=290
 Sequences producing significant alignments:                          (Bits)  Value
 
 AAA00001.1 A                                                          317     1e-115
-AAA00001.2 B                                                          192     4e-67 
+AAA00001 M                                                            192     4e-67 
+AAA00001.2 B                                                          120     2e-39 
 
 
 >AAA00001.1 A
@@ -50,16 +51,8 @@ Query  121  SYMQYAMDFLIGRATHSVNHDQMAPRHYGV  150
 Sbjct  121  SYMQYAMDFLIGRATHSVNHDQMAPRHYGV  150
 
 
->AAA00001.2 B
-Length=60
-
- Score = 120 bits (300),  Expect = 2e-39, Method: Compositional matrix adjust.
- Identities = 57/60 (95%), Positives = 57/60 (95%), Gaps = 0/60 (0%)
-
-Query  231  PAETFLANVMEWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC  290
-            PAETFLANVM WDFWTYLATDCPMPHPWWL EADIWLRLFLWSSPGNVRE DTKDWIYPC
-Sbjct  1    PAETFLANVMWWDFWTYLATDCPMPHPWWLWEADIWLRLFLWSSPGNVREWDTKDWIYPC  60
-
+>AAA00001 M
+Length=115
 
  Score = 192 bits (489),  Expect = 4e-67, Method: Compositional matrix adjust.
  Identities = 96/115 (83%), Positives = 98/115 (85%), Gaps = 0/115 (0%)
@@ -71,6 +64,17 @@ Sbjct  1    SYMWYAMDFWIGRATWSVNHDWMAPRHWGVSPWWYTMKWWLTPSDWFNAPKWTGHLGWDL  60
 Query  181  HIKHISCGFFCCRRRGVDRFMAKCLLFIDLPPTWSMYAWECIIAQGALIAPAETF  235
             HIK ISCGF+CCRRR VDRFM KCLLF DLPPT SMYAW CIIAQ ALIAP ETF
 Sbjct  61   HIKWISCGFWCCRRRWVDRFMWKCLLFWDLPPTASMYAWWCIIAQWALIAPWETF  115
+
+
+>AAA00001.2 B
+Length=60
+
+ Score = 120 bits (300),  Expect = 2e-39, Method: Compositional matrix adjust.
+ Identities = 57/60 (95%), Positives = 57/60 (95%), Gaps = 0/60 (0%)
+
+Query  231  PAETFLANVMEWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC  290
+            PAETFLANVM WDFWTYLATDCPMPHPWWL EADIWLRLFLWSSPGNVRE DTKDWIYPC
+Sbjct  1    PAETFLANVMWWDFWTYLATDCPMPHPWWLWEADIWLRLFLWSSPGNVREWDTKDWIYPC  60
 
 
 

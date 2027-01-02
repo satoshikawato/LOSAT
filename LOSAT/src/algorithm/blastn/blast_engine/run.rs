@@ -3347,10 +3347,11 @@ fn x_bn_scan_tile_on() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNSCANTILE"))
 }
 
-/// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNTBRANGE) the traceback of a database search decodes
-/// a sequence of at least `x_tb_range_min` bases that is not damaged (its ambiguity runs' offsets
-/// do not decrease and its ambiguity data are not shorter than their count) in the ranges of its
-/// HSPs only, as NCBI's partial fetch does (`database::traceback_listed`).
+/// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNTBRANGE) the traceback decodes a subject of at least
+/// `x_tb_range_min` bases in the ranges of its HSPs only, as NCBI's partial fetch does: a
+/// database's sequence that is not damaged (its ambiguity runs' offsets do not decrease and its
+/// ambiguity data are not shorter than their count; `database::traceback_listed`), and a record of
+/// `-subject` (`traceback_subject::trace_record`).
 pub(super) fn x_bn_tb_range() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNTBRANGE"))
@@ -6221,8 +6222,8 @@ fn post_process_hits_and_write(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_db_adapter.cpp:154-157
     // The stored masks of the reported sequences of a masked database search, by rank, of which
     // the displayed rows show those that meet an HSP in lowercase, each row its own sequence's
-    // (`db_mask_search::DbRowMasks`, `own_mask_keys`; HSP ranges in the searched letters, the
-    // subject's plus strand).
+    // (`DbRowMasks` and `own_mask_keys` of `db_mask_search`; HSP ranges in the searched letters,
+    // the subject's plus strand).
     let database_masks = match (
         wants_rows,
         report.database_mask,
@@ -6253,7 +6254,7 @@ fn post_process_hits_and_write(
                         .and_then(Option::as_deref),
                     reader.oid_map().oid(ordinals[rank as usize]),
                 );
-                own_mask_keys(rank, keys)
+                db_mask::own_mask_keys(rank, keys)
             }))
         }
         _ => None,
@@ -6870,16 +6871,7 @@ fn write_custom_tabular(
         // The copies of a record that follow each other are one hit, with the names of the one
         // that NCBI's lookup gives first.
         if report.database_ordinals.is_some() {
-            let parsed = report.database_parsed;
-            for hsps in queries.iter_mut().filter_map(|query| query.hsps.as_mut()) {
-                let hits = hsps.chunk_by_mut(|a, b| {
-                    crate::report::db_subject::rank_joins_in_hit(parsed, a.subject, b.subject)
-                });
-                for hit in hits {
-                    let named = hit.iter().map(|hsp| hsp.subject).min().unwrap_or(0);
-                    hit.iter_mut().for_each(|hsp| hsp.subject = named);
-                }
-            }
+            crate::report::tax_report::name_joined_hits(&mut queries, report.database_parsed);
         }
         return crate::algorithm::common::tabular::write_tax_report(
             &subjects,
@@ -9290,9 +9282,9 @@ enum Subjects<'a> {
 /// thread): an HSP reads the letters of its own range alone, from `prelim_ss` on and cut at the
 /// subject's end, so the work is cut by place on the subject, of `subject_length` letters. A unit is
 /// the HSPs that start in one stretch of `MAX_DBSEQ_LEN` letters (the length of the chunks they were
-/// found in); it has `letters` write the subject's BLASTNA letters from its first HSP's start to its
-/// last HSP's end (`letters(from, to, out)`), and nothing else of the subject is unpacked. The HSPs of
-/// one unit (every subject of at most that length) are done here, on the list; the units of a longer
+/// found in); it has `letters` write the subject's BLASTNA letters where its HSPs lie, one run of near
+/// HSPs after another (`letters(from, to, out)`), and nothing else of the subject is unpacked. One
+/// unit (every subject of at most that length) is done here; the units of a longer
 /// subject run on the threads of `pool` (`ungapped_units`), and what they keep stays in the list's
 /// order. Each HSP is decided by itself, so the list is that of the walk over the whole subject. The
 /// error returned is the one of the first unit, by place, whose letters could not be read; the HSPs
@@ -9364,85 +9356,64 @@ fn ungapped_subject_stage<E: Send>(
         );
         !deleted
     };
-    // Writes the letters that `reevaluate` reads for the HSPs of `span` into `buffer`; returns the
-    // place of the first.
-    let unpack = |span: LetterSpan, buffer: &mut Vec<u8>| {
-        let (from, to) = (span.from, span.to.max(span.from));
-        x_letters_room(buffer, to - from);
-        letters(from, to, buffer).map(|()| from)
-    };
-    let unit_of = |hit: &PrelimHit| hit.prelim_ss / MAX_DBSEQ_LEN;
-    let one_unit = subject_length <= MAX_DBSEQ_LEN || {
-        let mut units = hits.iter().map(unit_of);
-        let first = units.next();
-        units.all(|unit| Some(unit) == first)
-    };
-    if one_unit {
-        let mut span = LetterSpan::new(subject_length);
-        hits.iter().for_each(|hit| span.add(hit));
-        let mut buffer = Vec::new();
-        let first = unpack(span, &mut buffer)?;
-        hits.retain_mut(|hit| reevaluate(hit, &buffer, first));
-        database::x_done_bytes(buffer);
-    } else {
-        let mut stays = vec![false; hits.len()];
-        let mut units: Vec<(LetterSpan, Vec<(&mut PrelimHit, &mut bool)>)> = Vec::new();
-        for (hit, stays) in hits.iter_mut().zip(&mut stays) {
-            let unit = unit_of(hit);
-            if units.len() <= unit {
-                units.resize_with(unit + 1, || (LetterSpan::new(subject_length), Vec::new()));
+    // The HSPs of a unit, in the order of their letters: a run of them that lie less than `RUN_GAP`
+    // letters apart is decoded at once, and nothing between two runs is. A buffer holds one run.
+    let one_unit = |unit: &mut [UngappedHsp<'_>], buffer: &mut Vec<u8>| {
+        unit.sort_unstable_by_key(|(hit, _)| hit.prelim_ss);
+        let mut rest = unit;
+        while let Some((first, _)) = rest.first() {
+            let (from, mut to) = letters_read(first, subject_length);
+            let run = rest.iter().take_while(|(hit, _)| {
+                let read = letters_read(hit, subject_length);
+                let near = read.0 <= to + RUN_GAP;
+                to = if near { to.max(read.1) } else { to };
+                near
+            });
+            let (run, after) = rest.split_at_mut(run.count());
+            x_letters_room(buffer, to - from);
+            letters(from, to, buffer)?;
+            for (hit, stays) in run {
+                **stays = reevaluate(hit, buffer, from);
             }
-            units[unit].0.add(hit);
-            units[unit].1.push((hit, stays));
+            rest = after;
         }
-        units.retain(|(_, unit)| !unit.is_empty());
-        ungapped_units(units, pool, &|(span, unit), buffer| {
-            let first = unpack(span, buffer)?;
-            for (hit, stays) in unit {
-                *stays = reevaluate(hit, buffer, first);
-            }
-            Ok(())
-        })?;
-        let mut stays = stays.into_iter();
-        hits.retain(|_| stays.next() == Some(true));
+        Ok(())
+    };
+    let mut stays = vec![false; hits.len()];
+    let mut units: Vec<Vec<UngappedHsp<'_>>> = Vec::new();
+    for (hit, stays) in hits.iter_mut().zip(&mut stays) {
+        let unit = hit.prelim_ss / MAX_DBSEQ_LEN;
+        if units.len() <= unit {
+            units.resize_with(unit + 1, Vec::new);
+        }
+        units[unit].push((hit, stays));
     }
+    units.retain(|unit| !unit.is_empty());
+    ungapped_units(units, pool, &|mut unit, buffer| one_unit(&mut unit, buffer))?;
+    let mut stays = stays.into_iter();
+    hits.retain(|_| stays.next() == Some(true));
     sort_prelim_hits_by_score(hits);
     reap.reap(hits, |hit| hit.prelim_evalue);
     Ok(())
 }
 
-/// The letters `[from, to)` of a subject that the re-evaluation of some of its HSPs reads
-/// (`ungapped_subject_stage`).
-#[derive(Clone, Copy)]
-struct LetterSpan {
-    from: usize,
-    to: usize,
-    /// The subject's length, which no HSP is read past.
-    length: usize,
-}
+/// An HSP of `ungapped_subject_stage`'s list, and whether it stays there.
+type UngappedHsp<'h> = (&'h mut PrelimHit, &'h mut bool);
 
-impl LetterSpan {
-    /// The span of no HSP.
-    fn new(length: usize) -> Self {
-        Self {
-            from: length,
-            to: 0,
-            length,
-        }
-    }
+/// The letters between two HSPs that `ungapped_subject_stage` decodes with them: about as many as are
+/// decoded in the time of one more read of a database's file.
+const RUN_GAP: usize = 1 << 10;
 
-    /// Widens the span by what `hit` reads, cut at the subject's end as
-    /// `ungapped::reevaluate_with_ambiguities_ungapped` cuts it.
-    fn add(&mut self, hit: &PrelimHit) {
-        let end = hit.prelim_ss + (hit.prelim_qe - hit.prelim_qs) as usize;
-        self.from = self.from.min(hit.prelim_ss);
-        self.to = self.to.max(end.min(self.length));
-    }
+/// The letters `[from, to)` of a subject of `length` letters that the re-evaluation of `hit` reads,
+/// cut at the subject's end as `ungapped::reevaluate_with_ambiguities_ungapped` cuts it.
+fn letters_read(hit: &PrelimHit, length: usize) -> (usize, usize) {
+    let end = hit.prelim_ss + (hit.prelim_qe - hit.prelim_qs) as usize;
+    (hit.prelim_ss, end.min(length).max(hit.prelim_ss))
 }
 
 /// No NCBI counterpart (scheduling only): `run` on each of `units` with a buffer for its letters:
 /// each a job of its own on the threads of `pool`, with a buffer of its own that goes back to the
-/// pool of buffers when it ends (so a thread holds one at a time), or, without threads, one after
+/// pool of buffers when it ends (so a thread holds one at a time), or, one unit or without threads, one after
 /// another with one buffer. The error is the first one in the order of `units`.
 fn ungapped_units<U: Send, E: Send>(
     units: Vec<U>,
@@ -9453,7 +9424,7 @@ fn ungapped_units<U: Send, E: Send>(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
-    if pool.enabled() {
+    if units.len() > 1 && pool.enabled() {
         use rayon::prelude::*;
         let done: Vec<std::result::Result<(), E>> = pool.install(|| {
             (units.into_par_iter().with_max_len(1))
@@ -9736,8 +9707,9 @@ struct BlastnSubjectRef<'a> {
     /// The letters of a subject set's record: its lowercase masks (`-lcase_masking`) and
     /// the traceback's BLASTNA letters come from them. `None` for a database sequence.
     letters: Option<&'a [u8]>,
-    /// The BLASTNA letters of a database sequence in the traceback
-    /// (`database::traceback_listed`), without sentinel bytes; `None` otherwise.
+    /// The BLASTNA letters of the traceback, without sentinel bytes, of a database sequence
+    /// (`database::traceback_listed`), or of a subject set's record decoded in the ranges of its
+    /// HSPs only (`traceback_subject::trace_record`); `None` otherwise.
     blastna: Option<TracedLetters<'a>>,
     /// EXPERIMENT (LOSAT_X_BNSTORE): the packed subject of a subject set's record that keeps
     /// no letters: its lowercase masks and the traceback's BLASTNA letters come from it.
@@ -9745,7 +9717,8 @@ struct BlastnSubjectRef<'a> {
     /// EXPERIMENT (LOSAT_X_BNTBRANGE): with `blastna` decoded in ranges only, set when a
     /// traceback alignment met a fence (`alignment::x_fence`): the traceback stops, and
     /// `database::traceback_listed` traces the sequence again on the ranges of all that the
-    /// alignments of its HSPs can read. `None` otherwise.
+    /// alignments of its HSPs can read (`traceback_subject::trace_record` a subject set's record,
+    /// which was decoded so at first, on its whole letters). `None` otherwise.
     x_fenced: Option<&'a std::sync::atomic::AtomicBool>,
     /// EXPERIMENT (LOSAT_X_BNTBRANGE): `x_fenced` again where a fence that stops the
     /// re-evaluation's extension over identical letters counts too
@@ -14087,20 +14060,6 @@ fn merge_prelim_hit_list(
 #[cfg(test)]
 #[path = "run_tests.rs"]
 mod tests;
-
-/// The keys of the sequence `rank` in the map of the shown database masks
-/// (`db_mask_search::DbRowMasks`), from its Seq-ids' (`db_mask_search::subject_id_keys`: its first
-/// Seq-id's, `None` where that is the Seq-align's, and its Seq-align id's): with the rank added
-/// they are its alone, so its rows show no other sequence's masks (`PD-LOSAT-NCBI-DEFECTS`).
-fn own_mask_keys(
-    rank: u32,
-    (mut first, mut alignment): (Option<Vec<u8>>, Vec<u8>),
-) -> (Option<Vec<u8>>, Vec<u8>) {
-    for key in first.iter_mut().chain([&mut alignment]) {
-        key.extend_from_slice(&rank.to_be_bytes());
-    }
-    (first, alignment)
-}
 
 /// Whether a report of `output_formats` reads the aligned strings
 /// (`report::query_bioseq::FoundWriters::reads_aligned_rows`).

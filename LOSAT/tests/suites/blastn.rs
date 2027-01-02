@@ -116,6 +116,8 @@ mod blastn_tab_par;
 mod blastn_ungapped_db;
 #[path = "../blastn_window_masker.rs"]
 mod blastn_window_masker;
+#[path = "../blastn_window_positions.rs"]
+mod blastn_window_positions;
 #[path = "../blastn_xml_stream.rs"]
 mod blastn_xml_stream;
 #[path = "../run_local_blastn.rs"]

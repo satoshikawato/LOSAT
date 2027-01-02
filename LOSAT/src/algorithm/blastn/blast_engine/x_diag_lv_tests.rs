@@ -143,7 +143,7 @@ fn decisions(
     let s_off_pos_i32 = s_off_pos as i32;
     let rejected = s_off_pos_i32 < last_hit;
     let s_end_pos_i32 = (s_off_pos + word_length) as i32;
-    let branch = two_hits && (hit_saved || s_end_pos_i32 > last_hit + window_size as i32);
+    let branch = two_hits && (hit_saved || s_end_pos_i32 - window_size as i32 > last_hit);
     (rejected, branch)
 }
 

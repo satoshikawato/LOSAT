@@ -9,6 +9,7 @@ use crate::algorithm::blastp::extension::{
 };
 use crate::algorithm::blastp::x_ungapped_fast;
 use crate::config::ScoringMatrix;
+use crate::core::subject_split::MAX_DBSEQ_LEN;
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:142-163
 // Mirrors `BlastUngappedData` (query start, subject start, length, and score) and
@@ -65,9 +66,19 @@ impl XDiagCells {
     fn clear(&mut self, window: i32) {
         match self {
             Self::Packed(cells) => cells.fill(0),
-            Self::Pair(cells) => cells.fill((-window, false)),
+            Self::Pair(cells) => cells.fill((cell_level(-window, window), false)),
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:535-551
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:87-107
+/// The `last_hit` of a cell that no hit wrote, `level` in NCBI, raised where a hit's distance to it
+/// (position + `window` - `last_hit`, positions below `MAX_DBSEQ_LEN`) would not fit 32 bits: that
+/// takes a window over 1,071,241,823 (NCBI loses hits there, `PD-LOSAT-NCBI-DEFECTS`). The cell
+/// stays more than a window behind every hit.
+fn cell_level(level: i32, window: i32) -> i32 {
+    level.max(window.saturating_sub(i32::MAX - MAX_DBSEQ_LEN as i32))
 }
 
 /// No NCBI counterpart: the largest window of a packed table (`x_packs`), 2^28.
@@ -144,7 +155,10 @@ impl crate::algorithm::common::hard_chunk_walk::HardTable for Diagonals {
         debug_assert_eq!(window, self.window);
         self.offset = start.offset;
         match &mut self.entries {
-            XDiagCells::Pair(cells) => cells.fill((start.unwritten(self.window), false)),
+            XDiagCells::Pair(cells) => {
+                let level = cell_level(start.unwritten(self.window), self.window);
+                cells.fill((level, false));
+            }
             XDiagCells::Packed(_) => {
                 debug_assert!(
                     false,

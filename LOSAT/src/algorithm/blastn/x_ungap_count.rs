@@ -283,8 +283,9 @@ pub(crate) type ExactExtension =
     fn(&[u8], &[u8], usize, usize, usize, i32, &[i32; BLASTNA_SIZE * BLASTNA_SIZE]) -> UngappedData;
 
 /// The exact extension of a search: the walk alone where `Int4` holds every score (`int4`), else
-/// the walk whose long hits are scored again. The finders choose it before their loops, so that a
-/// seed asks only whether its extension is the exact one, as in NCBI.
+/// the walk whose long hits are scored again. `pair_extend` and `x_pair_seed` choose it before their
+/// loops, `neg_window` at a seed of the exact extension, so that a seed of the approximate one asks
+/// only which of the two it has, as in NCBI.
 pub(crate) fn exact_extension(int4: bool) -> ExactExtension {
     if int4 {
         extend_hit_ungapped_exact_counted

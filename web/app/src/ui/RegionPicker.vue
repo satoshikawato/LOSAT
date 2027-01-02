@@ -24,9 +24,9 @@ const props = defineProps<{
   unit: string;
 }>();
 
-const bar = ref<HTMLElement>();
-const startInput = ref<HTMLInputElement>();
-const fields = ref<HTMLElement>();
+const bar = ref<HTMLElement | null>(null);
+const startInput = ref<HTMLInputElement | null>(null);
+const fields = ref<HTMLElement | null>(null);
 const dragFrom = ref<number>();
 const testid = computed(() => `${props.role}-region`);
 const judged = computed(() => (props.reading ? undefined : props.region));

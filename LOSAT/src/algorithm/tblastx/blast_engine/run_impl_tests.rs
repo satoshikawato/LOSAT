@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 fn make_chunk_hit(
     ctx_idx: usize,
@@ -593,13 +594,8 @@ fn ncbi_from_ungapped(hit: &UngappedHit) -> NcbiHsp {
 // refused.
 #[test]
 fn chunk_merge_is_ncbis_merge() {
-    let mut state = 0x9E37_79B9_7F4A_7C15u64;
-    let mut next = move |n: u64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state % n
-    };
+    let mut random = Random::xorshift(0x9E37_79B9_7F4A_7C15);
+    let mut next = move |n: u64| random.below(n);
     let (split, overlap) = (200i32, 100i32);
     let (mut reordered, mut merged, mut refused, mut compared) = (0usize, 0usize, 0usize, 0usize);
     for case in 0..3000 {

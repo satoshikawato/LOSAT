@@ -1522,8 +1522,17 @@ fn a_run_that_both_searches_refuse_keeps_the_posts_of_its_failed_write() {
             assert_eq!(blocks.3[0].1.len(), 100, "{case}");
         } else {
             assert_eq!(posts, "", "{case}");
+            // The request of each query's batch, once.
             let requests = String::from_utf8_lossy(&blocks.3[0].1);
-            assert_eq!(requests.matches("Blast4-request").count(), 1, "{case}");
+            let titles: Vec<&str> = requests
+                .split("Blast4-request ::= ")
+                .skip(1)
+                .map(|request| {
+                    let title = request.split("title \"").nth(1).unwrap_or(request);
+                    title.split('"').next().unwrap()
+                })
+                .collect();
+            assert_eq!(titles, ["q0", "q1"], "{case}\n{requests}");
         }
     }
 }

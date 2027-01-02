@@ -19,6 +19,9 @@ use crate::utils::matrix::BLASTAA_SIZE;
 /// Rows whose sums are added side by side.
 const LANES: usize = 8;
 
+/// Columns whose terms are made at once: every row adds them before the next ones are made.
+const RUN: usize = 64;
+
 /// A table over the letters, a power of two long so that a masked letter needs no check.
 const TERMS: usize = 32;
 const _: () = assert!(BLASTAA_SIZE <= TERMS);
@@ -66,10 +69,36 @@ impl Column {
     }
 }
 
+/// Adds to `sums`, the sums of `rows` (at most `LANES`), the terms of the columns from `from` on.
+#[inline(always)]
+fn add_terms(msa: &Msa, rows: &[usize], from: usize, terms: &[[f64; TERMS]], sums: &mut [f64]) {
+    let columns = from..from + terms.len();
+    if let (Ok(rows), Ok(sums)) = (
+        <&[usize; LANES]>::try_from(rows),
+        <&mut [f64; LANES]>::try_from(&mut *sums),
+    ) {
+        let cells = rows.map(|row| &msa.cell[row][columns.clone()]);
+        let mut lanes = *sums;
+        for (i, terms) in terms.iter().enumerate() {
+            for (sum, cells) in lanes.iter_mut().zip(&cells) {
+                *sum += terms[cells[i].letter as usize % TERMS];
+            }
+        }
+        *sums = lanes;
+        return;
+    }
+    for (sum, &row) in sums.iter_mut().zip(rows) {
+        for (cell, terms) in msa.cell[row][columns.clone()].iter().zip(terms) {
+            *sum += terms[cell.letter as usize % TERMS];
+        }
+    }
+}
+
 /// The tables, and the position they stand at.
 pub(super) struct WeightTerms {
     columns: Vec<Column>,
-    terms: Vec<[f64; TERMS]>,
+    /// `row_sigma` of the position's rows, in their order.
+    sums: Vec<f64>,
     /// The rows counted in `columns[block]`.
     rows: Vec<usize>,
     /// The columns counted, `left..end`.
@@ -82,7 +111,7 @@ impl WeightTerms {
     pub(super) fn new(query_length: usize) -> Self {
         Self {
             columns: vec![Column::EMPTY; query_length],
-            terms: vec![[0.0; TERMS]; query_length],
+            sums: Vec::new(),
             rows: Vec::new(),
             block: (0, 0),
             position: None,
@@ -121,14 +150,21 @@ impl WeightTerms {
 
         let mut sigma: u32 = 0;
         let mut distinct_residues_found = false;
-        for (column, terms) in self.columns[first..end]
-            .iter()
-            .zip(&mut self.terms[first..end])
-        {
-            sigma = sigma.wrapping_add(column.distinct);
-            seq_weights.pos_distinct_distrib[position][column.std_letters()] += 1;
-            distinct_residues_found |= column.distinct > 1;
-            column.terms(terms);
+        self.sums.clear();
+        self.sums.resize(aligned_seqs.len(), 0.0);
+        let mut terms = [[0.0; TERMS]; RUN];
+        for from in (first..end).step_by(RUN) {
+            let to = (from + RUN).min(end);
+            let terms = &mut terms[..to - from];
+            for (column, terms) in self.columns[from..to].iter().zip(terms.iter_mut()) {
+                sigma = sigma.wrapping_add(column.distinct);
+                seq_weights.pos_distinct_distrib[position][column.std_letters()] += 1;
+                distinct_residues_found |= column.distinct > 1;
+                column.terms(terms);
+            }
+            for (rows, sums) in aligned_seqs.chunks(LANES).zip(self.sums.chunks_mut(LANES)) {
+                add_terms(msa, rows, from, terms, sums);
+            }
         }
         seq_weights.sigma[position] = sigma as f64;
         if !distinct_residues_found {
@@ -138,26 +174,8 @@ impl WeightTerms {
             return;
         }
         let extent = (right - left + 1) as f64;
-        let terms = &self.terms[first..end];
-        for rows in aligned_seqs.chunks(LANES) {
-            let mut sums = [0.0; LANES];
-            if let Ok(rows) = <&[usize; LANES]>::try_from(rows) {
-                let cells = rows.map(|row| &msa.cell[row][first..end]);
-                for (i, terms) in terms.iter().enumerate() {
-                    for (sum, cells) in sums.iter_mut().zip(&cells) {
-                        *sum += terms[cells[i].letter as usize % TERMS];
-                    }
-                }
-            } else {
-                for (sum, &row) in sums.iter_mut().zip(rows) {
-                    for (cell, terms) in msa.cell[row][first..end].iter().zip(terms) {
-                        *sum += terms[cell.letter as usize % TERMS];
-                    }
-                }
-            }
-            for (&row, sum) in rows.iter().zip(sums) {
-                seq_weights.norm_seq_weights[row] = sum / extent;
-            }
+        for (&seq_idx, sum) in aligned_seqs.iter().zip(&self.sums) {
+            seq_weights.norm_seq_weights[seq_idx] = sum / extent;
         }
         let mut weight_sum = 0.0;
         for &seq_idx in aligned_seqs {

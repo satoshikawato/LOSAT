@@ -84,6 +84,7 @@ fn psiblast_in_msa_is_the_same_with_the_loops() {
         "ps6_b_db_0.aln",
         "ps6_e_near94.aln",
         "ps6_e_same13_lower.aln",
+        "ps6_r_lower_q_part.aln",
     ] {
         let msa = format!("tests/fixtures/msa/{msa}");
         for mode in [&[][..], &["-ignore_msa_master"]] {

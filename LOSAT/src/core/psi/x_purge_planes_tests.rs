@@ -4,7 +4,8 @@ use crate::utils::random_tests::Random;
 
 /// Rows over a query of `length` letters as psiblast and `-in_msa` make them: aligned stretches
 /// that copy the query or an earlier row with some letters changed, gaps and X among them, and
-/// cells that are not aligned, some of which hold a letter (`-in_msa`'s lower case).
+/// cells that are not aligned, some of which hold a letter (as `-in_msa`'s first row does in lower
+/// case; here every row, which asks more).
 fn random_rows(random: &mut Random, length: usize, rows: usize) -> PsiMsa {
     let letters = [1u8, 3, 4, 5, 6, 11, 17, 20, GAP, X];
     let mut msa = PsiMsa::new(length, rows);
@@ -74,6 +75,50 @@ fn planes_purge_what_the_walk_purges() {
         }
     }
     assert!(ranges > 300 && whole_rows > 300, "{ranges} {whole_rows}");
+}
+
+/// An alignment of `rows`: `.` is a cell that is not aligned, a letter an aligned one.
+fn rows_of(rows: &[&str]) -> PsiMsa {
+    let mut msa = PsiMsa::new(rows[0].len(), rows.len() - 1);
+    for (cells, row) in msa.rows.iter_mut().zip(rows) {
+        for (cell, letter) in cells.iter_mut().zip(row.bytes()) {
+            if letter != b'.' {
+                cell.letter = crate::utils::matrix::aa_char_to_ncbistdaa(letter);
+                cell.is_aligned = true;
+            }
+        }
+    }
+    msa
+}
+
+// Two inputs that random rows seldom make. The pairs come by their distance: taken row by row, the
+// fourth row would stay. And a purged X is no X for the pairs that follow: else the last row's
+// identities, 40 of 43 positions, would count as 40 of 42 and reach the limit of 0.94.
+#[test]
+fn pairs_come_by_distance_and_a_purged_x_is_gone() {
+    let e = |n: usize| "E".repeat(n);
+    let second = format!("DX.{}", e(40));
+    for (rows, used) in [
+        (
+            vec!["AA", "D.", ".A", "DX", "DA"],
+            vec![true, true, false, false, false],
+        ),
+        (
+            vec![
+                &*"A".repeat(43),
+                &*format!("DX{}", ".".repeat(41)),
+                &second,
+                &e(43),
+            ],
+            vec![true, true, true, true],
+        ),
+    ] {
+        for x_rows in [false, true] {
+            let mut packed = PackedMsa::new(rows_of(&rows));
+            purge_biased_segments(&mut packed, x_rows);
+            assert_eq!(packed.use_sequence, used, "{rows:?} {x_rows}");
+        }
+    }
 }
 
 #[test]

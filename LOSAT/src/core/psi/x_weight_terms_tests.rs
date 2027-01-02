@@ -5,15 +5,22 @@ use crate::core::psi::stages::{
 use crate::core::psi::{PsiMsa, PsiMsaCell};
 use crate::utils::random_tests::Random;
 
-/// Rows over a query of `length` letters, each of one to three aligned stretches that neither
-/// start nor end with a gap (`_PSIValidateMSA`).
-fn random_rows(random: &mut Random, length: usize, rows: usize) -> PsiMsa {
+/// Rows over a query of `length` letters, each of one to three aligned stretches. They do not start
+/// or end with a gap (`_PSIValidateMSA`), but for a first position in `leading_gaps`, whose block
+/// then starts at -1. Some query cells are not aligned (`-in_msa`'s lower case), and `any_letter`
+/// makes columns of more than 20 distinct letters.
+fn random_rows(
+    random: &mut Random,
+    (length, rows): (usize, usize),
+    any_letter: bool,
+    leading_gaps: bool,
+) -> PsiMsa {
     let mut msa = PsiMsa::new(length, rows);
     for cell in &mut msa.rows[0] {
         let x = random.below(25) == 0;
         *cell = PsiMsaCell {
             letter: if x { X } else { 1 + random.below(20u8) },
-            is_aligned: true,
+            is_aligned: random.below(15) != 0,
         };
     }
     let query = msa.rows[0].clone();
@@ -27,8 +34,10 @@ fn random_rows(random: &mut Random, length: usize, rows: usize) -> PsiMsa {
             let stop = (position + 1 + random.below(length)).min(length);
             for p in position..stop {
                 let inside = p > position && p + 1 < stop;
+                let kind = if any_letter { 1 } else { random.below(10) };
                 row[p] = PsiMsaCell {
-                    letter: match random.below(10) {
+                    letter: match kind {
+                        _ if leading_gaps && p == 0 && random.below(2) == 0 => GAP,
                         0 if inside => GAP,
                         0..=3 => 1 + random.below(27u8),
                         _ => query[p].letter,
@@ -43,6 +52,23 @@ fn random_rows(random: &mut Random, length: usize, rows: usize) -> PsiMsa {
         }
     }
     msa
+}
+
+/// The most distinct letters in a column of aligned cells.
+fn most_distinct(msa: &Msa) -> usize {
+    let letters = |p: usize| {
+        msa.cell
+            .iter()
+            .filter(move |row| row[p].is_aligned)
+            .map(move |row| row[p].letter)
+    };
+    let distinct = |p| {
+        letters(p)
+            .filter(|&l| l != GAP && l != X)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+    };
+    (0..msa.query_length).map(distinct).max().unwrap_or(0)
 }
 
 /// Every field that the stages after the weights read, floats by their bits.
@@ -67,17 +93,24 @@ fn fields(weights: &SequenceWeights) -> String {
 #[test]
 fn the_tables_give_the_weights_of_the_loops() {
     let mut random = Random::splitmix(4);
+    let (mut before_start, mut most_letters) = (0, 0);
     for case in 0..1500 {
         let length = 1 + random.below(90usize);
         let rows = 1 + random.below(40usize);
-        let input = random_rows(&mut random, length, rows);
         let structure_group = case % 5 == 0;
+        let any_letter = case % 7 == 0;
+        let input = random_rows(&mut random, (length, rows), any_letter, structure_group);
         let mut msa = Msa::new(PackedMsa::new(input.clone()));
         if structure_group {
             msa.structure_group_customization();
         }
         let mut blocks = AlignedBlock::new(length);
         compute_alignment_blocks(&msa, &mut blocks);
+        before_start += blocks
+            .pos_extnt
+            .iter()
+            .filter(|extent| extent.0 == -1 && extent.1 >= 0 && (extent.1 as usize) < length)
+            .count();
         let [loops, tables] = [false, true].map(|x_rows| {
             let mut weights = SequenceWeights::new(msa.num_seqs, length);
             let result =
@@ -85,7 +118,12 @@ fn the_tables_give_the_weights_of_the_loops() {
             (result, fields(&weights))
         });
         assert_eq!(loops, tables, "case {case}: {input:?}");
+        most_letters = most_letters.max(most_distinct(&msa));
     }
+    assert!(
+        before_start > 50 && most_letters > 20,
+        "{before_start} {most_letters}"
+    );
 }
 
 // The extents of the runs are those of `_PSIGetLeftExtents` and `_PSIGetRightExtents`, cell by

@@ -224,7 +224,7 @@ pub(super) fn purge_biased_segments(msa: &mut PackedMsa) {
                 any_purge = true;
             },
         );
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:2788-2803
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:2761-2804
         if any_purge && from_second[..blocks].iter().all(|block| block.aligned == 0) {
             msa.use_sequence[second] = false;
         }

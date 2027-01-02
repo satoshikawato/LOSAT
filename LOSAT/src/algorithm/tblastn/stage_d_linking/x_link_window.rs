@@ -32,18 +32,15 @@
 //! NCBI's.
 //!
 //! Every linking call looks the candidates up this way (the former switch `LOSAT_X_TBNLINKWIN`
-//! graduated on 2026-10-26). The sets come from the lookup since `LOSAT_X_TBNLINKSETS`
-//! (2026-10-26, in `STRICT_SET`); with `LOSAT_X_TBNLINKSETS=0` every HSP of a set of two or more
-//! in the window is a candidate, as before (repeat-family queries form thousands of small sets,
-//! and each head tested all of them again). NCBI's loop over the whole window is the reference of
-//! the unit test. With `LOSAT_X_STATS` set, `main` prints
+//! graduated on 2026-10-26), the sets of two or more included: repeat-family queries form thousands
+//! of small sets, which each head would test again. NCBI's loop over the whole window is the
+//! reference of the unit test. With `LOSAT_X_STATS` set, `main` prints
 //! `[X_STATS] TBNLINKWIN heads= window= chosen= sets=` at exit (the heads, the candidates of their
 //! query-offset windows, the candidates tested, the sets of two or more brought in by the
 //! lookup), when a list was linked. blastx keeps its own linking (`blastx/linking.rs`).
 
 use super::{chain_head, LocalLinkParameters, WorkHsp};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::OnceLock;
 
 // No NCBI counterpart: the unit test of this file runs the linking call over NCBI's whole window
 // as well; it does not change any value NCBI computes.
@@ -52,18 +49,6 @@ use std::sync::OnceLock;
 #[cfg(test)]
 pub(super) fn x_whole_window_forced() -> bool {
     tests::X_FORCE.get() == Some(false)
-}
-
-// No NCBI counterpart: reads the switch once; it does not change any value NCBI computes.
-/// Whether a set of two or more is a candidate only when the lookup meets one of its HSPs
-/// (`LOSAT_X_TBNLINKSETS`, read once; a unit test sets it per test thread).
-fn x_sets_on() -> bool {
-    #[cfg(test)]
-    if let Some(on) = tests::X_SETS.get() {
-        return on;
-    }
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBNLINKSETS"))
 }
 
 // No NCBI counterpart: LOSAT_X_STATS counters; they do not change any value NCBI computes.
@@ -93,12 +78,6 @@ pub(super) struct XLinkWindow {
     span: i64,
     /// `longest_intron`.
     intron: i64,
-    /// `LOSAT_X_TBNLINKSETS`: the sets come from the lookup.
-    sets: bool,
-    /// Without `sets`: the ranks of the HSPs of sets of two or more (sorted), and whether an HSP
-    /// is among them.
-    linked: Vec<usize>,
-    is_linked: Vec<bool>,
     /// The chosen ranks, then the chosen HSPs in the query offset order.
     ranks: Vec<usize>,
     chosen: Vec<usize>,
@@ -136,19 +115,11 @@ impl XLinkWindow {
             .iter()
             .map(|item| item.value.hsp.s_end as i64 - item.value.hsp.s_start as i64)
             .fold(0, i64::max);
-        let sets = x_sets_on();
         XLinkWindow {
             by_subject,
             rank,
             span,
             intron: link.longest_intron as i64,
-            sets,
-            linked: Vec::new(),
-            is_linked: if sets {
-                Vec::new()
-            } else {
-                vec![false; work.len()]
-            },
             ranks: Vec::new(),
             chosen: Vec::new(),
             counts: [0; 4],
@@ -207,58 +178,45 @@ impl XLinkWindow {
         }
         let window = left..right;
         self.ranks.clear();
-        if self.sets {
-            // The HSPs met alone in their set, and every HSP in the window of each set met. The
-            // starts of a set increase along its chain (the admissibility checks), so the set is
-            // brought in once, by its first HSP met: the one that has no predecessor, or one that
-            // starts before `from`. The head's own set cannot be admissible with itself.
-            for &(_, _, _, rank) in &self.by_subject[first..last] {
-                let id = offset_order[rank];
-                match work[id].prev {
-                    None if work[id].next.is_none() => {
-                        if window.contains(&rank) {
-                            self.ranks.push(rank);
-                        }
+        // The HSPs met alone in their set, and every HSP in the window of each set met. The
+        // starts of a set increase along its chain (the admissibility checks), so the set is
+        // brought in once, by its first HSP met: the one that has no predecessor, or one that
+        // starts before `from`. The head's own set cannot be admissible with itself.
+        for &(_, _, _, rank) in &self.by_subject[first..last] {
+            let id = offset_order[rank];
+            match work[id].prev {
+                None if work[id].next.is_none() => {
+                    if window.contains(&rank) {
+                        self.ranks.push(rank);
                     }
-                    Some(prev) if work[prev].value.hsp.s_start as i64 >= from => {}
-                    _ => {
-                        let set = chain_head(work, id);
-                        if set == head {
-                            continue;
+                }
+                Some(prev) if work[prev].value.hsp.s_start as i64 >= from => {}
+                _ => {
+                    let set = chain_head(work, id);
+                    if set == head {
+                        continue;
+                    }
+                    self.counts[3] += 1;
+                    #[cfg(test)]
+                    tests::X_PATHS.set({
+                        let mut paths = tests::X_PATHS.get();
+                        paths[2] += 1;
+                        // The set's first HSP is in the window but not met: only the walk
+                        // from the head of the set brings it in.
+                        let start = work[set].value.hsp.s_start as i64;
+                        paths[3] += u64::from(start < from && window.contains(&self.rank[set]));
+                        paths
+                    });
+                    let mut member = Some(set);
+                    while let Some(member_id) = member {
+                        let member_rank = self.rank[member_id];
+                        if window.contains(&member_rank) {
+                            self.ranks.push(member_rank);
                         }
-                        self.counts[3] += 1;
-                        #[cfg(test)]
-                        tests::X_PATHS.set({
-                            let mut paths = tests::X_PATHS.get();
-                            paths[2] += 1;
-                            // The set's first HSP is in the window but not met: only the walk
-                            // from the head of the set brings it in.
-                            let start = work[set].value.hsp.s_start as i64;
-                            paths[3] += u64::from(start < from && window.contains(&self.rank[set]));
-                            paths
-                        });
-                        let mut member = Some(set);
-                        while let Some(member_id) = member {
-                            let member_rank = self.rank[member_id];
-                            if window.contains(&member_rank) {
-                                self.ranks.push(member_rank);
-                            }
-                            member = work[member_id].next;
-                        }
+                        member = work[member_id].next;
                     }
                 }
             }
-        } else {
-            self.ranks.extend(
-                self.by_subject[first..last]
-                    .iter()
-                    .map(|&(_, _, _, rank)| rank)
-                    .filter(|rank| window.contains(rank)),
-            );
-            let linked_left = self.linked.partition_point(|&rank| rank < left);
-            let linked_right = self.linked.partition_point(|&rank| rank < right);
-            self.ranks
-                .extend_from_slice(&self.linked[linked_left..linked_right]);
         }
         self.ranks.sort_unstable();
         self.ranks.dedup();
@@ -267,25 +225,6 @@ impl XLinkWindow {
             .extend(self.ranks.iter().map(|&rank| offset_order[rank]));
         self.counts[2] += self.chosen.len() as u64;
         &self.chosen
-    }
-
-    // No NCBI counterpart: bookkeeping of the lookup after `s_CombineLinkedHSPSets`.
-    /// Notes the set whose head is `head` after a link: without `sets`, its HSPs are kept as
-    /// candidates from then on.
-    pub(super) fn linked(&mut self, work: &[WorkHsp], head: usize) {
-        if self.sets {
-            return;
-        }
-        let mut member = Some(head);
-        while let Some(id) = member {
-            if !self.is_linked[id] {
-                self.is_linked[id] = true;
-                let rank = self.rank[id];
-                let at = self.linked.partition_point(|&linked| linked < rank);
-                self.linked.insert(at, rank);
-            }
-            member = work[id].next;
-        }
     }
 }
 

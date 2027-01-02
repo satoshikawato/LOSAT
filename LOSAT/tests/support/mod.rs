@@ -1,14 +1,17 @@
 //! What the integration tests share: the `losat` binary in a cleaned environment ([`losat`]), its
 //! runs ([`Run`], [`LosatCommand`]), the files of `LOSAT/tests/` ([`test_file`], [`fasta`],
-//! [`fixture`]), FASTA text and `makeblastdb`. A suite root declares this module once
-//! (`tests/suites/<name>.rs`) and its members use `crate::support::...`, so a test file holds what
-//! it tests and nothing else. The temporary directories (`temp`), the reach files (`reach`) and
-//! the `run_local` harness (`run_local`) are the older shared modules under one name;
+//! [`fixture`]), FASTA text and `makeblastdb`. A suite root
+//! (`tests/suites/<name>.rs`), or a test file that is a binary of its own and uses it, declares this
+//! module once, and its members use `crate::support::...`, so a test file holds what it tests and
+//! nothing else. The temporary directories (`temp`), the reach files (`reach`) and the `run_local`
+//! harness (`run_local`) are the older shared modules under one name;
 //! `manifest` holds the rows of `tests/db_search_manifest/`, `nucl` the nucleotide inputs that
 //! several files search, `dbcmd` the runs of `blastdbcmd`, `dbfiles` the tables and the files of the
 //! database tools, `unreadable` directories that a run cannot read, `rps` the profile databases,
 //! `reports` the comparison of whole runs with frozen ones, `formats` the runs of the output format
-//! files and the bodies of the tests that the programs repeat.
+//! files and the bodies of the tests that the programs repeat (`run_local_bodies`: those of the
+//! `run_local_<program>.rs` files), `toolkit` the runs of the NCBI C++
+//! Toolkit's options.
 #![allow(
     dead_code,
     unused_imports,
@@ -31,8 +34,10 @@ pub mod reports;
 pub mod rps;
 #[path = "../run_local_support/mod.rs"]
 pub mod run_local;
+pub mod run_local_bodies;
 #[path = "../temp_support/mod.rs"]
 pub mod temp;
+pub mod toolkit;
 #[cfg(unix)]
 pub mod unreadable;
 

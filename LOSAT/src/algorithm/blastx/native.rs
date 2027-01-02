@@ -1981,8 +1981,8 @@ impl<'a> BatchScopes<'a> {
 /// formats (`args::RpsTblastnSearch::for_database`, once per run), whose refusals of what
 /// the opening of the database's files reads come before the first byte of the reports; and what
 /// each batch's RPS set-up writes into the options handle, which the requests of the archive and of
-/// the search strategy hold (`OptionsHandle::pass`): the search for the database knows its volumes'
-/// costs and its units' database length. Nothing for BLASTX.
+/// the search strategy hold (`OptionsHandle::pass`): the search for the database knows its last
+/// volume's matrix and gap costs and its units' database length. Nothing for BLASTX.
 pub(super) fn set_up_rps(
     formats: &mut [super::args::ResolvedOptions],
     database: Option<&BlastxDatabase>,
@@ -2458,6 +2458,7 @@ fn failed_batch_reads(
 pub(super) fn search_error_as_is(error: &anyhow::Error) -> bool {
     error.is::<super::parameters::SearchSpaceOverflow>()
         || error.is::<super::split::QuerySplitRefusal>()
+        || error.is::<crate::blastinput::app::DiagTableRefusal>()
         || error.is::<crate::algorithm::common::database::FetchRefusal>()
         || error.is::<super::database::LongSubjectRefusal>()
         || error.is::<crate::algorithm::common::hard_chunk_scan::ShortChunkSeedRefusal>()

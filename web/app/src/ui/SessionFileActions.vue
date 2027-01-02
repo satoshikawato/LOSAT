@@ -16,8 +16,8 @@ const busy = computed(() => state.value.work !== undefined);
 const savable = computed(() => props.runs.some((run) => !isToolRun(run) && run.status === 'completed'));
 const CLASSES = { info: 'note', partial: 'notice', error: 'error' } as const;
 
-const buttons = ref<HTMLElement>();
-const field = ref<HTMLInputElement>();
+const buttons = ref<HTMLElement | null>(null);
+const field = ref<HTMLInputElement | null>(null);
 // Cancel and Close leave with the line that they are on: the button that started the work has the focus again.
 useKeepFocus(
   (focus) => (focus.closest('[data-session-line]') === null ? undefined : true),
@@ -36,7 +36,7 @@ function onFile(): void {
   const file = field.value?.files?.[0];
   if (file !== undefined) void props.session.open(file);
   // The same file can be chosen again.
-  if (field.value !== undefined) field.value.value = '';
+  if (field.value !== null) field.value.value = '';
 }
 </script>
 

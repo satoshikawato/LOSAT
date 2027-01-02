@@ -67,19 +67,19 @@
                   <num>2</num>
                   <description>
                     <HitDescr>
-                      <id>gb||KCNAMEE</id>
-                      <accession>KCNAMEE</accession>
-                      <title>q weak_name pos2</title>
+                      <id>gb|KCW91005.1|KCNAMEE</id>
+                      <accession>KCW91005</accession>
+                      <title>kc12c weak_name subject</title>
                     </HitDescr>
                   </description>
-                  <len>960</len>
+                  <len>360</len>
                   <hsps>
                     <Hsp>
                       <num>1</num>
                       <bit-score>665.914</bit-score>
                       <score>360</score>
                       <evalue>0</evalue>
-                      <identity>95</identity>
+                      <identity>360</identity>
                       <query-from>601</query-from>
                       <query-to>960</query-to>
                       <query-strand>Plus</query-strand>
@@ -89,8 +89,8 @@
                       <align-len>360</align-len>
                       <gaps>0</gaps>
                       <qseq>TTCTTCCACTACAACTGCACCGACGTTTGGTGCAAACACCTGTGCCGTTGCTCTATGATGCGTGTTCAGCCGTGGCCGCCGAACCCGGGTAACCGTATGTCTCTGCCGGTTAAAGACGCTACCATGAAAATGCGTACCTACAACATCAACATCTCTCAGGACGCTGAAGGTGCTGTTTGCCGTGCTATGCCGCCGGTTTGGTTCTTCCACCACACCGTTATCATGATGCGTATCTTCGAAACCAACGAAAAATGCGACCCGTGGCACCAGGCTCTGGACTGGTTCATGATCATCGACGGTGCTAAATACATGCACCAGTTCTGGTGCGCTAACGACCAGTACACCAAAACCCAGAACAAA</qseq>
-                      <hseq>TGCTTCTGCGACAACATCTGGATGCGTGCTAACAACTTCCTGCAGTACAAAGCTCGTATGCACCTGAAAACCTACACCTGGAAAATCCTGTCTTACAAATACGACCTGAAACGTATCCTGAAAGGTATCCCGAACTTCCTGCACTCTCTGAAAATCATGATCCTGAACCCGCCGGAAGAATCTCACTACTTCTACTGGAACGAATCTTCTCGTCGTCCGCCGATCACCGGTCACTGCTGCTTCCAGTGGTGGCAGGGTCGTCCGCAGTGGATGCGTCCGGACCAGCGTGGTCAGGTTAAACTGATCAACTCTGAAGCTCACAACTGGTCTGAAGACGAATGCCGTAACCACCCGCAGCAC</hseq>
-                      <midline>| ||||  | |||||  |        |     |||   ||||          ||   ||||   |  |  | |   |   |||             |  |     | |        |   |     |    |     |    ||      |       |  |    |     | |       |                     |     |           || |   ||  || |     | |          |  |    |||   |   |                    |        |   ||    |      |   ||  || | ||| | | |   ||   || | |  | </midline>
+                      <hseq>TTCTTCCACTACAACTGCACCGACGTTTGGTGCAAACACCTGTGCCGTTGCTCTATGATGCGTGTTCAGCCGTGGCCGCCGAACCCGGGTAACCGTATGTCTCTGCCGGTTAAAGACGCTACCATGAAAATGCGTACCTACAACATCAACATCTCTCAGGACGCTGAAGGTGCTGTTTGCCGTGCTATGCCGCCGGTTTGGTTCTTCCACCACACCGTTATCATGATGCGTATCTTCGAAACCAACGAAAAATGCGACCCGTGGCACCAGGCTCTGGACTGGTTCATGATCATCGACGGTGCTAAATACATGCACCAGTTCTGGTGCGCTAACGACCAGTACACCAAAACCCAGAACAAA</hseq>
+                      <midline>||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||</midline>
                     </Hsp>
                   </hsps>
                 </Hit>

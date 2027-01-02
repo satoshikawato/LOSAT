@@ -7,6 +7,7 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:191-209
 
+use std::borrow::Cow;
 use std::io::Write;
 use std::sync::Arc;
 
@@ -18,7 +19,7 @@ use crate::algorithm::blastx::database::BlastxDatabase;
 use crate::algorithm::blastx::input::FastaRecord;
 use crate::algorithm::blastx::native::{engine, BatchRender, QueryBatchReader};
 use crate::algorithm::blastx::parameters::{
-    effective_lengths, gapped_karlin, gumbel_block, score_block_for, ContextParameters,
+    effective_lengths, gumbel_block, score_block_for, ContextParameters,
 };
 use crate::algorithm::blastx::preliminary::PreliminaryHsp;
 use crate::algorithm::blastx::query_setup::{
@@ -30,6 +31,7 @@ use crate::algorithm::rps_search::engine::{
     batch_gapped_k, RpsFrame, RpsFrameSegs, RpsQuery, RpsRun, RpsSearch, RpsWorkers, NUM_FRAMES,
 };
 use crate::algorithm::rps_search::scoring::RpsScoring;
+use crate::algorithm::rps_search::unit_scoring::UnitScoring;
 use crate::algorithm::rps_search::volumes::{
     mask_unsupported_letters, merge_volume, report_ordinal_ids, shift_ordinal_ids, ProfileLetters,
     RpsUnits, RpsVolumeError, RpsVolumeSet, RpsVolumeSetup,
@@ -53,12 +55,9 @@ pub(crate) struct TranslatedRpsSearch {
     /// Whether the database has several volumes, whose results NCBI merges
     /// (`RpsTblastnSearch::merges_volumes`); set by `for_database`.
     pub(crate) several_volumes: bool,
-    /// The volumes' matrix and gap costs as their set-up read them (`RpsVolumeSetup::costs`), for
-    /// the requests of the archive and of the search strategy (`handle_sets`); set by `for_database`
-    /// of a run that writes one.
-    pub(crate) costs: Option<(String, i32, i32)>,
     /// The database length that `x_AdjustDbSize` writes into the options handle
-    /// (`RpsUnits::strategy_db_length`), for the same requests; set with `costs`.
+    /// (`RpsUnits::strategy_db_length`), for the requests of the archive and of the search strategy
+    /// (`handle_sets`); set by `for_database` of a run that writes one.
     pub(crate) strategy_db_length: Option<i64>,
     /// The search units of the database and their statistics (`RpsUnits`), set by
     /// `for_database`.
@@ -75,7 +74,8 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
         database: &BlastxDatabase,
         matrix_search: &crate::blastinput::ncbi_environment::MatrixSearch,
     ) -> Arc<dyn RpsTblastnSearch> {
-        if let Some(scoring) = RpsScoring::of_database(database.x_seqdb(), PROGRAM) {
+        let scorings = RpsScoring::of_database(database.x_seqdb(), PROGRAM);
+        if let Some(scoring) = scorings.first {
             options.matrix_bytes = scoring.name.as_bytes().to_vec();
             options.matrix = scoring.name;
             options.scoring = scoring.spec.matrix;
@@ -84,6 +84,7 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
         }
         let mut search = self.clone();
         search.search.matrix_search = matrix_search.clone();
+        search.search.shown = scorings.last.unwrap_or_default();
         Arc::new(search)
     }
 
@@ -116,35 +117,29 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
         // again with it (`search_window`), and so does a later search of the database
         // (`run_batches`, a session). It keeps what the searches have checked of a volume until
         // one of its files changes (`RpsVolumeSetup::open`).
-        let scoring = ProteinScoringSpec {
-            matrix: options.scoring,
-            gap_open: options.gap_open,
-            gap_extend: options.gap_extend,
-        };
         let mut state = database.rps_state();
-        // Another scoring: the `.aux` has changed since the search that made the set-up.
-        if (state.setup.as_ref())
-            .is_some_and(|setup| !setup.is_of(&self.search.matrix_search, scoring))
-        {
+        if (state.setup.as_ref()).is_some_and(|setup| !setup.is_of(&self.search.matrix_search)) {
             state.setup = None;
         }
         let setup = state.setup.get_or_insert_with(|| {
             RpsVolumeSetup::new(PROGRAM)
-                .with_scoring(&self.search.matrix_search, scoring)
+                .with_matrix_search(&self.search.matrix_search)
                 .with_database(database.name(), volumes.volumes.len(), false)
         });
         // The files open as each window's set-up opens them (`search_window`): with
         // composition-based statistics the `.freq` file too, in NCBI's order.
-        for &index in &volumes.order {
+        for (position, &index) in volumes.order.iter().enumerate() {
             // (NCBI's own error of the files: met again where a batch's search opens them.)
-            let _ = setup.check(&volumes.volumes[index], self.search.requested_cbs > 0)?;
+            let checked = setup.check(&volumes.volumes[index], self.search.requested_cbs > 0)?;
+            let Ok(scoring) = checked else {
+                continue;
+            };
+            // The run read the first volume's scoring and the last one's before (`take_scoring`).
+            let place = (position, volumes.order.len());
+            scoring.check_read_before(place, &scoring_of(options), &self.search.shown, PROGRAM)?;
         }
-        // The volumes' costs are read for the requests of the archive and of the search strategy only (`handle_sets`;
-        // after volume files that failed NCBI's checks, `costs` opens the first volume's again).
-        let costs = requests.then(|| setup.costs(volumes.first())).flatten();
         Ok(Arc::new(Self {
             several_volumes: volumes.order.len() > 1,
-            costs,
             strategy_db_length,
             units: Some(units),
             strategy: requests,
@@ -300,9 +295,40 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
     fn handle_sets(&self) -> Vec<crate::report::archive::options::Param> {
         crate::algorithm::rps_search::volumes::search_sets(
             self.strategy_db_length,
-            self.costs.clone(),
+            &self.search.shown,
         )
     }
+
+    fn shown(&self) -> (&str, (i32, i32)) {
+        let shown = &self.search.shown;
+        (&shown.name, (shown.spec.gap_open, shown.spec.gap_extend))
+    }
+}
+
+/// The matrix and gap costs of `options`.
+fn scoring_of(options: &ResolvedOptions) -> ProteinScoringSpec {
+    ProteinScoringSpec {
+        matrix: options.scoring,
+        gap_open: options.gap_open,
+        gap_extend: options.gap_extend,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-84
+/// The run's options with the scoring of a search unit, as NCBI's set-up of the unit's volume
+/// leaves them: the run's own where it is theirs (the first unit's).
+fn unit_options(
+    options: &ResolvedOptions,
+    scoring: ProteinScoringSpec,
+) -> Cow<'_, ResolvedOptions> {
+    if scoring_of(options) == scoring {
+        return Cow::Borrowed(options);
+    }
+    let mut own = options.clone();
+    own.scoring = scoring.matrix;
+    own.gap_open = scoring.gap_open;
+    own.gap_extend = scoring.gap_extend;
+    Cow::Owned(own)
 }
 
 /// What ends the search of a query batch besides LOSAT's refusals: NCBI's error of the batch's
@@ -365,28 +391,15 @@ impl TranslatedRpsSearch {
         if batches.is_empty() {
             return outcome;
         }
-        // The composition-based statistics mode (`-comp_based_stats`; 1 by default), and with
-        // it the matrix's score block for the redo's matrix information (rpsblast's,
-        // `rps_hooks::rps_search`), before any batch.
+        // The composition-based statistics mode (`-comp_based_stats`; 1 by default), and the
+        // first unit's scoring (rpsblast's, `rps_hooks::rps_search`), before any batch.
         let cbs = self.search.requested_cbs;
-        let gapped = gapped_karlin(options);
-        let sbp = if cbs > 0 {
-            match crate::algorithm::rps_search::redo::redo_score_block(
-                options.scoring,
-                crate::core::psi::KarlinBlk {
-                    lambda: gapped.lambda,
-                    k: gapped.k,
-                    h: gapped.h,
-                },
-            ) {
-                Ok(sbp) => Some(sbp),
-                Err(error) => {
-                    outcome[0] = Some(Err(error));
-                    return outcome;
-                }
+        let mut scoring = match UnitScoring::of(scoring_of(options), cbs > 0) {
+            Ok(scoring) => scoring,
+            Err(error) => {
+                outcome[0] = Some(Err(error));
+                return outcome;
             }
-        } else {
-            None
         };
         // The batches [0, states.len()) have not failed; a failing batch ends the window's search
         // there (`fail`), as its error ends NCBI's loop.
@@ -427,25 +440,10 @@ impl TranslatedRpsSearch {
                 break;
             }
             let volume = &volumes.volumes[index];
-            // The unit's Gumbel block and `avg_subject_length` of the hit cutoff
-            // (`RpsUnit::setup_subject_length`, as rpsblast's `cutoff_subject_length`; `None` is
-            // NCBI's setup error, which each batch meets below before the search).
-            let gumbel = gumbel_block(options, units.gumbel_length(unit));
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:932-940
-            // (The stretch is NCBI's only inside the Gumbel block's branch: blast_parameters.c:922-945.)
-            let prelim_evalue = if cbs > 1 && gumbel.is_some() {
-                5.0 * options.evalue
-            } else {
-                options.evalue
-            };
-            let cutoff_subject_length = unit
-                .setup_subject_length(options.has_gumbel_block())
-                .unwrap_or(0);
-            let (db_length, db_count) = units.eff_lengths(unit);
             // The volume's files: the same for every batch, so their error is the first batch's.
             // With composition-based statistics the volume's frequency ratios (`.freq`) open too.
-            let files = match setup.open(volume, cbs > 0) {
-                Ok(Ok(files)) => files,
+            let (files, opened) = match setup.open(volume, cbs > 0) {
+                Ok(Ok(opened)) => opened,
                 Ok(Err(RpsVolumeError::Files(text))) => {
                     fail(
                         &mut states,
@@ -472,6 +470,35 @@ impl TranslatedRpsSearch {
                     break;
                 }
             };
+            // (An `.aux` that has changed since the run read it, as in `for_database`.)
+            let place = (position, volumes.order.len());
+            if let Err(refusal) =
+                opened.check_read_before(place, &scoring_of(options), &self.search.shown, PROGRAM)
+            {
+                fail(&mut states, &mut outcome, 0, refusal);
+                break;
+            }
+            if let Err(error) = scoring.take(opened.spec) {
+                fail(&mut states, &mut outcome, 0, error);
+                break;
+            }
+            let own = unit_options(options, scoring.spec);
+            let options: &ResolvedOptions = &own;
+            // The unit's Gumbel block and `avg_subject_length` of the hit cutoff
+            // (`RpsUnit::setup_subject_length`, as rpsblast's `cutoff_subject_length`; `None` is
+            // NCBI's setup error, which each batch meets below before the search).
+            let gumbel = gumbel_block(options, units.gumbel_length(unit));
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:932-940
+            // (The stretch is NCBI's only inside the Gumbel block's branch: blast_parameters.c:922-945.)
+            let prelim_evalue = if cbs > 1 && gumbel.is_some() {
+                5.0 * options.evalue
+            } else {
+                options.evalue
+            };
+            let cutoff_subject_length = unit
+                .setup_subject_length(options.has_gumbel_block())
+                .unwrap_or(0);
+            let (db_length, db_count) = units.eff_lengths(unit);
             // Each batch's set-up for the volume, in the reader's order: the batches with a
             // valid frame search it, with their frames' letters masked for its alphabet.
             let mut searching: Vec<usize> = Vec::new();
@@ -488,28 +515,35 @@ impl TranslatedRpsSearch {
                     parameters,
                     reported,
                     lengths: held,
+                    scoring: held_scoring,
                     ..
                 } = &mut states[batch];
-                // With the ideal block of the `.aux`'s matrix, as BLASTX's (`check_ideal`).
+                // The merged result keeps the first unit's statistics (in path order), which
+                // the reports print (`RpsVolumeSet::first`, as rpsblast's footers): kept
+                // before a later unit's replace them.
+                let same_scoring = *held_scoring == Some(scoring.spec);
+                let same = same_scoring && *held == Some((db_length, db_count));
+                if position > 0 && !same && reported.is_none() {
+                    reported.clone_from(parameters);
+                }
+                // The unit's score blocks, with the ideal block of the `.aux`'s matrix, as
+                // BLASTX's (`check_ideal`), made where the parameters hold another scoring's.
                 //
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2746-2748
+                if !same_scoring {
+                    *parameters = None;
+                    *held_scoring = Some(scoring.spec);
+                }
                 let parameters =
                     parameters.get_or_insert_with(|| score_block_for(prepared, options.scoring));
                 if !parameters.iter().any(|p| p.valid) {
                     continue;
                 }
                 // The unit's own search spaces (`RpsUnits::eff_lengths`), computed where the
-                // parameters hold another unit's lengths (in the common case every unit's are
-                // the first's).
-                let lengths = if *held == Some((db_length, db_count)) {
+                // parameters hold another unit's (in the common case every unit's are the first's).
+                let lengths = if same {
                     Ok(())
                 } else {
-                    // The merged result keeps the first unit's statistics (in path order), which
-                    // the reports print (`RpsVolumeSet::first`, as rpsblast's footers): kept
-                    // before a later unit's replace them.
-                    if position > 0 && reported.is_none() {
-                        *reported = Some(parameters.clone());
-                    }
                     effective_lengths(prepared, parameters, options, db_length, db_count, None)
                         .inspect(|()| *held = Some((db_length, db_count)))
                 };
@@ -604,15 +638,15 @@ impl TranslatedRpsSearch {
             let run = RpsRun {
                 queries,
                 batches: &spans,
-                matrix: options.scoring,
-                gapped,
+                matrix: scoring.spec.matrix,
+                gapped: scoring.gapped,
                 gumbel: gumbel.as_ref(),
                 cutoff_subject_length,
                 eff_lengths: (db_length, db_count),
                 evalue: options.evalue,
                 prelim_evalue,
                 cbs,
-                sbp: sbp.as_ref(),
+                sbp: scoring.sbp.as_ref(),
                 hitlist_size: options.hitlist_size.max(1) as usize,
                 prelim_hitlist_size: crate::algorithm::blastx::results::prelim_hitlist_size(
                     options,
@@ -703,7 +737,7 @@ impl TranslatedRpsSearch {
                         state.gapped_k = Some(footer_gapped_k(
                             &k_marks,
                             &files.aux.karlin_k,
-                            gapped.k,
+                            scoring.gapped.k,
                             state
                                 .parameters
                                 .as_deref()
@@ -752,7 +786,7 @@ impl TranslatedRpsSearch {
             .and_then(|unlisted| {
                 state.unlisted = unlisted;
                 if self.strategy {
-                    state.request_space(units, options, &gapped)
+                    state.request_space(units, options, &scoring.gapped)
                 } else {
                     Ok(None)
                 }
@@ -852,11 +886,11 @@ struct WindowBatch {
     prepared: PreparedQueryBatch,
     /// The SEG intervals of the queries' frames.
     segs: RpsFrameSegs,
-    /// The frames' score blocks (`score_block_for`, after the first volume's files open) and search
-    /// spaces (`effective_lengths`).
+    /// The frames' score blocks (`score_block_for`, after a volume's files open) and search
+    /// spaces (`effective_lengths`), those of the last unit set up.
     parameters: Option<Vec<ContextParameters>>,
-    /// The first unit's (the merged result's statistics), kept where a later unit's effective
-    /// lengths replace them in `parameters`, or with those that its traceback's set-up moved
+    /// The first unit's (the merged result's statistics), kept where a later unit's scoring or
+    /// effective lengths replace them in `parameters`, or with those that its traceback's set-up moved
     /// (`RpsVolumeResults::moved_lengths`).
     reported: Option<Vec<ContextParameters>>,
     /// Whether a volume searched the batch.
@@ -867,6 +901,8 @@ struct WindowBatch {
     /// The effective lengths (`RpsUnits::eff_lengths`) that `parameters`' search spaces were
     /// computed with.
     lengths: Option<(i64, i32)>,
+    /// The scoring (`UnitScoring::spec`) that `parameters` were made with.
+    scoring: Option<ProteinScoringSpec>,
     /// The HSPs of each query's profiles that left its merged list past the formatter's cut
     /// (`report_ordinal_ids`; `BatchResults::unlisted` and `unlisted_subject_row_throws`).
     unlisted: Option<crate::algorithm::rps_search::volumes::Unlisted>,
@@ -887,6 +923,7 @@ impl WindowBatch {
             hit_lists: vec![None; queries],
             request_space: None,
             lengths: None,
+            scoring: None,
             unlisted: None,
             gapped_k: None,
             merge_evalue_absent: false,

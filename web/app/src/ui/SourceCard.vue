@@ -239,7 +239,7 @@ const formatName = computed(() => {
   const lead = props.source.lead;
   return lead !== undefined && 'format' in lead ? FORMAT_NAMES[lead.format] : undefined;
 });
-const card = ref<HTMLElement>();
+const card = ref<HTMLElement | null>(null);
 /**
  * Asks the draft to rewrite the box ("Add the line", "Put '>'", "Remove the byte order mark"): the input is read again, so
  * the button goes, and the focus goes to the card, which the live region then speaks of, not to the page's body (WA2-AX-04).
@@ -248,15 +248,15 @@ const card = ref<HTMLElement>();
 async function rewrite(change: () => void): Promise<void> {
   change();
   await nextTick();
-  if (card.value !== undefined) holdFocus(card.value);
+  if (card.value !== null) holdFocus(card.value);
 }
 /**
  * "Exclude record #n" goes as it is pressed (the input is checked again without the record): the focus on it goes to the
  * card, as the rewrite's, and not to the page's body (WA2-AX-04).
  */
-const refusedLine = ref<HTMLElement>();
+const refusedLine = ref<HTMLElement | null>(null);
 useKeepFocus(refusedLine, () => {
-  if (card.value !== undefined) holdFocus(card.value);
+  if (card.value !== null) holdFocus(card.value);
 });
 const testid = computed(() => `${props.role}-source-${props.index}`);
 

@@ -35,7 +35,7 @@
       <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>28.4906</Hsp_bit-score>
       <Hsp_score>62</Hsp_score>
-      <Hsp_evalue>1.7947</Hsp_evalue>
+      <Hsp_evalue>1.69642</Hsp_evalue>
       <Hsp_query-from>50</Hsp_query-from>
       <Hsp_query-to>100</Hsp_query-to>
       <Hsp_hit-from>157</Hsp_hit-from>
@@ -82,7 +82,7 @@
       <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>85.5001</Hsp_bit-score>
       <Hsp_score>210</Hsp_score>
-      <Hsp_evalue>7.00113e-19</Hsp_evalue>
+      <Hsp_evalue>7.14841e-19</Hsp_evalue>
       <Hsp_query-from>1</Hsp_query-from>
       <Hsp_query-to>79</Hsp_query-to>
       <Hsp_hit-from>1</Hsp_hit-from>

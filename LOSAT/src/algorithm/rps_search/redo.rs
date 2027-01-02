@@ -45,7 +45,7 @@ const PSI_INCLUSION_ETHRESH: f64 = 0.002;
 
 /// The score block of the redo's matrix information (`RpsRedoParams::sbp`) of RPS-BLAST and
 /// RPS-TBLASTN: the matrix's frequency ratios with the search's gapped block `gapped`
-/// (`in_pssm::score_block`, psiblast's), made once per run before any batch.
+/// (`in_pssm::score_block`, psiblast's), made once per scoring of the volumes (`UnitScoring::of`).
 pub(crate) fn redo_score_block(
     matrix: crate::config::ScoringMatrix,
     gapped: crate::core::psi::KarlinBlk,

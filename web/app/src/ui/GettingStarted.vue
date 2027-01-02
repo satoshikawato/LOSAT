@@ -7,7 +7,7 @@ import { holdFocus } from './useKeepFocus';
 
 defineEmits<{ close: [] }>();
 const titleId = useId();
-const title = ref<HTMLElement>();
+const title = ref<HTMLElement | null>(null);
 /**
  * The heading takes the focus as the panel opens, only while it holds it (holdFocus): a click on it focuses nothing. It
  * comes into view as its focus brought it in Firefox: to the middle of the window unless it was all in it, which far down
@@ -17,7 +17,7 @@ const title = ref<HTMLElement>();
 defineExpose({
   showHeading: () => {
     const heading = title.value;
-    if (heading === undefined) return;
+    if (heading === null) return;
     const { top, bottom } = heading.getBoundingClientRect();
     if (top < 0 || bottom > window.innerHeight) heading.scrollIntoView({ block: 'center' });
     holdFocus(heading);

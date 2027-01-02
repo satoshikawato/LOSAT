@@ -293,9 +293,7 @@ E615BA4529DE87AF4E34D86B9C0C4E452F7AE670614B1140152040'H
         {
           id {
             genbank {
-              name "KCNAMEF",
-              accession "KCW91006",
-              version 1
+              name "KCNAMEF"
             }
           },
           descr {
@@ -304,20 +302,19 @@ E615BA4529DE87AF4E34D86B9C0C4E452F7AE670614B1140152040'H
               data {
                 {
                   label str "DefLine",
-                  data str ">gb|KCW91006.1|KCNAMEF q weak_alone pos1"
+                  data str ">gb||KCNAMEF kc12c weak_alone subject"
                 }
               }
             },
-            title "q weak_alone pos1"
+            title "kc12c weak_alone subject"
           },
           inst {
             repr raw,
             mol na,
-            length 480,
+            length 360,
             seq-data ncbi2na 'AE1E56152156020AD69D684539EF67780AC1E528116FD812
 E79492DE14798456DE48DAEBAC0E7AAD6DC1F6FE7DBFAC677B936B5B71677B938EADB077E859D1
-39BBEBAFDADEF6FF4E35EE4D06084559B171ACE81B79282000D86747734506F4BA0713BD9D1BE7
-46BF6F00515E379F6FF7A5B1179BE117AE4E'H
+39BBEBAFDADEF6FF4E35EE4D06084559B171ACE81B79282000D867'H
           }
         },
         {

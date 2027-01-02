@@ -29,7 +29,7 @@ Sequences producing significant alignments:                          (Bits)  Val
 
 <a title="Show report for AAA00005.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >AAA00005.1 </a>one                                                        <a href=#AAA00005.1>127</a>     2e-33
 <a title="Show report for ZZZ00001.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/ZZZ00001.1?report=genbank&log$=nucltop&blast_rank=2&RID=" >ZZZ00001.1 </a>many                                                       <a href=#ZZZ00001.1>103</a>     3e-26
-<a title="Show report for AAA00005.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005.1?report=genbank&log$=nucltop&blast_rank=3&RID=" >AAA00005.1 </a>one                                                        <a href=#AAA00005.1>79.8</a>    4e-19
+<a title="Show report for AAA00005" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005?report=genbank&log$=nucltop&blast_rank=3&RID=" >AAA00005 </a>bare                                                         <a href=#AAA00005>79.8</a>    4e-19
 <a title="Show report for BBB00001.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/BBB00001.1?report=genbank&log$=nucltop&blast_rank=4&RID=" >BBB00001.1 </a>last                                                       <a href=#BBB00001.1>60.0</a>    4e-13
 
 
@@ -5461,16 +5461,16 @@ Query  21    CAAGGGCT  28
 Sbjct  6926  CAAGGGCT  6933
 
 
-><a title="Show report for AAA00005.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005.1?report=genbank&log$=nuclalign&blast_rank=3&RID=0" >AAA00005.1</a><a name=AAA00005.1></a> one
-Length=64
+><a title="Show report for AAA00005" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005?report=genbank&log$=nuclalign&blast_rank=3&RID=0" >AAA00005</a><a name=AAA00005></a> bare
+Length=50
 
  Score = 79.8 bits (40),  Expect = 4e-19
- Identities = 11/40 (28%), Gaps = 0/40 (0%)
+ Identities = 40/40 (100%), Gaps = 0/40 (0%)
  Strand=Plus/Plus
 
 Query  11  AGCTAAGGTCCAAGGGCTGCGGCTAGATGGTTCGGTAGTT  50
-           ||   || |         | |    |       |||    
-Sbjct  6   AGACGAGCTAAGGTCCAAGGGCTGCGGCTAGATGGTTCGG  45
+           ||||||||||||||||||||||||||||||||||||||||
+Sbjct  6   AGCTAAGGTCCAAGGGCTGCGGCTAGATGGTTCGGTAGTT  45
 
 
 ><a title="Show report for BBB00001.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/BBB00001.1?report=genbank&log$=nuclalign&blast_rank=4&RID=0" >BBB00001.1</a><a name=BBB00001.1></a> last

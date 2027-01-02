@@ -89,7 +89,7 @@ fn x_scan_bf_equals_ncbi_scan_on_random_subjects() {
             })
             .collect();
         let threshold = [11, 13, 15][case % 3];
-        // Word size 3 takes the loop with constant shifts, 2 and 4 the general one.
+        // One counted loop, compiled for each of the three word sizes.
         let word_length = [3, 3, 3, 3, 2, 4][case % 6];
         let lookup = lookup_for(&queries, threshold, word_length);
         let longest = lookup.longest_chain.max(1) as usize;
@@ -113,7 +113,7 @@ fn x_scan_bf_equals_ncbi_scan_on_random_subjects() {
                 longest + 1,
                 longest + 2,
                 3 * longest,
-                // NCBI's offset array (GetOffsetArraySize) and `LOSAT_X_TBNPAIRCAP`'s.
+                // NCBI's offset array (GetOffsetArraySize) and tblastn's (`X_PAIR_ROOM`).
                 4096 + longest,
                 32768 + longest,
                 longest * 1024,

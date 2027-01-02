@@ -27,31 +27,31 @@ Length=1000
                                                                       Score   Total  Query    E      Max
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value   Ident
 
-<a title="Show report for AAA00005.2" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005.2?report=genbank&log$=nucltop&blast_rank=1&RID=" >AAA00005.2 </a>two                                                        <a href=#AAA00005.2>367</a>      367    20%    7e-105  100%      
+<a title="Show report for AAA00005" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005?report=genbank&log$=nucltop&blast_rank=1&RID=" >AAA00005 </a>bare                                                         <a href=#AAA00005>367</a>      367    20%    7e-105  100%      
 
 
-><a title="Show report for AAA00005.2" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005.2?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >AAA00005.2</a><a name=AAA00005.2></a> two
-Length=230
+><a title="Show report for AAA00005" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >AAA00005</a><a name=AAA00005></a> bare
+Length=1342
 
  Score = 367 bits (400),  Expect = 7e-105
- Identities = 53/200 (27%), Gaps = 0/200 (0%)
+ Identities = 200/200 (100%), Gaps = 0/200 (0%)
  Strand=Plus/Plus
 
 Query  801  CGGTGTTGGAGTGATCAGCCACTTGTGCTGTAGAGACCCATTTTCAGATCCGTTTCAAAT  860
-                           ||      |    ||       ||| | | |  ||| | |     
-Sbjct  1    ATTCAGGCACTATTCCAATACAGTCGTGTGCGTCACTCCAATATAATGTCCTTATATCCG  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    CGGTGTTGGAGTGATCAGCCACTTGTGCTGTAGAGACCCATTTTCAGATCCGTTTCAAAT  60
 
 Query  861  TGTTGGCCTTGAATGAGTCCGTTGCAAGGGCAATCGCATGCCGCTATAAGGGAAAATGCA  920
-            ||||    | |  | |  |      | |     |||               |        
-Sbjct  61   TGTTACTATCGTTTAAAACACCCTGAGGTCGTCTCGTTCAGGAACGGTTCCGCCCCCAGC  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TGTTGGCCTTGAATGAGTCCGTTGCAAGGGCAATCGCATGCCGCTATAAGGGAAAATGCA  120
 
 Query  921  TTGCCGCCCATACAGATCAGGTTATTCATCTGGATTGGGGAAGCTCTTAATCGGCGGTCA  980
-            |          |||    |    | |    |||||| ||              |    | 
-Sbjct  121  TATAACGAGGCACACGGAACAACAATGCAGTGGATTTGGTCTAGCAAGGTGACGATTCCC  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  TTGCCGCCCATACAGATCAGGTTATTCATCTGGATTGGGGAAGCTCTTAATCGGCGGTCA  180
 
 Query  981  CAGATATAGGGCGGGCCCTC  1000
-             ||   | |         | 
-Sbjct  181  GAGGCCTTGAAGTATAGGTA  200
+            ||||||||||||||||||||
+Sbjct  181  CAGATATAGGGCGGGCCCTC  200
 
 
 
@@ -68,9 +68,11 @@ Length=300
                                                                       Score   Total  Query    E      Max
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value   Ident
 
-<a title="Show report for AAA00005.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >AAA00005.1 </a>one                                                        <a href=#AAA00005.1>445</a>      1151   99%    5e-129  100%      
-<a title="Show report for BBB00000.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/BBB00000.1?report=genbank&log$=nucltop&blast_rank=2&RID=" >BBB00000.1 </a>filler 0                                                   <a href=#BBB00000.1>228</a>      228    42%    8e-64   99%       
-<a title="Show report for BBB00001.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/BBB00001.1?report=genbank&log$=nucltop&blast_rank=3&RID=" >BBB00001.1 </a>filler 1                                                   <a href=#BBB00001.1>411</a>      411    92%    7e-119  92%       
+<a title="Show report for AAA00005.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >AAA00005.1 </a>one                                                        <a href=#AAA00005.1>445</a>      445    81%    5e-129  100%      
+<a title="Show report for AAA00005" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005?report=genbank&log$=nucltop&blast_rank=2&RID=" >AAA00005 </a>bare                                                         <a href=#AAA00005>367</a>      367    67%    2e-105  100%      
+<a title="Show report for BBB00000.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/BBB00000.1?report=genbank&log$=nucltop&blast_rank=3&RID=" >BBB00000.1 </a>filler 0                                                   <a href=#BBB00000.1>228</a>      228    42%    8e-64   99%       
+<a title="Show report for AAA00005.2" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005.2?report=genbank&log$=nucltop&blast_rank=4&RID=" >AAA00005.2 </a>two                                                        <a href=#AAA00005.2>338</a>      338    64%    7e-97   98%       
+<a title="Show report for BBB00001.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/BBB00001.1?report=genbank&log$=nucltop&blast_rank=5&RID=" >BBB00001.1 </a>filler 1                                                   <a href=#BBB00001.1>411</a>      411    92%    7e-119  92%       
 
 
 ><a title="Show report for AAA00005.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005.1?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >AAA00005.1</a><a name=AAA00005.1></a> one
@@ -102,7 +104,27 @@ Sbjct  261  CGG  263
 
 
 Sequence with id AAA00005 no longer exists in database...alignment skipped
-><a title="Show report for AAA00005.2" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005.2?report=genbank&log$=nuclalign&blast_rank=2&RID=0" >AAA00005.2</a><a name=AAA00005.2></a> two
+><a title="Show report for BBB00000.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/BBB00000.1?report=genbank&log$=nuclalign&blast_rank=2&RID=0" >BBB00000.1</a><a name=BBB00000.1></a> filler 0
+Length=166
+
+ Score = 228 bits (249),  Expect = 8e-64
+ Identities = 126/127 (99%), Gaps = 0/127 (0%)
+ Strand=Plus/Plus
+
+Query  165  CGTTCAGGAACGGTTCCGCCCCCAGCTATAACGAGGCACACGGAACAACAATGCAGTGGA  224
+            |||| |||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  21   CGTTGAGGAACGGTTCCGCCCCCAGCTATAACGAGGCACACGGAACAACAATGCAGTGGA  80
+
+Query  225  TTTGGTCCAGCAAGGTGACGATTCCCGAGGCCTTGAAGTATAGGTATATTTCGCCTTTGA  284
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  81   TTTGGTCCAGCAAGGTGACGATTCCCGAGGCCTTGAAGTATAGGTATATTTCGCCTTTGA  140
+
+Query  285  TAGCTGG  291
+            |||||||
+Sbjct  141  TAGCTGG  147
+
+
+><a title="Show report for AAA00005.2" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005.2?report=genbank&log$=nuclalign&blast_rank=3&RID=0" >AAA00005.2</a><a name=AAA00005.2></a> two
 Length=230
 
  Score = 338 bits (369),  Expect = 7e-97
@@ -124,26 +146,6 @@ Sbjct  140  CAACAATGCAGTGGATTTGGTCTAGCAAGGTGACGATTCCCGAGGCCTTGAAGTATAGGT  199
 Query  270  ATATTTCGCCTT  281
             |||| |||||||
 Sbjct  200  ATATCTCGCCTT  211
-
-
-><a title="Show report for BBB00000.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/BBB00000.1?report=genbank&log$=nuclalign&blast_rank=3&RID=0" >BBB00000.1</a><a name=BBB00000.1></a> filler 0
-Length=166
-
- Score = 228 bits (249),  Expect = 8e-64
- Identities = 126/127 (99%), Gaps = 0/127 (0%)
- Strand=Plus/Plus
-
-Query  165  CGTTCAGGAACGGTTCCGCCCCCAGCTATAACGAGGCACACGGAACAACAATGCAGTGGA  224
-            |||| |||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  21   CGTTGAGGAACGGTTCCGCCCCCAGCTATAACGAGGCACACGGAACAACAATGCAGTGGA  80
-
-Query  225  TTTGGTCCAGCAAGGTGACGATTCCCGAGGCCTTGAAGTATAGGTATATTTCGCCTTTGA  284
-            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  81   TTTGGTCCAGCAAGGTGACGATTCCCGAGGCCTTGAAGTATAGGTATATTTCGCCTTTGA  140
-
-Query  285  TAGCTGG  291
-            |||||||
-Sbjct  141  TAGCTGG  147
 
 
 ><a title="Show report for BBB00001.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/BBB00001.1?report=genbank&log$=nuclalign&blast_rank=4&RID=0" >BBB00001.1</a><a name=BBB00001.1></a> filler 1

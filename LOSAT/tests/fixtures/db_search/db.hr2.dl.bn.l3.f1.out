@@ -20,6 +20,7 @@ Length=288
 Sequences producing significant alignments:                          (Bits)  Value
 
 XX_000001.1 X protein                                                 532     6e-156
+XX_000001.1 X protein                                                 267     6e-76 
 
 
 
@@ -29,26 +30,26 @@ XX_000001.1  1    ............................................................  
 
 Query_1      61   CCGCGTTACGGTTACGCTACCGATTGTTGTcagcagcagcagcagcagcagcagcagcag  120
 XX_000001.1  61   ............................................................  120
-XX_000001.1  61   ................................CAGAGCAGCAGCA-GCAGCGCA......  123
+XX_000001.1  61   ...............................T.T...GTTG...T-.C..T.T..T..T.  123
                                                   \  \               \  \     
                                                   |  |               |  |     
-                                                  G  C               A  G
+                                                  C  T               T  T
 
 Query_1      121  cagcagcagcagcagcagcaTATTTACGCTCGTATGCGTTGGCATACCATTCTGTCTGCT  180
 XX_000001.1  121  ............................................................  180
-XX_000001.1  124  -CAG-CAGC-.-GCAGC...........................................  180
+XX_000001.1  124  -.T.-.T.A-.-...GT...........................................  180
                                    \                                          
                                    |                                          
-                                   A
-XX_000001.1  91                               .AGCAGCAGCAGCAGCAG.AGCAGCAG.A..A  122
+                                   T
+XX_000001.1  91                               ................................  122
 
 Query_1      181  GATCGTAAACAGGTTGATAAAATGATTACCCTGGCTGATTGGGAACCGGAACTGCCGGAT  240
 XX_000001.1  181  ............................................................  240
-XX_000001.1  181  .....................-atga.ta...............................  240
+XX_000001.1  181  ..........ctc.ctc.ctc-.ctc.ct...ct..ctc.....................  240
                                                 \                             
                                                 |                             
-                                                C
-XX_000001.1  123  .CAGCAGC.Gca.ca....                                           142
+                                                T
+XX_000001.1  123  ...................                                           142
                                   \                                           
                                   |                                           
                                   C

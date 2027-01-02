@@ -307,6 +307,14 @@ test("the Graphic Summary's popover closes with Escape, from the pointer and fro
   await page.keyboard.press('Escape');
   await expect(popover).toHaveCount(0);
   await expect(canvas).toBeFocused();
+  // The summary is drawn again in a narrow window, with no popover to place (it threw: a page error).
+  const drawn = Number(await canvas.getAttribute('data-drawn'));
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 500, height: size.height });
+  await canvas.scrollIntoViewIfNeeded();
+  await expect.poll(async () => Number(await canvas.getAttribute('data-drawn'))).toBeGreaterThan(drawn);
+  await page.setViewportSize(size);
+  await expect(popover).toHaveCount(0);
   // The next key that moves to another HSP shows it again.
   await page.keyboard.press('ArrowDown');
   await expect(popover).toBeVisible();

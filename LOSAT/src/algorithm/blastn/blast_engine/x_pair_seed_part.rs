@@ -123,7 +123,8 @@ fn switch_on() -> bool {
 pub(super) fn partitions(threads: usize) -> Option<usize> {
     if switch_on() {
         // A stage on a pool has two threads or more; one thread in the dc-megablast stages
-        // of a search on one thread or of a task of the pool (LOSAT_X_BNDCONE).
+        // of a search on one thread, or of a chunk that no thread of the pool helps
+        // (LOSAT_X_BNDCONE).
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARFOLD", threads >= 2);
     }
     (switch_on() && threads >= 2).then(|| threads.min(DIAGHASH_NUM_BUCKETS))

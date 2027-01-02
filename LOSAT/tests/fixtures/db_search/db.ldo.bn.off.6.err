@@ -1,1 +1,1 @@
-BLAST Database error: DB contains no accession info.
+Error: [blastn] Error: Tax database file has wrong magic number.

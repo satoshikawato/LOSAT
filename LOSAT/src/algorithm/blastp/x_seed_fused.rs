@@ -71,7 +71,7 @@
 //! of hits only; the compressed tables (word sizes 5 to 7, blastp-fast's default among them) have no
 //! AVX2 batches.
 //! blastx's fused loop (`blastx/x_seed_diag.rs`) takes the same test with a value of
-//! LOSAT_X_BXDIAG or LOSAT_X_BXDIAGSHADOW where LOSAT_X_BXCROSS's cell test does not run.
+//! LOSAT_X_BXDIAG where LOSAT_X_BXCROSS's cell test does not run.
 //! `LOSAT_X_BPDEFER` is a switch of the strict set: on unless it is `0`.
 //! It acts only where the AVX2 batch runs (`LOSAT_X_BPDIAG` with AVX2, not
 //! with `LOSAT_X_BPDIAG_SIMD=0`); off, the batches call their candidates at once
@@ -109,8 +109,8 @@
 //! it is the cell test of every table blastx's fused loop takes where the CPU has AVX2 and POPCNT
 //! (`blastx/x_seed_diag.rs`; a subject whose offsets reach 2^30 with the diagonal offset takes the
 //! per-hit loop), and elsewhere LOSAT_X_BXCROSS128's (below) where that runs; off, or
-//! without either, blastx takes the direct loop, or with a value of LOSAT_X_BXDIAG or
-//! LOSAT_X_BXDIAGSHADOW LOSAT_X_BPDEFER's cell test (the per-hit loop without AVX2 and POPCNT). blastp's loops
+//! without either, blastx takes the direct loop, or with a value of LOSAT_X_BXDIAG
+//! LOSAT_X_BPDEFER's cell test (the per-hit loop without AVX2 and POPCNT). blastp's loops
 //! never take it: it is not a cell test of [`XDiagMode`], the choice that blastp's loops share
 //! ([`x_scan_two_hit_in_with`]), but blastx's `XCellTest::Cross`, which blastx's
 //! [`x_scan_two_hit_with`] runs, and every function of it is its own. The chunk is a constant of
@@ -215,7 +215,7 @@
 //! cells then go to the cell test in position order. The cells, their order and their hit lists
 //! are the presence-test loop's, so every outcome above is unchanged. blastp's own loop
 //! (`x_scan_two_hit`) takes the same cells ([`x_scan_two_hit_bf`]); blastp-fast's loop on the flat compressed table lists its cells
-//! the same way under LOSAT_X_BPCLUTSCANBF (`x_seed_fused_clut.rs`).
+//! the same way (`x_seed_fused_clut.rs`).
 //!
 //! EXPERIMENT (LOSAT_X_BPHITBF): the per-hit loop (`x_cell_per_hit`: the fused loop without
 //! LOSAT_X_BPDIAG's batches, the default where neither its AVX2 batches nor LOSAT_X_BPCELL128's
@@ -266,8 +266,7 @@
 //! closure of its own type (`x_scan_two_hit_hitbf`), so the loops without it keep their code; the
 //! AVX2 and scalar batches keep their own tests, and so does blastp-fast's loop on the reference
 //! compressed table (`x_seed_fused_compressed.rs`). blastp-fast's loop on the flat compressed table
-//! takes the test, without the read-ahead, wherever the target is not wasm32 and the table takes
-//! the branch-free list (LOSAT_X_BPCLUTSCANBF; LOSAT_X_BPHITBF does not act there).
+//! takes the test, without the read-ahead, on every target (LOSAT_X_BPHITBF does not act there).
 //! `x_scan_two_hit_hitbf` also reads ahead without a bound check per hit (`x_cell_per_hit_bf`).
 //! With `LOSAT_X_STATS` (and the `xstats` feature) `main` prints `[X_STATS] BPHITBF subjects=N` at
 //! exit when N is not zero, N the subjects the loop with the test scanned.
@@ -436,7 +435,7 @@ pub(crate) enum XDiagMode {
     #[cfg(target_arch = "x86_64")]
     Avx2,
     /// LOSAT_X_BPDIAG with AVX2 and LOSAT_X_BPDEFER (and blastx's fused loop, [`x_cell_test`], with
-    /// a value of LOSAT_X_BXDIAG or LOSAT_X_BXDIAGSHADOW and LOSAT_X_BXCROSS off): the
+    /// a value of LOSAT_X_BXDIAG and LOSAT_X_BXCROSS off): the
     /// candidates of a cell called after its last batch ([`x_cell_avx2_overlap`]).
     #[cfg(target_arch = "x86_64")]
     Avx2Defer,
@@ -1152,7 +1151,7 @@ where
 
 // No NCBI counterpart: LOSAT's choice of a loop; the loops give the reference's outcomes.
 /// The cell tests of [`XCellTest::Diag`] for [`x_scan_two_hit_with`]. Out of line: blastx runs them
-/// only with a value of `LOSAT_X_BXDIAG` or `LOSAT_X_BXDIAGSHADOW`, or for a subject outside
+/// only with a value of `LOSAT_X_BXDIAG`, or for a subject outside
 /// [`XCellTest::in_range`], and inlined they cost the caller of its default loop registers
 /// (nine more instructions per subject scan).
 #[inline(never)]

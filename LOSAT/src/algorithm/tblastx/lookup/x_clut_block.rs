@@ -108,7 +108,7 @@ pub(crate) struct XCompressedBlockPass1 {
     on: bool,
     batch_locs: Vec<Vec<(i32, i32)>>,
     res: XWave0BlockResult<X_RECORD_BLOCK>,
-    pairs: Option<Arc<XPairTable>>,
+    pairs: Arc<XPairTable>,
 }
 
 impl XCompressedBlockPass1 {
@@ -1928,7 +1928,7 @@ pub(crate) fn x_bp_compressed_block_pass1(
     let max_appends = x_max_appends(backbone_size);
     let wave_letters = x_wave_letters(&header, X_WAVE_CELLS);
     let waves = header.alphabet.div_ceil(wave_letters);
-    let run = || -> Option<(XWave0BlockResult<X_RECORD_BLOCK>, Option<Arc<XPairTable>>)> {
+    let run = || -> Option<(XWave0BlockResult<X_RECORD_BLOCK>, Arc<XPairTable>)> {
         let scores = if matrix == ScoringMatrix::Blosum62 {
             Blosum62Compressed.score_matrix(header.alphabet)?
         } else {
@@ -2175,7 +2175,7 @@ pub(crate) fn x_bp_compressed_block_finish(
         accepted_batches,
         max_batch_words,
         carry: carry_out,
-        pairs,
+        pairs: Some(pairs),
     }))
 }
 

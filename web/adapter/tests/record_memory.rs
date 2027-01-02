@@ -3,7 +3,8 @@
 //! records are between, so that a record of 2^30 letters and more, and many long records, fit in the 4 GiB
 //! of a wasm32 module (docs/web/abi_v2.md §3). The runs that gap lines stand for have their place in it.
 //! The index scan's list of the records takes blocks up to one length, however many records there are.
-//! What `register` keeps has no room beyond its records, and a run makes no list of its subjects' Bioseqs.
+//! What `register` keeps has less than a page (64 KiB) of room beyond the entries of each of its lists, and
+//! a run makes no list of its subjects' Bioseqs.
 //! The holes between blocks are the allocator's: tests/v_abi.js looks at the module's own size.
 //!
 //! No NCBI counterpart: the memory of LOSAT Web's engine.

@@ -261,8 +261,8 @@ impl Store {
 /// The step in which the module's memory grows (a Wasm page).
 const PAGE: usize = 1 << 16;
 
-/// Gives back what `list` has beyond its entries, where that is a page or more: less than a page does
-/// not move the memory's size, and the list of a short input is not moved for it.
+/// Gives back what `list` has beyond its entries, where that is a page or more: less is not worth the
+/// allocator's call, which every short input would make.
 fn trim<T>(list: &mut Vec<T>) {
     if (list.capacity() - list.len()) * std::mem::size_of::<T>() >= PAGE {
         list.shrink_to_fit();

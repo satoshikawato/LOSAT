@@ -240,7 +240,8 @@ impl<R: Read, G: Growth> FastaStream<R, G> {
     /// them, go on in a block: the rest of the last one, or, where there is none that holds them, one for
     /// these bytes and all that the input still has (`to_the_end`). Letters that outgrow their block, a
     /// rest that the runs of a gap line made short or one of an input of about 2^31 bytes, get a longer
-    /// one. Where a block is not to be had, `letters` grow as a `Vec` does.
+    /// one. Where a block is not to be had, `letters` grow as a `Vec` does. `record_room` tests the
+    /// lengths first and calls it only where it does something.
     #[cold]
     #[inline(never)]
     fn take_block(&mut self, letters: &mut Vec<u8>, more: usize) {

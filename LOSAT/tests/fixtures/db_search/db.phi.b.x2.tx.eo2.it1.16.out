@@ -3,7 +3,56 @@
     xmlns="http://www.ncbi.nlm.nih.gov"
     xmlns:xs="http://www.w3.org/2001/XMLSchema-instance"
     xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_specs/schema_alt/NCBI_BlastOutput2.xsd"
->Error: [psiblast] Error: Offset error at end of taxdb file.
+>
+<BlastOutput2>
+  <report>
+    <Report>
+      <program>phiblastp</program>
+      <version>PHIBLASTP 2.17.0+</version>
+      <reference>Zheng Zhang, Alejandro A. Sch&amp;auml;ffer, Webb Miller, Thomas L. Madden, David J. Lipman, Eugene V. Koonin, and Stephen F. Altschul (1998), &quot;Protein sequence similarity searches using patterns as seeds&quot;, Nucleic Acids Res. 26:3986-3990.</reference>
+      <search-target>
+        <Target>
+          <db>tests/db_search/paja_taxid</db>
+        </Target>
+      </search-target>
+      <params>
+        <Parameters>
+          <matrix>BLOSUM62</matrix>
+          <expect>10</expect>
+          <gap-open>11</gap-open>
+          <gap-extend>1</gap-extend>
+          <filter>F</filter>
+          <pattern>[AG]-x(4)-G-K-[ST]</pattern>
+        </Parameters>
+      </params>
+      <results>
+        <Results>
+          <search>
+            <Search>
+              <query-id>Query_1</query-id>
+              <query-title>empty first</query-title>
+              <query-len>0</query-len>
+              <hits></hits>
+              <stat>
+                <Statistics>
+                  <db-num>86</db-num>
+                  <db-len>66738</db-len>
+                  <hsp-len>0</hsp-len>
+                  <eff-space>0</eff-space>
+                  <kappa>-1</kappa>
+                  <lambda>-1</lambda>
+                  <entropy>-1</entropy>
+                </Statistics>
+              </stat>
+              <message>Query_1 empty first:  Query_1 empty first: Sequence contains no data  No hits found</message>
+            </Search>
+          </search>
+        </Results>
+      </results>
+    </Report>
+  </report>
+</BlastOutput2>
+Error: [psiblast] Error: Offset error at end of taxdb file.
 Error: [psiblast] Error: Offset error at end of taxdb file.
 Error: [psiblast] Error: Offset error at end of taxdb file.
 Error: [psiblast] Error: Offset error at end of taxdb file.
@@ -36,9 +85,9 @@ Error: [psiblast] Error: Offset error at end of taxdb file.
         <Results>
           <search>
             <Search>
-              <query-id>Query_1</query-id>
-              <query-title>empty first</query-title>
-              <query-len>0</query-len>
+              <query-id>Query_2</query-id>
+              <query-title>q_o2 ras2 with O and a second P-loop</query-title>
+              <query-len>331</query-len>
               <hits>
                 <Hit>
                   <num>1</num>
@@ -54,17 +103,17 @@ Error: [psiblast] Error: Offset error at end of taxdb file.
                       <bit-score>5.13912</bit-score>
                       <score>17</score>
                       <evalue>0.397281</evalue>
-                      <identity>0</identity>
-                      <positive>0</positive>
+                      <identity>7</identity>
+                      <positive>12</positive>
                       <query-from>14</query-from>
                       <query-to>32</query-to>
                       <hit-from>11</hit-from>
                       <hit-to>29</hit-to>
                       <align-len>19</align-len>
                       <gaps>0</gaps>
-                      <qseq>-------------------</qseq>
+                      <qseq>VVVGGGGVGKSALTIQLTQ</qseq>
                       <hseq>LVIGPMFAGKSSTIIKIYQ</hseq>
-                      <midline>                   </midline>
+                      <midline>+V+G    GKS+  I++ Q</midline>
                     </Hsp>
                   </hsps>
                 </Hit>
@@ -82,17 +131,17 @@ Error: [psiblast] Error: Offset error at end of taxdb file.
                       <bit-score>2.4563</bit-score>
                       <score>8</score>
                       <evalue>2.55099</evalue>
-                      <identity>0</identity>
-                      <positive>0</positive>
+                      <identity>4</identity>
+                      <positive>6</positive>
                       <query-from>15</query-from>
                       <query-to>26</query-to>
                       <hit-from>101</hit-from>
                       <hit-to>112</hit-to>
                       <align-len>12</align-len>
                       <gaps>0</gaps>
-                      <qseq>------------</qseq>
+                      <qseq>VVGGGGVGKSAL</qseq>
                       <hseq>IVAPNLKGKSLI</hseq>
-                      <midline>            </midline>
+                      <midline>+V     GKS +</midline>
                     </Hsp>
                   </hsps>
                 </Hit>
@@ -110,17 +159,17 @@ Error: [psiblast] Error: Offset error at end of taxdb file.
                       <bit-score>2.4563</bit-score>
                       <score>8</score>
                       <evalue>2.55099</evalue>
-                      <identity>32</identity>
-                      <positive>32</positive>
+                      <identity>45</identity>
+                      <positive>81</positive>
                       <query-from>17</query-from>
                       <query-to>238</query-to>
                       <hit-from>113</hit-from>
                       <hit-to>317</hit-to>
                       <align-len>237</align-len>
                       <gaps>47</gaps>
-                      <qseq>---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------</qseq>
+                      <qseq>GGGGVGKSALTIQLTQSHFVDEYDPTIEDSYRKQVVIDDEVSILDILDTAGQEEYSAMREQYMRNGEGFLLVYSITSKSSLDELMTYYQQILRVKDTDYVPIVVVGNKSDLENEKQVSYQDGLNMAKQM-----NAPFLETSAKQAINVEEAFY--TLARLVR-----DEGGKYNKTLTENDNSKQTSQDTKGS---GAONSVPRNSGGHRKMSNAANGKNVNSSTTVVNARNASIE</qseq>
                       <hseq>GLAGAGKTTMVKEL--------------------IAELDEAKIID----------SSTDEDMLLCCKSNSAIASLMSACKFDEKSLMYNSGVFLTLNKGFAIPVIHNKSEITPVK-INYVVN-NLCKRVSGGLGNLKFLVVDEYTMAGCREMVFIDAILRIVKLRPDIPFGGVCVIFLGDNRQNSAVVEDNNSGVQFKKQNNIKQNTQDQKSVSEKANNAIEDSDKNVATADDQELE</hseq>
-                      <midline>              --------------------           ----------                                                            -      -                                                                                                                  </midline>
+                      <midline>G  G GK+ +  +L                    +   DE  I+D          S+  E  +   +    + S+ S    DE    Y   + +       I V+ NKS++   K ++Y    N+ K++     N  FL           E  +   + R+V+       GG     L +N  +    +D          N++ +N+   + +S  AN    +S   V  A +  +E</midline>
                     </Hsp>
                   </hsps>
                 </Hit>
@@ -138,17 +187,17 @@ Error: [psiblast] Error: Offset error at end of taxdb file.
                       <bit-score>1.50153</bit-score>
                       <score>4</score>
                       <evalue>4.94451</evalue>
-                      <identity>1</identity>
-                      <positive>1</positive>
+                      <identity>10</identity>
+                      <positive>15</positive>
                       <query-from>5</query-from>
                       <query-to>43</query-to>
                       <hit-from>648</hit-from>
                       <hit-to>685</hit-to>
                       <align-len>39</align-len>
                       <gaps>1</gaps>
-                      <qseq>---------------------------------------</qseq>
+                      <qseq>KSNIREYKLVVVGGGGVGKSALTIQLTQSHFVDEYDPTI</qseq>
                       <hseq>KKAVYDGLLTSEGMIHPGKS-FTNNIRNFEFKLQIDDTV</hseq>
-                      <midline>                    -                  </midline>
+                      <midline>K  + +  L   G    GKS  T  +    F  + D T+</midline>
                     </Hsp>
                   </hsps>
                 </Hit>
@@ -166,17 +215,17 @@ Error: [psiblast] Error: Offset error at end of taxdb file.
                       <bit-score>1.31259</bit-score>
                       <score>3</score>
                       <evalue>5.63635</evalue>
-                      <identity>2</identity>
-                      <positive>2</positive>
+                      <identity>4</identity>
+                      <positive>9</positive>
                       <query-from>17</query-from>
                       <query-to>36</query-to>
                       <hit-from>413</hit-from>
                       <hit-to>430</hit-to>
                       <align-len>20</align-len>
                       <gaps>2</gaps>
-                      <qseq>--------------------</qseq>
+                      <qseq>GGGGVGKSALTIQLTQSHFV</qseq>
                       <hseq>AWVSTGKT--TVDNCQKNYI</hseq>
-                      <midline>        --          </midline>
+                      <midline>     GK+  T+   Q +++</midline>
                     </Hsp>
                   </hsps>
                 </Hit>
@@ -194,17 +243,17 @@ Error: [psiblast] Error: Offset error at end of taxdb file.
                       <bit-score>1.15612</bit-score>
                       <score>2</score>
                       <evalue>6.28203</evalue>
-                      <identity>0</identity>
-                      <positive>0</positive>
+                      <identity>3</identity>
+                      <positive>4</positive>
                       <query-from>17</query-from>
                       <query-to>26</query-to>
                       <hit-from>98</hit-from>
                       <hit-to>107</hit-to>
                       <align-len>10</align-len>
                       <gaps>0</gaps>
-                      <qseq>----------</qseq>
+                      <qseq>GGGGVGKSAL</qseq>
                       <hseq>ASALSGKSGI</hseq>
-                      <midline>          </midline>
+                      <midline>     GKS +</midline>
                     </Hsp>
                   </hsps>
                 </Hit>
@@ -213,14 +262,14 @@ Error: [psiblast] Error: Offset error at end of taxdb file.
                 <Statistics>
                   <db-num>86</db-num>
                   <db-len>66738</db-len>
-                  <hsp-len>0</hsp-len>
-                  <eff-space>0</eff-space>
-                  <kappa>-1</kappa>
-                  <lambda>-1</lambda>
-                  <entropy>-1</entropy>
+                  <hsp-len>8</hsp-len>
+                  <eff-space>66050</eff-space>
+                  <kappa>0.047</kappa>
+                  <lambda>0.27</lambda>
+                  <entropy>1</entropy>
                 </Statistics>
               </stat>
-              <message>Query_1 empty first:  Query_1 empty first: Sequence contains no data </message>
+              <message>Query_2 q_o2 ras2 with O .. :  Query_2 q_o2 ras2 with O .. : One or more O characters replaced by X for alignment score calculations at positions 200 </message>
             </Search>
           </search>
         </Results>
@@ -259,9 +308,9 @@ Error: [psiblast] Error: Offset error at end of taxdb file.
         <Results>
           <search>
             <Search>
-              <query-id>Query_1</query-id>
-              <query-title>empty first</query-title>
-              <query-len>0</query-len>
+              <query-id>Query_2</query-id>
+              <query-title>q_o2 ras2 with O and a second P-loop</query-title>
+              <query-len>331</query-len>
               <hits>
                 <Hit>
                   <num>1</num>
@@ -277,17 +326,17 @@ Error: [psiblast] Error: Offset error at end of taxdb file.
                       <bit-score>8.80916</bit-score>
                       <score>28</score>
                       <evalue>0.0312108</evalue>
-                      <identity>1</identity>
-                      <positive>1</positive>
+                      <identity>18</identity>
+                      <positive>33</positive>
                       <query-from>221</query-from>
                       <query-to>299</query-to>
                       <hit-from>350</hit-from>
                       <hit-to>430</hit-to>
                       <align-len>82</align-len>
                       <gaps>4</gaps>
-                      <qseq>----------------------------------------------------------------------------------</qseq>
+                      <qseq>KNVNSSTTVVNARNASIES--KTGLAGNQATNGKTQTDRTNIDNS-TGQAGQANAQSANTVNNRGGGGVGKSVNNNSKAGQV</qseq>
                       <hseq>KEVNKSLTNTDNNQVDMQSLMMTVLSNKNKKRNNTFSKRGNSDQQPSSKKKKINSGTQVTIKN-AWVSTGKTTVDNCQKNYI</hseq>
-                      <midline>                                                               -                  </midline>
+                      <midline>K VN S T  +     ++S   T L+        T + R N D   + +  + N+ +  T+ N      GK+  +N +   +</midline>
                     </Hsp>
                   </hsps>
                 </Hit>
@@ -305,17 +354,17 @@ Error: [psiblast] Error: Offset error at end of taxdb file.
                       <bit-score>3.89073</bit-score>
                       <score>13</score>
                       <evalue>0.943846</evalue>
-                      <identity>0</identity>
-                      <positive>0</positive>
+                      <identity>6</identity>
+                      <positive>8</positive>
                       <query-from>278</query-from>
                       <query-to>293</query-to>
                       <hit-from>656</hit-from>
                       <hit-to>671</hit-to>
                       <align-len>16</align-len>
                       <gaps>0</gaps>
-                      <qseq>----------------</qseq>
+                      <qseq>VNNRGGGGVGKSVNNN</qseq>
                       <hseq>LTSEGMIHPGKSFTNN</hseq>
-                      <midline>                </midline>
+                      <midline>+ + G    GKS  NN</midline>
                     </Hsp>
                   </hsps>
                 </Hit>
@@ -333,17 +382,17 @@ Error: [psiblast] Error: Offset error at end of taxdb file.
                       <bit-score>3.59027</bit-score>
                       <score>12</score>
                       <evalue>1.16238</evalue>
-                      <identity>0</identity>
-                      <positive>0</positive>
+                      <identity>9</identity>
+                      <positive>14</positive>
                       <query-from>259</query-from>
                       <query-to>289</query-to>
                       <hit-from>74</hit-from>
                       <hit-to>105</hit-to>
                       <align-len>32</align-len>
                       <gaps>1</gaps>
-                      <qseq>--------------------------------</qseq>
+                      <qseq>NIDNSTG-QAGQANAQSANTVNNRGGGGVGKS</qseq>
                       <hseq>NLFNNIGFPAGLCGPFKRWSINFKASALSGKS</hseq>
-                      <midline>                                </midline>
+                      <midline>N+ N+ G  AG        ++N +     GKS</midline>
                     </Hsp>
                   </hsps>
                 </Hit>
@@ -361,34 +410,34 @@ Error: [psiblast] Error: Offset error at end of taxdb file.
                       <bit-score>2.19562</bit-score>
                       <score>7</score>
                       <evalue>3.05618</evalue>
-                      <identity>0</identity>
-                      <positive>0</positive>
+                      <identity>6</identity>
+                      <positive>12</positive>
                       <query-from>268</query-from>
                       <query-to>291</query-to>
                       <hit-from>816</hit-from>
                       <hit-to>839</hit-to>
                       <align-len>24</align-len>
                       <gaps>0</gaps>
-                      <qseq>------------------------</qseq>
+                      <qseq>GQANAQSANTVNNRGGGGVGKSVN</qseq>
                       <hseq>GRLFFKSSEWPNLSGEDNEGKTLH</hseq>
-                      <midline>                        </midline>
+                      <midline>G+   +S+   N  G    GK+++</midline>
                     </Hsp>
                     <Hsp>
                       <num>2</num>
                       <bit-score>1.50153</bit-score>
                       <score>4</score>
                       <evalue>4.94451</evalue>
-                      <identity>0</identity>
-                      <positive>0</positive>
+                      <identity>6</identity>
+                      <positive>9</positive>
                       <query-from>282</query-from>
                       <query-to>303</query-to>
                       <hit-from>113</hit-from>
                       <hit-to>134</hit-to>
                       <align-len>22</align-len>
                       <gaps>0</gaps>
-                      <qseq>----------------------</qseq>
+                      <qseq>GGGGVGKSVNNNSKAGQVSNAK</qseq>
                       <hseq>GLAGAGKTTMVKELIAELDEAK</hseq>
-                      <midline>                      </midline>
+                      <midline>G  G GK+        ++  AK</midline>
                     </Hsp>
                   </hsps>
                 </Hit>
@@ -406,17 +455,17 @@ Error: [psiblast] Error: Offset error at end of taxdb file.
                       <bit-score>1.0447</bit-score>
                       <score>1</score>
                       <evalue>6.78644</evalue>
-                      <identity>0</identity>
-                      <positive>0</positive>
+                      <identity>3</identity>
+                      <positive>4</positive>
                       <query-from>282</query-from>
                       <query-to>290</query-to>
                       <hit-from>103</hit-from>
                       <hit-to>111</hit-to>
                       <align-len>9</align-len>
                       <gaps>0</gaps>
-                      <qseq>---------</qseq>
+                      <qseq>GGGGVGKSV</qseq>
                       <hseq>APNLKGKSL</hseq>
-                      <midline>         </midline>
+                      <midline>     GKS+</midline>
                     </Hsp>
                   </hsps>
                 </Hit>
@@ -425,14 +474,13 @@ Error: [psiblast] Error: Offset error at end of taxdb file.
                 <Statistics>
                   <db-num>86</db-num>
                   <db-len>66738</db-len>
-                  <hsp-len>0</hsp-len>
-                  <eff-space>0</eff-space>
-                  <kappa>-1</kappa>
-                  <lambda>-1</lambda>
-                  <entropy>-1</entropy>
+                  <hsp-len>8</hsp-len>
+                  <eff-space>66050</eff-space>
+                  <kappa>0.047</kappa>
+                  <lambda>0.27</lambda>
+                  <entropy>1</entropy>
                 </Statistics>
               </stat>
-              <message>Query_2 q_o2 ras2 with O .. :  Query_2 q_o2 ras2 with O .. : One or more O characters replaced by X for alignment score calculations at positions 200 </message>
             </Search>
           </search>
         </Results>

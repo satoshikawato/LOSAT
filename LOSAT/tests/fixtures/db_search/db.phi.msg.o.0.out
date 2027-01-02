@@ -37,6 +37,26 @@ Lambda      K        H
    -1.00    -1.00    -1.00 
 
 Effective search space used: 0
+Results from round 1
+
+
+Query= o
+
+Length=142
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 0
 
 
   Database: tfp

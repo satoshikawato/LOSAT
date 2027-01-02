@@ -118,7 +118,6 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
         span.clone(),
         (records(&queries), &no_skipped),
         true,
-        (OfSeveral::FirstAdded, NoteTo::Notes),
     )
     .unwrap();
     assert!(seen.describes_any());
@@ -130,22 +129,19 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
     assert!(!seen.numbered_from(0).any());
     assert!(seen.described_query(1, 4).is_none());
     assert!(seen.of(0, 4).is_none());
-    // Several queries hold the display id (item b5-2 of line RG-KB, probe `m53/b5` sevd): the
-    // first record added, as NCBI's scope finds it (the description writes its title).
+    // Several searched queries hold the display id: none is noted.
     let several = subject("gi|780|lcl|qd2");
-    seen.note_described(
-        (0, 5),
-        (&several, several.reported_keys()),
-        span.clone(),
-        (records(&queries), &no_skipped),
-        true,
-        (OfSeveral::FirstAdded, NoteTo::Notes),
-    )
-    .unwrap();
     assert_eq!(
-        seen.described_query(0, 5).map(FoundBioseq::length),
-        Some(90)
+        seen.note_described(
+            (0, 5),
+            (&several, several.reported_keys()),
+            span.clone(),
+            (records(&queries), &no_skipped),
+            true,
+        ),
+        Err(NotNoted::NoHolder)
     );
+    assert!(seen.described_query(0, 5).is_none());
     // The display id is the Seq-align id: no second lookup.
     let own = subject("lcl|qd1");
     assert!(own.display_other_id().is_none());
@@ -156,7 +152,6 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
             span.clone(),
             (records(&queries), &no_skipped),
             true,
-            (OfSeveral::FirstAdded, NoteTo::Notes),
         )
         .is_err());
     // Found by its Seq-align id first: the pair is the found query's, not a description's.
@@ -177,7 +172,6 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
             span,
             (records(&queries), &no_skipped),
             true,
-            (OfSeveral::FirstAdded, NoteTo::Notes),
         )
         .is_err());
     assert!(seen.described_query(0, 7).is_none());
@@ -230,7 +224,6 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
         span.clone(),
         (records(&queries), &skipped),
         false,
-        (OfSeveral::FirstAdded, NoteTo::Notes),
     )
     .unwrap();
     let found = seen.described_query(0, 4).unwrap();
@@ -244,7 +237,6 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
         span.clone(),
         (records(&queries), &skipped),
         false,
-        (OfSeveral::FirstAdded, NoteTo::Notes),
     )
     .unwrap();
     assert!(std::ptr::eq(
@@ -259,7 +251,6 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
         span.clone(),
         (records(&queries), &skipped),
         false,
-        (OfSeveral::FirstAdded, NoteTo::Notes),
     )
     .unwrap();
     assert_eq!(
@@ -275,7 +266,6 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
             span.clone(),
             (records(&queries), &no_skipped),
             false,
-            (OfSeveral::FirstAdded, NoteTo::Notes),
         ),
         Err(NotNoted::NoHolder)
     );
@@ -286,7 +276,6 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
             (1..usize::MAX, 0..usize::MAX),
             (records(&queries), &skipped),
             false,
-            (OfSeveral::FirstAdded, NoteTo::Notes),
         ),
         Err(NotNoted::NoHolder)
     );
@@ -333,7 +322,6 @@ fn a_repeated_display_id_names_the_first_record_of_the_input_skipped_or_searched
             (0..usize::MAX, 0..usize::MAX),
             (records(&queries), &skipped_after(after, covers)),
             false,
-            (OfSeveral::FirstAdded, NoteTo::Notes),
         )
         .map(|()| seen.described_query(0, 4).map(FoundBioseq::length))
     };
@@ -345,7 +333,7 @@ fn a_repeated_display_id_names_the_first_record_of_the_input_skipped_or_searched
     assert_eq!(described(1, 0), Err(NotNoted::NoHolder));
 }
 
-/// A `-subject` record's description line (`OfSeveral::Refused`) names the record that NCBI's
+/// A `-subject` record's description line names the record that NCBI's
 /// scope finds by the record's display id among the searched queries and those that `-query_loc`
 /// skips: a skipped record with the id itself before a searched query with a version of it, the
 /// first of the input where both hold the id itself, and none where several searched queries hold
@@ -391,7 +379,6 @@ fn a_subject_record_named_by_a_skipped_record_is_refused_where_the_batches_find_
             (0..usize::MAX, 0..usize::MAX),
             (records(&queries[..covers]), &skipped),
             false,
-            (OfSeveral::Refused, NoteTo::Notes),
         )
         .map(|()| seen.described_query(query, 4).map(FoundBioseq::length))
     };
@@ -489,7 +476,6 @@ fn a_display_id_of_one_searched_query_past_the_skipped_records_held_is_no_holder
             (0..usize::MAX, 0..usize::MAX),
             (records(&queries), &skipped(covers)),
             false,
-            (OfSeveral::FirstAdded, NoteTo::Notes),
         )
         .map(|()| seen.described_query(0, 4).map(FoundBioseq::length))
     };
@@ -503,7 +489,6 @@ fn a_display_id_of_one_searched_query_past_the_skipped_records_held_is_no_holder
         (0..usize::MAX, 0..usize::MAX),
         (records(&queries), &no_skipped),
         false,
-        (OfSeveral::FirstAdded, NoteTo::Notes),
     )
     .unwrap();
     assert_eq!(
@@ -585,7 +570,6 @@ fn a_run_that_skips_no_record_bounds_no_searched_query_of_a_span() {
             (0..usize::MAX, 0..usize::MAX),
             (records(&queries), &skipped(run_skipped)),
             false,
-            (OfSeveral::FirstAdded, NoteTo::Notes),
         )
         .map(|()| seen.described_query(1, 4).map(FoundBioseq::length))
     };
@@ -682,8 +666,7 @@ fn keeps_the_refusal_where_the_holder_is_not_determined() {
     ];
     let key = keys("gb|AAQ00001.1|");
     let mut seen = FoundShown::default();
-    // Two queries of the span hold the id (a query file that repeats it; item b5-2 of line
-    // RG-KB): the first added, as NCBI's scope finds it.
+    // Two searched queries of the span hold the id (a query file that repeats it).
     assert_eq!(
         seen.note(
             1,
@@ -694,14 +677,10 @@ fn keeps_the_refusal_where_the_holder_is_not_determined() {
             records(&twice),
             true
         ),
-        Ok(())
+        Err(NotNoted::NoHolder)
     );
-    assert_eq!(seen.of(1, 1).map(FoundBioseq::length), Some(10));
-    // Two queries that the id matches weakly, neither better (neither holds its own handle, both
-    // of its version): NCBI's set walks the packed `gb|AB000011.1|` before the named one, which it
-    // takes last, in either order of the records (decision KB-60-FOLD of line RG-KB item b5-2:
-    // `QueryIndex::first_added` asks the one owner of that walk, `weak_match_choice_of`; before
-    // the fold no handle better than every other left the holder open, `NoHolder`).
+    assert!(seen.is_empty());
+    // Two searched queries that the id matches weakly, in either order of the records.
     let other = id("gb|AB000011.1|OTHER");
     let other_keys = crate::seqid::relation::ReportedKeys::of(&other, None);
     for alike in [
@@ -725,10 +704,9 @@ fn keeps_the_refusal_where_the_holder_is_not_determined() {
                 records(&alike),
                 true
             ),
-            Ok(())
+            Err(NotNoted::NoHolder)
         );
-        // The named record's length.
-        assert_eq!(seen.of(0, 1).map(FoundBioseq::length), Some(10));
+        assert!(seen.is_empty());
     }
     // The caller does not have every query of the span.
     let once = [(believed("gb|AAQ00001.1|"), &b"one"[..], 10)];
@@ -796,141 +774,6 @@ fn a_query_found_weakly_is_noted_when_pair_rule_holds() {
     assert_eq!(seen.of(0, 1).map(FoundBioseq::length), Some(10));
     assert_eq!(note(&mut seen, "gb|AAQ00001.1|"), Ok(()));
     assert_eq!(seen.of(0, 1).map(FoundBioseq::length), Some(10));
-}
-
-// Review 1 of line XT item X7-2a-1, S3 and N3; updated by line RG item X7-2b (decision XT-X7-2b-2):
-// `check` notes a subject whose Seq-align id is a query's own or weakly matched where NCBI's pair
-// rule holds (`gb|AAQ00001|` for `gb|AAQ00001.1|`). NCBI's scope does not find
-// `sp|P0C000|NAMEA_HUMAN` for `gb||NAMEA_HUMAN` (no refusal); the refused weak finds are
-// `gb|AAQ00002|` (it matches several queries) and `pir|AB12|` (it packs), in the words of how the
-// scope finds them (decision XT-X7-2a1-2).
-#[test]
-fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
-    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
-    use crate::seqid::relation::Found;
-    let fasta: &[u8] =
-        b">gb|AAQ00001.1| one\nMKV\n>gb|AAQ00002.1| two\nMKV\n>gb|AAQ00002.2| three\nMKV\n>gb||NAMEA_HUMAN four\nMKV\n>pir||AB12 five\nMKV\n";
-    let input = {
-        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
-        let mut source = FastaInputSource::from_bytes(fasta, config);
-        read_all(&mut source, &mut |_| Ok(())).unwrap()
-    };
-    let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
-    scopes.add_batch(&input, &[false; 5], 0).unwrap();
-    let queries = [
-        (believed("gb|AAQ00001.1|"), &b"one"[..], 3),
-        (believed("gb|AAQ00002.1|"), &b"two"[..], 3),
-        (believed("gb|AAQ00002.2|"), &b"three"[..], 4),
-        (believed("gb||NAMEA_HUMAN"), &b"four"[..], 3),
-        (believed("pir||AB12"), &b"five"[..], 3),
-    ];
-    let record = records(&queries);
-    let run = SeenRun {
-        can_show: true,
-        known: 0..usize::MAX,
-        record: &record,
-        skipped: &no_skipped,
-        protein: true,
-        writers: None,
-        shown: Default::default(),
-        taxdb: false,
-        loads_found: false,
-        load_texts: false,
-        found: NOT_COMPARED,
-        other_batches: None,
-    };
-    let hsps = ReportedHsps {
-        num_ident: 1,
-        ranges: &Vec::new,
-        minus: false,
-    };
-    let oid = || crate::seqdb::Oid::of_unrestricted(5);
-    let mut seen = FoundShown::default();
-    let mut checked = |id: &str| {
-        let subject = db_record(&[(id, "subject", None)]);
-        check(
-            &mut seen,
-            &subject,
-            Named::Database(&oid),
-            (0, 1),
-            &hsps,
-            &BatchQueries::Shown(&scopes),
-            &run,
-            "BLASTP",
-        )
-        .map_err(|refusal| refusal.to_string())
-    };
-    let refusal = checked("pir|AB12|").unwrap_err();
-    assert!(refusal.contains("can match weakly"), "{refusal}");
-    // NCBI's scope does not find `gb||NAMEA_HUMAN` for a name with a release (`sp|` sets one;
-    // NCBI 2.17.0 psiblast on the fixture `xt/x7/x72a/b1row` loads that subject; decision
-    // XT-X7-2a1-11): no refusal.
-    assert_eq!(checked("sp|P0C000|NAMEA_HUMAN"), Ok(()));
-    assert_eq!(checked("gb|AAQ00007.1|NAMEA_HUMAN"), Ok(()));
-    assert_eq!(checked("gb|AAQ00001|"), Ok(()));
-    assert_eq!(checked("gb|AAQ00001.1|"), Ok(()));
-    assert_eq!(seen.of(0, 1).map(FoundBioseq::length), Some(3));
-    // Two versions that the id matches weakly (`Found::Several`; item b5-2 of line RG-KB): the
-    // scope finds the later version's record (`QueryIndex::first_added`, the better weak
-    // handle), which the reports write.
-    let mut versions = FoundShown::default();
-    check(
-        &mut versions,
-        &db_record(&[("gb|AAQ00002|", "subject", None)]),
-        Named::Database(&oid),
-        (0, 1),
-        &hsps,
-        &BatchQueries::Shown(&scopes),
-        &run,
-        "BLASTP",
-    )
-    .unwrap();
-    assert_eq!(versions.of(0, 1).map(FoundBioseq::length), Some(4));
-    // The words of several queries found by the id itself and found weakly.
-    let subject = db_record(&[("gb|AAQ00002|", "subject", None)]);
-    let words = |found| {
-        crate::algorithm::common::database::refuse_id_of_a_query(
-            &subject, oid, found, "BLASTP", None,
-        )
-        .unwrap_err()
-        .to_string()
-    };
-    let own = words(Some(Found::Several { weak: false }));
-    assert!(own.contains("has the Seq-id of"), "{own}");
-    let weak = words(Some(Found::Several { weak: true }));
-    assert!(weak.contains("can match weakly"), "{weak}");
-    // Review 2 of line XT item X7-2a-1, N3: the scope answers whether NCBI's scope finds a query
-    // by the id itself, `note` which query of the span that the caller has holds it. A weak find
-    // of the scope stays refused though a query that the scope does not hold (yet: a later
-    // batch's) has the id itself.
-    let later = [
-        (believed("gb|AAQ00001.1|"), &b"four"[..], 3),
-        (believed("gb|AAQ00001|"), &b"five"[..], 3),
-    ];
-    let later_record = records(&later);
-    let mut scope = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
-    scope.add_batch(&input[..1], &[false; 1], 0).unwrap();
-    let subject = db_record(&[("gb|AAQ00001|", "subject", None)]);
-    let refusal = check(
-        &mut FoundShown::default(),
-        &subject,
-        Named::Database(&oid),
-        (0, 1),
-        &hsps,
-        &BatchQueries::Shown(&scope),
-        &SeenRun {
-            record: &later_record,
-            skipped: &no_skipped,
-            other_batches: None,
-            shown: Default::default(),
-            ..run
-        },
-        "BLASTP",
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(refusal.contains("can match weakly"), "{refusal}");
 }
 
 #[test]
@@ -1047,7 +890,6 @@ fn finds_any_query_that_the_scope_gives_for_a_sequence() {
     let queries = [(believed("pdb|1AB1|A"), &b"q"[..], 46)];
     let mut seen = FoundShown::default();
     assert!(!seen.finds(3));
-    assert!(!seen.numbered_from(0).finds(3));
     seen.note(
         0,
         3,
@@ -1060,9 +902,6 @@ fn finds_any_query_that_the_scope_gives_for_a_sequence() {
     .unwrap();
     assert!(seen.finds(3));
     assert!(!seen.finds(4));
-    // Any query of the run: the view's numbering does not matter.
-    assert!(seen.numbered_from(1).finds(3));
-    assert!(!FoundFrom::default().finds(3));
     // A batch's queries: those of the range alone, in the view's numbering.
     assert!(seen.finds_in(0..1, 3));
     assert!(!seen.finds_in(1..4, 3));
@@ -1073,11 +912,23 @@ fn finds_any_query_that_the_scope_gives_for_a_sequence() {
     assert!(!FoundFrom::default().narrow(0..usize::MAX).finds_in_batch(3));
     assert!(!seen.numbered_from(0).narrow(0..0).finds_in_batch(3));
     // Duplicate and multi-query finds for the same ordinal (`FoundQueries::One` -> `Many`).
-    seen.note_generated((0, 3), None, false);
+    let note_again = |seen: &mut FoundShown, query| {
+        seen.note(
+            query,
+            3,
+            (&keys("pdb|1AB1|A"), &id("pdb|1AB1|A")),
+            0..1,
+            0..1,
+            records(&queries),
+            true,
+        )
+        .unwrap();
+    };
+    note_again(&mut seen, 0);
     assert!(seen.finds_in(0..1, 3));
     assert!(!seen.finds_in(1..4, 3));
-    seen.note_generated((3, 3), None, false);
-    seen.note_generated((7, 3), None, false);
+    note_again(&mut seen, 3);
+    note_again(&mut seen, 7);
     assert!(seen.finds_in(0..1, 3));
     assert!(!seen.finds_in(1..3, 3));
     assert!(seen.finds_in(3..4, 3));
@@ -1093,263 +944,38 @@ fn subject(text: &str) -> ParsedSubject {
     ParsedSubject::of_record(&believed(text), b"db sequence")
 }
 
-// Line RG item X7-1 (probes `x71/probe2`, 2026-11-27): what each report does with a sequence that
-// NCBI's scope finds by a generated id, and `generated_number`.
+// The reports that show a sequence found by its own id (`shows_shown`): a table of ids with the
+// Seq-annots (KB-12's substitution of a `-parse_deflines` id), BLASTN's SAM (line RG item X7-2b,
+// `writes_one`) and its pairwise report (X7-3 slice b-3, `finds_of`).
 #[test]
-fn a_generated_id_is_refused_where_a_report_differs() {
+fn an_own_id_find_is_shown_by_id_tables_sam_and_the_pairwise_report() {
     use crate::blastinput::app::Program;
-    let spec = |text: &str, kind| {
-        let choice = crate::blastinput::app::parse_formatting_string(text).unwrap();
-        crate::report::tabular::TabularSpec::of_app(
-            crate::blastinput::app::ReportFormat::from_number(choice.number).unwrap(),
-            &choice,
-            kind,
-        )
-        .expect("a field list")
+    let choice =
+        crate::blastinput::app::parse_formatting_string("6 qseqid sseqid sacc evalue").unwrap();
+    let ids = crate::report::tabular::TabularSpec::of_app(
+        crate::blastinput::app::ReportFormat::from_number(choice.number).unwrap(),
+        &choice,
+        crate::report::archive::options::RequestKind::Blastn,
+    )
+    .expect("a field list");
+    let sam = FoundWriter::Sam {
+        target_letters: false,
     };
-    fn writers(program: Program, writers: Vec<FoundWriter<'_>>) -> FoundWriters<'_> {
-        FoundWriters {
-            program,
+    for writers in [
+        vec![FoundWriter::Table(Some(&ids)), FoundWriter::Annots],
+        vec![sam],
+        vec![FoundWriter::Pairwise],
+    ] {
+        let writers = FoundWriters {
+            program: Program::Blastn,
             writers,
             search_reads: SearchReads::None,
             finds: WrittenFinds::All,
             alone: false,
             split: false,
-        }
-    }
-    let found = subject("lcl|Query_1");
-    let differs = FoundMatch::default;
-    let effect = |program, writer| {
-        writers(program, vec![writer]).generated_effect(&found, 1, (false, true, false), &differs)
-    };
-    let same = || FoundMatch {
-        length: true,
-        aligned: true,
-        unstraddled: true,
-    };
-    let aligned = || FoundMatch {
-        length: false,
-        aligned: true,
-        unstraddled: true,
-    };
-    let sam = |target_letters, found: &dyn Fn() -> FoundMatch| {
-        writers(Program::Blastn, vec![FoundWriter::Sam { target_letters }]).generated_effect(
-            &subject("lcl|Query_1"),
-            1,
-            (false, true, false),
-            found,
-        )
-    };
-    // SAM reads the found query's length (the target's hard clip, `@SQ LN:` with `SR`) and with
-    // `SQ` without `SR` its letters over the HSP (`bn.tail.f17`, `bn.sub.f17SQ` of `x71/fix2/ev2`).
-    assert_eq!(sam(false, &same), None);
-    assert_eq!(sam(true, &same), None);
-    assert_eq!(sam(false, &aligned), Some(SAM_EFFECT));
-    assert_eq!(
-        sam(false, &|| FoundMatch {
-            length: true,
-            aligned: false,
-            unstraddled: true,
-        }),
-        None
-    );
-    assert_eq!(
-        sam(true, &|| FoundMatch {
-            length: true,
-            aligned: false,
-            unstraddled: true,
-        }),
-        Some(SAM_EFFECT)
-    );
-    // Outfmt 0 to 5 and 13 to 16 show the query's title and letters (`bp.qid.f0`, `.f5`).
-    for program in [Program::Blastp, Program::Blastn, Program::Tblastx] {
-        assert_eq!(
-            effect(program, FoundWriter::Pairwise),
-            Some(PAIRWISE_EFFECT)
-        );
-        assert_eq!(
-            effect(program, FoundWriter::Anchored),
-            Some(QUERY_ANCHORED_EFFECT)
-        );
-        assert_eq!(effect(program, FoundWriter::Structured), Some(XML_EFFECT));
-        // The Seq-annots and the archive write the Seq-align id (`bp.qid.f8`).
-        assert_eq!(effect(program, FoundWriter::Annots), None);
-        // No taxid: the organism report is NCBI's (`tx.bp.qid.f18` without a taxonomy database).
-        assert_eq!(effect(program, FoundWriter::TaxReport), None);
-    }
-    // The default fields: BLASTN's read nothing of the found query (`bn.qid.f6`); `pident` does
-    // elsewhere (`bp.qid.f6`); BLASTX's alignment block throws (`bx.qid.f6`).
-    assert_eq!(effect(Program::Blastn, FoundWriter::Table(None)), None);
-    assert_eq!(
-        effect(Program::Blastp, FoundWriter::Table(None)),
-        Some(TABLE_EFFECT)
-    );
-    assert_eq!(
-        effect(Program::Blastx, FoundWriter::Table(None)),
-        Some(TABLE_EFFECT)
-    );
-    // A found query with the sequence's letters over the HSP: the default fields are NCBI's
-    // (`bp.tail.f6` of `x71/fix2/ev2`), not BLASTX's.
-    let table = |program, found: &dyn Fn() -> FoundMatch| {
-        writers(program, vec![FoundWriter::Table(None)]).generated_effect(
-            &subject("lcl|Query_1"),
-            1,
-            (false, true, false),
-            found,
-        )
-    };
-    assert_eq!(table(Program::Blastp, &aligned), None);
-    assert_eq!(table(Program::Tblastx, &aligned), None);
-    assert_eq!(table(Program::Blastx, &same), Some(TABLE_EFFECT));
-    let kind = crate::report::archive::options::RequestKind::Blastn;
-    let ids = spec("6 qseqid sseqid sacc evalue", kind);
-    let titled = spec("6 qseqid sseqid stitle", kind);
-    assert_eq!(
-        effect(Program::Blastn, FoundWriter::Table(Some(&ids))),
-        None
-    );
-    assert_eq!(
-        effect(Program::Blastn, FoundWriter::Table(Some(&titled))),
-        Some(TABLE_EFFECT)
-    );
-    // `sallgi` of a sequence of two lines is `0;0`, the found query's `0` (NCBI 2.17.0's TBLASTN
-    // and BLASTX write that); of one line both are `0`.
-    let two_lines = db_record(&[
-        ("lcl|Query_1", "first line", None),
-        ("lcl|other", "second line", None),
-    ]);
-    let sallgi = spec("6 qseqid sallgi", kind);
-    let of_lines = |sequence: &ParsedSubject| {
-        let writers = writers(Program::Tblastn, vec![FoundWriter::Table(Some(&sallgi))]);
-        writers.generated_effect(sequence, 1, (false, true, false), &same)
-    };
-    assert_eq!(of_lines(&two_lines), Some(TABLE_EFFECT));
-    assert_eq!(of_lines(&found), None);
-    // A generated id in another letter case (`lcl|query_1`): the found query's id is `Query_1`,
-    // which the default fields' `saccver`, `sseqid`, `sacc` and `saccver` show (review 2 of X7-1,
-    // B1: `bn.case.f6`, `bp.case.f6id`); its letters do not change that.
-    let case = |program, writer: FoundWriter<'_>, found: &dyn Fn() -> FoundMatch| {
-        writers(program, vec![writer]).generated_effect(
-            &subject("lcl|query_1"),
-            1,
-            (false, false, false),
-            found,
-        )
-    };
-    for program in [Program::Blastn, Program::Blastp, Program::Tblastx] {
-        assert_eq!(
-            case(program, FoundWriter::Table(None), &same),
-            Some(TABLE_EFFECT)
-        );
-        assert_eq!(
-            case(program, FoundWriter::Table(Some(&ids)), &same),
-            Some(TABLE_EFFECT)
-        );
-        // The Seq-annots write the Seq-align id.
-        assert_eq!(case(program, FoundWriter::Annots, &same), None);
-    }
-    let length = spec("6 qseqid slen evalue", kind);
-    assert_eq!(
-        case(Program::Blastn, FoundWriter::Table(Some(&length)), &same),
-        None
-    );
-    // TBLASTN's `sstrand`: `N/A` for the protein query that NCBI finds (B2, `tn.sstrand`), in any
-    // case of the id; its other fields of the default form are refused as before.
-    let tn_kind = crate::report::archive::options::RequestKind::Tblastn;
-    let strand = spec("6 qseqid sseqid sstrand sstart send", tn_kind);
-    let starts = spec("6 qseqid sseqid sstart send", tn_kind);
-    assert_eq!(
-        effect(Program::Tblastn, FoundWriter::Table(Some(&strand))),
-        Some(TABLE_EFFECT)
-    );
-    assert_eq!(
-        effect(Program::Tblastn, FoundWriter::Table(Some(&starts))),
-        None
-    );
-    assert_eq!(
-        effect(Program::Tblastx, FoundWriter::Table(Some(&strand))),
-        None
-    );
-    // The subject frames: a plus-strand frame reads only the HSP's start, a minus-strand one the
-    // found query's length (`GetFrame`), where the alignment block opens (`tn.n_exact.f6frame`).
-    let frame = |program, kind, minus, compared: &dyn Fn() -> FoundMatch| {
-        writers(
-            program,
-            vec![FoundWriter::Table(Some(&spec(
-                "6 qseqid sseqid sstart sframe",
-                kind,
-            )))],
-        )
-        .generated_effect(&found, 5, (false, true, minus), compared)
-    };
-    // Without a field that opens the block NCBI writes `0` (`tn.n_exact.f6frame`).
-    let closed = spec("6 qseqid sseqid sframe frames", tn_kind);
-    assert_eq!(
-        writers(Program::Tblastn, vec![FoundWriter::Table(Some(&closed))]).generated_effect(
-            &found,
-            5,
-            (false, true, true),
-            &differs
-        ),
-        None
-    );
-    let tx_kind = crate::report::archive::options::RequestKind::Tblastx;
-    assert_eq!(frame(Program::Tblastn, tn_kind, false, &differs), None);
-    assert_eq!(
-        frame(Program::Tblastn, tn_kind, true, &differs),
-        Some(TABLE_EFFECT)
-    );
-    assert_eq!(frame(Program::Tblastx, tx_kind, false, &differs), None);
-    assert_eq!(
-        frame(Program::Tblastx, tx_kind, true, &differs),
-        Some(TABLE_EFFECT)
-    );
-    assert_eq!(frame(Program::Tblastx, tx_kind, true, &same), None);
-    // The first report that differs names the effect.
-    let both = writers(
-        Program::Blastp,
-        vec![FoundWriter::Annots, FoundWriter::Structured],
-    );
-    assert_eq!(
-        both.generated_effect(&found, 1, (false, true, false), &differs),
-        Some(XML_EFFECT)
-    );
-    // The Seq-annots and the archive write the Seq-align id alone, whatever the found query's
-    // letters, also in psiblast's and deltablast's rounds that make a PSSM, which reads the found
-    // query's letters as NCBI's (line RG-XT item X7-2d, `it2.ps.qid`; `search_reads` is read by
-    // the walk that notes each scope apart alone).
-    for search_reads in [
-        SearchReads::None,
-        SearchReads::Psiblast,
-        SearchReads::Deltablast,
-    ] {
-        let rounds = FoundWriters {
-            search_reads,
-            ..writers(Program::Blastp, vec![FoundWriter::Annots])
         };
-        assert_eq!(
-            rounds.generated_effect(&found, 1, (false, true, false), &differs),
-            None,
-            "{search_reads:?}"
-        );
-        assert!(rounds.shows_shown(), "{search_reads:?}");
+        assert!(writers.shows_shown(), "{writers:?}");
     }
-    // KB-12's substitution of a `-parse_deflines` id: the tables of ids and the Seq-annots.
-    assert!(writers(
-        Program::Blastn,
-        vec![FoundWriter::Table(Some(&ids)), FoundWriter::Annots]
-    )
-    .shows_shown());
-    // BLASTN's SAM writes the found query (line RG item X7-2b, `writes_found`), and so does its
-    // pairwise report (X7-3 slice b-3, `finds_of`).
-    assert!(writers(
-        Program::Blastn,
-        vec![FoundWriter::Sam {
-            target_letters: false
-        }]
-    )
-    .shows_shown());
-    assert!(writers(Program::Blastn, vec![FoundWriter::Pairwise]).shows_shown());
 }
 
 // Line RG item X7-3 (RG-XT's Q-XT2): the pairwise report (outfmt 0, with `-html` and `-show_gis`)
@@ -1373,8 +999,7 @@ fn the_pairwise_report_writes_blastp_finds() {
     let blastp = pairwise(Program::Blastp, WrittenFinds::All);
     assert_eq!(blastp.finds_of(&FoundWriter::Pairwise), WrittenFinds::All);
     assert!(blastp.shows_shown());
-    // Generated-id finds keep `PAIRWISE_EFFECT` (`writes_found`).
-    assert!(!blastp.writes_found());
+    assert!(!blastp.writes_one(&FoundWriter::Pairwise));
     for finds in [WrittenFinds::WithoutRows, WrittenFinds::Refused] {
         let narrower = pairwise(Program::Blastp, finds);
         assert_eq!(narrower.finds_of(&FoundWriter::Pairwise), finds);
@@ -1421,7 +1046,7 @@ fn the_pairwise_report_writes_blastp_finds() {
 // Bioseq (`blastp::blast_engine::anchored::AnchoredSequences`,
 // `blastn::anchored::AnchoredSequences`), and their description tables, which are the pairwise
 // report's, the titles that display ids name, as every program's (PR-D); PHI-BLAST's narrower
-// rule and generated-id finds keep LOSAT's refusal.
+// rule keeps LOSAT's refusal.
 #[test]
 fn a_blastp_anchored_report_writes_finds() {
     use crate::blastinput::app::Program;
@@ -1449,8 +1074,7 @@ fn a_blastp_anchored_report_writes_finds() {
         );
         assert!(writes.shows_shown(), "{program:?}");
         assert!(writes.describes_found(), "{program:?}");
-        // Generated-id finds keep `QUERY_ANCHORED_EFFECT` (`writes_found`).
-        assert!(!writes.writes_found(), "{program:?}");
+        assert!(!writes.writes_one(&FoundWriter::Anchored), "{program:?}");
     }
     // PHI-BLAST (`WithoutRows`) and the narrower rules keep the refusal.
     for finds in [WrittenFinds::WithoutRows, WrittenFinds::Refused] {
@@ -1480,8 +1104,7 @@ fn the_pairwise_report_writes_blastn_finds() {
     assert_eq!(blastn.finds_of(&FoundWriter::Pairwise), WrittenFinds::All);
     assert!(blastn.shows_shown());
     assert!(blastn.describes_found());
-    // Generated-id finds keep `PAIRWISE_EFFECT` (`writes_found`).
-    assert!(!blastn.writes_found());
+    assert!(!blastn.writes_one(&FoundWriter::Pairwise));
     assert_eq!(blastn.finds_of(&FoundWriter::Anchored), WrittenFinds::All);
     assert!(pairwise(vec![FoundWriter::Pairwise, FoundWriter::Anchored]).shows_shown());
     assert_eq!(
@@ -1492,8 +1115,7 @@ fn the_pairwise_report_writes_blastn_finds() {
     // Line RG item X7-2h: `[0, 5]` of BLASTN shows the find as each format alone does (the pairwise
     // report, `db.x73.bn.own_lcl.mp1d.f0g`, the structured report, `db.x76.blastn.short.f5`).
     assert!(run.shows_shown());
-    // The pairwise writer's description lines still read the described titles; the structured
-    // writer refuses them on its own (`refuse_display_id_of_a_query`).
+    // The pairwise writer's description lines still read the described titles.
     assert!(run.describes_found());
 
     let queries = [(believed("lcl|kcd8"), &b"q disp pos1"[..], 360)];
@@ -1507,7 +1129,6 @@ fn the_pairwise_report_writes_blastn_finds() {
         span,
         (records(&queries), &no_skipped),
         false,
-        (OfSeveral::FirstAdded, NoteTo::Notes),
     )
     .unwrap();
     assert!(seen.is_empty());
@@ -1536,28 +1157,6 @@ fn a_generated_number_is_a_local_query_id_in_any_case() {
     assert_eq!(number("ref|NP_1.1|"), None);
 }
 
-#[test]
-fn the_generated_ids_of_a_batch_find_a_local_id_of_its_queries() {
-    use crate::blastinput::query_batch::{index_of_generated_ids, GeneratedQueries};
-    let make = || index_of_generated_ids(["Query_1", "Query_2"]);
-    let batch = GeneratedQueries::new(&make, None, 0..2);
-    assert!(batch.found(&subject("lcl|Query_2")).is_some());
-    assert!(batch.found(&subject("lcl|query_1")).is_some());
-    assert!(batch.found(&subject("lcl|Query_3")).is_none());
-    assert!(batch.found(&subject("gi|5|ref|NP_1.1|")).is_none());
-    // Outfmt 5 with records not read yet: their numbers (`b1.bp.q2x.f5`).
-    let kept = GeneratedQueries::new(&make, Some(3..5), 0..2);
-    assert!(kept.found(&subject("lcl|Query_4")).is_some());
-    assert!(kept.found(&subject("lcl|Query_5")).is_none());
-    // The found query's own spelling (review 2 of X7-1, B1): the reports show `Query_1` for a
-    // sequence `lcl|query_1`.
-    assert!(batch.spells(&subject("lcl|Query_2")));
-    assert!(!batch.spells(&subject("lcl|query_1")));
-    assert!(!batch.spells(&subject("lcl|QUERY_2")));
-    assert!(kept.spells(&subject("lcl|Query_4")));
-    assert!(!kept.spells(&subject("lcl|query_4")));
-}
-
 /// A database record of the lines `lines` (ids in FASTA form, title, taxid).
 fn db_record(lines: &[(&str, &str, Option<i32>)]) -> ParsedSubject {
     let deflines = lines
@@ -1576,461 +1175,8 @@ fn db_record(lines: &[(&str, &str, Option<i32>)]) -> ParsedSubject {
     .unwrap()
 }
 
-// Line DBID hr-2a, review 3 of phase B, M1: the holder's record (`zQgn4`'s `lcl|hx7 ^A
-// lcl|Query_2`, read by its second line) in the place of the subject's own (`pQgn4`'s
-// `lcl|Query_2`), for a subject that one reporting query's scope finds by a generated id and
-// another's does not: written where every report writes the two alike (rows
-// `db.hr2.{bn,mb,bp}.gmi3.*`), refused where one writes a value that differs
-// (`db.hr2.bp.gmi3.b1.6.reject`).
-#[test]
-fn a_holder_is_written_where_every_report_writes_it_as_the_subject() {
-    use crate::blastinput::app::Program;
-    let spec = |text: &str| {
-        let choice = crate::blastinput::app::parse_formatting_string(text).unwrap();
-        crate::report::tabular::TabularSpec::of_app(
-            crate::blastinput::app::ReportFormat::from_number(choice.number).unwrap(),
-            &choice,
-            crate::report::archive::options::RequestKind::Blastn,
-        )
-        .expect("a field list")
-    };
-    let own = db_record(&[("lcl|Query_2", "sx subject named Query_2", None)]);
-    let holder = |second: &str, taxid| {
-        let record = db_record(&[
-            ("lcl|hx7", "hx holder own line", taxid),
-            (second, "hx line holding Query_2", taxid),
-        ]);
-        ParsedSubject::shown_by(&record, 1, &own).unwrap()
-    };
-    let held = holder("lcl|Query_2", None);
-    let apart = FoundMatch::default();
-    let alike = FoundMatch {
-        length: true,
-        aligned: true,
-        unstraddled: true,
-    };
-    let effect = |program, writer, held: &ParsedSubject, found| {
-        FoundWriters {
-            program,
-            writers: vec![writer],
-            search_reads: SearchReads::None,
-            finds: WrittenFinds::All,
-            alone: false,
-            split: false,
-        }
-        .held_effect((&own, held), (program == Program::Blastp, false), found)
-    };
-    // BLASTN's default fields read the id alone (`gn3.mi2.b1.7`, `.mb.6`); BLASTP's read the
-    // letters (`g3.mi2.b1.6`).
-    assert_eq!(
-        effect(Program::Blastn, FoundWriter::Table(None), &held, apart),
-        None
-    );
-    assert_eq!(
-        effect(Program::Blastp, FoundWriter::Table(None), &held, apart),
-        Some(TABLE_EFFECT)
-    );
-    assert_eq!(
-        effect(Program::Blastp, FoundWriter::Table(None), &held, alike),
-        None
-    );
-    let ids = spec("6 qseqid sseqid evalue bitscore");
-    for program in [Program::Blastn, Program::Blastp] {
-        assert_eq!(
-            effect(program, FoundWriter::Table(Some(&ids)), &held, apart),
-            None
-        );
-    }
-    // The length, the names and titles, the pairwise and structured reports.
-    let slen = spec("6 qseqid sseqid slen");
-    fn table(fields: &crate::report::tabular::TabularSpec) -> FoundWriter<'_> {
-        FoundWriter::Table(Some(fields))
-    }
-    assert_eq!(
-        effect(Program::Blastn, table(&slen), &held, apart),
-        Some(TABLE_EFFECT)
-    );
-    assert_eq!(effect(Program::Blastn, table(&slen), &held, alike), None);
-    let names = [spec("6 qseqid stitle"), spec("6 qseqid sallseqid")];
-    for fields in &names {
-        assert!(effect(Program::Blastn, table(fields), &held, alike).is_some());
-    }
-    for writer in [FoundWriter::Pairwise, FoundWriter::Structured] {
-        assert!(effect(Program::Blastn, writer, &held, alike).is_some());
-    }
-    assert_eq!(
-        effect(Program::Blastn, FoundWriter::Annots, &held, apart),
-        None
-    );
-    // A GI of the holder's line, and a taxid of its lines, where a table prints them.
-    let gi = holder("gi|77|lcl|Query_2", None);
-    let sgi = spec("6 qseqid sgi");
-    assert!(effect(Program::Blastn, table(&sgi), &gi, alike).is_some());
-    assert_eq!(effect(Program::Blastn, table(&sgi), &held, alike), None);
-    // `sallgi` lists the GI of each of the holder's two lines (`0;0`), the subject's one (`0`).
-    let sallgi = spec("6 qseqid sallgi");
-    assert!(effect(Program::Blastn, table(&sallgi), &held, alike).is_some());
-    let taxid = holder("lcl|Query_2", Some(9606));
-    let staxid = spec("6 qseqid staxid");
-    assert!(effect(Program::Blastn, table(&staxid), &taxid, alike).is_some());
-    assert_eq!(effect(Program::Blastn, table(&staxid), &held, alike), None);
-    assert_eq!(effect(Program::Blastn, table(&ids), &taxid, alike), None);
-}
-
-#[test]
-fn needs_found_letters_distinguishes_length_only_from_letter_reading_writers() {
-    use crate::blastinput::app::Program;
-    let spec = |text: &str| {
-        let choice = crate::blastinput::app::parse_formatting_string(text).unwrap();
-        crate::report::tabular::TabularSpec::of_app(
-            crate::blastinput::app::ReportFormat::from_number(choice.number).unwrap(),
-            &choice,
-            crate::report::archive::options::RequestKind::Blastp,
-        )
-        .unwrap()
-    };
-    let writers = |program, writers| FoundWriters {
-        program,
-        writers,
-        search_reads: SearchReads::None,
-        finds: WrittenFinds::All,
-        alone: false,
-        split: false,
-    };
-    let slen = spec("6 qseqid sseqid slen");
-    let sframe = spec("6 qseqid sseqid sframe");
-    let sseq = spec("6 qseqid sseqid sseq");
-    assert!(
-        !writers(Program::Blastp, vec![FoundWriter::Table(Some(&slen))]).needs_found_letters(1)
-    );
-    assert!(
-        !writers(Program::Tblastx, vec![FoundWriter::Table(Some(&sframe))]).needs_found_letters(1)
-    );
-    assert!(!writers(
-        Program::Blastn,
-        vec![FoundWriter::Sam {
-            target_letters: false
-        }]
-    )
-    .needs_found_letters(1));
-    assert!(writers(
-        Program::Blastn,
-        vec![FoundWriter::Sam {
-            target_letters: true
-        }]
-    )
-    .needs_found_letters(1));
-    assert!(writers(Program::Blastp, vec![FoundWriter::Table(Some(&sseq))]).needs_found_letters(1));
-    assert!(writers(Program::Blastp, vec![FoundWriter::Table(None)]).needs_found_letters(1));
-    assert!(!writers(Program::Blastn, vec![FoundWriter::Table(None)]).needs_found_letters(1));
-    assert!(!writers(Program::Blastx, vec![FoundWriter::Table(None)]).needs_found_letters(1));
-    assert!(writers(Program::Tblastn, vec![FoundWriter::Table(None)]).needs_found_letters(1));
-    assert!(writers(Program::Tblastx, vec![FoundWriter::Table(None)]).needs_found_letters(1));
-    // A table that reads only `slen` needs the length alone, also in psiblast's and deltablast's
-    // rounds that make a PSSM: the PSSM reads the found query's letters as NCBI's (line RG-XT
-    // item X7-2d), so no comparison of the letters is made for it.
-    for search_reads in [
-        SearchReads::None,
-        SearchReads::Psiblast,
-        SearchReads::Deltablast,
-    ] {
-        let rounds = FoundWriters {
-            search_reads,
-            ..writers(Program::Blastp, vec![FoundWriter::Table(Some(&slen))])
-        };
-        assert!(!rounds.needs_found_letters(1), "{search_reads:?}");
-    }
-}
-
-// Decision KB-65-PERFMT (#2011 item 3): the walks of a call whose formats keep both scopes, each of
-// one scope's formats (`FoundWriters::split`), note each scope's finds apart
-// (`FoundShown::notes_to`): outfmt 5's walk into the run's notes, made at the first such walk from
-// the call's notes as they stood, a batch format's walk into the call's. Outfmt 5 reads the run's
-// (`FoundFrom::in_scope`), every other report the call's. A later walk that does not split notes
-// into both where it keeps the run's scope, else into the call's, as do a `-subject` record's
-// finds and a walk without writers.
-#[test]
-fn a_split_call_notes_each_scope_apart_and_outfmt_5_reads_the_runs() {
-    use crate::blastinput::app::Program;
-    use crate::blastinput::query_batch::QueryScopeSpan;
-    let record = |local_id: &'static str, letters: &'static [u8]| QueryRecordRef {
-        believed: None,
-        local_id,
-        title: b"",
-        length: 5,
-        letters,
-        source: None,
-    };
-    let call_of = |formats, split| FoundWriters {
-        program: Program::Blastp,
-        writers: formats,
-        search_reads: SearchReads::None,
-        finds: WrittenFinds::All,
-        alone: false,
-        split,
-    };
-    let of = |seen: &FoundShown, scope, query, ordinal| {
-        seen.numbered_from(0)
-            .in_scope(scope)
-            .of(query, ordinal)
-            .map(|found| found.letters().to_vec())
-    };
-    let oid = || crate::seqdb::Oid::of_unrestricted(5);
-    let named = Named::Database(&oid);
-    let both = call_of(vec![FoundWriter::Xml, FoundWriter::Table(None)], true);
-    let (xml, table) = (
-        both.view(|format| format == 0),
-        both.view(|format| format == 1),
-    );
-    assert!(xml.split && table.split);
-    let mut seen = FoundShown::default();
-    // A find of a walk before the first split walk: both scopes take it.
-    seen.note_generated((0, 2), Some(record("Query_1", b"mkLvA")), true);
-    // Outfmt 5's walk: into the run's notes, made from the call's; the table's: into the call's.
-    let to = seen.notes_to(named, Some(&xml));
-    assert_eq!(to, NoteTo::RunNotes);
-    seen.note_generated_to(to, (0, 3), Some(record("Query_2", b"wwwww")), true);
-    let to = seen.notes_to(named, Some(&table));
-    assert_eq!(to, NoteTo::Notes);
-    seen.note_generated_to(to, (0, 3), Some(record("Query_3", b"acdef")), true);
-    assert_eq!(
-        of(&seen, QueryScopeSpan::Run, 0, 3),
-        Some(b"WWWWW".to_vec())
-    );
-    assert_eq!(
-        of(&seen, QueryScopeSpan::Batch, 0, 3),
-        Some(b"ACDEF".to_vec())
-    );
-    let default_scope = seen
-        .numbered_from(0)
-        .of(0, 3)
-        .map(|found| found.letters().to_vec());
-    assert_eq!(default_scope, Some(b"ACDEF".to_vec()));
-    for scope in [QueryScopeSpan::Run, QueryScopeSpan::Batch] {
-        assert_eq!(of(&seen, scope, 0, 2), Some(b"MKLVA".to_vec()));
-    }
-    // A later batch's walk of both formats without the split (its union passes): into both.
-    let later = call_of(vec![FoundWriter::Xml, FoundWriter::Table(None)], false);
-    let to = seen.notes_to(named, Some(&later));
-    assert_eq!(to, NoteTo::Both);
-    seen.note_generated_to(to, (1, 4), Some(record("Query_4", b"kkkkk")), true);
-    for scope in [QueryScopeSpan::Run, QueryScopeSpan::Batch] {
-        assert_eq!(of(&seen, scope, 1, 4), Some(b"KKKKK".to_vec()));
-    }
-    // A walk of one batch's scope alone, a `-subject` record's find, a walk without writers: the
-    // call's notes.
-    let batch_alone = call_of(vec![FoundWriter::Table(None)], false);
-    assert_eq!(seen.notes_to(named, Some(&batch_alone)), NoteTo::Notes);
-    let record_id = id("lcl|kcd8");
-    assert_eq!(
-        seen.notes_to(Named::Record(&record_id), Some(&xml)),
-        NoteTo::Notes
-    );
-    assert_eq!(seen.notes_to(named, None), NoteTo::Notes);
-    // A call whose batch's scope finds nothing: outfmt 5's view still reads the run's notes
-    // (`FoundShown::numbered_from`).
-    let mut seen = FoundShown::default();
-    let to = seen.notes_to(named, Some(&xml));
-    seen.note_generated_to(to, (0, 3), Some(record("Query_2", b"wwwww")), true);
-    assert_eq!(
-        of(&seen, QueryScopeSpan::Run, 0, 3),
-        Some(b"WWWWW".to_vec())
-    );
-    assert_eq!(of(&seen, QueryScopeSpan::Batch, 0, 3), None);
-}
-
-/// `check`'s generated branch (line RG item X7-2b): where the reports write the found query's
-/// Bioseq (`FoundWriters::writes_found`) the find passes (psiblast's and deltablast's next PSSM
-/// reads the found query's letters as NCBI's, line RG-XT item X7-2d); where they do not
-/// (`WrittenFinds::Refused`: `-phi_pattern`, a lower-case PSSM query of
-/// `-in_pssm`, decision XT-115-6), or the find has no Bioseq, the comparison of
-/// `FoundWriters::generated_effect` keeps LOSAT's refusal where a report differs.
-#[test]
-fn the_check_of_a_generated_find() {
-    use crate::blastinput::app::Program;
-    use crate::blastinput::query_batch::{index_of_generated_ids, BatchQueries, GeneratedQueries};
-    let make = || index_of_generated_ids(["Query_1"]);
-    let record = |item: usize| {
-        (item == 0).then_some(QueryRecordRef {
-            believed: None,
-            local_id: "Query_1",
-            title: b"pq",
-            length: 5,
-            letters: b"MKLVA",
-            source: None,
-        })
-    };
-    let with_records = BatchQueries::Generated(
-        GeneratedQueries::new(&make, None, 0..1).with_records(&record, true),
-    );
-    let bare = BatchQueries::Generated(GeneratedQueries::new(&make, None, 0..1));
-    let found = subject("lcl|Query_1");
-    let ranges = || vec![0..5];
-    let hsps = ReportedHsps {
-        num_ident: 5,
-        ranges: &ranges,
-        minus: false,
-    };
-    let check_with = |queries: &BatchQueries<'_>, finds, aligned: bool| {
-        let writers = FoundWriters {
-            program: Program::Blastp,
-            writers: vec![FoundWriter::Table(None)],
-            search_reads: SearchReads::None,
-            finds,
-            alone: false,
-            split: false,
-        };
-        let compare =
-            move |_: &ParsedSubject, _: u32, _: &[std::ops::Range<usize>], _: bool| FoundMatch {
-                length: aligned,
-                aligned,
-                unstraddled: true,
-            };
-        let run = SeenRun {
-            can_show: false,
-            known: 0..usize::MAX,
-            record: &record,
-            skipped: &no_skipped,
-            protein: true,
-            writers: Some(&writers),
-            shown: Default::default(),
-            taxdb: false,
-            loads_found: false,
-            load_texts: false,
-            found: &compare,
-            other_batches: None,
-        };
-        let mut seen = FoundShown::default();
-        check(
-            &mut seen,
-            &found,
-            Named::Database(&|| crate::seqdb::OidMap::unrestricted().oid(7)),
-            (0, 7),
-            &hsps,
-            queries,
-            &run,
-            "blastp",
-        )
-        .map_err(|_| ())
-    };
-    // Written: no refusal, also where the found query's letters differ (the reports write them,
-    // and a next PSSM reads them as NCBI's).
-    assert_eq!(check_with(&with_records, WrittenFinds::All, false), Ok(()));
-    // Not written (`Refused`, or no Bioseq): the table's default fields read the letters that
-    // differ, LOSAT refuses; where they are the sequence's, the table is NCBI's.
-    for (queries, finds) in [
-        (&with_records, WrittenFinds::Refused),
-        (&bare, WrittenFinds::All),
-    ] {
-        assert_eq!(check_with(queries, finds, false), Err(()));
-        assert_eq!(check_with(queries, finds, true), Ok(()));
-    }
-}
-
-/// `sallgi` of a sequence of two lines (`0;0`) that a generated id finds as a query (`0`): the
-/// find passes where the reports write the query's record, also with rows on the sequence's
-/// letters (psiblast's `-phi_pattern` and `-in_pssm` with a lower-case letter: NCBI 2.17.0 writes
-/// `0`); refused where they write the sequence's: the find has no Bioseq (TBLASTN's, BLASTX's), or
-/// is a PSSM query whose titles LOSAT does not make, which the reports' own notes do not hold.
-#[test]
-fn the_check_of_a_generated_find_counts_the_gis_of_the_record_that_is_written() {
-    use crate::blastinput::app::Program::{Blastp, Blastx, Tblastn};
-    use crate::blastinput::query_batch::{index_of_generated_ids, BatchQueries, GeneratedQueries};
-    let two_lines = db_record(&[
-        ("lcl|Query_1", "first line", None),
-        ("lcl|other", "second line", None),
-    ]);
-    let choice = crate::blastinput::app::parse_formatting_string("6 qseqid sallgi").unwrap();
-    let sallgi = crate::report::tabular::TabularSpec::of_app(
-        crate::blastinput::app::ReportFormat::from_number(choice.number).unwrap(),
-        &choice,
-        crate::report::archive::options::RequestKind::Psiblast,
-    )
-    .unwrap();
-    let untitled = untitled_pssm_query();
-    let make = || index_of_generated_ids(["Query_1"]);
-    let query = QueryRecordRef {
-        believed: None,
-        local_id: "Query_1",
-        title: b"pq",
-        length: 5,
-        letters: b"MKLVA",
-        source: None,
-    };
-    let titled = |item: usize| (item == 0).then_some(query);
-    let without_titles = |item: usize| titled(item).map(|query| query.with_source(Some(&untitled)));
-    let queries = || GeneratedQueries::new(&make, None, 0..1);
-    let of_titled = BatchQueries::Generated(queries().with_records(&titled, true));
-    let of_untitled = BatchQueries::Generated(queries().with_records(&without_titles, true));
-    let bare = BatchQueries::Generated(queries());
-    let ranges = || vec![0..5];
-    let hsps = ReportedHsps {
-        num_ident: 5,
-        ranges: &ranges,
-        minus: false,
-    };
-    let same = |_: &ParsedSubject, _: u32, _: &[std::ops::Range<usize>], _: bool| FoundMatch {
-        length: true,
-        aligned: true,
-        unstraddled: true,
-    };
-    for (what, queries, finds, program, passes) in [
-        ("phi", &of_titled, WrittenFinds::WithoutRows, Blastp, true),
-        (
-            "lower case",
-            &of_titled,
-            WrittenFinds::Refused,
-            Blastp,
-            true,
-        ),
-        (
-            "untitled",
-            &of_untitled,
-            WrittenFinds::Refused,
-            Blastp,
-            false,
-        ),
-        ("tblastn", &bare, WrittenFinds::All, Tblastn, false),
-        ("blastx", &bare, WrittenFinds::All, Blastx, false),
-    ] {
-        let writers = FoundWriters {
-            program,
-            writers: vec![FoundWriter::Table(Some(&sallgi))],
-            search_reads: SearchReads::None,
-            finds,
-            alone: false,
-            split: false,
-        };
-        let run = SeenRun {
-            can_show: false,
-            known: 0..usize::MAX,
-            record: &titled,
-            skipped: &no_skipped,
-            protein: true,
-            writers: Some(&writers),
-            shown: Default::default(),
-            taxdb: false,
-            loads_found: false,
-            load_texts: false,
-            found: &same,
-            other_batches: None,
-        };
-        let checked = check(
-            &mut FoundShown::default(),
-            &two_lines,
-            Named::Database(&|| crate::seqdb::OidMap::unrestricted().oid(7)),
-            (0, 7),
-            &hsps,
-            queries,
-            &run,
-            "blastp",
-        );
-        assert_eq!(checked.is_ok(), passes, "{what}");
-    }
-}
-
 /// A found PSSM query of `-in_pssm` whose whole Bioseq's titles LOSAT does not make
-/// (`QuerySource::titles` `Err`), as the generated id finds it.
+/// (`QuerySource::titles` `Err`).
 fn untitled_pssm_query() -> QuerySource {
     QuerySource {
         taxonomy: Default::default(),
@@ -2051,104 +1197,14 @@ const TITLE_WRITERS: [FoundWriter<'static>; 5] = [
 ];
 const UNTITLED_WRITERS: [FoundWriter<'static>; 2] = [FoundWriter::Table(None), FoundWriter::Annots];
 
-/// A PSSM query whose whole Bioseq's titles LOSAT does not make, found by its generated id
-/// (`note_generated_titled`): refused where a report writes that title, whose reports would
-/// write the database sequence's own record in the query's place (also the organism report,
-/// which differs in nothing else for a sequence without a taxid); noted with the record of its
-/// title where no report writes it, the tables, Seq-annots and the archive.
-#[test]
-fn a_generated_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is_written() {
-    use crate::blastinput::app::Program;
-    use crate::blastinput::query_batch::{index_of_generated_ids, BatchQueries, GeneratedQueries};
-    let source = untitled_pssm_query();
-    let make = || index_of_generated_ids(["myprot"]);
-    let record = |item: usize| {
-        (item == 0).then_some(
-            QueryRecordRef {
-                believed: None,
-                local_id: "myprot",
-                title: b"pq",
-                length: 5,
-                letters: b"MKLVA",
-                source: None,
-            }
-            .with_source(Some(&source)),
-        )
-    };
-    let found = subject("lcl|myprot");
-    let ranges = || vec![0..5];
-    let hsps = ReportedHsps {
-        num_ident: 5,
-        ranges: &ranges,
-        minus: false,
-    };
-    let check_with = |writer: FoundWriter<'static>| {
-        let queries = BatchQueries::Generated(
-            GeneratedQueries::new(&make, None, 0..1).with_records(&record, true),
-        );
-        let writers = FoundWriters {
-            program: Program::Blastp,
-            writers: vec![writer],
-            search_reads: SearchReads::None,
-            finds: WrittenFinds::All,
-            alone: false,
-            split: false,
-        };
-        let compare =
-            |_: &ParsedSubject, _: u32, _: &[std::ops::Range<usize>], _: bool| FoundMatch {
-                length: true,
-                aligned: true,
-                unstraddled: true,
-            };
-        let run = SeenRun {
-            can_show: false,
-            known: 0..usize::MAX,
-            record: &record,
-            skipped: &no_skipped,
-            protein: true,
-            writers: Some(&writers),
-            shown: Default::default(),
-            taxdb: false,
-            loads_found: false,
-            load_texts: false,
-            found: &compare,
-            other_batches: None,
-        };
-        let mut seen = FoundShown::default();
-        let checked = check(
-            &mut seen,
-            &found,
-            Named::Database(&|| crate::seqdb::OidMap::unrestricted().oid(7)),
-            (0, 7),
-            &hsps,
-            &queries,
-            &run,
-            "blastp",
-        )
-        .map_err(|refusal| refusal.to_string());
-        (checked, seen.of(0, 7).map(FoundBioseq::length))
-    };
-    let words = "NCBI BLAST+ writes that query in its place with its title, a PSSM query whose \
-                 title LOSAT's makeblastdb does not make either";
-    for writer in TITLE_WRITERS {
-        let (checked, noted) = check_with(writer);
-        let refusal = checked.unwrap_err();
-        assert!(refusal.contains(words), "{writer:?}: {refusal}");
-        assert_eq!(noted, None, "{writer:?}");
-    }
-    for writer in UNTITLED_WRITERS {
-        assert_eq!(check_with(writer), (Ok(()), Some(5)), "{writer:?}");
-    }
-}
-
-/// The same PSSM query found by its own id (`-parse_deflines`, `QueryRecordRef::titles_read`):
+/// That PSSM query found by its own id (`-parse_deflines`, `QueryRecordRef::titles_read`):
 /// noted with the record of its title where no report writes the title of its whole Bioseq;
-/// refused where one does, and where the caller does not give the run's reports, with the reason
-/// of the titles (`NotNoted::Untitled`).
+/// refused where one does, and where the caller does not give the run's reports
+/// (`NotNoted::Untitled`).
 #[test]
 fn an_own_id_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is_written() {
     use crate::blastinput::app::Program;
-    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes};
     let input = {
         use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
         let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
@@ -2172,12 +1228,8 @@ fn an_own_id_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is_w
             .with_source(Some(&source)),
         )
     };
-    let hsps = ReportedHsps {
-        num_ident: 1,
-        ranges: &Vec::new,
-        minus: false,
-    };
     let subject = db_record(&[("gb|AAQ00001.1|", "subject", None)]);
+    let named = id("gb|AAQ00001.1|");
     let check_with = |writer: Option<FoundWriter<'static>>| {
         let writers = writer.map(|writer| FoundWriters {
             program: Program::Blastp,
@@ -2195,37 +1247,18 @@ fn an_own_id_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is_w
             protein: true,
             writers: writers.as_ref(),
             shown: Default::default(),
-            taxdb: false,
             loads_found: false,
             load_texts: false,
-            found: NOT_COMPARED,
-            other_batches: None,
         };
         let mut seen = FoundShown::default();
-        let checked = check(
-            &mut seen,
-            &subject,
-            Named::Database(&|| crate::seqdb::Oid::of_unrestricted(5)),
-            (0, 1),
-            &hsps,
-            &BatchQueries::Shown(&scopes),
-            &run,
-            "BLASTP",
-        )
-        .map_err(|refusal| refusal.to_string());
+        let checked = check(&mut seen, &subject, &named, (0, 1), &scopes, &run, "BLASTP")
+            .map_err(|refusal| refusal.to_string());
         (checked, seen.of(0, 1).map(FoundBioseq::length))
     };
-    // The refusal names the titles, in the words of the query's find by its generated id
-    // (`untitled_effect`).
-    let words = "has the Seq-id of a query read with -parse_deflines (or of the PSSM query of \
-                 -in_pssm) in the query batch that reports it (in any with outfmt 5; NCBI BLAST+ \
-                 writes that query in its place with its title, a PSSM query whose title LOSAT's \
-                 makeblastdb does not make either (it refuses that Bioseq as an entry of its own, \
-                 or ends there)); this is not supported by LOSAT's BLASTP";
+    let words = crate::seqid::id_scope::subject_find_refusal(&named, "BLASTP").to_string();
     for writer in TITLE_WRITERS.map(Some).into_iter().chain([None]) {
         let (checked, noted) = check_with(writer);
-        let refusal = checked.unwrap_err();
-        assert!(refusal.contains(words), "{writer:?}: {refusal}");
+        assert_eq!(checked, Err(words.clone()), "{writer:?}");
         assert_eq!(noted, None, "{writer:?}");
     }
     for writer in UNTITLED_WRITERS {
@@ -2233,162 +1266,9 @@ fn an_own_id_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is_w
     }
 }
 
-/// A call of a title writer and a table, whose formats `per_format` walks alone with the call's
-/// one `FoundShown`, finds the PSSM query whose whole Bioseq's titles LOSAT does not make: the
-/// table takes the record of the query's title whichever of the two formats comes first, and the
-/// title writer is refused alone, also after the table's walk made that record, by
-/// the query's generated id and by its own id.
-#[test]
-fn the_table_beside_a_title_writer_takes_an_untitled_pssm_query() {
-    use crate::api::local_blast::FormatRefusal;
-    use crate::blastinput::app::Program;
-    use crate::blastinput::query_batch::{
-        index_of_generated_ids, BatchQueries, GeneratedQueries, QueryScopeSpan, QueryScopes,
-    };
-    let source = untitled_pssm_query();
-    // By the generated id (`a_generated_find_of_an_untitled_pssm_query_is_refused_only_...`).
-    let make = || index_of_generated_ids(["myprot"]);
-    let generated_record = |item: usize| {
-        (item == 0).then_some(
-            QueryRecordRef {
-                believed: None,
-                local_id: "myprot",
-                title: b"pq",
-                length: 5,
-                letters: b"MKLVA",
-                source: None,
-            }
-            .with_source(Some(&source)),
-        )
-    };
-    let generated_ranges = || vec![0..5];
-    let generated_hsps = ReportedHsps {
-        num_ident: 5,
-        ranges: &generated_ranges,
-        minus: false,
-    };
-    // By the own id (`an_own_id_find_of_an_untitled_pssm_query_is_refused_only_...`).
-    let input = {
-        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
-        let mut source = FastaInputSource::from_bytes(b">gb|AAQ00001.1| one\nMKV\n", config);
-        read_all(&mut source, &mut |_| Ok(())).unwrap()
-    };
-    let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
-    scopes.add_batch(&input, &[false; 1], 0).unwrap();
-    let ids = believed("gb|AAQ00001.1|");
-    let own_record = |h: usize| {
-        (h == 0).then_some(
-            QueryRecordRef {
-                believed: Some(&ids),
-                local_id: "",
-                title: b"one",
-                length: 3,
-                letters: &[],
-                source: None,
-            }
-            .with_source(Some(&source)),
-        )
-    };
-    let own_hsps = ReportedHsps {
-        num_ident: 1,
-        ranges: &Vec::new,
-        minus: false,
-    };
-    let compare = |_: &ParsedSubject, _: u32, _: &[std::ops::Range<usize>], _: bool| FoundMatch {
-        length: true,
-        aligned: true,
-        unstraddled: true,
-    };
-    let generated_subject = subject("lcl|myprot");
-    let own_subject = db_record(&[("gb|AAQ00001.1|", "subject", None)]);
-    for generated in [true, false] {
-        let record = |item: usize| {
-            if generated {
-                generated_record(item)
-            } else {
-                own_record(item)
-            }
-        };
-        let (found, hsps, length) = if generated {
-            (&generated_subject, &generated_hsps, 5)
-        } else {
-            (&own_subject, &own_hsps, 3)
-        };
-        for formats in [
-            [FoundWriter::Xml, FoundWriter::Table(None)],
-            [FoundWriter::Table(None), FoundWriter::Xml],
-        ] {
-            let table = usize::from(matches!(formats[1], FoundWriter::Table(_)));
-            let call = FoundWriters {
-                program: Program::Blastp,
-                writers: formats.to_vec(),
-                search_reads: SearchReads::None,
-                finds: WrittenFinds::All,
-                alone: false,
-                split: false,
-            };
-            let mut refusals = [FormatRefusal::FailsAlone, FormatRefusal::FailsAlone];
-            let mut seen = FoundShown::default();
-            let walked = per_format(&call, &mut refusals[..], |writers, _| {
-                let run = SeenRun {
-                    can_show: true,
-                    known: 0..usize::MAX,
-                    record: &record,
-                    skipped: &no_skipped,
-                    protein: true,
-                    writers: Some(writers),
-                    shown: Default::default(),
-                    taxdb: false,
-                    loads_found: false,
-                    load_texts: false,
-                    found: &compare,
-                    other_batches: None,
-                };
-                let queries = if generated {
-                    BatchQueries::Generated(
-                        GeneratedQueries::new(&make, None, 0..1)
-                            .with_records(&generated_record, true),
-                    )
-                } else {
-                    BatchQueries::Shown(&scopes)
-                };
-                check(
-                    &mut seen,
-                    found,
-                    Named::Database(&|| crate::seqdb::Oid::of_unrestricted(5)),
-                    (0, 1),
-                    hsps,
-                    &queries,
-                    &run,
-                    "BLASTP",
-                )
-            });
-            let case = format!("generated {generated}, {formats:?}");
-            assert!(walked.is_ok(), "{case}: {walked:?}");
-            assert!(!refusals[table].refused(), "{case}");
-            // The title writer's refusal names the titles by either kind of id.
-            let refusal = refusals[1 - table]
-                .refused_error()
-                .map(|error| format!("{error:#}"))
-                .unwrap_or_default();
-            assert!(
-                refusal.contains("a PSSM query whose title LOSAT's makeblastdb does not make"),
-                "{case}: {refusal}"
-            );
-            assert_eq!(
-                seen.of(0, 1).map(FoundBioseq::length),
-                Some(length),
-                "{case}"
-            );
-        }
-    }
-}
-
 /// Line RG item X7-2b (decision XT-X7-2g): a sequence whose id the one query of the span holds
 /// weakly (`gb|AAQ00001|` finds the query `gb|AAQ00001.1|`, `relation::weak_keys`) is noted with
-/// that query's Bioseq, as one found by its own id; of several, the better weak handle's first
-/// added (item b5-2 of line RG-KB).
+/// that query's Bioseq, as one found by its own id; of several searched queries none is.
 #[test]
 fn a_query_found_weakly_is_noted() {
     let reported = believed("gb|AAQ00001|").ids[0].clone();
@@ -2408,15 +1288,14 @@ fn a_query_found_weakly_is_noted() {
     let mut seen = FoundShown::default();
     assert_eq!(note(&one, &mut seen), Ok(()));
     assert_eq!(seen.of(0, 1).unwrap().length(), 10);
-    // Two versions of the accession (`Found::Several`; item b5-2 of line RG-KB): the scope finds
-    // the later version's record (`QueryIndex::first_added`, the better weak handle).
+    // Two versions of the accession, both searched (`Found::Several`): none is noted.
     let two = [
         (believed("gb|AAQ00001.1|"), &b"one"[..], 10),
         (believed("gb|AAQ00001.2|"), &b"two"[..], 12),
     ];
     let mut seen = FoundShown::default();
-    assert_eq!(note(&two, &mut seen), Ok(()));
-    assert_eq!(seen.of(0, 1).unwrap().length(), 12);
+    assert_eq!(note(&two, &mut seen), Err(NotNoted::NoHolder));
+    assert!(seen.is_empty());
     // By the name: NCBI takes the query `sp||NAMEW` for `sp|P00041.1|NAMEW` (the release of both),
     // not `gb||NAMEA_HUMAN` for `sp|P0C000|NAMEA_HUMAN`, which the weak keys also find (superset
     // only: LOSAT keeps its refusal, decision XT-X7-2b-2).
@@ -2484,36 +1363,37 @@ fn a_query_found_weakly_is_noted() {
 #[test]
 fn the_writers_of_a_found_bioseq() {
     use crate::blastinput::app::Program;
-    let writers = |program, writers| FoundWriters {
-        program,
-        writers,
-        search_reads: SearchReads::None,
-        finds: WrittenFinds::All,
-        alone: false,
-        split: false,
+    // Whether each of the writers writes it (`writes_one`).
+    let all_write = |program, writers| {
+        let call = FoundWriters {
+            program,
+            writers,
+            search_reads: SearchReads::None,
+            finds: WrittenFinds::All,
+            alone: false,
+            split: false,
+        };
+        call.writers.iter().all(|writer| call.writes_one(writer))
     };
-    assert!(writers(
+    assert!(all_write(
         Program::Blastp,
         vec![
             FoundWriter::Table(None),
             FoundWriter::TaxReport,
             FoundWriter::Annots
         ]
-    )
-    .writes_found());
+    ));
     // Outfmt 5 and 13 to 16 write the query's names, length and rows (`bp.qid.f5`, `.f15`).
-    assert!(writers(
+    assert!(all_write(
         Program::Blastp,
         vec![FoundWriter::Table(None), FoundWriter::Structured]
-    )
-    .writes_found());
-    assert!(!writers(
+    ));
+    assert!(!all_write(
         Program::Blastp,
         vec![FoundWriter::Structured, FoundWriter::Pairwise]
-    )
-    .writes_found());
-    assert!(!writers(Program::Blastp, vec![FoundWriter::Pairwise]).writes_found());
-    assert!(writers(
+    ));
+    assert!(!all_write(Program::Blastp, vec![FoundWriter::Pairwise]));
+    assert!(all_write(
         Program::Blastn,
         vec![
             FoundWriter::Table(None),
@@ -2522,9 +1402,8 @@ fn the_writers_of_a_found_bioseq() {
             },
             FoundWriter::Annots
         ]
-    )
-    .writes_found());
-    assert!(!writers(
+    ));
+    assert!(!all_write(
         Program::Blastn,
         vec![
             FoundWriter::Sam {
@@ -2532,9 +1411,8 @@ fn the_writers_of_a_found_bioseq() {
             },
             FoundWriter::Anchored
         ]
-    )
-    .writes_found());
-    assert!(writers(Program::Tblastx, vec![FoundWriter::Table(None)]).writes_found());
+    ));
+    assert!(all_write(Program::Tblastx, vec![FoundWriter::Table(None)]));
     let spec = |text: &str| {
         let choice = crate::blastinput::app::parse_formatting_string(text).unwrap();
         crate::report::tabular::TabularSpec::of_app(
@@ -2545,21 +1423,28 @@ fn the_writers_of_a_found_bioseq() {
         .unwrap()
     };
     let (sseq, qseq) = (spec("6 sseq pident"), spec("6 qseq sseq"));
-    assert!(writers(Program::Tblastx, vec![FoundWriter::Table(Some(&sseq))]).writes_found());
+    assert!(all_write(
+        Program::Tblastx,
+        vec![FoundWriter::Table(Some(&sseq))]
+    ));
     // TBLASTX's `qseq` too.
-    assert!(writers(Program::Tblastx, vec![FoundWriter::Table(Some(&qseq))]).writes_found());
-    assert!(writers(Program::Blastn, vec![FoundWriter::Table(Some(&qseq))]).writes_found());
-    assert!(!writers(Program::Tblastn, vec![FoundWriter::Table(None)]).writes_found());
+    assert!(all_write(
+        Program::Tblastx,
+        vec![FoundWriter::Table(Some(&qseq))]
+    ));
+    assert!(all_write(
+        Program::Blastn,
+        vec![FoundWriter::Table(Some(&qseq))]
+    ));
+    assert!(!all_write(Program::Tblastn, vec![FoundWriter::Table(None)]));
 }
 
 /// The program's rule of which finds its reports write (`WrittenFinds`, review 1 of X7-2b, A-B1
-/// and A-S1) is read by both predicates: `shows_shown` (own and weak ids under
-/// `-parse_deflines`) and `writes_found` (generated ids). psiblast's `-phi_pattern` writes
-/// non-letter-reading tables and the organism report only (`WithoutRows`, item PS8b; decision
-/// XT-X7-2b-12), an `-in_pssm` with lower-case letters writes none (`Refused`), and RPSBLAST and
-/// psiblast's `-in_pssm` a generated one only.
+/// and A-S1), read by `shows_shown` (own and weak ids under `-parse_deflines`): psiblast's
+/// `-phi_pattern` writes non-letter-reading tables and the organism report only (`WithoutRows`,
+/// item PS8b; decision XT-X7-2b-12), an `-in_pssm` with lower-case letters writes none (`Refused`).
 #[test]
-fn the_program_rule_of_written_finds_holds_for_own_and_generated_ids() {
+fn the_program_rule_of_written_finds_holds_for_own_ids() {
     use crate::blastinput::app::Program;
     let writers = |finds, writers| FoundWriters {
         program: Program::Blastp,
@@ -2579,12 +1464,10 @@ fn the_program_rule_of_written_finds_holds_for_own_and_generated_ids() {
     )
     .unwrap();
     // Every find.
-    assert!(writers(WrittenFinds::All, tables()).writes_found());
     assert!(writers(WrittenFinds::All, tables()).shows_shown());
     // Non-letter-reading reports only (`-phi_pattern`, item PS8b): own finds pass for tables
-    // without letters, organism report and annots; default/letter tables and generated finds keep
-    // LOSAT's refusal.
-    assert!(!writers(WrittenFinds::WithoutRows, tables()).writes_found());
+    // without letters, organism report and annots; default/letter tables keep LOSAT's
+    // refusal.
     assert!(!writers(WrittenFinds::WithoutRows, tables()).shows_shown());
     assert!(writers(
         WrittenFinds::WithoutRows,
@@ -2592,31 +1475,10 @@ fn the_program_rule_of_written_finds_holds_for_own_and_generated_ids() {
     )
     .shows_shown());
     assert!(!writers(WrittenFinds::WithoutRows, vec![FoundWriter::Pairwise]).shows_shown());
-    // No find: the generated find takes the comparison of `generated_effect`, the own one is
-    // refused, also where the tables would read only ids (`tabular_shows`).
-    assert!(!writers(WrittenFinds::Refused, tables()).writes_found());
+    // No find: refused, also where the tables would read only ids (`tabular_shows`).
     assert!(!writers(WrittenFinds::Refused, tables()).shows_shown());
     assert!(!writers(WrittenFinds::Refused, vec![FoundWriter::Annots]).shows_shown());
     assert!(writers(WrittenFinds::All, vec![FoundWriter::Annots]).shows_shown());
-    // Under WithoutRows/Refused, a generated find whose found letters differ from the sequence's
-    // over an HSP keeps LOSAT's refusal in the default table (whose counts would be the pattern's
-    // occurrence lists', the sequence's), and is written where they are the same (`check`).
-    let found = subject("lcl|Query_1");
-    let differs = FoundMatch::default;
-    let same = || FoundMatch {
-        length: true,
-        aligned: true,
-        unstraddled: true,
-    };
-    let phi = writers(WrittenFinds::WithoutRows, tables());
-    assert_eq!(
-        phi.generated_effect(&found, 1, (false, true, false), &differs),
-        Some(TABLE_EFFECT)
-    );
-    assert_eq!(
-        phi.generated_effect(&found, 1, (false, true, false), &same),
-        None
-    );
 }
 
 /// The records of the FASTA text `fasta`, read as BLASTP's queries with `-parse_deflines`.
@@ -2627,207 +1489,31 @@ fn parsed_queries(fasta: &[u8]) -> Vec<crate::blastinput::fasta_reader::FastaRec
     read_all(&mut source, &mut |_| Ok(())).unwrap()
 }
 
-// Review 1 of line RG item X7-2a-2, N1: `SeenRun::loads_found` is false where the run's walks load
-// nothing of a sequence that the scope finds as a query (BLASTP, BLASTN, TBLASTX: step 0), so
-// `check` notes such a sequence whose load would post the warning of a UTF8String header, and one
-// found by a generated id whose load would write the taxonomy database's texts; where the run loads
-// it (`true`: psiblast's PSSM reads, BLASTX, TBLASTN) each keeps its refusal.
+// Review 1 of line RG item X7-2a-2, N1: where the run's walks load nothing of a sequence that the
+// scope finds as a query (`SeenRun::loads_found` false), `check` notes such a sequence whose load
+// would post the warning of a UTF8String header or write the taxonomy database's texts; where the
+// run loads it, each keeps its refusal (`found_load_effect`).
 #[test]
 fn a_run_that_loads_no_found_sequence_notes_what_its_load_would_refuse() {
-    use crate::blastinput::app::Program;
-    use crate::blastinput::query_batch::{
-        index_of_generated_ids, BatchQueries, GeneratedQueries, QueryScopeSpan, QueryScopes,
-    };
+    use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes};
     let input = parsed_queries(b">gb|AAQ00001.1| one\nMKV\n");
     let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
     scopes.add_batch(&input, &[false; 1], 0).unwrap();
     let queries = [(believed("gb|AAQ00001.1|"), &b"one"[..], 3)];
     let record = records(&queries);
-    let writers = FoundWriters {
-        program: Program::Blastp,
-        writers: vec![FoundWriter::Annots],
-        search_reads: SearchReads::None,
-        finds: WrittenFinds::All,
-        alone: false,
-        split: false,
-    };
-    let run = |loads_found| SeenRun {
-        can_show: true,
-        known: 0..usize::MAX,
-        record: &record,
-        skipped: &no_skipped,
-        protein: true,
-        writers: Some(&writers),
-        shown: Default::default(),
-        taxdb: true,
-        loads_found,
-        load_texts: true,
-        found: NOT_COMPARED,
-        other_batches: None,
-    };
-    let hsps = ReportedHsps {
-        num_ident: 1,
-        ranges: &Vec::new,
-        minus: false,
-    };
-    let oid = || crate::seqdb::Oid::of_unrestricted(5);
-    // The query's own id; NCBI's load would read the header of sequence 3 with its warning.
-    let utf8 = db_record(&[("gb|AAQ00001.1|", "subject", None)])
-        .scope_utf8(Some(crate::seqdb::VolumeRecord::of_one_volume(3)));
-    let make = || index_of_generated_ids(["Query_1"]);
-    let taxid = db_record(&[("lcl|Query_1", "subject", Some(9606))]);
-    for loads_found in [true, false] {
-        let mut seen = FoundShown::default();
-        let checked = check(
-            &mut seen,
-            &utf8,
-            Named::Database(&oid),
-            (0, 1),
-            &hsps,
-            &BatchQueries::Shown(&scopes),
-            &run(loads_found),
-            "BLASTP",
-        )
-        .map_err(|refusal| refusal.to_string());
-        match loads_found {
-            true => assert!(checked.unwrap_err().contains("has the Seq-id of")),
-            false => assert_eq!(checked, Ok(())),
-        }
-        assert_eq!(seen.finds_in(0..1, 1), !loads_found);
-        let mut seen = FoundShown::default();
-        let checked = check(
-            &mut seen,
-            &taxid,
-            Named::Database(&oid),
-            (0, 1),
-            &hsps,
-            &BatchQueries::Generated(GeneratedQueries::new(&make, None, 0..1)),
-            &run(loads_found),
-            "BLASTP",
-        )
-        .map_err(|refusal| refusal.to_string());
-        match loads_found {
-            true => assert!(checked.unwrap_err().contains(LOAD_EFFECT)),
-            false => assert_eq!(checked, Ok(())),
-        }
-        // A generated find is noted before what its reports do is asked.
-        assert!(seen.finds_in(0..1, 1));
-    }
-}
-
-// Line RG-KB probe pr70thr (2026-12-23), decision KB-78-70THR: BLASTX's and TBLASTN's walks load
-// a found sequence (`SeenRun::loads_found`), and their pairwise report and query-anchored formats,
-// which read that load (`FoundWriters::reads_found_loads`), threw where the lookup of its id
-// throws (`gnl|PIG|x001`, rc 255) where NCBI BLAST+ 2.17.0 loads nothing of it (rc 0): `check`
-// keeps LOSAT's refusal there (rc 1, rows `db.x73.{bx,tbn}.thr.f<0-4>.reject`). The Seq-annots
-// still note the find, as does a run that loads nothing (BLASTP, BLASTN) or loads it only for
-// psiblast's and deltablast's next PSSM, which no report reads, and a found sequence
-// whose lookup does not throw is noted in the pairwise report (line RG item X7-3 PR-D). A
-// generated-id find keeps the pairwise report's refusal anyway (`PAIRWISE_EFFECT`).
-#[test]
-fn a_found_sequence_whose_load_throws_keeps_the_refusal_where_a_report_reads_its_load() {
-    use crate::blastinput::app::Program;
-    use crate::blastinput::query_batch::{
-        index_of_generated_ids, BatchQueries, GeneratedQueries, QueryScopeSpan, QueryScopes,
-    };
-    let input = parsed_queries(b">gnl|PIG|x001 other query\nMKV\n");
-    let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTX");
-    scopes.add_batch(&input, &[false; 1], 0).unwrap();
-    let queries = [(believed("gnl|PIG|x001"), &b"other query"[..], 3)];
-    let record = records(&queries);
-    let writers = |writer| FoundWriters {
-        program: Program::Blastx,
-        writers: vec![writer],
-        search_reads: SearchReads::None,
-        finds: WrittenFinds::All,
-        alone: false,
-        split: false,
-    };
-    let hsps = ReportedHsps {
-        num_ident: 1,
-        ranges: &Vec::new,
-        minus: false,
-    };
-    let oid = || crate::seqdb::Oid::of_unrestricted(0);
-    let throws = |ids| {
-        db_record(&[(ids, "throwing record", None)]).found_instead(Some(
-            crate::report::db_subject::FoundInstead::ThrowsOnId(
-                crate::ncbi_exception::NcbiException::new(
-                    crate::seqdb::isam::OBJECT_ID_GET_ID,
-                    "Invalid choice selection",
-                ),
-            ),
-        ))
-    };
-    let thrown = throws("gnl|PIG|x001");
-    assert!(thrown.lookup_throws().is_some());
-    let plain = db_record(&[("gnl|PIG|x001", "record", None)]);
-    assert!(plain.lookup_throws().is_none());
-    let cases = [
-        (FoundWriter::Pairwise, &thrown, true, false),
-        (FoundWriter::Anchored, &thrown, true, false),
-        (FoundWriter::Annots, &thrown, true, true),
-        (FoundWriter::Pairwise, &thrown, false, true),
-        (FoundWriter::Pairwise, &plain, true, true),
-    ];
-    for (writer, subject, loads_found, noted) in cases {
-        let writers = writers(writer);
-        let run = SeenRun {
-            can_show: true,
-            known: 0..usize::MAX,
-            record: &record,
-            skipped: &no_skipped,
-            protein: false,
-            writers: Some(&writers),
-            shown: Default::default(),
-            taxdb: false,
-            loads_found,
-            load_texts: false,
-            found: NOT_COMPARED,
-            other_batches: None,
-        };
-        assert!(run.shows(), "{writer:?}");
-        let mut seen = FoundShown::default();
-        let checked = check(
-            &mut seen,
-            subject,
-            Named::Database(&oid),
-            (0, 1),
-            &hsps,
-            &BatchQueries::Shown(&scopes),
-            &run,
-            "BLASTX",
-        )
-        .map_err(|refusal| refusal.to_string());
-        let case = format!("{writer:?} loads_found={loads_found} noted={noted}");
-        match noted {
-            true => assert_eq!(checked, Ok(()), "{case}"),
-            false => assert!(
-                checked
-                    .as_ref()
-                    .unwrap_err()
-                    .contains("has the Seq-id of a query read with -parse_deflines"),
-                "{case}: {checked:?}"
-            ),
-        }
-        assert_eq!(seen.finds_in(0..1, 1), noted, "{case}");
-    }
-    // psiblast's and deltablast's reports read no load of a found sequence (BLASTP's walk leaves
-    // the sequence out, and their next or saved PSSM takes the found query's letters): their
-    // pairwise report and query-anchored formats note a find whose lookup throws, as NCBI writes
-    // them, whatever the run loads (rows `db.fqb.q.it2.0` and `db.fqb.dl.qa.it2.0` of #2022,
-    // which the guard refused in the merge of dev into #2070).
-    for search_reads in [SearchReads::Psiblast, SearchReads::Deltablast] {
-        for writer in [FoundWriter::Pairwise, FoundWriter::Anchored] {
-            let writers = FoundWriters {
-                program: Program::Blastp,
-                writers: vec![writer],
-                search_reads,
-                finds: WrittenFinds::All,
-                alone: false,
-                split: false,
-            };
-            assert!(!writers.reads_found_loads(), "{search_reads:?} {writer:?}");
+    let writers = blastp_writers(vec![FoundWriter::Annots]);
+    let named = id("gb|AAQ00001.1|");
+    let words = crate::seqid::id_scope::subject_find_refusal(&named, "BLASTP").to_string();
+    let of_taxid = |taxid| db_record(&[("gb|AAQ00001.1|", "subject", taxid)]);
+    // NCBI's load would read the header of sequence 3 with its warning.
+    let utf8 = of_taxid(None).scope_utf8(Some(crate::seqdb::VolumeRecord::of_one_volume(3)));
+    for (subject, load_texts, refused) in [
+        (&utf8, false, true),
+        (&of_taxid(Some(9606)), true, true),
+        (&of_taxid(Some(9606)), false, false),
+        (&of_taxid(None), true, false),
+    ] {
+        for loads_found in [true, false] {
             let run = SeenRun {
                 can_show: true,
                 known: 0..usize::MAX,
@@ -2836,271 +1522,83 @@ fn a_found_sequence_whose_load_throws_keeps_the_refusal_where_a_report_reads_its
                 protein: true,
                 writers: Some(&writers),
                 shown: Default::default(),
-                taxdb: false,
-                loads_found: true,
-                load_texts: false,
-                found: NOT_COMPARED,
-                other_batches: None,
+                loads_found,
+                load_texts,
             };
-            assert!(
-                run.shows() && run.loads_found,
-                "{search_reads:?} {writer:?}"
-            );
             let mut seen = FoundShown::default();
-            let checked = check(
-                &mut seen,
-                &thrown,
-                Named::Database(&oid),
-                (0, 1),
-                &hsps,
-                &BatchQueries::Shown(&scopes),
-                &run,
-                "PSIBLAST",
-            )
-            .map_err(|refusal| refusal.to_string());
-            assert_eq!(checked, Ok(()), "{search_reads:?} {writer:?}");
-            assert!(seen.finds_in(0..1, 1), "{search_reads:?} {writer:?}");
+            let checked = check(&mut seen, subject, &named, (0, 1), &scopes, &run, "BLASTP")
+                .map_err(|refusal| refusal.to_string());
+            let refused = refused && loads_found;
+            let expected = if refused { Err(words.clone()) } else { Ok(()) };
+            assert_eq!(checked, expected, "{loads_found} {load_texts}");
+            assert_eq!(seen.finds_in(0..1, 1), !refused);
         }
     }
-    // A generated-id find whose load throws: the pairwise report refuses it as before.
-    let make = || index_of_generated_ids(["Query_1"]);
-    let writers = writers(FoundWriter::Pairwise);
-    let run = SeenRun {
-        can_show: false,
-        known: 0..usize::MAX,
-        record: &record,
-        skipped: &no_skipped,
-        protein: false,
-        writers: Some(&writers),
-        shown: Default::default(),
-        taxdb: false,
-        loads_found: true,
-        load_texts: false,
-        found: NOT_COMPARED,
-        other_batches: None,
-    };
-    let checked = check(
-        &mut FoundShown::default(),
-        &throws("lcl|Query_1"),
-        Named::Database(&oid),
-        (0, 1),
-        &hsps,
-        &BatchQueries::Generated(GeneratedQueries::new(&make, None, 0..1)),
-        &run,
-        "BLASTX",
-    )
-    .map_err(|refusal| refusal.to_string());
-    assert!(checked.unwrap_err().contains(PAIRWISE_EFFECT));
 }
 
-// Review 1 of line RG item X7-2a-2, N5 and its open probe (rows `db.ldo.bn.found.later.*`): the
-// first batch (BATCH_SIZE=1) reports a sequence whose Seq-align id a later batch's
-// `-parse_deflines` query holds. The batch's scope leaves the later query out of the first
-// batch's span (`note`: no holder), so the first batch's prefetch looks the sequence up and loads
-// it, as NCBI does; the later batch notes it. With outfmt 5 the scope is the run's and finds the
-// later query, which NCBI's scope does not hold yet at the first batch's prefetch (NCBI loads the
-// sequence there, its kept scope then also takes the later query, and it fails: row
-// `db.pd.q1c.bp.clash.before.b1.5`, CSeqVector_CI, exit 3). Outfmt 5 writes a found query
-// (`FoundWriter::Structured`, line RG item X7-2c), but the first batch's caller gives the records
-// up to its batch's last (decision XT-X7-2c-6): the later query is no holder, `check` refuses the
-// find before any note, so that prefetch hides nothing either.
+// Line RG-KB probe pr70thr (2026-12-23), decision KB-78-70THR: where the run loads a found
+// sequence (`SeenRun::loads_found`) whose lookup throws (`gnl|PIG|x001`), BLASTX's and TBLASTN's
+// pairwise report and query-anchored formats, which read that load
+// (`FoundWriters::reads_found_loads`), keep LOSAT's refusal: NCBI BLAST+ 2.17.0 loads nothing of
+// it. The Seq-annots note the find, as do a run that loads nothing, a sequence whose lookup does
+// not throw, and BLASTP's engine, whose reports read no load of a found sequence.
 #[test]
-fn a_later_batchs_parsed_query_is_not_noted_for_the_first_batch() {
-    use crate::algorithm::common::database::PrefetchQueries;
+fn a_found_sequence_whose_load_throws_keeps_the_refusal_where_a_report_reads_its_load() {
     use crate::blastinput::app::Program;
-    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
-    let input = parsed_queries(b">ref|XM_999999.1| other\nMKV\n>gb|AAQ00001.1| holder\nMKV\n");
-    let queries = [
-        (believed("ref|XM_999999.1|"), &b"other"[..], 3),
-        (believed("gb|AAQ00001.1|"), &b"holder"[..], 3),
-    ];
+    use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes};
+    let input = parsed_queries(b">gnl|PIG|x001 other query\nMKV\n");
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTX");
+    scopes.add_batch(&input, &[false; 1], 0).unwrap();
+    let queries = [(believed("gnl|PIG|x001"), &b"other query"[..], 3)];
     let record = records(&queries);
-    let reported = believed("gb|AAQ00001.1|").ids.into_iter().next().unwrap();
-    let key = crate::seqid::relation::ReportedKeys::of(&reported, None);
-    let none = crate::seqid::relation::QueryIndex::default;
-    let mut seen = FoundShown::default();
-    assert_eq!(
-        seen.note(0, 1, (&key, &reported), 0..1, 0..usize::MAX, &record, true),
-        Err(NotNoted::NoHolder)
-    );
-    assert!(!seen.finds_in(0..1, 1));
-    assert!(!PrefetchQueries::new(0, Some(0), &none)
-        .finding(seen.numbered_from(0), 0..1)
-        .finds(1));
-    assert_eq!(
-        seen.note(1, 1, (&key, &reported), 1..2, 0..usize::MAX, &record, true),
-        Ok(())
-    );
-    assert!(!seen.finds_in(0..1, 1) && seen.finds_in(1..2, 1));
-    // Outfmt 5.
-    let xml = FoundWriters {
-        program: Program::Blastp,
-        writers: vec![FoundWriter::Structured],
-        search_reads: SearchReads::None,
-        finds: WrittenFinds::All,
-        alone: false,
-        split: false,
-    };
-    assert!(xml.shows_shown());
-    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_whole_run_of(&input);
-    scopes.add_batch(&input[..1], &[false; 1], 0).unwrap();
-    assert_eq!(scopes.span_of(0), 0..usize::MAX);
-    let first_batch = |h: usize| record(h).filter(|_| h < 1);
-    let run = SeenRun {
-        can_show: true,
-        known: 0..usize::MAX,
-        record: &first_batch,
-        skipped: &no_skipped,
-        protein: true,
-        writers: Some(&xml),
-        shown: Default::default(),
-        taxdb: false,
-        loads_found: false,
-        load_texts: false,
-        found: NOT_COMPARED,
-        other_batches: None,
-    };
-    let hsps = ReportedHsps {
-        num_ident: 1,
-        ranges: &Vec::new,
-        minus: false,
-    };
-    let mut seen = FoundShown::default();
-    let refusal = check(
-        &mut seen,
-        &db_record(&[("gb|AAQ00001.1|", "subject", None)]),
-        Named::Database(&|| crate::seqdb::Oid::of_unrestricted(5)),
-        (0, 1),
-        &hsps,
-        &BatchQueries::Shown(&scopes),
-        &run,
-        "BLASTP",
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(refusal.contains("has the Seq-id of"), "{refusal}");
-    assert!(seen.is_empty());
-    assert!(!PrefetchQueries::new(0, Some(0), &none)
-        .finding(seen.numbered_from(0), 0..1)
-        .finds(1));
-}
-
-// The first batch of outfmt 5 above, for a database sequence whose load by its Seq-align id throws
-// (`ParsedSubject::lookup_throws`): `pdbdual`'s dual record (`pdb|1AB1|A`), whose id the later
-// batch's query `pdb|1AB1|A` holds (line PS item PS-FQB-O3, psiblast `q_n0_pdb1ab1.faa` with
-// `-parse_deflines`, NCBI BLAST+ 2.17.0: with the prefetch off, outfmt 5 writes the first query's
-// `Hit` of the sequence as its catch and the later query's report as its own). The take of decision
-// XT-X7-2c-6 needs a load that succeeds: nothing enters NCBI's kept scope, so `check` lets the find
-// through and notes nothing. The same id of a sequence whose load does not throw stays refused in
-// outfmt 5, whose scope is the run's (`FoundWriter::Xml`): the first batch's caller gives no record
-// of the later batch, so the find is no note (`FoundShown::note_found`: no holder) and the batch's
-// refusal stands (`common::database::refuse_id_of_a_query`). XML2 and JSON
-// (`FoundWriter::Structured`) keep one batch's scope, which holds no later batch's query
-// (`QueryScopes::batch_of_seq_align_find`): `check` lets either sequence through before any note,
-// and the later batch's call checks its own find. A deltablast domain section's `Hit` whose load by
-// `-db` throws, though its own record does not (`OtherBatches::load_throws`), passes in outfmt 5
-// too (NCBI BLAST+ 2.17.0, `q_dn_pdb1ab1.faa` against `pdbdual` with `pdbdualdomn` and
-// `BATCH_SIZE=1`: the first query's domain `Hit` is `Unknown`, `Hit_len` 0).
-#[test]
-fn a_later_batchs_query_is_no_find_of_a_sequence_whose_load_throws() {
-    use crate::blastinput::app::Program;
-    use crate::blastinput::query_batch::{BatchOfFind, BatchQueries, QueryScopeSpan, QueryScopes};
-    let input = parsed_queries(b">lcl|qn0 first\nMKV\n>pdb|1AB1|A query title\nMKV\n");
-    let queries = [
-        (believed("lcl|qn0"), &b"first"[..], 3),
-        (believed("pdb|1AB1|A"), &b"query title"[..], 3),
-    ];
-    let record = records(&queries);
-    // A database search keeps each batch's start in the run's scope (`blastp_query_scopes`'
-    // `with_batch_starts`), which tells the later batch of the find (`batch_of_find`).
-    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP")
-        .with_whole_run_of(&input)
-        .with_batch_starts(true);
-    scopes.add_batch(&input[..1], &[false; 1], 0).unwrap();
-    let first_batch = |h: usize| record(h).filter(|_| h < 1);
-    let hsps = ReportedHsps {
-        num_ident: 1,
-        ranges: &Vec::new,
-        minus: false,
-    };
-    let dual_db = open_protein_db("pdbchain/pdbdual");
-    let dual = pdbdual_dual(&dual_db);
-    assert_eq!(dual.alignment_fasta(), b"pdb|1AB1|A");
-    assert!(dual.lookup_throws().is_some());
-    let loaded = db_record(&[("pdb|1AB1|A", "other", None)]);
-    assert!(loaded.lookup_throws().is_none());
-    let letters = |_: u32| Some(b"MKV".to_vec());
-    for (writer, section_throws) in [
-        (FoundWriter::Xml, false),
-        (FoundWriter::Xml, true),
-        (FoundWriter::Structured, false),
+    let named = id("gnl|PIG|x001");
+    let plain = db_record(&[("gnl|PIG|x001", "record", None)]);
+    assert!(plain.lookup_throws().is_none());
+    let thrown = db_record(&[("gnl|PIG|x001", "throwing record", None)]).found_instead(Some(
+        crate::report::db_subject::FoundInstead::ThrowsOnId(
+            crate::ncbi_exception::NcbiException::new(
+                crate::seqdb::isam::OBJECT_ID_GET_ID,
+                "Invalid choice selection",
+            ),
+        ),
+    ));
+    assert!(thrown.lookup_throws().is_some());
+    let (blastx, blastp) = ((Program::Blastx, "BLASTX"), (Program::Blastp, "PSIBLAST"));
+    for ((program, name), writer, subject, loads_found, noted) in [
+        (blastx, FoundWriter::Pairwise, &thrown, true, false),
+        (blastx, FoundWriter::Anchored, &thrown, true, false),
+        (blastx, FoundWriter::Annots, &thrown, true, true),
+        (blastx, FoundWriter::Pairwise, &thrown, false, true),
+        (blastx, FoundWriter::Pairwise, &plain, true, true),
+        (blastp, FoundWriter::Pairwise, &thrown, true, true),
+        (blastp, FoundWriter::Anchored, &thrown, true, true),
     ] {
+        let case = format!("{name} {writer:?} loads_found={loads_found} noted={noted}");
         let writers = FoundWriters {
-            program: Program::Blastp,
-            writers: vec![writer],
-            search_reads: SearchReads::None,
-            finds: WrittenFinds::All,
-            alone: false,
-            split: false,
-        };
-        let outfmt5 = matches!(writer, FoundWriter::Xml);
-        assert_eq!(writers.keeps_run_scope(), outfmt5);
-        let load_throws = |_: &ParsedSubject, _: u32| section_throws;
-        let other_batches = OtherBatches {
-            record: &record,
-            letters: &letters,
-            load_throws: &load_throws,
-            domain: &|_| false,
+            program,
+            ..blastp_writers(vec![writer])
         };
         let run = SeenRun {
             can_show: true,
             known: 0..usize::MAX,
-            record: &first_batch,
+            record: &record,
             skipped: &no_skipped,
-            protein: true,
+            protein: program == Program::Blastp,
             writers: Some(&writers),
             shown: Default::default(),
-            taxdb: false,
-            loads_found: false,
+            loads_found,
             load_texts: false,
-            found: NOT_COMPARED,
-            other_batches: Some(other_batches),
         };
-        for (subject, throws) in [(&dual, true), (&loaded, false)] {
-            // The run's scope finds the later batch's query by the Seq-align id.
-            let found = scopes.of_query(0).found(subject.reported_keys());
-            assert!(
-                matches!(
-                    found,
-                    Some(crate::seqid::relation::Found::Query { weak: false, .. })
-                ),
-                "{found:?}"
-            );
-            assert_eq!(scopes.batch_of_find(0, found.unwrap()), BatchOfFind::Later);
-            let mut seen = FoundShown::default();
-            let checked = check(
-                &mut seen,
-                subject,
-                Named::Database(&|| crate::seqdb::Oid::of_unrestricted(1)),
-                (0, 1),
-                &hsps,
-                &BatchQueries::Shown(&scopes),
-                &run,
-                "PSIBLAST",
-            )
+        assert!(run.shows(), "{case}");
+        let mut seen = FoundShown::default();
+        let checked = check(&mut seen, subject, &named, (0, 1), &scopes, &run, name)
             .map_err(|refusal| refusal.to_string());
-            if outfmt5 && !throws && !section_throws {
-                let refusal = checked.unwrap_err();
-                assert!(refusal.contains("has the Seq-id of"), "{refusal}");
-            } else {
-                assert_eq!(
-                    checked,
-                    Ok(()),
-                    "{writer:?} throws: {throws} {section_throws}"
-                );
-            }
-            assert!(seen.is_empty(), "{writer:?} throws: {throws}");
-        }
+        let expected = match noted {
+            true => Ok(()),
+            false => Err(crate::seqid::id_scope::subject_find_refusal(&named, name).to_string()),
+        };
+        assert_eq!(checked, expected, "{case}");
+        assert_eq!(seen.finds_in(0..1, 1), noted, "{case}");
     }
 }
 
@@ -3197,7 +1695,6 @@ fn a_description_line_finds_no_query_past_its_batchs_span() {
                 (span, run()),
                 (records(&queries), &no_skipped),
                 true,
-                (OfSeveral::FirstAdded, NoteTo::Notes),
             ),
             noted,
             "{query}"
@@ -3214,1136 +1711,6 @@ fn blastp_writers(writers: Vec<FoundWriter<'static>>) -> FoundWriters<'static> {
         finds: WrittenFinds::All,
         alone: false,
         split: false,
-    }
-}
-
-// Line RG item X7-2h (lead answers L15 and L17): the scope that NCBI's formatter of each report
-// keeps, as that format's command line alone, is the run's in BLAST XML (outfmt 5) and with
-// `-subject`, else one batch's (outfmt 13 to 16 too); a call keeps a batch's scope where one of
-// its reports does, and the run's where one of its reports does (review RV2H-1 F1: the later
-// batches' generated ids of a database search, `FoundWriters::keeps_run_scope`).
-#[test]
-fn outfmt_5_keeps_the_runs_scope_and_every_other_format_one_batchs() {
-    use crate::blastinput::query_batch::QueryScopeSpan;
-    let xml = blastp_writers(vec![FoundWriter::Xml]);
-    assert_eq!(xml.span_of(0, false), QueryScopeSpan::Run);
-    assert_eq!(xml.span_of(0, true), QueryScopeSpan::Run);
-    assert!(!xml.keeps_batch_scope());
-    assert!(xml.keeps_run_scope());
-    assert!(!blastp_writers(vec![FoundWriter::Xml, FoundWriter::Xml]).keeps_batch_scope());
-    assert!(blastp_writers(vec![FoundWriter::Xml, FoundWriter::Xml]).keeps_run_scope());
-    assert!(!blastp_writers(Vec::new()).keeps_run_scope());
-    for other in [
-        FoundWriter::Pairwise,
-        FoundWriter::Anchored,
-        FoundWriter::Structured,
-        FoundWriter::Table(None),
-        FoundWriter::TaxReport,
-        FoundWriter::Sam {
-            target_letters: true,
-        },
-        FoundWriter::Annots,
-        FoundWriter::SubjectArchive,
-    ] {
-        let alone = blastp_writers(vec![other]);
-        assert_eq!(alone.span_of(0, false), QueryScopeSpan::Batch, "{other:?}");
-        assert_eq!(alone.span_of(0, true), QueryScopeSpan::Run, "{other:?}");
-        assert!(alone.keeps_batch_scope(), "{other:?}");
-        assert!(!alone.keeps_run_scope(), "{other:?}");
-        assert!(
-            !blastp_writers(vec![other, other]).keeps_run_scope(),
-            "{other:?}"
-        );
-        for (xml_at, both) in [
-            (0, blastp_writers(vec![FoundWriter::Xml, other])),
-            (1, blastp_writers(vec![other, FoundWriter::Xml])),
-        ] {
-            assert_eq!(
-                both.span_of(xml_at, false),
-                QueryScopeSpan::Run,
-                "{other:?}"
-            );
-            assert_eq!(
-                both.span_of(1 - xml_at, false),
-                QueryScopeSpan::Batch,
-                "{other:?}"
-            );
-            assert!(both.keeps_batch_scope(), "{other:?}");
-            assert!(both.keeps_run_scope(), "{other:?}");
-        }
-    }
-}
-
-// Line RG item X7-2h (lead answer L17): beside outfmt 5, whose scope NCBI keeps for the run, a
-// report whose scope holds one batch does not find an earlier batch's query, so `check` refuses
-// a database sequence that the run's scope finds as one, by its own id or weakly
-// (`QueryScopes::batch_of_find`) or by a generated id (`GeneratedQueries::earlier_batch`), until
-// the call writes each format's own finds. Outfmt 5 alone, a call without writers and a find of
-// the batch's own query are not refused so; a find of several queries gets the words of both
-// outcomes beside outfmt 5 and is noted with outfmt 5 alone (item b5-2 of line RG-KB).
-#[test]
-fn check_refuses_an_earlier_batchs_query_beside_outfmt_5() {
-    use crate::blastinput::query_batch::{
-        index_of_generated_ids, BatchQueries, GeneratedQueries, QueryScopeSpan, QueryScopes,
-    };
-    let read = |fasta: &[u8]| {
-        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
-        let mut source = FastaInputSource::from_bytes(fasta, config);
-        read_all(&mut source, &mut |_| Ok(())).unwrap()
-    };
-    // The first batch: queries 0 to 2 (records 0 to 2); the second: query 3 (record 3).
-    let first =
-        read(b">gb|AAQ00001.1| one\nMKV\n>gb|AAQ00002.1| two\nMKV\n>gb|AAQ00002.2| three\nMKV\n");
-    let second = read(b">gb|AAQ00004.1| four\nMKV\n");
-    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(true);
-    scopes.add_batch(&first, &[false; 3], 0).unwrap();
-    scopes.add_batch(&second, &[false], 3).unwrap();
-    let queries = [
-        (believed("gb|AAQ00001.1|"), &b"one"[..], 3),
-        (believed("gb|AAQ00002.1|"), &b"two"[..], 3),
-        (believed("gb|AAQ00002.2|"), &b"three"[..], 3),
-        (believed("gb|AAQ00004.1|"), &b"four"[..], 3),
-    ];
-    let record = records(&queries);
-    let both = blastp_writers(vec![FoundWriter::Xml, FoundWriter::Table(None)]);
-    let xml = blastp_writers(vec![FoundWriter::Xml]);
-    let run = |writers| SeenRun {
-        can_show: true,
-        known: 0..usize::MAX,
-        record: &record,
-        skipped: &no_skipped,
-        protein: true,
-        writers,
-        shown: Default::default(),
-        taxdb: false,
-        loads_found: false,
-        load_texts: false,
-        found: NOT_COMPARED,
-        other_batches: None,
-    };
-    let hsps = ReportedHsps {
-        num_ident: 1,
-        ranges: &Vec::new,
-        minus: false,
-    };
-    let oid = || crate::seqdb::Oid::of_unrestricted(5);
-    let make = || index_of_generated_ids(["Query_1", "Query_2", "Query_3", "Query_4"]);
-    let checked = |id: &str, query: usize, writers, generated: bool| {
-        let queries = if generated {
-            BatchQueries::Generated(GeneratedQueries::new(&make, None, 3..4))
-        } else {
-            BatchQueries::Shown(&scopes)
-        };
-        check(
-            &mut FoundShown::default(),
-            &db_record(&[(id, "subject", None)]),
-            Named::Database(&oid),
-            (query, 1),
-            &hsps,
-            &queries,
-            &run(writers),
-            "BLASTP",
-        )
-        .map_err(|refusal| refusal.to_string())
-    };
-    // The first batch's query by its own id and weakly, from the second batch's query: one text
-    // with the generated id's (`earlier_batch_refusal`), which says that the found query is of
-    // an earlier batch, which only outfmt 5's scope holds.
-    let own = checked("gb|AAQ00001.1|", 3, Some(&both), false).unwrap_err();
-    assert!(
-        own.contains(
-            "has the Seq-align id gb|AAQ00001.1|, the id of an earlier query batch's query read \
-             with -parse_deflines: NCBI BLAST+ keeps the run's scope, which holds that query, \
-             only for outfmt 5, and shows the sequence itself in the formats whose scope holds \
-             one batch"
-        ),
-        "{own}"
-    );
-    let weak = checked("gb|AAQ00001|", 3, Some(&both), false).unwrap_err();
-    assert!(
-        weak.contains(
-            "has the Seq-align id gb|AAQ00001|, which NCBI BLAST+'s scope can match weakly to \
-             the id of an earlier query batch's query read with -parse_deflines: NCBI BLAST+ keeps"
-        ),
-        "{weak}"
-    );
-    for id in ["gb|AAQ00001.1|", "gb|AAQ00001|"] {
-        assert_eq!(checked(id, 3, Some(&xml), false), Ok(()), "{id}");
-        assert_eq!(checked(id, 3, None, false), Ok(()), "{id}");
-        // From the first batch's own query.
-        assert_eq!(checked(id, 0, Some(&both), false), Ok(()), "{id}");
-    }
-    // The second batch's own query.
-    assert_eq!(checked("gb|AAQ00004.1|", 3, Some(&both), false), Ok(()));
-    // Several queries of the first batch (`Found::Several`), whose batches the scope does not
-    // tell: beside outfmt 5, from the second batch's query (whose batch holds none of them) and
-    // from the first's (whose batch holds them), one text that names both outcomes of the table
-    // (`EarlierFind::Several`, lead decision ad-RG-XT-78). Outfmt 5 alone, whose scope is the
-    // run's there, notes the query that NCBI's scope takes of them (item b5-2 of line RG-KB:
-    // `gb|AAQ00002.2|`, whose handle is better than `gb|AAQ00002.1|`'s), as its command line
-    // alone writes it.
-    for query in [3, 0] {
-        let several = checked("gb|AAQ00002|", query, Some(&both), false).unwrap_err();
-        assert!(
-            several.contains(&format!(
-                "has the Seq-align id gb|AAQ00002|, which NCBI BLAST+'s scope can match weakly to \
-                 the ids of several queries of the run read with -parse_deflines: NCBI BLAST+ \
-                 {SEVERAL_QUERIES_EFFECT}"
-            )) && !several.contains(EARLIER_BATCH_EFFECT),
-            "{query}: {several}"
-        );
-        let mut seen = FoundShown::default();
-        let alone = check(
-            &mut seen,
-            &db_record(&[("gb|AAQ00002|", "subject", None)]),
-            Named::Database(&oid),
-            (query, 1),
-            &hsps,
-            &BatchQueries::Shown(&scopes),
-            &run(Some(&xml)),
-            "BLASTP",
-        )
-        .map_err(|refusal| refusal.to_string());
-        assert_eq!(alone, Ok(()), "{query}");
-        assert_eq!(
-            seen.of(query, 1)
-                .map(|bioseq| bioseq.tabular_ids()[0].clone()),
-            Some(b"gb|AAQ00002.2|".to_vec()),
-            "{query}"
-        );
-    }
-    // A generated id of the first batch's query (`Query_1` to `Query_3`, at most the batch's
-    // first record `3`), not of the batch's own (`Query_4`).
-    for id in ["lcl|Query_1", "lcl|Query_3"] {
-        let refusal = checked(id, 3, Some(&both), true).unwrap_err();
-        assert!(
-            refusal.contains(&format!(
-                "has the Seq-align id {id}, the generated id of an earlier query batch's query: \
-                 NCBI BLAST+ {EARLIER_BATCH_EFFECT}"
-            )),
-            "{id}: {refusal}"
-        );
-        // Outfmt 5 alone: what its report does with the find (`generated_effect`).
-        let alone = checked(id, 3, Some(&xml), true);
-        assert!(
-            !alone
-                .as_ref()
-                .is_err_and(|refusal| refusal.contains(EARLIER_BATCH_EFFECT)),
-            "{id}: {alone:?}"
-        );
-    }
-    let own_batch = checked("lcl|Query_4", 3, Some(&both), true);
-    assert!(
-        !own_batch
-            .as_ref()
-            .is_err_and(|refusal| refusal.contains(EARLIER_BATCH_EFFECT)),
-        "{own_batch:?}"
-    );
-}
-
-// Decision KB-65-PERFMT with psiblast's PSSM of the found query's letters (merge of origin/dev
-// 95200971f8 into #2011): NCBI makes the next or saved PSSM after the round's reports with the
-// scope of each format's command line alone, outfmt 5's the run's and every other format's its
-// batch's (NCBI 2.17.0 psiblast_app.cpp:283-310 and 513, blast_format.cpp:2295-2314), and LOSAT
-// one PSSM per round of a call, of the batch's notes. A walk that notes each scope apart
-// (`FoundWriters::split`) refuses a sequence whose letters the two scopes take apart
-// (`FoundShown::scopes_take_other_letters`) where the round makes a PSSM, with a plain refusal
-// (the error ends the call before the round's reports, as both parents of the merge refused such
-// a call), and passes it where it makes none; the same letters, of other queries too, pass.
-// outfmt 5's walk notes a find of several queries as the sequence's first lookup takes it among
-// the queries that NCBI's scope holds there (`FoundShown::several_span`, decision KB-84-2011-B1),
-// and the comparison reads that note.
-#[test]
-fn a_split_walk_refuses_a_pssm_whose_letters_the_two_scopes_take_apart() {
-    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
-    let read = |fasta: &[u8]| {
-        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
-        let mut source = FastaInputSource::from_bytes(fasta, config);
-        read_all(&mut source, &mut |_| Ok(())).unwrap()
-    };
-    // The first batch: queries 0 to 2, two of which `gb|AAQ00002|` matches weakly; the second:
-    // query 3, which it does not match.
-    let first =
-        read(b">gb|AAQ00001.1| one\nMKV\n>gb|AAQ00002.1| two\nMKV\n>gb|AAQ00002.2| three\nMKV\n");
-    let second = read(b">gb|AAQ00004.1| four\nMKV\n");
-    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(true);
-    scopes.add_batch(&first, &[false; 3], 0).unwrap();
-    scopes.add_batch(&second, &[false], 3).unwrap();
-    let queries = [
-        (believed("gb|AAQ00001.1|"), &b"one"[..], 3),
-        (believed("gb|AAQ00002.1|"), &b"two"[..], 3),
-        (believed("gb|AAQ00002.2|"), &b"three"[..], 3),
-        (believed("gb|AAQ00004.1|"), &b"four"[..], 3),
-    ];
-    let record = records(&queries);
-    let hsps = ReportedHsps {
-        num_ident: 1,
-        ranges: &Vec::new,
-        minus: false,
-    };
-    let oid = || crate::seqdb::Oid::of_unrestricted(5);
-    let split = |search_reads| FoundWriters {
-        search_reads,
-        split: true,
-        ..blastp_writers(vec![FoundWriter::Xml, FoundWriter::Table(None)])
-    };
-    let checked = |query: usize, search_reads| {
-        let writers = split(search_reads);
-        let run = SeenRun {
-            can_show: true,
-            known: 0..usize::MAX,
-            record: &record,
-            skipped: &no_skipped,
-            protein: true,
-            writers: Some(&writers),
-            shown: Default::default(),
-            taxdb: false,
-            loads_found: false,
-            load_texts: false,
-            found: NOT_COMPARED,
-            other_batches: None,
-        };
-        let mut seen = FoundShown::default();
-        let checked = check(
-            &mut seen,
-            &db_record(&[("gb|AAQ00002|", "subject", None)]),
-            Named::Database(&oid),
-            (query, 1),
-            &hsps,
-            &BatchQueries::Shown(&scopes),
-            &run,
-            "BLASTP",
-        );
-        (checked, seen)
-    };
-    // From the second batch's query: outfmt 5's scope of the run finds two of the first batch's
-    // queries, the table's scope of the batch none. The sequence's first lookup is at this
-    // report, where NCBI's scope holds both batches: outfmt 5's walk notes item b5-2's pick among
-    // the queries held there (`gb|AAQ00002.2|`; decision KB-84-2011-B1), the table's nothing: in
-    // a round that makes a PSSM, the two scopes take other letters, and the call is refused in the
-    // words of both scopes, after the notes.
-    let found = |seen: &FoundShown, scope| seen.numbered_from(0).in_scope(scope).of(3, 1).is_some();
-    for (search_reads, words) in [
-        (SearchReads::Psiblast, "(psiblast)"),
-        (SearchReads::Deltablast, "(deltablast)"),
-    ] {
-        let (refused, seen) = checked(3, search_reads);
-        let refused = refused.unwrap_err();
-        let refused = refused.to_string();
-        assert!(
-            refused.contains("which the run's scope (outfmt 5) and the scope of")
-                && refused.contains(words)
-                && !refused.contains("which NCBI BLAST+'s scope can match weakly"),
-            "{refused}"
-        );
-        assert!(found(&seen, QueryScopeSpan::Run) && !found(&seen, QueryScopeSpan::Batch));
-    }
-    // A round that makes no PSSM: each format writes its own scope's find.
-    let (passed, seen) = checked(3, SearchReads::None);
-    assert!(passed.is_ok(), "{passed:?}");
-    assert!(found(&seen, QueryScopeSpan::Run) && !found(&seen, QueryScopeSpan::Batch));
-    // The rule itself: no run's notes, or the same letters in both (of other queries too), or
-    // none in both, take no other letters.
-    let generated = |local_id: &'static str, letters: &'static [u8]| QueryRecordRef {
-        believed: None,
-        local_id,
-        title: b"",
-        length: 5,
-        letters,
-        source: None,
-    };
-    let both = split(SearchReads::Psiblast);
-    let (xml, table) = (
-        both.view(|format| format == 0),
-        both.view(|format| format == 1),
-    );
-    let named = Named::Database(&oid);
-    let mut seen = FoundShown::default();
-    seen.note_generated((0, 2), Some(generated("Query_1", b"mkLvA")), true);
-    assert!(!seen.scopes_take_other_letters(0, 2));
-    let to_run = seen.notes_to(named, Some(&xml));
-    assert!(!seen.scopes_take_other_letters(0, 2));
-    seen.note_generated_to(to_run, (0, 3), Some(generated("Query_2", b"acdef")), true);
-    assert!(seen.scopes_take_other_letters(0, 3));
-    let to_batch = seen.notes_to(named, Some(&table));
-    seen.note_generated_to(to_batch, (0, 3), Some(generated("Query_3", b"ACDEF")), true);
-    assert!(!seen.scopes_take_other_letters(0, 3));
-    seen.note_generated_to(to_batch, (0, 4), Some(generated("Query_4", b"wwwww")), true);
-    seen.note_generated_to(to_run, (0, 4), Some(generated("Query_5", b"kkkkk")), true);
-    assert!(seen.scopes_take_other_letters(0, 4));
-    assert!(!seen.scopes_take_other_letters(0, 9));
-}
-
-// Decision KB-84-2011-B1 in a split walk: outfmt 5's scope finds a later batch's query by the
-// Seq-align id itself (`gb|AAQ00009|`, batch 3), which the walk does not hold. The queries that
-// NCBI's scope holds at the sequence's first lookup, at the reporting batch 2, find it weakly
-// (`gb|AAQ00009.2|` of batch 1, `gb|AAQ00009.1|` of batch 2), and NCBI's scope, kept for the run
-// by outfmt 5, searches the Bioseq that lookup took in batch 3's place (probe `pir_blastp_b1_f5`
-// of `m87/fx2011x`, NCBI BLAST+ 2.17.0; outfmt 5 alone:
-// `check_refuses_a_later_own_record_where_the_first_lookup_finds_several_queries`): outfmt 5's
-// part of the walk refuses it in every round, in the words of a query found by the
-// Seq-align id itself (`refuse_id_of_a_query`), before the PSSM's comparison of both scopes
-// (`scopes_pssm_refusal`, whose words are not these), which the table's scope alone would pass.
-#[test]
-fn a_split_walk_refuses_where_a_later_batchs_own_id_query_takes_the_first_lookups_find() {
-    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
-    let read = |fasta: &[u8]| {
-        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
-        let mut source = FastaInputSource::from_bytes(fasta, config);
-        read_all(&mut source, &mut |_| Ok(())).unwrap()
-    };
-    let first = read(b">gb|AAQ00009.2| two\nMKV\n");
-    let second = read(b">gb|AAQ00009.1| one\nMKW\n");
-    let third = read(b">gb|AAQ00009| nine\nMKL\n");
-    let records: Vec<&crate::record::FastaRecord> =
-        first.iter().chain(&second).chain(&third).collect();
-    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(true);
-    scopes.add_batch(&first, &[false], 0).unwrap();
-    scopes.add_batch(&second, &[false], 1).unwrap();
-    scopes.add_batch(&third, &[false], 2).unwrap();
-    // The callers give the records of the reporting batch and the earlier ones (`query < end`).
-    let held = |query: usize| {
-        records
-            .get(query)
-            .filter(|_| query < 2)
-            .map(|record| QueryRecordRef::of(record))
-    };
-    let hsps = ReportedHsps {
-        num_ident: 1,
-        ranges: &Vec::new,
-        minus: false,
-    };
-    let oid = || crate::seqdb::Oid::of_unrestricted(5);
-    let checked = |search_reads| {
-        let writers = FoundWriters {
-            search_reads,
-            split: true,
-            ..blastp_writers(vec![FoundWriter::Xml, FoundWriter::Table(None)])
-        };
-        let mut seen = FoundShown::default();
-        check(
-            &mut seen,
-            &db_record(&[("gb|AAQ00009|", "nine", None)]),
-            Named::Database(&oid),
-            (1, 1),
-            &hsps,
-            &BatchQueries::Shown(&scopes),
-            &SeenRun {
-                can_show: true,
-                known: 0..usize::MAX,
-                record: &held,
-                skipped: &no_skipped,
-                protein: true,
-                writers: Some(&writers),
-                shown: Default::default(),
-                taxdb: false,
-                loads_found: false,
-                load_texts: false,
-                found: NOT_COMPARED,
-                other_batches: None,
-            },
-            "BLASTP",
-        )
-    };
-    for search_reads in [
-        SearchReads::Psiblast,
-        SearchReads::Deltablast,
-        SearchReads::None,
-    ] {
-        let refused = checked(search_reads).unwrap_err();
-        let refused = refused.to_string();
-        assert!(
-            refused.contains("has the Seq-id of a query read with -parse_deflines")
-                && refused.contains("in the query batch that reports it")
-                && !refused.contains("which the run's scope (outfmt 5) and the scope of"),
-            "{search_reads:?}: {refused}"
-        );
-    }
-}
-
-// Decision KB-84-2011-B1: outfmt 5 alone notes a find of several queries of one batch by item
-// b5-2's rule (`gb|AAQ00002.2|` of `.1` and `.2`) in every round, also those whose search reads
-// the found letters for a PSSM (psiblast's and deltablast's): NCBI BLAST+ 2.17.0's deltablast run
-// of one batch of `.1` and `.2` writes `.2` (probe d3 of `m83/fx2011o/probe_n`).
-#[test]
-fn check_notes_one_batchs_find_of_several_queries_in_every_round() {
-    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
-    let read = |fasta: &[u8]| {
-        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
-        let mut source = FastaInputSource::from_bytes(fasta, config);
-        read_all(&mut source, &mut |_| Ok(())).unwrap()
-    };
-    let first =
-        read(b">gb|AAQ00001.1| one\nMKV\n>gb|AAQ00002.1| two\nMKV\n>gb|AAQ00002.2| three\nMKV\n");
-    let second = read(b">gb|AAQ00004.1| four\nMKV\n");
-    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(true);
-    scopes.add_batch(&first, &[false; 3], 0).unwrap();
-    scopes.add_batch(&second, &[false], 3).unwrap();
-    let queries = [
-        (believed("gb|AAQ00001.1|"), &b"one"[..], 3),
-        (believed("gb|AAQ00002.1|"), &b"two"[..], 3),
-        (believed("gb|AAQ00002.2|"), &b"three"[..], 3),
-        (believed("gb|AAQ00004.1|"), &b"four"[..], 3),
-    ];
-    let record = records(&queries);
-    let hsps = ReportedHsps {
-        num_ident: 1,
-        ranges: &Vec::new,
-        minus: false,
-    };
-    let oid = || crate::seqdb::Oid::of_unrestricted(5);
-    let checked = |query: usize, search_reads| {
-        let writers = FoundWriters {
-            search_reads,
-            ..blastp_writers(vec![FoundWriter::Xml])
-        };
-        let mut seen = FoundShown::default();
-        let checked = check(
-            &mut seen,
-            &db_record(&[("gb|AAQ00002|", "subject", None)]),
-            Named::Database(&oid),
-            (query, 1),
-            &hsps,
-            &BatchQueries::Shown(&scopes),
-            &SeenRun {
-                can_show: true,
-                known: 0..usize::MAX,
-                record: &record,
-                skipped: &no_skipped,
-                protein: true,
-                writers: Some(&writers),
-                shown: Default::default(),
-                taxdb: false,
-                loads_found: false,
-                load_texts: false,
-                found: NOT_COMPARED,
-                other_batches: None,
-            },
-            "BLASTP",
-        );
-        let noted = seen
-            .of(query, 1)
-            .map(|bioseq| bioseq.tabular_ids()[0].clone());
-        (checked, noted)
-    };
-    for query in [3, 0] {
-        for search_reads in [
-            SearchReads::Psiblast,
-            SearchReads::Deltablast,
-            SearchReads::None,
-        ] {
-            let (passed, noted) = checked(query, search_reads);
-            assert!(passed.is_ok(), "{query}: {passed:?}");
-            assert_eq!(noted, Some(b"gb|AAQ00002.2|".to_vec()), "{query}");
-        }
-    }
-}
-
-// Review R4-4 of PR 2011: the first lookup of a sequence (`FirstReports`) is its Seq-align id's,
-// not its ordinal's. deltablast's `-show_domain_hits` adds the domain database to the run's scope
-// (`deltablast_app.cpp:250-257`), and its sections' checks note the domain database's sequences
-// with that database's ordinals: a domain hit `gnl|CDD|29117` (ordinal 1 of the domain database),
-// the id of query 0, is apart from the `-db` sequence `gb|AAQ00002|` of ordinal 1, which queries 1
-// and 2 (one a batch, `.1` then `.2`) find weakly. Its first report is query 1's, whose lookup
-// holds batches 0 and 1 and takes `.1`: NCBI BLAST+ 2.17.0 writes `gb|KCW91004.1|` at both
-// queries of the same form (probe `a1_it2_sdh` of `m90/fx2011ac/r44`, row
-// `db.b5psi.dl.cdd0.it2`); keyed by the ordinal, the domain hit's report made it query 0's,
-// whose batch holds no match, and LOSAT refused.
-#[test]
-fn a_domain_hit_of_a_querys_id_leaves_the_first_lookup_of_the_dbs_sequence_of_its_ordinal() {
-    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
-    let read = |fasta: &[u8]| {
-        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
-        let mut source = FastaInputSource::from_bytes(fasta, config);
-        read_all(&mut source, &mut |_| Ok(())).unwrap()
-    };
-    let batches = [
-        read(b">gnl|CDD|29117 domain\nMKV\n"),
-        read(b">gb|AAQ00002.1| two\nMKV\n"),
-        read(b">gb|AAQ00002.2| three\nMKV\n"),
-    ];
-    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(true);
-    for (start, batch) in batches.iter().enumerate() {
-        scopes.add_batch(batch, &[false], start).unwrap();
-    }
-    let queries = [
-        (believed("gnl|CDD|29117"), &b"domain"[..], 3),
-        (believed("gb|AAQ00002.1|"), &b"two"[..], 3),
-        (believed("gb|AAQ00002.2|"), &b"three"[..], 3),
-    ];
-    let record = records(&queries);
-    let hsps = ReportedHsps {
-        num_ident: 1,
-        ranges: &Vec::new,
-        minus: false,
-    };
-    let oid = || crate::seqdb::Oid::of_unrestricted(1);
-    let writers = FoundWriters {
-        search_reads: SearchReads::Deltablast,
-        ..blastp_writers(vec![FoundWriter::Xml])
-    };
-    // One call's check (`resolve_seen_queries`): its own notes, from the run's first reports.
-    let checked = |seen: &mut FoundShown, subject: &ParsedSubject, query: usize| {
-        check(
-            seen,
-            subject,
-            Named::Database(&oid),
-            (query, 1),
-            &hsps,
-            &BatchQueries::Shown(&scopes),
-            &SeenRun {
-                can_show: true,
-                known: 0..usize::MAX,
-                record: &record,
-                skipped: &no_skipped,
-                protein: true,
-                writers: Some(&writers),
-                shown: Default::default(),
-                taxdb: false,
-                loads_found: false,
-                load_texts: false,
-                found: NOT_COMPARED,
-                other_batches: None,
-            },
-            "DELTABLAST",
-        )
-    };
-    for domain_first in [true, false] {
-        let mut first_reports = FirstReports::default();
-        if domain_first {
-            // Query 0's domain section: its hit of ordinal 1 has query 0's own id.
-            let mut seen = FoundShown::default();
-            let domain = db_record(&[("gnl|CDD|29117", "domain", None)]);
-            checked(&mut seen, &domain, 0).unwrap();
-            assert_eq!(
-                seen.of(0, 1).map(|bioseq| bioseq.tabular_ids()[0].clone()),
-                Some(b"gnl|CDD|29117".to_vec())
-            );
-            first_reports = seen.first_reports().clone();
-        }
-        // Query 1's `-db` call reports the sequence of ordinal 1 first.
-        let mut seen = FoundShown::default();
-        seen.with_first_reports(first_reports);
-        let subject = db_record(&[("gb|AAQ00002|", "subject", None)]);
-        let passed = checked(&mut seen, &subject, 1);
-        assert!(passed.is_ok(), "{domain_first}: {passed:?}");
-        assert_eq!(
-            seen.of(1, 1).map(|bioseq| bioseq.tabular_ids()[0].clone()),
-            Some(b"gb|AAQ00002.1|".to_vec()),
-            "{domain_first}"
-        );
-    }
-}
-
-// Decision KB-84-2011-B1 with outfmt 5 alone (no split walk): outfmt 5's scope finds a later
-// batch's query by the Seq-align id itself (`gb|AAQ00009|`, batch 3, the sequence's own record),
-// which the walk does not hold, as NCBI's scope does not at the reporting batch. The queries that
-// NCBI's scope holds at the sequence's first lookup (`FirstReports`) find it weakly: `.1` and `.2`
-// of batches 1 and 2 where batch 2 reports it first, batch 1's alone where batch 1 does; that
-// lookup resolves the handle `gb|AAQ00009|` to their pick (item b5-2). NCBI's scope, kept for the
-// run, keeps that resolution when it adds batch 3, whose query has that id itself, and searches
-// the pick in that query's place (NCBI BLAST+ 2.17.0 probe `pir_blastp_b1_f5` of `m87/fx2011x`,
-// also blastn, tblastx and psiblast: with `BATCH_SIZE=1` the later query `pir|KCPIR7| later` is
-// searched and written as the reporting `pir||KCPIR7 reporting`, which matched it weakly). LOSAT
-// refuses it at the first report, in every round, in the words of a query found by the Seq-align
-// id itself (`refuse_id_of_a_query`), also though the later query is the sequence's own record:
-// `own_record_of_another_batch` passes only where no query held at the first lookup finds it.
-#[test]
-fn check_refuses_a_later_own_record_where_the_first_lookup_finds_several_queries() {
-    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
-    let read = |fasta: &[u8]| {
-        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
-        let mut source = FastaInputSource::from_bytes(fasta, config);
-        read_all(&mut source, &mut |_| Ok(())).unwrap()
-    };
-    let (two, one) = (
-        &b">gb|AAQ00009.2| two\nMKV\n"[..],
-        &b">gb|AAQ00009.1| one\nMKW\n"[..],
-    );
-    let oid = || crate::seqdb::Oid::of_unrestricted(5);
-    let hsps = ReportedHsps {
-        num_ident: 1,
-        ranges: &Vec::new,
-        minus: false,
-    };
-    for (first, second) in [(two, one), (one, two)] {
-        let (first, second) = (read(first), read(second));
-        let third = read(b">gb|AAQ00009| nine\nMKL\n");
-        let records: Vec<&crate::record::FastaRecord> =
-            first.iter().chain(&second).chain(&third).collect();
-        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(true);
-        scopes.add_batch(&first, &[false], 0).unwrap();
-        scopes.add_batch(&second, &[false], 1).unwrap();
-        scopes.add_batch(&third, &[false], 2).unwrap();
-        // The callers give the records of the reporting batch and the earlier ones
-        // (`query < end`), and those of the other batches apart (`OtherBatches`).
-        // The records that NCBI's scope holds at the report of each batch (one query a batch).
-        let records = &records;
-        let held_through = |end: usize| {
-            move |query: usize| {
-                records
-                    .get(query)
-                    .filter(|_| query < end)
-                    .map(|record| QueryRecordRef::of(record))
-            }
-        };
-        let other = |item: usize| records.get(item).map(|record| QueryRecordRef::of(record));
-        let letters = |_: u32| Some(b"MKL".to_vec());
-        for (search_reads, first_reported) in [
-            SearchReads::Psiblast,
-            SearchReads::Deltablast,
-            SearchReads::None,
-        ]
-        .into_iter()
-        .flat_map(|search_reads| [(search_reads, true), (search_reads, false)])
-        {
-            let writers = FoundWriters {
-                search_reads,
-                ..blastp_writers(vec![FoundWriter::Xml])
-            };
-            // The first report; one query a batch: the batch of `query` and the earlier ones.
-            let query = if first_reported { 0 } else { 1 };
-            let mut seen = FoundShown::default();
-            let record = held_through(query + 1);
-            let checked = check(
-                &mut seen,
-                &db_record(&[("gb|AAQ00009|", "nine", None)]),
-                Named::Database(&oid),
-                (query, 1),
-                &hsps,
-                &BatchQueries::Shown(&scopes),
-                &SeenRun {
-                    can_show: true,
-                    known: 0..usize::MAX,
-                    record: &record,
-                    skipped: &no_skipped,
-                    protein: true,
-                    writers: Some(&writers),
-                    shown: Default::default(),
-                    taxdb: false,
-                    loads_found: false,
-                    load_texts: false,
-                    found: NOT_COMPARED,
-                    other_batches: Some(OtherBatches {
-                        record: &other,
-                        letters: &letters,
-                        load_throws: &|_, _| false,
-                        domain: &|_| false,
-                    }),
-                },
-                "BLASTP",
-            );
-            let refusal = checked.unwrap_err();
-            let refusal = refusal.to_string();
-            assert!(
-                refusal.contains("has the Seq-id of a query read with -parse_deflines")
-                    && refusal.contains("in the query batch that reports it"),
-                "{search_reads:?} {first_reported}: {refusal}"
-            );
-        }
-    }
-}
-
-// Line RG item X7-2h (lead decision ad-RG-XT-78, 2026-12-16): the refusal of a find of several
-// queries beside outfmt 5 (`EarlierFind::Several`) names both outcomes of a report whose scope
-// holds one batch, by the id itself or weakly: the scope does not tell the queries' batches. By
-// the display id (review RV2H-1 B2-1) it names that id and what the description lines show.
-#[test]
-fn earlier_batch_refusal_of_several_queries_names_both_outcomes() {
-    let subject = db_record(&[("lcl|Dup", "subject", None)]);
-    let oid = crate::seqdb::Oid::of_unrestricted(5);
-    let words = |display, weak| {
-        let find = EarlierFind::Several { display, weak };
-        earlier_batch_refusal(&subject, oid, "BLASTP", find).to_string()
-    };
-    assert_eq!(
-        words(false, false),
-        format!(
-            "database sequence {oid} has the Seq-align id lcl|Dup, the id of several queries of \
-             the run read with -parse_deflines: NCBI BLAST+ keeps the run's scope, which holds \
-             them, only for outfmt 5, and in the formats whose scope holds one batch can take one \
-             of them for it where the query batch that reports it holds one, else shows the \
-             sequence itself; this is not supported by LOSAT's BLASTP"
-        )
-    );
-    let weak = words(false, true);
-    assert!(
-        weak.contains(&format!(
-            "has the Seq-align id lcl|Dup, which NCBI BLAST+'s scope can match weakly to the ids \
-             of several queries of the run read with -parse_deflines: NCBI BLAST+ \
-             {SEVERAL_QUERIES_EFFECT}; this"
-        )),
-        "{weak}"
-    );
-    for (weak, queries) in [
-        (
-            false,
-            "the id of several queries of the run read with -parse_deflines",
-        ),
-        (
-            true,
-            "which NCBI BLAST+'s scope can match weakly to the ids of several queries of the run \
-             read with -parse_deflines",
-        ),
-    ] {
-        let display = words(true, weak);
-        assert!(
-            display.contains(&format!(
-                "has the display id lcl|Dup (the id of its description line), {queries}: NCBI \
-                 BLAST+ {SEVERAL_DISPLAY_EFFECT}; this"
-            )),
-            "{display}"
-        );
-    }
-    // By the Seq-align id, the refusal with which the call's formats that keep the run's scope
-    // fail (`per_format`, item b5-2 of line RG-KB); by the display id, the description lines' own.
-    for (find, run_scope) in [
-        (
-            EarlierFind::Several {
-                display: false,
-                weak: false,
-            },
-            true,
-        ),
-        (
-            EarlierFind::Several {
-                display: false,
-                weak: true,
-            },
-            true,
-        ),
-        (
-            EarlierFind::Several {
-                display: true,
-                weak: false,
-            },
-            false,
-        ),
-        (EarlierFind::SeqAlign { weak: false }, false),
-    ] {
-        let refusal = earlier_batch_refusal(&subject, oid, "BLASTP", find);
-        assert_eq!(is_run_scope(&refusal), run_scope, "{find:?}");
-        assert_eq!(
-            is_interim(&refusal),
-            find == EarlierFind::SeqAlign { weak: false },
-            "{find:?}"
-        );
-    }
-}
-
-// Line RG item X7-2h (lead answer L18): the refusal of an earlier batch's query beside outfmt 5
-// holds only where a report that keeps one batch's scope (`FoundWriters::batch_view`) shows the
-// find apart from the sequence itself. BLASTN's default table (outfmt 6) reads no letters: it
-// writes an own-id find (`held_effect` of the noted query) and a generated id that the found
-// query spells so (`generated_effect`) as the sequence's own, so the call writes them; a weak
-// find and a generated id spelled otherwise (`saccver`) and the pairwise report (the found
-// query's names) show the query apart and stay refused, as BLASTP's letter-reading table does
-// (`check_refuses_an_earlier_batchs_query_beside_outfmt_5`); a weak find that the weak keys
-// alone make (superset-only) is refused in the same words, and a find of several queries, whose
-// batches the scope does not tell, in words of both outcomes of such a report. A find by
-// the display id alone is refused beside the pairwise report, whose description line writes the
-// found query's title (`FoundWriters::describes_found`), and not beside the table.
-#[test]
-fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
-    use crate::blastinput::query_batch::{
-        index_of_generated_ids, BatchQueries, GeneratedQueries, QueryScopeSpan, QueryScopes,
-    };
-    let read = |fasta: &[u8]| {
-        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-        let config = ReaderConfig::query("BLASTN", false, false).with_parse_deflines(true);
-        let mut source = FastaInputSource::from_bytes(fasta, config);
-        read_all(&mut source, &mut |_| Ok(())).unwrap()
-    };
-    // The first batch: queries 0 to 5 (records 0 to 5); the second: query 6 (record 6).
-    let first = read(
-        b">gb|AY000001.1| one\nACGT\n>gb|AY000002.1| two\nACGT\n>gb|AY000002.2| three\nACGT\n\
-          >gb|AY000003| four\nACGT\n>pir||AB12 five\nACGT\n>lcl|qd1 six\nACGT\n",
-    );
-    let second = read(b">gb|AY000007.1| seven\nACGT\n");
-    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_batch_starts(true);
-    scopes.add_batch(&first, &[false; 6], 0).unwrap();
-    scopes.add_batch(&second, &[false], 6).unwrap();
-    let queries = [
-        (believed("gb|AY000001.1|"), &b"one"[..], 4),
-        (believed("gb|AY000002.1|"), &b"two"[..], 4),
-        (believed("gb|AY000002.2|"), &b"three"[..], 4),
-        (believed("gb|AY000003|"), &b"four"[..], 4),
-        (believed("pir||AB12"), &b"five"[..], 4),
-        (believed("lcl|qd1"), &b"six"[..], 4),
-        (believed("gb|AY000007.1|"), &b"seven"[..], 4),
-    ];
-    let record = records(&queries);
-    let blastn = |writers| FoundWriters {
-        program: crate::blastinput::app::Program::Blastn,
-        writers,
-        search_reads: SearchReads::None,
-        finds: WrittenFinds::All,
-        alone: false,
-        split: false,
-    };
-    let table = blastn(vec![FoundWriter::Xml, FoundWriter::Table(None)]);
-    let pairwise = blastn(vec![FoundWriter::Xml, FoundWriter::Pairwise]);
-    let hsps = ReportedHsps {
-        num_ident: 1,
-        ranges: &Vec::new,
-        minus: false,
-    };
-    let oid = || crate::seqdb::Oid::of_unrestricted(5);
-    let make = || {
-        index_of_generated_ids([
-            "Query_1", "Query_2", "Query_3", "Query_4", "Query_5", "Query_6", "Query_7",
-        ])
-    };
-    let checked = |seen: &mut FoundShown, id: &str, writers, generated: bool| {
-        let queries = if generated {
-            BatchQueries::Generated(GeneratedQueries::new(&make, None, 6..7))
-        } else {
-            BatchQueries::Shown(&scopes)
-        };
-        let run = SeenRun {
-            can_show: true,
-            known: 0..usize::MAX,
-            record: &record,
-            skipped: &no_skipped,
-            protein: false,
-            writers: Some(writers),
-            shown: Default::default(),
-            taxdb: false,
-            loads_found: false,
-            load_texts: false,
-            found: NOT_COMPARED,
-            other_batches: None,
-        };
-        check(
-            seen,
-            &db_record(&[(id, "subject", None)]),
-            Named::Database(&oid),
-            (6, 1),
-            &hsps,
-            &queries,
-            &run,
-            "BLASTN",
-        )
-        .map_err(|refusal| refusal.to_string())
-    };
-    // The first batch's query by its own id, from the second batch's query: noted and written.
-    let mut seen = FoundShown::default();
-    assert_eq!(checked(&mut seen, "gb|AY000001.1|", &table, false), Ok(()));
-    assert!(seen.of(6, 1).is_some());
-    // Weakly (`saccver` shows the query's version), or weakly by the weak keys alone
-    // (superset-only: `pir|AB12|` for the query `pir||AB12`, a `pir` accession that packs, which
-    // `relation::weak_match_holds` does not take; not noted, still refused): one text, as the
-    // table of one batch's scope shows the sequence itself whatever NCBI's weak rule takes.
-    for id in ["gb|AY000001|", "pir|AB12|"] {
-        let weak = checked(&mut FoundShown::default(), id, &table, false).unwrap_err();
-        assert!(
-            weak.contains(&format!(
-                "has the Seq-align id {id}, which NCBI BLAST+'s scope can match weakly to the id of \
-                 an earlier query batch's query read with -parse_deflines: NCBI BLAST+ \
-                 {EARLIER_BATCH_EFFECT}"
-            )),
-            "{id}: {weak}"
-        );
-    }
-    // By several queries (`gb|AY000002.1|` and `gb|AY000002.2|`): the scope does not tell their
-    // batches, so beside the table or the pairwise report the words name both outcomes of that
-    // report (`EarlierFind::Several`, lead decision ad-RG-XT-78): from the second batch's query
-    // (whose batch holds none of them: the sequence itself) as from the first's (whose batch
-    // holds them: one of them can be taken). Outfmt 5 alone, whose scope is the run's, notes the
-    // query that NCBI's scope takes of them (item b5-2 of line RG-KB: `gb|AY000002.2|`, whose
-    // handle is better than `gb|AY000002.1|`'s), as its command line alone writes it.
-    let alone_5 = blastn(vec![FoundWriter::Xml]);
-    let several_words = format!(
-        "has the Seq-align id gb|AY000002|, which NCBI BLAST+'s scope can match weakly to the ids \
-         of several queries of the run read with -parse_deflines: NCBI BLAST+ \
-         {SEVERAL_QUERIES_EFFECT}"
-    );
-    for (writers, query) in [(&table, 6), (&pairwise, 6), (&table, 0)] {
-        let checked = |call| {
-            let run = SeenRun {
-                can_show: true,
-                known: 0..usize::MAX,
-                record: &record,
-                skipped: &no_skipped,
-                protein: false,
-                writers: Some(call),
-                shown: Default::default(),
-                taxdb: false,
-                loads_found: false,
-                load_texts: false,
-                found: NOT_COMPARED,
-                other_batches: None,
-            };
-            let mut seen = FoundShown::default();
-            let checked = check(
-                &mut seen,
-                &db_record(&[("gb|AY000002|", "subject", None)]),
-                Named::Database(&oid),
-                (query, 1),
-                &hsps,
-                &BatchQueries::Shown(&scopes),
-                &run,
-                "BLASTN",
-            )
-            .map_err(|refusal| refusal.to_string());
-            let found = seen
-                .of(query, 1)
-                .map(|bioseq| bioseq.tabular_ids()[0].clone());
-            (checked, found)
-        };
-        let several = checked(writers).0.unwrap_err();
-        assert!(
-            several.contains(&several_words) && !several.contains(EARLIER_BATCH_EFFECT),
-            "{query}: {several}"
-        );
-        assert_eq!(
-            checked(&alone_5),
-            (Ok(()), Some(b"gb|AY000002.2|".to_vec())),
-            "{query}"
-        );
-    }
-    // An own find that is not noted (the run's reports do not show a found query, `shows`):
-    // the same text. A superset-only find of the reporting batch's query (`pir|AB12|` from the
-    // first batch's query 0) and the call's outfmt 5 alone, whose scope holds that query: the
-    // batch's scope's refusal.
-    for (id, writers, query, shows, earlier) in [
-        ("gb|AY000001.1|", &table, 6, false, true),
-        ("pir|AB12|", &table, 0, true, false),
-        ("pir|AB12|", &alone_5, 6, true, false),
-    ] {
-        let run = SeenRun {
-            can_show: shows,
-            known: 0..usize::MAX,
-            record: &record,
-            skipped: &no_skipped,
-            protein: false,
-            writers: Some(writers),
-            shown: Default::default(),
-            taxdb: false,
-            loads_found: false,
-            load_texts: false,
-            found: NOT_COMPARED,
-            other_batches: None,
-        };
-        let refusal = check(
-            &mut FoundShown::default(),
-            &db_record(&[(id, "subject", None)]),
-            Named::Database(&oid),
-            (query, 1),
-            &hsps,
-            &BatchQueries::Shown(&scopes),
-            &run,
-            "BLASTN",
-        )
-        .unwrap_err()
-        .to_string();
-        let words = if earlier {
-            format!(
-                "has the Seq-align id {id}, the id of an earlier query batch's query read with \
-                 -parse_deflines: NCBI BLAST+ {EARLIER_BATCH_EFFECT}"
-            )
-        } else {
-            "in the query batch that reports it".to_owned()
-        };
-        assert!(
-            refusal.contains(&words) && refusal.contains(EARLIER_BATCH_EFFECT) == earlier,
-            "{id} {query}: {refusal}"
-        );
-    }
-    // No find: the weak keys of an id with a version take no query without one
-    // (`relation::weak_keys`: `gb|AY000003.1|` for the query `gb|AY000003|`), so the table writes
-    // the sequence's own.
-    let mut unfound = FoundShown::default();
-    assert_eq!(
-        checked(&mut unfound, "gb|AY000003.1|", &table, false),
-        Ok(())
-    );
-    assert!(unfound.of(6, 1).is_none());
-    // Beside the pairwise report.
-    let own = checked(
-        &mut FoundShown::default(),
-        "gb|AY000001.1|",
-        &pairwise,
-        false,
-    )
-    .unwrap_err();
-    assert!(
-        own.contains(&format!(
-            "has the Seq-align id gb|AY000001.1|, the id of an earlier query batch's query read \
-             with -parse_deflines: NCBI BLAST+ {EARLIER_BATCH_EFFECT}"
-        )),
-        "{own}"
-    );
-    // By the display id alone (`gi|779|lcl|qd1`, whose Seq-align id finds no query): the same
-    // text, which names the display id.
-    let display = checked(
-        &mut FoundShown::default(),
-        "gi|779|lcl|qd1",
-        &pairwise,
-        false,
-    )
-    .unwrap_err();
-    assert!(
-        display.contains(&format!(
-            "has the display id lcl|qd1 (the id of its description line), the id of an earlier \
-             query batch's query read with -parse_deflines: NCBI BLAST+ {EARLIER_BATCH_EFFECT}"
-        )),
-        "{display}"
-    );
-    let mut undescribed = FoundShown::default();
-    assert_eq!(
-        checked(&mut undescribed, "gi|779|lcl|qd1", &table, false),
-        Ok(())
-    );
-    assert!(undescribed.described_query(6, 1).is_none());
-    // A generated id of the first batch's query: spelled as the found query's id or not.
-    let spelled = checked(&mut FoundShown::default(), "lcl|Query_1", &table, true);
-    assert!(
-        !spelled
-            .as_ref()
-            .is_err_and(|refusal| refusal.contains(EARLIER_BATCH_EFFECT)),
-        "{spelled:?}"
-    );
-    for (id, writers) in [("lcl|query_1", &table), ("lcl|Query_1", &pairwise)] {
-        let refusal = checked(&mut FoundShown::default(), id, writers, true).unwrap_err();
-        assert!(refusal.contains(EARLIER_BATCH_EFFECT), "{id}: {refusal}");
-    }
-    // The walk of the table or the pairwise report as its command line alone past these
-    // refusals (`FoundWriters::alone_view`, where the call fails: `per_format`; review RV2H-2
-    // N3): its scope of one batch holds no earlier batch's query, so it finds none by the id
-    // itself, weakly (by NCBI's rule or by the weak keys alone), by the display id, by several
-    // queries' id or by a generated id, and writes the sequence itself; it notes the batch's own
-    // query as before.
-    let alone_views = [table.alone_view(1), pairwise.alone_view(1)];
-    for alone in &alone_views {
-        let finds = [
-            "gb|AY000001.1|",
-            "gb|AY000001|",
-            "pir|AB12|",
-            "gi|779|lcl|qd1",
-            "gb|AY000002|",
-        ];
-        for id in finds {
-            let mut seen = FoundShown::default();
-            assert_eq!(checked(&mut seen, id, alone, false), Ok(()), "{id}");
-            assert!(
-                seen.of(6, 1).is_none() && seen.described_query(6, 1).is_none(),
-                "{id}"
-            );
-        }
-        assert_eq!(
-            checked(&mut FoundShown::default(), "lcl|Query_1", alone, true),
-            Ok(())
-        );
-        let mut own = FoundShown::default();
-        assert_eq!(checked(&mut own, "gb|AY000007.1|", alone, false), Ok(()));
-        assert!(own.of(6, 1).is_some());
     }
 }
 
@@ -4398,14 +1765,6 @@ fn reads_aligned_rows_names_the_reports_that_read_the_aligned_strings() {
     ));
     let sam = |target_letters| vec![FoundWriter::Sam { target_letters }];
     assert!(reads(Program::Blastn, sam(true)) && !reads(Program::Blastn, sam(false)));
-}
-
-/// Opens the protein database `name` of `tests/db_search`.
-fn open_protein_db(name: &str) -> crate::seqdb::SeqDb {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/db_search")
-        .join(name);
-    crate::seqdb::SeqDb::open(path.to_str().unwrap(), crate::seqdb::SeqType::Protein).unwrap()
 }
 
 /// `SpanHolders::read` (the holders of a span, read on across batches by the calls of outfmt 5's
@@ -4495,18 +1854,10 @@ fn span_holders_read_weak_holders_and_a_several_that_a_later_batch_adds() {
     assert_eq!(read.index.found(&keys("gb|AAQ00002.1|")), None);
 }
 
-/// The reported sequence of `pdbdual`'s `dual` record (OID 1, the 1AB1 chains 321 and 65 without
-/// chain-ids: Seq-align id `pdb|1AB1|A`), as the reports parse its header.
-fn pdbdual_dual(pdbdual: &crate::seqdb::SeqDb) -> ParsedSubject {
-    let set = crate::algorithm::common::database::bioseq_lines(pdbdual, 1).unwrap();
-    ParsedSubject::new(set).unwrap()
-}
-
 // Line RG-XT item X7-6 (DESIGN §3.4, probe p812) and X7-6c: the archive of a `-subject` search, in
 // which NCBI writes the found query's Bioseq in the subject record's place, writes the finds of
 // the program's rule (BLASTX's since X7-6c step 4a, TBLASTN's since step 4b), no find of a rule
-// that refuses them (`WrittenFinds::Refused`), and no generated-id find; it
-// reads nothing of the found query.
+// that refuses them (`WrittenFinds::Refused`); it reads nothing of the found query.
 #[test]
 fn the_subject_archive_writes_the_finds_of_the_programs_rule() {
     use crate::blastinput::app::Program;
@@ -4520,10 +1871,9 @@ fn the_subject_archive_writes_the_finds_of_the_programs_rule() {
     };
     for program in [Program::Blastx, Program::Tblastn] {
         let archive = writers(program, vec![FoundWriter::SubjectArchive]);
-        assert!(!archive.needs_found_letters(1));
         assert!(!archive.reads_aligned_rows());
         assert!(archive.shows_shown(), "{program:?}");
-        assert!(!archive.writes_found());
+        assert!(!archive.writes_one(&FoundWriter::SubjectArchive));
         assert!(!archive.describes_found());
         assert_eq!(
             archive.finds_of(&FoundWriter::SubjectArchive),
@@ -4532,21 +1882,13 @@ fn the_subject_archive_writes_the_finds_of_the_programs_rule() {
         );
         // Beside the Seq-annots, which show every find. (The mappers' rows read no found query,
         // `rows_read_found`, so their Seq-annots write none.)
-        assert!(!writers(program, vec![FoundWriter::Annots]).writes_found());
+        assert!(!writers(program, vec![FoundWriter::Annots]).writes_one(&FoundWriter::Annots));
         assert!(writers(program, vec![FoundWriter::Annots]).shows_shown());
         let both = writers(
             program,
             vec![FoundWriter::Annots, FoundWriter::SubjectArchive],
         );
-        assert!(!both.writes_found());
         assert!(both.shows_shown(), "{program:?}");
-        let found = subject("lcl|Query_1");
-        let effect = |writers: &FoundWriters<'_>| {
-            writers.generated_effect(&found, 1, (false, true, false), &FoundMatch::default)
-        };
-        assert_eq!(effect(&archive), Some(SUBJECT_ARCHIVE_EFFECT));
-        assert_eq!(effect(&both), Some(SUBJECT_ARCHIVE_EFFECT));
-        assert_eq!(effect(&writers(program, vec![FoundWriter::Annots])), None);
     }
     // A rule that writes no own or weak find keeps the archive's refusal.
     let refusing = FoundWriters {
@@ -4560,106 +1902,94 @@ fn the_subject_archive_writes_the_finds_of_the_programs_rule() {
     assert!(!refusing.shows_shown());
 }
 
-// Line RG-XT item X7-6 (DESIGN §3.3): `check` of a `-subject` record (`Named::Record`) refuses in
-// the words of the read's refusal (`subject_find_refusal`), where a database sequence
-// (`Named::Database`) takes the record of the better version that NCBI's scope finds (item b5-2 of
-// line RG-KB, rows `db.x73.bp.wsev.v12.*`, `db.x73.bp.wsev.v21.*`).
+// Line RG-XT item X7-6 (DESIGN §3.3): `check` notes the query that a `-subject` record's Seq-align
+// id finds by the id itself, or weakly where NCBI's pair rule holds (`gb|AAQ00001|` for
+// `gb|AAQ00001.1|`), and refuses in the words of the read's refusal (`subject_find_refusal`) a weak
+// find that the rule does not take (`pir|AB12|`, which packs) and a find of several queries
+// (`gb|AAQ00002|`). NCBI's scope does not find `gb||NAMEA_HUMAN` for a name with a release
+// (`sp|` sets one; decision XT-X7-2a1-11): nothing is noted or refused.
 #[test]
 fn check_refuses_a_subject_record_in_the_words_of_the_read() {
-    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
-    use crate::seqid::id_scope::subject_find_refusal;
-    let fasta: &[u8] = b">gb|AAQ00002.1| two\nMKV\n>gb|AAQ00002.2| three\nMKVL\n";
-    let input = {
-        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
-        let mut source = FastaInputSource::from_bytes(fasta, config);
-        read_all(&mut source, &mut |_| Ok(())).unwrap()
-    };
+    use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes};
+    let input = parsed_queries(
+        b">gb|AAQ00001.1| one\nMKV\n>gb|AAQ00002.1| two\nMKV\n>gb|AAQ00002.2| three\nMKVL\n\
+          >gb||NAMEA_HUMAN four\nMKV\n>pir||AB12 five\nMKV\n",
+    );
     let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
-    scopes.add_batch(&input, &[false; 2], 0).unwrap();
+    scopes.add_batch(&input, &[false; 5], 0).unwrap();
     let queries = [
+        (believed("gb|AAQ00001.1|"), &b"one"[..], 3),
         (believed("gb|AAQ00002.1|"), &b"two"[..], 3),
         (believed("gb|AAQ00002.2|"), &b"three"[..], 4),
+        (believed("gb||NAMEA_HUMAN"), &b"four"[..], 3),
+        (believed("pir||AB12"), &b"five"[..], 3),
     ];
-    let record = records(&queries);
-    let run = SeenRun {
-        can_show: true,
-        known: 0..usize::MAX,
-        record: &record,
-        skipped: &no_skipped,
-        protein: true,
-        writers: None,
-        shown: Default::default(),
-        taxdb: false,
-        loads_found: false,
-        load_texts: false,
-        found: NOT_COMPARED,
-        other_batches: None,
+    // The noted query's length, or whether the refusal is the read's.
+    let checked = |scopes: &QueryScopes,
+                   queries: &[(BelievedIds, &'static [u8], usize)],
+                   subject: &str,
+                   named: &str| {
+        let record = records(queries);
+        let run = SeenRun {
+            can_show: true,
+            known: 0..usize::MAX,
+            record: &record,
+            skipped: &no_skipped,
+            protein: true,
+            writers: None,
+            shown: Default::default(),
+            loads_found: false,
+            load_texts: false,
+        };
+        let subject = db_record(&[(subject, "subject", None)]);
+        let named = id(named);
+        let mut seen = FoundShown::default();
+        let checked = check(&mut seen, &subject, &named, (0, 1), scopes, &run, "BLASTP");
+        let noted = seen.of(0, 1).map(FoundBioseq::length);
+        checked.map(|()| noted).map_err(|refusal| {
+            assert_eq!(noted, None);
+            let words = crate::seqid::id_scope::subject_find_refusal(&named, "BLASTP");
+            assert_eq!(refusal.to_string(), words.to_string());
+        })
     };
-    let hsps = ReportedHsps {
-        num_ident: 1,
-        ranges: &Vec::new,
-        minus: false,
-    };
-    let oid = || crate::seqdb::Oid::of_unrestricted(5);
-    let subject = db_record(&[("gb|AAQ00002|", "subject", None)]);
-    let named = id("gb|AAQ00002.1|");
-    let refusal = |named: Named<'_>| {
-        check(
-            &mut FoundShown::default(),
-            &subject,
-            named,
-            (0, 1),
-            &hsps,
-            &BatchQueries::Shown(&scopes),
-            &run,
-            "BLASTP",
-        )
-        .unwrap_err()
-        .to_string()
-    };
-    let mut seen = FoundShown::default();
-    check(
-        &mut seen,
-        &subject,
-        Named::Database(&oid),
-        (0, 1),
-        &hsps,
-        &BatchQueries::Shown(&scopes),
-        &run,
-        "BLASTP",
-    )
-    .unwrap();
-    assert_eq!(seen.of(0, 1).map(FoundBioseq::length), Some(4));
-    let words = subject_find_refusal(&named, "BLASTP").to_string();
-    assert_eq!(refusal(Named::Record(&named)), words);
-    // A find by a generated id, in the same words.
-    let effect = "takes that query for it";
-    assert_eq!(
-        Named::Record(&named)
-            .generated_refusal(&subject, "BLASTP", effect)
-            .to_string(),
-        words
-    );
-    assert_eq!(
-        Named::Database(&oid)
-            .generated_refusal(&subject, "BLASTP", effect)
-            .to_string(),
-        generated_refusal(&subject, oid(), "BLASTP", effect).to_string()
-    );
+    for (subject, named, expected) in [
+        ("gb|AAQ00001.1|", "gb|AAQ00001.1|", Ok(Some(3))),
+        ("gb|AAQ00001|", "gb|AAQ00001.1|", Ok(Some(3))),
+        ("gb|AAQ00002.2|", "gb|AAQ00002.2|", Ok(Some(4))),
+        ("gb|AAQ00002|", "gb|AAQ00002.1|", Err(())),
+        ("pir|AB12|", "pir||AB12", Err(())),
+        ("sp|P0C000|NAMEA_HUMAN", "gb||NAMEA_HUMAN", Ok(None)),
+        ("gb|AAQ00007.1|NAMEA_HUMAN", "gb||NAMEA_HUMAN", Ok(None)),
+    ] {
+        assert_eq!(
+            checked(&scopes, &queries, subject, named),
+            expected,
+            "{subject}"
+        );
+    }
+    // Review 2 of line XT item X7-2a-1, N3: the scope answers whether it finds a query by the id
+    // itself, the walk which query that the caller has holds it. A weak find of the scope stays
+    // refused though a query that the scope does not hold (a later batch's) has the id itself.
+    let later = [
+        (believed("gb|AAQ00001.1|"), &b"four"[..], 3),
+        (believed("gb|AAQ00001|"), &b"five"[..], 3),
+    ];
+    let mut scope = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
+    scope.add_batch(&input[..1], &[false; 1], 0).unwrap();
+    let weak = ("gb|AAQ00001|", "gb|AAQ00001.1|");
+    assert_eq!(checked(&scope, &later, weak.0, weak.1), Err(()));
+    assert_eq!(checked(&scope, &later[..1], weak.0, weak.1), Ok(Some(3)));
 }
 
 // Line RG-XT item X7-6 fix round F2 (review R-a2 B1; probes DS2.f0, DW2.f0, DN2.f0): a `-subject`
 // record whose display id alone the scope finds as a query, in a call whose pairwise report
 // writes such a find's title (`FoundWriters::describes_found`): `check` notes the one query's
-// title for the description line; a display id that several queries hold, which
-// `FoundShown::note_described` does not note for a `-subject` record (`OfSeveral::Refused`), is
-// refused in the words of the read, where a database sequence's description line writes the title
-// of the first added of them (item b5-2 of line RG-KB, rows `db.x73.bp.sevd.*`).
+// title for the description line; a display id that several searched queries
+// hold, which `FoundShown::note_described` does not note, is refused in the words of the read.
 #[test]
 fn check_refuses_a_subject_records_display_find_that_its_description_line_does_not_write() {
     use crate::blastinput::app::Program;
-    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes};
     use crate::seqid::id_scope::subject_find_refusal;
     let fasta: &[u8] =
         b">lcl|kcd8 first display query\nMKV\n>lcl|kcd8 second display query\nMKWL\n>lcl|kcd9 one display query\nMKY\n>pir||AB12 packed name query\nMKA\n>gb|KCW91004.1| weak display query\nMKC\n";
@@ -4696,75 +2026,53 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
         protein: true,
         writers: Some(&writers),
         shown: Default::default(),
-        taxdb: false,
         loads_found: false,
         load_texts: false,
-        found: NOT_COMPARED,
-        other_batches: None,
     };
-    let hsps = ReportedHsps {
-        num_ident: 1,
-        ranges: &Vec::new,
-        minus: false,
-    };
-    let oid = || crate::seqdb::Oid::of_unrestricted(5);
-    let check_of = |seen: &mut FoundShown, subject: &ParsedSubject, named, ordinal| {
-        check(
-            seen,
-            subject,
-            named,
-            (0, ordinal),
-            &hsps,
-            &BatchQueries::Shown(&scopes),
-            &run,
-            "BLASTP",
-        )
+    let check_of = |seen: &mut FoundShown,
+                    subject: &ParsedSubject,
+                    named: &crate::seqid::ParsedSeqId,
+                    ordinal: u32| {
+        check(seen, subject, named, (0, ordinal), &scopes, &run, "BLASTP")
     };
     // One query holds the display id: its title is the description line's.
     let one = subject("gi|91009|lcl|kcd9");
     let mut seen = FoundShown::default();
     let one_named = id("lcl|kcd9");
-    check_of(&mut seen, &one, Named::Record(&one_named), 1).unwrap();
+    check_of(&mut seen, &one, &one_named, 1).unwrap();
     assert_eq!(seen.described_query(0, 1).map(FoundBioseq::length), Some(3));
-    // Several queries hold it: not noted, refused for a `-subject` record; a database sequence's
-    // line writes the first added's title (item b5-2 of line RG-KB).
+    // Several queries hold it: not noted, refused.
     let several = subject("gi|91008|lcl|kcd8");
     let named = id("lcl|kcd8");
     let mut seen = FoundShown::default();
     assert_eq!(
-        check_of(&mut seen, &several, Named::Record(&named), 2)
+        check_of(&mut seen, &several, &named, 2)
             .unwrap_err()
             .to_string(),
         subject_find_refusal(&named, "BLASTP").to_string()
     );
     assert!(!seen.describes_any());
-    check_of(&mut seen, &several, Named::Database(&oid), 2).unwrap();
-    assert_eq!(seen.described_query(0, 2).map(FoundBioseq::length), Some(3));
     // A display id that the scope finds weakly (review RR-a3 of #1991, N3): one that NCBI's exact
     // rule takes (an accession without a version, `gb|KCW91004|` for `gb|KCW91004.1|`) is noted;
     // one that the weak keys alone find (a `pir` accession that packs, `pir|AB12|` for
     // `pir||AB12`, which `relation::weak_match_holds` refuses), which the description line does
-    // not note, is refused for a `-subject` record, as several queries, and passes for a
-    // database sequence.
+    // not note, is refused, as several queries.
     let true_weak = subject("gi|91011|gb|KCW91004|");
     let weak_named = id("gb|KCW91004.1|");
     let mut seen = FoundShown::default();
-    check_of(&mut seen, &true_weak, Named::Record(&weak_named), 3).unwrap();
+    check_of(&mut seen, &true_weak, &weak_named, 3).unwrap();
     assert_eq!(seen.described_query(0, 3).map(FoundBioseq::length), Some(3));
     let packed = subject("gi|91010|pir|AB12|");
     let packed_named = id("pir||AB12");
     let mut seen = FoundShown::default();
     assert_eq!(
-        check_of(&mut seen, &packed, Named::Record(&packed_named), 4)
+        check_of(&mut seen, &packed, &packed_named, 4)
             .unwrap_err()
             .to_string(),
         subject_find_refusal(&packed_named, "BLASTP").to_string()
     );
     assert!(!seen.describes_any());
-    check_of(&mut seen, &packed, Named::Database(&oid), 4).unwrap();
-    assert!(!seen.describes_any());
-    // Without a writer that writes the title, `check` notes nothing and refuses nothing (the
-    // resolution of the batch's finds refuses such a record, `SubjectFinds::resolve` rule 3).
+    // Without a writer that writes the title, `check` notes nothing and refuses nothing.
     let tables = SeenRun {
         known: run.known.clone(),
         writers: None,
@@ -4775,10 +2083,9 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
     check(
         &mut seen,
         &several,
-        Named::Record(&named),
+        &named,
         (0, 2),
-        &hsps,
-        &BatchQueries::Shown(&scopes),
+        &scopes,
         &tables,
         "BLASTP",
     )
@@ -4786,489 +2093,12 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
     assert!(!seen.describes_any());
 }
 
-/// The resolution of a batch's `-subject` record 4 (`SubjectFinds::resolve`) for a pair of the
-/// probe's cells, `(subject ids, query ids)`, the run's `writers` and `program`. The subjects
-/// after the first, separated by a space, are other `-subject` records of the scope (not resolved);
-/// a leading `~`: a record whose id is generated (`lcl|Subject_N`, read without a mark).
-fn resolve_subject_finds(
-    pair: (&str, &str),
-    writers: Vec<FoundWriter<'static>>,
-    program: (crate::blastinput::app::Program, &str),
-) -> Result<crate::blastinput::query_batch::SubjectFinds, crate::blastinput::query_batch::RefusedFind>
-{
-    resolve_subject_finds_with(pair, writers, program, WrittenFinds::All)
-}
-
-/// [`resolve_subject_finds`] of a program whose find rule is `finds`.
-fn resolve_subject_finds_with(
-    (subject_ids, query_ids): (&str, &str),
-    writers: Vec<FoundWriter<'static>>,
-    program: (crate::blastinput::app::Program, &str),
-    finds: WrittenFinds,
-) -> Result<crate::blastinput::query_batch::SubjectFinds, crate::blastinput::query_batch::RefusedFind>
-{
-    use crate::blastinput::query_batch::SubjectFinds;
-    use crate::seqid::id_scope::{IdScope, RecordMark};
-    let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
-    let scope = IdScope::new();
-    let mut subjects = subject_ids.split(' ');
-    let first_subject = subjects.next().unwrap();
-    let subject_record = believed(first_subject.trim_start_matches('~'));
-    let subject_mark = if first_subject.starts_with('~') {
-        None
-    } else {
-        mark(b"MKW")
-    };
-    scope.add_record(&subject_record.ids, subject_mark, "subject");
-    for other in subjects {
-        scope.add_record(&believed(other).ids, mark(b"MKW"), "subject");
-    }
-    // The queries, separated by a space; those after a `/` are a later batch's (a leading `/`:
-    // a call after others of one run, which holds none of the run's first batch); those
-    // before a `;`, the queries of the calls before, which the run's scope holds and the
-    // call's does not. A leading `=`: the subject record itself, read as a query.
-    let letters = |ids: &str| {
-        if ids.starts_with('=') {
-            mark(b"MKW")
-        } else {
-            mark(b"MKV")
-        }
-    };
-    let believed = |ids: &str| believed(ids.trim_start_matches('='));
-    let (before, query_ids) = query_ids.split_once(" ; ").unwrap_or(("", query_ids));
-    for ids in before.split(' ').filter(|ids| !ids.is_empty()) {
-        scope.add_record(&believed(ids).ids, letters(ids), "query");
-    }
-    let first = query_ids
-        .split(' ')
-        .position(|ids| ids == "/")
-        .unwrap_or_else(|| query_ids.split(' ').count());
-    let queries: Vec<_> = query_ids
-        .split(' ')
-        .filter(|ids| *ids != "/")
-        .map(|ids| (believed(ids), &b"query"[..], 3))
-        .collect();
-    // The batch of each query.
-    let mut batches = Vec::new();
-    let mut batch = 0;
-    for ids in query_ids.split(' ') {
-        if ids == "/" {
-            batch += 1;
-            continue;
-        }
-        scope.add_record(&believed(ids).ids, letters(ids), "query");
-        batches.push(batch);
-    }
-    let record = records(&queries);
-    let index = crate::blastinput::query_batch::index_of_shown(
-        queries.iter().map(|(query, ..)| ("", Some(query))),
-    );
-    let reported = ParsedSubject::of_record(&subject_record, b"subject");
-    let writers = FoundWriters {
-        program: program.0,
-        writers,
-        search_reads: SearchReads::None,
-        finds,
-        alone: false,
-        split: false,
-    };
-    SubjectFinds::resolve(
-        &scope,
-        crate::seqid::relation::QueryFinds::Index(&index),
-        (first..queries.len(), &|a, b| batches[a] == batches[b]),
-        [(4, &reported)],
-        &record,
-        &writers,
-        program.1,
-    )
-}
-
-// Line RG-XT item X7-6 (DESIGN §3.2): the resolution of a batch's `-subject` records that the
-// scope finds as a query with other contents, rule by rule: none in a run whose reads found none;
-// else BLASTX's and TBLASTN's mapper (1), the `-subject` archive (2) and a pairwise or
-// query-anchored report that writes no such find (3) refuse, in the words of the read naming the
-// found query's id; else the record is found.
+// Line RG-XT item X7-6 fix round F2 (review R-a2 of #1991, F3): a `-subject` record whose id two
+// searched queries have is refused by `check` in the read's words, and nothing is noted.
 #[test]
-fn subject_finds_resolve_the_records_found_as_another_query() {
-    use crate::blastinput::app::Program;
+fn two_queries_with_a_subject_records_id_are_refused() {
+    use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes};
     use crate::seqid::id_scope::subject_find_refusal;
-    let resolve_finds = resolve_subject_finds;
-    let resolve = |pair: (&str, &str), writers: Vec<FoundWriter<'static>>, program| {
-        resolve_finds(pair, writers, program)
-            .map(|finds| {
-                (
-                    finds.finds().to_vec(),
-                    finds.named(4).cloned(),
-                    finds.named(3).cloned(),
-                )
-            })
-            .map_err(|refused| refused.error.to_string())
-    };
-    let own = ("lcl|kco1", "lcl|kco1");
-    let display = ("gi|91008|lcl|kcd8", "lcl|kcd8");
-    let blastp = (Program::Blastp, "BLASTP");
-    let blastx = (Program::Blastx, "BLASTX");
-    let words = |text: &str, program| subject_find_refusal(&id(text), program).to_string();
-    // Nothing differs (an ordinary run, whose ids differ): no find, no allocation.
-    let none = resolve(
-        ("lcl|kco1", "lcl|kco2"),
-        vec![FoundWriter::Table(None)],
-        blastp,
-    )
-    .unwrap();
-    assert_eq!(none, (Vec::new(), None, None));
-    // Found, by the Seq-align id and by the display id: the find list and the id named.
-    for (pair, named) in [(own, "lcl|kco1"), (display, "lcl|kcd8")] {
-        assert_eq!(
-            resolve(pair, vec![FoundWriter::Table(None)], blastp),
-            Ok((vec![4], Some(id(named)), None)),
-            "{pair:?}"
-        );
-    }
-    // A weak find (an accession without a version) names the query's id; several queries found
-    // name the first query read that the scope finds as the record, as the read's refusal did
-    // (`check` then refuses them, as a database sequence's; review R-a of #1991, F2).
-    let weak = ("gb|KCW91004|", "gb|KCW91004.1|");
-    let several = ("gb|KCW91004|", "gb|KCW91004.1| gb|KCW91004.2|");
-    let reversed = ("gb|KCW91004|", "gb|KCW91004.2| gb|KCW91004.1|");
-    for (pair, named) in [
-        (weak, "gb|KCW91004.1|"),
-        (several, "gb|KCW91004.1|"),
-        (reversed, "gb|KCW91004.2|"),
-    ] {
-        assert_eq!(
-            resolve(pair, vec![FoundWriter::Table(None)], blastp),
-            Ok((vec![4], Some(id(named)), None)),
-            "{pair:?}"
-        );
-        // BLASTX's archive: the mapper refuses the weak find (rule 1), and several queries are
-        // refused (no numbered query).
-        assert_eq!(
-            resolve(pair, vec![FoundWriter::SubjectArchive], blastx),
-            Err(words(named, "BLASTX")),
-            "{pair:?}"
-        );
-    }
-    // 1. BLASTX and TBLASTN: the mapper takes the record and the query for one sequence.
-    for program in [(Program::Blastx, "BLASTX"), (Program::Tblastn, "TBLASTN")] {
-        assert_eq!(
-            resolve(own, vec![FoundWriter::Table(None)], program),
-            Err(words("lcl|kco1", program.1)),
-            "{program:?}"
-        );
-    }
-    // 2. The `-subject` archive (BLASTX's, whose mapper refuses an own find and a weak find by an
-    // accession first: rule 1 above) writes a display find as the record (BLASTP's archive and
-    // the finds it writes: `the_subject_archive_keeps_...`).
-    assert_eq!(
-        resolve(display, vec![FoundWriter::SubjectArchive], blastx),
-        Ok((vec![4], Some(id("lcl|kcd8")), None))
-    );
-    // 3. A pairwise report that refuses the find (TBLASTX's), or that does not write the found
-    // query's title (a display find beside psiblast's next PSSM, or of a program that refuses).
-    let tblastx = (Program::Tblastx, "TBLASTX");
-    assert_eq!(
-        resolve(own, vec![FoundWriter::Pairwise], tblastx),
-        Err(words("lcl|kco1", "TBLASTX"))
-    );
-    assert_eq!(
-        resolve(display, vec![FoundWriter::Anchored], tblastx),
-        Err(words("lcl|kcd8", "TBLASTX"))
-    );
-    assert_eq!(
-        resolve(own, vec![FoundWriter::Pairwise], blastp),
-        Ok((vec![4], Some(id("lcl|kco1")), None))
-    );
-    assert_eq!(
-        resolve(display, vec![FoundWriter::Anchored], blastp),
-        Ok((vec![4], Some(id("lcl|kcd8")), None))
-    );
-    // A query of a later batch than the run's first is refused, own or display, in a report that
-    // writes finds; a find of the first batch's query stays (review R-b of #1991, FINDING 1).
-    // So is a weak find there, and any find of a call after others of one run.
-    for (pair, named) in [
-        (("lcl|kco1", "lcl|qa / lcl|kco1"), "lcl|kco1"),
-        (("gi|91008|lcl|kcd8", "lcl|qa / lcl|kcd8"), "lcl|kcd8"),
-        (
-            ("gb|KCW91004|", "lcl|qa / gb|KCW91004.1|"),
-            "gb|KCW91004.1|",
-        ),
-        (("lcl|kco1", "/ lcl|kco1"), "lcl|kco1"),
-        // A record whose id is generated, and a weak pair that the weak keys alone make (review
-        // RR-a3 of #1991, N3).
-        (
-            ("~lcl|Subject_1", "lcl|qa / lcl|Subject_1"),
-            "lcl|Subject_1",
-        ),
-        (("pir|AB12|", "lcl|qa / pir||AB12"), "pir||AB12"),
-    ] {
-        assert_eq!(
-            resolve(pair, vec![FoundWriter::Table(None)], blastp),
-            Err(words(named, "BLASTP")),
-            "{pair:?}"
-        );
-    }
-    assert_eq!(
-        resolve(
-            ("lcl|kco1", "lcl|kco1 / lcl|qa"),
-            vec![FoundWriter::Table(None)],
-            blastp
-        ),
-        Ok((vec![4], Some(id("lcl|kco1")), None))
-    );
-    // Several queries of a later batch found weakly: as in the first batch, the find names the
-    // first query read that the scope finds as the record, and `check` refuses it where a report
-    // shows the record.
-    for queries in [
-        "lcl|qa / gb|KCW91004.1| gb|KCW91004.2|",
-        "lcl|qa / gb|KCW91004.1| gb|KCW91004.2| lcl|qb",
-        "lcl|qa / gb|KCW91004.1| / gb|KCW91004.2|",
-        "gb|KCW91004.1| / gb|KCW91004.2|",
-    ] {
-        for subject in ["gb|KCW91004|", "gi|990001|gb|KCW91004|"] {
-            for writer in [FoundWriter::Table(None), FoundWriter::Pairwise] {
-                assert_eq!(
-                    resolve((subject, queries), vec![writer], blastp),
-                    Ok((vec![4], Some(id("gb|KCW91004.1|")), None)),
-                    "{subject} {queries}"
-                );
-            }
-        }
-    }
-    // Several with the record's id itself: refused at the first one's batch, as a find of one
-    // query (NCBI reads those queries as the record that a batch before looked up); by the display
-    // id alone, only where a report looks that id up.
-    let twice = "lcl|qa / gb|KCW91004| gb|KCW91004|";
-    let with_gi = "gi|990001|gb|KCW91004|";
-    for (subject, writer) in [
-        ("gb|KCW91004|", FoundWriter::Table(None)),
-        ("gb|KCW91004|", FoundWriter::Pairwise),
-        (with_gi, FoundWriter::Pairwise),
-    ] {
-        let refused = resolve_finds((subject, twice), vec![writer], blastp).expect_err(subject);
-        assert_eq!(
-            (refused.query, refused.error.to_string()),
-            (Some(1), words("gb|KCW91004|", "BLASTP")),
-            "{subject}"
-        );
-    }
-    assert_eq!(
-        resolve((with_gi, twice), vec![FoundWriter::Table(None)], blastp),
-        Ok((vec![4], Some(id("gb|KCW91004|")), None))
-    );
-    // ... and not a query read before them that the scope finds as another `-subject` record
-    // (`lcl|kco1`, whose own find is written; fix round F4 of #1991, input `sev`), in the first
-    // batch or a later one.
-    for queries in [
-        "lcl|kco1 / gb|KCW91004.1| gb|KCW91004.2|",
-        "lcl|kco1 gb|KCW91004.2| gb|KCW91004.1|",
-    ] {
-        let named = if queries.contains('/') {
-            "gb|KCW91004.1|"
-        } else {
-            "gb|KCW91004.2|"
-        };
-        assert_eq!(
-            resolve(
-                ("gb|KCW91004| lcl|kco1", queries),
-                vec![FoundWriter::Table(None)],
-                blastp
-            ),
-            Ok((vec![4], Some(id(named)), None)),
-            "{queries}"
-        );
-    }
-    // Fix round F4 of #1991 (review RR-a3, N3; RR3-b, N3): a record whose id is generated
-    // (`lcl|Subject_1`, read without a mark) and a weak pair that the weak keys alone make
-    // (superset only: a `pir` accession that packs, which `relation::weak_match_holds` refuses)
-    // are found as the first batch's query, as an own and a weak find (the reports' `check`
-    // judges the weak one as a database sequence's).
-    let generated = ("~lcl|Subject_1", "lcl|Subject_1");
-    let superset = ("pir|AB12|", "lcl|qa pir||AB12");
-    for (pair, named) in [(generated, "lcl|Subject_1"), (superset, "pir||AB12")] {
-        assert_eq!(
-            resolve(pair, vec![FoundWriter::Table(None)], blastp),
-            Ok((vec![4], Some(id(named)), None)),
-            "{pair:?}"
-        );
-    }
-    // A call after others of one run (a leading `/`) whose queries do not find a record that the
-    // run's scope finds as a query of a call before (`unseen`): refused, naming the record's id,
-    // with no found query; a later batch whose queries do not find it resolves nothing.
-    let unseen = resolve_finds(
-        ("lcl|kco1", "lcl|kco1 ; / lcl|qa"),
-        vec![FoundWriter::Table(None)],
-        blastp,
-    )
-    .expect_err("refused");
-    assert_eq!(
-        (unseen.query, unseen.error.to_string()),
-        (None, words("lcl|kco1", "BLASTP"))
-    );
-    assert_eq!(
-        resolve(
-            ("lcl|kco1", "lcl|kco1 ; lcl|qa / lcl|qb"),
-            vec![FoundWriter::Table(None)],
-            blastp
-        ),
-        Ok((Vec::new(), None, None))
-    );
-}
-
-// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
-// `IdScope::add_record`: the scope finds a subject's id among the queries)
-// A `-subject` record that is the same record as a query (NCBI 2.17.0: `psiblast -query
-// (gb|KCW91004.1|, gb|KCW91004|) -subject (gb|KCW91004|) -parse_deflines` shows the first query in
-// the record's place): a find of the query of an earlier batch that the record's id finds
-// weakly, refused; so with a later query of the record's id and other contents.
-#[test]
-fn a_subject_record_identical_to_a_later_query_is_a_find_of_an_earlier_one() {
-    use crate::blastinput::app::Program;
-    use crate::seqid::id_scope::subject_find_refusal;
-    let blastp = (Program::Blastp, "BLASTP");
-    let words = |text: &str, program| subject_find_refusal(&id(text), program).to_string();
-    let subject = "gb|KCW91004|";
-    let resolve = |queries, writer, program| {
-        resolve_subject_finds((subject, queries), vec![writer], program)
-            .map(|finds| finds.finds().to_vec())
-            .map_err(|refused| {
-                (
-                    refused.query,
-                    refused.found.finds().to_vec(),
-                    refused.error.to_string(),
-                )
-            })
-    };
-    let table = || FoundWriter::Table(None);
-    let named = || words("gb|KCW91004.1|", "BLASTP");
-    for (queries, expected) in [
-        // Refused at the found query's batch, of the first batch or a later one.
-        (
-            "gb|KCW91004.1| / =gb|KCW91004|",
-            Err((Some(0), vec![], named())),
-        ),
-        (
-            "lcl|qa gb|KCW91004.1| / lcl|qb / =gb|KCW91004|",
-            Err((Some(1), vec![], named())),
-        ),
-        (
-            "lcl|qa / gb|KCW91004.1| / =gb|KCW91004|",
-            Err((Some(1), vec![], named())),
-        ),
-        // The identical query is of a batch that is not searched: the scope does not hold it.
-        ("=gb|KCW91004| ; gb|KCW91004.1|", Ok(vec![4])),
-        // The identical query is of the found query's batch, or of one before: no find.
-        ("gb|KCW91004.1| =gb|KCW91004|", Ok(vec![])),
-        ("lcl|qa / gb|KCW91004.1| =gb|KCW91004|", Ok(vec![])),
-        ("=gb|KCW91004| / gb|KCW91004.1|", Ok(vec![])),
-        // A later query with the record's id and other contents, alike; of the found query's
-        // batch or of one before, it is the find itself.
-        (
-            "gb|KCW91004.1| / gb|KCW91004|",
-            Err((Some(0), vec![], named())),
-        ),
-        ("gb|KCW91004.1| gb|KCW91004|", Ok(vec![4])),
-        ("gb|KCW91004| / gb|KCW91004.1|", Ok(vec![4])),
-        // A call after others of one run: refused, but not where no query may hold it weakly.
-        (
-            "gb|KCW91004.1| ; / =gb|KCW91004|",
-            Err((Some(0), vec![], words(subject, "BLASTP"))),
-        ),
-    ] {
-        assert_eq!(resolve(queries, table(), blastp), expected, "{queries}");
-    }
-    // A record with a GI, which the queries hold by its display id alone: refused only where a
-    // report looks that id up, else the record is its identical query and shows as itself.
-    for (writer, expected) in [
-        (table(), Ok(vec![])),
-        (FoundWriter::Pairwise, Err((Some(0), named()))),
-        (FoundWriter::Anchored, Err((Some(0), named()))),
-    ] {
-        let resolved = resolve_subject_finds(
-            ("gi|990001|gb|KCW91004|", "gb|KCW91004.1| / =gb|KCW91004|"),
-            vec![writer],
-            blastp,
-        )
-        .map(|finds| finds.finds().to_vec())
-        .map_err(|refused| (refused.query, refused.error.to_string()));
-        assert_eq!(resolved, expected, "{writer:?}");
-    }
-    // The same where another pair of the run differs (`lcl|kco1`): only a query that may hold the
-    // record weakly by another id refuses it (a name alone matches itself).
-    for (subject, queries, named) in [
-        (
-            "gb|KCW91004|",
-            "lcl|kco1 gb|KCW91005.1| ; / =gb|KCW91004|",
-            None,
-        ),
-        (
-            "gb|KCW91004|",
-            "lcl|kco1 gb|KCW91004.1| ; / =gb|KCW91004|",
-            Some("gb|KCW91004|"),
-        ),
-        ("gb||KCWNAME", "lcl|kco1 =gb||KCWNAME ; / lcl|qa", None),
-        (
-            "gb||KCWNAME",
-            "lcl|kco1 ; / =gb||KCWNAME =gb||KCWNAME",
-            None,
-        ),
-        (
-            "gb||KCWNAME",
-            "lcl|kco1 emb||KCWNAME ; / =gb||KCWNAME",
-            Some("gb||KCWNAME"),
-        ),
-        (
-            "gb||KCWNAME",
-            "lcl|kco1 =gb||KCWNAME ; / emb||KCWNAME",
-            Some("emb||KCWNAME"),
-        ),
-    ] {
-        let resolved = resolve_subject_finds(
-            (&format!("{subject} lcl|kco1"), queries),
-            vec![table()],
-            blastp,
-        )
-        .map(|finds| finds.finds().to_vec())
-        .map_err(|refused| refused.error.to_string());
-        let expected = named.map_or(Ok(vec![]), |named| Err(words(named, "BLASTP")));
-        assert_eq!(resolved, expected, "{subject} {queries}");
-    }
-    // A report that does not write the find refuses it at the found query's batch.
-    assert_eq!(
-        resolve(
-            "gb|KCW91004.1| / =gb|KCW91004|",
-            FoundWriter::Pairwise,
-            (Program::Tblastx, "TBLASTX")
-        ),
-        Err((Some(0), vec![], words("gb|KCW91004.1|", "TBLASTX")))
-    );
-    // BLASTX's refusal is at the found query's batch, alike in every format.
-    for writer in [table(), FoundWriter::Pairwise, FoundWriter::SubjectArchive] {
-        for queries in [
-            "gb|KCW91004.1| / lcl|qa / =gb|KCW91004|",
-            "gb|KCW91004.1| / lcl|qa / gb|KCW91004|",
-        ] {
-            assert_eq!(
-                resolve(queries, writer, (Program::Blastx, "BLASTX")),
-                Err((Some(0), vec![], words("gb|KCW91004.1|", "BLASTX"))),
-                "{writer:?} {queries}"
-            );
-        }
-    }
-}
-
-// Line RG-XT item X7-6 fix round F2 (review R-a2 of #1991, F3): two queries with a `-subject`
-// record's id, in both orders. The scope keeps the first query's mark for the id
-// (`IdScope::add_record`): the record's contents first (G1, then a query that differs) is the
-// record's own query, no find, written as itself (NCBI's scope finds the first query, of the
-// record's contents); a query that differs first (G2) finds the record as several queries
-// (`Found::Several`), named by the first query, which `check` refuses in the read's words.
-#[test]
-fn two_queries_with_a_subject_records_id_follow_the_first_query() {
-    use crate::blastinput::app::Program;
-    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes, SubjectFinds};
-    use crate::seqid::id_scope::{subject_find_refusal, IdScope, RecordMark};
-    let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
     let subject_record = believed("lcl|kco1");
     let reported = ParsedSubject::of_record(&subject_record, b"subject");
     let queries = [
@@ -5276,54 +2106,8 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
         (believed("lcl|kco1"), &b"second"[..], 3),
     ];
     let record = records(&queries);
-    let index = crate::blastinput::query_batch::index_of_shown(
-        queries.iter().map(|(query, ..)| ("", Some(query))),
-    );
-    let writers = FoundWriters {
-        program: Program::Blastp,
-        writers: vec![FoundWriter::Table(None)],
-        search_reads: SearchReads::None,
-        finds: WrittenFinds::All,
-        alone: false,
-        split: false,
-    };
-    let resolve_read = |letters: [&[u8]; 2], first: usize| {
-        let scope = IdScope::new();
-        scope.add_record(&subject_record.ids, mark(b"MKW"), "subject");
-        for ((query, ..), letters) in queries.iter().zip(letters) {
-            scope.add_record(&query.ids, mark(letters), "query");
-        }
-        assert!(scope.differs(), "{letters:?}");
-        SubjectFinds::resolve(
-            &scope,
-            crate::seqid::relation::QueryFinds::Index(&index),
-            (first..queries.len(), &|_, _| true),
-            [(4, &reported)],
-            &record,
-            &writers,
-            "BLASTP",
-        )
-        .map(|finds| (finds.finds().to_vec(), finds.named(4).cloned()))
-        .map_err(|refused| (refused.query, refused.error.to_string()))
-    };
-    // Both queries of the run's first batch: none is of a later one (`QueryScopes::read_items`).
-    let resolve = |letters: [&[u8]; 2]| resolve_read(letters, queries.len());
-    // G1: the first query is the record's contents, the second differs.
-    assert_eq!(resolve([b"MKW", b"MKV"]), Ok((Vec::new(), None)));
-    // G2: the first query differs: a find of both, named by the first.
+    let writers = blastp_writers(vec![FoundWriter::Table(None)]);
     let named = id("lcl|kco1");
-    assert_eq!(
-        resolve([b"MKV", b"MKW"]),
-        Ok((vec![4], Some(named.clone())))
-    );
-    // Both of a later batch: the same for G1; G2 is refused at the first query's batch, in the
-    // words of `check` below (a batch before may have shown the record as itself).
-    assert_eq!(resolve_read([b"MKW", b"MKV"], 0), Ok((Vec::new(), None)));
-    assert_eq!(
-        resolve_read([b"MKV", b"MKW"], 0),
-        Err((Some(0), subject_find_refusal(&named, "BLASTP").to_string()))
-    );
-    // ... which `check` refuses: several queries hold the record's id.
     let input = {
         use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
         let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
@@ -5341,24 +2125,16 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
         protein: true,
         writers: Some(&writers),
         shown: Default::default(),
-        taxdb: false,
         loads_found: false,
         load_texts: false,
-        found: NOT_COMPARED,
-        other_batches: None,
     };
     let mut seen = FoundShown::default();
     let refusal = check(
         &mut seen,
         &reported,
-        Named::Record(&named),
+        &named,
         (0, 4),
-        &ReportedHsps {
-            num_ident: 1,
-            ranges: &Vec::new,
-            minus: false,
-        },
-        &BatchQueries::Shown(&scopes),
+        &scopes,
         &run,
         "BLASTP",
     )
@@ -5368,242 +2144,6 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
         subject_find_refusal(&named, "BLASTP").to_string()
     );
     assert!(seen.is_empty());
-}
-
-// Line DBID item s7v: the `-subject` records of one weak id family where a report makes titles
-// (`FoundWriter::makes_titles`).
-mod pairs_with_an_untitled_record {
-    use super::*;
-    use crate::blastinput::app::Program;
-    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-    use crate::blastinput::query_batch::{index_of_shown_records, SubjectFinds};
-    use crate::seqid::id_scope::IdScope;
-
-    const TITLED_PAIR: &str = ">gb|LOCUSV| a\nMKV\n>gb|LOCUSV.1| b\nMKW\n";
-    const NAMED_PAIR: &str = ">gb|AB000001.1|LOCN a\nMKV\n>gb||LOCN b\nMKW\n";
-
-    /// BLASTP's resolution of the records `subjects` and the one batch `queries`: the refused
-    /// query, the refusal and whether it is of a made title.
-    fn refusal(
-        subjects: &str,
-        queries: &str,
-        writers: Vec<FoundWriter<'static>>,
-        finds: WrittenFinds,
-    ) -> Option<(Option<usize>, String, bool)> {
-        let scope = std::sync::Arc::new(IdScope::new());
-        let read = |config: ReaderConfig, fasta: &str| {
-            let config = config.with_parse_deflines(true);
-            let mut source = FastaInputSource::from_bytes(fasta.as_bytes(), config);
-            source.set_id_scope(Some(scope.clone()));
-            read_all(&mut source, &mut |_| Ok(())).unwrap()
-        };
-        let subjects = read(ReaderConfig::subject("BLASTP", true, false), subjects);
-        let queries = read(ReaderConfig::query("BLASTP", true, false), queries);
-        let subjects: Vec<_> = subjects
-            .iter()
-            .map(|record| ParsedSubject::of_record(record.believed().unwrap(), &record.title))
-            .collect();
-        SubjectFinds::resolve(
-            &scope,
-            crate::seqid::relation::QueryFinds::Index(&index_of_shown_records(&queries)),
-            (queries.len()..queries.len(), &|_, _| true),
-            (0..).zip(&subjects),
-            &|item| queries.get(item).map(QueryRecordRef::of),
-            &FoundWriters {
-                program: Program::Blastp,
-                writers,
-                search_reads: SearchReads::None,
-                finds,
-                alone: false,
-                split: false,
-            },
-            "BLASTP",
-        )
-        .err()
-        .map(|refused| {
-            (
-                refused.query,
-                refused.error.to_string(),
-                makes_title(&refused),
-            )
-        })
-    }
-
-    /// Whether the refusal is of the formats that make titles alone.
-    fn makes_title(refused: &crate::blastinput::query_batch::RefusedFind) -> bool {
-        refused.formats == crate::blastinput::query_batch::RefusedFormats::MakingTitles
-    }
-
-    fn pairwise(subjects: &str, queries: &str) -> Option<(Option<usize>, String, bool)> {
-        let writers = vec![FoundWriter::Pairwise];
-        refusal(subjects, queries, writers, WrittenFinds::All)
-    }
-
-    #[test]
-    fn a_pair_is_refused_by_the_id_of_its_later_record() {
-        let rest =
-            "under -parse_deflines, one of them without a title (NCBI BLAST+'s reports make \
-                    one and may then show one record in the other's place); this is not supported \
-                    by LOSAT's BLASTP";
-        for (subjects, what) in [
-            // An accession with and without a version.
-            (
-                ">gb|LOCUSV|\nMKV\n>gb|LOCUSV.1| b\nMKW\n",
-                Some("the accession of gb|LOCUSV.1| with and without a version"),
-            ),
-            (
-                ">gb|LOCUSV| a\nMKV\n>gb|LOCUSV.1|\nMKW\n",
-                Some("the accession of gb|LOCUSV.1| with and without a version"),
-            ),
-            (
-                ">gb|LOCUSV.1| a\nMKV\n>gb|LOCUSV|\nMKW\n",
-                Some("the accession of gb|LOCUSV| with and without a version"),
-            ),
-            (
-                ">gb|LOCUSV.1|\nMKV\n>gb|LOCUSV|\nMKW\n",
-                Some("the accession of gb|LOCUSV| with and without a version"),
-            ),
-            // A name with and without an accession.
-            (
-                ">gb|AB000001.1|LOCN\nMKV\n>gb||LOCN b\nMKW\n",
-                Some("the name of gb||LOCN with and without an accession"),
-            ),
-            (
-                ">gb||LOCN a\nMKV\n>gb|AB000001.1|LOCN\nMKW\n",
-                Some("the name of gb|AB000001.1|LOCN with and without an accession"),
-            ),
-            (
-                ">gb||LOCN\nMKV\n>gb|AB000001.1|LOCN\nMKW\n",
-                Some("the name of gb|AB000001.1|LOCN with and without an accession"),
-            ),
-            // Three records: the untitled one with either of the others.
-            (
-                ">gb|LOCUSV| a\nMKV\n>gb|LOCUSV.1| b\nMKW\n>gb|LOCUSV.2|\nMKL\n",
-                Some("the accession of gb|LOCUSV.2| with and without a version"),
-            ),
-            (
-                ">gb|LOCUSV.1| a\nMKV\n>gb|LOCUSV.2|\nMKW\n>gb|LOCUSV| c\nMKL\n",
-                Some("the accession of gb|LOCUSV| with and without a version"),
-            ),
-            // Titled, `.` too; an untitled record outside the pair; two versions.
-            (TITLED_PAIR, None),
-            (NAMED_PAIR, None),
-            (">gb|LOCUSV| .\nMKV\n>gb|LOCUSV.1| b\nMKW\n", None),
-            (
-                ">gb|LOCUSV| a\nMKV\n>gb|LOCUSV.1| b\nMKW\n>lcl|s3\nMKL\n",
-                None,
-            ),
-            (">gb|LOCUSV.1|\nMKV\n>gb|LOCUSV.2|\nMKW\n", None),
-        ] {
-            assert_eq!(
-                pairwise(subjects, ">q1\nMKV\n"),
-                what.map(|what| (
-                    None,
-                    format!("two subject records have {what} {rest}"),
-                    true
-                )),
-                "{subjects}"
-            );
-        }
-    }
-
-    #[test]
-    fn an_untitled_query_of_a_pair_is_refused_at_the_query() {
-        let refused = |id: &str| {
-            format!(
-                "the query {id} has no title and is one sequence to NCBI BLAST+ with one of two \
-                 subject records that differ in a version or an accession under -parse_deflines \
-                 (NCBI BLAST+'s reports make a title and may then show one record in the other's \
-                 place); this is not supported by LOSAT's BLASTP"
-            )
-        };
-        for (subjects, queries, want) in [
-            (TITLED_PAIR, ">gb|LOCUSV|\nMKL\n", Some((0, "gb|LOCUSV|"))),
-            (
-                TITLED_PAIR,
-                ">gb|LOCUSV.1|\nMKL\n",
-                Some((0, "gb|LOCUSV.1|")),
-            ),
-            // Weakly: another version; the name of the pair with another accession.
-            (
-                TITLED_PAIR,
-                ">gb|LOCUSV.2|\nMKL\n",
-                Some((0, "gb|LOCUSV.2|")),
-            ),
-            (
-                NAMED_PAIR,
-                ">gb|AB000009.1|LOCN\nMKL\n",
-                Some((0, "gb|AB000009.1|LOCN")),
-            ),
-            // The earliest of them.
-            (
-                TITLED_PAIR,
-                ">q1\nMKL\n>gb|LOCUSV.1| t\nMKL\n>gb|LOCUSV|\nMKL\n>gb|LOCUSV.2|\nMKL\n",
-                Some((2, "gb|LOCUSV|")),
-            ),
-            (TITLED_PAIR, ">gb|LOCUSV| t\nMKL\n", None),
-            (TITLED_PAIR, ">gb|LOCUSW|\nMKL\n", None),
-            // No pair: one record; two versions.
-            (">gb|LOCUSV.1| a\nMKV\n", ">gb|LOCUSV|\nMKL\n", None),
-            (
-                ">gb|LOCUSV.1| a\nMKV\n>gb|LOCUSV.2| b\nMKW\n",
-                ">gb|LOCUSV|\nMKL\n",
-                None,
-            ),
-        ] {
-            assert_eq!(
-                pairwise(subjects, queries),
-                want.map(|(query, id)| (Some(query), refused(id), true)),
-                "{subjects}{queries}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_earlier_query_is_refused_beside_a_refused_find() {
-        let subjects = format!("{NAMED_PAIR}>lcl|kco1 c\nMKL\n");
-        let query = |queries: &str| {
-            refusal(
-                &subjects,
-                queries,
-                vec![FoundWriter::Pairwise],
-                WrittenFinds::Refused,
-            )
-            .map(|(query, _, titles)| (query, titles))
-        };
-        // The pair's records do not find the query `gb|AB000001|`.
-        let untitled_first = query(">gb|AB000001|\nMKI\n>lcl|kco1 t\nMKI\n");
-        assert_eq!(untitled_first, Some((Some(0), true)));
-        let found_first = query(">lcl|kco1 t\nMKI\n>gb|AB000001|\nMKI\n");
-        assert_eq!(found_first, Some((Some(0), false)));
-    }
-
-    #[test]
-    fn only_the_reports_that_make_titles_refuse() {
-        let untitled = ">gb|LOCUSV| a\nMKV\n>gb|LOCUSV.1|\nMKW\n";
-        let refuses = |writers: Vec<FoundWriter<'static>>| {
-            refusal(untitled, ">q1\nMKV\n", writers, WrittenFinds::All).is_some()
-        };
-        let tables = [
-            FoundWriter::Table(None),
-            FoundWriter::Annots,
-            FoundWriter::SubjectArchive,
-            FoundWriter::Sam {
-                target_letters: true,
-            },
-        ];
-        assert!(!refuses(tables.to_vec()));
-        for writer in [
-            FoundWriter::Pairwise,
-            FoundWriter::Anchored,
-            FoundWriter::Xml,
-            FoundWriter::Structured,
-            FoundWriter::TaxReport,
-        ] {
-            assert!(refuses(vec![writer]), "{writer:?}");
-            assert!(refuses([&tables[..], &[writer]].concat()), "{writer:?}");
-        }
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
@@ -5616,7 +2156,7 @@ mod pairs_with_an_untitled_record {
 fn check_refuses_a_subject_record_found_as_several_queries_of_a_later_batch() {
     use crate::blastinput::app::Program;
     use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes};
     let input = {
         let config = ReaderConfig::query("BLASTN", false, false).with_parse_deflines(true);
         let fasta: &[u8] =
@@ -5672,11 +2212,8 @@ fn check_refuses_a_subject_record_found_as_several_queries_of_a_later_batch() {
             protein: false,
             writers: Some(&writers),
             shown: Default::default(),
-            taxdb: false,
             loads_found: false,
             load_texts: false,
-            found: NOT_COMPARED,
-            other_batches: None,
         };
         let subject_ids = believed(ids);
         let reported = ParsedSubject::of_record(&subject_ids, b"subject");
@@ -5685,14 +2222,9 @@ fn check_refuses_a_subject_record_found_as_several_queries_of_a_later_batch() {
         check(
             &mut seen,
             &reported,
-            Named::Record(&named),
+            &named,
             (1, 4),
-            &ReportedHsps {
-                num_ident: 1,
-                ranges: &Vec::new,
-                minus: false,
-            },
-            &BatchQueries::Shown(&scopes),
+            &scopes,
             &run,
             "BLASTN",
         )
@@ -5989,60 +2521,6 @@ mod each_format_alone {
         assert_eq!(*calls.borrow(), [FormatWalk::Live]);
     }
 
-    // Lead answer L12: BLASTX's and TBLASTN's `-subject` finds. A refusal that no writer makes
-    // (the walk of no writer fails: the remap's mapper, a find of a later batch) fails the call,
-    // under `FailsAlone` too, with the first live format's error alone, and no format fails alone
-    // by it; one that a format's writers make is `per_format`'s; no refusal: one walk.
-    #[test]
-    fn a_refusal_of_no_writer_fails_the_call_under_fails_alone_too() {
-        let writers = call(vec![FoundWriter::Pairwise, FoundWriter::Annots]);
-        let run_wide =
-            |writers: &FoundWriters<'_>| writers.writers.len() < 2 || has_pairwise(writers);
-        for refusal in [FormatRefusal::FailsCall, FormatRefusal::FailsAlone] {
-            let mut refusals = [refusal, FormatRefusal::FailsAlone];
-            let calls = std::cell::RefCell::new(Vec::new());
-            let error = per_format_or_run_wide(&writers, &mut refusals[..], walk(run_wide, &calls))
-                .unwrap_err();
-            assert_eq!(error.to_string(), "refuses [Pairwise]");
-            assert!(refusals.iter().all(|refusal| !refusal.refused()));
-            assert_eq!(
-                *calls.borrow(),
-                [FormatWalk::Live, FormatWalk::Live, FormatWalk::Alone(0)]
-            );
-        }
-        // With one live format (the other failed alone before), and with none, the walk's error.
-        let mut refusals = [
-            FormatRefusal::FailsAlone,
-            FormatRefusal::Refused(anyhow::anyhow!("before")),
-        ];
-        let calls = std::cell::RefCell::new(Vec::new());
-        let error = per_format_or_run_wide(&writers, &mut refusals[..], walk(|_| true, &calls))
-            .unwrap_err();
-        assert_eq!(error.to_string(), "refuses [Pairwise]");
-        assert!(!refusals[0].refused());
-        assert_eq!(*calls.borrow(), [FormatWalk::Live, FormatWalk::Live]);
-        refusals[0] = FormatRefusal::Refused(anyhow::anyhow!("before"));
-        let calls = std::cell::RefCell::new(Vec::new());
-        let error = per_format_or_run_wide(&writers, &mut refusals[..], walk(|_| true, &calls))
-            .unwrap_err();
-        assert_eq!(error.to_string(), "refuses []");
-        assert_eq!(*calls.borrow(), [FormatWalk::Live]);
-        // A refusal of the pairwise report's writer: the other format stays.
-        let mut refusals = [FormatRefusal::FailsAlone, FormatRefusal::FailsAlone];
-        let calls = std::cell::RefCell::new(Vec::new());
-        let stays = per_format_or_run_wide(&writers, &mut refusals[..], walk(has_pairwise, &calls))
-            .unwrap();
-        assert_eq!(stays, 1);
-        assert!(refusals[0].refused() && !refusals[1].refused());
-        // No refusal: the one walk.
-        let mut refusals = [FormatRefusal::FailsAlone, FormatRefusal::FailsAlone];
-        let calls = std::cell::RefCell::new(Vec::new());
-        let walked =
-            per_format_or_run_wide(&writers, &mut refusals[..], walk(|_| false, &calls)).unwrap();
-        assert_eq!(walked, 2);
-        assert_eq!(*calls.borrow(), [FormatWalk::Live]);
-    }
-
     // A walk that is not monotone (the union fails where every format alone passes) is an error
     // of the call, the union's: a refusal, never other bytes.
     #[test]
@@ -6063,122 +2541,15 @@ mod each_format_alone {
         }
     }
 
-    // Decision KB-65-PERFMT (#2011 item 3): outfmt 5 alone writes a find of several queries of the
-    // run's scope (NCBI's first added, item b5-2 of line RG-KB), a table alone that of its batch's
-    // scope; the union, which notes one find per sequence, refuses it
-    // (`common::database::run_scope_refusal`). The call then walks each format as its command line
-    // alone and the passing formats in one walk of both scopes, each noted apart
-    // (`FoundWriters::split`, `check`): it writes every format as alone, whether a format's
-    // refusal fails it alone (LOSAT Web) or the call (the library), in either list order. A
-    // passing format of one scope alone is walked without the split; a union error of another
-    // kind stays the call's.
-    #[test]
-    fn a_union_refusal_of_the_run_scope_writes_each_format_as_alone() {
-        // The walk: the union of outfmt 5 and another format refuses unless it notes each scope
-        // apart; each alone passes; `table_fails`: the table alone refuses.
-        fn walk<'c>(
-            oid: crate::seqdb::Oid,
-            table_fails: bool,
-            calls: &'c std::cell::RefCell<Vec<(FormatWalk, bool)>>,
-        ) -> impl FnMut(&FoundWriters<'_>, FormatWalk) -> anyhow::Result<usize> + 'c {
-            move |writers, which| {
-                calls.borrow_mut().push((which, writers.split));
-                let xml = writers
-                    .writers
-                    .iter()
-                    .any(|writer| matches!(writer, FoundWriter::Xml));
-                if xml && writers.writers.len() > 1 && !writers.split {
-                    return Err(crate::algorithm::common::database::run_scope_refusal(
-                        oid,
-                        "has several",
-                        "BLASTP",
-                    ));
-                }
-                if table_fails && !xml {
-                    return Err(anyhow::anyhow!("the table refuses"));
-                }
-                Ok(writers.writers.len())
-            }
-        }
-        let oid = crate::seqdb::Oid::of_unrestricted(5);
-        let text =
-            format!("database sequence {oid} has several; this is not supported by LOSAT's BLASTP");
-        for (formats, xml_at) in [
-            (vec![FoundWriter::Xml, FoundWriter::Table(None)], 0),
-            (vec![FoundWriter::Table(None), FoundWriter::Xml], 1),
-        ] {
-            let table_at = 1 - xml_at;
-            let writers = call(formats);
-            for fails_call in [false, true] {
-                let refusal = || match fails_call {
-                    true => FormatRefusal::FailsCall,
-                    false => FormatRefusal::FailsAlone,
-                };
-                let mut refusals = [refusal(), refusal()];
-                let calls = std::cell::RefCell::new(Vec::new());
-                let stays = per_format(&writers, &mut refusals[..], walk(oid, false, &calls));
-                assert_eq!(stays.unwrap(), 2, "fails the call: {fails_call}");
-                assert!(refusals.iter().all(|refusal| !refusal.refused()));
-                assert_eq!(
-                    *calls.borrow(),
-                    [
-                        (FormatWalk::Live, false),
-                        (FormatWalk::Alone(0), true),
-                        (FormatWalk::Alone(1), true),
-                        (FormatWalk::Passing, true),
-                    ]
-                );
-            }
-            // The table refuses alone: LOSAT Web's call writes outfmt 5 alone, unsplit; the
-            // library's fails with the table's error.
-            let mut refusals = [FormatRefusal::FailsAlone, FormatRefusal::FailsAlone];
-            let calls = std::cell::RefCell::new(Vec::new());
-            let stays = per_format(&writers, &mut refusals[..], walk(oid, true, &calls)).unwrap();
-            assert_eq!(stays, 1);
-            assert!(refusals[table_at].refused() && !refusals[xml_at].refused());
-            assert_eq!(calls.borrow().last(), Some(&(FormatWalk::Passing, false)));
-            let mut refusals = [FormatRefusal::FailsCall, FormatRefusal::FailsCall];
-            let calls = std::cell::RefCell::new(Vec::new());
-            let error = per_format(&writers, &mut refusals[..], walk(oid, true, &calls));
-            assert_eq!(error.unwrap_err().to_string(), "the table refuses");
-            // A union error of another kind than the run scope's: the call's (every format
-            // passes alone), unsplit.
-            let mut refusals = [FormatRefusal::FailsAlone, FormatRefusal::FailsAlone];
-            let calls = std::cell::RefCell::new(Vec::new());
-            let error = per_format(
-                &writers,
-                &mut refusals[..],
-                |writers: &FoundWriters<'_>, which| {
-                    calls.borrow_mut().push((which, writers.split));
-                    match writers.writers.len() {
-                        1 => Ok(1_usize),
-                        _ => Err(anyhow::anyhow!("refuses both")),
-                    }
-                },
-            )
-            .unwrap_err();
-            assert_eq!(error.to_string(), "refuses both");
-            assert!(calls.borrow().iter().all(|&(_, split)| !split));
-        }
-        // Without a format of one batch's scope beside it, no walk splits: the union's error is
-        // the call's (every format passes alone).
-        let writers = call(vec![FoundWriter::Xml, FoundWriter::Xml]);
-        let mut refusals = [FormatRefusal::FailsAlone, FormatRefusal::FailsAlone];
-        let calls = std::cell::RefCell::new(Vec::new());
-        let error = per_format(&writers, &mut refusals[..], walk(oid, false, &calls)).unwrap_err();
-        assert_eq!(error.to_string(), text);
-        assert!(is_run_scope(&error));
-        assert!(refusals.iter().all(|refusal| !refusal.refused()));
-        assert_eq!(calls.borrow().len(), 3);
-        assert!(calls.borrow().iter().all(|&(_, split)| !split));
-    }
-
     /// The old verdict, `shows_shown` of the call as one set (before line RG item X7-2h), without
     /// its refusal of a search that reads the found letters for a PSSM, which now reads the found
     /// query's letters as NCBI's (line RG-XT item X7-2d).
     fn union_shows(writers: &FoundWriters<'_>) -> bool {
         matches!(writers.finds, WrittenFinds::All | WrittenFinds::WithoutRows)
-            && (writers.writes_found()
+            && (writers
+                .writers
+                .iter()
+                .all(|writer| writers.writes_one(writer))
                 || writers.writers.iter().all(|writer| match *writer {
                     FoundWriter::Annots | FoundWriter::TaxReport | FoundWriter::SubjectArchive => {
                         true
@@ -6245,23 +2616,10 @@ mod each_format_alone {
                 .collect();
             for (index, writer) in writers.writers.iter().enumerate() {
                 assert_eq!(writers.shows_one(writer), alone[index], "{set}");
-                assert_eq!(
-                    writers.writes_one(writer),
-                    writers.view(|other| other == index).writes_found(),
-                    "{set}"
-                );
             }
             assert_eq!(
                 writers.shows_shown(),
                 alone.iter().all(|&shows| shows),
-                "{set}"
-            );
-            assert_eq!(
-                writers.writes_found(),
-                writers
-                    .writers
-                    .iter()
-                    .all(|writer| writers.writes_one(writer)),
                 "{set}"
             );
             if union_shows(writers) {
@@ -6272,280 +2630,6 @@ mod each_format_alone {
                 assert_eq!(writers.shows_shown(), union_shows(writers), "{set}");
             }
         });
-    }
-
-    // The verdict of a generated id is `generated_effect` (or the early return of
-    // `writes_found` where the found query's record is given): over every subset, the walk of the
-    // set passes if and only if the walk of each of its formats alone passes, for the comparisons
-    // of a found query that a report reads.
-    #[test]
-    fn a_generated_id_passes_for_a_set_if_and_only_if_it_passes_for_each_format() {
-        let with_taxid = db_record(&[("lcl|Query_1", "subject", Some(9606))]);
-        let without = db_record(&[("lcl|Query_1", "subject", None)]);
-        let matches = [
-            FoundMatch::default(),
-            FoundMatch {
-                length: true,
-                aligned: false,
-                unstraddled: true,
-            },
-            FoundMatch {
-                length: false,
-                aligned: true,
-                unstraddled: true,
-            },
-            FoundMatch {
-                length: true,
-                aligned: true,
-                unstraddled: true,
-            },
-        ];
-        let passes = |writers: &FoundWriters<'_>,
-                      subject: &ParsedSubject,
-                      found: FoundMatch,
-                      record: bool,
-                      taxdb: bool| {
-            if record && writers.writes_found() {
-                return true;
-            }
-            writers
-                .generated_effect(subject, 1, (taxdb, true, false), &|| found)
-                .is_none()
-        };
-        each_call(|writers| {
-            let set = format!("{writers:?}");
-            for subject in [&with_taxid, &without] {
-                for found in matches {
-                    for (record, taxdb) in [(false, false), (true, true), (false, true)] {
-                        let union = passes(writers, subject, found, record, taxdb);
-                        let each = (0..writers.writers.len()).all(|index| {
-                            passes(
-                                &writers.view(|other| other == index),
-                                subject,
-                                found,
-                                record,
-                                taxdb,
-                            )
-                        });
-                        assert_eq!(union, each, "{set} {found:?} record {record} taxdb {taxdb}");
-                    }
-                }
-            }
-        });
-    }
-
-    /// The finds that `seen` holds, as its `Debug` text (the maps hash with `FxHash`: the same
-    /// walks give the same text).
-    fn noted(seen: &FoundShown) -> String {
-        format!("{seen:?}")
-    }
-
-    // The walks of one call share the caller's notes (`FoundShown`): the walk of a union that
-    // fails, then of the formats that pass, leaves what the walk of the formats that pass alone
-    // leaves, for a find by an own id and by a generated id.
-    #[test]
-    fn the_notes_of_a_failed_union_walk_are_those_of_the_formats_that_pass() {
-        use crate::blastinput::query_batch::{
-            index_of_generated_ids, BatchQueries, GeneratedQueries, QueryScopeSpan, QueryScopes,
-        };
-        let input = parsed_queries(b">gb|AAQ00001.1| one\nMKV\n");
-        let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
-        scopes.add_batch(&input, &[false; 1], 0).unwrap();
-        let queries = [(believed("gb|AAQ00001.1|"), &b"one"[..], 3)];
-        let record = records(&queries);
-        let make = || index_of_generated_ids(["Query_1"]);
-        let own = db_record(&[("gb|AAQ00001.1|", "subject", None)]);
-        let generated = db_record(&[("lcl|Query_1", "subject", None)]);
-        let hsps = ReportedHsps {
-            num_ident: 1,
-            ranges: &Vec::new,
-            minus: false,
-        };
-        let oid = || crate::seqdb::Oid::of_unrestricted(5);
-        // TBLASTN's `[Annots, Structured]` fails as a set (its BLAST XML writes no own-id find,
-        // `finds_of`, and no generated-id find, `XML_EFFECT`: its rows do not read the found
-        // query, `rows_read_found`), `Annots` passes.
-        let set = FoundWriters {
-            program: Program::Tblastn,
-            ..call(vec![FoundWriter::Annots, FoundWriter::Structured])
-        };
-        for is_generated in [false, true] {
-            let walk_of = |seen: &mut FoundShown, writers: &FoundWriters<'_>| {
-                let run = SeenRun {
-                    can_show: true,
-                    known: 0..usize::MAX,
-                    record: &record,
-                    skipped: &no_skipped,
-                    protein: true,
-                    writers: Some(writers),
-                    shown: Default::default(),
-                    taxdb: false,
-                    loads_found: false,
-                    load_texts: false,
-                    found: NOT_COMPARED,
-                    other_batches: None,
-                };
-                if is_generated {
-                    check(
-                        seen,
-                        &generated,
-                        Named::Database(&oid),
-                        (0, 1),
-                        &hsps,
-                        &BatchQueries::Generated(GeneratedQueries::new(&make, None, 0..1)),
-                        &run,
-                        "BLASTP",
-                    )
-                } else {
-                    check(
-                        seen,
-                        &own,
-                        Named::Database(&oid),
-                        (0, 1),
-                        &hsps,
-                        &BatchQueries::Shown(&scopes),
-                        &run,
-                        "BLASTP",
-                    )
-                }
-            };
-            let mut polluted = FoundShown::default();
-            assert!(walk_of(&mut polluted, &set).is_err(), "{is_generated}");
-            walk_of(&mut polluted, &set.view(|format| format == 0)).unwrap();
-            let mut fresh = FoundShown::default();
-            walk_of(&mut fresh, &set.view(|format| format == 0)).unwrap();
-            assert!(fresh.finds_in(0..1, 1), "{is_generated}");
-            assert_eq!(noted(&polluted), noted(&fresh), "{is_generated}");
-        }
-    }
-    // REVIEW_CHECKLIST 4 for `shows_one`: `check` of an own id, a weak id that NCBI's pair rule
-    // takes (`gb|AAQ00001|` for `gb|AAQ00001.1|`), a superset-only id (`pir|AB12|` for the query
-    // `pir||AB12`: a `pir` accession that packs, which `relation::weak_match_holds` does not take)
-    // and one found by several queries (`gb|AAQ00002|`) passes for a set of formats if and only if
-    // it passes for each format of the set alone; a format that writes no own or weak find
-    // (TBLASTN's BLAST XML, whose rows do not read the found query) fails the own and weak finds
-    // alone and in its sets, and the `-subject` archive, which writes them (line RG-XT item
-    // X7-6c), and TBLASTX's pairwise report, which writes them (line RG item X7-3 PR-D), pass them.
-    #[test]
-    fn an_own_weak_superset_or_several_find_passes_for_a_set_if_and_only_if_for_each_format() {
-        use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
-        let input = parsed_queries(
-            b">gb|AAQ00001.1| one\nMKV\n>gb|AAQ00002.1| two\nMKV\n>gb|AAQ00002.2| three\nMKV\n>pir||AB12 four\nMKV\n",
-        );
-        let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
-        scopes.add_batch(&input, &[false; 4], 0).unwrap();
-        let queries = [
-            (believed("gb|AAQ00001.1|"), &b"one"[..], 3),
-            (believed("gb|AAQ00002.1|"), &b"two"[..], 3),
-            (believed("gb|AAQ00002.2|"), &b"three"[..], 3),
-            (believed("pir||AB12"), &b"four"[..], 3),
-        ];
-        let record = records(&queries);
-        let hsps = ReportedHsps {
-            num_ident: 1,
-            ranges: &Vec::new,
-            minus: false,
-        };
-        let oid = || crate::seqdb::Oid::of_unrestricted(5);
-        let checked = |id: &str, writers: &FoundWriters<'_>| {
-            let run = SeenRun {
-                can_show: true,
-                known: 0..usize::MAX,
-                record: &record,
-                skipped: &no_skipped,
-                protein: true,
-                writers: Some(writers),
-                shown: Default::default(),
-                taxdb: false,
-                loads_found: false,
-                load_texts: false,
-                found: NOT_COMPARED,
-                other_batches: None,
-            };
-            check(
-                &mut FoundShown::default(),
-                &db_record(&[(id, "subject", None)]),
-                Named::Database(&oid),
-                (0, 1),
-                &hsps,
-                &BatchQueries::Shown(&scopes),
-                &run,
-                "BLASTP",
-            )
-            .map_err(|refusal| refusal.to_string())
-        };
-        let ids = [
-            "gb|AAQ00001.1|",
-            "gb|AAQ00001|",
-            "pir|AB12|",
-            "gb|AAQ00002|",
-            "gb|AAQ00002.1|",
-        ];
-        let tblastx = |set| FoundWriters {
-            program: Program::Tblastx,
-            ..call(set)
-        };
-        let tblastn = |set| FoundWriters {
-            program: Program::Tblastn,
-            ..call(set)
-        };
-        let sets = [
-            call(vec![FoundWriter::Annots, FoundWriter::SubjectArchive]),
-            call(vec![FoundWriter::Annots, FoundWriter::Pairwise]),
-            call(vec![FoundWriter::Pairwise, FoundWriter::Structured]),
-            call(vec![FoundWriter::Table(None), FoundWriter::Anchored]),
-            call(vec![FoundWriter::SubjectArchive, FoundWriter::Pairwise]),
-            tblastx(vec![FoundWriter::Annots, FoundWriter::Pairwise]),
-            tblastx(vec![FoundWriter::Pairwise, FoundWriter::SubjectArchive]),
-            tblastn(vec![FoundWriter::Annots, FoundWriter::Structured]),
-            tblastn(vec![FoundWriter::Structured, FoundWriter::Pairwise]),
-        ];
-        for writers in sets {
-            for id in ids {
-                let union = checked(id, &writers);
-                let each: Vec<_> = (0..writers.writers.len())
-                    .map(|index| checked(id, &writers.view(|other| other == index)))
-                    .collect();
-                assert_eq!(
-                    union.is_ok(),
-                    each.iter().all(Result::is_ok),
-                    "{id} in {:?}: {union:?} / {each:?}",
-                    writers.writers
-                );
-            }
-        }
-        // TBLASTN's BLAST XML writes no own or weak find: an own and a weak find fail in its sets
-        // and alone, and the other format passes alone; the archive of a `-subject` search writes
-        // them, alone and beside the Seq-annots, and so does TBLASTX's pairwise report.
-        let both = tblastn(vec![FoundWriter::Annots, FoundWriter::Structured]);
-        let archive = call(vec![FoundWriter::Annots, FoundWriter::SubjectArchive]);
-        let pairwise = tblastx(vec![FoundWriter::Annots, FoundWriter::Pairwise]);
-        // `refuse_id_of_a_query`'s words: an own id's and a weak id's.
-        for (id, words) in [
-            ("gb|AAQ00001.1|", "has the Seq-id of"),
-            ("gb|AAQ00001|", "can match weakly"),
-        ] {
-            assert!(checked(id, &archive).is_ok(), "{id}");
-            assert!(
-                checked(id, &archive.view(|format| format == 1)).is_ok(),
-                "{id}"
-            );
-            assert!(checked(id, &pairwise).is_ok(), "{id}");
-            assert!(
-                checked(id, &pairwise.view(|format| format == 1)).is_ok(),
-                "{id}"
-            );
-            let refusal = checked(id, &both).unwrap_err();
-            assert!(refusal.contains(words), "{id}: {refusal}");
-            assert!(
-                checked(id, &both.view(|format| format == 0)).is_ok(),
-                "{id}"
-            );
-            assert!(
-                checked(id, &both.view(|format| format == 1)).is_err(),
-                "{id}"
-            );
-        }
     }
 
     // Line RG item X7-2h, lead answer L14 (`per_answer`): the formats' distinct throw answers,
@@ -6890,292 +2974,9 @@ fn the_subject_archive_predicates_follow_the_programs_finds() {
     assert!(set(Program::Blastn, vec![FoundWriter::Structured]));
     let alone = |program, writer| writers(program, vec![writer], WrittenFinds::All).shows_shown();
     assert!(alone(Program::Blastn, FoundWriter::Structured));
-    // The archive writes the Bioseq and reads no letter of the found query, and writes no
-    // generated-id find (`generated_effect` keeps its effect).
-    let found = subject("lcl|Query_1");
+    // The archive writes the Bioseq and reads no letter of the found query.
     let alone = archive(WrittenFinds::All);
-    assert!(!alone.needs_found_letters(1) && !alone.reads_aligned_rows() && !alone.writes_found());
-    assert_eq!(
-        alone.generated_effect(&found, 1, (false, true, false), &FoundMatch::default),
-        Some(SUBJECT_ARCHIVE_EFFECT)
-    );
-}
-
-// Line RG-XT item X7-6c (PLAN_6c step 4): the `-subject` archives of BLASTX and TBLASTN write
-// only the weak find that NCBI's mapper does not take for one sequence (the kinds of the probe,
-// tests/db_search/x76: BLASTX's subjects kcp.fa, TBLASTN's kcn.fa): rule 1 refuses every other
-// kind before the archive, in its own words (the found query's id), and the weak `pir` find is
-// archived with its query's number.
-#[test]
-fn the_mappers_archive_keeps_rule_1_for_each_kind() {
-    use crate::blastinput::app::Program;
-    use crate::seqid::id_scope::subject_find_refusal;
-    for (program, own_ref) in [
-        ((Program::Blastx, "BLASTX"), "ref|NP_912002.1|"),
-        ((Program::Tblastn, "TBLASTN"), "ref|NM_912002.1|"),
-    ] {
-        let resolve = |pair| {
-            resolve_subject_finds(pair, vec![FoundWriter::SubjectArchive], program)
-                .map(|finds| (finds.finds().to_vec(), finds.archived().to_vec()))
-                .map_err(|refused| (refused.error.to_string(), refused.found.archived().to_vec()))
-        };
-        for (kind, pair) in [
-            ("own_lcl", ("lcl|kco1", "lcl|kco1")),
-            ("own_ref", (own_ref, own_ref)),
-            ("own_pdb", ("pdb|9KC3|A", "pdb|9KC3|A")),
-            ("weak_unver", ("gb|KCW91004|", "gb|KCW91004.1|")),
-            ("weak_name", ("gb|KCW91005.1|KCNAMEE", "gb||KCNAMEE")),
-            ("weak_alone", ("gb||KCNAMEF", "gb|KCW91006.1|KCNAMEF")),
-        ] {
-            assert_eq!(
-                resolve(pair),
-                Err((
-                    subject_find_refusal(&id(pair.1), program.1).to_string(),
-                    Vec::new()
-                )),
-                "{kind} {program:?}"
-            );
-        }
-        assert_eq!(
-            resolve(("pir|KCPIR7|", "pir||KCPIR7")),
-            Ok((vec![4], vec![(4, 0)])),
-            "{program:?}"
-        );
-    }
-}
-
-// Line RG-XT item X7-6c (DESIGN_6c 2.2): `SubjectFinds::resolve` rule 2 where the program's archive
-// writes finds. A find of one numbered query by the Seq-align id that NCBI's exact rule takes (own,
-// a record without an id found by its generated id `lcl|Subject_1`, weak true) is found and kept
-// for the archive (`archived`: the subject index and the query's number); several queries
-// (`Found::Several`), a weak find by the weak keys alone, a query of a later batch, a display find
-// (written, nothing archived), BLASTX's and TBLASTN's mapper (rule 1) and the narrower find
-// rules (`WrittenFinds::Refused`, `WithoutRows`) keep today's refusal. Every
-// program's archive writes its finds since step 4b.
-#[test]
-fn the_subject_archive_keeps_the_finds_that_ncbis_rule_takes() {
-    use crate::blastinput::app::Program;
-    use crate::seqid::id_scope::subject_find_refusal;
-    let blastp = (Program::Blastp, "BLASTP");
-    let own = ("lcl|kco1", "lcl|kco1");
-    let display = ("gi|91008|lcl|kcd8", "lcl|kcd8");
-    let weak = ("gb|KCW91004|", "gb|KCW91004.1|");
-    let superset = ("pir|AB12|", "lcl|qa pir||AB12");
-    let several = ("gb|KCW91004|", "gb|KCW91004.1| gb|KCW91004.2|");
-    let later = ("lcl|kco1", "lcl|qa / lcl|kco1");
-    // A record without an id (`~`), whose generated id `lcl|Subject_1` is the query's id.
-    let generated = ("~lcl|Subject_1", "lcl|Subject_1");
-    let words = |text: &str, program| subject_find_refusal(&id(text), program).to_string();
-    let resolve = |pair, writers: Vec<FoundWriter<'static>>, program| {
-        resolve_subject_finds(pair, writers, program)
-            .map(|finds| (finds.finds().to_vec(), finds.archived().to_vec()))
-            .map_err(|refused| (refused.error.to_string(), refused.found.archived().to_vec()))
-    };
-    let archive = || vec![FoundWriter::SubjectArchive];
-    // BLASTX's and TBLASTN's mapper (rule 1) refuses an own find (by a generated id too) and a
-    // weak find by an accession; a display find is written and not archived.
-    for program in [(Program::Tblastn, "TBLASTN"), (Program::Blastx, "BLASTX")] {
-        for (pair, named) in [
-            (own, "lcl|kco1"),
-            (generated, "lcl|Subject_1"),
-            (weak, "gb|KCW91004.1|"),
-        ] {
-            assert_eq!(
-                resolve(pair, archive(), program),
-                Err((words(named, program.1), Vec::new())),
-                "{pair:?} {program:?}"
-            );
-        }
-        assert_eq!(
-            resolve(display, archive(), program),
-            Ok((vec![4], Vec::new())),
-            "{program:?}"
-        );
-    }
-    // BLASTP's, BLASTN's and TBLASTX's archives: their own find is archived, by a generated id
-    // too.
-    for program in [
-        blastp,
-        (Program::Blastn, "BLASTN"),
-        (Program::Tblastx, "TBLASTX"),
-    ] {
-        for pair in [own, generated] {
-            assert_eq!(
-                resolve(pair, archive(), program),
-                Ok((vec![4], vec![(4, 0)])),
-                "{pair:?} {program:?}"
-            );
-        }
-    }
-    // Own, and weak where the exact rule takes it: found and archived, with the found query's
-    // number (the query after `lcl|qa` is number 1).
-    assert_eq!(resolve(own, archive(), blastp), Ok((vec![4], vec![(4, 0)])));
-    assert_eq!(
-        resolve(("lcl|kco1", "lcl|qa lcl|kco1"), archive(), blastp),
-        Ok((vec![4], vec![(4, 1)]))
-    );
-    assert_eq!(
-        resolve(weak, archive(), blastp),
-        Ok((vec![4], vec![(4, 0)]))
-    );
-    // A record without an id found by its generated id `lcl|Subject_1` (rows
-    // `db.x76.*.gen.f11`): found and archived as an own find.
-    assert_eq!(
-        resolve(generated, archive(), blastp),
-        Ok((vec![4], vec![(4, 0)]))
-    );
-    // A display find changes nothing in the archive.
-    assert_eq!(
-        resolve(display, archive(), blastp),
-        Ok((vec![4], Vec::new()))
-    );
-    // Several queries, the weak keys alone, a later batch's query: refused as before.
-    assert_eq!(
-        resolve(several, archive(), blastp),
-        Err((words("gb|KCW91004.1|", "BLASTP"), Vec::new()))
-    );
-    assert_eq!(
-        resolve(superset, archive(), blastp),
-        Err((words("pir||AB12", "BLASTP"), Vec::new()))
-    );
-    assert_eq!(
-        resolve(later, archive(), blastp),
-        Err((words("lcl|kco1", "BLASTP"), Vec::new()))
-    );
-    // Beside a table the find is the table's too (the reports' `check` judges the pair): found,
-    // archived. Beside a pairwise report that refuses it (TBLASTX's): refused.
-    assert_eq!(
-        resolve(
-            own,
-            vec![FoundWriter::SubjectArchive, FoundWriter::Table(None)],
-            blastp
-        ),
-        Ok((vec![4], vec![(4, 0)]))
-    );
-    assert_eq!(
-        resolve(
-            own,
-            vec![FoundWriter::SubjectArchive, FoundWriter::Pairwise],
-            (Program::Tblastx, "TBLASTX")
-        ),
-        Err((words("lcl|kco1", "TBLASTX"), Vec::new()))
-    );
-    // A call without the archive keeps nothing for it (`archived` empty), where the program's
-    // archive would write the find: BLASTP's own find and BLASTX's weak `pir` find beside a table
-    // alone are found, not archived.
-    assert_eq!(
-        resolve(own, vec![FoundWriter::Table(None)], blastp),
-        Ok((vec![4], Vec::new()))
-    );
-    assert_eq!(
-        resolve(
-            ("pir|KCPIR7|", "pir||KCPIR7"),
-            vec![FoundWriter::Table(None)],
-            (Program::Blastx, "BLASTX")
-        ),
-        Ok((vec![4], Vec::new()))
-    );
-    // BLASTX's and TBLASTN's mapper (rule 1) refuses before the archive.
-    for program in [(Program::Blastx, "BLASTX"), (Program::Tblastn, "TBLASTN")] {
-        assert_eq!(
-            resolve(own, archive(), program),
-            Err((words("lcl|kco1", program.1), Vec::new())),
-            "{program:?}"
-        );
-    }
-    // The program's own find rule. A psiblast or deltablast round that makes a PSSM of the found
-    // query's letters archives the find as any other (`WrittenFinds::All`, line RG-XT item
-    // X7-2d), and psiblast's searches of a PSSM query keep the refusal (`Refused`).
-    for finds in [WrittenFinds::Refused, WrittenFinds::WithoutRows] {
-        let found = resolve_subject_finds_with(own, archive(), blastp, finds)
-            .map(|finds| finds.archived().to_vec())
-            .map_err(|refused| refused.error.to_string());
-        assert_eq!(found, Err(words("lcl|kco1", "BLASTP")), "{finds:?}");
-    }
-}
-
-// Review RV2H-1 B2-1 of line RG item X7-2h (F3i): beside outfmt 5, whose scope holds the run's
-// queries, a walk of formats that keep one batch's scope finds no later batch's query by the
-// Seq-align id. A query of the reporting batch that the later one hides (`pir||KCPIR7`, weakly)
-// is noted in that batch's span, also where the caller gives every query of the run (psiblast's),
-// whose holders past the batch find the later query by the id itself. Outfmt 5's walks keep the
-// later query's refusal (`refuse_id_of_a_query`): the sequence's first lookup, at the reporting
-// batch, takes `pir||KCPIR7` for the id `pir|KCPIR7|`, and NCBI's scope, kept for the run, then
-// searches that query in the later query's place, whose own id is that one (NCBI BLAST+ 2.17.0
-// probe `pir_blastp_b1_f5` of `m87/fx2011x`, also blastn, tblastx and psiblast, `BATCH_SIZE=1`:
-// both iterations are `pir||KCPIR7 reporting`).
-#[test]
-fn check_finds_no_later_batchs_query_in_a_walk_of_one_batchs_formats() {
-    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
-    let read = |fasta: &[u8]| {
-        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
-        let mut source = FastaInputSource::from_bytes(fasta, config);
-        read_all(&mut source, &mut |_| Ok(())).unwrap()
-    };
-    // The first batch: query 0 (record 0); the second: query 1 (record 1).
-    let first = read(b">pir||KCPIR7 reporting\nMKV\n");
-    let second = read(b">pir|KCPIR7| later\nMKV\n");
-    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(true);
-    scopes.add_batch(&first, &[false], 0).unwrap();
-    scopes.add_batch(&second, &[false], 1).unwrap();
-    let queries = [
-        (believed("pir||KCPIR7"), &b"reporting"[..], 3),
-        (believed("pir|KCPIR7|"), &b"later"[..], 4),
-    ];
-    let record = records(&queries);
-    let table = blastp_writers(vec![FoundWriter::Table(None)]);
-    let both = blastp_writers(vec![FoundWriter::Table(None), FoundWriter::Xml]);
-    let hsps = ReportedHsps {
-        num_ident: 1,
-        ranges: &Vec::new,
-        minus: false,
-    };
-    let oid = || crate::seqdb::Oid::of_unrestricted(5);
-    // The first batch's records alone, as the callers of every program but psiblast give them.
-    let held = |query: usize| record(query).filter(|_| query < 1);
-    let checked = |id: &str, writers, record: &dyn Fn(usize) -> _, seen: &mut FoundShown| {
-        check(
-            seen,
-            &db_record(&[(id, "subject", None)]),
-            Named::Database(&oid),
-            (0, 1),
-            &hsps,
-            &BatchQueries::Shown(&scopes),
-            &SeenRun {
-                can_show: true,
-                known: 0..usize::MAX,
-                record,
-                skipped: &no_skipped,
-                protein: true,
-                writers,
-                shown: Default::default(),
-                taxdb: false,
-                loads_found: false,
-                load_texts: false,
-                found: NOT_COMPARED,
-                other_batches: None,
-            },
-            "BLASTP",
-        )
-        .map_err(|refusal| refusal.to_string())
-    };
-    for record in [&record as &dyn Fn(usize) -> _, &held] {
-        let mut seen = FoundShown::default();
-        assert_eq!(
-            checked("pir|KCPIR7|", Some(&table), record, &mut seen),
-            Ok(())
-        );
-        assert_eq!(seen.of(0, 1).map(FoundBioseq::length), Some(3));
-    }
-    for writers in [Some(&both), None] {
-        let refusal =
-            checked("pir|KCPIR7|", writers, &held, &mut FoundShown::default()).unwrap_err();
-        assert!(
-            refusal.contains("in the query batch that reports it"),
-            "{refusal}"
-        );
-    }
+    assert!(!alone.reads_aligned_rows() && !alone.writes_one(&FoundWriter::SubjectArchive));
 }
 
 // A refusal made once for several formats (line RG item X7-2h, review RV2H-1 A3): the first keeps
@@ -7253,493 +3054,6 @@ fn a_refusal_of_the_xml2_formats_leaves_the_others() {
     );
 }
 
-// Line RG item X7-2h (review RV2H-2 N2): beside outfmt 5, a walk of formats that keep one batch's
-// scope (no outfmt 5: `FoundWriters::keeps_run_scope`) finds by a Seq-align id that the run's
-// scope matches to several queries (`Found::Several`) what the reporting batch's scope alone
-// finds, as their command lines alone: of several queries of that batch, the one that the batch's
-// scope takes (item b5-2 of line RG-KB; not the words of both outcomes); of one query of it, that
-// query; of none, nothing.
-#[test]
-fn check_finds_what_the_reporting_batch_holds_of_several_queries_beside_outfmt_5() {
-    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
-    let read = |fasta: &[u8]| {
-        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
-        let mut source = FastaInputSource::from_bytes(fasta, config);
-        read_all(&mut source, &mut |_| Ok(())).unwrap()
-    };
-    // The first batch: queries 0 to 2; the second: queries 3 and 4.
-    let first =
-        read(b">gb|AAQ00001.1| one\nMKV\n>gb|AAQ00002.1| two\nMKV\n>gb|AAQ00002.2| three\nMKV\n");
-    let second = read(b">gb|AAQ00001.2| four\nMKV\n>gb|AAQ00005.1| five\nMKV\n");
-    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(true);
-    scopes.add_batch(&first, &[false; 3], 0).unwrap();
-    scopes.add_batch(&second, &[false; 2], 3).unwrap();
-    let queries = [
-        (believed("gb|AAQ00001.1|"), &b"one"[..], 3),
-        (believed("gb|AAQ00002.1|"), &b"two"[..], 3),
-        (believed("gb|AAQ00002.2|"), &b"three"[..], 3),
-        (believed("gb|AAQ00001.2|"), &b"four"[..], 3),
-        (believed("gb|AAQ00005.1|"), &b"five"[..], 3),
-    ];
-    let record = records(&queries);
-    let table = blastp_writers(vec![FoundWriter::Table(None)]);
-    let run = SeenRun {
-        can_show: true,
-        known: 0..usize::MAX,
-        record: &record,
-        skipped: &no_skipped,
-        protein: true,
-        writers: Some(&table),
-        shown: Default::default(),
-        taxdb: false,
-        loads_found: false,
-        load_texts: false,
-        found: NOT_COMPARED,
-        other_batches: None,
-    };
-    let hsps = ReportedHsps {
-        num_ident: 1,
-        ranges: &Vec::new,
-        minus: false,
-    };
-    let oid = || crate::seqdb::Oid::of_unrestricted(5);
-    let checked = |id: &str, query: usize| {
-        let mut seen = FoundShown::default();
-        let checked = check(
-            &mut seen,
-            &db_record(&[(id, "subject", None)]),
-            Named::Database(&oid),
-            (query, 1),
-            &hsps,
-            &BatchQueries::Shown(&scopes),
-            &run,
-            "BLASTP",
-        )
-        .map_err(|refusal| refusal.to_string());
-        let found = seen
-            .of(query, 1)
-            .map(|bioseq| bioseq.tabular_ids()[0].clone());
-        (checked, found)
-    };
-    // Both versions in the reporting batch: the query that the batch's scope takes of them (item
-    // b5-2 of line RG-KB: `gb|AAQ00002.2|`, whose handle is better than `gb|AAQ00002.1|`'s).
-    assert_eq!(
-        checked("gb|AAQ00002|", 0),
-        (Ok(()), Some(b"gb|AAQ00002.2|".to_vec()))
-    );
-    // One version in each batch: the reporting batch's query.
-    for (query, own) in [(0, "gb|AAQ00001.1|"), (3, "gb|AAQ00001.2|")] {
-        let (checked, found) = checked("gb|AAQ00001|", query);
-        assert_eq!(checked, Ok(()), "{query}");
-        assert_eq!(found, Some(own.as_bytes().to_vec()), "{query}");
-    }
-    // None in the reporting batch: nothing found, the sequence itself.
-    assert_eq!(checked("gb|AAQ00002|", 3), (Ok(()), None));
-}
-
-// Line RG-XT item X7-2h-V3 (probe `self3` of h/lead90/SELF.md, NCBI BLAST+ 2.17.0): outfmt 5's
-// scope of the run finds a reported database sequence as a query of a later batch (`lcl|v3c`,
-// batch 2) by its own Seq-align id. NCBI writes the reporting batch's XML with the sequence itself
-// and searches the later query as the sequence: where the query is the sequence's own record
-// (`own_record`: one definition line, its ids, title and letters, no taxid) the check lets it
-// through (`own_record_of_another_batch`) and notes nothing, in outfmt 5 alone and beside other
-// formats; another title, ids, letters or a taxid, letters that the caller dropped, no
-// `SeenRun::other_batches` and a weak find keep LOSAT's refusal with its words.
-#[test]
-fn check_lets_a_later_batchs_query_through_where_it_is_the_sequences_own_record() {
-    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
-    let read = |fasta: &[u8]| {
-        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
-        let mut source = FastaInputSource::from_bytes(fasta, config);
-        read_all(&mut source, &mut |_| Ok(())).unwrap()
-    };
-    // The first batch: query 0 (record 0); the second: queries 1 and 2 (records 1 and 2).
-    let first = read(b">lcl|v3a reporting\nMKVLA\n");
-    let second = read(b">lcl|v3b other\nWWWW\n>lcl|v3c later homolog\nMKVLAG\n");
-    let records: Vec<&crate::record::FastaRecord> = first.iter().chain(&second).collect();
-    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(true);
-    scopes.add_batch(&first, &[false], 0).unwrap();
-    scopes.add_batch(&second, &[false, false], 1).unwrap();
-    let xml = blastp_writers(vec![FoundWriter::Xml]);
-    let call = blastp_writers(vec![
-        FoundWriter::Xml,
-        FoundWriter::Table(None),
-        FoundWriter::Annots,
-        FoundWriter::Pairwise,
-    ]);
-    let hsps = ReportedHsps {
-        num_ident: 1,
-        ranges: &Vec::new,
-        minus: false,
-    };
-    let oid = || crate::seqdb::Oid::of_unrestricted(2);
-    // The callers give the reporting batch's queries alone (`query < end`).
-    let held = |query: usize| {
-        records
-            .get(query)
-            .filter(|_| query < 1)
-            .map(|record| QueryRecordRef::of(record))
-    };
-    let whole = |item: usize| records.get(item).map(|record| QueryRecordRef::of(record));
-    let dropped = |item: usize| {
-        records.get(item).map(|record| QueryRecordRef {
-            letters: &[],
-            ..QueryRecordRef::of(record)
-        })
-    };
-    let checked = |subject: &ParsedSubject,
-                   writers,
-                   record: &dyn Fn(usize) -> _,
-                   stored: &[u8],
-                   later: bool| {
-        let letters = |_: u32| Some(stored.to_vec());
-        let mut seen = FoundShown::default();
-        let result = check(
-            &mut seen,
-            subject,
-            Named::Database(&oid),
-            (0, 2),
-            &hsps,
-            &BatchQueries::Shown(&scopes),
-            &SeenRun {
-                can_show: true,
-                known: 0..usize::MAX,
-                record: &held,
-                skipped: &no_skipped,
-                protein: true,
-                writers: Some(writers),
-                shown: Default::default(),
-                taxdb: false,
-                loads_found: false,
-                load_texts: false,
-                found: NOT_COMPARED,
-                other_batches: later.then_some(OtherBatches {
-                    record,
-                    letters: &letters,
-                    load_throws: &|_, _| false,
-                    domain: &|_| false,
-                }),
-            },
-            "BLASTP",
-        )
-        .map_err(|refusal| refusal.to_string());
-        (result, seen.of(0, 2).is_some())
-    };
-    let own = db_record(&[("lcl|v3c", "later homolog", None)]);
-    for writers in [&xml, &call] {
-        assert_eq!(
-            checked(&own, writers, &whole, b"MKVLAG", true),
-            (Ok(()), false)
-        );
-    }
-    let refused = |result: (Result<(), String>, bool)| {
-        let (Err(refusal), false) = &result else {
-            panic!("{result:?}");
-        };
-        assert!(
-            refusal.starts_with("database sequence 2 has the Seq-id of a query read with")
-                && refusal.contains("in the query batch that reports it"),
-            "{refusal}"
-        );
-    };
-    for subject in [
-        db_record(&[("lcl|v3c", "later homolog", Some(9606))]),
-        db_record(&[("lcl|v3c", "another title", None)]),
-        db_record(&[
-            ("lcl|v3c", "later homolog", None),
-            ("lcl|v3x", "later homolog", None),
-        ]),
-    ] {
-        refused(checked(&subject, &xml, &whole, b"MKVLAG", true));
-    }
-    for letters in [&b"MKVLAA"[..], b"MKVLA", b"MKVLAGG", b""] {
-        refused(checked(&own, &xml, &whole, letters, true));
-    }
-    refused(checked(&own, &xml, &dropped, b"MKVLAG", true));
-    refused(checked(&own, &xml, &whole, b"MKVLAG", false));
-    // `own_record` itself: the record's letters compare in upper case, and an empty title is the
-    // sequence's absent one.
-    let lower = read(b">lcl|v3c later homolog\nmkvlag\n");
-    assert!(own_record(&own, QueryRecordRef::of(&lower[0]), || Some(
-        b"MKVLAG".to_vec()
-    )));
-    let untitled = read(b">lcl|v3c\nMKVLAG\n");
-    let no_title = ParsedSubject::new(crate::seqid::DeflineSet {
-        deflines: vec![crate::seqid::BlastDefline {
-            title: None,
-            ids: believed("lcl|v3c").ids,
-            ..Default::default()
-        }],
-        utf8: false,
-    })
-    .unwrap();
-    assert!(own_record(
-        &no_title,
-        QueryRecordRef::of(&untitled[0]),
-        || { Some(b"MKVLAG".to_vec()) }
-    ));
-    assert!(!own_record(
-        &own,
-        QueryRecordRef::of(&untitled[0]),
-        || Some(b"MKVLAG".to_vec())
-    ));
-    // A sequence with another id beside the record's is not its own record.
-    let more_ids = db_record(&[("gi|779|lcl|v3c", "later homolog", None)]);
-    assert!(!own_record(
-        &more_ids,
-        QueryRecordRef::of(&second[1]),
-        || Some(b"MKVLAG".to_vec())
-    ));
-}
-
-// The same find where the run's scope matches the sequence's id weakly: truly (`gb|AB000002.1|` of
-// the later query for the stored `gb|AB000002|`) and only by LOSAT's superset of NCBI's weak keys
-// (`pir||AB12` for `pir|AB12|`, which packs), or finds several later queries (`gb|AAQ00002.1|` and
-// `gb|AAQ00002.2|` for `gb|AAQ00002|`): NCBI's weak rule is not pinned (checklist item 3), so the
-// check keeps its refusal whatever the records hold. A find of a generated id
-// (`Found::Later`) is never let through either.
-#[test]
-fn check_keeps_the_refusal_of_a_later_batchs_query_found_weakly() {
-    use crate::blastinput::query_batch::{BatchOfFind, BatchQueries, QueryScopeSpan, QueryScopes};
-    use crate::seqid::relation::Found;
-    let read = |fasta: &[u8]| {
-        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
-        let mut source = FastaInputSource::from_bytes(fasta, config);
-        read_all(&mut source, &mut |_| Ok(())).unwrap()
-    };
-    let first = read(b">lcl|v3a reporting\nMKVLA\n");
-    let xml = blastp_writers(vec![FoundWriter::Xml]);
-    let letters = |_: u32| Some(b"MKVLAG".to_vec());
-    let refusal = |later: &[u8], stored: &str| {
-        let held = |query: usize| first.get(query).map(QueryRecordRef::of);
-        let second = read(later);
-        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(true);
-        scopes.add_batch(&first, &[false], 0).unwrap();
-        scopes
-            .add_batch(&second, &vec![false; second.len()], 1)
-            .unwrap();
-        let other = |item: usize| {
-            item.checked_sub(1)
-                .and_then(|at| second.get(at))
-                .map(QueryRecordRef::of)
-        };
-        let oid = || crate::seqdb::Oid::of_unrestricted(1);
-        check(
-            &mut FoundShown::default(),
-            &db_record(&[(stored, "later", None)]),
-            Named::Database(&oid),
-            (0, 1),
-            &ReportedHsps {
-                num_ident: 1,
-                ranges: &Vec::new,
-                minus: false,
-            },
-            &BatchQueries::Shown(&scopes),
-            &SeenRun {
-                can_show: true,
-                known: 0..usize::MAX,
-                record: &held,
-                skipped: &no_skipped,
-                protein: true,
-                writers: Some(&xml),
-                shown: Default::default(),
-                taxdb: false,
-                loads_found: false,
-                load_texts: false,
-                found: NOT_COMPARED,
-                other_batches: Some(OtherBatches {
-                    record: &other,
-                    letters: &letters,
-                    load_throws: &|_, _| false,
-                    domain: &|_| false,
-                }),
-            },
-            "BLASTP",
-        )
-        .unwrap_err()
-        .to_string()
-    };
-    for (later, stored) in [
-        (&b">gb|AB000002.1| later\nMKVLAG\n"[..], "gb|AB000002|"),
-        (b">pir||AB12 later\nMKVLAG\n", "pir|AB12|"),
-        (
-            b">gb|AAQ00002.1| later\nMKVLAG\n>gb|AAQ00002.2| later\nMKVLAG\n",
-            "gb|AAQ00002|",
-        ),
-    ] {
-        let refusal = refusal(later, stored);
-        assert!(
-            refusal.contains("NCBI BLAST+'s scope can match weakly"),
-            "{stored}: {refusal}"
-        );
-    }
-    // The predicate itself: only one query found by the id itself, of another batch.
-    let own = db_record(&[("lcl|v3a", "reporting", None)]);
-    let oid = || crate::seqdb::Oid::of_unrestricted(1);
-    let whole = |item: usize| first.get(item).map(QueryRecordRef::of);
-    let stored = |_: u32| Some(b"MKVLA".to_vec());
-    let other = Some(OtherBatches {
-        record: &whole,
-        letters: &stored,
-        load_throws: &|_, _| false,
-        domain: &|_| false,
-    });
-    let lets = |found, batch| {
-        own_record_of_another_batch(Named::Database(&oid), (&own, 1), (found, batch), other)
-    };
-    let query = Found::Query {
-        item: 0,
-        weak: false,
-    };
-    assert!(lets(query, BatchOfFind::Later));
-    assert!(lets(query, BatchOfFind::Earlier));
-    assert!(!lets(query, BatchOfFind::Reporting));
-    assert!(!lets(
-        Found::Query {
-            item: 0,
-            weak: true
-        },
-        BatchOfFind::Later
-    ));
-    assert!(!lets(Found::Several { weak: false }, BatchOfFind::Untold));
-    assert!(!lets(Found::Later, BatchOfFind::Later));
-    assert!(!lets(Found::Unnumbered { weak: false }, BatchOfFind::Later));
-    // deltablast's `-show_domain_hits` (deltablast_app.cpp:252-256): where the domain database's
-    // loader, asked before `-db`'s, answers the sequence's Seq-align id, NCBI's scope holds the
-    // domain sequence for it, so the later query is not shown as the `-db` record.
-    let asked = std::cell::Cell::new(0);
-    let answers = |subject: &ParsedSubject| {
-        asked.set(asked.get() + 1);
-        subject.alignment_id() == own.alignment_id()
-    };
-    let with_domain = other.map(|other| OtherBatches {
-        domain: &answers,
-        ..other
-    });
-    for batch in [BatchOfFind::Later, BatchOfFind::Earlier] {
-        assert!(!own_record_of_another_batch(
-            Named::Database(&oid),
-            (&own, 1),
-            (query, batch),
-            with_domain
-        ));
-    }
-    assert_eq!(asked.get(), 2);
-    // Another record is refused without that lookup.
-    let titled = db_record(&[("lcl|v3a", "another title", None)]);
-    assert!(!own_record_of_another_batch(
-        Named::Database(&oid),
-        (&titled, 1),
-        (query, BatchOfFind::Later),
-        with_domain
-    ));
-    assert_eq!(asked.get(), 2);
-}
-
-// Line RG-XT item X7-2h-V3: the find of an EARLIER batch's query by the sequence's own Seq-align
-// id beside outfmt 5 (lead answer L17 of line RG item X7-2h): the second batch's query `lcl|v3c`
-// reports the database sequence `lcl|v3a`, the first batch's query. Outfmt 5's scope of the run
-// shows that query's Bioseq, the reports whose scope holds one batch (outfmt 6, 0) the sequence
-// itself: where the query is the sequence's own record, the same bytes, and the call of outfmt 5
-// and those reports lets it through (an ordinary self-search's homolog of an earlier query; probe
-// `self3` of h/lead90/SELF.md); outfmt 5 alone notes it as before. Another title, a taxid, other
-// letters and a call without `SeenRun::other_batches` keep the refusal of an earlier batch's query.
-#[test]
-fn check_lets_an_earlier_batchs_query_through_where_it_is_the_sequences_own_record() {
-    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
-    let read = |fasta: &[u8]| {
-        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
-        let mut source = FastaInputSource::from_bytes(fasta, config);
-        read_all(&mut source, &mut |_| Ok(())).unwrap()
-    };
-    // The first batch: query 0 (record 0); the second: queries 1 and 2 (records 1 and 2).
-    let first = read(b">lcl|v3a first query\nMKVLA\n");
-    let second = read(b">lcl|v3b other\nWWWW\n>lcl|v3c homolog\nMKVLAG\n");
-    let records: Vec<&crate::record::FastaRecord> = first.iter().chain(&second).collect();
-    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(true);
-    scopes.add_batch(&first, &[false], 0).unwrap();
-    scopes.add_batch(&second, &[false, false], 1).unwrap();
-    let xml = blastp_writers(vec![FoundWriter::Xml]);
-    let call = blastp_writers(vec![
-        FoundWriter::Xml,
-        FoundWriter::Table(None),
-        FoundWriter::Annots,
-        FoundWriter::Pairwise,
-    ]);
-    let hsps = ReportedHsps {
-        num_ident: 1,
-        ranges: &Vec::new,
-        minus: false,
-    };
-    let oid = || crate::seqdb::Oid::of_unrestricted(0);
-    // The callers give the queries up to the reporting batch's end.
-    let held = |query: usize| records.get(query).map(|record| QueryRecordRef::of(record));
-    let checked = |subject: &ParsedSubject, writers, stored: &[u8], other: bool| {
-        let letters = |_: u32| Some(stored.to_vec());
-        check(
-            &mut FoundShown::default(),
-            subject,
-            Named::Database(&oid),
-            (2, 0),
-            &hsps,
-            &BatchQueries::Shown(&scopes),
-            &SeenRun {
-                can_show: true,
-                known: 0..usize::MAX,
-                record: &held,
-                skipped: &no_skipped,
-                protein: true,
-                writers: Some(writers),
-                shown: Default::default(),
-                taxdb: false,
-                loads_found: false,
-                load_texts: false,
-                found: NOT_COMPARED,
-                other_batches: other.then_some(OtherBatches {
-                    record: &held,
-                    letters: &letters,
-                    load_throws: &|_, _| false,
-                    domain: &|_| false,
-                }),
-            },
-            "BLASTP",
-        )
-        .map_err(|refusal| refusal.to_string())
-    };
-    let refused = |result: Result<(), String>| {
-        let Err(refusal) = &result else {
-            panic!("{result:?}");
-        };
-        assert!(
-            refusal.contains(
-                "has the Seq-align id lcl|v3a, the id of an earlier query batch's query read \
-                 with -parse_deflines"
-            ),
-            "{refusal}"
-        );
-    };
-    let own = db_record(&[("lcl|v3a", "first query", None)]);
-    for writers in [&xml, &call] {
-        assert_eq!(checked(&own, writers, b"MKVLA", true), Ok(()));
-    }
-    refused(checked(&own, &call, b"MKVLA", false));
-    assert_eq!(checked(&own, &xml, b"MKVLA", false), Ok(()));
-    for subject in [
-        db_record(&[("lcl|v3a", "first query", Some(9606))]),
-        db_record(&[("lcl|v3a", "another title", None)]),
-    ] {
-        refused(checked(&subject, &call, b"MKVLA", true));
-        assert_eq!(checked(&subject, &xml, b"MKVLA", true), Ok(()));
-    }
-    for letters in [&b"MKVLG"[..], b"MKVL", b""] {
-        refused(checked(&own, &call, letters, true));
-    }
-}
-
 // A query that repeats the Seq-id of an earlier record of its batch (`query_batch::RepeatQuery`):
 // NCBI's scope finds the earlier record for the query's own Seq-id
 // (`blast_fasta_input.cpp:462-463`) as for a reported sequence with that id, and `CAlnMix` keys
@@ -7748,17 +3062,17 @@ fn check_lets_an_earlier_batchs_query_through_where_it_is_the_sequences_own_reco
 // A find of another query, and of another version of the query's id, is not.
 #[test]
 fn a_find_of_the_record_whose_id_the_query_repeats_is_the_querys_own() {
-    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes};
     let read = |fasta: &[u8]| {
         use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
         let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
         let mut source = FastaInputSource::from_bytes(fasta, config);
         read_all(&mut source, &mut |_| Ok(())).unwrap()
     };
-    // What the outfmt 1 to 4 report of the searched query `query` finds for the sequence `id`: the
-    // found record's length and whether it is the query's own. The first record is skipped where
-    // `skip`.
-    let found = |fasta: &[u8], skip: bool, id: &str, query: usize| {
+    // What the outfmt 1 to 4 report of the searched query `query` finds for the sequence `text`:
+    // the found record's length and whether it is the query's own; `None` where it is refused. The
+    // first record is skipped where `skip`.
+    let found = |fasta: &[u8], skip: bool, text: &str, query: usize| {
         let input = read(fasta);
         let skipped: Vec<bool> = (0..input.len()).map(|at| skip && at == 0).collect();
         let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
@@ -7776,17 +3090,12 @@ fn a_find_of_the_record_whose_id_the_query_repeats_is_the_querys_own() {
         let skipped: &SkippedOf<'_, '_> = if skip { &skipped } else { &no_skipped };
         let writers = blastp_writers(vec![FoundWriter::Anchored]);
         let mut seen = FoundShown::default();
-        check(
+        let checked = check(
             &mut seen,
-            &db_record(&[(id, "subject", None)]),
-            Named::Database(&|| crate::seqdb::Oid::of_unrestricted(5)),
+            &db_record(&[(text, "subject", None)]),
+            &id(text),
             (query, 1),
-            &ReportedHsps {
-                num_ident: 1,
-                ranges: &Vec::new,
-                minus: false,
-            },
-            &BatchQueries::Shown(&scopes),
+            &scopes,
             &SeenRun {
                 can_show: true,
                 known: 0..usize::MAX,
@@ -7795,39 +3104,38 @@ fn a_find_of_the_record_whose_id_the_query_repeats_is_the_querys_own() {
                 protein: true,
                 writers: Some(&writers),
                 shown: Default::default(),
-                taxdb: false,
                 loads_found: false,
                 load_texts: false,
-                found: NOT_COMPARED,
-                other_batches: None,
             },
             "BLASTP",
-        )
-        .unwrap();
+        );
         let found = seen.numbered_from(0).of_with_own(query, 1);
-        found.map(|(bioseq, own)| (bioseq.length(), own))
+        let found = found.map(|(bioseq, own)| (bioseq.length(), own));
+        assert_eq!(checked.is_ok(), found.is_some(), "{text} {query}");
+        found
     };
     let repeated = b">gb|AAQ00001.1| one\nMKVLA\n>gb|AAQ00001.1| repeat\nMKV\n\
         >gb|AAQ00002.1| other\nMKVL\n";
-    let id = "gb|AAQ00001.1|";
-    assert_eq!(found(repeated, false, id, 0), Some((5, true)));
-    assert_eq!(found(repeated, false, id, 1), Some((5, true)));
-    assert_eq!(found(repeated, false, id, 2), Some((5, false)));
+    let first = "gb|AAQ00001.1|";
+    // Two searched queries have the id: refused.
+    for query in 0..3 {
+        assert_eq!(found(repeated, false, first, query), None, "{query}");
+    }
     assert_eq!(
         found(repeated, false, "gb|AAQ00002.1|", 1),
         Some((4, false))
     );
     // The first record skipped by the range: the searched queries are the second and the third.
-    assert_eq!(found(repeated, true, id, 0), Some((5, true)));
-    assert_eq!(found(repeated, true, id, 1), Some((5, false)));
+    assert_eq!(found(repeated, true, first, 0), Some((5, true)));
+    assert_eq!(found(repeated, true, first, 1), Some((5, false)));
     // Two versions of an id, the second one repeated: each version is a Bioseq of its own.
     let versions = b">gb|AAQ00001.1| one\nMKVLA\n>gb|AAQ00001.2| two\nMKVL\n\
         >gb|AAQ00001.2| repeat\nMKV\n";
     for (query, own) in [(0, true), (1, false), (2, false)] {
-        assert_eq!(found(versions, false, id, query), Some((5, own)), "{query}");
-    }
-    for (query, own) in [(0, false), (1, true), (2, true)] {
-        let id = "gb|AAQ00001.2|";
-        assert_eq!(found(versions, false, id, query), Some((4, own)), "{query}");
+        assert_eq!(
+            found(versions, false, first, query),
+            Some((5, own)),
+            "{query}"
+        );
     }
 }

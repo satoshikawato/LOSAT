@@ -41,6 +41,7 @@
 use super::neg_window::NegSteps;
 use super::pair_extend;
 use super::prelim_subject::ScanBatch;
+use super::x_bnunits::{x_scan_segments, ScanHook, ScanPoint, Split};
 use super::{
     first_scan_range, mask_lookup_index, packed_kmer_at_seed_mask,
     scan_subject_disc_words_with_ranges, scan_subject_kmers_with_ranges, select_mb_scan_kind,
@@ -104,6 +105,36 @@ pub(super) struct TwoStageScanState<'s> {
     pub(super) dbg_gapped_attempted: &'s mut usize,
 }
 
+/// EXPERIMENT (LOSAT_X_BNUNITS): `scan_two_stage_lookup` of `prelim_subject::prelim_chunk_hits`
+/// (window 0 or more): without `split` the reference walk, inlined there as before; with it (a
+/// chunk whose stage found no idle thread) the walk with the split hook, out of line
+/// (`scan_two_stage_split`), so the inlined copy stays the only one in that fn. Returns where the
+/// scan stopped (`None`: the whole chunk).
+#[inline(always)]
+pub(super) fn scan_two_stage_with(
+    x: &TwoStageScanInputs<'_>,
+    state: &mut TwoStageScanState<'_>,
+    split: Option<Split<'_, '_>>,
+) -> Option<ScanPoint> {
+    match split {
+        None => {
+            scan_two_stage_lookup(x, state, (), ());
+            None
+        }
+        Some(hook) => scan_two_stage_split(x, state, hook),
+    }
+}
+
+/// `scan_two_stage_lookup` with the split hook (`scan_two_stage_with`).
+#[inline(never)]
+fn scan_two_stage_split(
+    x: &TwoStageScanInputs<'_>,
+    state: &mut TwoStageScanState<'_>,
+    hook: Split<'_, '_>,
+) -> Option<ScanPoint> {
+    scan_two_stage_lookup(x, state, (), hook)
+}
+
 /// The scan of one subject chunk with a two-stage table and the steps of the offset pairs it
 /// collects, in the scan's order: the chunk's constants (the word and lookup word lengths, the
 /// small-query table's word, the diagonal mask, the hash's insert window, two hits or one, the
@@ -115,7 +146,10 @@ pub(super) struct TwoStageScanState<'s> {
 /// scan, the scan's time (LOSAT_TIMING, without the time of the ungapped extensions,
 /// `scan_pause_ns`), the last batch, and the debug `[PERF]` line. `neg` is where the batches'
 /// steps go (`neg_window::NegSteps`): `()` for a window of 0 or more, the table of a window below 0
-/// (`neg_window::neg_chunk_hits`).
+/// (`neg_window::neg_chunk_hits`). EXPERIMENT (LOSAT_X_BNUNITS): `hook` walks the ranges
+/// (`x_bnunits::ScanHook`): `()`, the walk of every range, or `Split` (`scan_two_stage_with`). A
+/// hook that stops the walk before a segment stops the scan there; the pipelines' drain, the time
+/// and the last batch run as after a whole scan, and the return value says where the scan stopped.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1504-1506,1523-1537
 /// (`s_MBScanSubject_Any`, :1482-1626, one of the scanners that `s_MBChooseScanSubject`,
@@ -133,11 +167,12 @@ pub(super) struct TwoStageScanState<'s> {
 /// scan's loop (13.46 M -> 13.39 M instructions for that query) and the LOSAT_X_DCCSR ring's scan
 /// (26.67 M -> 27.04 M for a 600 kb x 300 kb pair).
 #[inline(always)]
-pub(super) fn scan_two_stage_lookup<N: NegSteps>(
+pub(super) fn scan_two_stage_lookup<N: NegSteps, H: ScanHook>(
     x: &TwoStageScanInputs<'_>,
     state: &mut TwoStageScanState<'_>,
     neg: N,
-) {
+    hook: H,
+) -> H::Out {
     let &TwoStageScanInputs {
         scan,
         two_stage,
@@ -347,6 +382,9 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
     // The presence vector and its shift, held by the scans' per-word closures by value
     // (`lookup::XPvView`), which test each word there before they call out.
     let pv_view = two_stage.x_pv_view();
+    // EXPERIMENT (LOSAT_X_BNUNITS): what the walk with `hook` returns (`()` for `()`: the walk of
+    // every range), set by the one scan that runs below; the tails after it run as they are.
+    let stop: H::Out;
     if let Some(disc) = two_stage.disc() {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1647-1684
         // EXPERIMENT (LOSAT_X_DCCSR): a table laid out as CSR has no chains; its
@@ -416,12 +454,13 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
             // the warning for a long run comes before that batch's window lines.
             let every_word = debug_mode || blastn_debug;
             let mut words_without_hits = 0usize;
-            scan_subject_disc_words_with_ranges(
+            stop = scan_subject_disc_words_with_ranges(
                 search_seq_packed,
                 s_len,
                 disc,
                 subject_seq_ranges,
                 subject_masked,
+                hook,
                 |s_off, s_range, index, index2| {
                     debug_assert!(index2.is_none());
                     if !every_word && !pv_view.has_hits(index) {
@@ -460,12 +499,13 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
             // rest by reference: its values stay in registers over the scan's loop instead of
             // being read again every word through references to the locals here)
             let (fifo_ref, emit_ref, without_ref) = (&mut fifo, &mut emit, &mut words_without_hits);
-            scan_subject_disc_words_with_ranges(
+            stop = scan_subject_disc_words_with_ranges(
                 search_seq_packed,
                 s_len,
                 disc,
                 subject_seq_ranges,
                 subject_masked,
+                hook,
                 move |s_off, s_range, index, index2| {
                     if every_word
                         || pv_view.has_hits(index)
@@ -579,7 +619,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
                 let mut words = XWordBatch::new(&mut ring, &mut x_on_word_csr);
                 let words_ref = &mut words;
                 let total_s_positions = &mut *dbg_total_s_positions;
-                scan_subject_kmers_with_ranges(
+                stop = scan_subject_kmers_with_ranges(
                     search_seq_packed,
                     s_len,
                     word_length,
@@ -588,6 +628,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
                     &subject_seq_ranges,
                     subject_masked,
                     mb_scan_kind,
+                    hook,
                     move |kmer_start, s_range, current_lut_kmer| {
                         if debug_enabled {
                             *total_s_positions += 1;
@@ -616,7 +657,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
                 let head = packed;
                 let mut x_on_word_csr = x_on_word_csr!(head);
                 let mut words = 0usize;
-                x_scan_tiled(
+                stop = x_scan_tiled(
                     head,
                     search_seq_packed,
                     s_len,
@@ -625,6 +666,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
                     scan_step,
                     subject_seq_ranges,
                     subject_masked,
+                    hook,
                     &mut words,
                     &mut x_on_word_csr,
                 );
@@ -656,7 +698,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
         // before that batch's window lines.
         let every_word = debug_mode || blastn_debug;
         let mut words_without_hits = 0usize;
-        scan_subject_kmers_with_ranges(
+        stop = scan_subject_kmers_with_ranges(
             search_seq_packed,
             s_len,
             word_length,
@@ -665,6 +707,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
             subject_seq_ranges,
             subject_masked,
             mb_scan_kind,
+            hook,
             |kmer_start, s_range, current_lut_kmer| {
                 if every_word || pv_view.has_hits(current_lut_kmer) {
                     on_word(kmer_start, s_range, current_lut_kmer, None);
@@ -686,12 +729,14 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
             timing
                 .scan_ns
                 .fetch_add(scan_ns, std::sync::atomic::Ordering::Relaxed);
-            timing
-                .scan_calls
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            // No NCBI counterpart: a search of the chunk again takes the count back
-            // (`diag_spec.rs`).
-            pair_state.diag_hash.note_scan();
+            // No NCBI counterpart: a scan that stopped is counted by the stage that takes the rest
+            // of the chunk, and a search of the chunk again takes the count back (`diag_spec.rs`).
+            if !H::stopped(&stop) {
+                timing
+                    .scan_calls
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                pair_state.diag_hash.note_scan();
+            }
         }
     }
 
@@ -718,6 +763,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
                     dbg_seeds_found, dbg_total_s_positions);
         }
     }
+    stop
 }
 
 /// No NCBI counterpart (call layout only): how many words of a CSR scan (`x_scan_csr!`) its
@@ -838,14 +884,16 @@ where
 /// the scan's order (`XTileHits::hand_on`), and leave it through `emit`, all of them by the end: the
 /// words of `x_scan_csr!`'s scan over the same head (the presence vector, set for every non-empty
 /// cell, keeps no other word), in the same order. `total` counts every word scanned (the debug
-/// summary).
+/// summary). EXPERIMENT (LOSAT_X_BNUNITS): the ranges are walked with `hook`, as in
+/// `scan_subject_kmers_with_ranges` (`x_bnunits::x_scan_segments`); each part scanned has tiles of
+/// its own, and the words in the ring go on from one part to the next.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1523-1536
 /// (`s_MBScanSubject_Any`: the presence test of each word in the scan's loop, the retrieve only for
 /// a word with hits)
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-fn x_scan_tiled<E: FnMut((usize, usize, u64), usize)>(
+fn x_scan_tiled<H: ScanHook, E: FnMut((usize, usize, u64), usize)>(
     head: x_dc_csr::XPacked<'_>,
     packed: &[u8],
     s_len: usize,
@@ -854,12 +902,21 @@ fn x_scan_tiled<E: FnMut((usize, usize, u64), usize)>(
     scan_step: usize,
     subject_seq_ranges: &[(i32, i32)],
     subject_masked: bool,
+    mut hook: H,
     total: &mut usize,
     emit: &mut E,
-) {
+) -> H::Out {
     use x_dc_csr::XHead;
-    // (an unmasked subject is one range, which `first_scan_range` takes from `s_len`)
-    debug_assert!(subject_masked || subject_seq_ranges.len() <= 1);
+    if subject_seq_ranges.is_empty() {
+        return H::out(None);
+    }
+    let scan_range = first_scan_range(
+        subject_seq_ranges,
+        s_len,
+        word_length,
+        lut_word_length,
+        subject_masked,
+    );
     let mut ring = head.ring::<(usize, usize, u64)>();
     let mut hits = XTileHits {
         packed,
@@ -868,37 +925,91 @@ fn x_scan_tiled<E: FnMut((usize, usize, u64), usize)>(
         ring: &mut ring,
         emit: &mut *emit,
     };
-    for range in subject_seq_ranges {
-        let range = std::slice::from_ref(range);
-        let [_, first, last] =
-            first_scan_range(range, s_len, word_length, lut_word_length, subject_masked);
-        if first < 0 || last < first {
-            continue;
+    let stop = x_scan_segments(
+        subject_seq_ranges,
+        word_length,
+        lut_word_length,
+        scan_range,
+        scan_step,
+        &mut hook,
+        |start, end, range_end| {
+            // (the range's end is the same for all of its words)
+            let s_range = range_end + lut_word_length;
+            // (a stored mask's range may end past the sequence, inside its last packed byte)
+            debug_assert!(
+                s_range <= s_len || subject_masked && s_range <= packed.len() * COMPRESSION_RATIO
+            );
+            let words = (end - start) / scan_step + 1;
+            *total += words;
+            x_tiles(head, &mut hits, start, words, s_range, || true);
+        },
+    );
+    x_dc_csr::XRing::flush(&mut ring, |w| w.2 as usize, emit);
+    H::out(stop)
+}
+
+/// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_BNSCANTILE) `x_scan_tiled` over the
+/// words from `start` to `end` of one scan range (`part`: `start`, `end` and the range's
+/// `s_range`; `start` a word of the range), for a strip of PAIRPAR's seed stage
+/// (`x_pair_seed::scan_strip_tiled`). While `go` holds, asked after each tile that handed words on;
+/// a scan it stops leaves the words still in the ring there.
+#[inline(always)]
+pub(super) fn x_scan_tiled_part<E: FnMut((usize, usize, u64), usize)>(
+    head: x_dc_csr::XPacked<'_>,
+    packed: &[u8],
+    lut_word_length: usize,
+    scan_step: usize,
+    part: (usize, usize, usize),
+    go: impl Fn() -> bool,
+    emit: &mut E,
+) {
+    use x_dc_csr::XHead;
+    let (start, end, s_range) = part;
+    // (a range without words still has its strip)
+    if start > end {
+        return;
+    }
+    let mut ring = head.ring::<(usize, usize, u64)>();
+    let mut hits = XTileHits {
+        packed,
+        lut_word_length,
+        scan_step,
+        ring: &mut ring,
+        emit: &mut *emit,
+    };
+    let words = (end - start) / scan_step + 1;
+    x_tiles(head, &mut hits, start, words, s_range, &go);
+    if go() {
+        x_dc_csr::XRing::flush(&mut ring, |w| w.2 as usize, emit);
+    }
+}
+
+/// The tiles of `words` words of one scan range from `pos` (`x_scan_tiled`), while `go` holds after
+/// a full tile that handed words on.
+#[inline(always)]
+fn x_tiles<E: FnMut((usize, usize, u64), usize)>(
+    head: x_dc_csr::XPacked<'_>,
+    hits: &mut XTileHits<'_, '_, E>,
+    mut pos: usize,
+    words: usize,
+    s_range: usize,
+    go: impl Fn() -> bool,
+) {
+    let tiles = words / X_TILE;
+    if tiles > 0 {
+        if !hits.full_tiles(head.x_bits(), pos, tiles, s_range, go) {
+            return;
         }
-        // (the range's end is the same for all of its words)
-        let s_range = last as usize + lut_word_length;
-        // (a stored mask's range may end past the sequence, inside its last packed byte)
-        debug_assert!(
-            s_range <= s_len || subject_masked && s_range <= packed.len() * COMPRESSION_RATIO
-        );
-        let mut words = ((last - first) as u32 / scan_step as u32) as usize + 1;
-        *total += words;
-        let mut pos = first as usize;
-        if words >= X_TILE {
-            let tiles = words / X_TILE;
-            hits.full_tiles(head.x_bits(), pos, tiles, s_range);
-            pos += tiles * X_TILE * scan_step;
-            words %= X_TILE;
-        }
-        if words > 0 {
-            let reads = XTileReads::new(pos, scan_step, lut_word_length);
-            let mask = reads.bits(head.x_bits(), packed, pos, words);
-            if mask != 0 {
-                hits.hand_on(mask, pos, s_range);
-            }
+        pos += tiles * X_TILE * hits.scan_step;
+    }
+    let rest = words % X_TILE;
+    if rest > 0 {
+        let reads = XTileReads::new(pos, hits.scan_step, hits.lut_word_length);
+        let mask = reads.bits(head.x_bits(), hits.packed, pos, rest);
+        if mask != 0 {
+            hits.hand_on(mask, pos, s_range);
         }
     }
-    x_dc_csr::XRing::flush(&mut ring, |w| w.2 as usize, emit);
 }
 
 /// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_BNSCANTILE) the words of a tile
@@ -1022,20 +1133,32 @@ struct XTileHits<'a, 'h, E: FnMut((usize, usize, u64), usize)> {
 }
 
 impl<E: FnMut((usize, usize, u64), usize)> XTileHits<'_, '_, E> {
-    /// The words of the `tiles` full tiles from `pos`, in a range whose words end at `s_range`.
+    /// The words of the `tiles` full tiles from `pos`, in a range whose words end at `s_range`,
+    /// while `go` holds, asked after each tile that handed words on; whether it held to the end.
     /// Out of line, once per range: inlined in `prelim_chunk_hits`, the loop shared its registers
     /// with that function's values. It makes its own `XTileReads`: one passed in lies in memory,
     /// and the loop then reads `byte[0]`, which is always 0.
     #[inline(never)]
-    fn full_tiles(&mut self, bits: &[u64], mut pos: usize, tiles: usize, s_range: usize) {
+    fn full_tiles(
+        &mut self,
+        bits: &[u64],
+        mut pos: usize,
+        tiles: usize,
+        s_range: usize,
+        go: impl Fn() -> bool,
+    ) -> bool {
         let reads = XTileReads::new(pos, self.scan_step, self.lut_word_length);
         for _ in 0..tiles {
             let mask = reads.bits(bits, self.packed, pos, X_TILE);
             if mask != 0 {
                 self.hand_on(mask, pos, s_range);
+                if !go() {
+                    return false;
+                }
             }
             pos += X_TILE * self.scan_step;
         }
+        true
     }
 
     /// The words of the tile from `first` whose bits are set in `mask` (the first word's highest)

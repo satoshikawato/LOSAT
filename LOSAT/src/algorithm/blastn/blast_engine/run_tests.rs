@@ -164,6 +164,7 @@ fn a_masked_subject_without_masks_starts_its_scan_after_the_word_s_head() {
                 &whole,
                 masked,
                 select_mb_scan_kind(lut_word_length, scan_step, masked),
+                (),
                 |start, _, _| starts.push(start),
             );
             starts
@@ -1080,6 +1081,29 @@ fn the_collector_keeps_prelim_hitlist_size_subjects_per_query() {
     let mut query1 = hit_lists[1].take().unwrap();
     query1.sort_by_evalue();
     assert_eq!(prelim_scores(&query1), vec![(0, vec![90])]);
+}
+
+// The traceback reads the subjects with a kept HSP alone, ascending, each with the
+// kept lists of the queries, a query after another. Catches a subject without one in the list (a
+// pass over every subject of the set again) and an entry with another subject's index.
+#[test]
+fn the_traceback_reads_the_subjects_with_kept_hsps_alone() {
+    let subject_hits = vec![
+        Vec::new(),
+        vec![query_prelim_hit(1, 90), query_prelim_hit(0, 30)],
+        Vec::new(),
+        vec![query_prelim_hit(0, 50)],
+        Vec::new(),
+    ];
+    let hit_lists = collect_prelim_hit_lists(subject_hits, 2, 5);
+    let listed = listed_prelim_hits(hit_lists);
+    // (no room is held past a list's end)
+    assert!(listed.iter().all(|(_, hits)| hits.capacity() == hits.len()));
+    let kept: Vec<(u32, Vec<i32>)> = listed
+        .into_iter()
+        .map(|(oid, hits)| (oid, hits.iter().map(|hit| hit.prelim_score).collect()))
+        .collect();
+    assert_eq!(kept, vec![(1, vec![30, 90]), (3, vec![50])]);
 }
 
 // `LOSAT_X_BNHITGROUP`: the lists made from a subject's HSPs alone equal the lists made with
@@ -2274,7 +2298,12 @@ fn an_ungapped_hsp_is_reevaluated_from_ncbis_start_before_its_context() {
         }];
         ungapped_subject_stage(
             &mut hits,
-            TracedLetters::whole(&subject),
+            subject.len(),
+            &|from, to, out: &mut [u8]| {
+                out.copy_from_slice(&subject[from..to]);
+                Ok::<(), std::convert::Infallible>(())
+            },
+            &crate::utils::threading::SearchPool::x_serial(),
             &concat,
             &concat,
             &matrix,
@@ -2282,7 +2311,8 @@ fn an_ungapped_hsp_is_reevaluated_from_ncbis_start_before_its_context() {
             percent_identity,
             |_| 0.0,
             PrelimReap::Evalue(10.0),
-        );
+        )
+        .unwrap();
         hits.iter()
             .map(|h| {
                 (
@@ -2913,6 +2943,67 @@ fn each_querys_hits_sorted_in_its_group_are_the_chunks_sorted_hits_of_that_query
     }
 }
 
+// EXPERIMENT (LOSAT_X_BNUNITS): the gapped loop takes a chunk's list from its best hit on in pieces
+// (`x_give_back_hits`): the pieces put one after the other are the list, each begins at the place
+// it is given with, none is longer than the piece, and the list has given its memory back. Lists
+// of no hit, one piece, one hit more, several pieces and a rest.
+#[test]
+fn the_pieces_of_the_gapped_loop_are_the_list_in_its_order() {
+    let contexts = x_sort_test_contexts(5, 300);
+    for n in [0usize, 1, 99, 100, 101, 200, 1_234] {
+        let mut hits = x_sort_test_hits(n, &contexts, 23, true);
+        let expected = x_sort_test_fields(&hits);
+        let (mut seen, mut calls) = (Vec::new(), 0);
+        let rest = prelim_hsp_list::x_give_back_hits(&mut hits, 100, |taken, first| {
+            assert_eq!(first, seen.len(), "{n} hits: the piece's place");
+            assert!(taken.len() <= 100, "{n} hits: a piece of {}", taken.len());
+            seen.extend(x_sort_test_fields(taken));
+            calls += 1;
+            None
+        });
+        assert_eq!(rest, None);
+        assert!(seen == expected, "{n} hits: the order");
+        assert_eq!(calls, n.div_ceil(100).max(1), "{n} hits: the pieces");
+        if n > 100 {
+            assert_eq!(hits.capacity(), 0, "{n} hits: the list's memory");
+        }
+    }
+    // A mapped list, whose read pages go back to the system piece by piece: none of a hit that is
+    // still to be read.
+    let list = x_sort_test_hits(50_000, &contexts, 31, true);
+    let expected = x_sort_test_fields(&list);
+    let mut hits = Vec::new();
+    crate::utils::x_mapped::x_reserve_mapped(&mut hits, list.len());
+    hits.extend_from_slice(&list);
+    let mut seen = Vec::new();
+    prelim_hsp_list::x_give_back_hits(&mut hits, 7_001, |taken, _| {
+        seen.extend(x_sort_test_fields(taken));
+        None
+    });
+    assert!(seen == expected, "a mapped list: the order");
+    // A stop at a hit (the first, one inside a piece, the last of a piece, the first of the next,
+    // the last of all): the hits before it were run, and the list holds the others in its order.
+    for stop in [0usize, 5_000, 7_000, 7_001, 30_000, 49_999] {
+        for mapped in [true, false] {
+            let mut hits = Vec::new();
+            if mapped {
+                crate::utils::x_mapped::x_reserve_mapped(&mut hits, list.len());
+            }
+            hits.extend_from_slice(&list);
+            let mut seen = Vec::new();
+            let rest = prelim_hsp_list::x_give_back_hits(&mut hits, 7_001, |taken, first| {
+                let at = stop.checked_sub(first).filter(|&at| at < taken.len());
+                seen.extend(x_sort_test_fields(&taken[..at.unwrap_or(taken.len())]));
+                at
+            });
+            let rest = rest.expect("a stop");
+            assert_eq!(seen.len(), stop);
+            seen.extend(x_sort_test_fields(&hits[rest..]));
+            assert!(seen == expected, "stopped at {stop}: the order");
+        }
+    }
+}
+
 // No NCBI counterpart (X_HITS_MAX, decision X-68-3): a list of initial hits stops at the bound
 // (here this thread's bound of 1,000, `XHitsMaxGuard`): pushes past it are dropped with no panic,
 // its capacity never passes it (a doubling that would is cut at it, `x_reserve_ungapped`), and it
@@ -3327,6 +3418,7 @@ fn a_masked_subject_shorter_than_a_word_is_scanned_to_its_range() {
                 &[range],
                 true,
                 select_mb_scan_kind(lut_word_length, 28 - lut_word_length + 1, true),
+                (),
                 |start, end, _| starts.push((start, end)),
             );
             assert_eq!(starts.len(), words, "{range:?} {lut_word_length}");
@@ -3427,6 +3519,8 @@ fn each_traceback_step_marks_a_sequence_whose_pieces_miss_its_letters() {
         x_ahead_window: None,
         num_threads: 1,
         parallel_pool: &pool,
+        x_idle: None,
+        x_units: None,
     };
     // The hit that the loop makes on the whole sequence, for the re-evaluation in both rounds.
     let mut traced: Vec<BlastnHsp> = Vec::new();

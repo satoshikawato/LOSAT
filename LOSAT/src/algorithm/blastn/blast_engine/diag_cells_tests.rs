@@ -1,17 +1,7 @@
 //! Tests of the cells of the diagonal hash: against NCBI's linked chains (`Linked`).
 use super::super::{diag_hash_insert_window, diag_spec, DiagHashTable};
 use super::*;
-
-struct Rng(u64);
-
-impl Rng {
-    fn below(&mut self, n: usize) -> usize {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        (self.0 % n as u64) as usize
-    }
-}
+use crate::utils::random_tests::Random;
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:361-449
 /// NCBI's table: the cells of all buckets in one array, linked, 0 for no cell. With `tail` a new cell
@@ -104,7 +94,7 @@ fn table(window: i32) -> DiagHashTable {
 // table, which is emptied between them or not.
 #[test]
 fn the_cells_are_those_of_the_linked_chains() {
-    let mut rng = Rng(0x5EED_CE11);
+    let mut rng = Random::xorshift(0x5EED_CE11);
     let (mut found, mut longest, mut taken, mut made) = (0, 0, 0, 0);
     for case in 0..48 {
         let (window, word) = [(0, 7), (0, 11), (0, 28), (40, 11)][case % 4];
@@ -133,7 +123,7 @@ fn the_cells_are_those_of_the_linked_chains() {
                 let new = DiagHashCell {
                     diag,
                     level: s_off + rng.below(reach) as i32,
-                    hit_len: rng.below(90) as i32,
+                    hit_len: rng.below(90),
                     hit_saved: rng.below(2) == 0,
                 };
                 let (level, len, saved) = (new.level, new.hit_len, new.hit_saved);
@@ -167,7 +157,7 @@ fn the_cells_are_those_of_the_linked_chains() {
 // with cells of an earlier use in the room around them.
 #[test]
 fn a_walk_finds_the_first_cell_of_the_chain() {
-    let mut rng = Rng(0x0F1B_5EED);
+    let mut rng = Random::xorshift(0x0F1B_5EED);
     let mut cells = DiagCells::new();
     for round in 0..4000 {
         let n = rng.below(41);
@@ -176,8 +166,8 @@ fn a_walk_finds_the_first_cell_of_the_chain() {
         let mut chain = Vec::new();
         for at in 0..n {
             let cell = DiagHashCell {
-                diag: rng.below(24) as i32 - 12,
-                level: rng.below(24) as i32,
+                diag: rng.below(24) - 12,
+                level: rng.below(24),
                 hit_len: at as i32 - 3,
                 hit_saved: at % 3 == 0,
             };
@@ -188,7 +178,7 @@ fn a_walk_finds_the_first_cell_of_the_chain() {
             chain.reverse();
         }
         assert_eq!(cells.test_cells()[5], chain);
-        let (diag, below) = (rng.below(24) as i32 - 12, rng.below(6) as i32);
+        let (diag, below) = (rng.below(24) - 12, rng.below(6));
         let may = |cell: &DiagHashCell| cell.diag == diag || cell.level < below;
         let at = format!("round {round}: {diag} {below} {chain:?}");
         let of_diag = chain.iter().find(|cell| cell.diag == diag).copied();
@@ -222,11 +212,11 @@ fn push(cells: &mut DiagCells, bucket: usize, cell: DiagHashCell, head: bool) {
 // there comes back so.
 #[test]
 fn the_partitions_take_their_buckets_out_and_back() {
-    let mut rng = Rng(0x9A27_0015);
-    let cell = |rng: &mut Rng| DiagHashCell {
-        diag: rng.below(1 << 20) as i32,
-        level: rng.below(1 << 20) as i32,
-        hit_len: rng.below(1000) as i32,
+    let mut rng = Random::xorshift(0x9A27_0015);
+    let cell = |rng: &mut Random| DiagHashCell {
+        diag: rng.below(1 << 20),
+        level: rng.below(1 << 20),
+        hit_len: rng.below(1000),
         hit_saved: rng.below(2) == 0,
     };
     for (parts, head) in [1, 2, 7, 128, DIAGHASH_NUM_BUCKETS]
@@ -279,7 +269,7 @@ fn the_partitions_take_their_buckets_out_and_back() {
 // every lane equal.
 #[test]
 fn the_lane_masks_are_the_lane_by_lane_masks() {
-    let mut rng = Rng(0x3A5C_0FF1);
+    let mut rng = Random::xorshift(0x3A5C_0FF1);
     let values = [
         i32::MIN,
         i32::MIN + 1,
@@ -292,7 +282,7 @@ fn the_lane_masks_are_the_lane_by_lane_masks() {
         i32::MAX - 1,
         i32::MAX,
     ];
-    let pick = |rng: &mut Rng| values[rng.below(values.len())];
+    let pick = |rng: &mut Random| rng.pick(&values);
     let (mut some_eq, mut some_lt, mut both) = (0, 0, 0);
     for _ in 0..200_000 {
         let diags: [i32; 8] = std::array::from_fn(|_| pick(&mut rng));

@@ -1883,12 +1883,12 @@ pub struct ReportOutputs<'a> {
     /// them (`FormatObserver::query_stats`; outfmt 5 marks no row and may show other statistics).
     pub observer: Option<&'a mut (dyn FormatObserver + Send)>,
     /// The `-outfmt` values of the call's other searches (`api::run`'s searches, one for each
-    /// hit list size, `search_groups`), which this search does not write. DELTABLAST's domain
-    /// sections alone read them (`psi_round`: whether each format's run goes on after a section
-    /// `Hit` whose `-db` load throws); each format of a search answers as its run alone
-    /// (`blastp::report_prep::run_answers`). Empty where the call is one search (the
-    /// command line, every other caller), in a format's run alone and in the rerun of a joined
-    /// archive, the archive's call alone (`api::alone`).
+    /// hit list size, `search_groups`), which this search does not write. Two places read them:
+    /// `ReportOutputs::diverges` (`api::alone`), to which a search of one format of such a call is
+    /// one of several, and DELTABLAST's domain sections (`psi_round`: whether each format's
+    /// run goes on after a section `Hit` whose `-db` load throws). Empty where the call is one
+    /// search (the command line, every other caller), in a format's run alone and in the rerun of a
+    /// joined archive, the archive's call alone (`api::alone`).
     pub other_outfmts: &'a [&'a str],
     /// Receives the posts of the `-html` reports' reads of NCBI's formatter registries
     /// (`report::html_ids::HtmlPost`: `./.ncbirc` and `InitConfig`'s file) where `diagnostics`

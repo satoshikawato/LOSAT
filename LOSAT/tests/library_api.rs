@@ -1945,16 +1945,11 @@ fn a_tblastx_call_places_the_seq_aligns_of_a_shared_id_by_the_subjects_own_lengt
     }
 }
 
-/// Line RG-XT item X7-2h step 4: BLASTN's and TBLASTX's calls of several formats decide a
-/// database record found as a query (by its own id, `lcl|kco1`, or weakly, `pir||KCPIR7`) format
-/// by format (`query_bioseq::per_format`), as the call of each format alone does: each format of
-/// BLASTN's `[0, 6, 7, 17]` and `[6, 7, 18]` and TBLASTX's `[5, 6]`, `[6, 7, 18]` and `[0, 6, 7]`
-/// writes the bytes of its call alone, which are the command line's (SAM but for its `@PG` command
-/// line; TBLASTX's pairwise report writes the found query since line RG item X7-3 PR-D, rows
-/// `db.x73.tbx.own_lcl.mp1d.f0h` and `db.x73.tbx.weak_pir.mp2na1.f0g`). BLASTX's nucleotide queries
-/// of the same ids against `kcp` and TBLASTN's protein queries against `kcn` find no record: each
-/// hit is the database's own (line RG-ID E3, PD-LOSAT-NCBI-DEFECTS #2736), and the calls of their
-/// formats write the bytes of each format alone.
+/// Line RG-XT item X7-2h steps 4 and 5: a call of several formats on a database that holds a record
+/// with the id of a query (`lcl|kco1`) or one that matches it weakly (`pir||KCPIR7`). BLASTN,
+/// TBLASTX, TBLASTN and BLASTX write each hit as the database's own record
+/// (PD-LOSAT-NCBI-DEFECTS #2700, #2579, #2736, #2707), and each format of a call writes the bytes of
+/// its call alone, which are the command line's (SAM but for its `@PG` command line).
 #[test]
 fn database_calls_of_several_formats_decide_a_find_as_each_format_alone() {
     let options: &'static [&'static str] = &["-evalue", "1e-10", "-parse_deflines"];

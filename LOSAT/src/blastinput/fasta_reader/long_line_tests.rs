@@ -2,6 +2,7 @@
 //! gives the records, the messages and the errors that a line in a buffer of its own gives.
 
 use super::*;
+use crate::utils::random_tests::Random;
 
 /// A slice as LOSAT Web's host gives it: an input whose reader grows to the input's end.
 struct Hosted<'a>(&'a [u8]);
@@ -43,41 +44,20 @@ fn readings<R: Read, G: Growth>(source: &mut FastaInputSource<R, G>) -> Vec<Vec<
     given
 }
 
-/// Bytes that make a line's cases: runs of both cases, spaces, hyphens, digits and other bytes that are
-/// no residues, and a comment.
-struct Bytes(u32);
-
-impl Bytes {
-    fn below(&mut self, limit: u32) -> u32 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 17;
-        self.0 ^= self.0 << 5;
-        self.0 % limit
-    }
-
-    /// `length` bytes of one line. `clean` lines have letters only.
-    fn line(&mut self, length: usize, clean: bool) -> Vec<u8> {
-        let mut line = Vec::with_capacity(length);
-        while line.len() < length {
-            let run = (1 + self.below(90_000) as usize).min(length - line.len());
-            let lower = self.below(2) == 0;
-            for _ in 0..run {
-                let letter = b"ACGTNU"[self.below(6) as usize];
-                line.push(if lower {
-                    letter.to_ascii_lowercase()
-                } else {
-                    letter
-                });
-            }
-            if !clean {
-                line.extend_from_slice(
-                    [&b"  "[..], b"-", b"17", b"!\xff", b"\t"][self.below(5) as usize],
-                );
-            }
+/// `length` bytes of one line that make its cases: runs of both cases, spaces, hyphens, digits and other
+/// bytes that are no residues, and a comment. `clean` lines have letters only.
+fn line(random: &mut Random, length: usize, clean: bool) -> Vec<u8> {
+    let mut line = Vec::with_capacity(length);
+    while line.len() < length {
+        let run = (1 + random.below(90_000)).min(length - line.len());
+        let letters = random.pick(&[b"ACGTNU", b"acgtnu"]);
+        line.extend(random.picks(letters, run));
+        if !clean {
+            line.extend_from_slice(random.pick(&[&b"  "[..], b"-", b"17", b"!\xff", b"\t"]));
         }
-        line.truncate(length);
-        line
     }
+    line.truncate(length);
+    line
 }
 
 /// Both readings of `text` are the same. Returns how many lines were long ones.
@@ -111,12 +91,12 @@ fn a_long_line_in_its_records_block_reads_as_in_its_own_buffer() {
     // A line is long once it outgrows a buffer of `SEQ_DATA_KEPT` or more, which doubling makes nearly
     // twice as long. Behind a line of that length which stays in the buffer it takes one twice as long.
     let long = 2 * reader::SEQ_DATA_KEPT;
-    let mut bytes = Bytes(7);
-    let clean = bytes.line(long + 112_345, true);
-    let mixed = bytes.line(long + 77_777, false);
+    let random = &mut Random::xorshift(7);
+    let clean = line(random, long + 112_345, true);
+    let mixed = line(random, long + 77_777, false);
     let twice = [&clean[..], &mixed].concat();
-    let short = bytes.line(70, true);
-    let half = bytes.line(reader::SEQ_DATA_KEPT - 100, false);
+    let short = line(random, 70, true);
+    let half = line(random, reader::SEQ_DATA_KEPT - 100, false);
     let comment = [&mixed[..long + 70_000], b";", &clean[..100_000]].concat();
     let spaces = [vec![b' '; 100], clean.clone(), vec![b'\t'; 100]].concat();
     let blank = vec![b' '; long + 9_000];
@@ -187,7 +167,7 @@ fn a_long_line_in_its_records_block_reads_as_in_its_own_buffer() {
 /// letters behind that end have made it a long one.
 #[test]
 fn a_long_line_cut_where_it_is_blank_is_a_blank_line() {
-    let letters = Bytes(5).line(3 * reader::SEQ_DATA_KEPT, true);
+    let letters = line(&mut Random::xorshift(5), 3 * reader::SEQ_DATA_KEPT, true);
     let lf_cr = [b">a\n\r", &letters[..], b"\n\r>b\n\rACGT\n\r"].concat();
     let spaces = [b">a\nACGT\n  \r", &letters[..], b"\n>b\nACGT\n"].concat();
     for (text, case) in [(lf_cr, "LF CR"), (spaces, "spaces, CR")] {
@@ -199,7 +179,11 @@ fn a_long_line_cut_where_it_is_blank_is_a_blank_line() {
 /// in a longer block, on one line or on many.
 #[test]
 fn letters_that_outgrow_the_rest_go_on_in_a_longer_block() {
-    let line = Bytes(11).line(2 * reader::SEQ_DATA_KEPT + 112_345, true);
+    let line = line(
+        &mut Random::xorshift(11),
+        2 * reader::SEQ_DATA_KEPT + 112_345,
+        true,
+    );
     let wrapped = line.chunks(80).collect::<Vec<_>>().join(&b"\n"[..]);
     for (letters, case) in [(&line, "one line"), (&wrapped, "lines of 80")] {
         let text = [b">a\n", &line[..], b"\n>?50000\n>b\n", letters, b"\n"].concat();
@@ -218,7 +202,7 @@ fn letters_that_outgrow_the_rest_go_on_in_a_longer_block() {
 fn a_long_line_ends_in_its_records_block() {
     const LONG: usize = 3 * reader::SEQ_DATA_KEPT;
     const SHORT: usize = 700_000;
-    let first = Bytes(3).line(LONG, true);
+    let first = line(&mut Random::xorshift(3), LONG, true);
     let short = [&first[..SHORT], b"\n"].concat();
     let text = [&first[..], b"\n", &first, b"\n", &short.repeat(3)].concat();
     let mut lines = LineReader::new(FastaStream::from_reader(Hosted(&text)));

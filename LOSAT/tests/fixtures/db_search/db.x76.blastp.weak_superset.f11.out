@@ -1,0 +1,175 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "plain",
+      queries seq-loc-list {
+        int {
+          from 0,
+          to 159,
+          strand unknown,
+          id pir {
+            name "AB12"
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            pir {
+              accession "AB12"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">pir|AB12| superset subject"
+                }
+              }
+            },
+            title "superset subject"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 120,
+            seq-data ncbieaa "IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYE
+MRWEYFTAICSWIFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW"
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -10 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 15225
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 654
+          },
+          {
+            id str "blast_score",
+            value int 654
+          },
+          {
+            id str "e_value",
+            value real { 156936401992931, 10, -108 }
+          },
+          {
+            id str "bit_score",
+            value real { 256528754929993, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 120
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 120
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 755, 10, -1 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            pir {
+              name "AB12"
+            },
+            pir {
+              accession "AB12"
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            120
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 324637425102822, 10, -15 },
+        k { 138355673203037, 10, -15 },
+        h { 504632361459032, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 15225",
+      "Effective search space used: 15225",
+      "Length adjustment: 15"
+    }
+  }
+}

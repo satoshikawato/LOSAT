@@ -115,15 +115,11 @@ pub use volume::{
 #[cfg(test)]
 pub use volume::{BLASTNA_SENTINEL, FENCE_SENTRY};
 
-/// EXPERIMENT (LOSAT_X_BNDBSMALL): offsets per read of `SeqDb::x_next_blocks` (64 KiB).
-#[cfg(any(
-    test,
-    all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    )
-))]
+/// The most offsets per read of `BlockLister` (64 KiB).
 const X_LIST_ENTRIES: usize = 1 << 14;
+
+/// The offsets of the first read of `BlockLister` in a volume (4 KiB, as `next_block` reads).
+const X_LIST_FIRST_ENTRIES: usize = 1 << 10;
 
 /// EXPERIMENT (LOSAT_X_DBIDXREAD): how the volumes read their index files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1329,6 +1325,106 @@ struct Utf8Post {
     /// The throw answers of later formats whose run alone posted it at a load
     /// (`SeqDb::note_utf8_answer`), each once.
     answers: std::sync::Mutex<Vec<usize>>,
+}
+
+// No NCBI counterpart (scheduling only): NCBI reads the offsets in its mapping of the index
+// (`CSeqDBIdxFile::GetSeqStartEnd`); which blocks are cut does not depend on how they are read.
+/// Cuts the blocks of [`SeqDb::next_block`] one after another with the index entries of the last
+/// read kept for the next blocks, where `next_block` reads the index three times for each block.
+/// With a list of scattered sequences a block is often one sequence.
+#[derive(Debug)]
+pub(crate) struct BlockLister {
+    /// The sequence offsets last read, of `volume`.
+    window: volume::XOffsetWindow,
+    volume: usize,
+    /// The end of the last block, in `volume`.
+    end: u32,
+    /// The entries of the next read, and the most of them: doubled while the blocks follow each
+    /// other within one read, and back to `X_LIST_FIRST_ENTRIES` at a longer jump, so that far
+    /// apart sequences do not read what no block needs.
+    entries: usize,
+    most: usize,
+}
+
+impl BlockLister {
+    /// Reads of up to `X_LIST_ENTRIES` entries.
+    pub(crate) fn new() -> Self {
+        Self::with_most(X_LIST_ENTRIES)
+    }
+
+    /// Reads of up to `most` entries.
+    fn with_most(most: usize) -> Self {
+        Self {
+            window: volume::XOffsetWindow::default(),
+            volume: usize::MAX,
+            end: 0,
+            entries: X_LIST_FIRST_ENTRIES.min(most),
+            most,
+        }
+    }
+
+    /// The block `db.next_block(first_ordinal, max_bytes)`. The offsets kept are those of `db`:
+    /// one lister serves one database. Where the index file ends before the entries of a read, the
+    /// two can cut elsewhere; the search meets the index's error at the same sequence.
+    pub(crate) fn next(
+        &mut self,
+        db: &SeqDb,
+        first_ordinal: u32,
+        max_bytes: u64,
+    ) -> Option<BlockRange> {
+        let SeqLocation {
+            volume,
+            vol_oid: first,
+            ..
+        } = db.find_block_start(first_ordinal)?;
+        if volume != self.volume {
+            self.window = volume::XOffsetWindow::default();
+            self.volume = volume;
+            self.entries = X_LIST_FIRST_ENTRIES.min(self.most);
+        } else if !self.window.holds(first) {
+            self.entries = if first.abs_diff(self.end) as usize <= self.entries {
+                self.entries.saturating_mul(2).min(self.most)
+            } else {
+                X_LIST_FIRST_ENTRIES.min(self.most)
+            };
+        }
+        let end = db.volumes[volume]
+            .x_listed_block_end(first, max_bytes, &mut self.window, self.entries)
+            .unwrap_or(first + 1)
+            .min(db.volume_ranges[volume].locals().end);
+        self.end = db.included_end(volume, first, end);
+        Some(BlockRange {
+            volume,
+            first,
+            end: self.end,
+            first_ordinal,
+        })
+    }
+
+    /// The sequence offsets of `range` (`IndexFile::sequence_offsets`), from the kept entries when
+    /// they hold them.
+    #[cfg(any(
+        test,
+        all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        )
+    ))]
+    pub(crate) fn offsets(
+        &self,
+        db: &SeqDb,
+        range: BlockRange,
+    ) -> Result<std::borrow::Cow<'_, [u32]>, SeqDbError> {
+        if range.volume == self.volume {
+            if let Some(held) = self.window.held(range.first, range.end) {
+                return Ok(held.into());
+            }
+        }
+        db.volumes[range.volume]
+            .index()
+            .sequence_offsets(range.first, range.end)
+            .map(Into::into)
+    }
 }
 
 /// A contiguous range of sequences inside one volume, as planned by
@@ -3179,7 +3275,8 @@ impl SeqDb {
     /// use and takes the same lists). A run that opens no database ([`DbUse::opens_database`])
     /// reads none of them. The id lists of the alias files (`GILIST`, `TILIST`, `SEQIDLIST`,
     /// `TAXIDLIST`) add the files that look their ids up
-    /// ([`DbUse::note_list`]), for every volume of the tree. The LMDB file of a version 5 volume is
+    /// ([`DbUse::note_list`]), for every volume of the tree, and a filter of theirs the lookups of
+    /// the profiles that it leaves out ([`DbUse::note_alias_filters`], of a search alone). The LMDB file of a version 5 volume is
     /// the one that its index file names ([`SeqDb::volume_lmdb_file`]), with the files beside it;
     /// a version 4 volume has none; where the index does not read, the run stops at it and the
     /// names beside the volume are counted. With them, whether `volumes` are some and none of
@@ -3203,6 +3300,9 @@ impl SeqDb {
                 use_v4.note_list(kind);
             }
         });
+        if alias::has_filters(&tree.root) {
+            db_use.note_alias_filters();
+        }
         let (columns, gi_mask_files, gi_of_oids) = db_use.masks().files(tree.gi_masks.is_some());
         let mut alias_files = std::collections::BTreeSet::new();
         alias::collect_alias_files(&tree.root, &mut alias_files);
@@ -4818,8 +4918,8 @@ impl SeqDb {
     }
 
     /// EXPERIMENT (LOSAT_X_BNDBSMALL): the blocks that `next_block` gives from `first_ordinal`
-    /// on, one after the other, up to `max` of them. The sequence offsets of a volume are read
-    /// `X_LIST_ENTRIES` at a time (64 KiB) and kept for the next blocks, where `next_block` reads
+    /// on, one after the other, up to `max` of them. The sequence offsets of a volume are read up to
+    /// `X_LIST_ENTRIES` at a time (64 KiB; `BlockLister`) and kept for the next blocks, where `next_block` reads
     /// two entries and 1,024 more from the file for each block (`LOSAT_X_DBIDXREAD`; with the
     /// arrays held, both cut in memory): listing the 81,218 blocks of 256 KiB of
     /// ref_prok_rep_genomes took 183 ms, on one thread while the others waited, at every query
@@ -4836,7 +4936,7 @@ impl SeqDb {
         self.x_next_blocks_in(first_ordinal, max_bytes, max, X_LIST_ENTRIES)
     }
 
-    /// `x_next_blocks` with windows of `entries` offsets.
+    /// `x_next_blocks` with windows of at most `entries` offsets.
     #[cfg(any(
         test,
         all(
@@ -4852,32 +4952,11 @@ impl SeqDb {
         entries: usize,
     ) -> Vec<BlockRange> {
         let mut blocks = Vec::new();
-        let mut window = volume::XOffsetWindow::default();
-        let mut window_volume = usize::MAX;
+        let mut lister = BlockLister::with_most(entries);
         let mut next_ordinal = first_ordinal;
         while blocks.len() < max {
-            let Some(SeqLocation {
-                volume,
-                vol_oid: first,
-                ..
-            }) = self.find_block_start(next_ordinal)
-            else {
+            let Some(range) = lister.next(self, next_ordinal, max_bytes) else {
                 break;
-            };
-            if volume != window_volume {
-                window = volume::XOffsetWindow::default();
-                window_volume = volume;
-            }
-            let end = self.volumes[volume]
-                .x_listed_block_end(first, max_bytes, &mut window, entries)
-                .unwrap_or(first + 1)
-                .min(self.volume_ranges[volume].locals().end);
-            let end = self.included_end(volume, first, end);
-            let range = BlockRange {
-                volume,
-                first,
-                end,
-                first_ordinal: next_ordinal,
             };
             blocks.push(range);
             next_ordinal = range.end_ordinal();

@@ -1,6 +1,7 @@
 use super::*;
 use crate::algorithm::pssm_search::rows::QueryPssm;
 use crate::core::blast_util::BLASTAA_SIZE;
+use crate::utils::random_tests::Random;
 
 /// NCBI's PSSM extensions written as its statements are, on sums of 64 bits: what they give where
 /// no sum leaves `Int4`, and the exact result where one does. `rows` are the rows of its loops'
@@ -168,42 +169,23 @@ pub(crate) mod exact {
     }
 }
 
-/// A small LCG (Numerical Recipes), enough to vary the draws.
-pub(crate) struct Draws(pub(crate) u64);
-
-impl Draws {
-    pub(crate) fn next(&mut self) -> u32 {
-        self.0 = self
-            .0
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        (self.0 >> 33) as u32
+/// A PSSM cell: mostly small, some NCBI sentinels (-32767) and some large scores, so a walk stops
+/// at every place. One in `huge` is anywhere near a limit of `Int4` or half of it (none for 0).
+pub(crate) fn random_cell(random: &mut Random, huge: u64) -> i32 {
+    if huge != 0 && random.below(huge) == 0 {
+        let near = random.between(0, 40);
+        return match random.next() % 5 {
+            0 => i32::MAX - near,
+            1 => i32::MIN + near,
+            2 => i32::MAX / 2 - 20 + near,
+            3 => i32::MIN / 2 - 20 + near,
+            _ => (random.next() as i32) << 1,
+        };
     }
-
-    /// A value in `lo..=hi`.
-    pub(crate) fn range(&mut self, lo: i32, hi: i32) -> i32 {
-        lo + (self.next() % (hi - lo + 1) as u32) as i32
-    }
-
-    /// A PSSM cell: mostly small, some NCBI sentinels (-32767) and some large scores, so a walk
-    /// stops at every place. One in `huge` is anywhere near a limit of `Int4` or half of it (none
-    /// for 0).
-    pub(crate) fn cell(&mut self, huge: u32) -> i32 {
-        if huge != 0 && self.next().is_multiple_of(huge) {
-            let near = self.range(0, 40);
-            return match self.next() % 5 {
-                0 => i32::MAX - near,
-                1 => i32::MIN + near,
-                2 => i32::MAX / 2 - 20 + near,
-                3 => i32::MIN / 2 - 20 + near,
-                _ => (self.next() as i32) << 1,
-            };
-        }
-        match self.next() % 32 {
-            0 | 1 => -32767,
-            2 => self.range(100, 1000),
-            _ => self.range(-6, 6),
-        }
+    match random.next() % 32 {
+        0 | 1 => -32767,
+        2 => random.between(100, 1000),
+        _ => random.between(-6, 6),
     }
 }
 
@@ -246,22 +228,22 @@ pub(crate) const DROPOFFS: [i32; 15] = [
 // are not checked, give them on ordinary scores.
 #[test]
 fn the_extensions_add_exact_sums_of_any_scores() {
-    let mut draws = Draws(0x5eed_e8ac_7000_0001);
+    let mut random = Random::lcg(0x5eed_e8ac_7000_0001);
     let (mut above, mut wrapped) = (0, 0);
     for round in 0..120_000u32 {
-        let rows_count = draws.range(4, 40) as usize;
+        let rows_count = random.between(4, 40) as usize;
         let huge = [0, 3, 12, 40][round as usize % 4];
         let rows: Vec<[i32; BLASTAA_SIZE]> = (0..rows_count)
-            .map(|_| std::array::from_fn(|_| draws.cell(huge)))
+            .map(|_| std::array::from_fn(|_| random_cell(&mut random, huge)))
             .collect();
-        let subject: Vec<u8> = (0..draws.range(4, 40))
-            .map(|_| draws.next() as u8 % BLASTAA_SIZE as u8)
+        let subject: Vec<u8> = (0..random.between(4, 40))
+            .map(|_| random.next() as u8 % BLASTAA_SIZE as u8)
             .collect();
-        let word_size = draws.range(2, 4);
-        let s_off = draws.range(0, subject.len() as i32 - word_size);
-        let q_off = draws.range(0, rows_count as i32 - word_size);
-        let first_end = draws.range(-4, s_off + 4);
-        let dropoff = DROPOFFS[draws.next() as usize % DROPOFFS.len()];
+        let word_size = random.between(2, 4);
+        let s_off = random.between(0, subject.len() as i32 - word_size);
+        let q_off = random.between(0, rows_count as i32 - word_size);
+        let first_end = random.between(-4, s_off + 4);
+        let dropoff = DROPOFFS[random.next() as usize % DROPOFFS.len()];
         let case = format!(
             "round {round} s={s_off} q={q_off} first_end={first_end} x={dropoff} word={word_size}"
         );

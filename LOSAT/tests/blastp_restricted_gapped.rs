@@ -5,8 +5,7 @@
 //! `LOSAT_X_BPGAP` is in the strict set (`src/utils/xswitch.rs`): it is on by default, unless its
 //! variable is `0`. Every test states the
 //! default it runs with: the report is NCBI's with no variable, with `LOSAT_X_BPGAP=0`, with
-//! `LOSAT_X_BPGAP16=0` (the sixteen-bit rows, also in the set), with `LOSAT_X_BPGAPBAND=0`
-//! (the rows' arrays sized for the subject letters instead of the band, also in the set) and with
+//! `LOSAT_X_BPGAP16=0` (the sixteen-bit rows, also in the set) and with
 //! `LOSAT_X_BPGAP128=0` and `=2` (the sixteen-bit rows in 128 bits, the rows of WebAssembly, of
 //! aarch64 and of x86-64 without AVX2, also in the set; `=2` runs them in place of the AVX2 rows).
 //!
@@ -323,7 +322,6 @@ fn restricted_gapped_alignments_match_ncbi_with_and_without_the_switch() {
             &[][..],
             &[("LOSAT_X_BPGAP", "0")][..],
             &[("LOSAT_X_BPGAP16", "0")][..],
-            &[("LOSAT_X_BPGAPBAND", "0")][..],
             &[("LOSAT_X_BPGAP128", "0")][..],
             &[("LOSAT_X_BPGAP128", "2")][..],
         ] {

@@ -1,0 +1,155 @@
+
+@OUT@/o 71
+{
+	"BlastJSON": [
+		{"File": "o_1.json" },
+		{"File": "o_2.json" }
+	]
+}
+@OUT@/o_1.json 2251
+{
+  "BlastOutput2": {
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP (LOSAT {version})",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "subjects": [
+          "Subject_1"
+        ]
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "L;",
+        "cbs": 2
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "Query_1",
+            "query_title": "one first plain",
+            "query_len": 60,
+            "query_masking": [
+              {
+                "from": 20,
+                "to": 39
+              }
+            ],
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "s1",
+                    "title": "s1 subject one"
+                  }
+                ],
+                "len": 60,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 79.7221,
+                    "score": 195,
+                    "evalue": 1.70819e-27,
+                    "identity": 60,
+                    "positive": 60,
+                    "query_from": 1,
+                    "query_to": 60,
+                    "hit_from": 1,
+                    "hit_to": 60,
+                    "align_len": 60,
+                    "gaps": 0,
+                    "qseq": "PEGAHGLEAPMGWQIFQWRQsssspppssppssspssppsQDWDLECDETTNFTSFYDHA",
+                    "hseq": "PEGAHGLEAPMGWQIFQWRQSSSSPPPSSPPSSSPSSPPSQDWDLECDETTNFTSFYDHA",
+                    "midline": "PEGAHGLEAPMGWQIFQWRQSSSSPPPSSPPSSSPSSPPSQDWDLECDETTNFTSFYDHA"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 4,
+              "eff_space": 3136,
+              "kappa": 0.041,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          }
+        ]
+      }
+    }
+  }
+}
+
+@OUT@/o_2.json 2091
+{
+  "BlastOutput2": {
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP (LOSAT {version})",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "subjects": [
+          "Subject_1"
+        ]
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "L;",
+        "cbs": 2
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "Query_1",
+            "query_title": "two second plain",
+            "query_len": 50,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "s2",
+                    "title": "s2 subject two"
+                  }
+                ],
+                "len": 50,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 108.612,
+                    "score": 270,
+                    "evalue": 2.64435e-39,
+                    "identity": 50,
+                    "positive": 50,
+                    "query_from": 1,
+                    "query_to": 50,
+                    "hit_from": 1,
+                    "hit_to": 50,
+                    "align_len": 50,
+                    "gaps": 0,
+                    "qseq": "FMPWELNMNASHCYCWGGMQREDHYISSFPEEWRFRTDSWPNRICHCREE",
+                    "hseq": "FMPWELNMNASHCYCWGGMQREDHYISSFPEEWRFRTDSWPNRICHCREE",
+                    "midline": "FMPWELNMNASHCYCWGGMQREDHYISSFPEEWRFRTDSWPNRICHCREE"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 2,
+              "eff_space": 2304,
+              "kappa": 0.041,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          }
+        ]
+      }
+    }
+  }
+}

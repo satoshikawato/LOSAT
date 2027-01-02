@@ -39,7 +39,7 @@ fn pdb(mol: &str, chain: Option<i32>, rel: Option<Date>, chain_id: Option<&str>)
     P::Pdb(PdbSeqId {
         mol: b(mol),
         chain,
-        rel,
+        rel: rel.map(Box::new),
         chain_id: chain_id.map(b),
     })
 }

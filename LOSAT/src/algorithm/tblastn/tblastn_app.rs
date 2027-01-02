@@ -2036,7 +2036,7 @@ impl SubjectFound {
     ) -> crate::report::archive::requests::FoundQueries<'a> {
         crate::report::archive::requests::FoundQueries {
             archived: found.map_or(&[], |found| found.finds.archived()),
-            records: crate::report::archive::requests::FoundRecords::From(input, 0),
+            records: crate::report::archive::requests::FoundRecords(input, 0),
         }
     }
 
@@ -2883,7 +2883,6 @@ fn search(
     let listing = crate::report::db_subject::ArchiveListing::of_run(
         subjects.iter().map(FastaRecord::believed),
         outputs.writes_archive(),
-        crate::report::db_subject::ArchiveQueries::Unknown,
     );
     // The search reads the residues of the subject records in place (NCBI's subjects stay in the
     // reader's records, `CBlastQueryVector`); they are not copied for it. EXPERIMENT

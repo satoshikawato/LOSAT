@@ -1,0 +1,18 @@
+Blast-db-mask-info ::= {
+  algo-id 0,
+  algo-program repeat,
+  algo-options "x",
+  masks {
+    masks {
+      int {
+        from 60,
+        to 84,
+        id genbank {
+          accession "AAA00001",
+          version 1
+        }
+      }
+    },
+    more FALSE
+  }
+}

@@ -1,8 +1,9 @@
 row	rc	known	argv
 # Rows of readset_guard.py: a name, the exit status of the run, the findings an open item owns (leak:PATH@ITEM or over:PATH@ITEM, comma-separated; - for none), the argv (shell words, run in the corpus).
 # Exit other than 0: blastn-gilist4 2 (n4 has no GI index; NCBI 2.17.0 exits 2 alike), half4-entry 1 (entry not found, as NCBI), blastdbcmd-entry-ord5 1 (NCBI 2.17.0 resolves no `gnl|BL_ORD_ID|` id on a version 5 volume: entry not found, 1), blastdbcmd-entry-pig 1 (n5 holds no PIG: entry not found, as NCBI), blastdbcmd-entry-gi5 1 (n5 holds no GI: entry not found, as NCBI), half4-entry-ti 1 (h4 has no trace id index and an incomplete string index: entry not found, as NCBI), the rows *-xi13, blastn-xi14, blastn-l0-13 and the other *-13 rows 1 (`-outfmt` 13 or 14 without `-out`: the XInclude error before the search, as NCBI 2.17.0; line D35-E1).
-# Over-predictions kept by decision (in the known column, owned by the item that decided them): blastdbcmd-entry-gi5 n5.nhr, n5.nsq (D41; a version 5 `gi|N` is looked up as the accession N of the LMDB file where no GI index finds it, NCBI 2.17.0 blastdbcmd.cpp:186-197, and NCBI opens .nhr and .nsq only when the LMDB file finds it, seqdbimpl.cpp:1237-1250; the prediction counts them without the lookup, an upper bound, decision 162b of line WQA-LOG; n5's LMDB file holds no accession 1); taxdb.btd, taxdb.bti of 9 rows (D35, decision 62 of line WQA: content-dependent, recorded as D26 does): the read set is decided from the command line before the run, and by the corpus's content these runs end without a taxonomy look-up: blastn-negtaxids, blastn-negtaxidlist (every n5 subject has taxid 9606 and is excluded: no hit), blastn-filtdb (n4 holds the query's sequence, so the query is masked: no hit), blastn-gilist4 (n4 has no GI index: exit 2 before the search), blastdbcmd-entry-ord, blastdbcmd-batch4, half4-all, half4-entry-ord (version 4 volumes made without a taxid map: no taxid to look up), blastdbcmd-entry-gi5 (n5 holds no GI and its LMDB file no accession 1, which the `gi|1` is looked up as, see D41 above).
+# Over-predictions kept by decision (in the known column, owned by the item that decided them): blastdbcmd-entry-gi5 n5.nhr, n5.nsq (D41; a version 5 `gi|N` is looked up as the accession N of the LMDB file where no GI index finds it, NCBI 2.17.0 blastdbcmd.cpp:186-197, and NCBI opens .nhr and .nsq only when the LMDB file finds it, seqdbimpl.cpp:1237-1250; the prediction counts them without the lookup, an upper bound, decision 162b of line WQA-LOG; n5's LMDB file holds no accession 1); taxdb.btd, taxdb.bti of 10 rows (D35, decision 62 of line WQA: content-dependent, recorded as D26 does): the read set is decided from the command line before the run, and by the corpus's content these runs end without a taxonomy look-up: blastn-negtaxids, blastn-negtaxidlist (every n5 subject has taxid 9606 and is excluded: no hit), blastn-filtdb (n4 holds the query's sequence, so the query is masked: no hit), blastn-gilist4 (n4 has no GI index: exit 2 before the search), blastdbcmd-entry-ord, blastdbcmd-batch4, half4-all, half4-entry-ord (version 4 volumes made without a taxid map: no taxid to look up), blastdbcmd-entry-gi5 (n5 holds no GI and its LMDB file no accession 1, which the `gi|1` is looked up as, see D41 above), rpstblastn-range (the search is refused before a hit is written).
 # The rows *-fmt11, blastx-fmt8, rpstblastn-fmt8 and deltablast-sdh-8 (line WQA-LOG, D35-E2, PR #2478): every search reports a sequence with a taxid at a format of `common::database::TaxNameReads` that shows no name, so its database opens neither taxonomy file, and none is refused. Each fails where the opener of its database does not say so (`reading_tax_names`): the run then reads taxdb.bti, which the check does not refuse (blastx and rpstblastn open neither file at outfmt 11 in either case, so their rows are at 8). deltablast-fmt11 is the row of the opener of -db, deltablast-sdh-8 the one of the domain database, whose hits -show_domain_hits writes.
+# The rows blastn-db4, blastp-db4, blastx-db4, tblastx-db4, rpsblast-db, rpsblast-fmt11, rpstblastn-db and rpstblastn-fmt8 (version 4 databases with string indexes): these programs write each hit with the record of its own sequence and look no hit's id up, so neither the index nor its prediction is there (`DbUse::OWN_RECORDS`, line RG-ID, PRs #2579, #2700, #2707 and #2709). rpstblastn-range: the search reports the profiles that an alias file's OID range leaves out and looks the ids of those alone up (`DbUse::note_alias_filters`); LOSAT refuses such a hit whose id no profile in the range holds (PD-LOSAT-NCBI-DEFECTS 1.37), exit 1.
 blastn-db	0	-	blastn -db n5 -query nq.fa -outfmt 6
 blastn-db4	0	-	blastn -db n4 -query nq.fa -outfmt 6
 blastn-fmt0	0	-	blastn -db n5 -query nq.fa -outfmt 0
@@ -23,10 +24,12 @@ blastn-filtdb	0	over:taxdb.btd@D35,over:taxdb.bti@D35	blastn -db n5 -query nq.fa
 blastn-filtdb-sub	0	-	blastn -query nq.fa -subject n.fa -filtering_db n4 -outfmt 6
 blastn-strategy	0	over:n5.nos@D26,over:n5.not@D26,over:n5.ntf@D26,over:n5.nto@D26	blastn -import_search_strategy s.asn -outfmt 6
 blastp-db	0	-	blastp -db p5 -query pq.fa -outfmt 6
+blastp-db4	0	-	blastp -db dlt -query dq.fa -outfmt 6
 blastp-tax	0	-	blastp -db p5 -query pq.fa -outfmt '6 sseqid staxids sscinames'
 blastp-fmt11	0	-	blastp -db p5 -query pq.fa -outfmt 11
 blastp-taxids	0	over:p5.pot@D26	blastp -db p5 -query pq.fa -outfmt 6 -taxids 9606
 blastx-db	0	-	blastx -db p5 -query nq.fa -outfmt 6
+blastx-db4	0	-	blastx -db p4 -query nqp.fa -outfmt 6
 blastx-fmt8	0	-	blastx -db p5 -query nqp.fa -outfmt 8
 tblastn-db	0	-	tblastn -db n5 -query pq.fa -outfmt 6
 tblastn-fmt11	0	-	tblastn -db n5 -query pqn.fa -outfmt 11
@@ -43,6 +46,7 @@ rpsblast-db	0	-	rpsblast -db deltatest -query pq.fa -outfmt 6
 rpsblast-fmt11	0	-	rpsblast -db dlt -query dq.fa -outfmt 11
 rpstblastn-db	0	-	rpstblastn -db deltatest -query nq.fa -outfmt 6
 rpstblastn-fmt8	0	-	rpstblastn -db dlt -query dqn.fa -outfmt 8
+rpstblastn-range	1	over:taxdb.btd@D35,over:taxdb.bti@D35	rpstblastn -db dltr -query dqn.fa -outfmt 6
 blastn-xi13	1	-	blastn -db n5 -query nq.fa -outfmt 13
 blastn-xi14	1	-	blastn -db n5 -query nq.fa -outfmt 14
 blastn-l0-13	1	-	blastn -db n0 -query nq.fa -outfmt 13

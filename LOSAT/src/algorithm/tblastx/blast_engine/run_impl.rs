@@ -3107,7 +3107,6 @@ fn write_tblastx_outputs(
                             // the windows before were written.
                             let shown = report::PairwiseRows::new(
                                 run.queries,
-                                run.subjects,
                                 run.subject_letters,
                                 run.query_stats,
                                 &query_code,
@@ -3543,7 +3542,6 @@ fn report_counts<S: TbxScore>(
                 seqalign_identities.as_deref(),
                 &report::PairwiseRows::new(
                     run.queries,
-                    run.subjects,
                     run.subject_letters,
                     run.query_stats,
                     query_code,
@@ -3558,7 +3556,6 @@ fn report_counts<S: TbxScore>(
                 hits,
                 seqalign_identities.as_deref(),
                 run.queries,
-                run.subjects,
                 run.subject_letters,
                 run.query_stats,
                 query_code,
@@ -4416,6 +4413,13 @@ fn run_batch_loop(
         .and_then(crate::api::local_blast::FormatOutput::report_format);
     let places_reads =
         first_report.is_some_and(crate::blastinput::app::ReportFormat::places_subject_reads);
+    // How it reads the copies of one record that follow each other.
+    let copies = crate::algorithm::common::database::CopyReads::of_first_format(
+        first_report,
+        (outputs.formats.first())
+            .and_then(|format| report::output_format(format.outfmt).tabular_spec()),
+        false,
+    );
     // The pairwise reports (outfmt 0 to 4) read the subjects that they show as their writers read
     // them (for the loads); the first format places the texts in the order of its reads.
     let pairwise = super::super::database::pairwise_reading(
@@ -4894,14 +4898,25 @@ fn run_batch_loop(
                     )
                     // Numbered by the batch's first query in the run.
                     .report_read(0, start);
+                    // The subjects that the first format's hits read, each hit once.
+                    let loaded_of = |hits: &[TblastxHsp]| {
+                        super::super::database::prefetched_ordinals(
+                            hits,
+                            &reports.titles.borrow(),
+                            pairwise.filter(|_| pairwise_first),
+                            copies,
+                        )
+                    };
                     if !prefetch_off(prefetch_format, seq_aligns) && !ordered.is_empty() {
                         let queries = PrefetchQueries::without_queries(start, batch_read.batch)
                             .where_reports_unchanged_by_load_throws(
                                 reports_unchanged_by_load_throws,
                             );
+                        let loaded = loaded_of(ordered);
                         let prefetch = super::super::database::batch_prefetch(
                             database,
                             ordered,
+                            loaded.as_ref(),
                             &reports.titles.borrow(),
                             &queries,
                         );
@@ -4912,7 +4927,7 @@ fn run_batch_loop(
                             super::super::database::open_for_rows(
                                 database,
                                 row_lookups,
-                                ordered,
+                                super::super::database::loaded_hits(ordered, loaded.as_ref()),
                                 &reports.titles.borrow(),
                             )?;
                         }
@@ -4969,9 +4984,7 @@ fn run_batch_loop(
                                         &ordered[from..to],
                                         &titles,
                                         pairwise.filter(|_| pairwise_first),
-                                        first_report.is_some_and(
-                                            crate::blastinput::app::ReportFormat::joins_adjacent_copies,
-                                        ),
+                                        copies,
                                     );
                                     let texts = super::super::database::subject_read_texts(
                                         database,
@@ -4994,10 +5007,12 @@ fn run_batch_loop(
                                         &reports.titles.borrow(),
                                     )?
                                 });
+                                let hits = &ordered[from..to];
+                                let loaded = loaded_of(hits);
                                 super::super::database::open_for_rows(
                                     database,
                                     row_lookups,
-                                    &ordered[from..to],
+                                    super::super::database::loaded_hits(hits, loaded.as_ref()),
                                     &reports.titles.borrow(),
                                 )?;
                             }
@@ -5462,7 +5477,7 @@ impl BatchReports<'_> {
                     )
                 }) =>
             {
-                database.read_taxids(shown.reported)?
+                database.read_taxids(shown.reported, &hits)?
             }
             _ => Default::default(),
         };

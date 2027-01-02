@@ -31,11 +31,12 @@ With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.
 
 ## Output
 
-Writes `-outfmt` `0`–`16`, `18`, and `20` as in [rpsblast](rpsblast.md#output) (custom fields on `6`, `7`, `10`, `20` including frame fields like `qframe`, checked `delim=`, `positive`/`ppos` counting identities, archive `ident` `LOSAT 0.2.0`, LOSAT archive message wording, and `-outfmt 11` feeding [rpsbproc](rpsbproc.md)), using [blastx](blastx.md) frames and nucleotide coordinates with `RPSTBLASTN (LOSAT 0.2.0)` headers. Output equals NCBI BLAST+ 2.17.0 `rpstblastn -num_threads 1` at every thread count (NCBI multi-thread runs can differ); see [Output formats](../output-formats.md).
+Writes `-outfmt` `0`–`16`, `18`, and `20` as in [rpsblast](rpsblast.md#output) (custom fields on `6`, `7`, `10`, `20` including frame fields like `qframe`, checked `delim=`, `positive`/`ppos` counting identities, archive `ident` `LOSAT 0.2.0`, LOSAT archive message wording, and `-outfmt 11` feeding [rpsbproc](rpsbproc.md)), using [blastx](blastx.md) frames and nucleotide coordinates with `RPSTBLASTN (LOSAT 0.2.0)` headers. Apart from the differences below, output equals NCBI BLAST+ 2.17.0 `rpstblastn -num_threads 1` at every thread count (NCBI multi-thread runs can differ); see [Output formats](../output-formats.md).
 
 ## Differences from NCBI BLAST+
 
 - Inputs that trigger undefined behavior in NCBI are refused ([decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md)).
+- LOSAT shows every hit with the profile that was hit, in every output format; NCBI BLAST+ looks the hit up again by its ID ([each hit shows the sequence that was hit](../differences.md#each-hit-shows-the-sequence-that-was-hit)).
 
 ## What LOSAT refuses
 

@@ -213,7 +213,7 @@ fn the_prefetch_warns_of_no_hit_that_a_lookup_by_id_does_not_find() {
     )
     .unwrap();
     let queries = shared::PrefetchQueries::without_queries(0, None);
-    let posts = batch_prefetch(&database, &ordered, &titles, &queries).unwrap();
+    let posts = batch_prefetch(&database, &ordered, None, &titles, &queries).unwrap();
     assert_eq!(String::from_utf8(posts.text()).unwrap(), "");
 }
 
@@ -277,7 +277,6 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
         &ordered,
         Some(&identities),
         &queries,
-        &subjects,
         SubjectLetters::Records(&subjects),
         &[super::super::blast_engine::TblastxQueryStats::default()],
         &code,

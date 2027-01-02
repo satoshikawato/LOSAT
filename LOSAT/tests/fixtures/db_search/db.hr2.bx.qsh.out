@@ -1,0 +1,8 @@
+ref|XP_000061.1|	ref|XP_000061.1|	ref|XP_000061.1|;ref|NP_100001.1|	lx first line	1.46e-77
+ref|XP_000061.1|	ref|NP_100001.1|	ref|NP_100001.1|	ptitle 1 of the protein set	0.95
+ref|XP_000061.1|	ref|NP_100001.1|	ref|NP_100001.1|	ptitle 1 of the protein set	5.8
+ref|XP_000061.1|	ref|NP_100000.1|	ref|NP_100000.1|	ptitle 0 of the protein set	2.4
+qpB	ref|NP_100001.1|	ref|NP_100001.1|	ptitle 1 of the protein set	7.55e-109
+qpB	ref|NP_100000.1|	ref|NP_100000.1|	ptitle 0 of the protein set	1.72e-108
+qpB	ref|XP_000061.1|	ref|XP_000061.1|;ref|NP_100001.1|	lx first line	2.6
+qpB	ref|XP_000061.1|	ref|XP_000061.1|;ref|NP_100001.1|	lx first line	3.2

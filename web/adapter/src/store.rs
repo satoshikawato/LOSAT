@@ -20,7 +20,7 @@ use crate::imported::Supplied;
 use crate::input::Input;
 use crate::json;
 use crate::run::Program;
-use crate::scan::{self, DeflineLines, ScannedReading, WithDeflines};
+use crate::scan::{self, DeflineLines, RecordList, ScannedReading, WithDeflines};
 
 pub const ROLE_QUERY: u32 = 0;
 pub const ROLE_SUBJECT: u32 = 1;
@@ -212,7 +212,7 @@ pub fn register<'a>(
     let mut store = store().lock().expect("input store");
     let handle = store.next_handle()?;
     write_answer(&mut response, handle, scanned.records.len(), &end);
-    store.entries.insert(
+    store.keep(
         handle,
         Registered {
             role,
@@ -247,6 +247,26 @@ impl Store {
             .ok_or_else(|| "input handle space exhausted".to_string())?;
         Ok(self.next)
     }
+
+    /// Keeps `input` under `handle`. The lists of its records and deflines grew by doubling: what they
+    /// have beyond their entries goes back to the memory, where a run finds it, if it is a page or more
+    /// (`trim`).
+    fn keep(&mut self, handle: u32, mut input: Registered) {
+        trim(&mut input.records);
+        trim(&mut input.deflines);
+        self.entries.insert(handle, input);
+    }
+}
+
+/// The step in which the module's memory grows (a Wasm page).
+const PAGE: usize = 1 << 16;
+
+/// Gives back what `list` has beyond its entries, where that is a page or more: less is not worth the
+/// allocator's call, which every short input would make.
+fn trim<T>(list: &mut Vec<T>) {
+    if (list.capacity() - list.len()) * std::mem::size_of::<T>() >= PAGE {
+        list.shrink_to_fit();
+    }
 }
 
 /// The records of one input of a *register* or *inputs* answer as the columns of `input` on stream
@@ -259,7 +279,7 @@ impl Store {
 fn write_columns(
     columns: &mut ColumnWriter,
     input: u32,
-    scanned: &[scan::ScanRecord],
+    scanned: &RecordList,
     records: &[FastaRecord],
     shown: Option<(u32, bool)>,
 ) -> Result<(), String> {
@@ -427,7 +447,7 @@ pub fn register_inputs<'a>(
     let (query_config, subject_config) = (together.query_config(), together.subject_config());
     let query_given = || query.whole(scan::scan_ncbi(query, query_config).map(|_| ()));
     // The subject of a database is empty and is not checked: the run reads the database.
-    let read = scan::read_scanned(subject, subject_config, Vec::new(), |input| {
+    let read = scan::read_scanned(subject, subject_config, RecordList::default(), |input| {
         together.subject(input)
     })?;
     let (subject_scan, subjects) = match read {
@@ -446,7 +466,7 @@ pub fn register_inputs<'a>(
             return Err(subject_error(before.err().map_or(message, text)));
         }
     };
-    let read = scan::read_scanned(query, query_config, Vec::new(), |input| {
+    let read = scan::read_scanned(query, query_config, RecordList::default(), |input| {
         together.query(input)
     })?;
     let (query_scan, queries) = match read {
@@ -517,7 +537,7 @@ pub fn register_inputs<'a>(
         (subject_handle, ROLE_SUBJECT, subjects, QueryEnd::Input),
     ];
     for (handle, role, records, end) in inputs.into_iter().filter(|(handle, ..)| *handle != 0) {
-        store.entries.insert(
+        store.keep(
             handle,
             Registered {
                 role,
@@ -557,7 +577,7 @@ fn register_unread(words: &[&str]) -> Result<(u32, u32, String), String> {
         let _ = write!(response, "\"{name}\":");
         // No records: no column of the input is sent (docs/web/abi_v2.md §5).
         write_answer(&mut response, handle, 0, &QueryEnd::Input);
-        store.entries.insert(
+        store.keep(
             handle,
             Registered {
                 role,
@@ -834,7 +854,7 @@ mod tests {
         assert!(check_scan("query", &scanned, &records, &input).is_ok());
 
         let mut fewer = scanned.clone();
-        fewer.records.truncate(1);
+        fewer.records = scanned.records.iter().take(1).cloned().collect();
         assert!(check_scan("query", &fewer, &records, &input).is_err());
         let mut renamed = scanned.clone();
         renamed.records[1].id = "c".to_string();
@@ -868,7 +888,7 @@ mod tests {
         assert!(check_scan("query", &scanned, &read[..1], &end).is_ok());
         assert!(check_scan("query", &fewer, &read, &end).is_err());
         let mut stopped_early = stopped.clone();
-        stopped_early.records.truncate(1);
+        stopped_early.records = stopped.records.iter().take(1).cloned().collect();
         assert!(check_scan("query", &stopped_early, &read[..1], &end).is_ok());
         assert!(check_scan("query", &stopped_early, &read, &end).is_err());
         // The reader's error before the scan's own stop (an id under `-parse_deflines`): the scan

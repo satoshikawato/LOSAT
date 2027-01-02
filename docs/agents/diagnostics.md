@@ -1986,7 +1986,8 @@ Rebuilding less:
   of 1 MiB or more, TBLASTN's and TBLASTX's `-db` reads and frames of 1 MiB or more) may have touched, 0 to 65,536;
   and, apart, of those of BLASTX's bucket fill (`X_BX_ARENAS`), where it also decides
   which arenas return their pages during the fill (`x_bx_pay`); and, each apart, of TBLASTX's linking blocks and index
-  arrays (`utils/x_block.rs`, `X_INDICES`; its lists of final HSPs, `X_HIT_LISTS`, have a fixed bound of 4 MiB). The
+  arrays (`utils/x_block.rs`, `X_INDICES`; those of up to 32 KiB are kept by their thread instead, `utils/x_kept.rs`;
+  its lists of final HSPs, `X_HIT_LISTS`, have a fixed bound of 4 MiB). The
   oldest idle buffers beyond it are freed, and a
   buffer that alone touched more is freed at once. Unset or any other value gives 64, without a message, as the value
   switches of `utils/xswitch.rs` give their built-in value. The output does not depend on it. D. melanogaster blastn
@@ -3526,7 +3527,7 @@ Rebuilding less:
   earlier form cut the sorted list into one Vec per group, linked each and copied the linked groups into a
   new list of the whole size, so the list existed twice while the new one was filled (AP027131 x AP027133,
   genetic code 4: 49 MiB twice in the first linking call, where the heap of that search peaks). The groups
-  are the same runs (the same start test, `group_starts`), each kernel writes fields of its own records in
+  are the same runs (the same start test, `same_group`), each kernel writes fields of its own records in
   place and changes no order, and the list after the kernels is the reference's concatenated list, record
   for record; no second list is made. The kernels, their arguments, the per-thread scratch and the pool
   condition (`allow_parallel` and more than one group) are the reference's; `LOSAT_LINKING_LEGACY` and the
@@ -4701,7 +4702,7 @@ Scheduling (each value computed by one thread with the original function; order 
   -> 360): a packed build takes 64 MiB of room for its offsets (most of it untouched), 16 MiB or more for its counts and
   runs and 4 MiB of bits, where 3-byte chains (`LOSAT_X_MB24`) take 48 MiB and 3 bytes a position.
   `LOSAT/tests/blastn_mb_csr.rs` checks both sides of the rule on whole searches, and the `megablast-csr` case of
-  `LOSAT/tests/check_wasm_threading.py` (nightly, release readiness) one above it in WebAssembly.
+  `LOSAT/tests/check_wasm_threading.py` (nightly) one above it in WebAssembly.
 - `LOSAT_X_MBHITPF=1` (BLASTN, every task, x86_64 and aarch64, the loop over the offset pairs of `search_query_batch`, not the seed
   stage of `LOSAT_X_PAIRPAR`; speed; in the strict set from the pull request that added it, 2026-10-30 (perf/mb-csr12): on unless it is `0`) prefetches the query line of
   the hit 16 places on (`x_mb_hit_prefetch`, `X_HIT_AHEAD`). A hit's first extension reads the query at a place its

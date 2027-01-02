@@ -805,14 +805,14 @@ impl ImportRun {
     /// The source of the run's `-subject` records, which `open` opens with the reader that it gets
     /// (`config` as `subject_config` makes it); a strategy's records get their ids
     /// (`subject_ids`). The one place where a run opens its subjects.
-    pub(crate) fn subject_source<R: std::io::Read>(
+    pub(crate) fn subject_source<R: std::io::Read, G: crate::blastinput::fasta_reader::Growth>(
         import: Option<&ImportRun>,
         parse_deflines: bool,
         config: crate::blastinput::fasta_reader::ReaderConfig,
         open: impl FnOnce(
             crate::blastinput::fasta_reader::ReaderConfig,
-        ) -> crate::blastinput::fasta_reader::FastaInputSource<R>,
-    ) -> crate::blastinput::fasta_reader::FastaInputSource<R> {
+        ) -> crate::blastinput::fasta_reader::FastaInputSource<R, G>,
+    ) -> crate::blastinput::fasta_reader::FastaInputSource<R, G> {
         let mut source = open(Self::subject_config(import, parse_deflines, config));
         source.set_strategy_subjects(import.and_then(|run| run.subject_ids.clone()));
         source

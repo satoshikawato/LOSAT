@@ -827,8 +827,8 @@ fn tools_refuse_self_referencing_logfile() {
 // Line WQA D26 round 1: a name that the run cannot open is the run's log, as NCBI writes it. The
 // mask column of a masked database is read with `-db_soft_mask` only, the id-lookup files with an
 // id list or a taxonomy option, an id index only where the volume has both files of its pair (line
-// WQA D41: the lookups of the ids that the database holds; `blastn` and `tblastx` look no id of a
-// hit up), the RPS files by `rpsblast` and `rpstblastn`: a plain
+// WQA D41: the lookups of the ids that the database holds; `blastn`, `blastp`, `rpsblast` and
+// `tblastx` look no id of a hit up), the RPS files by `rpsblast` and `rpstblastn`: a plain
 // `blastn` or `blastp` search of a database made without `-parse_seqids` may name them as its
 // `-logfile` (the refusals with the option are the tests above).
 #[test]
@@ -930,7 +930,7 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
             name,
         );
     }
-    // The files that the same searches do open stay refused, and for `blastp` the GI index of a
+    // The files that the same searches do open stay refused, and for `psiblast` the GI index of a
     // database that has one (line WQA D41: the lookups of the ids that the database holds open the id indexes
     // whose two files the volume has; for a `-logfile` that names a file of a pair, by what the
     // headers hold, DECISIONS 163).
@@ -949,7 +949,7 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
         ),
         (
             [
-                "blastp", "-query", "prot.fa", "-db", "gp", "-logfile", "gp.pnd",
+                "psiblast", "-query", "prot.fa", "-db", "gp", "-logfile", "gp.pnd",
             ],
             "gp.pnd",
         ),

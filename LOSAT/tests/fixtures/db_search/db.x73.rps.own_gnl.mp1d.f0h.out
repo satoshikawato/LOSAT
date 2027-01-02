@@ -27,10 +27,11 @@ Length=190
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-CDD:101 q own_gnl pos1                                                <a href=#CDD:101>327</a>     2e-120
+CDD:101 f101 TK-TMK, chimeric thymidine and thymidylate kinase [W...  <a href=#CDD:101>327</a>     2e-120
 
 
->CDD:101<a name=CDD:101></a> q own_gnl pos1
+>CDD:101<a name=CDD:101></a> f101 TK-TMK, chimeric thymidine and thymidylate kinase [White 
+spot syndrome virus] residues 1-190
 Length=190
 
  Score = 327 bits (838),  Expect = 2e-120

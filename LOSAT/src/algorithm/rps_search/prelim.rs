@@ -4,24 +4,25 @@
 //! the sort by score, the e-values and the reap by the preliminary e-value, then the collector's
 //! split into one list per profile (`s_BlastHSPCollectorRun_RPS`) and the query's hit list.
 
-use anyhow::{bail, Result};
+use anyhow::{anyhow, bail, Result};
 
 use super::score_check::ScoreCheck;
-use super::wordfinder::{word_finder, RpsInitHsp, RpsWordParams, RpsWordScratch};
+use super::shares::{ProfileShares, RpsProfileScratch};
+use super::wordfinder::{search_range, RpsInitHsp, RpsScanPlan, RpsWordParams, RpsWordScratch};
 use super::ProfileSlice;
-use crate::algorithm::blastn::interval_tree::{BlastIntervalTree, TreeHsp};
+use crate::algorithm::blastn::interval_tree::{x_grid_cells, TreeHsp};
 use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
 use crate::algorithm::blastp::hsp::{BlastpHitList, BlastpHspList};
 use crate::algorithm::blastp::x_prelim_compact::XPrelimHsp;
 use crate::algorithm::common::hard_chunk_scan::chunk_merge_undefined_refusal_of;
 use crate::algorithm::pssm_search::evalue::EvalueStats;
 use crate::algorithm::pssm_search::gapalign::{
-    pssm_get_start_for_gapped_alignment, pssm_score_only_gapped_alignment, PssmGapScratch,
+    pssm_get_start_for_gapped_alignment, pssm_score_only_gapped_alignment,
 };
 use crate::algorithm::pssm_search::prelim::{purge_hsps_with_common_endpoints, score_compare};
 use crate::core::blast_hits::merge_subject_chunk_hsps;
 use crate::core::subject_pos::ChunkOrigin;
-use crate::core::subject_split::{HardChunk, HardSplitState, DBSEQ_CHUNK_OVERLAP, MAX_DBSEQ_LEN};
+use crate::core::subject_split::{HardChunk, HardSplitState, DBSEQ_CHUNK_OVERLAP};
 use crate::stats::KarlinParams;
 
 /// What the preliminary stage of every query of a volume reads besides the query.
@@ -59,28 +60,14 @@ pub(crate) struct RpsPrelim<'a> {
     pub(crate) program: &'static str,
 }
 
-/// The memory of one worker's preliminary stage, kept from query to query.
+/// The memory of one worker's preliminary stage, kept from query to query, but the gapped stage's
+/// (`RpsProfileScratch`).
+#[derive(Default)]
 pub(crate) struct RpsPrelimScratch {
     pub(crate) word: RpsWordScratch,
     init_hsps: Vec<RpsInitHsp>,
-    tree: BlastIntervalTree,
-    hsps: Vec<BlastpPreliminaryHsp>,
-    gap: PssmGapScratch,
     /// A query's HSPs of its contexts, concatenated for `finish` (kept from query to query).
     pub(crate) combined: Vec<BlastpPreliminaryHsp>,
-}
-
-impl RpsPrelimScratch {
-    pub(crate) fn new(word: RpsWordScratch) -> Self {
-        Self {
-            word,
-            init_hsps: Vec::new(),
-            tree: BlastIntervalTree::new(0, 1, 0, 1),
-            hsps: Vec::new(),
-            gap: PssmGapScratch::new(),
-            combined: Vec::new(),
-        }
-    }
 }
 
 /// `BSearchContextInfo` on the profiles' offsets (no length bounds are set for the
@@ -105,7 +92,7 @@ pub(crate) fn context_of(offsets: &[i32], n: i32) -> usize {
 /// `score_compare_match` (`Blast_InitHitListSortByScore`), stable as glibc's qsort.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:274-300
-fn sort_init_hsps_by_score(init_hsps: &mut [RpsInitHsp]) {
+pub(crate) fn sort_init_hsps_by_score(init_hsps: &mut [RpsInitHsp]) {
     init_hsps.sort_by(|a, b| {
         b.ungapped
             .score
@@ -116,120 +103,60 @@ fn sort_init_hsps_by_score(init_hsps: &mut [RpsInitHsp]) {
     });
 }
 
-/// The most letters of a context that one scan reads: NCBI cuts a context above `MAX_DBSEQ_LEN`
-/// letters into chunks of at most `MAX_DBSEQ_LEN` ([`RpsPrelim::search_frame`]), so the workers'
-/// diagonal tables need no more (`wordfinder::diag_table_length`).
-pub(crate) fn scan_length(length: usize) -> usize {
-    length.min(MAX_DBSEQ_LEN)
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:221-276,475-591
+/// The chunks of a context of `letters` letters in NCBI's order (`s_GetNextSubjectChunk`,
+/// `core::subject_split`), each searched alone: the context itself up to `MAX_DBSEQ_LEN` letters,
+/// else chunks of `MAX_DBSEQ_LEN` letters that overlap by `DBSEQ_CHUNK_OVERLAP` (a protein query
+/// that long, or an RPSTBLASTN query above about 15 Mbp).
+pub(crate) fn context_chunks(letters: usize) -> Result<Vec<HardChunk>> {
+    let length = i32::try_from(letters)?;
+    let mut split = HardSplitState::default();
+    split.start(letters, vec![(0, length)], false);
+    Ok(std::iter::from_fn(|| split.next_chunk(DBSEQ_CHUNK_OVERLAP)).collect())
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:221-276,475-591
+/// The letters of `chunk` in the context's letters, with the letter after it (the next residue, or
+/// the context's sentinel after the last chunk) as its sentinel: NCBI's `subject->sequence` of the
+/// chunk points into the context's letters.
+pub(crate) fn chunk_letters<'s>(subject_seq: &'s [u8], chunk: &HardChunk) -> &'s [u8] {
+    &subject_seq[chunk.offset..=chunk.offset + chunk.letters()]
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2857-3035
-/// The chunk loop of `s_BlastSearchEngineOneContext` on a context (`subject_seq`: its letters and
-/// the trailing sentinel) with no masks (its one hard range is the full range), each chunk
-/// searched alone by `search` (the chunk's letters and the letter after them as its sentinel, and
-/// the list to fill with its HSPs sorted by score, at chunk positions). A context of at most
-/// `MAX_DBSEQ_LEN` letters is one chunk, the context itself, whose HSPs `search` adds to `out`.
-/// A longer one is cut into the chunks of `MAX_DBSEQ_LEN` letters that overlap by
-/// `DBSEQ_CHUNK_OVERLAP` ([`ContextChunks`]), whose HSPs join the context's list, sorted by
-/// score, added to `out` after the last chunk. Both run the one call of `search`, so that the
-/// frame search ([`RpsPrelim::search_frame`]) has one copy.
-pub(crate) fn search_context(
-    subject_seq: &[u8],
+/// The HSPs of a context added to `out`: those of its chunks (`searched`, in their order: each
+/// chunk's HSPs at chunk positions, sorted by score, or its error), which the first error ends.
+/// The HSPs of a context of several chunks move by their chunk's first letter
+/// (`Blast_HSPListAdjustOffsets`) and join the context's list (`Blast_HSPListsMerge` with the
+/// chunk's overlap, 0 for the first chunk; `hsp_num_max` `INT4_MAX`, gapped:
+/// `core::blast_hits::merge_subject_chunk_hsps`). A merge whose score NCBI leaves undefined is
+/// LOSAT's refusal of the query (a protein query, frame 0) or its frame
+/// (`common::hard_chunk_scan::chunk_merge_undefined_refusal_of`).
+pub(crate) fn join_chunks<'c>(
     out: &mut Vec<BlastpPreliminaryHsp>,
     frame: i8,
     program: &str,
-    mut search: impl FnMut(&[u8], &mut Vec<BlastpPreliminaryHsp>) -> Result<()>,
+    searched: impl ExactSizeIterator<Item = (&'c HardChunk, Result<Vec<BlastpPreliminaryHsp>>)>,
 ) -> Result<()> {
-    let mut chunks = ContextChunks::of(subject_seq.len() - 1)?;
-    let mut piece = match &chunks {
-        None => subject_seq,
-        Some(chunks) => chunks.piece(subject_seq),
-    };
-    loop {
-        let list = match &mut chunks {
-            None => &mut *out,
-            Some(chunks) => &mut chunks.incoming,
-        };
-        search(piece, list)?;
-        let Some(chunks) = &mut chunks else {
-            return Ok(());
-        };
-        if !chunks.merge_and_advance(frame, program)? {
-            out.append(&mut chunks.merged);
+    let whole = searched.len() == 1;
+    let mut merged = Vec::new();
+    for (chunk, hsps) in searched {
+        let mut incoming = hsps?;
+        if whole {
+            out.append(&mut incoming);
             return Ok(());
         }
-        piece = chunks.piece(subject_seq);
-    }
-}
-
-/// The chunks of a context above `MAX_DBSEQ_LEN` letters ([`search_context`]): NCBI's chunk loop
-/// at its current chunk (`s_GetNextSubjectChunk`, `core::subject_split`), the context's merged
-/// HSPs and the current chunk's.
-struct ContextChunks {
-    split: HardSplitState,
-    chunk: HardChunk,
-    merged: Vec<BlastpPreliminaryHsp>,
-    incoming: Vec<BlastpPreliminaryHsp>,
-}
-
-impl ContextChunks {
-    /// The chunk loop of a context of `subject_len` letters at its first chunk, or `None` for a
-    /// context of at most `MAX_DBSEQ_LEN` letters (one chunk, searched as it is).
-    #[inline]
-    fn of(subject_len: usize) -> Result<Option<Box<Self>>> {
-        if subject_len <= MAX_DBSEQ_LEN {
-            return Ok(None);
-        }
-        Self::start(subject_len).map(Some)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn start(subject_len: usize) -> Result<Box<Self>> {
-        let length = i32::try_from(subject_len)?;
-        let mut split = HardSplitState::default();
-        split.start(subject_len, vec![(0, length)], false);
-        let chunk = split
-            .next_chunk(DBSEQ_CHUNK_OVERLAP)
-            .expect("a context of letters has a first chunk");
-        Ok(Box::new(Self {
-            split,
-            chunk,
-            merged: Vec::new(),
-            incoming: Vec::new(),
-        }))
-    }
-
-    /// The current chunk in the context's letters, with the letter after it (the next residue,
-    /// or the context's sentinel after the last chunk) as its sentinel: NCBI's
-    /// `subject->sequence` of the chunk points into the context's letters.
-    fn piece<'s>(&self, subject_seq: &'s [u8]) -> &'s [u8] {
-        &subject_seq[self.chunk.offset..=self.chunk.offset + self.chunk.letters()]
-    }
-
-    /// After the current chunk's search (its HSPs in `incoming`): the HSPs move by the chunk's
-    /// first letter (`Blast_HSPListAdjustOffsets`) and join `merged` (`Blast_HSPListsMerge` with
-    /// the chunk's overlap, 0 for the first chunk; `hsp_num_max` `INT4_MAX`, gapped:
-    /// `core::blast_hits::merge_subject_chunk_hsps`); `true` with the next chunk current, `false`
-    /// after the last one. A merge whose score NCBI leaves undefined is LOSAT's refusal of the
-    /// query (a protein query, frame 0) or its frame
-    /// (`common::hard_chunk_scan::chunk_merge_undefined_refusal_of`).
-    #[cold]
-    #[inline(never)]
-    fn merge_and_advance(&mut self, frame: i8, program: &str) -> Result<bool> {
         // The chunk's first letter is below the context's length, an `i32`.
-        let offset = self.chunk.offset as i32;
-        for hsp in self.incoming.iter_mut() {
+        let offset = chunk.offset as i32;
+        for hsp in incoming.iter_mut() {
             hsp.subject_start += offset;
             hsp.subject_end += offset;
             hsp.gapped_subject_start += offset;
         }
         merge_subject_chunk_hsps(
-            &mut self.merged,
-            &mut self.incoming,
-            ChunkOrigin::from_index(self.chunk.offset),
-            self.chunk.overlap as i32,
+            &mut merged,
+            &mut incoming,
+            ChunkOrigin::from_index(chunk.offset),
+            chunk.overlap as i32,
             i32::MAX as usize,
             true,
             score_compare,
@@ -241,82 +168,62 @@ impl ContextChunks {
             };
             chunk_merge_undefined_refusal_of(&target, program)
         })?;
-        self.incoming.clear();
-        match self.split.next_chunk(DBSEQ_CHUNK_OVERLAP) {
-            Some(chunk) => {
-                self.chunk = chunk;
-                Ok(true)
-            }
-            None => Ok(false),
-        }
     }
+    out.append(&mut merged);
+    Ok(())
 }
 
 impl RpsPrelim<'_> {
-    /// The preliminary HSPs of one context of the query on this volume (`subject_seq`: its
-    /// letters and the trailing sentinel, `subject->sequence`; `frame`: its frame, 0 for a protein
-    /// query), sorted by score, at the end of `out`, as `s_BlastSearchEngineOneContext` gives them
-    /// to `Blast_HSPListAppend`; the query's contexts' HSPs are concatenated in the context order
-    /// for `finish`. A context above `MAX_DBSEQ_LEN` letters (a protein query that long, or an
-    /// RPSTBLASTN query above about 15 Mbp) is searched in NCBI's chunks ([`search_context`]).
-    pub(crate) fn search_frame(
+    /// The initial HSPs of the range `at` (the number of the query's chunk and the range's own) of
+    /// `plan`, the plan of `subject`, in the order in which the word finder finds them.
+    pub(crate) fn search_range(
         &self,
         scratch: &mut RpsPrelimScratch,
-        subject_seq: &[u8],
-        frame: i8,
-        out: &mut Vec<BlastpPreliminaryHsp>,
-    ) -> Result<()> {
-        search_context(subject_seq, out, frame, self.program, |piece, list| {
-            self.search_chunk(scratch, piece, frame, list)
-        })
-    }
-
-    /// The search of one chunk of a context (the whole context up to `MAX_DBSEQ_LEN` letters):
-    /// [`Self::search_frame`]'s HSPs of the chunk, at chunk positions.
-    fn search_chunk(
-        &self,
-        scratch: &mut RpsPrelimScratch,
-        subject_seq: &[u8],
-        frame: i8,
-        out: &mut Vec<BlastpPreliminaryHsp>,
-    ) -> Result<()> {
-        let subject_len = subject_seq.len() - 1;
-        let subject = &subject_seq[..subject_len];
+        plan: &RpsScanPlan<'_>,
+        at: (usize, usize),
+        subject: &[u8],
+    ) -> Vec<RpsInitHsp> {
         let RpsPrelimScratch {
-            word,
-            init_hsps,
-            tree,
-            hsps,
-            gap,
-            combined: _,
+            word, init_hsps, ..
         } = scratch;
         init_hsps.clear();
-        word_finder(&self.word, word, subject, init_hsps);
+        search_range(&self.word, plan, at, word, subject, init_hsps);
+        init_hsps.to_vec()
+    }
+
+    /// The preliminary HSPs of one chunk of a context of the query on this volume (`subject_seq`:
+    /// its letters and the letter after them, `subject->sequence`; `frame`: the context's, 0 for a
+    /// protein query), sorted by score, at chunk positions, as `s_BlastSearchEngineOneContext`
+    /// gives them to `Blast_HSPListAppend`, from the initial HSPs of its ranges, joined in the
+    /// ranges' order in `init_hsps`. `overran`: whether an extension of a range read what NCBI
+    /// cannot (`RpsPastRows::overran`).
+    pub(crate) fn finish_chunk(
+        &self,
+        shares: ProfileShares<'_>,
+        init_hsps: &mut [RpsInitHsp],
+        overran: bool,
+        subject_seq: &[u8],
+        frame: i8,
+    ) -> Result<Vec<BlastpPreliminaryHsp>> {
         // An extension that reads past the rows what NCBI cannot (`RpsRows::past`; only where
         // `Lc` is above them).
-        if let Some(past) = self.word.rows.past {
-            if past
-                .overran
-                .swap(false, std::sync::atomic::Ordering::Relaxed)
-            {
-                bail!(
-                    "an RPS-BLAST volume searched as {} concatenated positions, above the {} rows of its profiles (an alias file's LENGTH and NSEQ over one volume, or a volume reached twice), whose ungapped extension of a query runs past the row after the last profile, or reads that row past the .rps file's last memory page (NCBI BLAST+ 2.17.0 then reads past its score matrix), is not supported by LOSAT's {}",
-                    self.concat_length,
-                    self.rows.len(),
-                    self.program
-                );
-            }
+        if overran {
+            bail!(
+                "an RPS-BLAST volume searched as {} concatenated positions, above the {} rows of its profiles (an alias file's LENGTH and NSEQ over one volume, or a volume reached twice), whose ungapped extension of a query runs past the row after the last profile, or reads that row past the .rps file's last memory page (NCBI BLAST+ 2.17.0 then reads past its score matrix), is not supported by LOSAT's {}",
+                self.concat_length,
+                self.rows.len(),
+                self.program
+            );
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:497
         if init_hsps.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:282
         sort_init_hsps_by_score(init_hsps);
-        hsps.clear();
-        self.gapped_score(init_hsps, tree, hsps, gap, subject_seq, subject_len)?;
+        let mut hsps = self.gapped_score(shares, init_hsps, subject_seq)?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:541-555
-        purge_hsps_with_common_endpoints(hsps, |hsp| hsp);
+        purge_hsps_with_common_endpoints(&mut hsps, |hsp| hsp);
         if hsps
             .windows(2)
             .any(|pair| score_compare(&pair[0], &pair[1]) == std::cmp::Ordering::Greater)
@@ -326,15 +233,14 @@ impl RpsPrelim<'_> {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:844
         // Without a cap (`hsp_num_max` 0: `INT4_MAX`, blast_hits.c:213-226) the lists of the
         // frames are concatenated in the frame order (`s_BlastHSPListsCombineByScore`).
-        out.extend(hsps.iter().map(|hsp| BlastpPreliminaryHsp {
-            subject_frame: frame.into(),
-            ..*hsp
-        }));
-        Ok(())
+        for hsp in &mut hsps {
+            hsp.subject_frame = frame.into();
+        }
+        Ok(hsps)
     }
 
     /// The query's preliminary hit list on this volume from the HSPs of its contexts `hsps`
-    /// (`search_frame`'s, in the context order; emptied here), with the e-values of the length
+    /// (`join_chunks`'s, in the context order; emptied here), with the e-values of the length
     /// `stat_length` (`RpsQuery::stat_length`), or `None` when it has no HSP. The lists' oids are
     /// the profiles' local ordinal ids.
     pub(crate) fn finish(
@@ -425,27 +331,114 @@ impl RpsPrelim<'_> {
         hit_list
     }
 
-    /// `BLAST_GetGappedScore` over the profiles of the concatenation: each initial HSP's profile
-    /// by its word's offset, the PSSM moved to the profile's start, the query's cutoff, the
-    /// containment tree over the concatenated coordinates. No restricted alignment (blastp's
-    /// only) and no chaining (an option of blastp-fast).
+    /// `BLAST_GetGappedScore` over the profiles of the concatenation, from the initial HSPs in the
+    /// order of their scores. NCBI takes them one after the other, with one interval tree; here the
+    /// threads of `shares` take profiles, each profile's initial HSPs in that order, with a tree of
+    /// its own. The HSPs come out by profile, a profile's in NCBI's order: their reader
+    /// (`purge_hsps_with_common_endpoints`) sorts them by profile first, so that the ties its sorts
+    /// leave come out as from NCBI's list.
+    ///
+    /// No profile's HSPs depend on another's. An HSP of the tree answers for its own profile only,
+    /// in the containment test and in the tests of the end points. The other profiles' HSPs split
+    /// nodes, which moves an HSP deeper, not out of the tests' way: it lies at the first node whose
+    /// middle its range crosses, or is the only leaf on its side of a node, and a point or a range
+    /// inside its range is led there. The ranges of two profiles never meet, so no node's middle is
+    /// crossed by both. That holds for ranges in order and inside the tree's bounds; where there can
+    /// be others, the profiles share a tree (`first_shared`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850-4087
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:241-299
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:318-506
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:809-994
+    fn gapped_score(
+        &self,
+        shares: ProfileShares<'_>,
+        init_hsps: &[RpsInitHsp],
+        subject_seq: &[u8],
+    ) -> Result<Vec<BlastpPreliminaryHsp>> {
+        let first_shared = self.first_shared();
+        // The first profile of each initial HSP's tree, above the initial HSP's number.
+        let mut order: Vec<u64> = (init_hsps.iter().enumerate())
+            .map(|(number, init)| {
+                let tree = context_of(self.offsets, init.q_off).min(first_shared);
+                (tree as u64) << 32 | number as u64
+            })
+            .collect();
+        order.sort_unstable();
+        let trees: Vec<&[u64]> = order.chunk_by(|a, b| a >> 32 == b >> 32).collect();
+        let done = shares.each(trees.len(), |scratch, tree| {
+            let first = (trees[tree][0] >> 32) as usize;
+            // `Lc + 1` is at most 2^30 + 1 (`RpsUnit::check_engine_length`); an `Lc` below the
+            // rows leaves the regions of later profiles past the end of the tree they share.
+            let bounds = if first < first_shared {
+                (self.offsets[first], self.offsets[first + 1])
+            } else {
+                (0, self.concat_length + 1)
+            };
+            Ok(self.gapped_score_of_tree(trees[tree], bounds, init_hsps, scratch, subject_seq))
+        })?;
+        let mut hsps = Vec::with_capacity(done.iter().flatten().map(Vec::len).sum());
+        // NCBI's loop ends at the first error in the order of the initial HSPs.
+        let mut first: Option<(u32, anyhow::Error)> = None;
+        for of_tree in done {
+            match of_tree {
+                Ok(mut of_tree) => hsps.append(&mut of_tree),
+                Err(error) if first.as_ref().is_none_or(|first| error.0 < first.0) => {
+                    first = Some(error);
+                }
+                Err(_) => {}
+            }
+        }
+        match first {
+            Some((_, error)) => Err(error),
+            None => Ok(hsps),
+        }
+    }
+
+    /// The first profile that shares its tree with all those after it. These are the profiles whose
+    /// ranges can pass the tree's end, which is where an `Lc` below the rows puts it: two such
+    /// ranges of any profiles are LOSAT's refusal (`gapped_score_of_tree`). A cutoff of 0 or less (a
+    /// very large `-evalue`) also keeps an alignment without letters, whose range starts one past
+    /// its end and crosses no middle, so that the tests of the end points can miss it after a split:
+    /// then all profiles share the tree, as in NCBI. (Such an alignment contains none and can take
+    /// out only others of score 0, so the HSPs kept are the same with a tree for each profile; that
+    /// NCBI's insertion ends, LOSAT's refusal otherwise, is shown for the one tree only.)
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4290-4295
+    fn first_shared(&self) -> usize {
+        if self.hit_cutoff <= 0 {
+            return 0;
+        }
+        // (A profile's ranges end at its sentinel row or before: one before the next offset.)
+        let end = i64::from(self.concat_length) + 1;
+        self.offsets[1..].partition_point(|&next| i64::from(next) - 1 <= end)
+    }
+
+    /// `gapped_score` of the initial HSPs of one tree over the rows `start..end`, `order` (their
+    /// numbers in `init_hsps` in the low halves): each initial HSP's profile by its word's offset,
+    /// the PSSM moved to the profile's start, the query's cutoff, the containment tree over the
+    /// concatenated coordinates. An error comes with its initial HSP's number. No restricted
+    /// alignment (blastp's only) and no chaining (an option of blastp-fast).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850-4087
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3824-3832
-    fn gapped_score(
+    #[inline(never)]
+    fn gapped_score_of_tree(
         &self,
+        order: &[u64],
+        (start, end): (i32, i32),
         init_hsps: &[RpsInitHsp],
-        tree: &mut BlastIntervalTree,
-        hsps: &mut Vec<BlastpPreliminaryHsp>,
-        gap: &mut PssmGapScratch,
+        scratch: &mut RpsProfileScratch,
         subject_seq: &[u8],
-        subject_len: usize,
-    ) -> Result<()> {
-        // `Lc + 1` is at most 2^30 + 1 (`RpsUnit::check_engine_length`); an `Lc` below the
-        // rows leaves the regions of later profiles past the tree's end.
-        tree.reset_with_bounds(0, self.concat_length + 1, 0, subject_len as i32 + 1);
-        for init in init_hsps {
-            let mut init = *init;
+    ) -> Result<Vec<BlastpPreliminaryHsp>, (u32, anyhow::Error)> {
+        let subject_len = subject_seq.len() - 1;
+        let RpsProfileScratch { tree, gap, .. } = scratch;
+        let cells = x_grid_cells(order.len());
+        tree.reset_with_bounds_cells(start, end, 0, subject_len as i32 + 1, cells);
+        let mut hsps = Vec::new();
+        for &number in order {
+            let number = number as u32;
+            let mut init = init_hsps[number as usize];
             let context = context_of(self.offsets, init.q_off);
             let query_start = self.offsets[context];
             let profile_length = (self.offsets[context + 1] - query_start - 1) as usize;
@@ -456,14 +449,16 @@ impl RpsPrelim<'_> {
             if ungapped.q_start < 0
                 || (ungapped.q_start + ungapped.length) as usize > profile_length
             {
-                bail!(
+                let refusal = anyhow!(
                     "a profile database whose scores extend an ungapped alignment across two profiles (NCBI BLAST+ asserts against it) is not supported by LOSAT's {}",
                     self.program
                 );
+                return Err((number, refusal));
             }
             // (An ungapped score above 32 bits is refused here: it is at most the sum that the check
             // reads.)
-            self.scores.profile(context, self.rows, self.offsets)?;
+            (self.scores.profile(context, self.rows, self.offsets))
+                .map_err(|refusal| (number, refusal))?;
             let candidate = TreeHsp {
                 query_offset: ungapped.q_start,
                 query_end: ungapped.q_start + ungapped.length,
@@ -547,17 +542,18 @@ impl RpsPrelim<'_> {
                 },
                 query_start,
             ) {
-                bail!(
+                let refusal = anyhow!(
                     "an RPS-BLAST volume searched as {} concatenated positions, below the {} rows of its profiles (an alias file's LENGTH and NSEQ, or NCBI's totals of the OIDs its OIDLIST keeps, over one volume, or profiles whose .pin lengths are below their .rps rows), where two gapped alignments of a query start past position {} (NCBI BLAST+ 2.17.0's interval tree then splits a node without end), is not supported by LOSAT's {}",
                     self.concat_length,
                     self.rows.len(),
                     i64::from(self.concat_length) + 1,
                     self.program
                 );
+                return Err((number, refusal));
             }
             hsps.push(hsp);
         }
-        Ok(())
+        Ok(hsps)
     }
 }
 

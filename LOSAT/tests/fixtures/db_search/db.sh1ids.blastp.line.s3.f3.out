@@ -27,9 +27,10 @@ Length=90
                                                                       Score   Total  Query    E     Max
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
-AAA00001.1 first                                                      166      302    89%    3e-60  98%       
+AAA00001.1 first                                                      166      166    89%    3e-60  98%       
 BBB00001.1 neighbour one                                              191      191    100%   2e-69  97%       
 BBB00002.1 neighbour two                                              185      185    100%   6e-67  96%       
+AAA00001.1 first                                                      135      135    78%    3e-48  90%       
 
 
 
@@ -50,7 +51,8 @@ Length=50
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
 BBB00001.1 neighbour one                                              107      107    100%   6e-37  96%       
-AAA00001.1 first                                                      104      206    100%   2e-36  94%       
+AAA00001.1 first                                                      102      102    100%   1e-35  96%       
+AAA00001.1 first                                                      104      104    100%   2e-36  94%       
 BBB00002.1 neighbour two                                              103      103    100%   2e-35  94%       
 
 

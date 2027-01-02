@@ -251,7 +251,9 @@ fn walk(
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:740-749 (the same at 907-921)
-/// The ungapped extension of a search's seeds.
+/// The ungapped extension of the seeds of a search's lookup table. The seeds of a MegaBLAST database
+/// index take the approximate one at every word length (na_ungapped.c:1751-1760,
+/// `mb_index_seeds::indexed_word_finder`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SeedExtension {
     /// The exact one (matrix-only scoring or a word shorter than 11 letters), in the word finders.

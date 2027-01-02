@@ -48,6 +48,7 @@ use super::{
     SeqRanges, SubjectChunk, SubjectScratch, UngappedHit, COMPRESSION_RATIO, MAX_DBSEQ_LEN,
 };
 use crate::algorithm::blastn::lookup::build_unmasked_ranges;
+use crate::algorithm::blastn::ncbi_cutoffs::reduced_cutoff_score;
 use crate::dbindex::search::{search, LoadedIndex, SearchOptions, Seed, VolumeSeeds};
 use crate::dbindex::volume::{IndexVolume, Unread};
 use crate::ncbi_exception::{NcbiException, ThrowSite};
@@ -777,7 +778,8 @@ fn indexed_word_finder(
                 s_len,
                 scan.x_dropoff_scores[context],
                 scan.nucl_score_table,
-                scan.reduced_cutoff_scores[context],
+                // (not the batch's, which is 0 for `SeedExtension::ExactPass`)
+                reduced_cutoff_score(scan.cutoff_scores[context]),
                 scan.score_matrix,
             );
             if ungapped.score >= scan.cutoff_scores[context] {

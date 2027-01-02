@@ -116,7 +116,7 @@
 //!   x1.59 and 68 MiB; this switch x0.98 and 71 MiB (NCBI `-subject`, one thread: 6.0 s, 80 MiB);
 //!   200 proteins x0.74. With `LOSAT_TIMING` the preparation ahead is not in the batch's
 //!   `QuerySetup` clock.
-//! - `LOSAT_X_BXENDMEM`: at the end of a query batch, no table of the word hashes of each context
+//! - The end of a query batch: no table of the word hashes of each context
 //!   for the near-identical test (8 bytes per letter, 84 MiB for a 5.6 Mb query) and no copy of the
 //!   batch's residues in its results (21 MiB; the report reads the contexts alone). NCBI makes the
 //!   table for each query (`s_CreateWordArray`, blast_kappa.c:2235-2272); the test reads the same
@@ -141,7 +141,7 @@
 //!   about twice as often as the bucket fill: in their place for word size 5, at 4 threads (3
 //!   units on 4 threads, little idle) its builds took 6 % more instructions than the bucket fill
 //!   on one thread and the run 2-4 % more time. The vectors are a set the pool of BLASTX's tables
-//!   lends (`LOSAT_X_BXCLUTPOOL`), the stripes writing the `u16` offsets.
+//!   lends, the stripes writing the `u16` offsets.
 //! - A reader batch searched whole (`-use_sw_tback`, or a `-db_hard_mask` walk that keeps a
 //!   sequence apart: `query_setup::searches_batch_whole`) takes the places of the units the split
 //!   would make of it (`query_setup::unit_places`), so that the batch flow scans no more letters at

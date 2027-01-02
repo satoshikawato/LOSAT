@@ -1047,7 +1047,7 @@ fn the_middle_of_the_near_identical_walk_counts_in_every_caller() {
     }
 }
 
-// LOSAT_X_BXENDMEM: the test on the residues gives the table's answer: letters from small
+// BLASTX's test on the residues gives the table's answer: letters from small
 // alphabets (so that words repeat), ranges not starting at 0 (the table is read at the range's
 // offsets, as NCBI reads it), and subjects with runs of letter 0 (the table's last entry).
 #[test]

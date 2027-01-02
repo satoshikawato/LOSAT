@@ -231,10 +231,9 @@ fn cutoff_sets() -> [LinkHspCutoffs; 3] {
 fn the_slices_are_the_groups_of_the_reference() {
     fn check(mut hits: Vec<UngappedHit>, label: &str) -> usize {
         let expected = push_grouping(hits.clone());
-        let starts = group_starts(&hits);
         let base = hits.as_ptr() as usize;
         let size = std::mem::size_of::<UngappedHit>();
-        let groups = group_slices(&mut hits, &starts);
+        let groups: Vec<&mut [UngappedHit]> = group_slices(&mut hits).collect();
         assert_eq!(groups.len(), expected.len(), "{label}: number of groups");
         let mut position = 0usize;
         for (index, (slice, group)) in groups.iter().zip(&expected).enumerate() {
@@ -381,6 +380,7 @@ fn the_slices_give_the_reference_list_serially_and_on_pools() {
                 &[0; 6],
                 &[49; 12],
                 &[9_372_428_362; 12],
+                &log_k,
                 allow_parallel,
             );
             let (linked, _) =

@@ -149,6 +149,8 @@ pub(super) struct SubjectLinkArgs<'a> {
     pub(super) length_adj_per_context: &'a [i64],
     /// See `length_adj_per_context`.
     pub(super) eff_searchsp_per_context: &'a [i64],
+    /// `ContextCutoffs::log_k_by_ctx`.
+    pub(super) log_k_by_ctx: &'a [f64],
     pub(super) x_link_on_pool: bool,
 }
 
@@ -169,6 +171,7 @@ pub(super) fn link_subject_hits(
         subject_frame_bases,
         length_adj_per_context,
         eff_searchsp_per_context,
+        log_k_by_ctx,
         x_link_on_pool,
     } = link;
     let Some(linking_params) = linking_params else {
@@ -182,6 +185,7 @@ pub(super) fn link_subject_hits(
         subject_frame_bases,
         length_adj_per_context,
         eff_searchsp_per_context,
+        log_k_by_ctx,
         x_link_on_pool,
     )
 }
@@ -276,6 +280,7 @@ fn link_subject_hits_int4(
         subject_frame_bases,
         length_adj_per_context,
         eff_searchsp_per_context,
+        log_k_by_ctx,
         x_link_on_pool,
     } = link;
     link_one_hit_with_int4_ends(
@@ -286,6 +291,7 @@ fn link_subject_hits_int4(
         subject_frame_bases,
         length_adj_per_context,
         eff_searchsp_per_context,
+        log_k_by_ctx,
         x_link_on_pool,
     )
 }

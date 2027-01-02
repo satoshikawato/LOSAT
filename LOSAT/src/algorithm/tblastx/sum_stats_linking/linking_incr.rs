@@ -184,6 +184,7 @@
 //! `LOSAT_LINK_STATS=1` prints the counters of every group (`IncrStats`), and
 //! `LOSAT_LINK_WIDE_KEYS=1` links every group with the u128 key.
 
+use std::cell::Cell;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::sync::OnceLock;
@@ -977,13 +978,15 @@ fn link_group<'g, K: LinkKey>(
     // every HSP above the cutoff and writes every leaf.
     let mut queued = [(); 2].map(|()| room.array(n, |_| false));
     let mut sum_changed = [(); 2].map(|()| room.array(n, |_| false));
-    let mut sum_changed_list: Vec<(u8, u32)> = Vec::new();
     let leaf_dirty = room.array(n, |_| false);
-    let mut leaf_list: Vec<u32> = Vec::new();
-    let mut seeds: Vec<u32> = Vec::new();
-    let mut addback_hsps: Vec<u32> = Vec::new();
-    let mut removed: Vec<u32> = Vec::new();
-    let mut heap: BinaryHeap<Reverse<u32>> = BinaryHeap::new();
+    let PassLists {
+        mut sum_changed_list,
+        mut leaf_list,
+        mut seeds,
+        mut addback_hsps,
+        mut removed,
+        mut heap,
+    } = X_PASS_LISTS.take();
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:702-745
     // The grid of the index-0 scan (module documentation, "Index 0"): W x W cells over
@@ -1131,8 +1134,42 @@ fn link_group<'g, K: LinkKey>(
             break;
         }
     }
+    X_PASS_LISTS.set(PassLists {
+        sum_changed_list: x_emptied(sum_changed_list),
+        leaf_list: x_emptied(leaf_list),
+        seeds: x_emptied(seeds),
+        addback_hsps: x_emptied(addback_hsps),
+        removed: x_emptied(removed),
+        heap: x_emptied(heap.into_vec()).into(),
+    });
 
     (group_hits, stats)
+}
+
+/// The lists of a group's rounds, which grow as they are filled.
+#[derive(Default)]
+struct PassLists {
+    sum_changed_list: Vec<(u8, u32)>,
+    leaf_list: Vec<u32>,
+    seeds: Vec<u32>,
+    addback_hsps: Vec<u32>,
+    removed: Vec<u32>,
+    heap: BinaryHeap<Reverse<u32>>,
+}
+
+thread_local! {
+    /// No NCBI counterpart: the thread's lists of its last group, empty, for its next one: most
+    /// groups have a few HSPs, and the threads of WebAssembly share one allocator behind one lock
+    /// (`utils/x_kept.rs`).
+    static X_PASS_LISTS: Cell<PassLists> = Cell::default();
+}
+
+/// No NCBI counterpart: `list` emptied for the next group, without its memory when that is the
+/// memory of a long list (8 KiB or more).
+fn x_emptied<T>(mut list: Vec<T>) -> Vec<T> {
+    list.clear();
+    crate::utils::x_mapped::x_keep_small(&mut list, 8 << 10);
+    list
 }
 
 // No NCBI counterpart for the struct and the function boundary: link_group's locals that its

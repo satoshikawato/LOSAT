@@ -65,6 +65,8 @@ fn link_args<'a>(
         subject_frame_bases: &[0; 6],
         length_adj_per_context: &[0, 0],
         eff_searchsp_per_context,
+        // ln 0.134 and ln 0.041, the K of the tests' contexts.
+        log_k_by_ctx: &[-2.0099154790312257, -3.1941832122778293],
         x_link_on_pool: false,
     }
 }

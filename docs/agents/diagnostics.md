@@ -484,7 +484,6 @@ export LOSAT_X_DPEMASK=1
 export LOSAT_X_DPNEON2=1
 export LOSAT_X_DPNIBBLE=1
 export LOSAT_X_DPNTSO=1
-export LOSAT_X_DUSTREG=1
 export LOSAT_X_FOLDLEAN=1
 export LOSAT_X_GREEDYROWFUSE=1
 export LOSAT_X_LISTSTEP=1
@@ -1205,29 +1204,13 @@ Same values, faster computation:
   of the cycles, the report stage x0.63 and x0.46. TBLASTN was not timed.
 - DUSTFAST, DUSTRING (graduated 2026-10-22; no variables, no `LOSAT_X_DUSTSHADOW`) DUST perfect-interval
   list built in one merge, window kept in a ring buffer. Always run: `find_perfect` is the
-  merge (the literal `std::list` port was deleted), and `DustMasker::mask_range` uses the ring buffer (the
-  window is at most 64, `DustParams::new`). `DustMasker::mask_range_reference`, the port of
+  merge (the literal `std::list` port was deleted), and `DustMasker::mask_range` uses a ring buffer (the
+  window is at most 64, `DustParams::new`; DUSTREG below). `DustMasker::mask_range_reference`, the port of
   `CSymDustMasker::operator()`, is test code (`utils/dust_tests.rs`): the unit test compares the ring buffer
   with it on random sequences.
-- `LOSAT_X_DUSTREG=1` (DUST: BLASTN's query masking in every task, `dustmasker`, and the sdust step of
-  `windowmasker`; speed; in the strict set from the pull request that added it, 2026-11-23: on unless it is `0`)
-  the symdust loop in `utils/x_dust_regs.rs` (`DustMasker::x_mask_range_regs`). `XTripletWindow` kept the
-  window's scalars in the struct that holds its arrays, and the calls of `find_perfect` took its address, so
-  every scalar was loaded and stored on every letter (line FR s1, H1 §1.2). Here the scalars are a value the
-  loop keeps in registers; the ring of triplets is written twice, so the window is one slice; a full window's
-  letters run without its length (`x_run_full`: `start` follows `pos`, and the three tests of
-  `needs_processing` are one comparison with a table of the thresholds divided by ten that has `u32::MAX`
-  past its end); and `find_perfect` tests each triplet with one comparison against a threshold chosen by a
-  conditional move (`x_gate_limit`), where a branch on whether the triplet was already in the suffix was
-  mispredicted on about every fifth iteration in cDNA. `=0` runs `XTripletWindow` (`x_mask_range`). The same
-  intervals: the unit test compares both with the port of `CSymDustMasker::operator()` on 3,000 random
-  sequences of every kind the masker distinguishes (30,000 in the probe). Measured (ws node 1, dev 49682c228
-  against 82d57d241 and its `=0`, warm-up and rotated rounds, medians of the per-round ratios, every output
-  identical to NCBI BLAST+ 2.17.0's): megablast Sakai x MG1655, one thread, wall x0.954 and cycles x0.950 (15
-  of 15 rounds faster); dc-megablast of 31,168 D. melanogaster cDNAs x 3 Mb of its genome, one thread x0.945
-  and x0.944 (7/7), 16 threads x0.958 and x0.952; blastn of the same pair, 16 threads, x0.990 and x0.986 (8/9);
-  max RSS x0.996 to x1.0002; `=0` x0.976 to x1.012 against dev. DUST's own cycles in the one-thread cDNA run
-  (perf record, node 1): 7.06 G on dev 5db244bec, 4.56 G here (line FR's floor 2.4 to 3.0 G).
+- DUSTREG (graduated 2027-01-01; no variable, no previous path): DUST's loop (BLASTN's query masking, `dustmasker`, the
+  sdust step of `windowmasker`) keeps the window's scalars in registers and its triplets in a ring written twice
+  (`utils/x_dust_regs.rs` `DustMasker::x_mask_range_regs`).
 - KARLINFAST (graduated 2026-10-22; no variable) Karlin K convolution in eight lanes (same per-lane
   order). Always run where `first == 0` and eight positions remain; the scalar loop runs for `first != 0`
   and for the remaining positions. The unit test that compared the lanes with the scalar-only run went

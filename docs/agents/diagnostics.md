@@ -7729,8 +7729,15 @@ Scheduling (each value computed by one thread with the original function; order 
   vector and adds to the list word by word. They now take the same code: only the copy stage reads cells, and it finds a
   compacted table's by the rank of the presence bit (`XLayout`; tests `x_scan_byte_equals_ncbi_scan_on_random_subjects`,
   every form on both layouts, `x_scan_compact_equals_ncbi_scan_on_made_tables`, and `tests/scan_byte_copy_hold.rs` for
-  whole searches). @NUM@ CPUs with AVX2 and POPCNT, little-endian aarch64 (the compacted tables), and wasm32 since
-  perf/spd-tbn-kwasm, 2026-12-31 (`x_scan_bf::x_tbx_scan_byte`): elsewhere, and for word sizes 2 and 4, the scan before.
+  whole searches). It runs on CPUs with AVX2 and POPCNT, on little-endian aarch64 (the compacted tables only) and on
+  wasm32 (since perf/spd-tbn-kwasm, 2026-12-31; `x_scan_bf::x_tbx_scan_byte`); elsewhere, and for word sizes 2 and 4, the
+  scan before. The compacted tables, one thread, GitHub's runners (arm64: Neoverse N2; x86-64: Intel Xeon 6975P-C and
+  Platinum 8573C; 2027-01-02), paired rounds against the tree before, every output the same bytes, wall time against
+  E. coli EDL933 and the fly genome: a query of 300 bases x0.87 to 0.95 on arm64 and x0.80 to 0.84 on x86-64, 1,500 bases
+  x0.99 to 1.00 and x0.91 to 0.92, five of 1,500 bases x0.98 to 0.99 and x0.91 to 0.93, 50 of 1,000 bases x1.00 and
+  x0.99; searches whose tables are of the full backbone (one query of 10,000 or 30,000 bases, 200 of 300) x0.99 to 1.01.
+  Max RSS x0.98 to 1.01. On WebAssembly (Node; a query of 300 or 1,500 bases, and five) the change is within the spread of
+  a second run of the same build.
   For the tables of the full backbone aarch64 has the vector forms but keeps NCBI's loop here: on Linux
   arm64 runners (Neoverse-N2, one core, 2026-12-31, same output) searches with the vector forms took x1.02-1.03 of the
   time with it on AP027131 x AP027133, x1.02 with gencode 4 and x1.01-1.02 on AP027131 x EDL933. On WebAssembly

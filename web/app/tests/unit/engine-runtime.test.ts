@@ -1451,7 +1451,7 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
     expect(await checker.check(reader, new TextEncoder().encode(`>a\n${'ACGT'.repeat(letters / 4)}\n`))).toMatchObject({ ok: true });
     expect(await checker.check(reader, new TextEncoder().encode('>a\nACGT\n'))).toMatchObject({ ok: true });
     expect(grown).toHaveLength(2);
-    // The first one keeps the letters, however little it needs beside them.
+    // The memory that held the first input's letters stays with the first instance.
     expect(grown[0]!()).toBeGreaterThan(letters);
     expect(grown[1]!()).toBeLessThan(letters);
   });

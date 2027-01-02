@@ -583,6 +583,9 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
     } = match written {
         Ok(hits) => hits,
         Err(error) => {
+            // A stopped call ends here: nothing more is written, and the writers' refusals of it
+            // would hide the stop.
+            crate::utils::stop::check()?;
             // The end of each document that the run still wrote.
             let ended = Err(error);
             for (writer, refusal) in writers.into_inner().iter_mut().zip(&refusals) {

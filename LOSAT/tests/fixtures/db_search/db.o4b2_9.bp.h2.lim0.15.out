@@ -1,5 +1,129 @@
 {
 "BlastOutput2": [
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "tests/db_search/o4b2_9_h2 tests/db_search/tm_stop_u"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 1e-05,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_1",
+          "query_title": "q0",
+          "query_len": 185,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gi|201"
+                }
+              ],
+              "len": 70,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 154.451,
+                  "score": 389,
+                  "evalue": 4.51779e-54,
+                  "identity": 70,
+                  "positive": 70,
+                  "query_from": 1,
+                  "query_to": 70,
+                  "hit_from": 1,
+                  "hit_to": 70,
+                  "align_len": 70,
+                  "gaps": 0,
+                  "qseq": "SRCYDLMILEQNIVFVWPPNNHSDWIENYPKTNKCQLAGRMGFFHYMRYMPYWRQDQTASFYYCVHVVDQ",
+                  "hseq": "SRCYDLMILEQNIVFVWPPNNHSDWIENYPKTNKCQLAGRMGFFHYMRYMPYWRQDQTASFYYCVHVVDQ",
+                  "midline": "SRCYDLMILEQNIVFVWPPNNHSDWIENYPKTNKCQLAGRMGFFHYMRYMPYWRQDQTASFYYCVHVVDQ"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "ref|NP_000011.1|",
+                  "accession": "NP_000011",
+                  "title": "sT",
+                  "taxid": 562,
+                  "sciname": "Escherichia coli"
+                }
+              ],
+              "len": 55,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 122.479,
+                  "score": 306,
+                  "evalue": 1.24159e-41,
+                  "identity": 55,
+                  "positive": 55,
+                  "query_from": 81,
+                  "query_to": 135,
+                  "hit_from": 1,
+                  "hit_to": 55,
+                  "align_len": 55,
+                  "gaps": 0,
+                  "qseq": "KWSESQWMPWEKLKGMKTWYGHNHVYTHPLARFRNQVQKEAPYYCTMFPFRIDEF",
+                  "hseq": "KWSESQWMPWEKLKGMKTWYGHNHVYTHPLARFRNQVQKEAPYYCTMFPFRIDEF",
+                  "midline": "KWSESQWMPWEKLKGMKTWYGHNHVYTHPLARFRNQVQKEAPYYCTMFPFRIDEF"
+                }
+              ]
+            },
+            {
+              "num": 3,
+              "description": [
+                {
+                  "id": "gi|202"
+                }
+              ],
+              "len": 40,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 87.8113,
+                  "score": 216,
+                  "evalue": 3.76917e-28,
+                  "identity": 40,
+                  "positive": 40,
+                  "query_from": 146,
+                  "query_to": 185,
+                  "hit_from": 1,
+                  "hit_to": 40,
+                  "align_len": 40,
+                  "gaps": 0,
+                  "qseq": "KWCCCYRAVCFKGTHTGDSRKMKCANTVLAVRNLDKENPS",
+                  "hseq": "KWCCCYRAVCFKGTHTGDSRKMKCANTVLAVRNLDKENPS",
+                  "midline": "KWCCCYRAVCFKGTHTGDSRKMKCANTVLAVRNLDKENPS"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 5,
+            "db_len": 365,
+            "hsp_len": 22,
+            "eff_space": 41565,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
 ,
 {
     "report": {

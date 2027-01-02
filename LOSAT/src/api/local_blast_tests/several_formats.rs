@@ -128,8 +128,8 @@ fn a_tblastn_format_after_one_without_reads_reads_its_own_loads() {
 /// off (the caller's child process): the two scopes may give a subject different records, so the
 /// shared search refuses the call (`FormatThrow::over_batches`; it wrote the run's scope's record
 /// in the table before) and the library writes each format's run alone. The same rule in TBLASTN:
-/// `tblastn::tblastn_outfmt_5_beside_a_table_writes_each_formats_own_scope`. BLASTN, BLASTX and
-/// TBLASTX show each hit's own record in every format, whatever the scope: their shared search
+/// `tblastn::tblastn_outfmt_5_beside_a_table_writes_each_formats_own_scope`. BLASTN, BLASTP, BLASTX
+/// and TBLASTX show each hit's own record in every format, whatever the scope: their shared search
 /// writes both.
 fn assert_split_outfmt_5_beside_a_table_as_alone(program: &str) {
     for queries in ["12", "21", "11"] {
@@ -210,8 +210,8 @@ fn multidb(names: &[&str]) -> String {
 /// The calls whose first format, outfmt 8, reads no sequence, and whose later table stops at its
 /// own prefetch of a sequence whose lookup NCBI ends with an error: the call's one search ends
 /// there (`common::database::later_stop_refusal`), the library writes outfmt 8 by its run alone,
-/// and the table ends with the error of its own. The tables of BLASTN, BLASTX and TBLASTX look no
-/// sequence up and are written ([`assert_mix2_rows`]).
+/// and the table ends with the error of its own. The tables of BLASTN, BLASTP, BLASTX and TBLASTX
+/// look no sequence up and are written ([`assert_mix2_rows`]).
 #[test]
 fn a_later_table_ends_at_the_stop_of_its_own_prefetch() {
     let nucleotide = multidb(&["na", "nnp"]);
@@ -254,8 +254,8 @@ pub(super) fn assert_mix2_rows(argv: &[&str]) {
 }
 
 /// At `PRE_FETCH_SEQS_LIMIT=2147483647` NCBI's prefetch runs for outfmt 8 too, not for the
-/// archive: its stop ends outfmt 8 alone (`FormatBatches::later_prefetch`), but in BLASTN, BLASTX
-/// and TBLASTX, which look no sequence up.
+/// archive: its stop ends outfmt 8 alone (`FormatBatches::later_prefetch`), but in BLASTN, BLASTP,
+/// BLASTX and TBLASTX, which look no sequence up.
 #[test]
 fn outfmt_8_after_an_archive_ends_at_its_prefetch_without_a_limit() {
     let test = "outfmt_8_after_an_archive_ends_at_its_prefetch_without_a_limit";
@@ -289,8 +289,8 @@ fn outfmt_8_after_an_archive_ends_at_its_prefetch_without_a_limit() {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:886-892
 /// NCBI's outfmt 0 looks the sequence of a description line up a second time, by the id that it
 /// shows, where that finds another sequence (rows `db.hr1.bp.disp.0` and `db.hr1.bp.disp.pf.0` of
-/// BLASTP, which LOSAT refuses). BLASTX's description lines and headings show the hit's own title, in
-/// every format and call.
+/// BLASTP). BLASTX's description lines and headings show the hit's own title, in every format and
+/// call.
 #[test]
 fn a_description_line_shows_the_hits_own_title_where_its_id_gives_another_sequence() {
     let protein = read_records("tests/db_search/multidb/pq_U.faa".as_ref());

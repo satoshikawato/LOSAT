@@ -28,6 +28,7 @@ Length=290
 Sequences producing significant alignments:                          (Bits)  Value
 
 AAA00001 part A                                                       317     9e-116
+AAA00001.1 part B                                                     293     1e-106
 
 
 >AAA00001 part A
@@ -48,6 +49,9 @@ Query  121  SYMQYAMDFLIGRATHSVNHDQMAPRHYGV  150
             SYMQYAMDFLIGRATHSVNHDQMAPRHYGV
 Sbjct  121  SYMQYAMDFLIGRATHSVNHDQMAPRHYGV  150
 
+
+>AAA00001.1 part B
+Length=140
 
  Score = 293 bits (751),  Expect = 1e-106, Method: Compositional matrix adjust.
  Identities = 140/140 (100%), Positives = 140/140 (100%), Gaps = 0/140 (0%)

@@ -169,33 +169,44 @@ pub(crate) fn pairwise_hits(
         use rayon::prelude::*;
         let lists: Vec<&BlastnHspList> = hsp_lists.collect();
         let html = html_masks.is_some();
-        type ListRows = (
-            Vec<PairwiseHit>,
-            Option<Vec<crate::report::query_anchored::HspMasks>>,
-        );
-        let rows_of_lists: Vec<Result<ListRows>> = pool.install(|| {
-            lists
-                .par_iter()
+        // Each list writes its hits at their places in the one list, which is never held twice.
+        let mut hits: Vec<Option<PairwiseHit>> = Vec::new();
+        hits.resize_with(lists.iter().map(|list| list.hsps.len()).sum(), || None);
+        let mut rest = hits.as_mut_slice();
+        let places: Vec<(&BlastnHspList, &mut [Option<PairwiseHit>])> = lists
+            .into_iter()
+            .map(|list| {
+                let (own, after) = std::mem::take(&mut rest).split_at_mut(list.hsps.len());
+                rest = after;
+                (list, own)
+            })
+            .collect();
+        type ListMasks = Option<Vec<crate::report::query_anchored::HspMasks>>;
+        let masks_of_lists: Vec<Result<ListMasks>> = pool.install(|| {
+            places
+                .into_par_iter()
                 .map_init(
                     crate::report::query_anchored::HspMasks::default,
-                    |masks, hsp_list| {
-                        let mut hits = Vec::with_capacity(hsp_list.hsps.len());
+                    |masks, (hsp_list, own)| {
+                        let mut own = own.iter_mut();
+                        let mut push = |hit| *own.next().expect("a place per HSP") = Some(hit);
                         let mut list_masks = html.then(Vec::new);
-                        rows.list(hsp_list, &mut hits, masks, list_masks.as_mut())?;
-                        Ok((hits, list_masks))
+                        rows.list(hsp_list, &mut push, masks, list_masks.as_mut())?;
+                        Ok(list_masks)
                     },
                 )
                 .collect()
         });
-        let mut hits = Vec::with_capacity(lists.iter().map(|list| list.hsps.len()).sum());
-        for list_rows in rows_of_lists {
-            let (mut list_hits, list_masks) = list_rows?;
-            hits.append(&mut list_hits);
-            if let (Some(table), Some(mut list_masks)) = (html_masks.as_deref_mut(), list_masks) {
+        for list_masks in masks_of_lists {
+            if let (Some(table), Some(mut list_masks)) = (html_masks.as_deref_mut(), list_masks?) {
                 table.append(&mut list_masks);
             }
         }
-        return Ok(hits);
+        // Collected in the list's own buffer.
+        return hits
+            .into_iter()
+            .map(|hit| hit.context("BLASTN HSP without its rows"))
+            .collect();
     }
     #[cfg(not(all(
         feature = "parallel",
@@ -205,7 +216,8 @@ pub(crate) fn pairwise_hits(
     let mut hits = Vec::new();
     let mut masks = crate::report::query_anchored::HspMasks::default();
     for hsp_list in hsp_lists {
-        rows.list(hsp_list, &mut hits, &mut masks, html_masks.as_deref_mut())?;
+        let mut push = |hit| hits.push(hit);
+        rows.list(hsp_list, &mut push, &mut masks, html_masks.as_deref_mut())?;
     }
     Ok(hits)
 }
@@ -345,13 +357,13 @@ impl Rows<'_> {
             .collect()
     }
 
-    /// The rows of every HSP of one subject's list, appended to `hits` in the list's order;
+    /// The rows of every HSP of one subject's list, given to `push` in the list's order;
     /// `masks` holds the masks of each HSP's rows while they are made (kept from row to row), which
     /// go to `html_masks` under `-html` (`pairwise_hits`).
     fn list(
         &self,
         hsp_list: &BlastnHspList,
-        hits: &mut Vec<PairwiseHit>,
+        push: &mut dyn FnMut(PairwiseHit),
         masks: &mut crate::report::query_anchored::HspMasks,
         mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
     ) -> Result<()> {
@@ -365,10 +377,10 @@ impl Rows<'_> {
                 .record(hsp.q_idx as usize)
                 .context("BLASTN HSP of an unknown query")?;
             let s_idx = hsp.s_idx as usize;
-            let subject = subjects
-                .records()
-                .get(s_idx)
-                .context("BLASTN HSP of an unknown subject")?;
+            ensure!(
+                s_idx < subjects.records().len(),
+                "BLASTN HSP of an unknown subject"
+            );
             let subject_length = subjects.len(s_idx);
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1982
             // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:365-377
@@ -390,7 +402,7 @@ impl Rows<'_> {
                 let mut hit = hsp.clone().into_hit();
                 hit.sort_query_offset = (start as u32) as usize;
                 hit.sort_query_end = query_len as usize;
-                hits.push(PairwiseHit {
+                push(PairwiseHit {
                     hit,
                     query_seq: None,
                     subject_seq: None,
@@ -399,9 +411,6 @@ impl Rows<'_> {
                     positives: None,
                     gaps: Some(gaps),
                     subject_length: Some(subject_length),
-                    subject_title: crate::blastinput::fasta_reader::hit_subject_title(
-                        &subject.title,
-                    ),
                     comp_adjust_method: None,
                     sum_n: None,
                     subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
@@ -482,7 +491,7 @@ impl Rows<'_> {
             // as the tables write them (`length - nident - gaps`).
             hit.mismatch += hit.num_ident as i64 - displayed_ident as i64;
             hit.num_ident = displayed_ident;
-            hits.push(PairwiseHit {
+            push(PairwiseHit {
                 hit,
                 query_seq: Some(String::from_utf8(query_row).context("BLASTN query row")?),
                 subject_seq: Some(String::from_utf8(subject_row).context("BLASTN subject row")?),
@@ -491,7 +500,6 @@ impl Rows<'_> {
                 positives: None,
                 gaps: Some(gaps),
                 subject_length: Some(subject_length),
-                subject_title: crate::blastinput::fasta_reader::hit_subject_title(&subject.title),
                 comp_adjust_method: None,
                 sum_n: None,
                 // The rows' residue `-` serve the masks above only (`shown_rows_gaps`).

@@ -1,0 +1,111 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "subjects": [
+          "contig_1"
+        ]
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "contig_1",
+            "query_title": "the first query",
+            "query_len": 50,
+            "hits": [
+            ],
+            "stat": {
+              "hsp_len": 1,
+              "eff_space": 1911,
+              "kappa": 0.041,
+              "lambda": 0.267,
+              "entropy": 0.14
+            },
+            "message": "No hits found"
+          }
+        ]
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "subjects": [
+          "contig_1"
+        ]
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "contig_2",
+            "query_title": "the second query",
+            "query_len": 40,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "contig_1",
+                    "title": "the first query"
+                  }
+                ],
+                "len": 50,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 77.411,
+                    "score": 189,
+                    "evalue": 3.09563e-27,
+                    "identity": 3,
+                    "positive": 5,
+                    "query_from": 1,
+                    "query_to": 40,
+                    "hit_from": 1,
+                    "hit_to": 40,
+                    "align_len": 40,
+                    "gaps": 0,
+                    "qseq": "PYQYSSYPVADHKNNPLEKIMNNTWTGAPQCTAIQCPHYE",
+                    "hseq": "SKTNFPANSKRYIVAYFRNGMHCWHDTMPDACTIDQREQF",
+                    "midline": "           +        M+      P    I      "
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 0,
+              "eff_space": 1600,
+              "kappa": 0.041,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

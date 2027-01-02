@@ -20,14 +20,3 @@ Database: noacc_v5 (no parsed Seq-ids); pdupe_at (two databases, parsed
 Seq-ids); plng_v5
            6 sequences; 861 total letters
 
-
-
-Query= pdq query of the duplicated record
-
-Length=220
-                                                                      Score     E
-Sequences producing significant alignments:                          (Bits)  Value
-
-EEE00006.1 Unknown                                                    466     2e-174
-
-

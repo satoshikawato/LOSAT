@@ -478,8 +478,6 @@ fn whole_list(s_idx: u32) -> BlastnHspList {
         hsps: vec![BlastnHsp {
             identity: 100.0,
             length,
-            mismatch: 0,
-            gapopen: 0,
             q_start: 1,
             q_end: length,
             s_start: 1,
@@ -489,16 +487,13 @@ fn whole_list(s_idx: u32) -> BlastnHspList {
             num_ident: length,
             query_frame: 1,
             query_length: length,
-            q_idx: 0,
             s_idx,
             raw_score: 24,
             internal_q_offset_0: 0,
             internal_q_end_0: length as i32,
             internal_s_offset_0: 0,
             internal_s_end_0: length,
-            internal_query_context_offset: 0,
-            gap_info: None,
-            num_positives: 0,
+            ..BlastnHsp::blank()
         }],
         best_evalue: 1e-9,
     }

@@ -17587,7 +17587,7 @@ fn shift_and_split_hit_lists(
         if is_subject_input {
             phi.remap_subject_past_end(query_records, args, shown_subjects, subjects);
         }
-        for occ_lists in phi.occurrences_mut().0 {
+        for occ_lists in phi.occurrences_mut() {
             shift(occ_lists);
         }
     }

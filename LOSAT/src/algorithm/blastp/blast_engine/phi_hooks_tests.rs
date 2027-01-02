@@ -68,7 +68,6 @@ fn the_traceback_reads_the_kept_hsps_from_their_preliminary_tags() {
         pattern,
         query: &query,
         segments: &segments,
-        first_length: query.len(),
         score: &score,
         karlin: stats::phi_karlin("BLOSUM62", 11, 1).unwrap(),
         db_length: 1000,

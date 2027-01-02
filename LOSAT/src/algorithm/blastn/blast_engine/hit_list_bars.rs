@@ -1,6 +1,8 @@
 //! What the full preliminary hit lists still take, read by the threads that search: a subject's
 //! HSPs that the hit lists of all their queries will reject are dropped where they are found,
-//! instead of waiting for the hand-over in the order of the subjects.
+//! instead of waiting for the hand-over in the order of the subjects. Two kinds of lists come to the
+//! hit lists without that look: a long sequence's whose chunks are merged after the hand-over
+//! (`HandOver::Apart`; its HSPs have no e-value before), and a list searched again at the hand-over.
 //!
 //! No NCBI counterpart (which results wait for LOSAT's hand-over): NCBI's threads write each list to
 //! the HSP stream when it is found (blast_engine.c:1553-1554).

@@ -683,7 +683,7 @@ impl SubjectPasses<'_> {
     }
 
     /// One pass over the subjects in subject order: the preliminary stage gives each subject's
-    /// preliminary HSPs (`kept` is `None`) without lists that `bars` reject (most of them), the
+    /// preliminary HSPs (`kept` is `None`), or none where `bars` reject every one; the
     /// traceback saves the final HSPs of the kept preliminary HSPs in the final hit lists of
     /// `hitlist_size` subjects (`Blast_HSPResultsInsertHSPList`).
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1427
@@ -967,8 +967,8 @@ impl SubjectPasses<'_> {
 
     /// The preliminary pass of the batch: the lists of `split_prelim_lists` (a split batch's query chunks
     /// searched before), else the HSPs of every subject, in the order of their ordinal ids, into the
-    /// preliminary hit lists of `prelim_hitlist_size` subjects per query; with several threads, those
-    /// that a full hit list will reject are dropped before (`HitListBars`). With `-culling_limit` NCBI's
+    /// preliminary hit lists of `prelim_hitlist_size` subjects per query; with several threads, a
+    /// subject whose every HSP the full hit lists will reject is dropped before (`HitListBars`). With `-culling_limit` NCBI's
     /// culling writer takes the place of the HSP collector, with `-best_hit_*` its best hit writer. A database's read error is returned as it is
     /// (the caller reports it with `database_search_error`). With a valid context it first makes the
     /// search's first request of OIDs (`request_search_oids`), also for a split batch, whose chunks
@@ -1039,7 +1039,8 @@ impl SubjectPasses<'_> {
     /// `database::search_blocks` (one instance of it for each sink, each `UNGAPPED` and each kernel: the
     /// batch's statistics, or the statistics of each subject apart, `special_subject`, chosen once per
     /// call). The subject set's and the database's drivers are the same for the HSP collector and the
-    /// culling writer. Most lists that `bars` reject do not come to `sink`.
+    /// culling writer. A subject whose every HSP `bars` reject does not come to `sink`, but for the two
+    /// cases in the header of `hit_list_bars.rs`.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1413 (the loop on the subjects,
     /// which `search_subjects` and `database::search_blocks` replace)
@@ -1143,7 +1144,7 @@ impl SubjectPasses<'_> {
                                  $subject: BlastnSubjectRef<'_>| {
                                     // A table with the history (a one-thread search's), a two-hit
                                     // one and the diagonal array hand nothing over: this test is
-                                    // all their search pays here.
+                                    // all their search pays here for the hand-over's checks.
                                     if !$state.1.diag_hash.is_spec() {
                                         let (_, mut prelim_hits) = $search;
                                         if let Some(bars) = bars {

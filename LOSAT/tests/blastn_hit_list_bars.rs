@@ -1,5 +1,5 @@
-//! Searches in which most subjects are worse than what a query's full hit list holds: with several
-//! threads their HSPs are dropped before the hand-over in subject order
+//! Searches in which most subjects are worse than what the full hit lists of all their queries
+//! hold: with several threads their HSPs are dropped before the hand-over in subject order
 //! (`src/algorithm/blastn/blast_engine/hit_list_bars.rs`), with one thread every list reaches the
 //! hit list. The reports are the same.
 //!

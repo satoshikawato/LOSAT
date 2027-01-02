@@ -10038,3 +10038,6 @@ fn a_call_that_fails_keeps_the_messages_given_before_the_error() {
 
 #[path = "library_api/columns.rs"]
 mod columns;
+
+#[path = "library_api/batch_state.rs"]
+mod batch_state;

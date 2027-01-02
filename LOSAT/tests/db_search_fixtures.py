@@ -2510,7 +2510,7 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
         if status_differs(run.returncode, int(row["rc"]), library):
             problems.append(f"exit {run.returncode}, expected {row['rc']}")
         # Both paths write the same bytes before a refusal (the library writes to its writers as the
-        # command line does, BLASTX's XML documents through `blast_xml::documents_may_refuse`, and
+        # command line does, and
         # keeps what was written before an error, `api::run`): none for most rows; what NCBI wrote
         # before its failing step for the others, whose stdout cells hold NCBI's frozen stdout or a
         # near row's (blastx's `db.x2g.*` and the refusals after the outfmt 0-4 prolog that BLASTP,

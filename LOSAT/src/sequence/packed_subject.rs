@@ -76,8 +76,11 @@ const BASES_OF_BYTE: [[u8; 4]; 256] = {
 const BLOCK: usize = 32;
 
 /// ncbi4na code -> its blastna code (`encode_iupac_to_blastna` of the code's IUPAC letter).
-fn blastna_of_ncbi4na() -> [u8; 16] {
-    std::array::from_fn(|code| encode_iupac_to_blastna(&[NCBI4NA_TO_IUPACNA[code]])[0])
+fn blastna_of_ncbi4na() -> &'static [u8; 16] {
+    static CODES: OnceLock<[u8; 16]> = OnceLock::new();
+    CODES.get_or_init(|| {
+        std::array::from_fn(|code| encode_iupac_to_blastna(&[NCBI4NA_TO_IUPACNA[code]])[0])
+    })
 }
 
 // No NCBI counterpart: LOSAT's speed (`blastna_into_par`); the packed bytes of one piece, 128 Ki
@@ -454,7 +457,6 @@ impl PackedNucleotide {
 
     /// The 2-bit codes (0 `A`, 1 `C`, 2 `G`, 3 `T`; an ambiguous base as resolved) of the bases
     /// `[from, from + out.len())`.
-    #[cfg(test)]
     pub fn codes_into(&self, from: usize, out: &mut [u8]) {
         assert!(from + out.len() <= self.length, "codes out of the subject");
         // the bases before the first whole byte, the whole bytes, the bases after them
@@ -495,7 +497,21 @@ impl PackedNucleotide {
     /// The blastna code of every base (`encode_iupac_to_blastna` of the letters).
     pub fn blastna_into(&self, out: &mut Vec<u8>) {
         self.unpack_into(out, [0, 1, 2, 3]);
-        self.apply_runs(out, &blastna_of_ncbi4na());
+        self.apply_runs(out, blastna_of_ncbi4na());
+    }
+
+    /// The blastna codes of the bases `[from, from + out.len())`: those of `blastna_into` there.
+    pub fn blastna_range_into(&self, from: usize, out: &mut [u8]) {
+        self.codes_into(from, out);
+        let to = from + out.len();
+        for run in self.view().runs_from(from) {
+            if run.offset as usize >= to {
+                break;
+            }
+            let start = (run.offset as usize).max(from);
+            let end = ((run.offset + run.length) as usize).min(to);
+            out[start - from..end - from].fill(blastna_of_ncbi4na()[usize::from(run.ncbi4na)]);
+        }
     }
 
     // No NCBI counterpart: LOSAT's speed. The traceback of a long subject decoded it on one thread
@@ -532,7 +548,7 @@ impl PackedNucleotide {
             // SAFETY: the pieces wrote bytes `[0, whole * 4)` and the loop above
             // `[whole * 4, self.length)`, within the capacity reserved above.
             unsafe { out.set_len(self.length) };
-            self.apply_runs(out, &blastna_of_ncbi4na());
+            self.apply_runs(out, blastna_of_ncbi4na());
         }
         #[cfg(not(all(
             feature = "parallel",

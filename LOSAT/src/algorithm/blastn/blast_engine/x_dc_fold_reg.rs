@@ -139,7 +139,7 @@ pub(super) fn fold_two_hit_reg<const PT: bool, const TOW: bool>(
         }
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:841-851,887-895
-        let two_hit = saved || s_end_pos > level.wrapping_add(window);
+        let two_hit = saved || s_end_pos.wrapping_sub(window) > level;
         let (word_type, extended, q_off, s_off) = if TOW {
             (1, 0, seed.q as usize, seed.s as usize)
         } else {

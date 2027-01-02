@@ -309,7 +309,9 @@ pub struct Batches<'a> {
 /// format: the same HSPs, statistics, search messages and diagnostics, except that a later call
 /// does not see the queries of the calls before, so it refuses a `-subject` record found as one of
 /// them (`-parse_deflines`, line RG-XT item X7-6; not in BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX,
-/// whose hits are their own records).
+/// whose hits are their own records). Nor does it see, in PSIBLAST, which database sequences those
+/// calls loaded: where two sequences of the database share an id, a later batch can have other HSPs
+/// or fail.
 ///
 /// A caller reports progress between batches (`Batch::query_indices`), and stops the search by not
 /// asking for the next batch. A batch that fails gives its error (`Error::Search`) and ends the

@@ -622,13 +622,6 @@ unsafe fn copy_two(
             put_four(d.add(from), src.add(from), high);
             i += 4;
         }
-        // A long chain's hits, eight a step with one test and no `min`: most of the hits of a long
-        // query's table lie here.
-        while i + 8 <= numhits {
-            put_four(d.add(i), src.add(i), high);
-            put_four(d.add(i + 4), src.add(i + 4), high);
-            i += 8;
-        }
         while i < numhits {
             let from = i.min(last);
             put_four(d.add(from), src.add(from), high);

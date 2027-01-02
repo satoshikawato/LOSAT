@@ -1619,7 +1619,10 @@ pub(super) fn prefetch_reported_subjects(
     // report loads there. A domain section of `-show_domain_hits` takes and holds none: a domain
     // database whose loads write texts is refused (`refuse_held_xml2_reports`), and the texts of
     // the `-db` `Hit`s that its arrival makes are the next `-db` call's (`DomainResults::db_arrivals`).
-    let held_carry = (reports.xml2_carries).filter(|_| held && reports.domain_results.is_none());
+    // A call that is the whole run (one round) has no call to hand them on to, and makes every
+    // report itself.
+    let holds_hits = held && reports.domain_results.is_none();
+    let held_carry = reports.xml2_carries.filter(|_| holds_hits);
     let mut waiting = held_carry
         .map(crate::algorithm::blastp::held_report::HeldCarries::take_hits)
         .unwrap_or_default();
@@ -1696,7 +1699,7 @@ pub(super) fn prefetch_reported_subjects(
         .position(|outfmt| xml2(outfmt))
         .unwrap_or(0);
     let report_hits = |query: usize| -> Vec<crate::report::db_subject::HeldHit> {
-        let Some(titles) = listed_titles.as_ref().filter(|_| held_carry.is_some()) else {
+        let Some(titles) = listed_titles.as_ref().filter(|_| holds_hits) else {
             return Vec::new();
         };
         let shown = super::phi_hooks::PhiCall::lookup_results(phi, hit_lists, query);

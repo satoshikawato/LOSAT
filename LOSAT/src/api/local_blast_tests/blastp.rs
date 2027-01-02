@@ -3139,6 +3139,41 @@ fn psiblasts_held_reports_of_a_dropped_query_are_written_as_alone() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410
+// Without a prefetch the `Hit`s of psiblast's held reports load their subjects, and the first load
+// writes the text of a damaged taxonomy database, once in a run: in one round too, whose one call
+// makes every report itself. NCBI BLAST+ 2.17.0 writes the same line once.
+#[test]
+fn the_loads_of_held_reports_write_the_taxonomy_text_once_in_one_round_and_in_two() {
+    let test = "the_loads_of_held_reports_write_the_taxonomy_text_once_in_one_round_and_in_two";
+    let taxdb = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/bad_magic");
+    let taxdb = taxdb.display().to_string();
+    let env = [("BLASTDB", taxdb.as_str()), ("PRE_FETCH_SEQS_LIMIT", "0")];
+    if !lib_child_support::in_child(module_path!(), test, &env) {
+        return;
+    }
+    for database in ["tests/db_search/tm_psi", "tests/db_search/tm_psi_u"] {
+        for query in [
+            "tests/db_search/tm_psi_q1.faa",
+            "tests/db_search/tm_psi_q.faa",
+        ] {
+            for rounds in ["1", "2"] {
+                let mut argv = vec!["losat", "psiblast", "-query", query, "-db", database];
+                argv.extend(["-num_iterations", rounds]);
+                for outfmt in ["15", "16"] {
+                    let (.., posts) = search_refusing_posts(&argv, &[(outfmt, false)]);
+                    let posts = String::from_utf8_lossy(&posts).into_owned();
+                    assert_eq!(
+                        posts.matches("wrong magic number").count(),
+                        1,
+                        "{database} {query}, {rounds} rounds, outfmt {outfmt}: {posts}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 // A psiblast call whose formats all failed alone at the epilog ends there, as the format's run
 // alone ends with its refusal: without the write failure of an `-out_ascii_pssm` file that cannot
 // be opened, which ends a run whose reports are all written (`RoundFiles::end`; in one round

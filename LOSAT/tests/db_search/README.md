@@ -1899,7 +1899,8 @@ the key, two siblings over one volume). `neg.txt` and `pos.txt` are the seqid li
 `rps/tx3v{00,01,02}.{phr,pin,pot,ptf}.gz` are the files of the volumes `rps_mini3v.00` to `.02` made as `rps/build.sh` makes
 them, with `makeprofiledb -taxid` 9606, 10090 and 562 (the other files are `rps_mini3v`'s; probe
 `PS/scripts/impl15b2_rps18_probe.sh` of line PS): row `db.ps15b2.rps.tax3v.18`, the organism report of the merged
-volumes at `-max_target_seqs 1` with the taxonomy database `tests/seqdb/taxdb/good`.
+volumes at `-max_target_seqs 1` with the taxonomy database `tests/seqdb/taxdb/good`; rows `db.rps.3v.fo11.tax.mts1.18` and
+`db.rpstbn.3v.fo11.tax.mts1.18`, the same through `rps/fo11rps3v.pal`, whose range leaves two of the three profiles out.
 `omb` (`make_oidmask.sh`) holds the byte 0x80 in the titles of two predicted lines, patched into its `.phr` after a
 build with `#` there, behind `ombx.pal` (`OID_MASK_TYPE 1`): row `db.om.bp.rej.omb.6` and A271. `ompart.pal` (`nol.msk`:
 OIDs 0, 3, 4, 6 and 7, each left with a line under the type) is the input of makeblastdb case `B_al_om`; `ompartn.nal`

@@ -1,0 +1,44 @@
+name: SPD-ARM rss3
+on:
+  push:
+    branches: ['bench/spd-arm-rss3*']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  rss:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: {case: [tbn1, tbn4, tbn16, tbn64, ap4]}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: {pattern: "bin-*-ubuntu-24.04-arm", path: bin, merge-multiple: true, run-id: 53293831645, github-token: '${{ github.token }}'}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: {name: work, path: work, run-id: 52539993254, github-token: '${{ github.token }}'}
+      - run: |
+          set -euo pipefail
+          chmod +x bin/losat-*
+          cd work
+          cat > m.py <<'P'
+          import os,subprocess,statistics as st,sys,time
+          G={'ap4':('tblastx -query AP027131.fasta -subject AP027133.fasta -outfmt 6 -query_gencode 4 -db_gencode 4',7),**{'tbn%d'%n:('tblastn -query sc%d.faa -db fly -outfmt 6'%n,r) for n,r in ((1,15),(4,7),(16,7),(64,5))}}
+          args,n=G[sys.argv[1]]
+          def one(arm,env):
+              t0=time.time(); p=subprocess.Popen(['../bin/losat-'+arm]+args.split(),stdout=subprocess.DEVNULL,env={**os.environ,**env}); best=(0,0,0,0)
+              while True:
+                  try:
+                      d={l.split(':')[0]:int(l.split()[1]) for l in open(f'/proc/{p.pid}/status') if l.startswith(('RssAnon','RssFile','VmRSS'))}
+                      if d and d['VmRSS']>best[0]: best=(d['VmRSS'],d['RssAnon'],d['RssFile'],time.time()-t0)
+                  except (OSError,KeyError): pass
+                  q,s,ru=os.wait4(p.pid,os.WNOHANG)
+                  if q: p.returncode=0; assert s==0; return (ru.ru_maxrss,*best[:3],best[3]/(time.time()-t0))
+                  time.sleep(0.0005)
+          for r in ('',):
+              R={a:[] for a in('dev','head')}
+              for _ in range(n):
+                  for a in R: R[a].append(one(a,{}))
+              for a in R: print(sys.argv[1],a,'maxrss %d sampled %d anon %d file %d at %.2f of the run'%tuple(st.median(x) for x in zip(*R[a])),flush=True)
+          P
+          python3 m.py ${{ matrix.case }}

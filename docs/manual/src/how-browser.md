@@ -75,7 +75,7 @@ LOSAT Web can use several processor cores (threads) at once without freezing the
 
 - **Search NCBI's databases at NCBI.** A BLAST database must be on your computer (subject sequences can also be fetched); `-remote`, `-entrez_query`, and `blast_formatter -rid` are refused.
 - **Run every LOSAT program.** `deltablast`, `rpsblast`, `rpstblastn`, `rpsbproc`, and `blastdbcmd` are among the programs not in LOSAT Web ([full list](web.md#what-runs-in-losat-web)).
-- **Load very large FASTA files directly.** The limit is 2.1 GB of text after decompression, or less for millions of short sequences (about 8 million 150-nucleotide reads fit when sequence names are short; 9 million are refused). Split large queries; use **Make database** for large subjects.
+- **Load very large FASTA files directly.** The limit is 2.1 GB of text after decompression, or less for millions of short sequences (about 8 million 150-nucleotide reads fit when sequence names are short; 9 million are refused). Split large queries; use **Make database** for large subjects. Even within 2.1 GB, one subject sequence can be up to about 1.9 billion letters in BLASTN, 1.4 billion in TBLASTX, and 1.3 billion in TBLASTN with a short query. A longer query or more threads lower these limits (at 16 or more threads, BLASTN does not complete at 1.9 billion letters).
 
 ## Browser requirements
 

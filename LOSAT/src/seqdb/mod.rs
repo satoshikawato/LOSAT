@@ -6908,8 +6908,8 @@ impl SeqDb {
     /// `visit(ordinal, self.defline_taxids(ordinal))` for the sequences of `range` in order until
     /// `visit` returns false; returns whether every call returned true. The headers of the range
     /// are read as [`SeqDb::visit_deflines`] reads them (one read of the index file and one read of
-    /// the header file per MiB), decoded as `defline_taxids` decodes them: the taxdb pre-pass of
-    /// BLASTX 15/16 (`algorithm::common::database::taxdb_may_refuse`) walks the database with it.
+    /// the header file per MiB), decoded as `defline_taxids` decodes them: the taxdb pre-pass
+    /// (`algorithm::common::database::taxdb_may_refuse`) walks the database with it.
     pub fn visit_defline_taxids(
         &self,
         range: BlockRange,

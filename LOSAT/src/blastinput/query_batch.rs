@@ -3922,7 +3922,7 @@ impl<'a> QueryScopesFrom<'a> {
     }
 }
 
-/// Borrowed slice of repeated queries for a call (`repeat_slice`, `repeat_slice_from`):
+/// Borrowed slice of repeated queries for a call (`repeat_slice_from`):
 /// empty on runs without repeats so output loops hoist `!repeats.is_empty()` outside query loops.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RepeatSlice<'a> {
@@ -3960,18 +3960,6 @@ fn find_repeat(repeats: &[(usize, RepeatQuery)], query: usize) -> Option<RepeatQ
         .binary_search_by_key(&query, |&(searched, _)| searched)
         .ok()
         .map(|at| repeats[at].1)
-}
-
-/// Borrowed slice of repeated queries of `scopes` (`None` without `-parse_deflines`).
-#[inline]
-pub(crate) fn repeat_slice(scopes: Option<&QueryScopes>) -> RepeatSlice<'_> {
-    match scopes {
-        Some(scopes) => RepeatSlice {
-            repeats: &scopes.repeats,
-            first: 0,
-        },
-        None => RepeatSlice::EMPTY,
-    }
 }
 
 /// Borrowed slice of repeated queries for a call's `QueryScopesFrom` (`None` without

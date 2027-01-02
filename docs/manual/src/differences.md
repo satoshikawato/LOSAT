@@ -85,6 +85,12 @@ In gapped `blastn`, `blastp`, `psiblast`, `rpsblast`, `blastx`, `rpstblastn` and
 
 With `-best_hit_overhang` or `-best_hit_score_edge`, NCBI overflows `2 × size` in 32 bits from `2^30 - 50` (`2^29 - 25` with composition-based statistics, `2^30` ungapped), keeping alignments removed at smaller sizes; LOSAT gives the result of the size just below. Smaller sizes match NCBI.
 
+### `-window_size` near 2^30 or 2^29 in `blastn` and `tblastn`
+
+In `blastn` and `tblastn` with `-window_size` near `2^30` or just below `2^29`, LOSAT reports the hits at every position of a subject, as with a smaller window that is still longer than the subject. NCBI BLAST+ adds the window to the position of a word in the subject in a 31-bit field. Hits that need two matching words on a diagonal are missing from its report, without a message and with exit status 0, where the window plus the position is `2^30` or more. The position counts letters in `blastn` and residues of the translated frame in `tblastn`; in a subject of more than 5,000,000 letters or residues, it counts from the start of the piece being searched.
+
+At a window just below `2^29` (seen at 536,869,000 and 536,870,910, not at 530,000,000), NCBI BLAST+ loses such hits in every second search of a thread (a search is one subject, or one piece or reading frame of it), because the field then holds the window twice. `blastp`, `blastx` and `tblastx` keep NCBI's result at such windows. Where the letters of the query plus the window are over `2^30`, LOSAT refuses the search ([Rare and pathological inputs](refusals-edge-cases.md#all-five-search-programs), "Query letters plus `-window_size` `> 2^30`").
+
 ### `-window_size` just below 2^29 in `rpsblast` and `rpstblastn`
 
 With `-window_size` just below `2^29` (for example `536870000`), an offset overflows a 31-bit field in NCBI BLAST+ 2.17.0, and hits are lost without a message: in every second query of an `rpsblast` batch, and in every second reading frame in `rpstblastn` (by default +2, -1 and -3 of every query). LOSAT reports them. The default window is `40`, so ordinary searches never meet this. Record: [approved exception #2735](https://github.com/satoshikawato/LOSAT/blob/dev/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2735.md).

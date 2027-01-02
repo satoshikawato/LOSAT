@@ -287,10 +287,7 @@ impl RowMasks<'_> {
                     parsed.get(rank as usize).and_then(Option::as_deref),
                     database.oid_map().oid(ordinals[rank as usize]),
                 );
-                match self.args.shows_own_records() {
-                    true => db_mask::own_mask_keys(rank, keys),
-                    false => keys,
-                }
+                db_mask::own_mask_keys(rank, keys)
             },
         )))
     }
@@ -318,14 +315,7 @@ impl RowMasks<'_> {
         subjects: [&SubjectRowMasks; 2],
         html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
     ) {
-        let pairs = match self.args.shows_own_records() {
-            true => Default::default(),
-            false => crate::seqid::relation::RowPairs::of(
-                rows.iter().map(|row| (row.hit.q_idx, row.hit.s_idx)),
-                |q_idx| self.query_records[q_idx as usize].seq_id(),
-                |s_idx| self.names.seq_id(s_idx as usize),
-            ),
-        };
+        let pairs = Default::default();
         set_row_masks(rows, queries, subjects, &pairs, html_masks);
     }
 
@@ -944,7 +934,7 @@ fn write_xml_of<const PHI: bool>(
         }
         _ => crate::report::blast_xml::XmlSubjects::Records {
             protein: true,
-            joins_ids: !args.shows_own_records(),
+            joins_ids: false,
             records: subject_records,
             length: &record_length,
             found: crate::report::blast_xml::FoundHits {

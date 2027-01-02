@@ -27,10 +27,10 @@ Length=50
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-later                                                                 108     2e-39
+unnamed protein product                                               108     2e-39
 
 
-> later
+> unnamed protein product
 Length=50
 
  Score = 108 bits (271),  Expect = 2e-39, Method: Compositional matrix adjust.

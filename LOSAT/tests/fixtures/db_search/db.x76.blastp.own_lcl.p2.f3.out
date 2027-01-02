@@ -28,7 +28,7 @@ Length=320
 Sequences producing significant alignments:                          (Bits)  Value
 
 kcb0 kc12c own_lcl better                                             420     5e-154
-kco1 q own_lcl pos2                                                   263     4e-93 
+kco1 kc12c own_lcl subject                                            263     4e-93 
 
 
 
@@ -43,13 +43,13 @@ kcb0  121  ............................................................  180
 
 kco1  181  WTIDSVTQVVKILLTKQRTEIIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADT  240
 kcb0  181  ....................                                          200
-kco1  1                        QFSPMAFK.TLWDPVSGESIA.AVCDNNGDDNKVESTY.F  40
+kco1  1                        ........................................  40
 
 kco1  241  NAVNGFYEMRWEYFTAICSWIFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSI  300
-kco1  41   ERATQLHQIWSNNTPHAFQMCQSLNRKITGTSVPGRHLDPGAIGRIIGRRDSGDSQEGDN  100
+kco1  41   ............................................................  100
 
 kco1  301  YEGMHIADMHPLAIMIKMAW  320
-kco1  101  PDSEDHRVATSHNRREESTC  120
+kco1  101  ....................  120
 
 
 Lambda      K        H        a         alpha

@@ -28,15 +28,17 @@ Length=320
 Sequences producing significant alignments:                          (Bits)  Value
 
 P12345.1 title 0 line 0                                               217     2e-75
-P12345.3 Unknown                                                      80.9    5e-24
+P12345.3 title 0 line 0                                               80.9    5e-24
 
 
 
 Query_1   2    SHDTHSTVFPEGMYGSIDCQEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTTL  61
-P12345.1  34   VPYLEEDMEAWMLWKEHLTFQWCNYFWTDVVKSEVRGARKHWPDPGSDVP.MLHEGEVWC  93
+P12345.1  34   ............................................................  93
+P12345.3  14                                       ........................  37
 
 Query_1   62   GTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPM  102
-P12345.1  94   ASWKKAGESPESPQ.RMWVNVYTCYCNLWTQ.LSPAKSNTS  134
+P12345.1  94   .........................................  134
+P12345.3  38   .............                              50
 
 
 Lambda      K        H        a         alpha

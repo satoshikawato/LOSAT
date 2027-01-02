@@ -205,7 +205,7 @@ fn pdb_seq_id<I: Input, P: PostSink, C: Classes>(
         match index {
             0 => mol = Some(r.text(ty)?),
             1 => chain = Some(int4(r, ty)?),
-            2 => rel = Some(date(r, ty)?),
+            2 => rel = Some(Box::new(date(r, ty)?)),
             _ => chain_id = Some(r.text(ty)?),
         }
         Ok(())

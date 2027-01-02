@@ -5,8 +5,7 @@ use super::support::{
     assert_tabular_ranges, field, reader_records, run_formats, search_database_alone, TempFasta,
 };
 use crate::api::local_blast::{
-    run_local_blastp, FormatObserver, FormatOutput, FormatRefusal, HspIndex, OutputSink,
-    PhiOccurrence, ReportOutputs,
+    run_local_blastp, FormatObserver, HspIndex, PhiOccurrence, ReportOutputs,
 };
 use crate::api::QueryEnd;
 use crate::blastinput::fasta_reader::ReaderConfig;
@@ -170,21 +169,9 @@ fn a_phi_search_in_blocks_gives_each_hsp_its_pattern_occurrence() {
         let mut written = vec![Vec::new(); formats.len()];
         let mut diagnostics = Vec::new();
         let mut outputs = ReportOutputs {
-            other_outfmts: &[],
-            html_posts: None,
-            formats: formats
-                .iter()
-                .zip(&mut written)
-                .map(|(outfmt, bytes)| FormatOutput {
-                    outfmt: outfmt.as_bytes(),
-                    refusal: FormatRefusal::FailsCall,
-                    sink: OutputSink::Writer(bytes),
-                })
-                .collect(),
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
             hits: Some(&mut on_hits),
             observer: Some(&mut events),
+            ..ReportOutputs::several(formats, &mut written, &mut diagnostics)
         };
         run_local_blastp(
             args.into_blastp_args().expect("arguments"),

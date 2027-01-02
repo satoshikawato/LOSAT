@@ -902,6 +902,13 @@ else:
         frozen.write_bytes(b"kept\n")
         self.harness(directory, "freeze", "--ncbi-bin", str(self.programs("blastp")))
         self.assertEqual(frozen.read_bytes(), b"kept\n")
+        rejection = self.rows_dir({**row, "kind": "losat-rejection", "stdout_bytes": "5",
+                                   "covers": row["covers"] + " | expect: no | ncbi-first: 5 bytes"})
+        kept = rejection / "rows/frozen/db.a.6.out"
+        kept.parent.mkdir()
+        kept.write_bytes(b"kept\n")
+        self.harness(rejection, "freeze", "--ncbi-bin", str(self.programs("blastp")))
+        self.assertEqual(kept.read_bytes(), b"kept\n")
         self.assertIn("ncbi-changed", db_search_fixtures.threads_contract(
             {**row, "kind": "ncbi", "program": "blastp", "db": "d", "query": "q.fa", "extra_args": "", "outfmt": "6"}))
 

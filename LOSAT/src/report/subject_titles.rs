@@ -10,6 +10,74 @@ use std::sync::Arc;
 
 use crate::blastinput::fasta_reader::FastaRecord;
 
+use super::db_subject::ParsedSubject;
+
+/// The stored title of a database's subject as its owner holds it until the reports are written.
+#[derive(Clone, Debug)]
+pub enum SubjectTitle {
+    /// Its own text: the title of a sequence without parsed Seq-ids, or of one that no report
+    /// shows (empty).
+    Text(Arc<[u8]>),
+    /// The title of the first definition line of this record
+    /// ([`ParsedSubject::first_title`]), not copied: the record that the run holds for the
+    /// subject's reports. Where the run puts another record in its place, the title changes with
+    /// it ([`Self::let_go`], or the title of the new record), as it would keep the whole record.
+    Record(Arc<ParsedSubject>),
+}
+
+impl SubjectTitle {
+    /// The title of a subject that no report shows.
+    pub(crate) fn empty() -> Self {
+        Self::Text(Arc::from(&b""[..]))
+    }
+
+    /// The same title as its own text, where the run drops the record that holds it.
+    pub(crate) fn let_go(&mut self) {
+        if let Self::Record(record) = self {
+            *self = record.first_title().into();
+        }
+    }
+
+    /// The texts `titles` as a report's titles.
+    #[cfg(test)]
+    pub(crate) fn texts(titles: &[Arc<[u8]>]) -> Vec<Self> {
+        titles.iter().cloned().map(Self::Text).collect()
+    }
+}
+
+impl From<Vec<u8>> for SubjectTitle {
+    fn from(title: Vec<u8>) -> Self {
+        Self::Text(Arc::from(title))
+    }
+}
+
+impl From<&[u8]> for SubjectTitle {
+    fn from(title: &[u8]) -> Self {
+        Self::Text(Arc::from(title))
+    }
+}
+
+impl From<&Arc<ParsedSubject>> for SubjectTitle {
+    fn from(record: &Arc<ParsedSubject>) -> Self {
+        Self::Record(Arc::clone(record))
+    }
+}
+
+impl std::ops::Deref for SubjectTitle {
+    type Target = [u8];
+
+    #[inline]
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Text(title) => title,
+            Self::Record(record) => record.first_title(),
+        }
+    }
+}
+
+// As many bytes by rank as the text's pointer and length.
+const _: () = assert!(std::mem::size_of::<SubjectTitle>() == std::mem::size_of::<Arc<[u8]>>());
+
 /// The titles by subject index.
 #[derive(Clone, Copy)]
 pub enum SubjectTitles<'a> {
@@ -18,7 +86,7 @@ pub enum SubjectTitles<'a> {
     Records(&'a [FastaRecord]),
     /// The titles alone (blastp's `LOSAT_X_BPLISTEDLEAN`: the sequences in no final hit list
     /// share one empty title).
-    Shared(&'a [Arc<[u8]>]),
+    Shared(&'a [SubjectTitle]),
 }
 
 impl<'a> SubjectTitles<'a> {

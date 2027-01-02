@@ -158,11 +158,11 @@ fn damaged_archives_never_panic() {
     sweep(
         &[
             (bn, 0),
-            ("blast_formatter/in/6hd_la_b.asn", 1),
+            ("blast_formatter/in/loc_qloc_subj.asn", 1),
             (bn, 2),
             ("blast_formatter/in/c_n_4na.asn", 3),
             ("blast_formatter/in/bn.asn", 4),
-            ("blast_formatter/in/6hd_la_b.asn", 5),
+            ("blast_formatter/in/loc_qloc_subj.asn", 5),
         ],
         crate::blast_formatter::exercise_tests::format_archive_as,
     );

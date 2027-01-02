@@ -32,8 +32,6 @@ mod tblastn_in_pssm;
 mod tblastn_link_ctx;
 #[path = "../tblastn_link_window.rs"]
 mod tblastn_link_window;
-#[path = "../tblastn_lut_lean.rs"]
-mod tblastn_lut_lean;
 #[path = "../tblastn_matrix.rs"]
 mod tblastn_matrix;
 #[path = "../tblastn_newton_drop.rs"]

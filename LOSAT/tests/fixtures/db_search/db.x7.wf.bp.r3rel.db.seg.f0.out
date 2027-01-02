@@ -37,7 +37,7 @@ Length=450
  Score = 220 bits (561),  Expect = 1e-72, Method: Compositional matrix adjust.
  Identities = 101/107 (94%), Positives = 104/107 (97%), Gaps = 0/107 (0%)
 
-Query  1    FWCMNLDGLAheimpkdwtwyadhpmhgdhhNDKWLKWFDYKRVMFLCNCVRVHQGTFEQ  60
+Query  1    FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQ  60
             FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQ
 Sbjct  290  FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQ  349
 
@@ -81,7 +81,7 @@ Sbjct  400  FTANIFQCDY  409
  Score = 14.2 bits (25),  Expect = 6.5, Method: Compositional matrix adjust.
  Identities = 4/9 (44%), Positives = 6/9 (67%), Gaps = 0/9 (0%)
 
-Query  260  lpptwsmya  268
+Query  260  LPPTWSMYA  268
             +P  W+ YA
 Sbjct  303  MPKDWTWYA  311
 

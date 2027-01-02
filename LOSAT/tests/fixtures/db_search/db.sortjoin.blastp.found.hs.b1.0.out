@@ -27,24 +27,28 @@ Length=159
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-JHT00001.3 another query                                              194     9e-69
+JHT00001 record one again                                             194     9e-69
+JHT00001.1 record one                                                 130     8e-44
 JHT00001.2 record one, new                                            86.3    2e-26
 
 
->JHT00001.3 another query
-Length=159
+>JHT00001 record one again
+Length=160
 
  Score = 194 bits (492),  Expect = 9e-69, Method: Compositional matrix adjust.
- Identities = 8/95 (8%), Positives = 12/95 (13%), Gaps = 0/95 (0%)
+ Identities = 91/95 (96%), Positives = 91/95 (96%), Gaps = 0/95 (0%)
 
 Query  56   GACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKD  115
-                          T       D          P+         H M             
-Sbjct  46   QIPHQWVCDCGACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIM  105
+            G    LGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKD
+Sbjct  46   GLDALLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKD  105
 
 Query  116  QRMQINFKDDMDQCDWFHVRIGHMTHVWFWNWRVF  150
-            +   I    D      F   +            + 
-Sbjct  106  KSRNIKTYKDQRMQINFKDDMDQCDWFHVRIGHMT  140
+            QRMQINFKDDMDQCDWFHVRIGHMTHVWFWNWRVF
+Sbjct  106  QRMQINFKDDMDQCDWFHVRIGHMTHVWFWNWRVF  140
 
+
+>JHT00001.1 record one
+Length=160
 
  Score = 130 bits (328),  Expect = 8e-44, Method: Compositional matrix adjust.
  Identities = 61/63 (97%), Positives = 62/63 (98%), Gaps = 0/63 (0%)
@@ -86,24 +90,28 @@ Length=320
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-JHT00001.1 record one                                                 194     1e-66
+JHT00001 record one again                                             194     1e-66
+JHT00001.1 record one                                                 131     7e-42
 JHT00001.2 record one, new                                            87.4    3e-25
+
+
+>JHT00001 record one again
+Length=160
+
+ Score = 194 bits (494),  Expect = 1e-66, Method: Compositional matrix adjust.
+ Identities = 91/95 (96%), Positives = 91/95 (96%), Gaps = 0/95 (0%)
+
+Query  56   GACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKD  115
+            G    LGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKD
+Sbjct  46   GLDALLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKD  105
+
+Query  116  QRMQINFKDDMDQCDWFHVRIGHMTHVWFWNWRVF  150
+            QRMQINFKDDMDQCDWFHVRIGHMTHVWFWNWRVF
+Sbjct  106  QRMQINFKDDMDQCDWFHVRIGHMTHVWFWNWRVF  140
 
 
 >JHT00001.1 record one
 Length=160
-
- Score = 194 bits (494),  Expect = 1e-66, Method: Compositional matrix adjust.
- Identities = 4/95 (4%), Positives = 9/95 (9%), Gaps = 0/95 (0%)
-
-Query  56   GACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKD  115
-                                                M               R       
-Sbjct  46   EGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTTIMTMTCYCKPNKGPFHWRFPFLMPF  105
-
-Query  116  QRMQINFKDDMDQCDWFHVRIGHMTHVWFWNWRVF  150
-            + +       +       ++ G       W     
-Sbjct  106  EWIDFPCGFILVTNAGILLKSGPWYLKINWIGENS  140
-
 
  Score = 131 bits (329),  Expect = 7e-42, Method: Compositional matrix adjust.
  Identities = 61/63 (97%), Positives = 62/63 (98%), Gaps = 0/63 (0%)

@@ -102,8 +102,8 @@ impl ProfileShares<'_> {
     // No NCBI counterpart: scheduling only. NCBI does the profiles one after the other.
     /// The results of `run` for `0..count`, in that order, or the first error in that order. The
     /// numbers are taken in the order too, and none after an error, so every one before the first
-    /// error has been done. Once the search's caller asked to stop, none is taken any more: the
-    /// results are then the first ones alone, a part that the search's end drops.
+    /// error has been done. Once the search's caller asked to stop, no result more is made: those
+    /// that are there are a part, with holes on several threads, which the search's end drops.
     pub(super) fn each<T: Send>(
         &self,
         count: usize,

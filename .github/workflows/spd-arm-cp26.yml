@@ -1,0 +1,130 @@
+name: SPD-ARM cp26
+on:
+  push:
+    branches: ['bench/spd-arm-cp26*']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, ubuntu-24.04]
+        arm: [dev, flat, new]
+        include:
+          - {arm: dev, sha: 9a18c81b0c986700d013e7f505bad83b8d0b7d2c}
+          - {arm: flat, sha: dc6bb24d4e27a9764caad17df1aaf6f04bf9f652}
+          - {arm: new, sha: 609405a604ce69e0b4ed6a6caa5e99020ae57eff}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with: {toolchain: 1.92.0}
+      - run: |
+          SHA=${{ matrix.sha }}
+          git fetch -q --depth=1 origin $SHA && git checkout -q FETCH_HEAD
+          git log -1 --format=%H
+      - run: cd LOSAT && cargo build --release --locked --bin losat
+      - run: |
+          mkdir out && cp LOSAT/target/release/losat out/losat-${{ matrix.arm }}
+          sha256sum out/*; lscpu
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: {name: "bin-${{ matrix.arm }}-${{ matrix.os }}", path: out/, retention-days: 14}
+  lint:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        sha: ["609405a604ce69e0b4ed6a6caa5e99020ae57eff"]
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        cmd: ["cargo clippy --locked --lib --bins --tests -- -D warnings", "cargo test --locked --lib -- x_aascan x_scan_bf x_scan_byte x_pair_par x_tbx x_regions", "cargo test --locked --lib -- x_pair_lut", "cargo test --locked --test tblastx -- cell_copy", "cargo test --locked --test common -- held_copy scan_byte"]
+        include:
+          - {os: ubuntu-24.04, sha: "609405a604ce69e0b4ed6a6caa5e99020ae57eff", cmd: "cargo clippy --locked --lib --bins --target wasm32-wasip1 -- -D warnings && cargo clippy --locked --lib --bins --target wasm32-wasip1-threads -- -D warnings"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false, ref: "${{ matrix.sha }}"}
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with: {toolchain: 1.92.0, components: "clippy, rustfmt", targets: "wasm32-wasip1,wasm32-wasip1-threads"}
+      - run: cd LOSAT && cargo fmt --check && ${{ matrix.cmd }}
+  wasmtest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false, ref: "609405a604ce69e0b4ed6a6caa5e99020ae57eff"}
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with: {toolchain: 1.92.0, targets: wasm32-wasip1}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: {node-version: 24.21.0}
+      - working-directory: LOSAT
+        env: {CARGO_TARGET_WASM32_WASIP1_RUNNER: "node ${{ github.workspace }}/web/tools/wasi-test-runner.mjs"}
+        run: cargo test --locked --lib --target wasm32-wasip1 --no-default-features -- tblastx::x_scan_byte::tests tblastx::x_scan_bf::tests
+  run:
+    needs: [build]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, ubuntu-24.04]
+        part: [ec, fly, fly5, many, far, oth, mix, ap4]
+        copy: [0, 1]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false, sparse-checkout: bench/arm}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: {pattern: "bin-*-${{ matrix.os }}", path: art/bin, merge-multiple: true}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: {name: work, path: art/work, run-id: 52539993254, github-token: '${{ github.token }}'}
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -q && sudo apt-get install -yq time "linux-tools-$(uname -r)"
+          [ "$(uname -m)" = aarch64 ] || export BENCH_NO_PERF=1
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          chmod +x art/bin/losat-*
+          mkdir res; lscpu | tee res/cpu.txt; sha256sum art/bin/* | tee res/bin.txt
+          python3 -u bench/arm/cp26.py art/work res ${{ matrix.part }} art/bin/losat-dev art/bin/losat-flat art/bin/losat-new | tee res/log.txt
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: {name: 'res-${{ matrix.os }}-${{ matrix.part }}-${{ matrix.copy }}', path: res/, retention-days: 30}
+  rss:
+    needs: [build]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: {case: [ap, ap4, fly300, ec5]}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: {pattern: "bin-*-ubuntu-24.04-arm", path: bin, merge-multiple: true}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: {name: work, path: work, run-id: 52539993254, github-token: '${{ github.token }}'}
+      - run: |
+          set -euo pipefail
+          chmod +x bin/losat-*
+          cd work
+          cat > m.py <<'P'
+          import os,subprocess,statistics as st,sys,time
+          G={'ap':('tblastx -query AP027131.fasta -subject AP027133.fasta -outfmt 6',9),'ap4':('tblastx -query AP027131.fasta -subject AP027133.fasta -outfmt 6 -query_gencode 4 -db_gencode 4',7),'fly300':('tblastx -query bx300.fna -db fly -outfmt 6',15),'ec5':('tblastx -query bx5.fna -db EDL933 -outfmt 6',21)}
+          args,n=G[sys.argv[1]]
+          def one(arm,env):
+              t0=time.time(); p=subprocess.Popen(['../bin/losat-'+arm]+args.split(),stdout=subprocess.DEVNULL,env={**os.environ,**env}); best=(0,0,0,0)
+              while True:
+                  try:
+                      d={l.split(':')[0]:int(l.split()[1]) for l in open(f'/proc/{p.pid}/status') if l.startswith(('RssAnon','RssFile','VmRSS'))}
+                      if d and d['VmRSS']>best[0]: best=(d['VmRSS'],d['RssAnon'],d['RssFile'],time.time()-t0)
+                  except (OSError,KeyError): pass
+                  q,s,ru=os.wait4(p.pid,os.WNOHANG)
+                  if q: p.returncode=0; assert s==0; return (ru.ru_maxrss,*best[:3],best[3]/(time.time()-t0))
+                  time.sleep(0.0005)
+          for r in ('',):
+              R={a:[] for a in('dev','flat','new')}
+              for _ in range(n):
+                  for a in R: R[a].append(one(a,{}))
+              for a in R: print(sys.argv[1],a,'maxrss %d sampled %d anon %d file %d at %.2f of the run'%tuple(st.median(x) for x in zip(*R[a])),flush=True)
+          P
+          python3 m.py ${{ matrix.case }}

@@ -5,6 +5,7 @@
 //! cases LOSAT refuses and why.
 
 use super::*;
+use crate::blastinput::fasta_reader::{read_all, FastaInputSource, FastaRecord, ReaderConfig};
 use crate::report::serial::asn_input::Names;
 use crate::report::serial::asn_types::{read_document, table::named};
 use crate::report::serial::encoder::Encoder;
@@ -45,6 +46,33 @@ fn bytes(rendered: Rendered) -> Vec<u8> {
             bytes
         }
     }
+}
+
+/// The text of the subjects `bioseqs` (`render_subjects`) and the ids beside it.
+fn rendered_subjects(
+    bioseqs: &[V<'_>],
+    protein: bool,
+    parse_deflines: bool,
+) -> Result<(Vec<u8>, Option<StrategySubjects>), RenderError> {
+    render_subjects(bioseqs, protein, parse_deflines, Text::held())
+        .map(|(text, ids)| (bytes(text), ids))
+}
+
+/// The records that the `-subject` reader makes of the text of a strategy's subjects and the ids
+/// beside it (`ImportRun::subject_source`), or the text of its error.
+fn read_subjects(
+    text: &[u8],
+    ids: Option<StrategySubjects>,
+    protein: bool,
+) -> Result<Vec<FastaRecord>, String> {
+    let program = if protein { "BLASTP" } else { "BLASTN" };
+    let config = ReaderConfig::subject(program, protein, false).with_defline(true);
+    let mut source = FastaInputSource::from_bytes(text, config);
+    source.set_strategy_subjects(ids.map(std::sync::Arc::new));
+    read_all(&mut source, &mut |post| {
+        panic!("{}", String::from_utf8_lossy(post))
+    })
+    .map_err(|error| error.to_string())
 }
 
 /// The letters of `bioseq` as a row of the tabular formats over all of them on the plus strand
@@ -1131,10 +1159,9 @@ fn the_setup_reads_a_subject_whole_and_a_row_its_letters() {
 
 /// The subject Bioseqs of a strategy are read from the lines that NCBI's reader made them from
 /// (their `DefLine`): a title with `>` keeps it, the line keeps its control byte and its spaces at
-/// the end, and the text of the line follows `lcl|Subject_N`, from which the
-/// reader reads the ids (NCBI BLAST+ 2.17.0, official build, probe U11C of line RG-XT 2026-12-23: a
+/// the end, and with `-parse_deflines` the text of the line follows `lcl|Subject_N` (NCBI BLAST+ 2.17.0, official build, probe U11C of line RG-XT 2026-12-23: a
 /// strategy exported from these deflines, whose reports show NCBI's `>`). A Bioseq without a
-/// `DefLine`, or whose `DefLine` does not give its title, is written as `CFastaOstream` writes it.
+/// `DefLine`, or whose `DefLine` does not give its title, has the title as stored.
 /// The archive of the import writes the Bioseqs themselves (`archive::ArchiveRequest::subjects`,
 /// rows `I.<program>.sub.pd.f11` and `I.blastn.sub_odd.*`), not these records.
 #[test]
@@ -1183,45 +1210,54 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
         .items()
         .map(|entry| entry.choice().1)
         .collect();
-    let text = bytes(render_subjects(&bioseqs, false, Text::held()).expect("the subjects"));
-    assert_eq!(
-        String::from_utf8_lossy(&text),
-        ">lcl|Subject_1 sn1 a->b, back\\slash and \"q\"  \nACGT\n\
-         >lcl|Subject_2 sn2 tab\there > beta\nACGT\n\
-         >lcl|Subject_3 sn3 a_c\nACGT\n\
-         >lcl|Subject_4 sn4 its own\nACGT\n\
-         >lcl|Subject_5 sn5 aqb\nACGT\n\
-         >lcl|Subject_6 sn6 a\nACGT\n\
-         >lcl|Subject_7 sn7 a\nACGT\n\
-         >lcl|Subject_8 sn8 a\nACGT\n\
-         >lcl|Subject_9 ?100 a\nACGT\n"
-    );
-    // The reader reads each record's id and title from the line written for it.
-    let mut source = crate::blastinput::fasta_reader::FastaInputSource::from_bytes(
-        &text,
-        crate::blastinput::fasta_reader::ReaderConfig::subject("BLASTN", false, false)
-            .with_defline(true)
-            .with_strategy_subjects(true),
-    );
-    let records = crate::blastinput::fasta_reader::read_all(&mut source, &mut |_| Ok(()))
-        .expect("the records");
-    let read: Vec<(Option<&[ParsedSeqId]>, &[u8])> = records
-        .iter()
-        .map(|record| (record.believed().map(|ids| &ids.ids[..]), &record.title[..]))
-        .collect();
-    assert_eq!(read.len(), 9);
-    assert_eq!(read[8].1, b"?100 a");
-    assert_eq!(read[0].1, b"sn1 a->b, back\\slash and \"q\"");
-    assert_eq!(read[1].1, b"sn2 tab");
-    assert_eq!(read[2].1, b"sn3 a_c");
-    // Every record's ids are those of its `lcl|Subject_N` line.
-    for (at, (ids, _)) in read.iter().enumerate() {
-        let subject = format!("Subject_{}", at + 1).into_bytes();
-        assert_eq!(
-            *ids,
-            Some(&[ParsedSeqId::Local(ObjectId::Str(subject))][..]),
-            "record {at}"
-        );
+    let titles = [
+        &b"sn1 a->b, back\\slash and \"q\""[..],
+        b"sn2 tab",
+        b"sn3 a>c",
+        b"sn4 its own",
+        b"sn5 aqb",
+        b"sn6 a",
+        b"sn7 a",
+        b"sn8 a",
+        b"?100 a",
+    ];
+    for (parse_deflines, lines) in [
+        (
+            false,
+            ">sn1 a->b, back\\slash and \"q\"  \nACGT\n>sn2 tab\there > beta\nACGT\n\
+             >sn3 a>c\nACGT\n>sn4 its own\nACGT\n>sn5 aqb\nACGT\n>sn6 a\nACGT\n\
+             >sn7 a\nACGT\n>sn8 a\nACGT\n> ?100 a\nACGT\n",
+        ),
+        (
+            true,
+            ">lcl|Subject_1 sn1 a->b, back\\slash and \"q\"  \nACGT\n\
+             >lcl|Subject_2 sn2 tab\there > beta\nACGT\n\
+             >lcl|Subject_3 sn3 a>c\nACGT\n\
+             >lcl|Subject_4 sn4 its own\nACGT\n\
+             >lcl|Subject_5 sn5 aqb\nACGT\n\
+             >lcl|Subject_6 sn6 a\nACGT\n\
+             >lcl|Subject_7 sn7 a\nACGT\n\
+             >lcl|Subject_8 sn8 a\nACGT\n\
+             >lcl|Subject_9 ?100 a\nACGT\n",
+        ),
+    ] {
+        let (text, ids) = rendered_subjects(&bioseqs, false, parse_deflines).expect("the subjects");
+        assert_eq!(String::from_utf8_lossy(&text), lines);
+        // Without the option the reader needs no ids: the path of any `-subject` file.
+        assert_eq!(ids.is_some(), parse_deflines);
+        let records = read_subjects(&text, ids, false).expect("the records");
+        assert_eq!(records.len(), titles.len());
+        for (at, (record, title)) in records.iter().zip(titles).enumerate() {
+            let subject = format!("Subject_{}", at + 1);
+            assert_eq!(record.title, title, "record {at}");
+            assert_eq!(record.local_id, subject);
+            let ids = [ParsedSeqId::Local(ObjectId::Str(subject.into_bytes()))];
+            assert_eq!(
+                record.believed().map(|believed| &believed.ids[..]),
+                parse_deflines.then_some(&ids[..]),
+                "record {at}"
+            );
+        }
     }
 }
 
@@ -1239,7 +1275,6 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
 /// `I.blastn.sub_tab*.*`).
 #[test]
 fn a_ranged_subject_of_a_parse_deflines_export_is_read_from_its_line() {
-    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
     // The Seq-hist alignment of NCBI's reader (`xCreateAlignment`) of the id `old` with the 0-based
     // start `start` and the length `len` (the minus strand: `strands`).
     let hist = |n: usize, old: &str, start: u32, len: u32, minus: bool| {
@@ -1304,20 +1339,20 @@ fn a_ranged_subject_of_a_parse_deflines_export_is_read_from_its_line() {
             None => assert!(!written.contains("hist{"), "{at}: {written}"),
         }
     }
-    let rendered = bytes(render_subjects(&bioseqs, false, Text::held()).expect("the subjects"));
-    assert_eq!(
-        String::from_utf8_lossy(&rendered),
-        ">lcl|Subject_1  a->b x\nACGT\n>lcl|Subject_2\nACGT\n\
-         >lcl|Subject_3 sr:5-60\tsr:5-60\nACGT\n>lcl|Subject_4 sr:5-60\tsr:5-60\nACGT\n"
-    );
-    for parse_deflines in [false, true] {
-        let mut source = FastaInputSource::from_bytes(
-            &rendered,
-            ReaderConfig::subject("BLASTN", false, false)
-                .with_defline(true)
-                .with_strategy_subjects(parse_deflines),
-        );
-        let records = read_all(&mut source, &mut |_| Ok(())).expect("the records");
+    for (parse_deflines, lines) in [
+        (
+            false,
+            "> a->b x\nACGT\n>\nACGT\n>sr:5-60\tsr:5-60\nACGT\n>sr:5-60\tsr:5-60\nACGT\n",
+        ),
+        (
+            true,
+            ">lcl|Subject_1  a->b x\nACGT\n>lcl|Subject_2\nACGT\n\
+             >lcl|Subject_3 sr:5-60\tsr:5-60\nACGT\n>lcl|Subject_4 sr:5-60\tsr:5-60\nACGT\n",
+        ),
+    ] {
+        let (text, ids) = rendered_subjects(&bioseqs, false, parse_deflines).expect("the subjects");
+        assert_eq!(String::from_utf8_lossy(&text), lines);
+        let records = read_subjects(&text, ids, false).expect("the records");
         assert_eq!(records.len(), 4);
         for (at, record) in records.iter().enumerate() {
             assert_eq!(record.local_id, format!("Subject_{}", at + 1));
@@ -1350,18 +1385,17 @@ fn a_refusal_names_the_query_or_the_subject_it_refuses() {
             .field(member::bioseq_set::SEQ_SET)
             .item(0)
             .expect("one entry");
-        let refused = |rendered: Result<Rendered, RenderError>| match rendered {
+        let refused = |written: Result<(), RenderError>| match written {
             Err(RenderError::Unsupported(part)) => Some(part),
-            Ok(_) => None,
+            Ok(()) => None,
             other => panic!("{bioseq}: {other:?}"),
         };
         (
-            refused(render_queries(set, Text::held())),
-            refused(render_subjects(
-                &[entry.choice().1],
-                bioseq.contains("mol aa"),
-                Text::held(),
-            )),
+            refused(render_queries(set, Text::held()).map(|_| ())),
+            refused(
+                rendered_subjects(&[entry.choice().1], bioseq.contains("mol aa"), false)
+                    .map(|_| ()),
+            ),
         )
     };
     let id = "id { local str \"Subject_1\" }";
@@ -1459,7 +1493,7 @@ fn a_strategys_subject_whose_letters_ncbi_does_not_read_is_ncbis_error() {
             .field(member::bioseq_set::SEQ_SET)
             .item(0)
             .expect("one entry");
-        render_subjects(&[entry.choice().1], protein, Text::held()).map(|_| ())
+        rendered_subjects(&[entry.choice().1], protein, false).map(|_| ())
     };
     let aa =
         |length: usize, data: &str| format!("repr raw, mol aa, length {length}, seq-data {data}");
@@ -1520,17 +1554,33 @@ fn a_strategys_subject_whose_letters_ncbi_does_not_read_is_ncbis_error() {
     }
 }
 
-/// The subject Bioseqs `seqs` (the text of each one's `id { ... }` and its descriptors) of a
-/// nucleotide program as `render_subjects` writes them beside the queries `queries`.
-fn subjects_text(seqs: &[(&str, &str)], protein: bool) -> Result<String, String> {
-    let inst = if protein {
-        "inst { repr raw, mol aa, length 4, seq-data ncbieaa \"MKLV\" }"
-    } else {
-        "inst { repr raw, mol na, length 4, seq-data iupacna \"ACGT\" }"
-    };
+/// The `DefLine` of NCBI's FASTA reader, before the other descriptors of a Bioseq's `descr`.
+fn defline(line: &str) -> String {
+    format!(
+        "user {{ type str \"CFastaReader\", data {{ {{ label str \"DefLine\", data str \"{line}\" }} }} }}"
+    )
+}
+
+/// Calls `check` with the subject Bioseqs of a nucleotide program: each of `seqs` is the text of
+/// its `id { ... }` and of its `descr { ... }` (empty for none), with the letters `ACGT`, or none
+/// for the text `EMPTY` after the descriptors.
+fn with_subjects<R>(seqs: &[(&str, String)], check: impl FnOnce(&[V<'_>]) -> R) -> R {
     let seqs: Vec<String> = seqs
         .iter()
-        .map(|(ids, descr)| format!("seq {{ id {{ {ids} }}, {descr}{inst} }}"))
+        .map(|(ids, descr)| {
+            let (descr, inst) = match descr.strip_suffix("EMPTY") {
+                Some(descr) => (descr, "repr virtual, mol na, length 0"),
+                None => (
+                    &descr[..],
+                    "repr raw, mol na, length 4, seq-data iupacna \"ACGT\"",
+                ),
+            };
+            let descr = match descr {
+                "" => String::new(),
+                descr => format!("descr {{ {descr} }}, "),
+            };
+            format!("seq {{ id {{ {ids} }}, {descr}inst {{ {inst} }} }}")
+        })
         .collect();
     let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
     let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
@@ -1541,112 +1591,336 @@ fn subjects_text(seqs: &[(&str, &str)], protein: bool) -> Result<String, String>
         .items()
         .map(|entry| entry.choice().1)
         .collect();
-    match render_subjects(&bioseqs, protein, Text::held()) {
-        Ok(rendered) => Ok(String::from_utf8(bytes(rendered)).expect("UTF-8")),
-        Err(RenderError::Unsupported(part)) => Err(part),
-        Err(error) => panic!("{text}: {error:?}"),
-    }
+    check(&bioseqs)
 }
 
 /// A subject Bioseq of a strategy is read under its own ids and title, whatever they are (a strategy
 /// that a run with `-subject` and `-parse_deflines` exported), with and without `-parse_deflines` at
-/// the import (NCBI BLAST+ 2.17.0, probe STRATID of line WPUB, 2027-01-02).
+/// the import (NCBI BLAST+ 2.17.0, probe STRATID of line WPUB, 2027-01-02). The ids are the
+/// Bioseq's: also those that a definition line with them does not give.
 #[test]
 fn a_strategys_subject_is_read_under_its_own_ids() {
-    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-    let title = "descr { title \"my title\" }, ";
+    let title = || "title \"my title\"".to_string();
+    let read_from = |line: &str| format!("{}, title \"my title\"", defline(line));
     let seqs = [
-        ("local str \"x\"", title, "lcl|x"),
-        ("local str \"s1;a,b~c\"", title, "lcl|s1;a,b~c"),
-        ("local id 12", title, "lcl|12"),
-        ("local str \"Subject_7\"", title, "lcl|Subject_7"),
-        // The id that NCBI's reader gives a query: the subject keeps its own record.
-        ("local str \"Query_1\"", title, "lcl|Query_1"),
-        // Read from the accession alone: no release, which `sp|` gives.
-        ("swissprot { accession \"P12345\" }", title, "P12345"),
+        ("local str \"x\"", title(), "lcl|x my title"),
+        ("local str \"s1;a,b~c\"", title(), "lcl|s1;a,b~c my title"),
+        ("local id 12", title(), "lcl|12 my title"),
         (
-            "swissprot { accession \"P12346\", version 2 }",
-            title,
-            "P12346.2",
+            "local str \"Subject_70\"",
+            title(),
+            "lcl|Subject_70 my title",
         ),
+        // The id that NCBI's reader gives a query: the subject keeps its own record.
+        ("local str \"Query_1\"", title(), "lcl|Query_1 my title"),
         (
             "swissprot { name \"A_B\", accession \"P12347\", release \"reviewed\" }",
-            title,
-            "sp|P12347|A_B",
-        ),
-        (
-            "genbank { name \"LOC1\", accession \"AB000001\", version 1 }",
-            title,
-            "gb|AB000001.1|LOC1",
+            title(),
+            "sp|P12347|A_B my title",
         ),
         (
             "gi 12, genbank { accession \"AB000002\", version 1 }",
-            title,
-            "gi|12|gb|AB000002.1|",
+            title(),
+            "gi|12|gb|AB000002.1| my title",
         ),
-        ("general { db \"db\", tag str \"x\" }", title, "gnl|db|x"),
-        ("local str \"y\"", "", "lcl|y"),
+        (
+            "general { db \"db\", tag str \"x\" }",
+            title(),
+            "gnl|db|x my title",
+        ),
+        ("local str \"y\"", String::new(), "lcl|y"),
+        // The line that the ids were read from, where the Bioseq has it: an accession alone (no
+        // release, which `sp|` gives), a name with a bar, a PDB entry without a chain.
+        (
+            "swissprot { accession \"P12345\" }",
+            read_from(">P12345 my title"),
+            "P12345 my title",
+        ),
+        (
+            "local str \"Hsap|TP53\"",
+            read_from(">Hsap|TP53  my title"),
+            "Hsap|TP53  my title",
+        ),
+        (
+            "pdb { mol \"1ABC\" }",
+            read_from(">pdb|1ABC| my title"),
+            "pdb|1ABC| my title",
+        ),
+        // Ids that no line gives.
+        (
+            "swissprot { accession \"P12346\" }",
+            title(),
+            "sp|P12346| my title",
+        ),
+        ("pdb { mol \"2ABC\" }", title(), "pdb|2ABC|  my title"),
+        ("local str \"a b\"", title(), "lcl|a b my title"),
+        ("local str \"a|b\"", title(), "lcl|a|b my title"),
+        ("local str \"13\"", title(), "lcl|13 my title"),
+        ("local str \"s1:5-20\"", title(), "lcl|s1:5-20 my title"),
+        // A line whose title is not the Bioseq's.
+        (
+            "local str \"z\"",
+            format!("{}, title \"my title\"", defline(">z another title")),
+            "lcl|z my title",
+        ),
     ];
-    let bioseqs: Vec<(&str, &str)> = seqs.iter().map(|(ids, descr, _)| (*ids, *descr)).collect();
-    let text = subjects_text(&bioseqs, false).expect("the subjects");
-    let lines: Vec<String> = seqs
+    let bioseqs: Vec<(&str, String)> = seqs
         .iter()
-        .map(|(_, descr, shown)| {
-            let title = if descr.is_empty() { "" } else { " my title" };
-            format!(">{shown}{title}\nACGT\n")
-        })
+        .map(|(ids, descr, _)| (*ids, descr.clone()))
         .collect();
-    assert_eq!(text, lines.concat());
-    for believe in [false, true] {
-        let mut source = FastaInputSource::from_bytes(
-            text.as_bytes(),
-            ReaderConfig::subject("BLASTN", false, false).with_strategy_subjects(believe),
-        );
-        let records = read_all(&mut source, &mut |post| panic!("{post:?}")).expect("the records");
-        assert_eq!(records.len(), seqs.len());
-        for (record, (_, descr, shown)) in records.iter().zip(&seqs) {
-            let ids = record.believed().expect("the ids are read");
-            let mut line = Vec::new();
-            for id in &ids.ids {
-                if !matches!(line.last(), None | Some(b'|')) {
-                    line.push(b'|');
-                }
-                fasta(id, &mut line);
+    with_subjects(&bioseqs, |bioseqs| {
+        for parse_deflines in [false, true] {
+            let (text, ids) =
+                rendered_subjects(bioseqs, false, parse_deflines).expect("the subjects");
+            let lines: Vec<String> = seqs
+                .iter()
+                .map(|(_, _, line)| format!(">{line}\nACGT\n"))
+                .collect();
+            assert_eq!(String::from_utf8_lossy(&text), lines.concat());
+            let records = read_subjects(&text, ids, false).expect("the records");
+            assert_eq!(records.len(), seqs.len());
+            for ((record, bioseq), (_, _, line)) in records.iter().zip(bioseqs).zip(&seqs) {
+                let believed = record.believed().expect("the ids are read");
+                let own: Vec<ParsedSeqId> = Bioseq::of(*bioseq).ids().cloned().collect();
+                assert_eq!(believed.ids, own, "{line}");
+                assert_eq!(believed.titled, !parse_deflines, "{line}");
+                let title: &[u8] = if *line == "lcl|y" { b"" } else { b"my title" };
+                assert_eq!(record.title, title, "{line}");
             }
-            // An id read from an accession alone has no release; `CSeq_id::AsFastaString` does not
-            // show that.
-            let fasta = match shown.contains('|') {
-                true => (*shown).to_owned(),
-                false => format!("sp|{shown}|"),
-            };
-            assert_eq!(String::from_utf8_lossy(&line), fasta);
-            let release = ids.ids[0]
-                .textseq()
-                .and_then(|text| text.release.as_deref());
-            assert_eq!(release.is_some(), shown.starts_with("sp|"), "{shown}");
-            assert_eq!(ids.titled, !believe, "{shown}");
-            let title: &[u8] = if descr.is_empty() { b"" } else { b"my title" };
-            assert_eq!(record.title, title, "{shown}");
         }
-    }
+    });
 }
 
-/// The ids of a subject that the import refuses: what a definition line gives as another id. No
-/// file that NCBI BLAST+ or LOSAT wrote holds one.
+/// Each subject has the ids of its own place, and the records between them that have only the
+/// reader's `Subject_N` (NCBI's export of a first word with a range), or no letters, move none.
 #[test]
-fn a_strategys_subject_of_an_id_that_a_line_does_not_give_is_refused() {
-    for (id, shown) in [
-        ("local str \"a b\"", "lcl|a b"),
-        ("local str \"a|b\"", "lcl|a|b"),
-        ("local str \"12\"", "lcl|12"),
-        ("local str \"s1:5-20\"", "lcl|s1:5-20"),
+fn a_strategys_subjects_keep_the_ids_of_their_places() {
+    let seqs = [
+        ("local str \"Subject_1\"", "title \"one\"".to_string()),
+        ("local str \"x\"", "title \"two\"".to_string()),
+        ("local str \"Subject_3\"", "EMPTY".to_string()),
+        ("local str \"e\"", "title \"four\"EMPTY".to_string()),
+        ("local str \"Subject_5\"", "title \"five\"".to_string()),
+        ("local str \"y\"", String::new()),
+        ("local str \"Subject_7\"", "title \"seven\"".to_string()),
+    ];
+    let shown = [
+        "Subject_1",
+        "x",
+        "Subject_3",
+        "e",
+        "Subject_5",
+        "y",
+        "Subject_7",
+    ];
+    let titles = ["one", "two", "", "four", "five", "", "seven"];
+    with_subjects(&seqs, |bioseqs| {
+        for parse_deflines in [false, true] {
+            let (text, ids) =
+                rendered_subjects(bioseqs, false, parse_deflines).expect("the subjects");
+            let records = read_subjects(&text, ids, false).expect("the records");
+            let read: Vec<&str> = records.iter().map(|record| &record.local_id[..]).collect();
+            assert_eq!(read, shown);
+            for (at, record) in records.iter().enumerate() {
+                assert_eq!(record.title, titles[at].as_bytes(), "{at}");
+                assert_eq!(record.sequence.is_empty(), at == 2 || at == 3, "{at}");
+                // A generated id is shown as that of any record read without the option.
+                assert_eq!(
+                    record.believed().is_some(),
+                    parse_deflines || !shown[at].starts_with("Subject_"),
+                    "{at}"
+                );
+            }
+        }
+    });
+}
+
+/// Two subjects of one id are refused, as in a run with `-subject` and `-parse_deflines`, also one
+/// whose id is the `Subject_N` of another's place; the words name the option only where the import
+/// has it.
+#[test]
+fn two_subjects_of_a_strategy_with_one_id_are_refused() {
+    let refused = |ids: [&str; 2], parse_deflines: bool| {
+        let seqs = ids.map(|id| (id, String::new()));
+        with_subjects(&seqs, |bioseqs| {
+            let (text, ids) =
+                rendered_subjects(bioseqs, false, parse_deflines).expect("the subjects");
+            read_subjects(&text, ids, false).map(|records| records.len())
+        })
+    };
+    for (ids, id) in [
+        (["local str \"a\"", "local str \"a\""], "lcl|a"),
+        (
+            ["local str \"Subject_2\"", "local str \"Subject_2\""],
+            "lcl|Subject_2",
+        ),
     ] {
-        assert_eq!(
-            subjects_text(&[(id, "")], false),
-            Err(format!(
-                "a subject Bioseq of the Seq-id {shown}, which a FASTA definition line gives as another id,"
-            )),
-            "{id}"
-        );
+        for (parse_deflines, origin) in [(false, ""), (true, " under -parse_deflines")] {
+            let error = refused(ids, parse_deflines).expect_err("two records of one id");
+            let start = format!("two subject records have the Seq-id {id}{origin} (");
+            assert!(error.starts_with(&start), "{error}");
+        }
+    }
+    assert_eq!(
+        refused(["local str \"a\"", "local str \"b\""], false),
+        Ok(2)
+    );
+}
+
+/// A title with a byte outside ASCII, which NCBI's ASN.1 reader makes `#` while the `DefLine` holds
+/// its escape: the title is the Bioseq's with its `>` (review 1 S1 of PR #2767: `CFastaOstream`'s
+/// `_` stood there).
+#[test]
+fn a_strategys_title_that_its_line_does_not_give_keeps_its_angle_bracket() {
+    let descr = |line: &str, title: &str| format!("{}, title \"{title}\"", defline(line));
+    let seqs = [
+        (
+            "local str \"Subject_1\"",
+            descr(r">sn1 Prot\351ine A->B x", "sn1 Prot#ine A->B x"),
+        ),
+        (
+            "local str \"own\"",
+            descr(r">own Prot\351ine A->B x", "Prot#ine A->B x"),
+        ),
+    ];
+    with_subjects(&seqs, |bioseqs| {
+        for (parse_deflines, lines) in [
+            (
+                false,
+                ">sn1 Prot#ine A->B x\nACGT\n>lcl|own Prot#ine A->B x\nACGT\n",
+            ),
+            (
+                true,
+                ">lcl|Subject_1 sn1 Prot#ine A->B x\nACGT\n>lcl|own Prot#ine A->B x\nACGT\n",
+            ),
+        ] {
+            let (text, ids) =
+                rendered_subjects(bioseqs, false, parse_deflines).expect("the subjects");
+            assert_eq!(String::from_utf8_lossy(&text), lines);
+            let records = read_subjects(&text, ids, false).expect("the records");
+            assert_eq!(records[0].title, b"sn1 Prot#ine A->B x");
+            assert_eq!(records[1].title, b"Prot#ine A->B x");
+        }
+    });
+}
+
+/// Every first word that a run with `-subject` and `-parse_deflines` reads comes back: the Bioseq
+/// that the run exports gives the import the same ids and title (review 1 B2 of PR #2767: of 2,384
+/// such words 227 were refused). The text alone, which LOSAT Web gives back as `-subject`, gives
+/// them too with `-parse_deflines` (docs/web/abi_v2.md).
+#[test]
+fn every_first_word_that_the_reader_takes_comes_back_from_a_strategy() {
+    use crate::report::archive::requests::RequestRecord;
+    let tags = [
+        "lcl", "gb", "emb", "dbj", "ref", "sp", "tr", "pdb", "gnl", "gi", "pir", "prf", "pat",
+        "pgp", "tpg", "tpe", "tpd", "gpp", "nat", "bbs", "bbm", "GB", "Sp", "foo",
+    ];
+    let parts = [
+        "AB000001.1",
+        "AB000001",
+        "NP_000001.1",
+        "P12345",
+        "P12345.2",
+        "1ABC",
+        "1ABC_A",
+        "1abc_a",
+        "1ABC_AB",
+        "A",
+        "a",
+        "AA",
+        "",
+        "x",
+        "12",
+        "0012",
+        "0",
+        "-3",
+        "US",
+        "RE33188",
+        "A0A024R161",
+        "AAAA01000001.1",
+        "sample-1",
+        "TRINITY_DN1_c0_g1_i1",
+        "a,b",
+        "a;b",
+        "a:b",
+        "a=b",
+        "ENSP00000269305.4",
+        "AT1G01010.1",
+        "contig(1)",
+        "x'",
+        "1e5",
+        "9999999999999",
+        "1QLP:A",
+        "CAA12345.1",
+        "Hsap",
+        "TP53",
+        "s1:5-20",
+        "s1:c20-5",
+    ];
+    let mut words: Vec<String> = parts.map(str::to_string).to_vec();
+    for first in tags.iter().chain(&parts) {
+        for second in parts {
+            words.push(format!("{first}|{second}"));
+            words.push(format!("{first}|{second}|"));
+            for third in ["A", "x", "12", "P12345", "NAME_X", "1ABC", ""] {
+                words.push(format!("{first}|{second}|{third}"));
+            }
+        }
+    }
+    words.extend(
+        [
+            "gi|12|gb|AB000001.1|",
+            "gi|12|sp|P12345|N",
+            "sp|P12345|N|x",
+            "a|b|c|d|e",
+        ]
+        .map(str::to_string),
+    );
+    for (protein, program, letters) in [(false, "BLASTN", "ACGT"), (true, "BLASTP", "MKLV")] {
+        let direct = |text: &[u8]| {
+            let config = ReaderConfig::subject(program, protein, false)
+                .with_parse_deflines(true)
+                .with_defline(true);
+            read_all(&mut FastaInputSource::from_bytes(text, config), &mut |_| {
+                Ok(())
+            })
+        };
+        let mut taken = 0;
+        for word in words.iter().filter(|word| !word.is_empty()) {
+            let fasta = format!(">{word} my title\n{letters}\n");
+            let Ok(records) = direct(fasta.as_bytes()) else {
+                continue;
+            };
+            taken += 1;
+            let record = &records[0];
+            let read = |record: &FastaRecord| {
+                let ids = record.believed().expect("the ids are read").ids.clone();
+                (ids, record.title.clone())
+            };
+            let mut text = b"Bioseq ::= ".to_vec();
+            let mut enc = crate::report::serial::asn_text::AsnTextEncoder::new(&mut text);
+            crate::report::archive::bioseq::write_bioseq(&mut enc, &record.bioseq(protein));
+            assert_eq!(enc.error(), None);
+            let (value, _) = read_document(&text, named::BIOSEQ, Names::STRATEGY);
+            let value = value.unwrap_or_else(|error| panic!("{word}: {error:?}"));
+            let bioseqs = [V::new(named::BIOSEQ, &value)];
+            for parse_deflines in [false, true] {
+                let (text, ids) = rendered_subjects(&bioseqs, protein, parse_deflines)
+                    .unwrap_or_else(|error| panic!("{word}: {error:?}"));
+                let generated = ids.is_none();
+                let imported = read_subjects(&text, ids, protein)
+                    .unwrap_or_else(|error| panic!("{word}: {error}"));
+                if generated {
+                    // A word with a range: the id is `Subject_1`, and the reader gives it.
+                    assert_eq!(imported[0].local_id, record.local_id, "{word}");
+                    assert_eq!(imported[0].title, record.title, "{word}");
+                    continue;
+                }
+                assert_eq!(read(&imported[0]), read(record), "{word}");
+                let again = direct(&text).unwrap_or_else(|error| panic!("{word}: {error}"));
+                assert_eq!(read(&again[0]), read(record), "{word}");
+            }
+        }
+        assert!(taken > 4000, "{program}: {taken} of {} words", words.len());
     }
 }

@@ -1,8 +1,8 @@
 //! The parts of a search's results, one per search call of the engine: the whole search, or with
-//! psiblast's rounds one part per round of each query (`FormatObserver::round_begin`), and in
-//! deltablast's round 1 against several `-subject` records one per record. Each part has its own
-//! hit list, HSP numbers, statistics and database ranks; this is where `run_collect` and
-//! `run_batches` turn them into the records of the whole search.
+//! psiblast's or deltablast's rounds one part per round of each query
+//! (`FormatObserver::round_begin`), and in deltablast's round 1 against several `-subject` records
+//! one per record. Each part has its own hit list, HSP numbers, statistics and database ranks; this
+//! is where `run_collect` and `run_batches` turn them into the records of the whole search.
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:250-285 (cited at
 //! `local_blast::FormatObserver::round_begin`: each round's `CSearchResultSet`, formatted with its

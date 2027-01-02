@@ -1232,11 +1232,12 @@ impl SearchPath {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1807
-// `keep_quote` is false for a `DBLIST` and for the names the reader opens
-// (seqdbalias.cpp:85-88), true for the names of the reports (`report_names`).
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1019-1020
+// `keep_quote` is false for a `DBLIST`, for the names the reader opens (seqdbalias.cpp:85-88) and
+// for makeblastdb's `-in`, true for the names of the reports (`report_names`).
 // With `keep_quote`, the closing quote stays in the name and NCBI's step of `i` also
 // skips the character after it (`"a"b` gives `"a"` alone).
-fn split_quoted(dbname: &[u8], keep_quote: bool) -> Vec<&[u8]> {
+pub(crate) fn split_quoted(dbname: &[u8], keep_quote: bool) -> Vec<&[u8]> {
     let mut dbs = Vec::new();
     let mut quoted = false;
     let mut begin = 0;
@@ -5230,11 +5231,6 @@ pub(super) fn info_volumes(
     vols.sort_by(|a, b| volume_order(a, b));
     vols.dedup();
     Ok(vols)
-}
-
-#[cfg(test)]
-pub(super) fn test_split_quoted(dbname: &[u8], keep_quote: bool) -> Vec<&[u8]> {
-    split_quoted(dbname, keep_quote)
 }
 
 #[cfg(test)]

@@ -179,6 +179,9 @@ pub struct PsiblastArgs {
     /// `BlastpArgs::first_query_ordinal`: the number of the first query of the records of a call
     /// that starts there (`api::run_batches`). 0 on the command line.
     pub first_query_ordinal: usize,
+    /// `BlastpArgs::one_query_batch`: whether these records are one query batch of a run
+    /// (`api::run_batches`). No argument of the command line sets this.
+    pub(crate) one_query_batch: bool,
     /// Single-batch scope hand-off from `api::run_batches` (`query_batch::BatchScope`): either
     /// LOSAT's refusal of a record whose id matches a query of an earlier call
     /// (`BatchScope::Refusal`, stopping the batch in the command line's form; line WQA D10 round 5,
@@ -268,6 +271,7 @@ impl PsiblastArgs {
             phi_pattern: args.given_option("phi_pattern")?,
             phi_pattern_bytes: None,
             first_query_ordinal: Default::default(),
+            one_query_batch: Default::default(),
             batch_scope: Default::default(),
             pssm_versions: Default::default(),
             pssm_check: Default::default(),
@@ -368,9 +372,9 @@ impl PsiblastArgs {
             db_handler_writes: Default::default(),
             inclusion_ethresh: Some(self.inclusion_ethresh),
             first_query_ordinal: self.first_query_ordinal,
-            // psiblast's calls note no loads: their titles are read as `TitleReads::Reports`
-            // (`TitleReads::of_outfmts`).
-            one_query_batch: false,
+            // psiblast's calls note no loads in either case: their titles are read as
+            // `TitleReads::Reports` (`TitleReads::of_outfmts`).
+            one_query_batch: self.one_query_batch,
             batch_scope: self.batch_scope.clone(),
             psiblast_pssm: Some(crate::algorithm::psiblast::pssm::PsiblastPssmOptions {
                 save_pssm_after_last_round: self.save_pssm_after_last_round,

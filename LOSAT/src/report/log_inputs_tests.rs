@@ -197,6 +197,34 @@ fn collects_search_and_tool_inputs() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:891
+// NCBI trims the value of `-mask_data` and splits it at the commas: a space beside a comma is part of
+// a file's name.
+#[test]
+fn mask_data_names_keep_the_spaces_beside_a_comma() {
+    let dir = fresh_dir("mask-names");
+    let path = |name: &str| dir.join(name).display().to_string();
+    // Windows drops a space at the end of a file's name.
+    let first = if cfg!(unix) { "m1 " } else { "m1" };
+    for name in [first, "m2"] {
+        std::fs::write(dir.join(name), b"x").unwrap();
+    }
+    let refused = |mask_data: String, log: &str| {
+        let words: Vec<OsString> = ["-in", "a.fa", "-dbtype", "nucl", "-mask_data", &mask_data]
+            .map(OsString::from)
+            .to_vec();
+        let start = ApplicationStart::of_process("makeblastdb", &words);
+        let log = dir.join(log);
+        check_disk_logfile("makeblastdb", &words, &start, Some(log.as_os_str())).is_err()
+    };
+    let both = format!("  {},{}  ", path(first), path("m2"));
+    assert!(refused(both.clone(), first), "the first name");
+    assert!(refused(both, "m2"), "the value is trimmed");
+    let spaced = format!("{}, {}", path(first), path("m2"));
+    assert!(!refused(spaced, "m2"), "` ..m2` is another file");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn blastn_start(words: &[OsString]) -> ApplicationStart {
     ApplicationStart::of_process("blastn", words)
 }

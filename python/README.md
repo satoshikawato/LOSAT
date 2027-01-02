@@ -46,13 +46,13 @@ For development, `maturin develop` builds the extension into the active virtual 
 
 ## Programs
 
-`pylosat.PROGRAMS` names the search programs: `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`, `rpsblast` and `rpstblastn`. The tools `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`, `blast_formatter` and `rpsbproc` are functions of their own (below). `deltablast` and `cleanup-blastdb-volumes.py` run only on the command line.
+`pylosat.PROGRAMS` names all nine search programs: `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`, `deltablast`, `rpsblast` and `rpstblastn`. The tools `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`, `blast_formatter` and `rpsbproc` are functions of their own (below). `cleanup-blastdb-volumes.py` runs only on the command line.
 
 ## Options
 
 `Search` takes the program and the command line's options, each as a keyword without its dash: `evalue=1e-5` is `-evalue 1e-5`, and `ungapped=True` is `-ungapped`. `pylosat.describe("blastn")` lists them from the engine's own table, and the type stubs list them by program. `Search.from_argv("blastn", ["-evalue", "1e-5"])` takes the words themselves. An unknown keyword, or a value of the wrong Python type, raises `TypeError`; the command line's argument reader (NCBI's) checks the rest, so an option means, and fails, as it does there (`ArgumentError`, with the command line's own error text).
 
-`-query`, `-subject`, `-db`, `-in_pssm`, `-in_msa`, `-phi_pattern`, `-out` and `-outfmt` are not options here: the inputs and the formats are arguments of `run` (psiblast's pattern file as `phi_pattern=`, its bytes or its path; `hsp.occurrence`, the `occurrence` column, is the pattern occurrence of an HSP of the PHI-BLAST round). psiblast runs its rounds (`num_iterations`) as on the command line, and its `-out_pssm` and `-out_ascii_pssm` (with `-save_pssm_after_last_round` and `-save_each_pssm`) write the command line's PSSM files under their names.
+`-query`, `-subject`, `-db`, `-in_pssm`, `-in_msa`, `-phi_pattern`, `-out` and `-outfmt` are not options here: the inputs and the formats are arguments of `run` (psiblast's pattern file as `phi_pattern=`, its bytes or its path; `hsp.occurrence`, the `occurrence` column, is the pattern occurrence of an HSP of the PHI-BLAST round). psiblast and deltablast run their rounds (`num_iterations`) as on the command line, and their `-out_pssm` and `-out_ascii_pssm` (with `-save_pssm_after_last_round` and `-save_each_pssm`) write the command line's PSSM files under their names. deltablast takes its domain database as `rpsdb=` on `Search` (default `cdd_delta`), as on the command line.
 
 ## Inputs
 
@@ -91,7 +91,7 @@ The numbers are the engine's, not rounded. Text to show comes from a report: `re
 
 `hsps[i]` is an `Hsp` with the field names of LOSAT's Rust API (`bit_score`, `e_value`, `q_start`). Its coordinates are 1-based, as in the reports; `query_range` and `subject_range` are 0-based slices on the record's plus strand. `outcome.query_stats[q]` holds the statistics of query `q` (`eff_space`, `hsp_len`, `lambda_`, `kappa`, `entropy`). `outcome.query_messages` holds the search messages of the queries (`QueryMessage`: `q_idx`, `round`, `severity`, `text`), whichever formats are asked for; `outcome.messages_of(query)` gives those of one query or round. Where a query was not searched (its `query_stats` entry is `None`), its message says why, if there is one. `outcome.queries()` groups the rows by query, and `QueryHits.subjects()` groups consecutive rows by subject and round (with `phi_pattern`, also by pattern occurrence). Everything that a search returns can be pickled, so a process pool can return it.
 
-psiblast's rounds of each query follow one another in the table, round 1 first: `hsp.round` (the `round` column) is the round that found the HSP, 1 in the other searches. `outcome.rounds[q]` holds the statistics of each round of query `q` and whether its rounds converged (`Search has CONVERGED!`), and `QueryHits.rounds()` gives each round's HSPs with its statistics.
+In psiblast and deltablast, each query's rounds follow one another in the table, round 1 first: `hsp.round` (the `round` column) is the round that found the HSP, 1 in the other searches. `outcome.rounds[q]` holds the statistics of each round of query `q` and whether its rounds converged (`Search has CONVERGED!`), and `QueryHits.rounds()` gives each round's HSPs with its statistics. In deltablast, domain hits from `show_domain_hits=True` (with a `Database` only) are in the reports only, not in `outcome.hsps`, `outcome.query_stats` or `outcome.rounds`.
 
 ## Files
 
@@ -138,7 +138,9 @@ for evalue in (1e-5, 1e-20):
 
 ## Searching one database many times
 
-Open a database once with `search.open_session(pylosat.Database("db"))` to search other queries across calls without opening it again (a session takes a `Database`, not subject records). Its `run`, `run_to_file`, `run_into` and `batches` take the arguments of `Search` without the subject and give the same results and errors; `close()` or the end of the `with` block closes the database. A session helps when the next query depends on the last result; when all queries are known at the start, one call with all of them is faster, and much faster for short queries.
+Open a database once with `search.open_session(pylosat.Database("db"))` to search other queries across calls without opening it again (a session takes a `Database`, not subject records). Its `run`, `run_to_file`, `run_into` and `batches` take the arguments of `Search` without the subject and give the same results and errors; `close()` or the end of the `with` block closes the database. In deltablast, a session also keeps its domain database (`rpsdb`) open between calls and opens it again when its files change; a missing `rpsdb` shows in the first call, not in `open_session`.
+
+A session helps when the next query depends on the last result; when all queries are known at the start, one call with all of them is faster, and much faster for short queries. In deltablast with `num_iterations=0`, only the first query of each batch (up to 10,000 letters) goes on after round 1, so there one call is not the same as one call per query.
 
 ```python
 seen = set()
@@ -153,6 +155,8 @@ with search.open_session(pylosat.Database("db")) as session:
         seq = hit.subject_aligned.replace("-", "")
         query = pylosat.Sequences.from_pairs([(hit.subject_id, seq)])
 ```
+
+The runnable notebook [repeated_searches.ipynb](https://github.com/satoshikawato/LOSAT/blob/main/python/examples/repeated_searches.ipynb) compares NCBI BLAST+'s `blastp`, the `losat` command, `Search.run`, a `Session`, and one call with all queries on independent and stepwise protein searches.
 
 ## Tools
 

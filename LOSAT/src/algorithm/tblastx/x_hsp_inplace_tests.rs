@@ -38,6 +38,7 @@ fn reference_linking(
     subject_frame_bases: &[i32],
     length_adj_per_context: &[i64],
     eff_searchsp_per_context: &[i64],
+    log_k_by_ctx: &[f64],
     allow_parallel: bool,
 ) -> Vec<UngappedHit> {
     let n = hits.len();
@@ -50,6 +51,7 @@ fn reference_linking(
         subject_frame_bases,
         length_adj_per_context,
         eff_searchsp_per_context,
+        log_k_by_ctx,
         allow_parallel,
     );
     let linking_left = LINKING_REFERENCE_CALL.with(|flag| flag.replace(false));
@@ -317,6 +319,12 @@ fn two_query_contexts() -> (KarlinParams, Vec<QueryContext>) {
     (params, all)
 }
 
+/// `ln K` of each context of `two_query_contexts`.
+fn two_query_log_k() -> Vec<f64> {
+    let (_, _, log_k) = fast_test_contexts();
+    [&log_k[..], &log_k[..]].concat()
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:414-419,483-486,990-994
 // The whole linking call: this path against `apply_sum_stats_even_gap_linking_with_parallel`
 // on random HSP lists of one and two queries (up to eight groups, chains, comparator-equal
@@ -375,6 +383,7 @@ fn linking_in_place_equals_the_reference_call() {
                 &[0; 6],
                 &[49; 12],
                 &[9_372_428_362; 12],
+                &two_query_log_k(),
                 allow_parallel,
             );
             let actual = link_in_place(
@@ -385,6 +394,7 @@ fn linking_in_place_equals_the_reference_call() {
                 &[0; 6],
                 &[49; 12],
                 &[9_372_428_362; 12],
+                &two_query_log_k(),
                 allow_parallel,
                 rev_compare_hsps_tbx,
                 x_link_slices::link_modes,
@@ -402,8 +412,7 @@ fn linking_in_place_equals_the_reference_call() {
             rev_compare_hsps_tbx,
             x_link_sort::Site::First(false),
         );
-        most_groups =
-            most_groups.max(group_starts(&sorted).len() + usize::from(!sorted.is_empty()));
+        most_groups = most_groups.max(sorted.chunk_by(same_group).count());
     }
     if cases >= 400 {
         // The lists must exercise chains and every group of two queries.
@@ -445,6 +454,7 @@ fn one_hit_linking(
         &[0; 6],
         &[49; 12],
         &[9_372_428_362; 12],
+        &two_query_log_k(),
         parallel,
     )
 }
@@ -463,6 +473,7 @@ fn default_linking(
         &[0; 6],
         &[49; 12],
         &[9_372_428_362; 12],
+        &two_query_log_k(),
         parallel,
         rev_compare_hsps_tbx,
         x_link_slices::link_modes,
@@ -535,6 +546,7 @@ fn int4_linking_of_positive_lists_is_link_in_place() {
                 &[0; 6],
                 &[49; 12],
                 &[9_372_428_362; 12],
+                &two_query_log_k(),
                 parallel,
             );
             assert_same_list(&label, &actual, &expected);

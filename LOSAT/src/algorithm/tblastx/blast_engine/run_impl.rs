@@ -1963,13 +1963,14 @@ fn make_formatter(
     // running a TBLASTX strategy, reads its sizes after the prolog, before the queries (`None`:
     // `search_after_formatter`, `blastn_app_batch_sizes`). The library's batch is one batch
     // (`one_query_batch`), sized by the library as the application's loop sizes it.
-    let batch_size = if args.one_query_batch {
-        Some(i32::MAX as u32)
-    } else {
-        args.app()
-            .fixed_query_batch_size()
-            .map(crate::blastinput::app::query_batch_size)
-            .transpose()?
+    let batch_size = args
+        .app()
+        .fixed_query_batch_size()
+        .map(crate::blastinput::app::query_batch_size)
+        .transpose()?;
+    let batch_size = match args.one_query_batch {
+        true => Some(crate::blastinput::app::ONE_QUERY_BATCH),
+        false => batch_size,
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:129-136
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:773-789
@@ -6081,14 +6082,15 @@ fn search_query_batch<S: TbxScore>(
     // application).
     let x_read_failure =
         crate::algorithm::tblastx::subjects::XReadFailure::named(args.app().name());
-    // The average subject length check, then the cutoffs, length adjustments and search spaces of
-    // every context, the queries' report statistics and the smallest-Lambda block of the linking
-    // cutoffs (`context_cutoffs::context_cutoffs`).
+    // The average subject length check, then the cutoffs, length adjustments, search spaces and
+    // `ln K` of every context, the queries' report statistics and the smallest-Lambda block of the
+    // linking cutoffs (`context_cutoffs::context_cutoffs`).
     let context_cutoffs::ContextCutoffs {
         cutoff_scores,
         cutoff_score_min,
         length_adj_per_context,
         eff_searchsp_per_context,
+        log_k_by_ctx,
         query_stats,
         linking_params_for_cutoff,
         option_spaces,
@@ -6532,6 +6534,7 @@ fn search_query_batch<S: TbxScore>(
             subject_frame_bases: &subject_frame_bases,
             length_adj_per_context: statistics.length_adj_per_context,
             eff_searchsp_per_context: statistics.eff_searchsp_per_context,
+            log_k_by_ctx: &log_k_by_ctx,
             x_link_on_pool,
         };
         let stage_args = subject_link::SubjectStageArgs {

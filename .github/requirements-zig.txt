@@ -1,6 +1,6 @@
-# What links the release's Linux files (release-candidate.yml), every wheel with its sha256: PyPI accepts more files for a
-# published version, so a version alone does not fix the bytes. ziglang's version is ZIG_VERSION of
-# scripts/third_party_licenses.py and both are `build_tools` of docs/release/v<version>_rc_contract.json.
+# What links the release's Linux files (release-candidate.yml; python-wheels.yml uses its ziglang), every wheel with its
+# sha256: PyPI accepts more files for a published version, so a version alone does not fix the bytes. ziglang's version is
+# ZIG_VERSION of scripts/third_party_licenses.py and both are `build_tools` of docs/release/v<version>_rc_contract.json.
 #   python3 -m pip install --require-hashes --only-binary=:all: -r .github/requirements-zig.txt
 # Per package: the wheel for x86-64, then the one for aarch64.
 cargo-zigbuild==0.25.1 \

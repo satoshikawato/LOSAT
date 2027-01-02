@@ -33,11 +33,8 @@ pub(super) struct ScanInputs<'a, S> {
     pub(super) lookup: &'a BlastAaLookupTable,
     pub(super) window: i32,
     pub(super) subjects: Subjects<'a>,
-    pub(super) scan_debug_range: Option<(i32, i32)>,
-    pub(super) extension_debug_enabled: bool,
-    pub(super) diag_enabled: bool,
-    pub(super) debug_hsp_saving: bool,
-    pub(super) x_soft_subjects: bool,
+    /// `batch_setup::BatchLookup::reference_loop`.
+    pub(super) reference_loop: bool,
     pub(super) use_serial_scan_chunks: bool,
     pub(super) use_parallel_chunks: bool,
     pub(super) use_parallel: bool,
@@ -82,11 +79,7 @@ pub(super) fn scan_tables<'b, S: TbxScore>(
         lookup,
         window,
         subjects,
-        scan_debug_range,
-        extension_debug_enabled,
-        diag_enabled,
-        debug_hsp_saving,
-        x_soft_subjects,
+        reference_loop,
         use_serial_scan_chunks,
         use_parallel_chunks,
         use_parallel,
@@ -156,15 +149,7 @@ pub(super) fn scan_tables<'b, S: TbxScore>(
             query_length,
             diag_array_size,
             subjects,
-            reference_loop: trace_hsp_target().is_some()
-                || scan_debug_range.is_some()
-                || extension_debug_enabled
-                || diag_enabled
-                || debug_hsp_saving
-                || x_soft_subjects
-                // The one-hit word finder (`-window_size 0` or less) runs in the reference frame
-                // loop only (`scan_chunk_one_hit`).
-                || window <= 0,
+            reference_loop,
             chunk_switches: use_serial_scan_chunks || use_parallel_chunks,
             // PAIRLUT: the groups built at dispatch point 0.
             lut: x_pair_lut_batch,

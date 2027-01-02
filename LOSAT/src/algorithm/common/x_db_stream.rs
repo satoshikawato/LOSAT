@@ -232,6 +232,8 @@ pub(crate) struct XDbStream<'a> {
     /// `ResolvedMask::check_losat_limits` when the database contains overlapping masks (`None`
     /// when no walk ran).
     hard_starts: Option<HardStarts>,
+    /// Whether the masks let every chunk's scan ascend (`with_ascending_scans`).
+    ascending_scans: bool,
     /// With `-db_hard_mask`, the sequences as the stages after the preliminary one read them
     /// (`read_stage`), by ordinal id, while something holds them.
     masked_stores: XSharedReads<PackedNucleotide>,
@@ -283,6 +285,7 @@ impl<'a> XDbStream<'a> {
             mask: None,
             lead_starts: OnceLock::new(),
             hard_starts: None,
+            ascending_scans: false,
             masked_stores: XSharedReads::new(),
             #[cfg(any(feature = "parallel", test))]
             cuts: Mutex::new(Vec::new()),
@@ -325,6 +328,19 @@ impl<'a> XDbStream<'a> {
     pub(crate) fn with_hard_starts(mut self, hard_starts: Option<HardStarts>) -> Self {
         self.hard_starts = hard_starts;
         self
+    }
+
+    /// The stream with `ascending`: `ResolvedMask::translated_scans_ascend` of its masking, for the
+    /// program whose search asks (`ascending_scans`, TBLASTX).
+    pub(crate) fn with_ascending_scans(mut self, ascending: bool) -> Self {
+        self.ascending_scans = ascending;
+        self
+    }
+
+    /// Whether the scan of every chunk of this masked search ascends and no sequence has a start of
+    /// its own (`with_ascending_scans`; false where the program did not say).
+    pub(crate) fn ascending_scans(&self) -> bool {
+        self.ascending_scans
     }
 
     /// The `-db_hard_mask` diagonal-table start for sequence `ordinal`, if this sequence runs in

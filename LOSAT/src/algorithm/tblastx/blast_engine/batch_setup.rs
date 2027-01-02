@@ -285,8 +285,9 @@ pub(super) struct LookupInputs<'a, S> {
 
 /// The batch's lookup table and contexts, which `search_query_batch` reads under the same names.
 pub(super) struct BatchLookup {
-    /// `-lcase_masking` with a lower-case letter in a subject.
-    pub(super) x_soft_subjects: bool,
+    /// Whether the reference frame loop has to search the batch (`only_the_frame_loop`), for
+    /// `prepare` (dispatch point 1).
+    pub(super) reference_loop: bool,
     /// PAIRLUT: the groups built at dispatch point 0, for `prepare` (dispatch point 1).
     pub(super) x_pair_lut_batch: Option<x_pair_par::XLutBatch>,
     pub(super) x_pair_lut_is_stub: bool,
@@ -295,6 +296,31 @@ pub(super) struct BatchLookup {
     pub(super) t_build_lookup: Duration,
     /// One X-dropoff per context of `contexts`.
     pub(super) x_dropoff_per_context: Vec<i32>,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:200-236 (`BlastAaWordFinder`: the
+// one-hit word finder without a window), c++/src/algo/blast/core/blast_engine.c:221-311 (the
+// chunks and scan ranges of a masked subject) and c++/src/algo/blast/core/blast_aalookup.c:503-509
+// (the words of the neighbourhood, which holds the letter 0 at a threshold below every score)
+/// Whether only the reference frame loop can search the batch (`x_pair_par::XGates::reference_loop`):
+/// - a trace, debug or diagnostics switch is on;
+/// - the word finder is the one-hit one (`-window_size 0` or less, `scan_chunk_one_hit`);
+/// - the masks of the `-db` give scans that go back, or sequences with a diagonal table of their
+///   own (`ResolvedMask::translated_scans_ascend`);
+/// - the subjects can be masked and the lookup `threshold` is below 0 (an option value beyond
+///   `Int4`): every word is then a hit, also the one on the sentinel after a frame, where a soft
+///   range can end (`core::subject_split::clip_to_residues`), which the units do not scan.
+fn only_the_frame_loop<S>(inputs: &LookupInputs<'_, S>, threshold: i32) -> bool {
+    let db_masked = matches!(inputs.subjects, Subjects::Stream(stream) if stream.mask().is_some());
+    trace_hsp_target().is_some()
+        || inputs.scan_debug_range.is_some()
+        || inputs.extension_debug_enabled
+        || inputs.diag_enabled
+        || inputs.debug_hsp_saving
+        || inputs.window <= 0
+        || (db_masked
+            && !matches!(inputs.subjects, Subjects::Stream(stream) if stream.ascending_scans()))
+        || ((db_masked || inputs.args.lcase_masking) && threshold < 0)
 }
 
 /// The batch's lookup table (or PAIRLUT's stub with its unit tables), the contexts of the queries'
@@ -310,15 +336,12 @@ pub(super) fn batch_lookup<S: TbxScore>(inputs: &LookupInputs<'_, S>) -> BatchLo
         subjects,
         query_frames,
         window,
-        scan_debug_range,
-        extension_debug_enabled,
-        diag_enabled,
-        debug_hsp_saving,
         requested_parallel,
         use_serial_scan_chunks,
         parallel_pool,
         sc,
         ungapped_params_for_xdrop,
+        ..
     } = inputs;
     let t_phase_build_lookup = Instant::now();
     // Note: karlin_params argument is now unused - computed per context in build_ncbi_lookup()
@@ -328,17 +351,8 @@ pub(super) fn batch_lookup<S: TbxScore>(inputs: &LookupInputs<'_, S>) -> BatchLo
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:454-456 (exact match indexing before neighbor expansion)
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:245
     // The x86-64 conversion: `INT_MIN` for a threshold beyond `Int4` (every word).
-    //
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:813-826
-    // `-lcase_masking` with a lower-case letter in a subject: only the reference frame loop scans
-    // ranges (`x_soft_subject_calls`), so the batch takes it as a debugging run does. A `-db`
-    // subject has no case.
-    // A masked `-db` search (`-db_soft_mask`, `-db_hard_mask`; series NP, M4b PR 2) takes it too:
-    // every subject's frames have their own ranges or chunks (`x_db_mask_calls`).
-    let x_soft_subjects = (args.lcase_masking
-        && matches!(subjects, Subjects::Fasta(records)
-            if records.iter().any(|record| record.seq().iter().any(u8::is_ascii_lowercase))))
-        || matches!(subjects, Subjects::Stream(stream) if stream.mask().is_some());
+    let threshold = crate::core::blast_util::ncbi_int4_from_double(args.word_threshold());
+    let reference_loop = only_the_frame_loop(inputs, threshold);
     // EXPERIMENT (PAIRLUT, graduated on 2026-10-22), dispatch point 0 (per batch, at the
     // lookup build): when PAIRPAR will run the seed stage of every subject of this batch
     // as units, the units' tables (one per query-context group) are built directly from the
@@ -354,18 +368,10 @@ pub(super) fn batch_lookup<S: TbxScore>(inputs: &LookupInputs<'_, S>) -> BatchLo
     let mut x_pair_lut_batch = {
         x_pair_par::lut_build(x_pair_par::XLutEarly {
             query_frames,
-            threshold: crate::core::blast_util::ncbi_int4_from_double(args.word_threshold()),
+            threshold,
             window,
             subjects,
-            reference_loop: trace_hsp_target().is_some()
-                || scan_debug_range.is_some()
-                || extension_debug_enabled
-                || diag_enabled
-                || debug_hsp_saving
-                || x_soft_subjects
-                // The one-hit word finder (`-window_size 0` or less) runs in the reference frame
-                // loop only (`scan_chunk_one_hit`).
-                || window <= 0,
+            reference_loop,
             requested_parallel,
             use_serial_scan_chunks,
             pool: parallel_pool,
@@ -397,7 +403,7 @@ pub(super) fn batch_lookup<S: TbxScore>(inputs: &LookupInputs<'_, S>) -> BatchLo
             // matrix or word size than BLOSUM62's 3 letters: TBLASTN's builders; item X2e of line RG).
             let (lookup, mut contexts) = crate::algorithm::tblastx::lookup::x_tbx_build_ncbi_lookup(
                 query_frames,
-                crate::core::blast_util::ncbi_int4_from_double(args.word_threshold()),
+                threshold,
                 &ungapped_params_for_xdrop, // Used for x_dropoff calculation only
                 true,
                 sc.matrix(),
@@ -442,7 +448,7 @@ pub(super) fn batch_lookup<S: TbxScore>(inputs: &LookupInputs<'_, S>) -> BatchLo
         .map(|ctx| x_drop_raw_score(x_drop_ungapped_bits, &ctx.karlin_params, 1.0))
         .collect();
     BatchLookup {
-        x_soft_subjects,
+        reference_loop,
         x_pair_lut_batch,
         x_pair_lut_is_stub,
         lookup,

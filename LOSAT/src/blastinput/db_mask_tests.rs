@@ -330,6 +330,7 @@ fn the_archive_writes_the_key_of_a_name_or_the_id() {
         starts: Default::default(),
         before: Default::default(),
         out_of_order: Default::default(),
+        chunks_overlapped: Default::default(),
         unread: Default::default(),
     };
     let params = |mask: &ResolvedMask| {
@@ -379,6 +380,7 @@ fn a_hard_masked_search_refuses_the_masks_that_ncbi_s_chunks_do_not_handle() {
         starts: Default::default(),
         before: Default::default(),
         out_of_order: Default::default(),
+        chunks_overlapped: Default::default(),
         unread: Default::default(),
     };
     let refusal = |db: &SeqDb, id, word| {
@@ -612,6 +614,7 @@ fn the_strategy_keeps_a_name_the_database_does_not_know() {
         starts: Default::default(),
         before: Default::default(),
         out_of_order: Default::default(),
+        chunks_overlapped: Default::default(),
         unread: Default::default(),
     };
     assert_eq!(
@@ -716,6 +719,36 @@ fn the_check_finds_the_masks_out_of_order_among_the_scanned_sequences() {
     };
     let (resolved, _) = resolve(&hard, &db, &name);
     assert!(!resolved.unwrap().unwrap().soft_ranges_go_back());
+}
+
+// `ResolvedMask::translated_scans_ascend` on the same masks: no before the check, then yes where
+// the scanned sequences have their masks in order (their frames are of one chunk). In a frame of
+// several chunks the masks may not overlap either.
+#[test]
+fn the_check_finds_whether_translated_scans_ascend() {
+    let (db, name) = open(&[dbmask("edge1")]);
+    let ascend = |scanned: &dyn Fn(u32) -> bool| {
+        let (resolved, _) = resolve(&soft("11"), &db, &name);
+        let resolved = resolved.unwrap().unwrap();
+        assert!(!resolved.translated_scans_ascend(), "before the check");
+        resolved
+            .check_losat_limits_where(&db, "TBLASTX", blastn_scan(11), scanned)
+            .unwrap();
+        resolved.translated_scans_ascend()
+    };
+    assert!(!ascend(&|_| true));
+    assert!(ascend(&|oid| oid != 4));
+    assert!(!ascend(&|oid| oid == 4));
+    for (letters, chunked) in [
+        (Some(3_000), false),
+        (Some(15_000_002), false),
+        (Some(15_000_003), true),
+        (None, true),
+    ] {
+        assert_eq!(chunked_frames(letters), chunked, "{letters:?}");
+    }
+    assert!(translated_walked(&[(0, 90), (60, 120)]));
+    assert!(!translated_walked(&[(0, 60), (60, 120)]));
 }
 
 // Review 1 S1 and T6 of M4a-2a: the formatter's algorithm of each name comes from the table that
@@ -1909,6 +1942,7 @@ fn a_start_before_a_sequence_is_checked_for_each_batch() {
         starts: Default::default(),
         before: Default::default(),
         out_of_order: Default::default(),
+        chunks_overlapped: Default::default(),
         unread: Default::default(),
     };
     let scan = |lead| HardScan::Nucleotide {
@@ -1969,6 +2003,7 @@ fn a_mask_that_cannot_be_read_ends_the_check_where_the_search_reads_it() {
             starts: Default::default(),
             before: Default::default(),
             out_of_order: Default::default(),
+            chunks_overlapped: Default::default(),
             unread: Default::default(),
         };
         let stopped = mask.clone();
@@ -2004,6 +2039,7 @@ fn the_masks_refusals_share_one_text() {
         starts: Default::default(),
         before: Default::default(),
         out_of_order: Default::default(),
+        chunks_overlapped: Default::default(),
         unread: Default::default(),
     };
     let volume = Path::new("db/v.00");

@@ -1,10 +1,11 @@
 //! Which query batches TBLASTX searches on its unit path (`decide` in
 //! `src/algorithm/tblastx/x_pair_par.rs`): every batch, whatever its length, the thread count, the
 //! lookup threshold, the matrix and the subjects, except those of a gate or the guard. The gates
-//! keep the reference frame loop for the diagnostics, for `-window_size 0`, for `-lcase_masking`
-//! with a lower-case subject, for a masked `-db` (`-db_soft_mask`, `-db_hard_mask`), for the two
-//! scan-chunk variables (`LOSAT_TBLASTX_PARALLEL_CHUNKS` at two or more threads) and for threaded
-//! Wasm with a subject of more than one chunk.
+//! keep the reference frame loop for the diagnostics, for `-window_size 0`, for a masked `-db`
+//! whose scans go back (`ResolvedMask::translated_scans_ascend`), for masks with a threshold beyond
+//! `Int4`, for the two scan-chunk variables (`LOSAT_TBLASTX_PARALLEL_CHUNKS` at two or more threads)
+//! and for threaded Wasm with a subject of more than one chunk. Masked subjects on the units:
+//! tblastx_soft_units.rs.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:500-505
 //! Both paths give NCBI's list of each subject (module doc of x_pair_par.rs), so a report may not
@@ -15,6 +16,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::support::dbfiles::fnv1a64;
 use crate::support::{
     fasta, letters, losat, scratch, tblastx_path, test_file, write_fasta, LosatCommand,
 };
@@ -181,21 +183,40 @@ fn a_batch_with_nothing_to_search_ends_as_on_the_reference_loop() {
     }
 }
 
-// Two of the gates: the one-hit word finder and a subject with lower-case masking run in the
-// reference frame loop.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:503-509
+// Two of the gates run in the reference frame loop: the one-hit word finder, and `-lcase_masking`
+// with a threshold beyond `Int4`, which NCBI turns into `INT4_MIN`: every word is then a hit, also
+// one on the sentinel after a frame, where a range can end. The same subject without one of the two
+// options takes the units.
 #[test]
 fn the_gates_keep_the_reference_loop() {
     let dir = scratch("losat-tblastx-unit-gate-gates");
-    let q = query(&dir, "MelaMJNV.fasta", 1_000);
+    // A short query: at INT4_MIN every query word is in every cell of the lookup table.
+    let q = query(&dir, "MelaMJNV.fasta", 150);
     let mut bases = letters(&fasta("MelaMJNV.fasta")).into_bytes();
-    bases.truncate(3_000);
-    bases[1_200..1_500].make_ascii_lowercase();
+    bases.truncate(1_000);
+    bases[60..90].make_ascii_lowercase();
     let subject = write_fasta(dir.join("lower.fna"), &[("lower", bases)], 70);
-    for extra in [&["-window_size", "0"][..], &["-lcase_masking"]] {
+    for (extra, gate) in [
+        (&["-window_size", "0"][..], 1),
+        (&["-lcase_masking", "-threshold", "3e9"], 1),
+        (&["-lcase_masking"], 0),
+        (&["-threshold", "3e9"], 0),
+    ] {
         for threads in [1, 4] {
-            let (report, units, gate) = tblastx(&q, &subject, threads, extra, &[]);
+            let (report, units, gates) = tblastx(&q, &subject, threads, extra, &[]);
             assert!(!report.is_empty(), "{extra:?} threads {threads}: no hits");
-            assert_eq!((units, gate), (0, 1), "{extra:?} threads {threads}");
+            if extra.len() == 3 {
+                // The report of NCBI BLAST+ 2.17.0 (`tblastx -lcase_masking -threshold 3e9
+                // -outfmt 6` on the same files): its length and digest.
+                let digest = (report.len(), fnv1a64(&report));
+                assert_eq!(digest, (7_219, 0x3365_92e9_3cd2_dff5), "threads {threads}");
+            }
+            assert_eq!(
+                (units == 0, gates),
+                (gate == 1, gate),
+                "{extra:?} threads {threads}"
+            );
         }
     }
 }

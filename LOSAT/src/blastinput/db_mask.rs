@@ -161,6 +161,11 @@ pub struct ResolvedMask {
     /// from the walk of `ResolvedMask::check_losat_limits`, for
     /// `ResolvedMask::soft_ranges_go_back` (shared by the clones of the masking).
     pub(crate) out_of_order: std::sync::Arc<std::sync::OnceLock<bool>>,
+    /// With `-db_soft_mask`: whether a scanned sequence whose reading frames may be cut into chunks
+    /// has masks that overlap (`translated_walked`), from the walk of
+    /// `ResolvedMask::check_losat_limits`, for `ResolvedMask::translated_scans_ascend` (shared by
+    /// the clones of the masking).
+    pub(crate) chunks_overlapped: std::sync::Arc<std::sync::OnceLock<bool>>,
     /// The first scanned sequence, by ordinal id, whose masks or length
     /// `ResolvedMask::check_losat_limits` could not read: the ones after it are not checked, so
     /// BLASTN's search does not scan them and ends with an error (shared by the clones of the
@@ -280,6 +285,7 @@ impl DbMaskOption {
             starts: Default::default(),
             before: Default::default(),
             out_of_order: Default::default(),
+            chunks_overlapped: Default::default(),
             unread: Default::default(),
         })
     }
@@ -350,6 +356,7 @@ impl ResolvedMask {
         if self.kind == MaskKind::Soft {
             let mut before: Option<EarlyScan> = None;
             let mut out_of_order = false;
+            let mut chunks_overlapped = false;
             let past = db.first_searched_masks(
                 self.id,
                 scanned,
@@ -359,6 +366,9 @@ impl ResolvedMask {
                         return Ok(None);
                     }
                     out_of_order = out_of_order || !masks_in_start_order(masks);
+                    chunks_overlapped = chunks_overlapped
+                        || (chunked_frames(bounds.map(|(_, high)| high).or_else(length))
+                            && translated_walked(masks));
                     let mapped = || sequence.mapped_bytes();
                     Ok(searched_past_scan(
                         masks,
@@ -388,6 +398,7 @@ impl ResolvedMask {
             }
             // (a second check of the same masking finds the same answer)
             let _ = self.out_of_order.set(out_of_order);
+            let _ = self.chunks_overlapped.set(chunks_overlapped);
         }
         if self.kind == MaskKind::Hard {
             let found = match scan {
@@ -497,6 +508,28 @@ impl ResolvedMask {
     /// `HardMaskShape::of_scan` refuses masks out of order.)
     pub(crate) fn soft_ranges_go_back(&self) -> bool {
         self.kind == MaskKind::Soft && self.out_of_order.get().copied().unwrap_or(true)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:221-311, 805-830 and
+    // c++/src/algo/blast/core/aa_ungapped.c:495-500
+    // With masks in the order of their start, a range that holds a word ends before the next one
+    // that does starts, in every frame. Only the first range of a chunk is scanned at its left
+    // without holding a word; in a chunk cut from a frame that range can be an inverted one,
+    // whose left (the end of a mask) lies after the left of a later range where a mask holds the
+    // next one.
+    /// Whether the scan of every chunk of a translated sequence in a search with this masking goes
+    /// through its subject offsets without a step back, and NCBI's diagonal offset moves on after
+    /// every chunk: with `-db_soft_mask` no scanned sequence has masks out of order
+    /// (`soft_ranges_go_back`), nor overlapping ones in a frame of several chunks; with
+    /// `-db_hard_mask` none has overlapping ones (`translated_starts`). As the walk of
+    /// `ResolvedMask::check_losat_limits` found; false for a soft masking before it.
+    pub(crate) fn translated_scans_ascend(&self) -> bool {
+        match self.kind {
+            MaskKind::Soft => {
+                !self.soft_ranges_go_back() && self.chunks_overlapped.get() == Some(&false)
+            }
+            MaskKind::Hard => self.translated_starts().is_none(),
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/masksubj.inl:43-58
@@ -728,6 +761,13 @@ fn translated_min_length(word: i32) -> usize {
 /// sequence: two consecutive masks whose frame-mapped end and start overlap).
 pub(crate) fn translated_walked(masks: &[(u32, u32)]) -> bool {
     masks.windows(2).any(|pair| pair[0].1 / 3 > pair[1].0 / 3)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:246-264
+/// Whether NCBI can cut a reading frame of a sequence of `letters` letters (`None`: not known) into
+/// chunks.
+fn chunked_frames(letters: Option<usize>) -> bool {
+    letters.is_none_or(|letters| letters / 3 > crate::core::subject_split::MAX_DBSEQ_LEN)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:221-276, 478-500, 804-855,

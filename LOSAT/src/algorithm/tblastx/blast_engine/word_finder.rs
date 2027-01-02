@@ -599,17 +599,16 @@ pub(super) fn two_hit_one_hit<S: TbxScore>(
         // A first hit before the chunk (its `last_hit + wordsize` below 0: a range of masks stored
         // out of order starts before the chunk) reads the frame's letters around the chunk as
         // NCBI's extension does (`extend_hit_two_hit_outside`); a chunk without soft masks has
-        // none. A word past the chunk's last letter (a first range raised to one word at its left,
-        // aa_ungapped.c:495-500) is never extended: it is the chunk's first word scanned, so it
-        // starts its diagonal (the cells of the chunks and subjects before lie a window or more
-        // behind it), and every later word of the chunk starts at least a word before the chunk's
-        // end, before it on that diagonal.
+        // none. So does a word past the chunk's last letter. A first range raised to one word at its
+        // left (aa_ungapped.c:495-500) gives none that is extended: it is the chunk's first word
+        // scanned, so it starts its diagonal (the cells of the chunks and subjects before lie a
+        // window or more behind it), and every later word of the chunk starts at least a word before
+        // the chunk's end, before it on that diagonal. A range that ends on the NULLB after the
+        // frame gives one where the lookup table holds every word (a threshold beyond `Int4`,
+        // `batch_setup::only_the_frame_loop`).
         let s_left_off = last_hit.wrapping_add(wordsize);
-        debug_assert!(
-            subject_offset as i32 + wordsize <= chunk.length as i32,
-            "a word past the chunk's last letter is never a second hit"
-        );
         let (hsp_q_u, hsp_qe_u, hsp_s, hsp_se, score, right_extend, s_last_off) = if s_left_off < 0
+            || subject_offset as i32 + wordsize > chunk.length as i32
         {
             crate::algorithm::tblastx::extension::extend_hit_two_hit_outside(
                 sc,
@@ -902,6 +901,48 @@ where
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-500
+/// Where the two-hit word finder starts the scan of a chunk with the ranges `seq_ranges` (at least
+/// one): the first range's index, its start offset and its last word's start offset, for the
+/// `letters` letters the scan may read. A first range shorter than a word is raised to the one word
+/// at its left (`x_raised_scan_range`).
+#[inline(always)]
+pub(super) fn x_first_scan_range(
+    seq_ranges: &[(i32, i32)],
+    wordsize: i32,
+    letters: usize,
+) -> [i32; 3] {
+    let (left, right) = seq_ranges[0];
+    if right - wordsize < left {
+        return x_raised_scan_range(seq_ranges, wordsize, letters);
+    }
+    [0, left, right - wordsize]
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:499-500,
+// c++/src/algo/blast/core/blast_util.c:1098-1101,
+// c++/src/algo/blast/core/blast_stat.c:1559-1575 and
+// c++/src/algo/blast/core/masksubj.inl:50-58
+// A first range raised to one word on the last letters of a frame's last chunk gives a word that
+// holds the frame's closing NULLB (and NCBI's next byte of its buffer of the six frames), whose
+// scores are BLAST_SCORE_MIN: no lookup word holds it, so NCBI's scan finds no hit there and goes
+// on with the later ranges. That word alone is not scanned here; the scan goes on from the next
+// range as NCBI's does. On a chunk that is not the frame's last the word holds the frame's next
+// letters: the frame loop reads them (`x_soft_scan_letters`), and the units, whose letters end with
+// the chunk, leave the word out (module doc of x_pair_par.rs, item 2).
+/// `x_first_scan_range` of a first range shorter than a word.
+#[cold]
+#[inline(never)]
+fn x_raised_scan_range(seq_ranges: &[(i32, i32)], wordsize: i32, letters: usize) -> [i32; 3] {
+    let left = seq_ranges[0].0;
+    let mut scan_range = [0, left, left];
+    if left + wordsize > letters as i32 {
+        scan_range[1] += 1;
+        determine_scanning_offsets(seq_ranges, wordsize, wordsize, &mut scan_range);
+    }
+    scan_range
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:502-516
 // This function is the reference loop: the port of the C loop above. The dispatcher
 // `scan_chunk` below chooses between it, `scan_chunk_bucketed` and `scan_chunk_one_hit`.
@@ -1009,26 +1050,9 @@ fn scan_chunk_plain<S: TbxScore>(
         if seq_ranges.is_empty() {
             continue;
         }
-        // Initialize `scan_range` to the first range's index, start offset, and last word start offset.
-        let mut scan_range: [i32; 3] = [0, seq_ranges[0].0, seq_ranges[0].1 - wordsize];
-        // Clamp the scan end up to the scan start when the first range is shorter than a word.
-        // (aa_ungapped.c:499-500: only a masked subject's first range can be so short.)
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1098-1101,
-        // c++/src/algo/blast/core/blast_stat.c:1559-1575 and
-        // c++/src/algo/blast/core/masksubj.inl:50-58
-        // A first range raised to one word on the last letters of a frame's last chunk gives a
-        // word that holds the frame's closing NULLB (and NCBI's next byte of its buffer of the
-        // six frames), whose scores are BLAST_SCORE_MIN: no lookup word holds it, so NCBI's scan
-        // finds no hit there and goes on with the later ranges. That word alone is not scanned
-        // here; the scan goes on from the next range as NCBI's does. (On a chunk that is not
-        // the frame's last the word lies in the scan's letters, `x_soft_scan_letters`.)
-        if x_soft.is_some() && scan_range[2] < scan_range[1] {
-            scan_range[2] = scan_range[1];
-            if scan_range[1] + wordsize > x_scan_letters.len() as i32 {
-                scan_range[1] += 1;
-                determine_scanning_offsets(&seq_ranges, wordsize, wordsize, &mut scan_range);
-            }
-        }
+        // Where the scan starts (`x_first_scan_range`; only a masked subject's first range can be
+        // shorter than a word).
+        let mut scan_range = x_first_scan_range(&seq_ranges, wordsize, x_scan_letters.len());
 
         // Continue scanning while the active scan range is non-empty.
         while scan_range[1] <= scan_range[2] {

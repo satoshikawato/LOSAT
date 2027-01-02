@@ -430,6 +430,7 @@ fn check_case(case: &Case, start: DiagStruct, start_offset: i32, stale: bool) ->
         failure: &crate::algorithm::tblastx::subjects::XReadFailure::new(),
         passed: None,
         subject_besthit: false,
+        masks: XMasks::None,
     };
     let units = unit_lists(&pp, &inp);
     assert_eq!(
@@ -538,6 +539,7 @@ fn a_walk_past_a_nullb_into_another_group_is_seen_by_its_units() {
             failure: &alone,
             passed: None,
             subject_besthit: false,
+            masks: XMasks::None,
         };
         let chunk = SubjectChunk {
             offset: 0,
@@ -899,6 +901,7 @@ fn units_equal_the_masked_reference_in_band_batches() {
             failure: &crate::algorithm::tblastx::subjects::XReadFailure::new(),
             passed: None,
             subject_besthit: false,
+            masks: XMasks::None,
         };
         let pp = XPairPar {
             groups: build_groups(&lookup, &contexts, X_MAX_GROUPS),
@@ -1037,6 +1040,7 @@ fn masked_unit_tables_give_the_unmasked_units() {
             failure: &crate::algorithm::tblastx::subjects::XReadFailure::new(),
             passed: None,
             subject_besthit: false,
+            masks: XMasks::None,
         };
         let plain = XPairPar {
             groups: build_groups(&lookup, &contexts, X_MAX_GROUPS),
@@ -1894,6 +1898,7 @@ impl CompactCase {
             failure: &self.failure,
             passed: None,
             subject_besthit: false,
+            masks: XMasks::None,
         }
     }
 }
@@ -2332,6 +2337,7 @@ fn seed_compact_one_record_and_context_indices_above_16_bits_round_trip() {
         failure: &crate::algorithm::tblastx::subjects::XReadFailure::new(),
         passed: None,
         subject_besthit: false,
+        masks: XMasks::None,
     };
     for (ctx_idx, f) in [(0usize, 0usize), (65_535, 1), (65_536, 0), (70_000, 1)] {
         let ctx = &contexts[ctx_idx];
@@ -2951,6 +2957,7 @@ fn units_equal_the_masked_reference(
             failure: &crate::algorithm::tblastx::subjects::XReadFailure::new(),
             passed: None,
             subject_besthit: false,
+            masks: XMasks::None,
         };
         // Masked unit tables in about half of the cases (ratio 1: every unit whose unmasked
         // table is at least the masked one's size).

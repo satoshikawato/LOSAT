@@ -156,6 +156,7 @@ fn the_reader_gives_the_stored_masks_of_each_sequence() {
         starts: Default::default(),
         before: Default::default(),
         out_of_order: Default::default(),
+        chunks_overlapped: Default::default(),
         unread: Default::default(),
     };
     let mask = SearchMask::of(Some(&resolved)).unwrap();

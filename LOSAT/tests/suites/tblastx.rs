@@ -82,5 +82,7 @@ mod tblastx_store;
 mod tblastx_subject_next;
 #[path = "../tblastx_ungap_sent.rs"]
 mod tblastx_ungap_sent;
+#[path = "../tblastx_soft_units.rs"]
+mod tblastx_soft_units;
 #[path = "../tblastx_unit_gate.rs"]
 mod tblastx_unit_gate;

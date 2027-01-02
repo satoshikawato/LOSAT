@@ -84,6 +84,7 @@ fn the_kway_merge_is_the_stable_sort_of_the_concatenation() {
                 failure: &crate::algorithm::tblastx::subjects::XReadFailure::new(),
                 passed: None,
                 subject_besthit: false,
+                masks: XMasks::None,
             };
             let unit = XExpand {
                 f: 0,

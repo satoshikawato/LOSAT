@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::algorithm::common::database::{batch_loads_error, prefetch_off, PrefetchQueries};
-use crate::algorithm::common::translated_chunks::{translated_chunk_scan_ranges, TranslatedChunk};
+use crate::algorithm::common::translated_chunks::TranslatedChunk;
 use crate::algorithm::common::x_db_stream::XReadError;
 use crate::algorithm::tblastx::database::DatabaseTitles;
 use crate::algorithm::tblastx::hit_collector::{x_free_hits, HitCollector, X_HIT_LISTS};
@@ -159,6 +159,8 @@ mod frame_chunks;
 // uses the private chunk types and helpers of this file).
 #[path = "word_finder.rs"]
 mod word_finder;
+// The start of a chunk's scan, which the units share (x_pair_par.rs).
+use word_finder::x_first_scan_range;
 use x_search_timing::XStage;
 // Diagnostic (LOSAT_TIMING): the stage times of the two linking calls, two more `[TIMING]`
 // lines after those (see tblastx/x_link_timing.rs).
@@ -330,60 +332,27 @@ fn clip_tblastx_seq_ranges_for_scan_interior(
     clipped
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:816-831 (the ranges of context 0 serve the
-// positive frames, those of context 3, by `subject->length` of frame -1, the negative ones) and
-// :259-310 (one list per chunk; SUBJECT_SPLIT_NO_RANGE skips the chunk's WordFinder). The same
-// ranges as TBLASTN's (`translated_chunk_scan_ranges`): a nucleotide subject's lower-case runs in
-// `seq_ranges`, entered for both strands (blast_aux_priv.cpp:436-454).
-/// The chunks of one frame of subject `s_idx` that have ranges, with their ranges, when the subject
-/// has a lower-case letter. Cold and out of line (no NCBI counterpart: code placement only).
-#[cold]
-#[inline(never)]
-fn x_soft_subject_calls(
-    subjects: Subjects<'_>,
-    s_idx: usize,
-    frame: &OwnedFrame,
-    frames: &[OwnedFrame],
-) -> Option<Vec<(TranslatedChunk, Vec<(i32, i32)>)>> {
-    let Subjects::Fasta(records) = subjects else {
-        return None;
-    };
-    let letters = records[s_idx].seq();
-    if !letters.iter().any(u8::is_ascii_lowercase) {
-        return None;
-    }
-    // `translated_chunk_scan_ranges` lists the chunks of NCBI's MAX_DBSEQ_LEN.
-    debug_assert_eq!(tblastx_max_dbseq_len_for_run(), MAX_DBSEQ_LEN);
-    let negative_first_length = frames
-        .iter()
-        .find(|frame| frame.frame == -1)
-        .map_or(0, |frame| frame.aa_len);
-    Some(
-        translated_chunk_scan_ranges(
-            letters,
-            frame.frame,
-            frame.aa_len,
-            negative_first_length,
-            true,
-        )
-        .expect("the ranges of a soft-masked subject have their sentinel"),
-    )
-}
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-483 (a chunk without a soft
+// range, SUBJECT_SPLIT_NO_RANGE, is not searched) and :221-311 (the chunks of `s_GetNextSubjectChunk`)
+/// The chunks of one frame of a masked subject, each with its scan ranges (`x_mask_calls`).
+type MaskCalls = Vec<(TranslatedChunk, Vec<(i32, i32)>)>;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:805-830 (the frames' ranges
 // mapped once per strand from the sequence's ranges in bases) and :221-311 (each frame chunked as
 // a protein subject; with soft masks the ranges cut per chunk of the whole frame).
-/// A masked `-db` search (`-db_soft_mask`, `-db_hard_mask`; series NP, M4b PR 2): the chunks of
-/// frame `frame` of a subject whose ranges in bases are `ranges`, with their scan ranges
-/// (`translated_db_mask_chunks`). Cold and out of line (no NCBI counterpart: code placement only).
+/// A masked subject (`-lcase_masking` with a lower-case letter, `-db_soft_mask`, `-db_hard_mask`;
+/// series NP, M4b PR 2): the chunks of frame `frame` of a subject whose ranges in bases are
+/// `ranges` (`subject_prep::SubjectFrames::x_mask_ranges`), with their scan ranges
+/// (`translated_db_mask_chunks`); with hard masks (`hard`) the frame's chunks, each scanned whole.
+/// Cold and out of line (no NCBI counterpart: code placement only).
 #[cold]
 #[inline(never)]
-fn x_db_mask_calls(
+fn x_mask_calls(
     ranges: &[(i32, i32)],
     hard: bool,
     frame: &OwnedFrame,
     frames: &[OwnedFrame],
-) -> Vec<(TranslatedChunk, Vec<(i32, i32)>)> {
+) -> MaskCalls {
     debug_assert_eq!(tblastx_max_dbseq_len_for_run(), MAX_DBSEQ_LEN);
     let negative_first_length = frames
         .iter()
@@ -400,7 +369,13 @@ fn x_db_mask_calls(
     .expect("the ranges of a masked subject have their sentinel")
 }
 
-// No NCBI counterpart: looks up what `x_soft_subject_calls` computed.
+/// Whether the subjects are a database searched with `-db_hard_mask` (no NCBI counterpart: reads
+/// the option).
+fn x_hard_masked(subjects: Subjects<'_>) -> bool {
+    matches!(subjects, Subjects::Stream(stream) if stream.mask().is_some_and(|mask| mask.hard()))
+}
+
+// No NCBI counterpart: looks up what `x_mask_calls` computed.
 /// The ranges of `chunk`; `None` for a chunk without ranges (SUBJECT_SPLIT_NO_RANGE).
 #[cold]
 #[inline(never)]
@@ -480,7 +455,7 @@ struct SubjectSplitState {
     offset: i32,
     next: i32,
     /// `-db_hard_mask` (series NP, M4b PR 2): the frame's chunks, listed in order
-    /// (`x_db_mask_calls`), given instead of the cut of the whole frame.
+    /// (`x_mask_calls`), given instead of the cut of the whole frame.
     x_listed: Option<std::vec::IntoIter<SubjectChunk>>,
 }
 
@@ -1169,7 +1144,7 @@ fn read_subject_set(
     // the interval of a `-subject_loc` and no letters), so a run that writes it (or the search
     // strategy's requests, which hold the same Bioseqs) reads the records as the switch's `=0`
     // side does (as TBLASTN's `x_tbn_store`). So does `-lcase_masking`: the
-    // scan reads the case of the letters (`x_soft_subject_calls`).
+    // scan reads the case of the letters (`subject_prep::subject_frames`).
     let mut warn = |message: &[u8]| std::io::Write::write_all(&mut *diagnostics, message);
     let (subjects, subject_placements, stores) = if super::super::subjects::x_tbx_store()
         && args.archive.is_none()
@@ -5851,7 +5826,7 @@ fn search_query_batch<S: TbxScore>(
 
     // The batch's lookup table, its contexts and their X-dropoffs (`batch_setup::batch_lookup`).
     let batch_setup::BatchLookup {
-        x_soft_subjects,
+        reference_loop,
         x_pair_lut_batch,
         x_pair_lut_is_stub,
         lookup,
@@ -6008,11 +5983,7 @@ fn search_query_batch<S: TbxScore>(
             lookup: &lookup,
             window,
             subjects,
-            scan_debug_range,
-            extension_debug_enabled,
-            diag_enabled,
-            debug_hsp_saving,
-            x_soft_subjects,
+            reference_loop,
             use_serial_scan_chunks,
             use_parallel_chunks,
             use_parallel,
@@ -6262,9 +6233,10 @@ fn search_query_batch<S: TbxScore>(
             s_len,
             s_frames: s_frames_made,
             s_frames_preliminary_owned,
-            x_db_mask,
+            x_mask_ranges,
         } = match subject_prep::subject_frames(
             subjects,
+            args.lcase_masking,
             s_idx,
             &db_code,
             wordsize,
@@ -6307,10 +6279,8 @@ fn search_query_batch<S: TbxScore>(
         let statistics = x_own_statistics.as_ref().unwrap_or(&batch_statistics);
         let x_lead_subject = if window >= 0 && s_len / 3 > crate::core::subject_split::MAX_DBSEQ_LEN
         {
-            match (subjects, x_db_mask.as_deref()) {
-                (Subjects::Stream(stream), Some(ranges))
-                    if stream.mask().is_some_and(|mask| !mask.hard()) =>
-                {
+            match (subjects, x_mask_ranges.as_deref()) {
+                (Subjects::Stream(stream), Some(ranges)) if !x_hard_masked(subjects) => {
                     match x_apply_lead_subject_start(
                         stream,
                         s_idx,
@@ -6411,6 +6381,8 @@ fn search_query_batch<S: TbxScore>(
         // gets no frame; the units stage ends in it (`subject_prep::run_unit_path`).
         let s_frames_preliminary: &[OwnedFrame] = subject_prep::run_unit_path(
             &subject_prep::UnitPathArgs {
+                subjects,
+                x_mask_ranges: x_mask_ranges.as_deref(),
                 s_frames_preliminary,
                 s_frames_listed,
                 contexts_ref,
@@ -6453,8 +6425,7 @@ fn search_query_batch<S: TbxScore>(
             &statistics.word_finder_cx,
             &frame_chunks::SubjectScan {
                 subjects,
-                x_soft_subjects,
-                x_db_mask: x_db_mask.as_deref(),
+                x_mask_ranges: x_mask_ranges.as_deref(),
                 x_lead_subject,
                 x_hard_start,
                 use_serial_scan_chunks,

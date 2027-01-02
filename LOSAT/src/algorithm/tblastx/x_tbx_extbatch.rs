@@ -656,8 +656,8 @@ impl<M: TbxScore> XPairPar<M> {
             early: 0,
         };
 
-        let seq_ranges = x_unit_seq_ranges(&chunk);
-        let mut scan_range: [i32; 3] = [0, seq_ranges[0].0, seq_ranges[0].1 - wordsize];
+        let seq_ranges = x_unit_seq_ranges(inp, unit.f, &chunk);
+        let mut scan_range = x_first_scan_range(&seq_ranges, wordsize, subject.len());
         while scan_range[1] <= scan_range[2] {
             let prev_scan_left = scan_range[1];
             let hits = group.scan(

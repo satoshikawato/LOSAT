@@ -1042,13 +1042,14 @@ impl Write for TiedOut<'_, '_> {
     }
 }
 
-/// The run of `App::run`, `App::run_with` and `App::run_in` after the application start `start`, with the writer
-/// of NCBI's XML of `-xmlhelp` that the command line's `App::run` has (`xml_help`); the library API's
-/// run has none and refuses `-xmlhelp` (`cli::xml_help_refusal`, line RG DECISIONS E2x-1), so the
-/// library does not carry the XML. The run's files go to `files`: the file of `-logfile` and the
-/// files that the program opens by name (`Args::files`), through the run's `OpenFiles`.
-/// `command_line`: the run is the command line's process (`App::run`), whose standard output and `-out`
-/// are NCBI's streams tied to its standard error (`OpenFiles::of_command_line`).
+/// The run of `App::run`, `App::run_with` and `App::run_in` after the application start `start`,
+/// with the writer of NCBI's XML of `-xmlhelp` that the command line's `App::run` has
+/// (`xml_help`); the library API's run has none and refuses `-xmlhelp` (`cli::xml_help_refusal`,
+/// line RG DECISIONS E2x-1), so the library does not carry the XML. The run's files go to
+/// `files`: the file of `-logfile` and the files that the program opens by name (`Args::files`),
+/// through the run's `OpenFiles`. `command_line`: the run is the command line's process
+/// (`App::run`), whose standard output and `-out` are NCBI's streams tied to its standard error
+/// (`OpenFiles::of_command_line`).
 fn run_app(
     tool: &'static Tool,
     words: &[OsString],

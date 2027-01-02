@@ -571,7 +571,8 @@ pub fn run_blast_formatter(
 }
 
 /// Runs the checks `check` of the tool `app` (`App::check_in`) with a `FileReceiver` capturing
-/// `-logfile` bytes and carrying `(read, out_read)` so self-referencing `-logfile`/`-out` names are refused.
+/// `-logfile` bytes and carrying `(read, out_read)` so self-referencing `-logfile`/`-out` names
+/// are refused.
 fn check_tool_in(
     words: &[&str],
     read_files: fn(&[OsString]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>),

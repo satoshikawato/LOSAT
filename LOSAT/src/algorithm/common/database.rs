@@ -3327,6 +3327,12 @@ enum SlotsAt {
 }
 
 impl<'r> PrefetchLookups<'r> {
+    /// The lookups of `run` where LOSAT does not know which of them a batch's loads meet.
+    #[cfg(test)]
+    pub(crate) fn unknown(run: &'r TaxdbRun) -> Self {
+        Self { run, slots: None }
+    }
+
 
     /// The lookups that `run` recorded so far, for a check made before the batch's prefetch.
     pub(crate) fn now(run: &'r TaxdbRun) -> Self {
@@ -8456,6 +8462,22 @@ impl<'a, K: Fn(usize) -> usize> RunReads<'a, K> {
             return RankReads::Loaded;
         }
         self.every_read(reports)[rank]
+    }
+
+    /// What the run reads of every rank ([`RunReads::of`] of each), for a check that asks them
+    /// apart from these reads (BLASTN's checks of its records on the search's pool, BLASTP's and
+    /// psiblast's shown titles of each pairwise format, `AnswerRecords::reads_of`): `None`
+    /// where every subject is loaded.
+    #[cfg(test)]
+    pub(crate) fn reads<I: IntoIterator<Item = (usize, usize)>>(
+        mut self,
+        reports: impl FnOnce() -> I,
+    ) -> Option<Vec<RankReads>> {
+        if !self.asks {
+            return None;
+        }
+        self.every_read(reports);
+        self.made
     }
 
     /// The reads of every rank, made once ([`rank_reads`] of `reports`).
@@ -14820,6 +14842,16 @@ pub(crate) fn loader_keeps(
     loader_id: &crate::seqid::ParsedSeqId,
 ) -> bool {
     holds_loader_id(set.ids(), loader_id)
+}
+
+/// Whether one of `ids` compares equal to `loader_id` (`CSeq_id::Compare` gives `e_YES`).
+fn holds_loader_id<'a>(
+    mut ids: impl Iterator<Item = &'a crate::seqid::ParsedSeqId>,
+    loader_id: &crate::seqid::ParsedSeqId,
+) -> bool {
+    ids.any(|id| {
+        crate::seqid::defline_set::compare(id, loader_id) == crate::seqid::defline_set::Sic::Yes
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-424

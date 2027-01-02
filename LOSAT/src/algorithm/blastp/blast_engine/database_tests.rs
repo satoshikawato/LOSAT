@@ -3067,37 +3067,6 @@ fn a_hit_whose_id_no_lookup_answers_is_its_own_record() {
     }
 }
 
-// EXPERIMENT (LOSAT_X_BPQBLOCK): the block calls' record (`BlockRecord`) reads what the calls since
-// the last block's start wrote over what those before wrote; a return to that start drops the
-// former and keeps the latter, as a copy taken at the start would hold.
-#[test]
-fn a_block_record_returns_to_its_last_mark() {
-    let mut record = BlockRecord::<u8>::default();
-    record.insert(1, 10);
-    record.insert(2, 20);
-    let first = record.mark();
-    record.insert(2, 21);
-    record.insert(3, 30);
-    assert_eq!(
-        (record.get(1), record.get(2), record.get(3)),
-        (Some(10), Some(21), Some(30))
-    );
-    record.restore(first);
-    assert_eq!(
-        (record.get(1), record.get(2), record.get(3)),
-        (Some(10), Some(20), None)
-    );
-    record.insert(3, 31);
-    let second = record.mark();
-    assert_eq!(second, first + 1);
-    record.insert(1, 11);
-    record.restore(second);
-    assert_eq!(
-        (record.get(1), record.get(2), record.get(3)),
-        (Some(10), Some(20), Some(31))
-    );
-}
-
 // The readers of a call's titles list the distinct subjects of each batch, in the order of their
 // first reads, for the batches' prefetches (`BatchSeqAligns::subjects`), which `title_posts`
 // checks against the final hit lists in a debug build: a subject of a batch before is listed again,

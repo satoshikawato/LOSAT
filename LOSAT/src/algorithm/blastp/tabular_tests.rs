@@ -574,7 +574,6 @@ fn the_slen_of_a_subject_whose_load_throws_reads_the_domain_database_first() {
                 None,
                 spec,
                 "DELTABLAST",
-                None,
                 spec.light_length(),
             )
             .unwrap();
@@ -700,11 +699,8 @@ fn the_slen_of_a_light_row_is_the_subjects_own_whatever_the_domain_database_hold
                     rows_query: None,
                 };
                 let light = spec.light_length();
-                for round in [None, Some(1), Some(2), Some(3)] {
-                    let values = subjects.values(0, 0, None, spec, "DELTABLAST", round, light);
-                    let slen = values.unwrap().length;
-                    assert_eq!(slen, right, "case {number}, {domain:?}, round {round:?}");
-                }
+                let values = subjects.values(0, 0, None, spec, "DELTABLAST", light);
+                assert_eq!(values.unwrap().length, right, "case {number}, {domain:?}");
             }
         }
     }
@@ -923,7 +919,6 @@ fn an_occurrence_reads_the_throws_of_its_own_query() {
                 0,
                 &spec,
                 BlastpApp::Psiblast.name(),
-                Some(1),
                 spec.light_length(),
             )
             .unwrap();

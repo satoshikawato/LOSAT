@@ -3010,7 +3010,7 @@ fn check_call_reports<'r>(
             let by_other = answers.answers()[answer].by_other;
             let lists = (lists_of(by_other), title_reads);
             let batches = prep.answer_batches(by_other).batches;
-            let records = check_answer_reports(prep, (plans, writers), lists, batches)?;
+            let records = check_answer_reports(prep, plans, lists, batches)?;
             match stop_error_of(answer) {
                 Some(error) => Err(error),
                 None => {
@@ -3171,18 +3171,14 @@ fn loads_subject<'a, 'p, 'q>(
 }
 
 /// The refusals of the reports `format_plans` (the formats of one throw answer of the call, or the
-/// call's), whose writers are `writers` (`BlastpReport::found_writers` of those formats: the walk's
-/// of `query_bioseq::per_answer`), that those formats' run makes, `reported_lists`: of the titles
+/// call's), that those formats' run makes, `reported_lists`: of the titles
 /// that they read, of the subjects with parsed Seq-ids, read by that answer's walk `hit_loads`,
 /// and of their holders' titles (`check_call_reports`). Returns the records of the holders that
 /// the reports write and, for the pairwise reports' checks of their shown titles, what the run
 /// reads of each rank (`AnswerRecords::reads_of`).
 fn check_answer_reports(
     prep: &ReportPrep<'_, '_>,
-    (format_plans, writers): (
-        &[BlastpReport],
-        &crate::report::query_bioseq::FoundWriters<'_>,
-    ),
+    format_plans: &[BlastpReport],
     (reported_lists, title_reads): (
         &[Option<BlastpHitList>],
         crate::algorithm::common::database::TitleReads,
@@ -3382,7 +3378,6 @@ pub(super) fn refuse_unreportable(
         format_plans,
         hit_lists,
         pairwise_hits,
-        psi_found_before,
         ..
     } = *prep;
     // Outfmt 1 to 4 of a psiblast `-subject` search (blastp writes each hit as its own sequence,
@@ -3495,7 +3490,7 @@ pub(super) fn refuse_unreportable(
     // the call's views of a kind stand for each of them).
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
                 _: crate::report::query_bioseq::FormatWalk,
-                (answer, _): (usize, &dyn Fn(usize) -> bool)|
+                _: (usize, &dyn Fn(usize) -> bool)|
      -> Result<Vec<()>> {
         use crate::report::query_bioseq::FoundWriter;
         let anchored =

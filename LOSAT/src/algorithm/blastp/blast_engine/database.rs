@@ -92,49 +92,16 @@ const BLOCK_BYTES: u64 = 1 << 20;
 /// round). No NCBI counterpart (as `BLOCK_BYTES`).
 const BLOCKS_PER_THREAD: usize = 8;
 
-/// The state of a `-db` run at a query block's start (`BlastpDatabase::run_mark`). The records of
-/// the block calls (`finds_before`, `shown_before`) are marked in place ([`BlockRecord::mark`]);
-/// `marks` is their number of marks then, the one mark that a return may go back to.
+/// The state of a `-db` run at a query block's start (`BlastpDatabase::run_mark`).
 pub(super) struct RunMark {
     taxdb: shared::TaxdbMark,
     reads: crate::seqdb::ReadsMark,
-    marks: u64,
 }
 
 /// The state of a `-db` run before its first block (`BlastpDatabase::run_start`).
 pub(super) struct RunStart {
     taxdb: shared::TaxdbMark,
     reads: crate::seqdb::RunReadsMark,
-}
-
-/// EXPERIMENT (LOSAT_X_BPQBLOCK): a record of the block search's calls by ordinal id, in two
-/// layers: what the calls before the last query block's start wrote (`before`) and what the
-/// calls since wrote (`since`, read first). A block's start (`mark`) moves the second into the
-/// first, which costs the entries of one block, not of the run, and a return to that start
-/// (`restore`) drops the second (`BlastpDatabase::run_mark`, `restore_run`).
-#[derive(Default)]
-struct BlockRecord<V> {
-    before: rustc_hash::FxHashMap<u32, V>,
-    since: rustc_hash::FxHashMap<u32, V>,
-    /// The number of marks taken (`mark`).
-    marks: u64,
-}
-
-impl<V: Copy> BlockRecord<V> {
-
-    /// A query block's start: what the calls before it wrote is the record that a return to it
-    /// keeps. Returns the number of marks, which names this one.
-    fn mark(&mut self) -> u64 {
-        self.before.extend(self.since.drain());
-        self.marks += 1;
-        self.marks
-    }
-
-    /// Back to the record of the last mark (`mark`, which returned `marks`).
-    fn restore(&mut self, marks: u64) {
-        debug_assert_eq!(marks, self.marks, "a return to the last block's start only");
-        self.since.clear();
-    }
 }
 
 /// The BLASTP (and psiblast) database of a call (line LIB-SESSION `Held`,
@@ -164,18 +131,6 @@ pub(crate) struct BlastpDatabase {
     /// rpsblast: what the RPS searches of this database keep from search to search (its
     /// volumes' set-up and the workers' scratch; `rps_hooks::rps_search`).
     rps_state: std::sync::Mutex<crate::algorithm::rps_search::engine::RpsRunState>,
-    /// EXPERIMENT (LOSAT_X_BPQBLOCK): the subjects with parsed Seq-ids (by ordinal id) for which
-    /// the scope of a reporting query of the block search's calls before finds a query by a
-    /// generated id (`report::query_bioseq::ScopeFinds::generated`; `finds_after_calls`), so that a
-    /// later block's checks of the records that the reports write refuse what the search of all
-    /// queries' one call refuses for it. Empty in every other run.
-    finds_before: std::sync::Mutex<BlockRecord<()>>,
-    /// EXPERIMENT (LOSAT_X_BPQBLOCK): what the loads of the block search's calls before gave
-    /// each subject with parsed Seq-ids that they report (`report::db_subject::RunShown`, by
-    /// ordinal id; `shown_after_calls`), which the search of all queries' one call merges in its
-    /// record (a throw of one batch keeps the holder of another unwritten). Empty in every other
-    /// run.
-    shown_before: std::sync::Mutex<BlockRecord<crate::report::db_subject::RunShown>>,
 }
 
 impl SearchDatabase for BlastpDatabase {
@@ -201,10 +156,7 @@ impl SearchDatabase for BlastpDatabase {
     /// own options (`open_search_database`: `rps_hooks::with_units`). `rps_state` stays: it holds
     /// what the searches before have checked of the profile files, and what those files were, so that
     /// a search checks a changed one again (`RpsVolumeSetup::open`); each search opens the
-    /// files itself and gives their errors and warnings. The records of the block search's calls
-    /// before are made again (`finds_before`, `shown_before`), which are one search's, also in a
-    /// later query batch of the run, as the records of its loads are
-    /// (`shared::TaxdbRun::begin_search`).
+    /// files itself and gives their errors and warnings.
     fn begin_own_fields(&mut self) {
         let Self {
             db: _,
@@ -214,11 +166,7 @@ impl SearchDatabase for BlastpDatabase {
             program: _,
             rps_units: _,
             rps_state: _,
-            finds_before,
-            shown_before,
         } = self;
-        *finds_before = Default::default();
-        *shown_before = Default::default();
     }
 }
 
@@ -352,13 +300,9 @@ impl BlastpDatabase {
     /// `SeqDb::reads_mark`): the state that the block's search again of its batches before a
     /// failed one starts from (`restore_run`; `blast_engine.rs` `search_after_formatter`).
     pub(super) fn run_mark(&self) -> RunMark {
-        let marks = self.finds_before.lock().expect("the finds before").mark();
-        let shown_marks = self.shown_before.lock().expect("the loads before").mark();
-        debug_assert_eq!(marks, shown_marks, "the block records are marked together");
         RunMark {
             taxdb: self.taxdb.mark(),
             reads: self.db.reads_mark(),
-            marks,
         }
     }
 
@@ -371,13 +315,10 @@ impl BlastpDatabase {
     }
 
     /// Back to the run's start `start` (`run_start`), however many blocks ran since: the texts that
-    /// a run writes once are written again, and the records of the block calls are empty again
-    /// (`x_hand_over`).
+    /// a run writes once are written again (`x_hand_over`).
     pub(super) fn restart_run(&self, start: RunStart) {
         self.taxdb.restore(start.taxdb);
         self.db.restart_run(start.reads);
-        *self.finds_before.lock().expect("the finds before") = BlockRecord::default();
-        *self.shown_before.lock().expect("the loads before") = BlockRecord::default();
     }
 
     /// Back to the state of `mark` (`run_mark`), as `restart_taxonomy` goes back to the run's
@@ -385,14 +326,6 @@ impl BlastpDatabase {
     pub(super) fn restore_run(&self, mark: RunMark) {
         self.taxdb.restore(mark.taxdb);
         self.db.restore_reads(mark.reads);
-        self.finds_before
-            .lock()
-            .expect("the finds before")
-            .restore(mark.marks);
-        self.shown_before
-            .lock()
-            .expect("the loads before")
-            .restore(mark.marks);
     }
 
     /// The OIDs of the database's ordinal ids, which name the reported sequences without
@@ -532,8 +465,6 @@ impl BlastpDatabase {
             formatter_reads: shared::FormatterReads::of(settings),
             rps_units: None,
             rps_state: Default::default(),
-            finds_before: Default::default(),
-            shown_before: Default::default(),
         })
     }
 

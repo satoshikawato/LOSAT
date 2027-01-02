@@ -4274,23 +4274,6 @@ fn the_tables_read_a_batch_holder_by_the_pairs_of_its_batches_queries() {
     assert!(none.batch_holder(1, 2).is_none());
 }
 
-// The refusals of display ids (`report_prep::held_records`, line DBID hlb step 2b-2) read the
-// call's holders, then the call's with each record of some query batches only in its subject's
-// place (by rank, ascending, as `refuse_display_ids_of_queries` searches them).
-#[test]
-fn the_display_id_refusals_read_each_batch_holder_with_the_calls_holders() {
-    let (a, b) = (prot_v4_shown(0), prot_v4_shown(1));
-    let call = [(1, a.clone()), (4, b.clone())];
-    assert_eq!(report_prep::held_records(&call, &[]).count(), 1);
-    let scoped = [(3, vec![1], b.clone()), (0, vec![0, 2], a.clone())];
-    let lists = report_prep::held_records(&call, &scoped)
-        .map(|held| held.iter().map(|(rank, _)| *rank).collect::<Vec<_>>())
-        .collect::<Vec<_>>();
-    assert_eq!(lists, [vec![1, 4], vec![1, 3, 4], vec![0, 1, 4]]);
-    let second = report_prep::held_records(&call, &scoped).nth(1).unwrap();
-    assert_eq!(second[1], (3, b));
-}
-
 // The pairwise report and the query-anchored formats (outfmt 0 to 4; line DBID hlb step 2b-2),
 // the tables (outfmt 6, 7, 10 and the custom ones; step 2c), their taxonomy names and the organism
 // report (18; step 2c-tax) read a subject's record by the pair of a query and the subject, and the

@@ -11493,6 +11493,13 @@ struct PrefetchRecord {
 }
 
 impl PrefetchRecord {
+    /// Whether no answer is noted (`PrefetchRecord::default()`).
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        let PrefetchRecord { one, several } = self;
+        one.is_empty() && several.is_empty()
+    }
+
 
     /// The record's key of the subject `key`, an ordinal id or its rank among a call's subjects
     /// (`HitLoads::renamed`).
@@ -11682,6 +11689,37 @@ struct CallScopes {
 }
 
 impl CallScopes {
+    /// Whether this is `CallScopes::default()`'s state (see [`HitLoads::is_resting`]).
+    #[cfg(test)]
+    fn is_resting(&self) -> bool {
+        let CallScopes {
+            current,
+            by_making,
+            unmade,
+            split,
+            entries,
+            scopes,
+            start,
+            own,
+            watched,
+            unsure,
+            keyed,
+            end,
+        } = self;
+        *current == 0
+            && !by_making
+            && *unmade == 0
+            && !split
+            && entries.is_empty()
+            && scopes.is_empty()
+            && *start == 0
+            && own.is_empty()
+            && watched.is_empty()
+            && unsure.is_empty()
+            && keyed.is_empty()
+            && *end == 0
+    }
+
 
     /// The scope of the report `report`.
     fn scope_of(&self, report: usize) -> u32 {
@@ -12004,6 +12042,13 @@ struct ReadRun {
 }
 
 impl ReportReads {
+    /// Whether no run is noted (`ReportReads::default()`).
+    #[cfg(test)]
+    fn is_resting(&self) -> bool {
+        let ReportReads { first, more } = self;
+        first.is_none() && more.is_empty()
+    }
+
 
     /// The reads of the walk's `reports`. A report that reads as the one before it costs one
     /// comparison: a call has a report for each of its queries.

@@ -20,6 +20,75 @@ fn by_key<V: Clone>(map: &rustc_hash::FxHashMap<u32, V>) -> rustc_hash::FxHashMa
         .collect()
 }
 
+/// The description table of a report: what a test sets is written over `DescriptionTable::of`.
+struct DescriptionTable<'a> {
+    /// The subjects described, in the order of their rows.
+    order: &'a [u32],
+    hits: &'a rustc_hash::FxHashMap<u32, Vec<&'a PairwiseHit>>,
+    titles: &'a rustc_hash::FxHashMap<u32, Vec<u8>>,
+    last_row_counted: bool,
+    given: GivenRows<'a>,
+    parsed: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    show_sum_n: bool,
+    protein: bool,
+    columns: Option<SortColumns>,
+    /// `-html`: the report's links; a throw skips the subject's alignments.
+    html: Option<&'a crate::report::html_ids::HtmlReport>,
+    /// `None`: no load of a subject throws.
+    loads: Option<crate::report::db_subject::ScopeLoads<'a>>,
+}
+
+impl<'a> DescriptionTable<'a> {
+    /// Nucleotide subjects without the N column, the columns of `-sorthits` and `-html`, every row
+    /// computed from its HSPs.
+    fn of(
+        order: &'a [u32],
+        hits: &'a rustc_hash::FxHashMap<u32, Vec<&'a PairwiseHit>>,
+        titles: &'a rustc_hash::FxHashMap<u32, Vec<u8>>,
+    ) -> Self {
+        Self {
+            order,
+            hits,
+            titles,
+            last_row_counted: true,
+            given: GivenRows::none(),
+            parsed: &[],
+            show_sum_n: false,
+            protein: false,
+            columns: None,
+            html: None,
+            loads: None,
+        }
+    }
+
+    fn write(self, out: &mut Vec<u8>) -> io::Result<()> {
+        let no_loads = crate::report::db_subject::HitLoads::default();
+        write_blastn_description_table(
+            out,
+            (&keys(self.order), &own),
+            self.last_row_counted,
+            &by_key(self.hits),
+            self.given,
+            &by_key(self.titles),
+            self.parsed,
+            &[],
+            self.show_sum_n,
+            self.protein,
+            self.columns,
+            &mut crate::report::query_warnings::ReportHooks::new(
+                &mut crate::report::query_warnings::no_places,
+                false,
+            ),
+            self.html.map(|report| {
+                let after = crate::report::db_subject::AfterThrow::SkipsAlignment { html: true };
+                (report, after)
+            }),
+            self.loads.unwrap_or_else(|| no_loads.in_report(0)),
+            None,
+        )
+    }
+}
+
 #[test]
 fn thresholds_are_written_as_a_cpp_stream_writes_a_double() {
     for (value, text) in [
@@ -533,29 +602,12 @@ fn html_description_rows_are_ncbis() {
         });
         let report = crate::report::html_ids::HtmlReport::new(&links, []);
         let mut out = Vec::new();
-        write_blastn_description_table(
-            &mut out,
-            (&keys(&[0, 2]), &own),
-            true,
-            &by_key(&hits),
-            GivenRows::none(),
-            &by_key(&titles),
-            &[],
-            &[],
-            false,
-            true,
-            None,
-            &mut crate::report::query_warnings::ReportHooks::new(
-                &mut crate::report::query_warnings::no_places,
-                false,
-            ),
-            Some((
-                &report,
-                crate::report::db_subject::AfterThrow::SkipsAlignment { html: true },
-            )),
-            crate::report::db_subject::HitLoads::default().in_report(0),
-            None,
-        )
+        DescriptionTable {
+            protein: true,
+            html: Some(&report),
+            ..DescriptionTable::of(&[0, 2], &hits, &titles)
+        }
+        .write(&mut out)
         .unwrap();
         String::from_utf8(out)
             .unwrap()
@@ -599,26 +651,11 @@ fn description_table_shows_the_linked_set_column() {
         .into_iter()
         .collect();
     let mut out = Vec::new();
-    write_blastn_description_table(
-        &mut out,
-        (&keys(&[0, 1]), &own),
-        true,
-        &by_key(&hits),
-        GivenRows::none(),
-        &by_key(&titles),
-        &[],
-        &[],
-        true,
-        false,
-        None,
-        &mut crate::report::query_warnings::ReportHooks::new(
-            &mut crate::report::query_warnings::no_places,
-            false,
-        ),
-        None,
-        crate::report::db_subject::HitLoads::default().in_report(0),
-        None,
-    )
+    DescriptionTable {
+        show_sum_n: true,
+        ..DescriptionTable::of(&[0, 1], &hits, &titles)
+    }
+    .write(&mut out)
     .unwrap();
     let text = String::from_utf8(out).unwrap();
     let lines: Vec<&str> = text.lines().collect();
@@ -671,26 +708,12 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
         tblastx: false,
     });
     let mut out = Vec::new();
-    write_blastn_description_table(
-        &mut out,
-        (&keys(&[0, 1]), &own),
-        true,
-        &by_key(&hits),
-        GivenRows::none(),
-        &by_key(&titles),
-        &[],
-        &[],
-        false,
-        true,
+    DescriptionTable {
+        protein: true,
         columns,
-        &mut crate::report::query_warnings::ReportHooks::new(
-            &mut crate::report::query_warnings::no_places,
-            false,
-        ),
-        None,
-        crate::report::db_subject::HitLoads::default().in_report(0),
-        None,
-    )
+        ..DescriptionTable::of(&[0, 1], &hits, &titles)
+    }
+    .write(&mut out)
     .unwrap();
     let text = String::from_utf8(out).unwrap();
     let lines: Vec<&str> = text.lines().collect();
@@ -724,26 +747,12 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
         tblastx: true,
     });
     let mut out = Vec::new();
-    write_blastn_description_table(
-        &mut out,
-        (&keys(&[0]), &own),
-        true,
-        &by_key(&hits),
-        GivenRows::none(),
-        &by_key(&titles),
-        &[],
-        &[],
-        true,
-        false,
+    DescriptionTable {
+        show_sum_n: true,
         columns,
-        &mut crate::report::query_warnings::ReportHooks::new(
-            &mut crate::report::query_warnings::no_places,
-            false,
-        ),
-        None,
-        crate::report::db_subject::HitLoads::default().in_report(0),
-        None,
-    )
+        ..DescriptionTable::of(&[0], &hits, &titles)
+    }
+    .write(&mut out)
     .unwrap();
     let text = String::from_utf8(out).unwrap();
     let lines: Vec<&str> = text.lines().collect();
@@ -774,26 +783,12 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
         tblastx: false,
     });
     let mut out = Vec::new();
-    write_blastn_description_table(
-        &mut out,
-        (&keys(&[0]), &own),
-        true,
-        &by_key(&hits),
-        GivenRows::none(),
-        &by_key(&titles),
-        &[],
-        &[],
-        false,
-        true,
+    DescriptionTable {
+        protein: true,
         columns,
-        &mut crate::report::query_warnings::ReportHooks::new(
-            &mut crate::report::query_warnings::no_places,
-            false,
-        ),
-        None,
-        crate::report::db_subject::HitLoads::default().in_report(0),
-        None,
-    )
+        ..DescriptionTable::of(&[0], &hits, &titles)
+    }
+    .write(&mut out)
     .unwrap();
     let text = String::from_utf8(out).unwrap();
     assert!(
@@ -828,26 +823,13 @@ fn sorthits_refuses_a_last_total_wider_than_its_column() {
     });
     let table = |order: &[u32], last_row_counted: bool, columns: Option<SortColumns>| {
         let mut out = Vec::new();
-        write_blastn_description_table(
-            &mut out,
-            (&keys(order), &own),
+        DescriptionTable {
             last_row_counted,
-            &by_key(&hits),
-            GivenRows::none(),
-            &by_key(&titles),
-            &[],
-            &[],
-            false,
-            true,
+            protein: true,
             columns,
-            &mut crate::report::query_warnings::ReportHooks::new(
-                &mut crate::report::query_warnings::no_places,
-                false,
-            ),
-            None,
-            crate::report::db_subject::HitLoads::default().in_report(0),
-            None,
-        )
+            ..DescriptionTable::of(order, &hits, &titles)
+        }
+        .write(&mut out)
         .map(|()| out)
     };
     let error = table(&[0, 1], true, columns).unwrap_err();
@@ -890,29 +872,16 @@ fn sorthits_refuses_a_given_cover_or_identity_wider_than_its_column() {
             ..PairwiseConfig::default()
         };
         let mut out = Vec::new();
-        write_blastn_description_table(
-            &mut out,
-            (&keys(&[0, 1]), &own),
-            true,
-            &by_key(&hits),
-            GivenRows::of(&config, &by_key(&first)),
-            &by_key(&titles),
-            &[],
-            &[],
-            false,
-            true,
-            columns.then_some(SortColumns {
+        DescriptionTable {
+            given: GivenRows::of(&config, &by_key(&first)),
+            protein: true,
+            columns: columns.then_some(SortColumns {
                 query_length: 300,
                 tblastx: false,
             }),
-            &mut crate::report::query_warnings::ReportHooks::new(
-                &mut crate::report::query_warnings::no_places,
-                false,
-            ),
-            None,
-            crate::report::db_subject::HitLoads::default().in_report(0),
-            None,
-        )
+            ..DescriptionTable::of(&[0, 1], &hits, &titles)
+        }
+        .write(&mut out)
         .map(|()| String::from_utf8(out).unwrap())
     };
     let row = |percent_coverage: i64, percent_identity: f64| TableValues {
@@ -1009,29 +978,16 @@ fn sorthits_refuses_the_query_cover_of_a_query_of_length_0() {
         let hits: rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>> =
             [(0, vec![&hit])].into_iter().collect();
         let mut out = Vec::new();
-        write_blastn_description_table(
-            &mut out,
-            (&keys(&[0]), &own),
-            true,
-            &by_key(&hits),
-            GivenRows::of(config, &by_key(&first)),
-            &by_key(&titles),
-            &[],
-            &[],
-            false,
-            true,
-            query_length.map(|query_length| SortColumns {
+        DescriptionTable {
+            given: GivenRows::of(config, &by_key(&first)),
+            protein: true,
+            columns: query_length.map(|query_length| SortColumns {
                 query_length,
                 tblastx: false,
             }),
-            &mut crate::report::query_warnings::ReportHooks::new(
-                &mut crate::report::query_warnings::no_places,
-                false,
-            ),
-            None,
-            crate::report::db_subject::HitLoads::default().in_report(0),
-            None,
-        )
+            ..DescriptionTable::of(&[0], &hits, &titles)
+        }
+        .write(&mut out)
         .map_err(|error| (error, out.len()))
         .map(|()| String::from_utf8(out).unwrap())
     };
@@ -1102,29 +1058,16 @@ fn sorthits_widens_the_identity_column_and_refuses_an_identity_outside_int() {
             ..PairwiseConfig::default()
         };
         let mut out = Vec::new();
-        write_blastn_description_table(
-            &mut out,
-            (&keys(&[0, 1]), &own),
-            true,
-            &by_key(&hits),
-            GivenRows::of(&config, &by_key(&first)),
-            &by_key(&titles),
-            &[],
-            &[],
-            false,
-            true,
-            Some(SortColumns {
+        DescriptionTable {
+            given: GivenRows::of(&config, &by_key(&first)),
+            protein: true,
+            columns: Some(SortColumns {
                 query_length: 300,
                 tblastx: false,
             }),
-            &mut crate::report::query_warnings::ReportHooks::new(
-                &mut crate::report::query_warnings::no_places,
-                false,
-            ),
-            None,
-            crate::report::db_subject::HitLoads::default().in_report(0),
-            None,
-        )
+            ..DescriptionTable::of(&[0, 1], &hits, &titles)
+        }
+        .write(&mut out)
         .map(|()| String::from_utf8(out).unwrap())
     };
     // The text after a subject's shown identity on its line.
@@ -1526,27 +1469,9 @@ fn a_title_of_unknown_encoding_is_unknown_and_its_alignments_are_skipped() {
     let titles: rustc_hash::FxHashMap<u32, Vec<u8>> =
         [(0, b"id \x81 x".to_vec())].into_iter().collect();
     let mut out = Vec::new();
-    write_blastn_description_table(
-        &mut out,
-        (&keys(&[0]), &own),
-        true,
-        &by_key(&hits),
-        GivenRows::none(),
-        &by_key(&titles),
-        &[],
-        &[],
-        false,
-        false,
-        None,
-        &mut crate::report::query_warnings::ReportHooks::new(
-            &mut crate::report::query_warnings::no_places,
-            false,
-        ),
-        None,
-        crate::report::db_subject::HitLoads::default().in_report(0),
-        None,
-    )
-    .unwrap();
+    DescriptionTable::of(&[0], &hits, &titles)
+        .write(&mut out)
+        .unwrap();
     let row = out.split(|&byte| byte == b'\n').nth(3).unwrap().to_vec();
     assert!(row.starts_with(&[&b"Unknown"[..], &[b' '; 61], b"  120"].concat()));
     let mut out = Vec::new();
@@ -1643,26 +1568,12 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
             .into_iter()
             .collect();
     let mut out = Vec::new();
-    write_blastn_description_table(
-        &mut out,
-        (&keys(&[0, 1]), &own),
-        true,
-        &by_key(&hits),
-        GivenRows::none(),
-        &by_key(&titles),
-        &parsed,
-        &[],
-        false,
-        false,
-        None,
-        &mut crate::report::query_warnings::ReportHooks::new(
-            &mut crate::report::query_warnings::no_places,
-            false,
-        ),
-        None,
-        loads.in_report(0),
-        None,
-    )
+    DescriptionTable {
+        parsed: &parsed,
+        loads: Some(loads.in_report(0)),
+        ..DescriptionTable::of(&[0, 1], &hits, &titles)
+    }
+    .write(&mut out)
     .unwrap();
     let rows: Vec<&[u8]> = out.split(|&byte| byte == b'\n').skip(3).take(2).collect();
     assert!(
@@ -1686,26 +1597,13 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
     });
     let report = crate::report::html_ids::HtmlReport::new(&links, []);
     let mut html = Vec::new();
-    let error = write_blastn_description_table(
-        &mut html,
-        (&keys(&[0, 1]), &own),
-        true,
-        &by_key(&hits),
-        GivenRows::none(),
-        &by_key(&titles),
-        &parsed,
-        &[],
-        false,
-        false,
-        None,
-        &mut crate::report::query_warnings::ReportHooks::new(
-            &mut crate::report::query_warnings::no_places,
-            false,
-        ),
-        Some((&report, AfterThrow::SkipsAlignment { html: true })),
-        loads.in_report(0),
-        None,
-    )
+    let error = DescriptionTable {
+        parsed: &parsed,
+        html: Some(&report),
+        loads: Some(loads.in_report(0)),
+        ..DescriptionTable::of(&[0, 1], &hits, &titles)
+    }
+    .write(&mut html)
     .unwrap_err();
     let exception = crate::ncbi_exception::NcbiException::of_io_error(&error).unwrap();
     assert_eq!(exception.what(), loads.thrown(1).unwrap().what());
@@ -1809,26 +1707,13 @@ fn a_subject_found_as_its_reports_query_is_described_where_another_reports_load_
     // The table of the report of `query`, plain or with `-html`.
     let table = |loads: &HitLoads, query: usize, html: bool| {
         let mut out = Vec::new();
-        let written = write_blastn_description_table(
-            &mut out,
-            (&keys(&[0, 1]), &own),
-            true,
-            &by_key(&hits),
-            GivenRows::none(),
-            &by_key(&titles),
-            &parsed,
-            &[],
-            false,
-            false,
-            None,
-            &mut crate::report::query_warnings::ReportHooks::new(
-                &mut crate::report::query_warnings::no_places,
-                false,
-            ),
-            html.then_some((&report, AfterThrow::SkipsAlignment { html: true })),
-            loads.in_report(query),
-            None,
-        );
+        let written = DescriptionTable {
+            parsed: &parsed,
+            html: html.then_some(&report),
+            loads: Some(loads.in_report(query)),
+            ..DescriptionTable::of(&[0, 1], &hits, &titles)
+        }
+        .write(&mut out);
         (written.is_ok(), String::from_utf8(out).unwrap())
     };
     for found in [0, 1] {

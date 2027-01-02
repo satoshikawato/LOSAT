@@ -244,12 +244,6 @@ use std::ops::RangeInclusive;
 /// built on the threads K leaves it, `blastx/x_bx_mem.rs`) joined the set in the pull request that
 /// added it, after it was verified and timed with it on and off; a rule the Owner approved as a
 /// deadline fallback (`docs/decisions/SWITCH_APPROVALS.md`).
-/// `LOSAT_X_BXCLUTPOOL` (BLASTX's flat compressed lookup tables built on vectors kept between
-/// builds, `tblastx/lookup/x_clut_direct.rs`) joined the set in the pull request that added it,
-/// after it was verified and timed with it on and off.
-/// `LOSAT_X_BXENDMEM` (BLASTX's end of a query batch without a table of word hashes per context and
-/// without a copy of the residues, `blastx/x_bx_mem.rs`) joined the set in the pull request that
-/// added it, after it was verified and timed with it on and off.
 /// `LOSAT_X_BXBUILDPAR` (BLASTX's lookup table of a capped unit built on the threads the cap
 /// leaves it, in parts by ranges of source cells, `blastx/x_bx_mem.rs`,
 /// `tblastx/lookup/x_lut_direct.rs`; in the flow across chunks, each chunk's table and its
@@ -392,14 +386,12 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BXBUILDPAR",
     "LOSAT_X_BXCAPFILL",
     "LOSAT_X_BXCHUNKFLOW",
-    "LOSAT_X_BXCLUTPOOL",
     "LOSAT_X_BXCROSS",
     "LOSAT_X_BXCROSS128",
     "LOSAT_X_BXCROSSDEFER",
     "LOSAT_X_BXCTXONCE",
     "LOSAT_X_BXDIAG",
     "LOSAT_X_BXDIAGKEEP",
-    "LOSAT_X_BXENDMEM",
     "LOSAT_X_BXFLOW",
     "LOSAT_X_BXGAPKEEP",
     "LOSAT_X_BXHITBF",

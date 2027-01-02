@@ -2935,11 +2935,6 @@ fn search_stop_batch(
         } else {
             batches.dropped_run(span.clone())
         }),
-        next: Some(super::LaterMaker {
-            batches,
-            searched: run.searched_queries,
-            last: span.end - 1,
-        }),
     };
     let searched = search_delta_batch(
         run,
@@ -3076,14 +3071,6 @@ fn run_queries(
                 crate::blastinput::query_batch::DroppedRun::one(batch_queries.start)
             } else {
                 batches.dropped_run(batch_queries.clone())
-            }),
-            // The batch's last report, whose maker's batch (the first later query of another
-            // Seq-id than the report's: the next batch, unless its first query joins the report)
-            // a call asks where it hands that report on.
-            next: Some(super::LaterMaker {
-                batches,
-                searched: searched_queries,
-                last: batch_queries.end - 1,
             }),
         };
         let (round_ones, delta_first_searched, delta_last_searched) = match delta {

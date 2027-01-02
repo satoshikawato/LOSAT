@@ -7390,53 +7390,18 @@ fn blastp_xml_failing_query(
 /// psiblast's and deltablast's XML2 and JSON documents (outfmt 13 to 16) against a database, whose
 /// reports NCBI holds (`blast_xml2::reports_held`) and makes at the first result of another
 /// Seq-id, after that query's search and prefetch, or at the epilog: LOSAT's refusals before the
-/// search, and the queries it drops whose reports differ from the default
-/// (`ResolvedBlastpArgs::dropped_queries`).
+/// search. No id of another record causes one.
 ///
-/// - deltablast's with `-show_domain_hits` (the domain database in the scope, `domain`) where
-///   loads write texts or throw (a damaged taxonomy database on the search path,
-///   `BlastpDatabase::loads_write_texts`): the domain database's (its domain sections' `Hit`s,
-///   which the domain database's walk makes where NCBI makes their report, at the next domain
-///   section's arrival or the epilog, but whose texts LOSAT does not write there), and with
-///   rounds (`-num_iterations` other than 1) `-db`'s: NCBI formats a batch's domain sections
-///   before round 1's prefetch (`deltablast_app.cpp:404-416`), so the arrival of the first
-///   section makes the `-db` report that the batch before held, and writes the texts of its
-///   loads, before that prefetch's texts; LOSAT's walk loads them there (`HeldCarry::made_first`)
-///   but writes their texts at the arrival of the batch's round 1, after the prefetch's. The one
-///   warning of a short `taxdb.btd` is no such text (`TaxdbRun::loads_write_texts`): with it the
-///   run is written, and may lack the warning where NCBI posts it at one of these loads. Elsewhere
-///   every call takes the held report's `Hit`s of its database and hands its own on (psiblast's
-///   rounds, deltablast's results of round 1, its later rounds and its domain sections:
-///   `held_report::HeldCarries`), and the report's loads write their texts where NCBI makes it
-///   (`BlastpDatabase::held_arrival`).
-/// - Of FASTA queries, made after NCBI drops the batch's queries from its scope
-///   (`blast_xml2::queries_dropped`): the query of a batch's last report, whose Seq-id a later
-///   batch's query has, or the database holds in a sequence that the report cannot show, or in a
-///   run of several searched batches holds in another sequence as an id of its handle (another
-///   letter case, or the same accession under GenBank, EMBL or DDBJ)
-///   (`report::query_bioseq::found_dropped_query`: else the report shows the sequence that holds
-///   the id for the query, `DroppedFind`, and in a run of one batch the catch's `Hit` for a
-///   sequence that holds it in another case, `DroppedReport::hit`; where the load of the id
-///   throws, the catch's query and the catch's `Hit` for the sequence with the id, in a run of
-///   one batch or several, `DroppedLoad::Throws`); the reports before it in the
-///   batch are made in the scope. Those queries are the batch's trailing joined run
-///   (`QueryBatches::dropped_run`; psiblast's batches are of one query) and the query its report
-///   shows (`QueryBatches::report_query`); with rounds (`-num_iterations` other than 1), a
-///   deltablast batch of several queries ends with its first query's later rounds where that
-///   query's round 1 has alignments, in the run's report where they join it
-///   (`QueryBatches::rounds_join`), else with the run's round 1s, which the search decides: all
-///   are asked (`searched_queries` by `batches`). With `-parse_deflines`, the
-///   lookup asks first the queries of the batch whose result makes the report (NCBI's scope then,
-///   `held_report_maker`). deltablast's `-show_domain_hits` adds the domain database (`domain`)
-///   to the scope ahead of `-db` (`deltablast_app.cpp:252-256`). A reported sequence whose
-///   Seq-align id that scope finds in a query of the batch that makes the report (with or
-///   without `-parse_deflines`: a generated id `lcl|Query_N` of that batch) shows that query's
-///   record (`held_report::MadeRecord::of_found`); one that the domain database may serve, where
-///   the scope of the report's query found it as a query when the call loaded it, is refused at
-///   its call's prefetch (`refuse_dropped_hits`); the domain database's other sequences are the
-///   call's domain records (`ListedTitles::domain_shown`, line DBID item dlz).
-/// - With `-parse_deflines` and rounds, where that batch or the next has several queries, the
-///   next batch's first query with the Seq-id of a query whose report may end the batch
+/// - deltablast's with `-show_domain_hits` (`domain`) where loads write texts or throw (a damaged
+///   taxonomy database on the search path, `BlastpDatabase::loads_write_texts`): the domain
+///   database's, whose texts LOSAT does not write where NCBI makes the report, and with rounds
+///   (`-num_iterations` other than 1) `-db`'s: NCBI formats a batch's domain sections before round
+///   1's prefetch (`deltablast_app.cpp:404-416`), so the first section makes the `-db` report that
+///   the batch before held, and writes its loads' texts, before that prefetch's. The one warning of
+///   a short `taxdb.btd` is no such text (`TaxdbRun::loads_write_texts`): with it the run is
+///   written, and may lack the warning where NCBI posts it at one of these loads.
+/// - With `-parse_deflines` and rounds, where a batch or the next has several queries, the next
+///   batch's first query with the Seq-id of a query whose report may end the batch
 ///   (`refuse_rounds_join`).
 ///
 /// These refusals (`check_held_xml2_reports`) are those formats' own (line RG item X7-2h, review
@@ -7547,42 +7512,6 @@ fn held_query_id(record: &FastaRecord) -> std::borrow::Cow<'_, crate::seqid::Par
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
-// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291
-/// The searched query whose first result makes the held report of the searched query `query`,
-/// whose report ends its batch (`DroppedRun`), of the run's batches `batches` and searched queries
-/// `searched`: the first searched query after the batch whose Seq-id does not match the Seq-id
-/// (`held_query_id`) of the report's first query (`QueryBatches::held_lead`, NCBI's
-/// `m_AccumulatedResults[0]`), after `ResetScopeHistory` has put that query's batch in NCBI's scope
-/// (`QueryBatches::searched_span`); `None` where no searched query does (the epilog makes it, with
-/// no query in the scope). Under `-parse_deflines`, the scope of the maker's batch alone
-/// (`QueryScopes::of_query_batch`, also where the call writes BLAST XML, whose scope NCBI keeps
-/// for the run) is asked for the dropped query's own id (`refuse_held_xml2_reports`); without it,
-/// a dropped query's own generated id is unique in the run, so no query of that batch has it. The
-/// reported sequences that a query of the maker's batch takes the place of (a database sequence
-/// `lcl|Query_2` in the report of the first of two psiblast queries shows as the second query,
-/// review 30 of line RG item X7-2c, C1) are the records that the held report's walk makes there
-/// (`report_prep`'s finds of the making scope, `held_report::MadeRecord::of_found`), and the scope
-/// that a round's call asks for the `Hit`s it hands on (`ScopeRecords::next`).
-fn held_report_maker(
-    batches: &crate::blastinput::query_batch::QueryBatches,
-    searched: &[FastaRecord],
-    query: usize,
-) -> Option<usize> {
-    if query >= batches.searched_done {
-        return None;
-    }
-    let id = held_query_id(searched.get(batches.held_lead(query))?);
-    let after = batches.searched_span(query).end;
-    let maker = searched
-        .get(after..batches.searched_done.min(searched.len()))?
-        .iter()
-        .position(|record| {
-            !crate::blastinput::query_batch::held_ids_match(&held_query_id(record), &id)
-        })?;
-    Some(after + maker)
-}
-
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291-300, 423-431
 /// With `-parse_deflines` and rounds (`-num_iterations` other than 1), LOSAT's refusal of the next
 /// batch's first query (after the searched queries `span` of a batch) with the Seq-id of a query
@@ -7670,8 +7599,8 @@ fn blastp_query_scopes(
             .with_xml_matrix_failure(blastp_xml_matrix_failure(args, outputs, database.is_some()))
             .with_batch_starts(database.is_some())
             // A held XML2 or JSON report made after NCBI drops its query asks its maker's batch
-            // scope alone (`held_report_maker`), also where BLAST XML gives the call the run's
-            // scope (a psiblast library call), and so do the description lines beside outfmt 5 of
+            // scope alone, also where BLAST XML gives the call the run's scope (a psiblast library
+            // call), and so do the description lines beside outfmt 5 of
             // a database search (`common::database::DisplayIdScope`): the batches keep their keys
             // only in such calls.
             .with_batch_keys(
@@ -11291,68 +11220,6 @@ pub(super) struct ScopeRecords<'a> {
     /// calls that another query's report follows in the batch, whose reports NCBI makes at that
     /// query's first result (`blast_xml2::queries_dropped`, `psi_round::search_delta_batch`).
     pub(super) dropped: Option<crate::blastinput::query_batch::DroppedRun>,
-    /// The report that the calls of this batch hand on after NCBI's loop drops the batch, whose
-    /// maker's batch, that of the run's first later query whose result makes it
-    /// (`LaterMaker::batch`, `held_report_maker`: the first of another Seq-id than the report's;
-    /// `db_subject::CallReads::later_found`), is the next batch, or a later one where the next
-    /// batch's first query joins the report, or none where no later query makes it (the epilog
-    /// does); `None` where the calls know no run's batches.
-    pub(super) next: Option<LaterMaker<'a>>,
-}
-
-/// The round's batch whose held report its calls hand on (`ScopeRecords::next`): the run's
-/// batches (`batches`) and searched queries (`searched`), and the batch's last searched query
-/// (`last`, of the run's numbering). The batch of the query that makes the report
-/// (`LaterMaker::batch`) is asked only where a call hands a held report on after NCBI drops the
-/// batch (`report_prep::BatchScopes::later_scope`), not at each batch.
-#[derive(Clone, Copy)]
-pub(super) struct LaterMaker<'a> {
-    pub(super) batches: &'a crate::blastinput::query_batch::QueryBatches,
-    pub(super) searched: &'a [FastaRecord],
-    pub(super) last: usize,
-}
-
-impl LaterMaker<'_> {
-    /// The batch whose query makes the held report (`NextBatch::after`).
-    pub(super) fn batch(self) -> Option<NextBatch> {
-        NextBatch::after(self.batches, self.searched, self.last)
-    }
-}
-
-/// The batch of the query whose result makes a round's held report after NCBI drops the round's
-/// batch (`LaterMaker::batch`): that query (`query`, of the run's numbering) and its batch's
-/// input records (`start..end` of `ScopeRecords::records`).
-#[derive(Clone, Copy)]
-pub(super) struct NextBatch {
-    pub(super) query: usize,
-    pub(super) start: usize,
-    pub(super) end: usize,
-}
-
-impl NextBatch {
-    /// The batch whose query makes the held report that ends with the searched query `last` (the
-    /// round's batch's last report, `ScopeRecords::dropped`), of the run's batches `batches` and
-    /// searched queries `searched`: the first later query of another Seq-id than the report's
-    /// (`held_report_maker`, which `refuse_held_xml2_reports` asks too), so the next batch's
-    /// first query, unless that one joins the report, which a later query then makes; `None`
-    /// where no later query does (the epilog makes it). With rounds a batch of several queries
-    /// ends with its first query's report, whose next batch's first query `refuse_rounds_join`
-    /// refuses where it has the Seq-id of that query or of the batch's last report's lead: there
-    /// the two leads have one maker, which `last` (the batch's last query) names.
-    pub(super) fn after(
-        batches: &crate::blastinput::query_batch::QueryBatches,
-        searched: &[FastaRecord],
-        last: usize,
-    ) -> Option<Self> {
-        held_report_maker(batches, searched, last).map(|query| {
-            let input = batches.input_span(query);
-            Self {
-                query,
-                start: input.start,
-                end: input.end,
-            }
-        })
-    }
 }
 
 /// The domain search's results handed to a `-show_domain_hits` formatting call
@@ -11537,8 +11404,7 @@ struct BlastpReports<'a> {
     /// every other call.
     x_run_queries: Option<XRunQueries<'a>>,
     /// The run's query batches, whose searched queries the call's are from
-    /// `BlastpRanges::searched_base`: the batch whose result makes a held XML2 and JSON report
-    /// (`held_report_maker`, `refuse_dropped_hits`); `None` for a call that reports nothing.
+    /// `BlastpRanges::searched_base`; `None` for a call that reports nothing.
     run_batches: Option<&'a crate::blastinput::query_batch::QueryBatches>,
     /// psiblast's round of a query (`psi_round`), a call of its own one record: the query records
     /// of the run and the query's batch among them, of which NCBI's scope holds the batch's (the

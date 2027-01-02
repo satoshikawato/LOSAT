@@ -16,7 +16,7 @@ use anyhow::{bail, Context, Result};
 
 use super::blast_engine::query_rows::QueryRows;
 
-use super::hsp::{BlastpHitList, BlastpHsp, BlastpHspList};
+use super::hsp::{BlastpHitList, BlastpHspList};
 use crate::report::blast_xml::names;
 use crate::report::blast_xml::writer::HspSink;
 use crate::report::blast_xml::{
@@ -102,15 +102,6 @@ pub(crate) struct BlastpXml<'a> {
     /// (`StructuredXml::drops_queries`), by each query's number among the run's searched queries
     /// (`searched_base` plus the call's query, or `XmlShow::before`).
     pub dropped_queries: &'a crate::report::query_bioseq::DroppedQueries,
-    /// deltablast's `-show_domain_hits` where `-rpsdb` is not `-db` (`DeltaRun::scope_domain`),
-    /// in the XML2 and JSON documents: the domain database, whose data loader NCBI's scope asks
-    /// before `-db`'s. The length of a `Hit` that the `catch` of its load writes (one
-    /// whose own load throws or gives an empty handle, `HitNames::of`, and one that a dropped
-    /// query's report shows by the catch's names, `SubjectNameCache::make_dropped`) is the domain
-    /// database's where its lookup gives a sequence for the Seq-align id (`SubjectNameCache::with_caught_domain`). `None` for
-    /// outfmt 5, whose `catch` writes `Hit_len` 0 and reads no length, for the other programs,
-    /// and for the reports of a domain section, whose call has no `DeltaRun`.
-    pub caught_domain: Option<&'a crate::seqdb::SeqDb>,
     /// The number among the run's searched queries of the call's first query
     /// (`BlastpRanges::searched_base`).
     pub searched_base: usize,

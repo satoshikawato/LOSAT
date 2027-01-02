@@ -126,7 +126,7 @@ pub struct PairwiseConfig {
     /// Seq-align's own id). Empty for its other queries and for every search, where each subject's
     /// id is its Seq-aligns' and the display compares the ids of the subjects
     /// (`QuerySections::rejoins`, by `SortReread::same_ids`).
-    pub(crate) seq_align_ids: Vec<(u32, crate::seqid::ParsedSeqId)>,
+    pub(crate) seq_align_ids: Vec<SeqAlignIds>,
     /// Whether a sort's hits of the query stand as they are (`SortReread::Stands`):
     /// `blast_formatter`'s queries whose ids join and part none (`IdMatches::regroup`). False for
     /// every search, whose hits are read again by the subjects (`QuerySections::rejoins`), which
@@ -187,17 +187,36 @@ impl Default for PairwiseConfig {
     }
 }
 
+/// The Seq-align id of a stretch of a query's HSPs (`PairwiseConfig::seq_align_ids`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SeqAlignIds {
+    /// The first HSP, by index in the query's hits.
+    pub(crate) first: u32,
+    pub(crate) id: crate::seqid::ParsedSeqId,
+    /// The number of the record that the id names where the ids alone do not tell the records
+    /// apart (`blast_formatter::own_record::HitIds`), else 0.
+    pub(crate) record: u32,
+}
+
+#[cfg(test)]
+impl From<(u32, crate::seqid::ParsedSeqId)> for SeqAlignIds {
+    fn from((first, id): (u32, crate::seqid::ParsedSeqId)) -> Self {
+        SeqAlignIds {
+            first,
+            id,
+            record: 0,
+        }
+    }
+}
+
 /// Whether the Seq-align ids of the query's HSPs `a` and `b` (by index in its hits) of `ids`
-/// (`PairwiseConfig::seq_align_ids`) `Match` (`CSeq_id::Match`, which `compare` finds the same):
-/// false where either has none.
-pub(crate) fn seq_align_ids_match(
-    ids: &[(u32, crate::seqid::ParsedSeqId)],
-    a: HspIndex,
-    b: HspIndex,
-) -> bool {
+/// (`PairwiseConfig::seq_align_ids`) are of one hit: they `Match` (`CSeq_id::Match`, which
+/// `compare` finds the same) and name one record. False where either has none.
+pub(crate) fn seq_align_ids_match(ids: &[SeqAlignIds], a: HspIndex, b: HspIndex) -> bool {
     use crate::seqid::defline_set::{compare, Sic};
     let ids = AlignIds(ids);
-    matches!((ids.of(a), ids.of(b)), (Some(a), Some(b)) if compare(a, b) == Sic::Yes)
+    matches!((ids.held(a), ids.held(b)), (Some(a), Some(b))
+        if a.record == b.record && compare(&a.id, &b.id) == Sic::Yes)
 }
 
 impl PairwiseConfig {
@@ -2022,7 +2041,7 @@ fn write_heading_lines<W: Write>(
 /// sequence parsed as `gb|AB000011.1|`). None for a search, whose Seq-aligns are made of their
 /// subjects' ids.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct AlignIds<'a>(&'a [(u32, crate::seqid::ParsedSeqId)]);
+pub(crate) struct AlignIds<'a>(&'a [SeqAlignIds]);
 
 impl<'a> AlignIds<'a> {
     /// No ids held (a search's report), for the tests: the report's own come of its
@@ -2032,8 +2051,12 @@ impl<'a> AlignIds<'a> {
 
     /// The Seq-align id of the HSP `hsp` (by index in the query's hits), where held.
     pub(crate) fn of(self, hsp: HspIndex) -> Option<&'a crate::seqid::ParsedSeqId> {
-        let after = self.0.partition_point(|&(first, _)| first as usize <= hsp);
-        after.checked_sub(1).map(|at| &self.0[at].1)
+        self.held(hsp).map(|held| &held.id)
+    }
+
+    fn held(self, hsp: HspIndex) -> Option<&'a SeqAlignIds> {
+        let after = self.0.partition_point(|held| held.first as usize <= hsp);
+        after.checked_sub(1).map(|at| &self.0[at])
     }
 }
 

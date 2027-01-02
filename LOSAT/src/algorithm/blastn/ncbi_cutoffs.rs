@@ -83,6 +83,13 @@ pub fn cutoff_score_for_ungapped_extension(
     new_cutoff.min(cutoff_score_max)
 }
 
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:408-412
+/// The reduced cutoff of the approximate ungapped extension, of a context whose word cutoff is
+/// `cutoff`: blocks of four letters that reach it are extended again by the exact extension.
+pub fn reduced_cutoff_score(cutoff: i32) -> i32 {
+    (0.8 * f64::from(cutoff)) as i32
+}
+
 /// Calculate cutoff_score for ungapped extension when gapped calculation is disabled or matrix-only scoring is active.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:348-367

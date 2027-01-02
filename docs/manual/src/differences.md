@@ -109,6 +109,10 @@ In `blastn`'s dynamic programming (`-task blastn`, `-task dc-megablast`, `-task 
 
 In rare settings on alignments of more than about 32,768 matched bases (gap costs between about `3.6e8` and the 32-bit overflow above together with very large scores, or ordinary gap costs with scores near NCBI BLAST+'s limit for one letter, for example `-reward 30000 -penalty -40000`, with an `-xdrop_gap_final` of about 60,000 bits or more), NCBI BLAST+'s alignment step reads memory that its own loops did not write in that alignment, so its result depends on what earlier work left in memory and can change from run to run. There LOSAT writes the one alignment that exact 64-bit arithmetic gives, the same in every run.
 
+### Alignment scores past 2^31 in `blastn`
+
+NCBI BLAST+ holds an alignment's score in 32 bits. With default gap costs, or with gap costs and an odd `-reward`, `megablast` can lose an alignment whose score is `2^30` (`1073741824`) or more, or cut it short, without a message; every `blastn` task can do so from `2^31`, or write a much smaller score. With `-reward 21844 -penalty -32766` that begins at 49,156 matched bases. Rewards of 1 to 5 do not reach it below 200 million bases in one alignment. LOSAT writes the alignment with its score up to `2147483646`, and from `2147483647` on it stops with `The score of an alignment is 2147483647 or more, which is too large` (exit status 3): use a smaller `-reward`, with `-penalty` and gap costs in proportion.
+
 ### `gb`, `emb` and `dbj` ids
 
 When definition lines give one accession prefix two of `gb`, `emb` and `dbj`, custom tabular fields (`sseqid` with `-db`; `qseqid` with `-parse_deflines`; `sseqid` and `sallseqid` with `-subject -parse_deflines`) and `-outfmt` 5, 8, 9, 11, 12 and 13–16 print the stored type in LOSAT (matching NCBI with `OBJECTS_PACK_TEXTID=0`). NCBI can print another type (e.g. `gb|AF000002.1|` for `emb|AF000002.1|`). Default tabular fields do not show this.

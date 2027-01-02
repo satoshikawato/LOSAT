@@ -33,6 +33,7 @@ use super::super::sequence_compare::{find_first_mismatch, find_first_mismatch_ex
 use super::utilities::{gdb3, gdb3_i64};
 use super::{AdjustedSubject, ContextQuery, SeqPointer};
 use crate::common::GapEditOp;
+use crate::core::score_limit::alignment_score;
 
 #[path = "greedy_sparse.rs"]
 mod greedy_sparse;
@@ -107,7 +108,8 @@ struct GreedyAffineMem {
     rows: Vec<AffineRow>,
     diag_lower: Vec<i32>,
     diag_upper: Vec<i32>,
-    max_score: Vec<i32>,
+    /// In 64 bits, as every score of the greedy extension (`score_limit`).
+    max_score: Vec<i64>,
 }
 
 impl GreedyAffineMem {
@@ -389,7 +391,8 @@ impl NonAffineGreedyRow {
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/greedy_align.h:88-99
 struct GreedyNonAffineMem {
     last_seq2_off: [Vec<i32>; 2],
-    max_score: Vec<i32>,
+    /// In 64 bits (`score_limit`).
+    max_score: Vec<i64>,
     traceback_pool: Vec<i32>,
     traceback_used: usize,
     /// The row descriptors of `last_seq2_off` (`blast_greedy_align`): NCBI allocates its row
@@ -3104,7 +3107,7 @@ fn blast_greedy_align_rows(
     }
 
     last_seq2_off[0].set(non_affine_mem, diag_origin, seq1_index);
-    non_affine_mem.max_score[max_score_offset] = seq1_index * match_cost;
+    non_affine_mem.max_score[max_score_offset] = i64::from(seq1_index) * i64::from(match_cost);
     diag_lower = diag_origin - 1;
     diag_upper = diag_origin + 1;
 
@@ -3168,8 +3171,9 @@ fn blast_greedy_align_rows(
         previous_row.set(non_affine_mem, diag_upper + 1, INVALID_OFFSET);
 
         let xdrop_score = {
-            let raw = non_affine_mem.max_score[d as usize] + (match_cost + mismatch_cost) * d
-                - xdrop_threshold;
+            let raw = non_affine_mem.max_score[d as usize]
+                + i64::from(match_cost + mismatch_cost) * i64::from(d)
+                - i64::from(xdrop_threshold);
             ((raw as f64) / (match_cost as f64 / 2.0)).ceil() as i32
         };
 
@@ -3296,7 +3300,8 @@ fn blast_greedy_align_rows(
                 }
             }
         }
-        let curr_score: i32 = curr_extent * (match_cost / 2) - d * (match_cost + mismatch_cost);
+        let curr_score = i64::from(curr_extent) * i64::from(match_cost / 2)
+            - i64::from(d) * i64::from(match_cost + mismatch_cost);
         let prev_max = non_affine_mem.max_score[(d as usize - 1) + max_score_offset];
         if curr_score >= prev_max {
             non_affine_mem.max_score[(d as usize) + max_score_offset] = curr_score;
@@ -3476,7 +3481,7 @@ fn blast_affine_greedy_align(
     edit_block: Option<&mut GapPrelimEditBlock>,
     fence_hit: &mut bool,
     seed: &mut GreedySeed,
-) -> i32 {
+) -> i64 {
     if reverse {
         blast_affine_greedy_align_dir::<true>(
             seq1,
@@ -3540,7 +3545,7 @@ fn blast_affine_greedy_align_dir<const REVERSE: bool>(
     mut edit_block: Option<&mut GapPrelimEditBlock>,
     fence_hit: &mut bool,
     seed: &mut GreedySeed,
-) -> i32 {
+) -> i64 {
     let mut seq1_index: i32;
     let mut seq2_index: i32;
     let mut index: i32;
@@ -3560,7 +3565,7 @@ fn blast_affine_greedy_align_dir<const REVERSE: bool>(
     }
 
     if in_gap_open == 0 && in_gap_extend == 0 {
-        return blast_greedy_align(
+        return i64::from(blast_greedy_align(
             seq1,
             len1,
             seq2,
@@ -3576,7 +3581,7 @@ fn blast_affine_greedy_align_dir<const REVERSE: bool>(
             edit_block,
             fence_hit,
             seed,
-        );
+        ));
     }
 
     let match_score_half = match_score / 2;
@@ -3640,7 +3645,7 @@ fn blast_affine_greedy_align_dir<const REVERSE: bool>(
         if let Some(block) = edit_block.as_mut() {
             block.add(GapAlignOpType::Sub, index);
         }
-        return index * match_score;
+        return i64::from(index) * i64::from(match_score);
     }
 
     let diag0_idx = diag_offset as usize;
@@ -3653,7 +3658,7 @@ fn blast_affine_greedy_align_dir<const REVERSE: bool>(
         match_off: seq1_index,
         delete_off: INVALID_OFFSET,
     };
-    max_score_base[max_score_offset] = seq1_index * match_score;
+    max_score_base[max_score_offset] = i64::from(seq1_index) * i64::from(match_score);
 
     let mut best_dist: i32 = 0;
     let mut best_diag: i32 = diag_origin;
@@ -3666,7 +3671,8 @@ fn blast_affine_greedy_align_dir<const REVERSE: bool>(
     let mut converged = false;
 
     while d <= scaled_max_dist {
-        let xdrop_raw = max_score_base[d as usize] + score_common_factor * d - xdrop_threshold;
+        let xdrop_raw = max_score_base[d as usize] + i64::from(score_common_factor) * i64::from(d)
+            - i64::from(xdrop_threshold);
         let mut xdrop_score = ((xdrop_raw as f64) / (match_score_half as f64)).ceil() as i32;
         if xdrop_score < 0 {
             xdrop_score = 0;
@@ -3822,7 +3828,8 @@ fn blast_affine_greedy_align_dir<const REVERSE: bool>(
             return -1;
         }
 
-        let curr_score = curr_extent * match_score_half - d * score_common_factor;
+        let curr_score = i64::from(curr_extent) * i64::from(match_score_half)
+            - i64::from(d) * i64::from(score_common_factor);
         let prev_max = max_score_base[(d as usize - 1) + max_score_offset];
         if curr_score > prev_max {
             max_score_base[(d as usize) + max_score_offset] = curr_score;
@@ -4084,7 +4091,7 @@ pub(super) fn greedy_gapped_alignment_internal(
     let mut rev_start_point = GreedySeed::default();
 
     let mut fence_hit = false;
-    let mut score: i32;
+    let mut score: i64;
 
     loop {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2808-2817
@@ -4224,7 +4231,9 @@ pub(super) fn greedy_gapped_alignment_internal(
     }
 
     if gap_open == 0 && gap_extend == 0 {
-        score = (q_ext_r + s_ext_r + q_ext_l + s_ext_l) * reward / 2 - score * (reward - penalty);
+        let extent = [q_ext_r, s_ext_r, q_ext_l, s_ext_l].map(i64::from);
+        score = extent.iter().sum::<i64>() * i64::from(reward) / 2
+            - score * (i64::from(reward) - i64::from(penalty));
     } else if reward % 2 == 1 {
         score /= 2;
     }
@@ -4238,7 +4247,7 @@ pub(super) fn greedy_gapped_alignment_internal(
         s_ext_l,
         q_ext_r,
         s_ext_r,
-        score,
+        alignment_score(score),
         fwd_start_point,
         rev_start_point,
         scratch,

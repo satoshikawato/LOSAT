@@ -1,4 +1,6 @@
-use super::super::extension::extend_hit_ungapped_exact_ported;
+use super::super::extension::{
+    build_nucl_score_table, extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ported,
+};
 use super::*;
 
 fn next(state: &mut u64) -> u64 {
@@ -29,6 +31,22 @@ fn a_walk_past_two_sentinels_wraps_as_ncbis_int4() {
     assert_eq!(key(counted), expected);
     let ported = extend_hit_ungapped_exact_ported(&query, &packed, 3, 3, 5, i32::MIN, &matrix);
     assert_eq!(key(ported), expected);
+    // 70,000 matches of 32,766: the letters' own score is in `Int4`, so the hit is not past the limit
+    // and keeps the walk's score.
+    let matrix = crate::algorithm::blastn::alignment::build_blastna_matrix(32_766, -32_766);
+    let mut query = vec![0u8, 15, 15];
+    query.resize(70_003, 0);
+    let mut packed = vec![0u8; 70_003usize.div_ceil(4)];
+    packed[0] = 0b0100_0000;
+    let args = (query.len(), i32::MIN);
+    let ported = extend_hit_ungapped_exact_ported(&query, &packed, 3, 3, args.0, args.1, &matrix);
+    let score = 69_999 * 32_766 + i64::from(i32::MIN);
+    assert_eq!(key(ported), (0, 0, 70_003, score as i32));
+    let table = build_nucl_score_table(32_766, -32_766);
+    let kept = extend_hit_ungapped_approx_ncbi(
+        &query, &packed, 3, 3, 7, args.0, args.1, &table, 0, &matrix,
+    );
+    assert_eq!(key(kept), key(ported));
 }
 
 /// Every hit offset of random query blocks (contexts of 1 to 40 letters between sentinels,
@@ -110,7 +128,6 @@ fn every_offset_matches_the_ported_loops() {
 /// bytes); its exact pass gives the exact extension's result.
 #[test]
 fn a_seed_in_the_last_three_letters_takes_no_block_to_the_right() {
-    use super::super::extension::{build_nucl_score_table, extend_hit_ungapped_approx_ncbi};
     let matrix = crate::algorithm::blastn::alignment::build_blastna_matrix(1, -2);
     let score_table = build_nucl_score_table(1, -2);
     let mut state = 0x5eed_d5b2_u64;
@@ -401,6 +418,94 @@ fn full_width_words_match_all_ungapped_results_at_every_alignment() {
                 }
             }
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:148-349
+// An ungapped extension up to 2^31 - 2 and past it: every seed in the exact pass (reduced cutoff 0,
+// `SeedExtension::ExactPass`), and the seeds whose blocks reach a reduced cutoff.
+#[test]
+fn an_ungapped_score_past_int4_is_the_mark() {
+    use crate::algorithm::blastn::alignment::build_blastna_matrix;
+    use crate::core::score_limit::past_limit;
+    let reward = 32_766;
+    let matrix = build_blastna_matrix(reward, -reward);
+    let table = build_nucl_score_table(reward, -reward);
+    // 2^32 / 32766 is 131080.0: at 131,100 letters the wrapped score is small and above 0.
+    for (letters, right) in [
+        (65_540, Some(2_147_483_640)),
+        (65_541, None),
+        (131_100, None),
+    ] {
+        // All A: the packed subject's bytes are 0.
+        let (query, packed) = (vec![0u8; letters], vec![0u8; letters.div_ceil(4)]);
+        for start in [0, letters / 8 * 4, letters - 12] {
+            for reduced_cutoff in [0, i32::MAX - 40 * reward] {
+                let hit = extend_hit_ungapped_approx_ncbi(
+                    &query,
+                    &packed,
+                    start,
+                    start,
+                    start + 12,
+                    letters,
+                    20 * reward,
+                    &table,
+                    reduced_cutoff,
+                    &matrix,
+                );
+                assert_eq!((hit.q_start, hit.length), (0, letters));
+                match right {
+                    Some(right) => assert_eq!(hit.score, right),
+                    None => assert!(past_limit(hit.score), "{letters} {start} {}", hit.score),
+                }
+            }
+        }
+    }
+}
+
+/// The exact extension in the word finders up to a reward of 429, whose sum over a chunk's letters
+/// `Int4` holds; above, every seed in the exact pass.
+#[test]
+fn a_reward_past_429_takes_the_exact_pass() {
+    use SeedExtension::{Approximate, Exact, ExactPass};
+    for (matrix_only, word_length, reward, expected) in [
+        (false, 7, 1, Exact),
+        (false, 10, 429, Exact),
+        (false, 10, 430, ExactPass),
+        (false, 11, 430, Approximate),
+        (false, 28, 1, Approximate),
+        (true, 28, 1, Exact),
+    ] {
+        let form = SeedExtension::of(matrix_only, word_length, reward);
+        assert_eq!(form, expected, "{matrix_only} {word_length} {reward}");
+    }
+}
+
+/// A walk past the query's sentinels can wrap to the mark's value: a long hit keeps the mark only where
+/// its letters' own score is past `Int4`.
+#[test]
+fn a_wrapped_score_of_a_long_hit_is_not_the_mark() {
+    use crate::algorithm::blastn::alignment::build_blastna_matrix;
+    use crate::core::score_limit::past_limit;
+    let length = 2 * INT4_LETTERS;
+    let packed = vec![0u8; length.div_ceil(4)];
+    // All A, or a half of C, against A.
+    let (same, mut half) = (vec![0u8; length], vec![0u8; length]);
+    half[..length / 2].fill(1);
+    for (reward, query, marked) in [
+        (1, &same, false),
+        (32_766, &half, false),
+        (32_766, &same, true),
+    ] {
+        let matrix = build_blastna_matrix(reward, -reward);
+        let hit = UngappedData {
+            q_start: 0,
+            s_start: 0,
+            length,
+            score: i32::MAX,
+        };
+        let scored = with_exact_score(hit, || (&query[..], &packed[..], &matrix));
+        assert_eq!(past_limit(scored.score), marked, "{reward}");
     }
 }
 

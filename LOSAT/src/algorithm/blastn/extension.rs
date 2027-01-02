@@ -1,3 +1,4 @@
+use super::x_ungap_count::with_exact_score;
 use crate::core::blast_encoding::COMPRESSION_RATIO;
 
 /// BLASTNA alphabet size.
@@ -431,7 +432,9 @@ pub(crate) fn extend_hit_ungapped_approx_ncbi(
     let mut s_idx = (s_ext / COMPRESSION_RATIO) as isize;
     let left_len = q_ext.min(s_ext) / COMPRESSION_RATIO;
 
-    let mut score = 0i32;
+    // In 64 bits (`score_limit`): NCBI's `Int4` sum wraps past 2^31 - 1. A `sum` is added only above
+    // 0, so its 32 bits need no sign.
+    let mut score = 0u64;
     let mut sum = 0i32;
     let mut new_q = q_idx;
 
@@ -439,18 +442,16 @@ pub(crate) fn extend_hit_ungapped_approx_ncbi(
     // The sums wrap as NCBI's `Int4` do in its x86-64 build (with the X-drop `INT_MIN` of a raw X-drop
     // past `Int4`; `x_ungap_count::extend_hit_ungapped_exact_counted`).
     for _ in 0..left_len {
-        if q_idx < 4 || s_idx == 0 {
-            break;
-        }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:292-304
-        // SAFETY: q_idx >= 4 and s_idx > 0 are enforced by the loop guard.
+        // SAFETY: `left_len` blocks of 4 letters end at or before the start of both sequences, so
+        // q_idx >= 4 and s_idx > 0 in every one.
         let s_byte = unsafe { *s_seq_packed.get_unchecked((s_idx - 1) as usize) };
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:294
         let q_byte = query_four_base_byte(q_seq, (q_idx - 4) as usize);
         sum = sum.wrapping_add(score_table[(q_byte ^ s_byte) as usize]);
         if sum > 0 {
             new_q = q_idx - 4;
-            score = score.wrapping_add(sum);
+            score += u64::from(sum as u32);
             sum = 0;
         }
         if sum < x {
@@ -486,7 +487,7 @@ pub(crate) fn extend_hit_ungapped_approx_ncbi(
         sum = sum.wrapping_add(score_table[(q_byte ^ s_byte) as usize]);
         if sum > 0 {
             new_q = q_idx + 3;
-            score = score.wrapping_add(sum);
+            score += u64::from(sum as u32);
             sum = 0;
         }
         if sum < x {
@@ -496,8 +497,8 @@ pub(crate) fn extend_hit_ungapped_approx_ncbi(
         s_idx += 1;
     }
 
-    if score >= reduced_cutoff {
-        return extend_hit_ungapped_exact_ncbi(
+    if score as i64 >= i64::from(reduced_cutoff) {
+        let hit = extend_hit_ungapped_exact_ncbi(
             q_seq,
             s_seq_packed,
             q_off,
@@ -506,6 +507,7 @@ pub(crate) fn extend_hit_ungapped_approx_ncbi(
             x_dropoff,
             matrix,
         );
+        return with_exact_score(hit, move || (q_seq, s_seq_packed, matrix));
     }
 
     let s_match_len = s_match_end.saturating_sub(s_start);
@@ -520,7 +522,7 @@ pub(crate) fn extend_hit_ungapped_approx_ncbi(
         q_start,
         s_start,
         length,
-        score,
+        score: score as i32,
     }
 }
 

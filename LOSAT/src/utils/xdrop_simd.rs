@@ -2818,7 +2818,7 @@ mod kernel {
                     store(e.add(b), subsu32(load(e.add(b)), dv));
                     b += 4;
                 }
-                base += best_rel;
+                base = crate::core::score_limit::add_scores(base, best_rel);
                 best_rel = 0;
             }
             // no diagonal into the first lane of the band
@@ -2963,7 +2963,7 @@ mod kernel {
             }
         }
 
-        let best = base + best_rel;
+        let best = crate::core::score_limit::add_scores(base, best_rel);
         finish::<TB, NIB>(sc, a_off, b_off, best, fence_hit, cells)
     }
 

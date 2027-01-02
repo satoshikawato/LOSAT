@@ -982,7 +982,7 @@ unsafe fn body16_rows<const TB: bool, const NIB: bool>(
                     store(e.add(b), subsu16(load(e.add(b)), dv));
                     b += 8;
                 }
-                base += best_rel;
+                base = crate::core::score_limit::add_scores(base, best_rel);
                 best_rel = 0;
             }
             // no diagonal into the first lane of the band: lane 0 of the row's first block (item 3)
@@ -1228,7 +1228,7 @@ unsafe fn body8_rows_t<const TB: bool, const NIB: bool, const SMALL: bool>(
                     store(e.add(b), subsu8(load(e.add(b)), dv));
                     b += 16;
                 }
-                base += best_rel;
+                base = crate::core::score_limit::add_scores(base, best_rel);
                 best_rel = 0;
             }
             let tr = if TB {

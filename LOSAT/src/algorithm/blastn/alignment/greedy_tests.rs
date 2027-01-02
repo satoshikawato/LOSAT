@@ -613,7 +613,7 @@ fn affine_first_mismatch_equals_find_first_mismatch_greedy() {
 #[test]
 fn affine_greedy_reverse_equals_forward_on_reversed_pair() {
     type Out = (
-        i32,
+        i64,
         i32,
         i32,
         bool,
@@ -1463,5 +1463,74 @@ fn greedy_gapped_alignment_handover_from_doubling_loop_persists_max_dist() {
             scratch.sparse_mem.is_some(),
             "{label}: follow-up call should route straight to sparse via persisted scratch.max_dist"
         );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2808-2874
+// The greedy alignment's score up to 2^31 - 2 and past it, with and without gap costs. An odd reward
+// doubles the halves' scores, and gap costs of 0 the sum of the extents, so NCBI's `Int4` wraps from
+// a score of 2^30 on; the alignment is that of the same scoring divided by the reward.
+#[test]
+fn a_greedy_score_past_int4_is_the_mark_and_one_below_it_is_right() {
+    use crate::core::score_limit::past_limit;
+    let query: Vec<u8> = crate::utils::random_tests::Random::lcg(7).picks(&[0, 1, 2, 3], 140_000);
+    let align = |letters: usize, start: usize, unit: i32, gaps: (i32, i32), traceback: bool| {
+        let query = &query[..letters];
+        let mut subject = query.to_vec();
+        for at in (1_000..letters).step_by(9_001) {
+            subject[at] = (subject[at] + 1) % 4;
+        }
+        subject.remove(letters / 3);
+        let pointer = |buf| SeqPointer {
+            buf,
+            start: 0,
+            len: buf.len() as i32,
+        };
+        let start = start as i32;
+        let s_off = if start > letters as i32 / 3 {
+            start - 1
+        } else {
+            start
+        };
+        let core = greedy_gapped_alignment_internal(
+            pointer(query),
+            pointer(&subject[..]),
+            subject.len(),
+            start,
+            s_off,
+            unit,
+            -2 * unit,
+            gaps.0 * unit,
+            gaps.1 * unit,
+            30 * unit,
+            &mut GreedyAlignScratch::new(),
+            traceback,
+        )
+        .expect("no fence");
+        let ends = (core.q_start, core.q_end, core.s_start, core.s_end);
+        (core.score, ends)
+    };
+    for gaps in [(0, 0), (5, 2)] {
+        for traceback in [false, true] {
+            for start in [3, 20_000, 34_990] {
+                for unit in [32_765, 32_766] {
+                    // Scores between 2^30 and 2^31.
+                    let (small, ends) = align(35_000, start, 2, gaps, traceback);
+                    let (large, large_ends) = align(35_000, start, unit, gaps, traceback);
+                    let what = format!("{gaps:?} {traceback} {start} {unit}");
+                    assert_eq!(large_ends, ends, "{what}");
+                    assert_eq!(
+                        i64::from(large),
+                        i64::from(small) * i64::from(unit) / 2,
+                        "{what}"
+                    );
+                    assert!(large > 1 << 30, "{what}");
+                    for letters in [66_000, 135_000] {
+                        let (score, _) = align(letters, start, unit, gaps, traceback);
+                        assert!(past_limit(score), "{what} {letters}: {score}");
+                    }
+                }
+            }
+        }
     }
 }

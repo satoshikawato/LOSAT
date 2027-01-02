@@ -94,6 +94,8 @@ mod blastn_query_scan_par;
 mod blastn_query_stream;
 #[path = "../blastn_report_stream.rs"]
 mod blastn_report_stream;
+#[path = "../blastn_score_limit.rs"]
+mod blastn_score_limit;
 #[path = "../blastn_seed_bound.rs"]
 mod blastn_seed_bound;
 #[path = "../blastn_seed_piece.rs"]

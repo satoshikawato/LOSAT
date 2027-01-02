@@ -5,6 +5,7 @@
 
 use super::greedy::{greedy_align_one_direction, greedy_align_one_direction_ex};
 use crate::common::GapEditOp;
+use crate::core::score_limit::{add_scores, alignment_score};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign_priv.h:120
 const HSP_MAX_WINDOW: usize = 11;
@@ -267,9 +268,7 @@ impl DpScore for i64 {
     }
     #[inline(always)]
     fn score(self) -> i32 {
-        // the best cell's score: a path of the DP from its origin, at most the sum of its
-        // substitution scores, which the search's scores hold in `Int4` as NCBI's do
-        self as i32
+        alignment_score(self)
     }
     #[inline(always)]
     fn extra_cells(gap_open: i64, gap_extend: i64, x_drop: i64) -> usize {
@@ -1570,7 +1569,7 @@ pub fn extend_gapped_heuristic_with_scratch(
             final_q_end,
             final_s_start,
             final_s_end,
-            left_score + right_score,
+            add_scores(left_score, right_score),
             0,
             0,
             0,
@@ -3746,14 +3745,14 @@ fn extend_gapped_reverse_with_traceback_scalar_as<S: DpScore>(
 #[inline(never)]
 fn trim_end_gaps(
     ops: &mut Vec<GapEditOp>,
-    total_score: i32,
+    total_score: i64,
     gap_open: i32,
     gap_extend: i32,
     ends: (usize, usize, usize, usize),
-) -> (i32, (usize, usize, usize, usize)) {
+) -> (i64, (usize, usize, usize, usize)) {
     let (mut final_qs, mut final_qe, mut final_ss, mut final_se) = ends;
     let gap_cost = |n: u32| i64::from(gap_open) + i64::from(gap_extend) * i64::from(n);
-    let mut trimmed_score = i64::from(total_score);
+    let mut trimmed_score = total_score;
     let mut start_idx = 0usize;
     while start_idx < ops.len() {
         match ops[start_idx] {
@@ -3794,10 +3793,7 @@ fn trim_end_gaps(
     if start_idx > 0 {
         ops.drain(0..start_idx);
     }
-    (
-        trimmed_score as i32,
-        (final_qs, final_qe, final_ss, final_se),
-    )
+    (trimmed_score, (final_qs, final_qe, final_ss, final_se))
 }
 
 #[inline]
@@ -3925,7 +3921,7 @@ pub(crate) fn extend_gapped_heuristic_with_traceback_with_scratch(
     let mut final_ss = ss + seed_len - left_s_consumed;
     let mut final_se = ss + seed_len + right_s_consumed;
 
-    let mut total_score = left_score + right_score;
+    let mut total_score = i64::from(left_score) + i64::from(right_score);
     let debug_traceback = debug_coords_traceback_enabled(qs, ss);
     let left_edit_ops_trace = if debug_traceback {
         Some(format_gap_edit_ops_for_trace(&left_edit_ops))
@@ -3984,6 +3980,7 @@ pub(crate) fn extend_gapped_heuristic_with_traceback_with_scratch(
         total_score = score;
         (final_qs, final_qe, final_ss, final_se) = ends;
     }
+    let total_score = alignment_score(total_score);
 
     let (total_matches, total_mismatches, total_gaps, total_gap_letters) =
         stats_from_edit_ops(q_seq, s_seq, final_qs, final_ss, &combined_edit_ops);

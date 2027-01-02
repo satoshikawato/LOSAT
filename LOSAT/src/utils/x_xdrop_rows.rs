@@ -189,7 +189,7 @@ macro_rules! xdrop_rows {
             }
         }
 
-        let best = $base + $best_rel;
+        let best = crate::core::score_limit::add_scores($base, $best_rel);
         finish::<$tb, $nib>($sc, a_off, b_off, best, fence_hit, cells)
     }};
 }

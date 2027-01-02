@@ -7,6 +7,7 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1482-1541
 
 use super::ncbi_cutoffs::compute_blastn_cutoff_score_ungapped;
+use crate::core::score_limit::alignment_score;
 use crate::stats::KarlinParams;
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:1060-1068 (BLASTNA_SIZE)
@@ -51,14 +52,17 @@ pub fn reevaluate_with_ambiguities_ungapped(
     matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE],
 ) -> Option<ReevaluatedUngapped> {
     let hsp_length = hsp_length.min(subject.len().saturating_sub(s_offset));
-    let mut score: i32 = 0;
-    let mut sum: i32 = 0;
+    let cutoff_score = i64::from(cutoff_score);
+    let mut score: i64 = 0;
+    let mut sum: i64 = 0;
     let (mut best_q_start, mut best_q_end, mut current_q_start) = (q_offset, q_offset, q_offset);
     let (mut best_s_start, mut best_s_end, mut current_s_start) = (s_offset, s_offset, s_offset);
     let mut q = q_offset;
     let mut s = s_offset;
     for _ in 0..hsp_length {
-        sum += matrix[(usize::from(query[q]) & 0x0f) * BLASTNA_SIZE + usize::from(subject[s])];
+        sum += i64::from(
+            matrix[(usize::from(query[q]) & 0x0f) * BLASTNA_SIZE + usize::from(subject[s])],
+        );
         q += 1;
         s += 1;
         if sum < 0 {
@@ -85,7 +89,7 @@ pub fn reevaluate_with_ambiguities_ungapped(
     }
     if score >= cutoff_score {
         Some(ReevaluatedUngapped {
-            score,
+            score: alignment_score(score),
             q_offset: best_q_start,
             q_end: best_q_end,
             s_offset: best_s_start,

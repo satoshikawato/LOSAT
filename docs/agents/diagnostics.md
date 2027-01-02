@@ -7266,7 +7266,7 @@ Scheduling (each value computed by one thread with the original function; order 
   x0.99 to 1.00 on both. blastx against a protein database: 1,500 bases x0.91 and x0.83 to 0.85; five such queries x0.98 and
   x1.00, 10,000 bases x0.99 and x1.00, 50,000 bases x0.99 and x1.00; 300 bases x1.01 on Neoverse N2 (65 ms), x0.98 on
   x86-64 with `=0` too. On N2 the searches of tblastn and blastx take 1.7 to 4.3 % more instructions, one protein's 0.1 to
-  0.2 % fewer. tblastx on x86-64 (arm64 keeps NCBI's loop): AP027131 x AP027133 and 50,000 bases
+  0.2 % fewer. tblastx on x86-64 (arm64 kept NCBI's loop then): AP027131 x AP027133 and 50,000 bases
   against EDL933 x0.98 to 0.99. Max RSS x0.992 to 1.013. On arm64 it is 128 KB
   higher in most tblastn and blastx searches, with `=0` too (40 proteins: 128 KB less in one run; 256 KB more in two
   others, there with 188 KB more `RssAnon`). With the switch on the rise is pages of the program and its libraries, the only
@@ -7603,8 +7603,8 @@ Scheduling (each value computed by one thread with the original function; order 
   it, so every call returns NCBI's pairs and scan range (test
   `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects`, byte arm, against
   `s_blast_aa_scan_subject`). The offset arrays get `X_SCAN_BYTE_SLACK` (20) entries more while the
-  switch is on. CPUs with AVX2 and POPCNT, and wasm32 since perf/spd-tbn-kwasm, 2026-12-31 (`x_scan_bf::x_tbx_scan_byte`):
-  and little-endian aarch64 since 2027-01-02; elsewhere the scan before. Until 2027-01-02 a table with presence bits in
+  switch is on. It runs on CPUs with AVX2 and POPCNT, on wasm32 (since perf/spd-tbn-kwasm, 2026-12-31) and on
+  little-endian aarch64 (since 2027-01-02; `x_scan_bf::x_tbx_scan_byte`); elsewhere the scan before. Until 2027-01-02 a table with presence bits in
   fewer than half of its cells was compacted and scanned by the branch-free loop (`LOSAT_X_TBXSCANBF`) on every CPU,
   and aarch64 kept NCBI's loop for the others. A table of this scan is not compacted: a word's cell is found by its
   index, not by the rank of its presence bit, and the empty cells are not read.

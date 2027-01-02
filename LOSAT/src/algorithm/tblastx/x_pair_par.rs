@@ -1315,7 +1315,7 @@ struct XGroup {
     rank: Vec<u32>,
     /// EXPERIMENT (LOSAT_X_TBXSCANBYTE): the presence bytes of a table, always of the full
     /// backbone, that the scan on presence bytes takes (`x_scan_bf::x_tbx_scans_byte`), `None` for
-    /// the others. `XPairPar::prepare` makes them (`x_make_presence`) when every table of the batch
+    /// the others. `XPairPar::x_with_presence` makes them when every table of the batch
     /// is built; they are freed with the table, whose regions hold them
     /// (`x_scan_byte::x_build_presence`; a table filtered out of the batch's has none, and its
     /// bytes are a vector of their own).
@@ -1385,7 +1385,7 @@ impl XGroup {
     // No NCBI counterpart: the presence vector in another layout, made once per table.
     /// EXPERIMENT (LOSAT_X_TBXSCANBYTE): makes the presence bytes of this table when the scan on
     /// presence bytes takes it (a table of the full backbone, `x_tbx_scans_byte`); called once per
-    /// table by `XPairPar::prepare` after the batch's tables are built.
+    /// table by `XPairPar::x_with_presence` after the batch's tables are built.
     fn x_make_presence(&mut self) {
         if !self.scan_bf && crate::algorithm::tblastx::x_scan_bf::x_tbx_scans_byte(&self.lookup) {
             self.presence = Some(crate::algorithm::tblastx::x_scan_bf::x_tbx_presence(
@@ -1411,6 +1411,11 @@ impl XGroup {
         scan_range: &mut [i32; 3],
         base: u32,
     ) -> i32 {
+        debug_assert!(
+            self.presence.is_some()
+                || !crate::algorithm::tblastx::x_scan_bf::x_group_on_bytes(self.lookup.word_length),
+            "a table of the scan on presence bytes without them"
+        );
         if let Some(presence) = &self.presence {
             crate::algorithm::tblastx::x_scan_bf::x_scan_subject_byte(
                 &self.lookup,
@@ -2246,7 +2251,7 @@ impl<M: TbxScore> XPairPar<M> {
             return None;
         }
         let unmasked = x_unmasked_fits(b.contexts, b.subjects, b.query_length, b.diag_array_size);
-        let (mut groups, mut sliced, stub) = match b.lut {
+        let (groups, sliced, stub) = match b.lut {
             // PAIRLUT: the groups built at the lookup build site (`lut_build`); the batch's table
             // is the stub the build site took.
             Some(lut) => {
@@ -2337,18 +2342,7 @@ impl<M: TbxScore> XPairPar<M> {
             && x_tbx_sent_contexts(b.contexts.iter().map(|c| c.aa_seq.as_slice()));
         let ctx_of = x_ctx_table(b.lookup, ctx_table_on());
         CTX_TABLES.fetch_add(u64::from(ctx_table_on()), AtomicOrdering::Relaxed);
-        // EXPERIMENT (LOSAT_X_TBXSCANBYTE): the presence bytes of the tables the scan on presence
-        // bytes takes, made now that every table of the batch is built, not between the tables
-        // (`XGroup::presence`).
-        for group in groups.iter_mut().chain(
-            sliced
-                .iter_mut()
-                .flatten()
-                .flat_map(x_tbx_qslice::XSliced::slices_mut),
-        ) {
-            group.x_make_presence();
-        }
-        Some(Self {
+        let batch = Self {
             groups,
             stub,
             sliced,
@@ -2357,7 +2351,24 @@ impl<M: TbxScore> XPairPar<M> {
             sent,
             sc: b.sc,
             ctx_of,
-        })
+        };
+        Some(batch.x_with_presence())
+    }
+
+    // No NCBI counterpart: the presence vectors in another layout, made once per batch.
+    /// EXPERIMENT (LOSAT_X_TBXSCANBYTE): this batch with the presence bytes of the tables the scan
+    /// on presence bytes takes, made now that every table is built, not between the tables
+    /// (`XGroup::presence`). `prepare`'s last step, and the unit tests' for a batch they make.
+    fn x_with_presence(mut self) -> Self {
+        for group in self.groups.iter_mut().chain(
+            self.sliced
+                .iter_mut()
+                .flatten()
+                .flat_map(x_tbx_qslice::XSliced::slices_mut),
+        ) {
+            group.x_make_presence();
+        }
+        self
     }
 
     /// PAIRLUT: the batch's lookup table is a stub (the units scan with the direct group

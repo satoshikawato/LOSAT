@@ -32,8 +32,9 @@
 //! and resume), when the search scanned any. blastp keeps the
 //! scan of `tblastx/blast_aascan.rs`; blastx calls this scan and the candidate loop
 //! (`x_block_candidates`) always (LOSAT_X_BXSCANBF graduated 2026-10-26, `blastx/x_seed_scan.rs`); TBLASTX
-//! scans each subject range with this loop under its own switch, LOSAT_X_TBXSCANBF
-//! (`tblastx/x_scan_bf.rs`).
+//! scans the ranges of sparse tables with this loop under its own switch, LOSAT_X_TBXSCANBF
+//! (`tblastx/x_scan_bf.rs`), but for the unit path's tables of 3-letter words where
+//! `tblastx/x_scan_byte.rs` has its vector forms.
 
 use crate::algorithm::tblastx::blast_aascan::{
     assert_scan_range_bounds, BlastOffsetPair, XNoBase, XScanBase, XScanCells,

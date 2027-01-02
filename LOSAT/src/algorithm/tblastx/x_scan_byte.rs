@@ -2,7 +2,7 @@
 //! words made at once and their presence read from one byte per index, and the hits of a block
 //! copied after them.
 //!
-//! The module lives in tblastx, the lowest program that scans with it (tblastx's dense unit-group
+//! The module lives in tblastx, the lowest program that scans with it (tblastx's unit-group
 //! tables, LOSAT_X_TBXSCANBYTE; tblastn's units; blastx's direct loop), so that every caller reaches
 //! it down the layering of `tests/check_program_edges.py`; it reads only tblastx's lookup table.
 //!

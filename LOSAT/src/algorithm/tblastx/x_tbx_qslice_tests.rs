@@ -316,7 +316,8 @@ fn slices_check<M: TbxScore>(sc: M, seed: u64) {
             mask_rule: None,
             extents: Vec::new(),
             ctx_of: x_ctx_table(&lookup, true),
-        };
+        }
+        .x_with_presence();
         let window = [40, 3 + BATCH as i32, 64][case % 3];
         let inp = XSubject {
             s_frames_preliminary: &s_frames,
@@ -576,7 +577,8 @@ fn a_kept_scratch_gives_the_init_hsps_of_a_fresh_one() {
             mask_rule: None,
             extents: x_group_extents(&contexts, X_MAX_GROUPS),
             ctx_of: x_ctx_table(&lookup, true),
-        };
+        }
+        .x_with_presence();
         let window = [40, 3 + BATCH as i32, 64][case / 2];
         let inp = XSubject {
             s_frames_preliminary: &s_frames,

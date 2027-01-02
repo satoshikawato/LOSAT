@@ -14,8 +14,8 @@
 //! code and gencode 4, and a short one; also without the scan on presence bytes,
 //! `LOSAT_X_TBXSCANBYTE=0`) and blastx (a short query, which the direct loop scans by default, and
 //! a long one with `LOSAT_X_BXDIAG=0`, which makes the direct loop scan every subject), at 1 and 2
-//! threads. Where the CPU has the vector forms, the blastx and tblastx runs must have scanned every
-//! table on presence bytes (`LOSAT_X_REACH`), so the two-step copy ran; tblastn takes the scan on
+//! threads. Where the CPU has the vector forms, the blastx runs must have scanned on presence bytes
+//! and the tblastx runs every table so (`LOSAT_X_REACH`), so the two-step copy ran; tblastn takes the scan on
 //! presence bytes for every table there (`tests/tblastn_scan_byte.rs`
 //! `the_two_step_copy_changes_no_report` counts its calls). On other CPUs every arm runs the copy
 //! before. That reports equal NCBI's is the business of the programs' fixtures. A build without the
@@ -60,7 +60,7 @@ struct Inputs {
     /// tblastx's query and subject.
     tblastx_query: PathBuf,
     tblastx_subject: PathBuf,
-    /// blastx's queries.
+    /// blastx's queries, the short one tblastx's too.
     short: PathBuf,
     long: PathBuf,
 }

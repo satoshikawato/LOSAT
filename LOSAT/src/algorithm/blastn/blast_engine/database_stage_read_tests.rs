@@ -527,7 +527,7 @@ fn encode_iupac(letter: u8) -> u8 {
 /// here: a sequence of exactly one unit and one of three, with HSPs at its first and last base, past
 /// its end, over the ends of units and over a whole unit, with ambiguity runs and hard masks over
 /// those ends, and HSPs that the cutoff, the identity and the e-value drop. Each run of HSPs of a unit
-/// less than 1,024 letters apart is unpacked once, nothing else is, and the error of several units is
+/// at most 1,024 letters apart is unpacked once, nothing else is, and the error of several units is
 /// that of the first by place.
 #[test]
 fn units_of_a_sequence_give_the_list_of_the_whole_sequence() {

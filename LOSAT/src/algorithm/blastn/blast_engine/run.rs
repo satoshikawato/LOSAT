@@ -9356,7 +9356,7 @@ fn ungapped_subject_stage<E: Send>(
         );
         !deleted
     };
-    // The HSPs of a unit, in the order of their letters: a run of them that lie less than `RUN_GAP`
+    // The HSPs of a unit, in the order of their letters: a run of them that lie at most `RUN_GAP`
     // letters apart is decoded at once, and nothing between two runs is. A buffer holds one run.
     let one_unit = |unit: &mut [UngappedHsp<'_>], buffer: &mut Vec<u8>| {
         unit.sort_unstable_by_key(|(hit, _)| hit.prelim_ss);
@@ -9413,8 +9413,8 @@ fn letters_read(hit: &PrelimHit, length: usize) -> (usize, usize) {
 
 /// No NCBI counterpart (scheduling only): `run` on each of `units` with a buffer for its letters:
 /// each a job of its own on the threads of `pool`, with a buffer of its own that goes back to the
-/// pool of buffers when it ends (so a thread holds one at a time), or, one unit or without threads, one after
-/// another with one buffer. The error is the first one in the order of `units`.
+/// pool of buffers when it ends (so a thread holds one at a time), or, for one unit or without
+/// threads, one after another with one buffer. The error is the first one in the order of `units`.
 fn ungapped_units<U: Send, E: Send>(
     units: Vec<U>,
     pool: &crate::utils::threading::SearchPool<'_>,

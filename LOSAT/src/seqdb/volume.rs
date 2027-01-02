@@ -3273,17 +3273,27 @@ pub(crate) struct XStoredLetters<'a> {
     packed: XPacked<'a>,
     length: usize,
     runs: std::borrow::Cow<'a, [AmbiguityRun]>,
+    /// Whether the runs are in order (`runs_in_order`) and no offset is negative as NCBI's `Int4`:
+    /// then a run writes only its own bases, and the runs over a range are found by binary search.
+    ordered: bool,
 }
 
 impl<'a> XStoredLetters<'a> {
+    fn new(packed: XPacked<'a>, length: usize, runs: std::borrow::Cow<'a, [AmbiguityRun]>) -> Self {
+        let last = runs.last().map_or(0, |run| run.offset);
+        let ordered = last <= i32::MAX as u32 && runs_in_order(&runs);
+        Self {
+            packed,
+            length,
+            runs,
+            ordered,
+        }
+    }
+
     /// A sequence of `length` bases held as `packed` (four bases per byte from the high bits) with
     /// its ambiguity `runs` in stored order.
     pub(crate) fn held(packed: &'a [u8], length: usize, runs: &'a [AmbiguityRun]) -> Self {
-        Self {
-            packed: XPacked::Held(packed),
-            length,
-            runs: runs.into(),
-        }
+        Self::new(XPacked::Held(packed), length, runs.into())
     }
 
     /// The number of bases.
@@ -3297,6 +3307,8 @@ impl<'a> XStoredLetters<'a> {
     /// of the whole sequence with its region tests (`x_overlay_runs_in_ranges` without slices), so
     /// the bytes are the whole decode's (`SequenceBlock::nucleotide_blastna`) without its
     /// sentinels, and no fence stands beside them. It fails only where a read of the file does.
+    /// Of runs in order only those over the range are walked (a reader of many short ranges would
+    /// walk all of them for each).
     pub(crate) fn blastna_into(
         &self,
         from: usize,
@@ -3307,7 +3319,12 @@ impl<'a> XStoredLetters<'a> {
         if from == to {
             return Ok(());
         }
-        let (length, runs, ranges) = (self.length, &*self.runs, [(from, to)]);
+        let (length, mut runs, ranges) = (self.length, &*self.runs, [(from, to)]);
+        if self.ordered {
+            let end = |run: &AmbiguityRun| run.offset as usize + run.length as usize;
+            runs = &runs[runs.partition_point(|run| end(run) <= from)..];
+            runs = &runs[..runs.partition_point(|run| (run.offset as usize) < to)];
+        }
         let place = |at: usize| at - from;
         match self.packed {
             XPacked::InFile(packed) => {
@@ -3612,9 +3629,7 @@ impl NucleotideAmbiguity {
         runs: Vec<AmbiguityRun>,
         reach: Option<AmbiguityReach>,
     ) -> Self {
-        let ordered = runs.windows(2).all(|pair| {
-            u64::from(pair[0].offset) + u64::from(pair[0].length) <= u64::from(pair[1].offset)
-        });
+        let ordered = runs_in_order(&runs);
         let descend = !ordered && na8_runs_descend(&runs);
         Self {
             length,
@@ -3677,6 +3692,13 @@ impl NucleotideAmbiguity {
         let letter = &NCBI4NA_TO_IUPAC;
         x_overlay_runs_in_ranges(&self.runs, &slices, letters, place, end, letter, true);
     }
+}
+
+/// Whether `runs` are in increasing order of offset and do not overlap, as NCBI writes them.
+fn runs_in_order(runs: &[AmbiguityRun]) -> bool {
+    runs.windows(2).all(|pair| {
+        u64::from(pair[0].offset) + u64::from(pair[0].length) <= u64::from(pair[1].offset)
+    })
 }
 
 /// Writes the IUPAC letters of `runs` over `letters` (the bases `[from, to)`), a later run over
@@ -4655,11 +4677,7 @@ impl SequenceBlock {
         packed: XPacked<'a>,
     ) -> Result<XStoredLetters<'a>, SeqDbError> {
         let (length, runs) = self.nucleotide_stored(i)?;
-        Ok(XStoredLetters {
-            packed,
-            length,
-            runs: runs.into(),
-        })
+        Ok(XStoredLetters::new(packed, length, runs.into()))
     }
 
     // No NCBI counterpart: the formatter's letters of a database sequence (`CSeqVector`) as

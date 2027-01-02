@@ -2165,7 +2165,7 @@ Rebuilding less:
   `docs/decisions/OWNER_DECISIONS.d/2411.md`. `=0` reads every block whole, as before, and no chunk reads; blocks of
   several sequences and the other sequences are read as before at both values. The traceback, and the re-evaluation of
   an `-ungapped` search where the block does not hold all of the sequence (`BlastnDatabase::with_blastna`; it decodes
-  only where the HSPs lie, a run of HSPs less than 1,024 letters apart at a time, in units of 5,000,000 letters that run on
+  only where the HSPs lie, a run of HSPs at most 1,024 letters apart at a time, in units of 5,000,000 letters that run on
   the pool, `run.rs` `ungapped_subject_stage`),
   read only the last stored byte and the ambiguity data of a sequence of `LOSAT_X_BNTBRANGEMIN` bases or more (default 1,048,576) and decode its letters from
   the file in pieces of at most 64 KiB (`seqdb/volume.rs` `XListedLetters`; `database.rs` `x_read_listed`), as NCBI

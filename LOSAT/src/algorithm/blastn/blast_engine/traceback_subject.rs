@@ -581,10 +581,9 @@ impl RecordLetters {
 /// EXPERIMENT (LOSAT_X_BNTBRANGE): whether the record `subject` of a subject set is decoded in the
 /// ranges of its HSPs `hits` only: not a record below `x_tb_range_min` bases or without an HSP, and
 /// none with the switch at `0`. `false` too for a database's sequence, which comes with its letters
-/// or has none here (`database::traceback_listed` and `BlastnDatabase::with_blastna` decode it).
+/// (`database::traceback_listed` decodes it).
 fn x_record_in_ranges(subject: &BlastnSubjectRef<'_>, hits: &[PrelimHit]) -> bool {
-    let record = subject.store.is_some() || subject.letters.is_some();
-    if !record || subject.blastna.is_some() || hits.is_empty() || !x_bn_tb_range() {
+    if subject.blastna.is_some() || hits.is_empty() || !x_bn_tb_range() {
         return false;
     }
     let in_ranges = subject.length >= x_tb_range_min();

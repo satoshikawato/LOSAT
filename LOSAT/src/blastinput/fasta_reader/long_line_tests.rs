@@ -45,7 +45,7 @@ fn readings<R: Read, G: Growth>(source: &mut FastaInputSource<R, G>) -> Vec<Vec<
 }
 
 /// `length` bytes of one line that make its cases: runs of both cases, spaces, hyphens, digits and other
-/// bytes that are no residues, and a comment. `clean` lines have letters only.
+/// bytes that are no residues. `clean` lines have letters only.
 fn line(random: &mut Random, length: usize, clean: bool) -> Vec<u8> {
     let mut line = Vec::with_capacity(length);
     while line.len() < length {

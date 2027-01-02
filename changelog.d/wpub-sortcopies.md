@@ -3,9 +3,7 @@
   description line and one alignment heading, with the scores of all their alignments, as in NCBI
   BLAST+. Before, each copy had its own line and heading, and LOSAT Web's table had the values of
   one copy only. Reports without `-sorthits` already showed such copies so.
-- Outside `blastn`, `blastp`, `blastx`, `rpsblast`, `rpstblastn`, `tblastn` and `tblastx` (which
-  show each hit as the sequence that was hit, and join only copies of one database record into one
-  hit):
+- In `psiblast` and `deltablast`:
   - Tabular reports (`-outfmt` 6, 7 and 10) with `qcovs` and a field that
     reads the subject sequence (such as `sseqid`; `sstart` and `send` alone do not): a database
     sequence whose ID NCBI BLAST+ finds as another sequence (such as `gb|X00001|` after

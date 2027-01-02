@@ -45,7 +45,9 @@
 //! (`x_scan_one_range_held`; the copy loop is the one above). A stop then costs a call, not a
 //! block of words, and the unit path gives the offset array NCBI's size, 4096 + the longest chain
 //! (`search_seed.rs` `x_scan_unit`; `lookup_wrap.c:264-266`; at most the plan's size), instead of
-//! 32768 + it (`X_PAIR_ROOM`). The pairs and the `s_range` of every call are still NCBI's.
+//! 32768 + it (`X_PAIR_ROOM`). The pairs and the `s_range` of every call are still NCBI's. tblastx's
+//! units keep their block in the same way under LOSAT_X_TBXSCANBYTE alone, with the offset array they
+//! had (`x_pair_par.rs` `XGroup::x_held`).
 //!
 //! LOSAT_X_COPYTWO: with the vector forms, a block's hits are copied in two steps (`copy_two`). The
 //! copy before (`copy_block_hold`) branches, for every candidate, on whether the cell's hits are
@@ -121,7 +123,8 @@
 //! `list_forms_equal_the_presence_bytes_at_every_density`, which run both list entries in one
 //! build). The plain loops keep the positions and the copy before. `LOSAT_X_COPYHOLD=0` takes the
 //! copy before with the vector forms too. The list entry is chosen where a held block is made
-//! (`x_list_offsets`): once per unit in the tblastn unit path (`search_seed.rs` `x_scan_unit_of`),
+//! (`x_list_offsets`, `XHeldRoom`): once per unit in the tblastn unit path (`search_seed.rs`
+//! `x_scan_unit_of`), once per unit and table in tblastx's (`x_pair_par.rs` `XGroup::x_held`),
 //! once per call of `x_scan_one_range_byte`. The block is made in place, as a variable of its
 //! entry's type (`XScanHeldOf<u16>` or `XScanHeldOf<XOff>`), so no held block is moved or copied,
 //! and each entry's scan is code of its own (`XScanHeldRef`, `x_scan_one_range_held`).

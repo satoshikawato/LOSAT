@@ -1411,7 +1411,8 @@ impl XGroup {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:504-505
     /// One scan call of this group's table: `x_scan_subject_byte` on a table with presence bytes
-    /// (LOSAT_X_TBXSCANBYTE; `held` is `x_held` of this table), `x_scan_subject` (LOSAT_X_TBXSCANBF's choice), or
+    /// (LOSAT_X_TBXSCANBYTE; `held` is `x_held` of this table), `x_scan_subject`
+    /// (LOSAT_X_TBXSCANBF's choice), or
     /// `x_scan_subject_compact` on a compacted table. The offset array holds
     /// `x_offset_pairs_len(array_size)` entries. Every subject offset is written plus `base`, the
     /// unit's bias (`XHitCtx::bias`): a scan adds it once a range, a block of words or a word, not

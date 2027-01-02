@@ -388,7 +388,7 @@ fn run_main_entry() -> Result<()> {
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:1031-1044
     // NCBI's application layer reads its environment and registry files (`<program>.ini`, then
     // `.ncbirc`) before the application's own code runs: LOSAT rejects the settings that change
-    // the output first, before any strategy, option or file of the run.
+    // the output first, before the run reads its strategy or its inputs, or opens its output.
     let settings = start.settings().map_err(anyhow::Error::msg)?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:606-628
     // `RecoverSearchStrategy` at the start of a search program's run: the arguments of an
@@ -451,7 +451,7 @@ fn run_main_entry() -> Result<()> {
             let streams = args.pssm_versions.clone();
             ended_with_pssm(psiblast::run(args, settings), streams)?;
         }
-        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:586-588
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:599-602
         Commands::Deltablast(args) => {
             let streams = args.pssm_versions.clone();
             ended_with_pssm(deltablast::run(args, settings), streams)?;
@@ -480,6 +480,8 @@ fn ended<T>(result: Result<T>) -> Result<T> {
     result.inspect_err(crate::cli::exit_on_native_error)
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:118 and :572-585
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:105 and :454-461, :598-601
 /// `ended` of psiblast and deltablast. NCBI's argument object outlives `Run`: its
 /// `-out_ascii_pssm` stream writes what its buffer holds after the run's report, posts and error
 /// archive; a save of the run that failed, that write included, ends the run (`PssmVersions::end`).

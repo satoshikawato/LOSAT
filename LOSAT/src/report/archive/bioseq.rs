@@ -146,6 +146,8 @@ fn ncbi2na_byte(four: [u8; 4]) -> u8 {
     ((u64::from(codes) * 0x4010_0401) >> 24) as u8
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1441-1449
+// NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_convert_imp.cpp:1045-1056
 /// The packed data of a nucleotide sequence: `ncbi2na` (`true`) when every letter is A, C, G or T,
 /// else `ncbi4na`. One pass tests every letter (no `ncbi2na` buffer for a sequence that is
 /// `ncbi4na`), a second packs four letters into each byte (`ncbi2na_byte`; the last letters with

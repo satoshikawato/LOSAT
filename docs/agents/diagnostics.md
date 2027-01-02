@@ -3702,9 +3702,9 @@ Rebuilding less:
   ratios (x0.932 / 0.892 / 0.869, x0.917 / 0.892 / 0.877), A1 by default x0.933 / 0.904 / 0.862, M1 / D1 by default
   0.96-1.01, `-db` loop n16 x0.904, and the defaults with slots (G2, MB, C5, AD, AB at 8 / 16 / 32 threads) 0.96-1.01.
 - ARCHPACK (graduated 2027-01-02; no variable, no previous path): the letters of a nucleotide Bioseq of the BLAST
-  archive (outfmt 11), of the search strategy file and of `blast_formatter`'s query locations in a database are packed
-  four a byte (`ncbi2na`) or, through a table, two (`ncbi4na`) (`report/archive/bioseq.rs` `pack_nucleotides`,
-  `pack_ncbi4na`).
+  archive (outfmt 11) and of the search strategy file are packed four a byte (`ncbi2na`) or, through a table, two
+  (`ncbi4na`) (`report/archive/bioseq.rs` `pack_nucleotides`, `pack_ncbi4na`); those of `blast_formatter`'s query
+  locations in a database always two.
 - `LOSAT_X_PSIARCH=1` (psiblast's BLAST archive, outfmt 11, beside its other formats in one call of the library's
   `api::run` (`run_collect`), which asks several formats of a search at once; speed; in the strict set from the pull
   request that added it, 2026-12-07; `=0` runs the previous path: the archive has a search of its own, so the call

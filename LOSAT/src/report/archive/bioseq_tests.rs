@@ -204,6 +204,8 @@ fn nucleotides_pack_into_two_or_four_bits() {
     assert_eq!(pack_nucleotides(b"RYK"), (false, vec![0x5a, 0xc0]));
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1441-1449
+// NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_convert_imp.cpp:1045-1056
 /// `pack_nucleotides` one letter at a time.
 fn pack_nucleotides_by_letter(letters: &[u8]) -> (bool, Vec<u8>) {
     let two_bit = |letter: &u8| {

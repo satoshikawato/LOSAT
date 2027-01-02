@@ -249,7 +249,6 @@ fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
         skipped: &[],
         in_pssm: None,
         dropped: None,
-        next: None,
     };
     let reports = section.reports(&batches, &[], scope_records, (&[], None));
     assert!(reports.psi_round.is_none());
@@ -367,7 +366,6 @@ fn a_deltablast_batchs_first_round_one_is_made_in_the_batchs_scope() {
         skipped: &[],
         in_pssm: None,
         dropped: Some(DroppedRun::one(0)),
-        next: None,
     };
     let dropped = |alone, first| round_one_scope(scope, (&batches, alone, 0..2), first).dropped;
     assert_eq!(dropped(false, None), None);

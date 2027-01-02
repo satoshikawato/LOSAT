@@ -45,7 +45,6 @@ use crate::core::blast_hits::has_seqalign;
 use crate::report::blast_xml::HitTaxonomy;
 use crate::report::db_subject::{HitLoads, ParsedSubject};
 use crate::report::pairwise::PairwiseDatabase;
-use crate::report::query_bioseq::{HolderBeside, LoaderLoads};
 use crate::report::subject_titles::SubjectTitle;
 use crate::seqdb::{BlockRange, HeaderLoad, SeqDb, SeqType, SequenceBlock};
 use crate::stats::search_space::SearchSpace;

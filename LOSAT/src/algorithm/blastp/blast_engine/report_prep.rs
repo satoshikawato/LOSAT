@@ -1404,40 +1404,6 @@ pub(super) struct DomainRecords {
 }
 
 impl DomainRecords {
-    /// The records `records` (by rank, ascending) of the domain database of `side`; every report
-    /// of `hit_lists` (and its further prefetched subjects, `call_reads`) that has one of those
-    /// subjects finds it in the domain database before `-db`'s loader is asked, so the call's walk
-    /// loads nothing of it (`CallReads::found`), while its rows read the domain sequence's
-    /// loaded Bioseq (`CallReads::domain`). A PSSM's read of one (the rounds' PSSMs,
-    /// `CallReads::after`) reads the domain sequence's letters (`ListedTitles::pssm_holds`),
-    /// and none of `-db`'s (the walk's `load_after`).
-    fn of(
-        side: std::sync::Arc<super::delta_hooks::DomainSide>,
-        (records, ordinals): database::DomainShown,
-        hit_lists: &[Option<BlastpHitList>],
-        call_reads: &mut crate::report::db_subject::CallReads,
-    ) -> Self {
-        let domain = Self {
-            side: Some(side),
-            records,
-            ordinals,
-        };
-        call_reads.found.extend(
-            database::ListedTitles::walked_subjects(hit_lists, &call_reads.prefetched)
-                .filter(|&(_, rank)| domain.has(rank)),
-        );
-        // The Bioseq of a sequence without parsed Seq-ids is one whatever its lines.
-        call_reads.domain.extend(
-            (domain.records.iter())
-                .map(|(rank, bioseq)| {
-                    let line = bioseq.record.bioseq_line() as u32;
-                    (*rank, (bioseq.ordinal(), line))
-                })
-                .chain((domain.ordinals.iter()).map(|(rank, shown)| (*rank, (shown.ordinal, 0)))),
-        );
-        domain
-    }
-
     /// Whether the subject of rank `rank` is the other loader's.
     fn has(&self, rank: usize) -> bool {
         self.records
@@ -4381,7 +4347,6 @@ pub(super) fn refuse_unreportable(
         (subject_seen, records_parsed),
         finds_queries,
     );
-    let own_found = finds.and_then(CallFinds::listed);
     let found_at = |query: usize, rank: usize| finds?.found_at(query, rank);
     let found_records = |q_idx: usize| {
         HeldLetters::found_section_records(

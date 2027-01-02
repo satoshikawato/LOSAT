@@ -7813,7 +7813,7 @@ fn write_prolog(
 /// (`read_query_batches`), the search of the batches that NCBI searches and their reports.
 #[allow(clippy::too_many_arguments)]
 fn search_after_formatter(
-    mut args: ResolvedBlastpArgs,
+    args: ResolvedBlastpArgs,
     formatter: Formatter,
     subject_source: BlastpSubjectSource<'_>,
     query_records: &[FastaRecord],
@@ -14808,7 +14808,6 @@ fn prefetch_call<'a>(
     reports: &BlastpReports<'_>,
 ) -> Result<Option<(SearchedCall<'a>, CallPrefetch<'a>)>> {
     let database = subject_source.database();
-    let subject_records = subject_source.fasta_records();
     let subject_kept = seq_range::KeptSearched::default();
     let ranges = &BlastpRanges {
         subject_kept: &subject_kept,

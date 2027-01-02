@@ -4363,7 +4363,7 @@ fn the_records_of_some_batches_only_are_refused_where_a_format_reads_them_by_ran
 #[test]
 fn a_repeats_held_report_has_the_id_of_its_own_seq_loc() {
     use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-    use crate::blastinput::query_batch::{QueryBatches, RepeatQuery};
+    use crate::blastinput::query_batch::RepeatQuery;
     let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
     let fasta: &[u8] =
         b">gb|X1.1|ref|NP_2.1| a\nMKVLAW\n>ref|NP_2.1| b\nMKVLAW\n>gb|X1.1| c\nMKVLAW\n";
@@ -4379,18 +4379,6 @@ fn a_repeats_held_report_has_the_id_of_its_own_seq_loc() {
         first_length: 6,
     }
     .set_up_view(&mut rest[0], &first[0], false);
-    let batches = QueryBatches {
-        warnings: vec![Vec::new(); 3],
-        input_done: 3,
-        searched_done: 3,
-        starts: vec![(0, 0), (2, 2)],
-        stop: None,
-        stop_batch: None,
-        query_scopes: None,
-        scope_refusal: false,
-        stop_set_up: None,
-        xml_refusals: Vec::new(),
-    };
     let own = held_query_id(&searched[1]);
     let mut label = Vec::new();
     crate::seqid::label::fasta(&own, &mut label);

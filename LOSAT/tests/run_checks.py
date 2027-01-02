@@ -159,7 +159,8 @@ CHECKS: tuple[Check, ...] = (
           "A test file below LOSAT/tests/ starts `losat` through LOSAT/tests/support (the cleaned environment): "
           "no new file, and no file that goes back, with its own `env!(\"CARGO_BIN_EXE_losat\")` or an older "
           "helper module (`temp_support`, `reach_support`, `run_local_support`). The files that do it in the base "
-          "commit (dev) may keep doing it until they are converted; no list is kept.",
+          "commit (dev) may keep doing it until they are converted; no list is kept. In the same way a unit test "
+          "file below LOSAT/src/ gets no generator of pseudorandom numbers besides `utils::random_tests::Random`.",
           lambda o: ["python3", "-I", "LOSAT/tests/check_support_module.py", "--root", ".", "--base", o.base or ""],
           ("base",)),
     Check("tests-in-ci",

@@ -659,8 +659,6 @@ pub struct PairwiseHit {
     pub gaps: Option<usize>,
     /// Subject sequence length
     pub subject_length: Option<usize>,
-    /// Subject description/title
-    pub subject_title: Option<String>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:331-342;
     // c++/src/objtools/align_format/showalign.cpp:3599-3604:
     // eCompoScaleOldMatrix => Method 1; other adjusted matrices => Method 2.
@@ -710,7 +708,7 @@ pub struct PairwiseHit {
     pub(crate) seqalign_num_ident: i64,
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1982
     // NCBI reference (598d8ae6): c++/include/objects/seqalign/Dense_diag.hpp:98-121
-    /// Program-specific report edge marker packed into one byte so `PairwiseHit` stays at 376
+    /// Program-specific report edge marker packed into one byte so `PairwiseHit` stays at 352
     /// bytes: [`PairwiseEdge::QueryLeftOfRecord`] for BLASTN `-db` class N HSPs (carrying record
     /// query start/len in `hit.sort_query_offset`/`hit.sort_query_end`), or the two TBLASTN
     /// `-in_pssm -window_size 0` NULLB-start stop/skip markers. [`PairwiseEdge::Normal`] for all
@@ -1152,7 +1150,6 @@ impl From<Hit> for PairwiseHit {
             positives: Some(positives),
             gaps: Some(gaps),
             subject_length: None,
-            subject_title: None,
             comp_adjust_method: None,
             sum_n: None,
             subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),

@@ -1087,23 +1087,6 @@ fn tblastn_library_records_of_a_query_batchs_holder_are_the_holders() {
         recorded, written,
         "the HSP records' ids and lengths: {table}"
     );
-    // Each hit's title (`Hit::subject_title`: the title after its first word), as the rows'
-    // `stitle`.
-    let argv = ["losat", "tblastn", "-query", query_name, "-db", database];
-    let called = super::support::search_called(&argv, &[(outfmt, false)], true, None, None);
-    called.result.unwrap();
-    let mut titles: Vec<Option<String>> = called
-        .hit_records
-        .iter()
-        .map(|hit| hit.subject_title.clone())
-        .collect();
-    let mut stitles: Vec<Option<String>> = rows
-        .iter()
-        .map(|row| row[3].split_once(' ').map(|(_, rest)| rest.to_owned()))
-        .collect();
-    titles.sort();
-    stitles.sort();
-    assert_eq!(titles, stitles, "the hits' titles: {table}");
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1452

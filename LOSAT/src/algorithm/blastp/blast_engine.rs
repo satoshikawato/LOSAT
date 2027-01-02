@@ -3811,8 +3811,8 @@ impl<'a> ShownQueries<'a> {
     }
 }
 
-// No NCBI counterpart: how LOSAT's reports reach the subjects' letters and titles.
-/// The subjects whose letters and titles the reports read, by subject index.
+// No NCBI counterpart: how LOSAT's reports reach the subjects' letters.
+/// The subjects whose letters the reports read, by subject index.
 #[derive(Clone, Copy)]
 enum ShownSubjects<'a> {
     /// The subjects of a subject set.
@@ -3820,12 +3820,8 @@ enum ShownSubjects<'a> {
     /// The records of a database's listed subjects (`database::ListedTitles::records`).
     Records(&'a [FastaRecord]),
     /// EXPERIMENT (LOSAT_X_BPLISTEDLEAN): a database's listed subjects, by rank: their stored
-    /// residues (`database::ListedSubjects::encoded`) and the titles of the reported ones
-    /// (`database::ListedTitles::titles`).
-    Listed {
-        subjects: &'a [EncodedProtein],
-        titles: &'a [Arc<[u8]>],
-    },
+    /// residues (`database::ListedSubjects::encoded`).
+    Listed(&'a [EncodedProtein]),
 }
 
 impl<'a> ShownSubjects<'a> {
@@ -3838,18 +3834,9 @@ impl<'a> ShownSubjects<'a> {
                 .map(|record| ShownLetters::Ascii(record.seq())),
             // A subject without residues has no O and no HSP with
             // a query that has one; no report reads its letters (`ListedSubjects::x_read_shown`).
-            Self::Listed { subjects, .. } => subjects.get(s_idx).map(|subject| {
+            Self::Listed(subjects) => subjects.get(s_idx).map(|subject| {
                 ShownLetters::Stored(subject.aa_seq.get(1..=subject.aa_len).unwrap_or_default())
             }),
-        }
-    }
-
-    /// The title of the subject `s_idx`.
-    fn title(self, s_idx: usize) -> Option<&'a [u8]> {
-        match self {
-            Self::Set(subjects) => (subjects.records().get(s_idx)).map(|record| &record.title[..]),
-            Self::Records(records) => records.get(s_idx).map(|record| &record.title[..]),
-            Self::Listed { titles, .. } => titles.get(s_idx).map(|title| &title[..]),
         }
     }
 
@@ -3858,7 +3845,7 @@ impl<'a> ShownSubjects<'a> {
         match self {
             Self::Set(subjects) => subjects.records(),
             Self::Records(records) => records,
-            Self::Listed { .. } => &[],
+            Self::Listed(_) => &[],
         }
     }
 }
@@ -4221,7 +4208,6 @@ fn build_pairwise_hits(
                 .map(report_prep::HeldLetters::encoded_letters)
                 .or_else(|| shown_subjects.letters(s_idx))
                 .unwrap_or(ShownLetters::Ascii(&[])),
-            subject_title: shown_subjects.title(s_idx),
         };
         pairwise_row(entry, letters, matrix, (render_alignment, is_phi))
     };
@@ -4236,11 +4222,8 @@ fn build_pairwise_hits(
         use rayon::prelude::*;
         let rows: Vec<Result<PairwiseHit>> =
             pool.install(|| hits.into_par_iter().map(&row).collect());
-        let mut kept = Vec::with_capacity(rows.len());
-        for row in rows {
-            kept.push(row?);
-        }
-        return Ok(kept);
+        // Collected in the rows' own buffer: the list is never held twice.
+        return rows.into_iter().collect();
     }
     #[cfg(not(all(
         feature = "parallel",
@@ -4258,10 +4241,9 @@ fn build_pairwise_hits(
 
 /// The letters that the row of one HSP reads (`pairwise_row`): its query's searched letters
 /// (`query`, `query_nomask_sequence`), the query's record and the letters that the reports show for
-/// it (`ShownQueries::record`, `ShownQueries::shown`), the subject's residues and length as the row
-/// reads them (`subject`: a holder's where the reports write its record, `HeldLetters::subject`)
-/// and the letters shown for them (`subject_letters`), and the subject's title (`subject_title`,
-/// `ShownSubjects::title`).
+/// it (`ShownQueries::record`, `ShownQueries::shown`), and the subject's residues and length as the
+/// row reads them (`subject`: a holder's where the reports write its record,
+/// `HeldLetters::subject`) and the letters shown for them (`subject_letters`).
 #[derive(Clone, Copy)]
 struct RowLetters<'a> {
     query: &'a [u8],
@@ -4269,7 +4251,6 @@ struct RowLetters<'a> {
     query_letters: ShownLetters<'a>,
     subject: &'a EncodedProtein,
     subject_letters: ShownLetters<'a>,
-    subject_title: Option<&'a [u8]>,
 }
 
 /// The row of one final HSP `hit` (with its composition adjustment, its Seq-align's `num_ident`
@@ -4288,7 +4269,6 @@ fn pairwise_row(
         query_letters,
         subject: encoded,
         subject_letters,
-        subject_title,
     } = letters;
     let subject = &encoded.aa_seq[1..encoded.aa_seq.len() - 1];
 
@@ -4362,7 +4342,6 @@ fn pairwise_row(
         positives: Some(positives),
         gaps: Some(gaps),
         subject_length: Some(encoded.aa_len),
-        subject_title: subject_title.and_then(crate::blastinput::fasta_reader::hit_subject_title),
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:332-342: the HSP's composition adjustment.
         comp_adjust_method: Some(comp_adjustment_method),
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1180-1182

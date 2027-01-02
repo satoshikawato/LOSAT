@@ -5766,7 +5766,6 @@ fn build_query_hits<'r>(
             matrix,
             query_length,
             subject_length: shown[source_at].length,
-            title: &shown[source_at].title,
             translated,
             global: pq.global,
             table: given
@@ -7634,8 +7633,6 @@ struct HitContext<'c> {
     query_length: usize,
     /// The subject's length.
     subject_length: usize,
-    /// The subject's title (`PairwiseHit::subject_title`).
-    title: &'c [u8],
     /// The translated program of the HSP (`None`: blastn's or blastp's rows).
     translated: Option<Translated>,
     /// The query's first Seq-align is `type global` (`PairwiseConfig::global`): the HSP header's
@@ -9097,7 +9094,6 @@ fn unconverted_hit(
     };
     let mut placeholder = PairwiseHit::from(hit);
     placeholder.subject_length = Some(context.subject_length);
-    placeholder.subject_title = crate::blastinput::fasta_reader::hit_subject_title(context.title);
     placeholder.edge = PairwiseEdge::unconverted(values.untranslated);
     placeholder.seqalign_num_ident = values.num_ident;
     placeholder
@@ -9157,7 +9153,6 @@ fn no_bioseq_hit(
         num_positives: 0,
     });
     hit.subject_length = Some(context.subject_length);
-    hit.subject_title = crate::blastinput::fasta_reader::hit_subject_title(context.title);
     hit.comp_adjust_method = u8::try_from(scores.comp_adjustment_method).ok();
     hit.sum_n = sum_n;
     hit.seqalign_num_ident = scores.num_ident;
@@ -9237,7 +9232,6 @@ fn empty_rows_hit(
         positives: Some(0),
         gaps: Some(0),
         subject_length: Some(context.subject_length),
-        subject_title: crate::blastinput::fasta_reader::hit_subject_title(context.title),
         comp_adjust_method: u8::try_from(scores.comp_adjustment_method).ok(),
         sum_n,
         subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
@@ -9434,7 +9428,6 @@ fn pairwise_hit(
         positives,
         gaps: Some(shown_gaps),
         subject_length: Some(context.subject_length),
-        subject_title: crate::blastinput::fasta_reader::hit_subject_title(context.title),
         comp_adjust_method: u8::try_from(scores.comp_adjustment_method).ok(),
         sum_n,
         subject_stored_gaps,

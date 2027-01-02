@@ -1,0 +1,3 @@
+- Library: a call that keeps its HSP records (`run_collect`, pylosat's `run`) holds less memory at
+  its end: an HSP no longer has a copy of its subject's title, which nothing read, and the list of
+  the aligned rows of blastn and blastp is no longer held twice while it is made.

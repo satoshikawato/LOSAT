@@ -7058,7 +7058,7 @@ pub(super) fn shown_of<'a>(
         Some(database::ListedShown::Lean(titles)) => (
             &[],
             SubjectTitles::Shared(titles),
-            ShownSubjects::Listed { subjects, titles },
+            ShownSubjects::Listed(subjects),
         ),
         Some(database::ListedShown::Records(records)) => (
             records,

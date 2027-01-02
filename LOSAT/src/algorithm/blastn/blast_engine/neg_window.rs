@@ -36,12 +36,12 @@ use super::pair_extend::{word_extend_pair, LutHit, PairExtendInputs, WordExtend}
 use super::prelim_subject::{chunk_hsp_list, scans_past, PrelimSubject, ScanBatch};
 use super::two_stage_scan::{scan_two_stage_lookup, TwoStageScanInputs, TwoStageScanState};
 use super::{
-    extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, mask_lookup_index,
-    packed_kmer_at_seed_mask, scan_subject_kmers_with_ranges, select_mb_scan_kind, type_of_word,
-    x_push_ungapped, GapAlignScratch, OffsetPair, PrelimHit, QueryContext, SubjectChunk,
-    SubjectScratch, UngappedHit,
+    extend_hit_ungapped_approx_ncbi, mask_lookup_index, packed_kmer_at_seed_mask,
+    scan_subject_kmers_with_ranges, select_mb_scan_kind, type_of_word, x_push_ungapped,
+    GapAlignScratch, OffsetPair, PrelimHit, QueryContext, SubjectChunk, SubjectScratch,
+    UngappedHit,
 };
-use crate::algorithm::blastn::x_ungap_count::extend_hit_ungapped_exact_counted;
+use crate::algorithm::blastn::x_ungap_count::exact_extension;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:164,173
 const OFFSET_RESET: i64 = (i32::MAX / 4) as i64;
@@ -297,18 +297,8 @@ fn extend_and_store(
     (s_off_pos, s_end_pos): (i64, i64),
 ) {
     let x_dropoff = scan.x_dropoff_scores[context_idx];
-    let ungapped = if scan.int4_seeds {
-        extend_hit_ungapped_exact_counted(
-            scan.encoded_query_concat_blastna,
-            search_seq_packed,
-            q_off,
-            s_off,
-            s_len,
-            x_dropoff,
-            scan.score_matrix,
-        )
-    } else if scan.exact_ungapped {
-        extend_hit_ungapped_exact_ncbi(
+    let ungapped = if scan.exact_ungapped {
+        exact_extension(scan.int4_seeds)(
             scan.encoded_query_concat_blastna,
             search_seq_packed,
             q_off,

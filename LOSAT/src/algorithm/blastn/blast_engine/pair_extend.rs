@@ -35,12 +35,12 @@ use super::neg_window::NegSteps;
 use super::prelim_subject::ScanBatch;
 use super::x_bn_ext_first;
 use super::{
-    blastn_trace, extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi,
-    mask_lookup_index, packed_kmer_at_seed_mask, type_of_word, x_push_ungapped, DiagHashTable,
-    DiagStruct, OffsetPair, SmallNaWord, SubjectChunk, UngappedHit, COMPRESSION_RATIO, X_HIT_AHEAD,
+    blastn_trace, extend_hit_ungapped_approx_ncbi, mask_lookup_index, packed_kmer_at_seed_mask,
+    type_of_word, x_push_ungapped, DiagHashTable, DiagStruct, OffsetPair, SmallNaWord,
+    SubjectChunk, UngappedHit, COMPRESSION_RATIO, X_HIT_AHEAD,
 };
 use crate::algorithm::blastn::lookup::TwoStageLookup;
-use crate::algorithm::blastn::x_ungap_count::extend_hit_ungapped_exact_counted;
+use crate::algorithm::blastn::x_ungap_count::exact_extension;
 
 /// What the steps of the offset pairs of one subject chunk read that is the same for every pair,
 /// besides the batch's word finder (`prelim_subject::ScanBatch` or `special_subject`'s copy, passed
@@ -271,6 +271,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, const FULL_WORD: bool, const HISTORY: 
     let debug_enabled = !late_context && debug_enabled;
     let blastn_trace_enabled = !late_context && blastn_trace_enabled;
     let debug_window = if late_context { None } else { debug_window };
+    let extend_exact = exact_extension(int4_seeds);
     // What the word extension of each pair reads (`word_extend_pair`, inline: its fields stay the
     // locals above).
     let word = WordExtend {
@@ -801,18 +802,8 @@ fn extend_pairs_in<const EXT_FIRST: bool, const FULL_WORD: bool, const HISTORY: 
         } else {
             None
         };
-        let ungapped = if int4_seeds {
-            extend_hit_ungapped_exact_counted(
-                encoded_query_concat_blastna,
-                search_seq_packed,
-                q_off,
-                s_off,
-                s_len,
-                x_dropoff,
-                score_matrix,
-            )
-        } else if exact_ungapped {
-            extend_hit_ungapped_exact_ncbi(
+        let ungapped = if exact_ungapped {
+            extend_exact(
                 encoded_query_concat_blastna,
                 search_seq_packed,
                 q_off,

@@ -44,9 +44,8 @@
 
 use super::DiagStruct;
 use super::{
-    extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, first_scan_range,
-    mask_lookup_index, packed_kmer_at_seed_mask, scan_subject_kmers_range,
-    scan_subject_kmers_range_mb_10_1, scan_subject_kmers_range_mb_10_2,
+    extend_hit_ungapped_approx_ncbi, first_scan_range, mask_lookup_index, packed_kmer_at_seed_mask,
+    scan_subject_kmers_range, scan_subject_kmers_range_mb_10_1, scan_subject_kmers_range_mb_10_2,
     scan_subject_kmers_range_mb_10_3, scan_subject_kmers_range_mb_11_1mod4,
     scan_subject_kmers_range_mb_11_2mod4, scan_subject_kmers_range_mb_11_3mod4,
     scan_subject_kmers_range_mb_9_1, scan_subject_kmers_range_mb_9_2,
@@ -55,7 +54,7 @@ use super::{
     UngappedHit, COMPRESSION_RATIO, OFFSET_ARRAY_SIZE,
 };
 use crate::algorithm::blastn::lookup::TwoStageLookup;
-use crate::algorithm::blastn::x_ungap_count::extend_hit_ungapped_exact_counted;
+use crate::algorithm::blastn::x_ungap_count::exact_extension;
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1072,6 +1071,7 @@ fn fold_t<const PT: bool, const TRACK: bool>(
     let lut_word_length = two_stage.lut_word_length();
     let word_length = two_stage.word_length();
     let exact_ungapped = x.exact_ungapped;
+    let extend_exact = exact_extension(x.int4_seeds);
     let s_len = x.s_len;
     let search_seq_packed = x.search_seq_packed;
     let diag_offset = x.diag_offset;
@@ -1193,18 +1193,8 @@ fn fold_t<const PT: bool, const TRACK: bool>(
         } else {
             None
         };
-        let ungapped = if x.int4_seeds {
-            extend_hit_ungapped_exact_counted(
-                x.encoded_query_concat_blastna,
-                search_seq_packed,
-                q_off,
-                s_off,
-                s_len,
-                x_dropoff,
-                x.score_matrix,
-            )
-        } else if exact_ungapped {
-            extend_hit_ungapped_exact_ncbi(
+        let ungapped = if exact_ungapped {
+            extend_exact(
                 x.encoded_query_concat_blastna,
                 search_seq_packed,
                 q_off,

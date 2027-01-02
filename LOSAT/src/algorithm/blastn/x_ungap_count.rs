@@ -12,8 +12,8 @@
 //! that a score can pass `Int4`), with the seeds' bound (LOSAT_X_BNSEEDBOUND,
 //! below; none with the switch off), which gives the walk the seed's word. Every other caller takes
 //! `extend_hit_ungapped_exact_counted`, the walk without a word: `pair_extend`, `x_pair_seed` and
-//! `neg_window`, the word finder of a window below 0, call it directly where no score can pass
-//! `Int4` (`ScanBatch::int4_seeds`); they otherwise, and the finders of discontiguous words
+//! `neg_window`, the word finder of a window below 0, call it where no score can pass `Int4`
+//! (`exact_extension` of `ScanBatch::int4_seeds`); they otherwise, and the finders of discontiguous words
 //! (`x_pair_seed_disc`, `x_dc_fold_reg`) and the exact pass of `extend_hit_ungapped_approx_ncbi`
 //! always, go through `extension::extend_hit_ungapped_exact_ncbi`. The loop-for-loop port
 //! (`extend_hit_ungapped_exact_ported`, `cfg(test)`) is the reference of the unit test below.
@@ -275,6 +275,21 @@ fn walk(
         s_start,
         length: q_end - q_beg,
         score,
+    }
+}
+
+/// The form of the exact extension without a word (`extend_hit_ungapped_exact_counted`).
+pub(crate) type ExactExtension =
+    fn(&[u8], &[u8], usize, usize, usize, i32, &[i32; BLASTNA_SIZE * BLASTNA_SIZE]) -> UngappedData;
+
+/// The exact extension of a search: the walk alone where `Int4` holds every score (`int4`), else
+/// the walk whose long hits are scored again. The finders choose it before their loops, so that a
+/// seed asks only whether its extension is the exact one, as in NCBI.
+pub(crate) fn exact_extension(int4: bool) -> ExactExtension {
+    if int4 {
+        extend_hit_ungapped_exact_counted
+    } else {
+        super::extension::extend_hit_ungapped_exact_ncbi
     }
 }
 

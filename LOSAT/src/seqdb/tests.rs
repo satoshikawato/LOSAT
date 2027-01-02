@@ -14,6 +14,7 @@ use super::header::{decode_defline_set, decode_defline_taxids, holds_a_seqid};
 use super::index::IndexFile;
 use super::*;
 use crate::core::blast_encoding::{encode_iupac_to_blastna, iupacna_to_ncbi4na};
+use crate::utils::random_tests::Random;
 use crate::utils::test_dir::ncbi_dir;
 
 /// NCBIstdaa: the residue at position `i` has the code `i`
@@ -1795,15 +1796,8 @@ fn a_large_file_of_distinct_keys_is_read_without_a_search_per_line() {
 #[test]
 fn a_file_of_random_bytes_as_an_alias_file_names_no_database() {
     let dir = temp_dir("alias-random");
-    let mut state = 0x2545_f491_4f6c_dd1du64;
-    let bytes: Vec<u8> = (0..65_536)
-        .map(|_| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            (state >> 24) as u8
-        })
-        .collect();
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
+    let bytes: Vec<u8> = (0..65_536).map(|_| (random.next() >> 24) as u8).collect();
     let bytes: Vec<u8> = [b"#\x00\r".as_slice(), &bytes].concat();
     std::fs::write(dir.join("junk.nal"), &bytes).unwrap();
     let name = dir.join("junk");

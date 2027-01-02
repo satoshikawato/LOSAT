@@ -23,10 +23,10 @@ const shown = computed(() => (props.columns.length > 0 ? props.columns : ['std']
 const meaning = (name: string) => props.fields.find(([field]) => field === name)?.[1];
 const addable = computed(() => props.fields.filter(([name]) => !shown.value.includes(name)));
 
-const root = ref<HTMLElement>();
-const list = ref<HTMLOListElement>();
-const addSelect = ref<HTMLSelectElement>();
-const stdButton = ref<HTMLButtonElement>();
+const root = ref<HTMLElement | null>(null);
+const list = ref<HTMLOListElement | null>(null);
+const addSelect = ref<HTMLSelectElement | null>(null);
+const stdButton = ref<HTMLButtonElement | null>(null);
 /**
  * A row's ↑, ↓ and × go as they are pressed (a row is made again for each column at its new place). The focus on one of
  * them goes to the same button of the row where the column now is (↑, ↓), or of the row now in the removed column's
@@ -42,7 +42,7 @@ useKeepFocus(
     if (!(focus instanceof HTMLButtonElement)) return undefined;
     const row = focus.closest('li');
     // "std", which is in no row.
-    if (row === null || list.value === undefined) return () => addSelect.value;
+    if (row === null || list.value === null) return () => addSelect.value;
     const at = [...list.value.children].indexOf(row);
     // The row's buttons in their order: ↑ (0), ↓ (1), × (2).
     const button = [...row.querySelectorAll('button')].indexOf(focus);
@@ -54,7 +54,7 @@ useKeepFocus(
       return same?.disabled === false ? same : (buttons.find((each) => !each.disabled) ?? addSelect.value);
     };
   },
-  (target: () => HTMLElement | undefined) => target()?.focus(),
+  (target: () => HTMLElement | null) => target()?.focus(),
 );
 
 function set(columns: readonly string[]): void {

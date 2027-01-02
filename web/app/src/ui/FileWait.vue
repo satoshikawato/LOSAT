@@ -15,7 +15,7 @@ watch(waited, (comes) => {
   if (comes) announce(props.says);
 });
 /** Cancel leaves with the line. */
-const root = ref<HTMLElement>();
+const root = ref<HTMLElement | null>(null);
 useKeepFocus(root, () => emit('focus-lost'));
 </script>
 

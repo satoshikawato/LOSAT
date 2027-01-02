@@ -3499,6 +3499,8 @@ mod tests_patcol;
 #[cfg(test)]
 mod tests_ps15b2;
 #[cfg(test)]
+mod tests_recorded;
+#[cfg(test)]
 mod tests_t3b;
 #[cfg(test)]
 mod tests_t3c;

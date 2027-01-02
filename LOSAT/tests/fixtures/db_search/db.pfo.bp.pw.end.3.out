@@ -27,6 +27,25 @@ Length=150
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-XP_810001.1 Unknown                                                   123     2e-41
+XP_810001.1 pfoff-3 two copies of segments of pfo_qr                  123     2e-41
 
 
+
+Query_1      1    IWVCGTEYVGHAEKMQHNPTFNQPWRLSAHCDYAQSMWQKPMTSECEELMWDMVKHMFIV  60
+XP_810001.1  91   .........V.............................R............T.......  150
+
+Query_1      61   HQEPSSGAHKPKKKQQLQGPWWWINPNWRWMRIPNIQTLTVIHDWWLNCHASYYTWFRYN  120
+XP_810001.1  1                                  ....W.........................  30
+
+Query_1      121  VTKVDQQACCEEEYPPIRRFPWWHEELGPY  150
+XP_810001.1  31   .............N................  60
+
+
+Lambda      K        H        a         alpha
+   0.323    0.135    0.526    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 27117

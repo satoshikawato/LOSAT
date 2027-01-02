@@ -27,8 +27,20 @@ Length=290
                                                                       Score   Total  Query    E     Max
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
+LOCUSY unnamed protein product                                        108      108    17%    2e-35  100%      
 rnd m                                                                 62.0     62.0   10%    8e-18  97%       
-LOCUSY unnamed protein product                                        274      383    69%    1e-98  92%       
+LOCUSY unnamed protein product                                        274      274    51%    1e-98  92%       
+
+
+>LOCUSY unnamed protein product
+Length=50
+
+ Score = 108 bits (271),  Expect = 2e-35, Method: Compositional matrix adjust.
+ Identities = 50/50 (100%), Positives = 50/50 (100%), Gaps = 0/50 (0%)
+
+Query  241  EWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC  290
+            EWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC
+Sbjct  1    EWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC  50
 
 
 >rnd m
@@ -43,15 +55,7 @@ Sbjct  1    SPWMYTMKWAWTPSDIFNAPKSTGHLGKDL  30
 
 
 >LOCUSY unnamed protein product
-Length=50
-
- Score = 108 bits (271),  Expect = 2e-35, Method: Compositional matrix adjust.
- Identities = 50/50 (100%), Positives = 50/50 (100%), Gaps = 0/50 (0%)
-
-Query  241  EWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC  290
-            EWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC
-Sbjct  1    EWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC  50
-
+Length=150
 
  Score = 274 bits (700),  Expect = 1e-98, Method: Compositional matrix adjust.
  Identities = 137/149 (92%), Positives = 137/149 (92%), Gaps = 0/149 (0%)

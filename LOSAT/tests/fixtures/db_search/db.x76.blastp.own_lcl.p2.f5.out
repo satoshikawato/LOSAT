@@ -55,9 +55,9 @@
 <Hit>
   <Hit_num>2</Hit_num>
   <Hit_id>kco1</Hit_id>
-  <Hit_def>q own_lcl pos2</Hit_def>
+  <Hit_def>kc12c own_lcl subject</Hit_def>
   <Hit_accession>kco1</Hit_accession>
-  <Hit_len>320</Hit_len>
+  <Hit_len>120</Hit_len>
   <Hit_hsps>
     <Hsp>
       <Hsp_num>1</Hsp_num>
@@ -70,13 +70,13 @@
       <Hsp_hit-to>120</Hsp_hit-to>
       <Hsp_query-frame>0</Hsp_query-frame>
       <Hsp_hit-frame>0</Hsp_hit-frame>
-      <Hsp_identity>3</Hsp_identity>
-      <Hsp_positive>17</Hsp_positive>
+      <Hsp_identity>120</Hsp_identity>
+      <Hsp_positive>120</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>120</Hsp_align-len>
       <Hsp_qseq>IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSWIFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW</Hsp_qseq>
-      <Hsp_hseq>QFSPMAFKTTLWDPVSGESIAFAVCDNNGDDNKVESTYDFERATQLHQIWSNNTPHAFQMCQSLNRKITGTSVPGRHLDPGAIGRIIGRRDSGDSQEGDNPDSEDHRVATSHNRREESTC</Hsp_hseq>
-      <Hsp_midline>        T      + +   F++              D       +++                             +       + ++    +      +              +   </Hsp_midline>
+      <Hsp_hseq>IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSWIFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW</Hsp_hseq>
+      <Hsp_midline>IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSWIFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW</Hsp_midline>
     </Hsp>
   </Hit_hsps>
 </Hit>

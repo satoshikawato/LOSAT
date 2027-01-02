@@ -103,8 +103,10 @@ pub(super) enum Piece {
     Enum,
     /// `WriteString` / `WriteStringStore`.
     Str,
-    /// An OCTET STRING (`BeginBytes`, `WriteBytes`, `EndBytes`).
-    Octets,
+    /// A part of an OCTET STRING (`Encoder::octets_part`): with `BeginBytes` in the first,
+    /// `WriteBytes` of the part's bytes, with `EndBytes` in the last. The calls of the parts are
+    /// those of the string written whole.
+    Octets { first: bool, last: bool },
     /// The text of a delay buffer (`Encoder::delayed`), copied with
     /// `COStreamBuffer::Write` of a `CByteSourceReader`.
     Raw,
@@ -477,11 +479,19 @@ impl OutBuffer {
     /// `PutString` of a string and its `length`: `Skip` below 1024 bytes, `Write` from 1024.
     ///
     /// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:1143-1161
-    fn put_string(&mut self, mut length: usize) {
+    fn put_string(&mut self, length: usize) {
         if length < 1024 {
             self.skip(length);
-            return;
+        } else {
+            self.write_bytes(length);
         }
+    }
+
+    /// `Write` of `length` bytes: the buffer filled up, and flushed where it is full and more bytes
+    /// come, without growing it. The bytes of one `Write` counted in parts give the same writes.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:1143-1161
+    fn write_bytes(&mut self, mut length: usize) {
         while length > 0 {
             if self.capacity == self.used {
                 self.flush_buffer();
@@ -683,7 +693,7 @@ impl OutBuffer {
                 self.json_string(bytes);
             }
             Piece::Number | Piece::Real | Piece::Bool | Piece::Enum => self.put_string(bytes.len()),
-            Piece::Str | Piece::Octets | Piece::Raw => self.skip_ones(bytes.len()),
+            Piece::Str | Piece::Octets { .. } | Piece::Raw => self.skip_ones(bytes.len()),
         }
     }
 
@@ -780,19 +790,13 @@ impl OutBuffer {
             // flush there does not invoke `~ByteBlock`); `WriteBytes` (`WrapAt` at 78 with `false`
             // and two `PutChar`s per byte) and `EndBytes` (`WrapAt` and `PutString` of `"'H"`) run
             // inside the constructed `ByteBlock`.
-            Piece::Octets => {
-                if !bytes.is_empty() {
-                    self.skip(1);
-                }
+            Piece::Octets { first, last } => {
+                let opening = usize::from(first);
+                let closing = if last { 2 } else { 0 };
+                self.skip(opening);
                 self.byte_block_from = self.pieces.len();
-                let end = bytes.len().saturating_sub(2);
-                if end > 1 {
-                    self.skip_ones(end - 1);
-                }
-                let tail = end.max(1);
-                if bytes.len() > tail {
-                    self.skip(bytes.len() - tail);
-                }
+                self.skip_ones(bytes.len() - opening - closing);
+                self.skip(closing);
             }
             Piece::End => {}
         }
@@ -875,7 +879,10 @@ impl OutBuffer {
     /// (`WriteBytes` puts nothing for 0 bytes, objostrasnb.cpp:230-247.)
     fn asn_binary(&mut self, piece: Piece, bytes: &[u8], posts: &[usize], written: &mut Vec<u64>) {
         match piece {
-            Piece::Str | Piece::Octets => {
+            // More bytes of the `Write` that the first part began: a string of more than one part
+            // is longer than 1024 bytes (`put_string`).
+            Piece::Octets { first: false, .. } => self.write_bytes(bytes.len()),
+            Piece::Str | Piece::Octets { .. } => {
                 // The tag, the length (`0x8n` and n bytes in the long form), the bytes.
                 let length_bytes = match bytes.get(1) {
                     Some(&first) if first >= 0x80 => 1 + usize::from(first & 0x7f),
@@ -942,7 +949,7 @@ impl OutBuffer {
                     }
                 }
             }
-            Piece::Octets => self.skip_ones(rest),
+            Piece::Octets { .. } => self.skip_ones(rest),
             Piece::Bool | Piece::Enum => {
                 // `OpenTagEnd` put the `>` of the tag (here unless an earlier call put it), and
                 // `OpenTagEndBack` takes it back (objostrxml.cpp:1029-1050).

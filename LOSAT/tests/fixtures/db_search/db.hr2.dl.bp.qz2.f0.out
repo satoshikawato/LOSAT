@@ -27,23 +27,22 @@ Length=80
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-XX_000009.1 X copy in Y                                               169     5e-62
+XX_000001.1 X protein                                                 169     5e-62
 
 
->YA_000001.1 Y protein
- XX_000009.1 X copy in Y
+>XX_000001.1 X protein
 Length=80
 
  Score = 169 bits (429),  Expect = 5e-62, Method: Compositional matrix adjust.
- Identities = 4/80 (5%), Positives = 12/80 (15%), Gaps = 0/80 (0%)
+ Identities = 80/80 (100%), Positives = 80/80 (100%), Gaps = 0/80 (0%)
 
 Query  1   RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  60
-                   +      +        + T         R   ++       D     +    
-Sbjct  1   SKTNFPANSKRYIVAYFRNGMHCWHDTMPDACTIDQREQFVMYVGCVGTDPYQYSSYPVA  60
+           RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP
+Sbjct  1   RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  60
 
 Query  61  ELPDAAHHCSPPQDWHKMDL  80
-           +  +          W     
-Sbjct  61  DHKNNPLEKIMNNTWTGAPQ  80
+           ELPDAAHHCSPPQDWHKMDL
+Sbjct  61  ELPDAAHHCSPPQDWHKMDL  80
 
 
 

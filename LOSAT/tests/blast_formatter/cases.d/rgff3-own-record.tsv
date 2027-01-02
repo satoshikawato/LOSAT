@@ -1,0 +1,31 @@
+# Rows ownrec_* (PR #2577, line RG-F3, 2026-12-31; PD-LOSAT-NCBI-DEFECTS #2577): NCBI BLAST+ 2.17.0, the official release build, every run under unshare -rn with BLAST_USAGE_REPORT=false in this directory. Made-up letters. db/ownrec: makeblastdb -dbtype prot -parse_seqids -title ownrec from "gb|AAA00099.1| the query in the database" (30 letters, O at the 13th) and two relatives of it, gb|AAA00001.1| and gb|AAA00002.1|. All searches with -outfmt 11 -parse_deflines but where said.
+# ownrec_dl: deltablast -query (lcl|qq "the user query", the letters of gb|AAA00099.1|) -db db/ownrec -num_iterations 2 -rpsdb ../db_search/delta/deltatest: round 2 shows O too, which the PSSM's query has as X. ownrec_two: psiblast -num_iterations 2 with two queries lcl|qa, "first title" (O at the 13th) and "second title" (W there).
+# ownrec_loc: psiblast -query (gb|AAA00099.1| with the database's title and letters) -db db/ownrec -num_iterations 2: the archive holds the query as a location. NCBI's blast_formatter is not run on such an archive (it can ask NCBI's servers for the id), so these rows have no file in ncbi/ (own/reasons.tsv).
+# ownrec_join: two archives in one file, blastp -seg yes without -parse_deflines, "one first plain" (60 letters, 20 masked) against "s1 subject one" and "two second plain" (50 letters) against "s2 subject two"; both queries are lcl|Query_1.
+# ownrec_equal: blastp of lcl|q9 against two unlike -subject records gb|AAA00001.1|, each with the same number of letters like the query's; the archive holds the second record in both places.
+ownrec_dl_15	-archive in/own_dl.asn -outfmt 15
+ownrec_dl_16	-archive in/own_dl.asn -outfmt 16
+ownrec_two_5	-archive in/own_two.asn -outfmt 5
+ownrec_two_13	-archive in/own_two.asn -outfmt 13 -out @OUT@/o
+ownrec_two_14	-archive in/own_two.asn -outfmt 14 -out @OUT@/o
+ownrec_two_15	-archive in/own_two.asn -outfmt 15
+ownrec_two_16	-archive in/own_two.asn -outfmt 16
+ownrec_loc_15	-archive in/own_loc.asn -outfmt 15
+ownrec_loc_16	-archive in/own_loc.asn -outfmt 16
+ownrec_join_5	-archive in/own_join.asn -outfmt 5
+ownrec_join_13	-archive in/own_join.asn -outfmt 13 -out @OUT@/o
+ownrec_join_14	-archive in/own_join.asn -outfmt 14 -out @OUT@/o
+ownrec_join_15	-archive in/own_join.asn -outfmt 15
+ownrec_join_16	-archive in/own_join.asn -outfmt 16
+ownrec_equal_0	-archive in/own_equal.asn -outfmt 0
+ownrec_equal_6	-archive in/own_equal.asn -outfmt 6
+ownrec_equal_15	-archive in/own_equal.asn -outfmt 15
+ownrec_equal_11	-archive in/own_equal.asn -outfmt 11
+# ownrec_batch: BATCH_SIZE=10 blastp -parse_deflines -outfmt 11 (PR #2577, 2027-01-01) of lcl|contig_1 "the first query" (50 letters) and lcl|contig_2 "the second query" (40) against lcl|contig_1 "the subject" (40, 4 of them unlike the second query's): two batches, two objects; the second counts 36 identical letters, and its -subject list holds the first query, which that object does not name.
+ownrec_batch_0	-archive in/own_batch.asn -outfmt 0
+ownrec_batch_6	-archive in/own_batch.asn -outfmt 6
+ownrec_batch_15	-archive in/own_batch.asn -outfmt 15
+# ownrec_hmask (PR #2577, 2027-01-01): blastp -parse_deflines -db db/ownmask -db_hard_mask 21 of gb|AAA00001.1| "the query" (70 letters, 21 of them masked in the database), which the database holds under the same id, title and letters, with gb|AAA00002.1| "relative" (3 letters changed). db/ownmask: segmasker -outfmt maskinfo_asn1_bin, then makeblastdb -dbtype prot -parse_seqids -mask_data -title ownmask. The archive holds the query as a location and counts 49 and 46 identical letters, without the masked ones; the tables of NCBI's search show 70 and 67. No file in ncbi/, as for ownrec_loc.
+ownrec_hmask_0	-archive in/own_hmask.asn -outfmt 0
+ownrec_hmask_6	-archive in/own_hmask.asn -outfmt '6 sseqid nident pident length'
+ownrec_hmask_15	-archive in/own_hmask.asn -outfmt 15

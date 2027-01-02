@@ -181,8 +181,8 @@
 //!   and searched for every format, except that a format whose report makes a title for a record
 //!   without one (outfmt 0 to 5, 13 to 16 and 18, and psiblast's archive with `-phi_pattern`)
 //!   refuses such a pair with an untitled record, and an untitled query whose id matches a record
-//!   of a pair; [`Program::Blastn`], [`Program::Blastx`] and [`Program::Tblastx`] refuse neither, as
-//!   they show every record as itself.
+//!   of a pair; [`Program::Blastn`], [`Program::Blastp`], [`Program::Blastx`] and
+//!   [`Program::Tblastx`] refuse neither, as they show every record as itself.
 //! - Outfmt 13 and 14 write side files next to their report, so they come through
 //!   [`run_to_file`] only; a report in memory has no place for them (the in-memory search under
 //!   the API, `local_blast`, takes a receiver of them, `OutputSink::Files`, which LOSAT Web gives).

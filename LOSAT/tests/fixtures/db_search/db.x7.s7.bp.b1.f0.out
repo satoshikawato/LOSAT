@@ -28,6 +28,7 @@ Length=340
 Sequences producing significant alignments:                          (Bits)  Value
 
 LOCUSY other                                                          712     0.0  
+LOCUSY subject                                                        220     2e-72
 
 
 >LOCUSY other
@@ -60,6 +61,9 @@ Query  301  DCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC  340
             DCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC
 Sbjct  301  DCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC  340
 
+
+>LOCUSY subject
+Length=450
 
  Score = 220 bits (560),  Expect = 2e-72, Method: Compositional matrix adjust.
  Identities = 101/107 (94%), Positives = 104/107 (97%), Gaps = 0/107 (0%)
@@ -115,6 +119,7 @@ Length=300
 Sequences producing significant alignments:                          (Bits)  Value
 
 LOCUSY subject                                                        631     0.0  
+LOCUSY other                                                          28.9    2e-04
 
 
 >LOCUSY subject
@@ -155,6 +160,9 @@ Query  252  NP---NEVQDYMQHQWCNSLEFSHSRKMECKLIHYCWYTIEFW  291
             N    +   ++   +WCNS +          L H CW   + +
 Sbjct  413  NAPIDDRCCEFHDTEWCNSKQMG--------LWHCCWVISDLY  447
 
+
+>LOCUSY other
+Length=340
 
  Score = 28.9 bits (63),  Expect = 2e-04, Method: Compositional matrix adjust.
  Identities = 11/11 (100%), Positives = 11/11 (100%), Gaps = 0/11 (0%)

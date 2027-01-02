@@ -932,15 +932,14 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                 for range in hits {
                     // The copies of a database record that one `Hit` shows have the names of the one
                     // that NCBI's lookup gives first.
-                    let named = match shown {
-                        ShownSubjects::Database { .. } => lists[range.clone()]
-                            .iter()
-                            .filter(|list| reported(list, options.gapped))
-                            .map(|list| list.oid)
-                            .min()
-                            .unwrap_or(lists[range.start].oid),
-                        ShownSubjects::Fasta { .. } => lists[range.start].oid,
-                    };
+                    let shown_lists = (lists[range.clone()].iter())
+                        .filter(|list| reported(list, options.gapped))
+                        .map(|list| list.oid);
+                    let named = crate::report::db_subject::named_in_hit(
+                        shown.parsed_subjects(),
+                        shown_lists,
+                    )
+                    .unwrap_or(lists[range.start].oid);
                     let names = subject_cache
                         .get(&named)
                         .context("names of a subject with hits")?

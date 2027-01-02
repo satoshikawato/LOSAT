@@ -26,10 +26,10 @@
 <Iteration_hits>
 <Hit>
   <Hit_num>1</Hit_num>
-  <Hit_id>gb|JHT00001.3|</Hit_id>
-  <Hit_def>record a &gt;gb|JHT00001| record a</Hit_def>
+  <Hit_id>gb|JHT00001|</Hit_id>
+  <Hit_def>record c</Hit_def>
   <Hit_accession>JHT00001</Hit_accession>
-  <Hit_len>130</Hit_len>
+  <Hit_len>160</Hit_len>
   <Hit_hsps>
     <Hsp>
       <Hsp_num>1</Hsp_num>
@@ -42,16 +42,25 @@
       <Hsp_hit-to>140</Hsp_hit-to>
       <Hsp_query-frame>0</Hsp_query-frame>
       <Hsp_hit-frame>0</Hsp_hit-frame>
-      <Hsp_identity>90</Hsp_identity>
-      <Hsp_positive>91</Hsp_positive>
+      <Hsp_identity>120</Hsp_identity>
+      <Hsp_positive>120</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>120</Hsp_align-len>
       <Hsp_qseq>IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQWIMAKYGMVWWEHWKLEDSSDNDQFALQQECYYCPWMVKTICLADEYVCHQLYKFCMMNFP</Hsp_qseq>
-      <Hsp_hseq>IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQWIMAKYGMVWWEHWKLEDSSDNDQFALQQECMNYKLPEAWFLTIKIMGQEE----------</Hsp_hseq>
-      <Hsp_midline>IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQWIMAKYGMVWWEHWKLEDSSDNDQFALQQEC                   +          </Hsp_midline>
+      <Hsp_hseq>IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQWIMAKYGMVWWEHWKLEDSSDNDQFALQQECYYCPWMVKTICLADEYVCHQLYKFCMMNFP</Hsp_hseq>
+      <Hsp_midline>IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQWIMAKYGMVWWEHWKLEDSSDNDQFALQQECYYCPWMVKTICLADEYVCHQLYKFCMMNFP</Hsp_midline>
     </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>2</Hit_num>
+  <Hit_id>gb|JHT00001.3|</Hit_id>
+  <Hit_def>record a &gt;gb|JHT00001| record a</Hit_def>
+  <Hit_accession>JHT00001</Hit_accession>
+  <Hit_len>130</Hit_len>
+  <Hit_hsps>
     <Hsp>
-      <Hsp_num>2</Hsp_num>
+      <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>191.045</Hsp_bit-score>
       <Hsp_score>484</Hsp_score>
       <Hsp_evalue>3.48127e-68</Hsp_evalue>
@@ -72,7 +81,7 @@
   </Hit_hsps>
 </Hit>
 <Hit>
-  <Hit_num>2</Hit_num>
+  <Hit_num>3</Hit_num>
   <Hit_id>gb|JHU00006.1|</Hit_id>
   <Hit_def>record b &gt;gb|JHT00001| record b</Hit_def>
   <Hit_accession>JHU00006</Hit_accession>
@@ -140,10 +149,10 @@
 <Iteration_hits>
 <Hit>
   <Hit_num>1</Hit_num>
-  <Hit_id>gb|JHT00001.3|</Hit_id>
-  <Hit_def>record a &gt;gb|JHT00001| record a</Hit_def>
+  <Hit_id>gb|JHT00001|</Hit_id>
+  <Hit_def>record c</Hit_def>
   <Hit_accession>JHT00001</Hit_accession>
-  <Hit_len>130</Hit_len>
+  <Hit_len>160</Hit_len>
   <Hit_hsps>
     <Hsp>
       <Hsp_num>1</Hsp_num>
@@ -156,16 +165,25 @@
       <Hsp_hit-to>140</Hsp_hit-to>
       <Hsp_query-frame>0</Hsp_query-frame>
       <Hsp_hit-frame>0</Hsp_hit-frame>
-      <Hsp_identity>90</Hsp_identity>
-      <Hsp_positive>91</Hsp_positive>
+      <Hsp_identity>120</Hsp_identity>
+      <Hsp_positive>120</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>120</Hsp_align-len>
       <Hsp_qseq>IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQWIMAKYGMVWWEHWKLEDSSDNDQFALQQECYYCPWMVKTICLADEYVCHQLYKFCMMNFP</Hsp_qseq>
-      <Hsp_hseq>IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQWIMAKYGMVWWEHWKLEDSSDNDQFALQQECMNYKLPEAWFLTIKIMGQEE----------</Hsp_hseq>
-      <Hsp_midline>IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQWIMAKYGMVWWEHWKLEDSSDNDQFALQQEC                   +          </Hsp_midline>
+      <Hsp_hseq>IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQWIMAKYGMVWWEHWKLEDSSDNDQFALQQECYYCPWMVKTICLADEYVCHQLYKFCMMNFP</Hsp_hseq>
+      <Hsp_midline>IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQWIMAKYGMVWWEHWKLEDSSDNDQFALQQECYYCPWMVKTICLADEYVCHQLYKFCMMNFP</Hsp_midline>
     </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>2</Hit_num>
+  <Hit_id>gb|JHT00001.3|</Hit_id>
+  <Hit_def>record a &gt;gb|JHT00001| record a</Hit_def>
+  <Hit_accession>JHT00001</Hit_accession>
+  <Hit_len>130</Hit_len>
+  <Hit_hsps>
     <Hsp>
-      <Hsp_num>2</Hsp_num>
+      <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>191.045</Hsp_bit-score>
       <Hsp_score>484</Hsp_score>
       <Hsp_evalue>3.48127e-68</Hsp_evalue>
@@ -186,7 +204,7 @@
   </Hit_hsps>
 </Hit>
 <Hit>
-  <Hit_num>2</Hit_num>
+  <Hit_num>3</Hit_num>
   <Hit_id>gb|JHU00006.1|</Hit_id>
   <Hit_def>record b &gt;gb|JHT00001| record b</Hit_def>
   <Hit_accession>JHU00006</Hit_accession>
@@ -234,10 +252,10 @@
 <Iteration_hits>
 <Hit>
   <Hit_num>1</Hit_num>
-  <Hit_id>gb|JHT00001.3|</Hit_id>
-  <Hit_def>record a &gt;gb|JHT00001| record a</Hit_def>
+  <Hit_id>gb|JHT00001|</Hit_id>
+  <Hit_def>record c</Hit_def>
   <Hit_accession>JHT00001</Hit_accession>
-  <Hit_len>130</Hit_len>
+  <Hit_len>160</Hit_len>
   <Hit_hsps>
     <Hsp>
       <Hsp_num>1</Hsp_num>
@@ -250,16 +268,25 @@
       <Hsp_hit-to>140</Hsp_hit-to>
       <Hsp_query-frame>0</Hsp_query-frame>
       <Hsp_hit-frame>0</Hsp_hit-frame>
-      <Hsp_identity>90</Hsp_identity>
-      <Hsp_positive>91</Hsp_positive>
+      <Hsp_identity>120</Hsp_identity>
+      <Hsp_positive>120</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>120</Hsp_align-len>
       <Hsp_qseq>IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQWIMAKYGMVWWEHWKLEDSSDNDQFALQQECYYCPWMVKTICLADEYVCHQLYKFCMMNFP</Hsp_qseq>
-      <Hsp_hseq>IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQWIMAKYGMVWWEHWKLEDSSDNDQFALQQECMNYKLPEAWFLTIKIMGQEE----------</Hsp_hseq>
-      <Hsp_midline>IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQWIMAKYGMVWWEHWKLEDSSDNDQFALQQEC                   +          </Hsp_midline>
+      <Hsp_hseq>IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQWIMAKYGMVWWEHWKLEDSSDNDQFALQQECYYCPWMVKTICLADEYVCHQLYKFCMMNFP</Hsp_hseq>
+      <Hsp_midline>IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQWIMAKYGMVWWEHWKLEDSSDNDQFALQQECYYCPWMVKTICLADEYVCHQLYKFCMMNFP</Hsp_midline>
     </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>2</Hit_num>
+  <Hit_id>gb|JHT00001.3|</Hit_id>
+  <Hit_def>record a &gt;gb|JHT00001| record a</Hit_def>
+  <Hit_accession>JHT00001</Hit_accession>
+  <Hit_len>130</Hit_len>
+  <Hit_hsps>
     <Hsp>
-      <Hsp_num>2</Hsp_num>
+      <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>191.045</Hsp_bit-score>
       <Hsp_score>484</Hsp_score>
       <Hsp_evalue>3.48127e-68</Hsp_evalue>
@@ -280,7 +307,7 @@
   </Hit_hsps>
 </Hit>
 <Hit>
-  <Hit_num>2</Hit_num>
+  <Hit_num>3</Hit_num>
   <Hit_id>gb|JHU00006.1|</Hit_id>
   <Hit_def>record b &gt;gb|JHT00001| record b</Hit_def>
   <Hit_accession>JHU00006</Hit_accession>

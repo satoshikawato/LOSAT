@@ -178,7 +178,7 @@ fn the_lead_walk_is_the_first_staying_formats() {
                 },
             })
             .collect();
-        PssmApart::lead(
+        lead_answer(
             &answers,
             &crate::report::query_bioseq::HeldRefusals::of(&formats),
         )

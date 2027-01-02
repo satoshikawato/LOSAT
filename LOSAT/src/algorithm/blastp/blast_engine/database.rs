@@ -1018,9 +1018,26 @@ impl BlastpDatabase {
         self.taxdb.found(&self.db)
     }
 
-    /// `model` in the state of NCBI's run alone of the formats of the throw answer `answer`, which
-    /// prefetch by the other answer of `s_PreFetchSeqs` than the call's first format
-    /// (`shared::TaxdbRun::as_answer_run`).
+    /// Whether a lookup of the taxonomy database can write a text or fail
+    /// (`shared::TaxdbRun::can_write`).
+    pub(super) fn taxdb_writes(&self) -> bool {
+        self.taxdb.can_write(&self.db)
+    }
+
+    /// Whether the first read of a subject by the run's scope writes lines
+    /// (`shared::scope_cerr_lines`).
+    pub(super) fn scope_writes(&self) -> bool {
+        !shared::scope_cerr_lines(&self.db).is_empty()
+    }
+
+    /// Those lines at a batch whose subjects the scope reads (`reads`), once per run of a format
+    /// (`shared::TaxdbRun::own_scope_posts`).
+    pub(super) fn own_scope_posts(&self, reads: bool) -> crate::report::diag_log::Posts {
+        self.taxdb.own_scope_posts(&self.db, reads)
+    }
+
+    /// `model` in the state of NCBI's run alone of the format of position `answer`, which reads
+    /// the subjects otherwise than the call's first format (`shared::TaxdbRun::as_answer_run`).
     pub(super) fn as_answer_run<T>(&self, answer: usize, model: impl FnOnce() -> T) -> T {
         self.taxdb.as_answer_run(&self.db, answer, model)
     }
@@ -6945,9 +6962,8 @@ impl ListedTitles<'_> {
     /// ([`ListedTitles::check_prefetched_traceback`]; `taxids`: the taxonomy database is found).
     /// `walk` is the walk of the run whose prefetch this is, which also says where a load gives a
     /// subject its own record (`shared::PrefetchSubject::given`). The one form of the call's
-    /// prefetch (`report_prep::prefetch_reported_subjects`) and of the run alone of the formats of
-    /// another answer of `s_PreFetchSeqs` (`report_prep::other_answer_prefetch_posts`; line WQA's
-    /// walk F2, piece (d)).
+    /// prefetch (`report_prep::prefetch_reported_subjects`) and of the run alone of a later format
+    /// (`report_prep::own_runs::own_run_posts`).
     pub(super) fn batch_prefetch_posts(
         &self,
         database: &BlastpDatabase,

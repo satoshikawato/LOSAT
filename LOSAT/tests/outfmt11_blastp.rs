@@ -385,7 +385,7 @@ fn query_blocks_do_not_change_the_archives() {
 /// NCBI BLAST+ 2.17.0 writes the archive frozen in `tests/fixtures/outfmt11/na_<name>.out` (its
 /// `-num_threads 1` run from `LOSAT/` with `env`; standard error empty).
 /// `UNSURE_FIND`: the `-subject` record `pir|AB12|` after the record `lcl|AB12|gb||AB12` in the
-/// searches other than blastn, blastp, blastx and tblastx, whose archives list every record as itself.
+/// search of tblastn: the archives of the other programs list every record as itself.
 struct Kept {
     name: &'static str,
     program: &'static str,
@@ -418,35 +418,14 @@ const fn kept(
     }
 }
 
-const KEPT_REFUSALS: &[Kept] = &[
-    kept(
-        "ps_q_s1",
-        "psiblast",
-        &[],
-        "na_q.faa",
-        "na_s1.faa",
-        UNSURE_FIND,
-    ),
-    Kept {
-        extra: &["-rpsdb", "tests/db_search/delta/deltatest"],
-        ..kept(
-            "dl_q_s1",
-            "deltablast",
-            &[],
-            "na_q.faa",
-            "na_s1.faa",
-            UNSURE_FIND,
-        )
-    },
-    kept(
-        "tn_q_ns1",
-        "tblastn",
-        &[],
-        "na_q.faa",
-        "na_ns1.fna",
-        UNSURE_FIND,
-    ),
-];
+const KEPT_REFUSALS: &[Kept] = &[kept(
+    "tn_q_ns1",
+    "tblastn",
+    &[],
+    "na_q.faa",
+    "na_ns1.fna",
+    UNSURE_FIND,
+)];
 
 #[test]
 fn name_alone_listings_that_the_run_does_not_decide_stay_refused() {
@@ -532,18 +511,40 @@ fn blastp_writes_the_record_that_was_hit_where_a_query_has_its_id() {
     }
 }
 
-/// BLASTN, BLASTX and TBLASTX list each hit's own record: `lcl|AB12|gb||AB12`, then `pir|AB12|`,
-/// whose Seq-ids match. NCBI BLAST+ 2.17.0's archives (`na_bn_nq_ns1.out`, `na_bx_nq_s1.out`,
-/// `na_tx_nq_ns1.out`) list the first record in both places; where the second one has the name
+/// BLASTN, BLASTX, TBLASTX, PSIBLAST and DELTABLAST list each hit's own record:
+/// `lcl|AB12|gb||AB12`, then `pir|AB12|`, whose Seq-ids match. NCBI BLAST+ 2.17.0's archives
+/// (`na_bn_nq_ns1.out`, `na_bx_nq_s1.out`, `na_tx_nq_ns1.out`, `na_ps_q_s1.out`, `na_dl_q_s1.out`)
+/// list the first record in both places; where the second one has the name
 /// `ZZ12`, which matches no other, NCBI lists it after the first as the subject file
-/// (`tests/fasta/outfmt11/na_s1.faa`, `na_ns1.fna`) holds it (2026-12-31, 2027-01-01), and nothing
+/// (`tests/fasta/outfmt11/na_s1.faa`, `na_ns1.fna`) holds it (2026-12-31 to 2027-01-03), and nothing
 /// else of the archive differs.
 #[test]
-fn blastn_blastx_and_tblastx_list_a_name_alone_record_as_itself() {
-    for (program, frozen, subject) in [
-        ("blastn", "na_bn_nq_ns1.out", "na_ns1.fna"),
-        ("blastx", "na_bx_nq_s1.out", "na_s1.faa"),
-        ("tblastx", "na_tx_nq_ns1.out", "na_ns1.fna"),
+fn the_programs_but_tblastn_list_a_name_alone_record_as_itself() {
+    const DOMAINS: &[&str] = &["-rpsdb", "tests/db_search/delta/deltatest"];
+    for (program, extra, frozen, query, subject) in [
+        (
+            "blastn",
+            &[][..],
+            "na_bn_nq_ns1.out",
+            "na_nq.fna",
+            "na_ns1.fna",
+        ),
+        ("blastx", &[], "na_bx_nq_s1.out", "na_nq.fna", "na_s1.faa"),
+        (
+            "tblastx",
+            &[],
+            "na_tx_nq_ns1.out",
+            "na_nq.fna",
+            "na_ns1.fna",
+        ),
+        ("psiblast", &[], "na_ps_q_s1.out", "na_q.faa", "na_s1.faa"),
+        (
+            "deltablast",
+            DOMAINS,
+            "na_dl_q_s1.out",
+            "na_q.faa",
+            "na_s1.faa",
+        ),
     ] {
         let ncbi = std::fs::read(engine().join("tests/fixtures/outfmt11").join(frozen)).unwrap();
         let mut want =
@@ -560,7 +561,7 @@ fn blastn_blastx_and_tblastx_list_a_name_alone_record_as_itself() {
             let second = want.rfind(found).unwrap();
             want.replace_range(second..second + found.len(), own);
         }
-        let query = input("na_nq.fna");
+        let query = input(query);
         let subject = input(subject);
         let args = [
             "-query",
@@ -571,6 +572,7 @@ fn blastn_blastx_and_tblastx_list_a_name_alone_record_as_itself() {
             "-outfmt",
             "11",
         ];
+        let args = [&args[..], extra].concat();
         for threads in ["1", "4"] {
             let label = format!("{program} threads {threads}");
             let output = run_program(program, &[], &args, threads);

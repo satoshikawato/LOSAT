@@ -1809,12 +1809,12 @@ fn deltablast_subject_set_rows_show_each_records_parsed_ids_for_each_query() {
     }
 }
 
-/// The same with a subject that the scope finds as a query (line RG-XT item X7-6, row
-/// `db.x76.deltablast.split.p2.f6` with a second query): query `s1` has the id of subject `s1`, so
-/// the results of both queries with `s1` have the find, and their results with `s2` and `s3` have
-/// none. The rows are NCBI BLAST+ 2.17.0's.
+/// The same with a subject of a query's id (line RG-XT item X7-6, row
+/// `db.x76.deltablast.split.p2.f6` with a second query): NCBI counts the hits of both queries on
+/// subject `s1` in the letters of query `s1` (5.234 %). LOSAT counts them in the subject's own: the
+/// rows are NCBI BLAST+ 2.17.0's with the query named `zz1`, `s1` put back (2027-01-03).
 #[test]
-fn deltablast_subject_set_with_a_found_subject_and_two_queries_writes_ncbis_rows() {
+fn deltablast_subject_set_with_a_query_of_a_subjects_id_counts_the_subjects_letters() {
     let tests_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
     let dir = temp_dir("deltablast_set_found");
     let fixtures = tests_dir.join("db_search/x76");
@@ -1845,9 +1845,9 @@ fn deltablast_subject_set_with_a_found_subject_and_two_queries_writes_ncbis_rows
     )
     .unwrap();
     let expected = "s1\ts2\t100.000\t359\t0\t0\t1\t359\t1\t359\t2.32e-109\t312\n\
-                    s1\ts1\t5.234\t363\t333\t7\t3\t358\t10\t368\t1.77e-129\t364\n\
+                    s1\ts1\t38.567\t363\t212\t7\t3\t358\t10\t368\t1.77e-129\t364\n\
                     q2\ts2\t100.000\t359\t0\t0\t1\t359\t1\t359\t2.32e-109\t312\n\
-                    q2\ts1\t5.234\t363\t333\t7\t3\t358\t10\t368\t1.77e-129\t364\n";
+                    q2\ts1\t38.567\t363\t212\t7\t3\t358\t10\t368\t1.77e-129\t364\n";
     for threads in ["1", "4"] {
         let output = losat()
             .current_dir(&tests_dir)

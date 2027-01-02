@@ -231,8 +231,10 @@ fn letter_queries(dir: &std::path::Path, order: &str) -> String {
 // (`OOOB`, whose last query's taxid is refused, `btd_empty`, in blocks of two queries), wrote
 // another holder of an id (`BNO` with `PRE_FETCH_SEQS_LIMIT=0`) or refused what NCBI writes (`OB`),
 // also where a volume's first sequence alone has no parsed Seq-id (`mix`). Such a run is one search
-// of all queries (`x_handed_on_loads`). NCBI BLAST+ 2.17.0 on 2026-12-28: `s1`'s title for both
-// queries of `OB` and `BNO`; two reports of `OOOB`, then SIGSEGV.
+// of all queries (`x_handed_on_loads`). NCBI BLAST+ 2.17.0 on 2026-12-28: `s1`'s titles for both
+// queries of `OB` and `BNO`; two reports of `OOOB`, then SIGSEGV. LOSAT writes each `Hit` with the
+// titles of its own sequence: `O`'s with `J1`'s (`cleanD`), `B`'s with `s1`'s (`cleanC`), as NCBI
+// does where the second sequence's id is `J9` (2027-01-03).
 #[test]
 fn a_held_report_that_loads_is_made_by_one_search() {
     let home = home("loads");
@@ -286,7 +288,7 @@ fn a_held_report_that_loads_is_made_by_one_search() {
                 let reports = count("\"query_id\"") + count("<query-id>");
                 assert_eq!(reports, 2, "{label}: {text}");
             } else {
-                assert_eq!((count("cleanC"), count("cleanD")), (2, 0), "{label}");
+                assert_eq!((count("cleanC"), count("cleanD")), (1, 1), "{label}");
             }
         }
     }

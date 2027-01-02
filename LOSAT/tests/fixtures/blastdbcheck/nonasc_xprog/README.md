@@ -38,10 +38,9 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
     byte-for-byte at `-num_threads 1` and `-num_threads 4`.
   - `nonasc_hdr_blastp_q3_t1`: OID 3's header decodes OID 0's `gi|101` / `NP_000101.1`, whose
     lookup gives OID 0 first, a sequence whose Bioseq holds the id, so NCBI formats OID 3 with
-    OID 0's names and letters at 0.000% identity: LOSAT matches NCBI byte-for-byte at
-    `-num_threads 1` and `-num_threads 4` (line DBID hr-2a; LOSAT refused OID 3 before). Since
-    #2709 this row is psiblast's (NCBI's psiblast writes the same bytes); LOSAT's blastp counts OID
-    3's hit in its own letters, and the test states those rows.
+    OID 0's names and letters at 0.000% identity. LOSAT's blastp (since #2709) and psiblast count
+    OID 3's hit in its own letters: the test states those rows, and takes this file for the
+    columns that do not depend on the letters.
 - `n4_amb_eq_start`: `n4` with `n4.nin` offset 100 poked to `00000020`, setting
   `amb[1] = seq[1] = 32` (NCBI reads file byte 31 inside its mapping, yielding signed length
   `-4`). `n4_ambeq_dbcmd`, `n4_ambeq_dbcmd_fmt`, `n4_ambeq_blastn_t1`, `n4_ambeq_blastn_t4`

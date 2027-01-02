@@ -35,6 +35,7 @@ use crate::report::archive::read::import::{
     imports_strategies, kept_input, strategy_reads, KeptDatabase, MbIndexRequest, StrategyReads,
 };
 use crate::report::run_files::OpenFiles;
+use crate::seqdb::alias::split_quoted;
 use crate::seqdb::find::{find, Found};
 use crate::seqdb::{DbUse, EntryReach, SearchPath, SeqDb, SeqType, TaxonomyRead};
 use crate::utils::os_bytes::{os_str_bytes, path_of_bytes};
@@ -636,7 +637,7 @@ pub(crate) fn windowmasker_read_parts<S: AsRef<OsStr>>(
     let mut convert = false;
     let mut fa_list = false;
     let mut infmt_blastdb = false;
-    let mut input: Option<OsString> = None;
+    let mut input = OsString::from("-"); // the default
     let mut ustat: Option<OsString> = None;
     let mut ids: Option<OsString> = None;
     let mut exclude_ids: Option<OsString> = None;
@@ -646,7 +647,7 @@ pub(crate) fn windowmasker_read_parts<S: AsRef<OsStr>>(
             ("convert", None) => convert = true,
             ("fa_list", Some(v)) => fa_list = parse_ncbi_bool(v),
             ("infmt", Some(v)) => infmt_blastdb = v == "blastdb",
-            ("in", Some(v)) => input = Some(v.to_os_string()),
+            ("in", Some(v)) => input = v.to_os_string(),
             ("ustat", Some(v)) => ustat = Some(v.to_os_string()),
             ("ids", Some(v)) => ids = Some(v.to_os_string()),
             ("exclude_ids", Some(v)) => exclude_ids = Some(v.to_os_string()),
@@ -657,25 +658,26 @@ pub(crate) fn windowmasker_read_parts<S: AsRef<OsStr>>(
     let mut for_out = Vec::new();
     let mut databases = Vec::new();
     let databases_for_out = mk_counts && !convert;
-    if let Some(ref raw_in) = input {
-        if mk_counts && !convert {
-            if fa_list {
-                push_non_stdin_file(&mut for_log, raw_in);
-            }
-            for entry in crate::windowmasker::counts::file_list(raw_in, fa_list) {
-                let entry_os = crate::utils::os_bytes::os_string_from_bytes(entry);
-                if infmt_blastdb {
-                    push_db_list(&mut databases, &entry_os);
-                } else {
-                    push_non_stdin_file(&mut for_log, &entry_os);
-                    push_non_stdin_file(&mut for_out, &entry_os);
-                }
-            }
-        } else if infmt_blastdb && !convert {
-            push_db_list(&mut databases, raw_in);
-        } else {
-            push_non_stdin_file(&mut for_log, raw_in);
+    if mk_counts && !convert {
+        // NCBI reference (598d8ae6): c++/src/algo/winmask/win_mask_gen_counts.cpp:228-237
+        // NCBI reference (598d8ae6): c++/src/algo/winmask/win_mask_util.cpp:175-177
+        // The counts open each name themselves: `-` is a file here, not the standard input.
+        if fa_list {
+            push_non_empty_file(&mut for_log, &input);
         }
+        for entry in crate::windowmasker::counts::file_list(&input, fa_list) {
+            let entry_os = crate::utils::os_bytes::os_string_from_bytes(entry);
+            if infmt_blastdb {
+                push_db_list(&mut databases, &entry_os);
+            } else {
+                push_non_empty_file(&mut for_log, &entry_os);
+                push_non_empty_file(&mut for_out, &entry_os);
+            }
+        }
+    } else if infmt_blastdb && !convert {
+        push_db_list(&mut databases, &input);
+    } else {
+        push_non_stdin_file(&mut for_log, &input);
     }
     if !mk_counts && !convert {
         if let Some(ref u) = ustat {
@@ -721,21 +723,32 @@ fn collect_makeblastdb_inputs<S: AsRef<OsStr>>(words: &[S], inputs: &mut RunInpu
             "out" => out_val = Some(value.to_os_string()),
             "taxid_map" => push_non_stdin_file(&mut inputs.files, value),
             "mask_data" => {
-                for part in split_os_byte(value, b',') {
-                    let trimmed = trim_ascii_spaces(&part);
-                    push_non_empty_file(&mut inputs.files, &trimmed);
+                // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:891
+                // The value is trimmed, not the names in it: a space beside a comma is part of a name.
+                for name in split_os_byte(&trim_ascii_spaces(value), b',') {
+                    push_non_empty_file(&mut inputs.files, &name);
                 }
             }
             _ => {}
         }
     });
+    if raw_in.is_empty() {
+        raw_in.push("-".into()); // the default
+    }
     let last_in = raw_in.last().cloned();
     for val in raw_in {
         if input_type_blastdb {
             inputs.add_db(&val);
         } else {
-            for part in split_quoted_os(&val) {
-                inputs.add_non_stdin(&part);
+            // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1019-1034
+            // `-` as the first name is the standard input, and the names after it are not read; `-`
+            // after another name is a file.
+            let value = os_str_bytes(&val);
+            let names = split_quoted(&value, false);
+            if names.first() != Some(&b"-".as_slice()) {
+                for name in names {
+                    inputs.add_file(path_of_bytes(name).as_os_str());
+                }
             }
         }
     }
@@ -861,6 +874,9 @@ pub(crate) fn masker_read_parts<S: AsRef<OsStr>>(
             _ => {}
         }
     });
+    if masker_inputs.is_empty() {
+        masker_inputs.push("-".into()); // the default
+    }
     let out_first = program == "dustmasker";
     let (mut for_log, mut for_out, mut databases) = (Vec::new(), Vec::new(), Vec::new());
     for val in masker_inputs {
@@ -1371,14 +1387,14 @@ fn seqtype_slice(seqtype: SeqType) -> &'static [SeqType] {
     }
 }
 
-/// Adds the database `name` (not empty, not `-`) of `seqtypes` and `db_use` to `out`.
+/// Adds the database `name` (not empty) of `seqtypes` and `db_use` to `out`.
 fn push_named_database(
     out: &mut Vec<NamedDatabase>,
     name: &OsStr,
     seqtypes: &'static [SeqType],
     db_use: DbUse,
 ) {
-    if !name.is_empty() && name != "-" {
+    if !name.is_empty() {
         let entry = NamedDatabase {
             name: name.to_os_string(),
             seqtypes,
@@ -2272,8 +2288,10 @@ fn push_non_stdin_file(out: &mut Vec<PathBuf>, value: &OsStr) {
     }
 }
 
+/// Adds the database names `value`. `-` is not the standard input here: the look-up of a database
+/// named `-` finds `./-.pin` or `./-.nin`, though no program then opens it.
 fn push_db_list(out: &mut Vec<OsString>, value: &OsStr) {
-    if !value.is_empty() && value != "-" {
+    if !value.is_empty() {
         let os = value.to_os_string();
         if !out.contains(&os) {
             out.push(os);
@@ -2299,38 +2317,6 @@ fn trim_ascii_spaces(value: &OsStr) -> OsString {
     let bytes = crate::ncbi_str::truncate_spaces(value.as_encoded_bytes());
     // SAFETY: `truncate_spaces` trims only ASCII whitespace bytes from the ends of `value`.
     unsafe { OsStr::from_encoded_bytes_unchecked(bytes) }.to_os_string()
-}
-
-/// Splits space-separated tokens with optional double quotes (as NCBI splits `-db` and
-/// `makeblastdb -in`), preserving non-UTF-8 bytes.
-fn split_quoted_os(value: &OsStr) -> Vec<OsString> {
-    let bytes = value.as_encoded_bytes();
-    let mut parts = Vec::new();
-    let mut current: Vec<u8> = Vec::new();
-    let mut in_quotes = false;
-    let mut at = 0;
-    while at < bytes.len() {
-        match bytes[at] {
-            b'"' => in_quotes = !in_quotes,
-            b' ' | b'\t' if !in_quotes => {
-                if !current.is_empty() {
-                    // SAFETY: `current` contains verbatim slices from `bytes` split only at ASCII
-                    // `"` / `' '` / `'\t'`.
-                    let os = unsafe {
-                        OsString::from_encoded_bytes_unchecked(std::mem::take(&mut current))
-                    };
-                    parts.push(os);
-                }
-            }
-            b => current.push(b),
-        }
-        at += 1;
-    }
-    if !current.is_empty() {
-        // SAFETY: as above.
-        parts.push(unsafe { OsString::from_encoded_bytes_unchecked(current) });
-    }
-    parts
 }
 
 #[cfg(test)]

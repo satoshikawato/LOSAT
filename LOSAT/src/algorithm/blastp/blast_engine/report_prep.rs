@@ -32,8 +32,7 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use super::{
-    blastp_pairwise_view_of, blastp_seq_aligns, database, psi_round, pssm_hooks, BlastpRanges,
-    BlastpReport, BlastpReports,
+    blastp_seq_aligns, database, psi_round, pssm_hooks, BlastpRanges, BlastpReport, BlastpReports,
 };
 use crate::algorithm::blastp::args::ResolvedBlastpArgs;
 use crate::algorithm::blastp::hsp::{collect_hits_and_methods_from_hit_lists, BlastpHitList};

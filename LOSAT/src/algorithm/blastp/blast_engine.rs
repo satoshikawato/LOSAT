@@ -2626,7 +2626,7 @@ fn tabular_subject_ids(
 }
 
 /// The records of the call's `-subject` set as `-parse_deflines` reads them, by subject index (the
-/// set's one table, `FastaSubjects::parsed`); none for a database's listed titles, which parse
+/// set's one table, `FastaSubjects::own_parsed`); none for a database's listed titles, which parse
 /// their own, and without the option.
 fn set_parsed<'a>(
     subject_source: BlastpSubjectSource<'a>,

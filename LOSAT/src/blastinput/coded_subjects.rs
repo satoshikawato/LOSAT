@@ -250,8 +250,8 @@ pub(crate) struct CodedOnce {
     keep_case: bool,
     /// The tabular ids of the records, made at the first use (`FastaSubjects::tabular_ids`).
     ids: OnceLock<Vec<crate::algorithm::common::tabular::SubjectId>>,
-    /// The records as `-parse_deflines` reads them (`FastaSubjects::parsed`), and in a program
-    /// that shows every hit as its own sequence (`FastaSubjects::own_parsed`), by that and by
+    /// The records as `-parse_deflines` reads them (`FastaSubjects::parsed_set`), by whether each
+    /// is its own sequence, as every program reads them (`FastaSubjects::own_parsed`), and by
     /// `-show_gis`: a run reads one of the four, so it holds one table of records.
     parsed: [[ParsedOnce; 2]; 2],
 }
@@ -425,7 +425,7 @@ impl<'a> FastaSubjects<'a> {
         &all[self.first..self.first + self.count]
     }
 
-    /// [`FastaSubjects::parsed`] for a program that shows every hit as its own sequence
+    /// The subjects' records as `-parse_deflines` reads them, each of its own sequence
     /// (`db_subject::own_records`).
     pub(crate) fn own_parsed(self, show_gis: bool) -> &'a [Option<Arc<ParsedSubject>>] {
         let all = self.parsed_set(show_gis, true);

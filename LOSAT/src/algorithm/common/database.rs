@@ -6231,7 +6231,7 @@ pub(crate) struct ParsedShown {
 // DBID weakbatch (`blastdb-ids-20261021/R/weakbatch/w0/run_w0.sh`): a batch of 2 Seq-aligns under
 // limit 2 shows each subject, the next batch of 4 shows `sp|P00001.1|NAME_B` for `sp||NAME_B`;
 // outfmt 5 with the batches before kept, and a batch of 252 subjects, which the prefetch resolves
-// 100 at a time, show each subject. `report::db_subject::ScopeWalk::bulk` resolves the prefetch's
+// 100 at a time, show each subject. `report::db_subject::ScopeWalk::bulk_in_order` resolves the prefetch's
 // ids without the scope's index, and its `load` the formatters' reads with it.
 impl ParsedShown {
     /// What the reports show of a subject that the batches' prefetch reads only where `read` (a

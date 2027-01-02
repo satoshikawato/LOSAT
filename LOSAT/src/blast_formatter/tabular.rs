@@ -3362,7 +3362,7 @@ impl<'db> Subjects<'db> {
     /// The subjects of the prefetch (`LoadSequencesToScope`: `GetBioseqHandles` of the ids of
     /// every Seq-align, `ids`, each resolved once by the loader in NCBI's pass order and not by
     /// what its loads before hold): where an id's sequence is another than the one that its lookup
-    /// gives (`ScopeWalk::bulk`), the object is refused. The subjects come in the order of that
+    /// gives (`ScopeWalk::bulk_in_order`), the object is refused. The subjects come in the order of that
     /// pass, the order of their loads (`QueryLookups::load_subjects`), those of the request's
     /// Bioseqs before them. The lookups come piece by piece of that pass (`pass_pieces`), each
     /// piece's before its loads and after the loads of the pieces before it, which register the

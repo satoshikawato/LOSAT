@@ -507,7 +507,7 @@ impl GivenBuild {
 /// small keys. Two handles share a key with a chance below 2^-100 per pair.
 pub(crate) type HandleKey = u128;
 
-/// A subject of a batch's prefetch ([`ScopeWalk::bulk`]): its place in NCBI's pass (the piece,
+/// A subject of a batch's prefetch ([`ScopeWalk::bulk_in_order`]): its place in NCBI's pass (the piece,
 /// then its handle's order in the piece, [`pass_places`]), its handle, its key and the subject.
 type BulkEntry<'p> = ((u32, u64), Option<HandleKey>, usize, &'p ParsedSubject);
 
@@ -742,9 +742,9 @@ fn handle_hash(key: &[u8]) -> HandleKey {
 /// The display id of a record of the definition lines `set` reported for the Seq-align id
 /// `alignment_id` (`DeflineSet::display_defline`: the best id of its first line that holds that
 /// id, else of its last line), by which the description table (outfmt 0 to 4) looks the title up
-/// again ([`ScopeWalk::display`]); `None` where that lookup is the
+/// again ([`ScopeWalk::report_display`]); `None` where that lookup is the
 /// Seq-align id's own (the same handle, or no display id): the one producer of
-/// [`ParsedSubject::display_other_id`] and of a holder's ([`described_line`]).
+/// [`ParsedSubject::display_other_id`].
 fn display_other_id_of<'a>(
     set: &'a crate::seqid::DeflineSet,
     alignment_id: &ParsedSeqId,
@@ -1598,7 +1598,7 @@ const UNLINED_HOLDER_STOPS: &str = "; where no definition line of that sequence 
 /// that sequence (`None` where LOSAT does not name it), how it came to it, and the definition
 /// line of it by which its Bioseq was loaded (`line`, the B-line: its `Bioseq.id` and title;
 /// [`NO_LINE`] where LOSAT does not know it), whose record the writers write for the subject
-/// ([`ShownInstead::written`], `report::shown_bioseq`).
+/// (`report::shown_bioseq`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShownInstead {
     /// The sequence with how the load came to it, and the sequence that the words of LOSAT's
@@ -2204,7 +2204,7 @@ impl RecordedBatchScope {
     }
 
     /// Records the answers `given` of the walk's cache that no load of the note made (the
-    /// description table's second lookup by a display id, [`ScopeWalk::display`]): the scope keeps
+    /// description table's second lookup by a display id, [`ScopeWalk::report_display`]): the scope keeps
     /// them as it does the loads' (`m_Seq_idMap`), as the load that came last.
     fn add_given(&mut self, given: &[(HandleKey, DbSequence, u32)]) {
         let at = u32::try_from(self.places.loads.len().saturating_sub(1)).unwrap_or(u32::MAX);
@@ -2725,7 +2725,7 @@ impl ScopeRecord {
         }
         // The walk's cache is `m_Seq_idMap`: it keeps the answer of a lookup that no load of the
         // note made too (the description table's second lookup by a display id,
-        // [`ScopeWalk::display`], whose answer a later load of that id in the scope gets: line
+        // [`ScopeWalk::report_display`], whose answer a later load of that id in the scope gets: line
         // DBID hr2w2, F3). A later read of the recorded scope finds it there, not by working
         // it out again from the batch's places and `m_Ids` after all its loads. Skip when the
         // batch's scope is reset immediately (`!needs_scope`, single-round `ResetScopeHistory`).
@@ -3359,7 +3359,7 @@ struct AloneResult {
 // the cache (review 4 of line DBID pfoff-4, M1: 100 prefetch-on cases).
 /// NCBI's places that answer the loads of a run's reports, in NCBI's order of the loads: the one owner of "which sequence does a load by a Seq-align id give". It starts
 /// from the run's record ([`LoadsBefore`]) and adds its own loads; each load is answered by
-/// [`ScopeWalk::load`] (a report that reads one by one) or [`ScopeWalk::bulk`] (a batch's
+/// [`ScopeWalk::load`] (a report that reads one by one) or [`ScopeWalk::bulk_in_order`] (a batch's
 /// prefetch). Where LOSAT does not know whether the run keeps one scope (`None`), it walks both
 /// ways (`other`) and answers `ShownBy::Order` where they differ.
 #[derive(Debug, Default)]
@@ -4061,7 +4061,7 @@ impl ScopeWalk {
                 self.relock(subject, Some(resolved));
                 // The cache answers before the lookup too, as the scope's index does: an entry
                 // that the description table's second lookup by a display id made
-                // (`ScopeWalk::display`), which no held load notes, gives its sequence here,
+                // (`ScopeWalk::report_display`), which no held load notes, gives its sequence here,
                 // and the scope keeps it for the later reads of the batch (line DBID hr2w2, S1:
                 // psiblast's second round).
                 if let Resolved::Blob(sequence, _, line) = resolved {
@@ -4203,9 +4203,9 @@ impl ScopeWalk {
         }
     }
 
-    /// [`ScopeWalk::bulk`] with the keys in the order of NCBI's pass, which is the order in which
-    /// its blobs are loaded (a scope that keeps the loads in order reads it, `blast_formatter`'s
-    /// prefetch).
+    /// A batch's prefetch of `subjects` (each with its key): what each gives, by key, and the keys in
+    /// the order of NCBI's pass, which is the order in which its blobs are loaded (a scope that keeps
+    /// the loads in order reads it, `blast_formatter`'s prefetch).
     pub fn bulk_in_order<'p>(
         &mut self,
         subjects: impl IntoIterator<Item = (usize, &'p ParsedSubject)>,
@@ -4243,7 +4243,7 @@ impl ScopeWalk {
             && self.scope.cache.is_empty()
     }
 
-    /// Non-generic core of [`ScopeWalk::bulk`] over pre-keyed, sorted subjects (`made` as
+    /// Non-generic core of [`ScopeWalk::bulk_in_order`] over pre-keyed, sorted subjects (`made` as
     /// [`ScopeWalk::bulk_keyed`]'s).
     fn bulk_sorted(
         &mut self,
@@ -4355,7 +4355,7 @@ impl ScopeWalk {
     }
 
     /// What the prefetch's resolution of the Seq-align id of `subject` gives now without loading
-    /// anything (steps 1 and 3, [`ScopeWalk::bulk`]'s order of places): the scope's cache, else the
+    /// anything (steps 1 and 3, [`ScopeWalk::bulk_in_order`]'s order of places): the scope's cache, else the
     /// loader's registrant of its handle, else nothing that LOSAT knows (`HitLoad::Loaded`; the
     /// lookup's own answer). For a failed prefetch: where a blob loaded before
     /// the failure registered the id of a subject whose lookup throws, the pass gave that blob.
@@ -4674,7 +4674,7 @@ impl ScopeWalk {
         }
     }
 
-    /// [`ScopeWalk::bulk`] of ids with one place in `CSeq_id_Handle`'s order but different handles
+    /// [`ScopeWalk::bulk_in_order`] of ids with one place in `CSeq_id_Handle`'s order but different handles
     /// (or none), whose order LOSAT does not know: each resolved as if it came first against the
     /// unmodified walk; where another's blob registers its handle with another answer, the order
     /// decides (`ShownBy::Order`); a handle that two of their blobs register is not sure
@@ -4923,7 +4923,7 @@ pub enum Prefetched {
     /// instead: `FoundInstead::Sequence` (that sequence where one of its ids compares equal to the
     /// Seq-align id, else none), and the same record whose lookups write other texts (`None`);
     /// `reason` as `fetched` gives it. Another sequence that NCBI's places give for the id
-    /// without the lookup is [`ScopeWalk::bulk`]'s answer, which the callers ask.
+    /// without the lookup is [`ScopeWalk::bulk_in_order`]'s answer, which the callers ask.
     Another {
         other: Option<DbSequence>,
         reason: String,
@@ -5221,7 +5221,7 @@ impl ParsedSubject {
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:46-73
     /// The Bioseq of the sequence `holder` (its record as the reports read it: its source, GIs and
     /// sequence) that NCBI's places give for another subject `subject`'s Seq-align id, loaded
-    /// by its line `line` (the B-line, `ShownInstead::written`): its ids and title are that
+    /// by its line `line` (the B-line): its ids and title are that
     /// line's (`tabular_ids`, `xml_hit`'s accession), every other writer reads all its lines, and
     /// the reports name the Seq-align id of the subject (`alignment_id`) and show the subject's
     /// own masks ([`ParsedSubject::masks_id`]). Its lookup is the places' answer, so nothing of
@@ -10633,7 +10633,7 @@ pub struct HitLoads {
     /// [`HitLoads::prefetched_batches`]).
     prefetched: PrefetchRecord,
     /// The sequence and its loaded line that the loads (each report's, or its batch's prefetch)
-    /// give for a subject where that is another sequence ([`ShownInstead::written`]), by key:
+    /// give for a subject where that is another sequence, by key:
     /// `None` where two loads give other ones, or one names no line, and where another load gives
     /// the subject itself (one subject can be itself in one batch's scope and another sequence in
     /// the next).
@@ -10647,7 +10647,7 @@ pub struct HitLoads {
     /// ([`HitLoads::anchored_row`]): `None` where LOSAT does not merge it as NCBI does.
     rows: rustc_hash::FxHashMap<usize, Option<usize>>,
     /// Whether the run's formats write the record of the sequence that a load gives for a subject
-    /// (`ShownInstead::written`; [`HitLoads::writes_shown_records`]).
+    /// ([`HitLoads::writes_shown_records`]).
     writes_shown: bool,
     /// The subjects that the scope of a report finds as a query ([`HitLoads::found`]): empty
     /// where no reported subject is found.

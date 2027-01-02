@@ -1769,7 +1769,7 @@ pub(crate) fn compare_ordered(a: &ParsedSeqId, b: &ParsedSeqId) -> Option<std::c
 // NCBI reference (598d8ae6): c++/include/objmgr/impl/seq_id_sort.hpp:66-103
 /// `CSortableSeq_id`'s order (`operator<`), by which `CScope_Impl::GetBioseqHandles` sorts the
 /// ids of a prefetch of more than 200 before it loads them in pieces
-/// (`report::db_subject::ScopeWalk::bulk`): two `general` ids by the parts of their database and
+/// (`report::db_subject::ScopeWalk::bulk_in_order`): two `general` ids by the parts of their database and
 /// tag ([`sortable_parts`]); any other pair as [`compare_ordered`] (`None` where that falls to
 /// addresses).
 pub(crate) fn compare_sortable(a: &ParsedSeqId, b: &ParsedSeqId) -> Option<std::cmp::Ordering> {

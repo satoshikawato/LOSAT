@@ -1486,7 +1486,7 @@ impl<'s> DeltaCall<'s> {
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364,489-490
 /// The one prefetch of a deltablast batch's round-1 results (`BlastFormatter_PreFetchSequenceData`
 /// of the batch's results, whose bulk resolves the Seq-align ids of every query's subjects in one
-/// pass, `ScopeWalk::bulk`), where LOSAT holds a call for each query (`held`): the call whose walk
+/// pass, `ScopeWalk::bulk_in_order`), where LOSAT holds a call for each query (`held`): the call whose walk
 /// makes it, the batch's first (whose arrival makes the report that the batch before held, after
 /// NCBI's prefetch, also where its query has no hit) where a subject of the batch has parsed
 /// Seq-ids, and the subjects of the calls after it that its walk loads with its own

@@ -954,28 +954,6 @@ impl XLutBatch {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:246-250
-// `chunk_switches` of the batch before the lookup build: the expression in `search_query_batch`
-// (`use_parallel_chunks`, which reads the thread request, two switches and the subject lengths
-// only) or'ed with `use_serial_scan_chunks`, as `seed_tables::scan_tables` passes it to `prepare`.
-// `prepare` decides again with `search_query_batch`'s own value and stops the run if the two
-// decisions differ for a batch with direct groups.
-fn early_chunk_switches(
-    requested_parallel: bool,
-    use_serial_scan_chunks: bool,
-    subjects: crate::algorithm::tblastx::subjects::Subjects<'_>,
-) -> bool {
-    let use_parallel_chunks = requested_parallel
-        && !use_serial_scan_chunks
-        && (std::env::var_os("LOSAT_TBLASTX_PARALLEL_CHUNKS").is_some()
-            || (cfg!(all(target_arch = "wasm32", feature = "wasm-threads"))
-                && tblastx_estimated_subject_chunk_work_items(
-                    subjects.longest_and_total().0,
-                    tblastx_max_dbseq_len_for_run(),
-                ) > 1));
-    use_serial_scan_chunks || use_parallel_chunks
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:93-97
 // Dispatch point 0 (per batch, at the lookup build): when the unit path will run for the batch,
 // the tables its units scan with are built here, one per context group, from the reference query
@@ -1040,11 +1018,8 @@ fn lut_direct<M: TbxScore>(e: &XLutEarly<'_, M>) -> Option<XLutBatch> {
         diag_array_size,
         subjects: e.subjects,
         reference_loop: e.reference_loop,
-        chunk_switches: early_chunk_switches(
-            e.requested_parallel,
-            e.use_serial_scan_chunks,
-            e.subjects,
-        ),
+        chunk_switches: e.use_serial_scan_chunks
+            || tblastx_parallel_chunks(e.requested_parallel, e.use_serial_scan_chunks),
     };
     if decide(&gates) != XDecision::Units {
         return None;

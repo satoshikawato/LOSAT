@@ -3,9 +3,8 @@
 //! lookup threshold, the matrix and the subjects, except those of a gate or the guard. The gates
 //! keep the reference frame loop for the diagnostics, for `-window_size 0`, for a masked `-db`
 //! whose scans go back (`ResolvedMask::translated_scans_ascend`), for masks with a threshold beyond
-//! `Int4`, for the two scan-chunk variables (`LOSAT_TBLASTX_PARALLEL_CHUNKS` at two or more threads)
-//! and for threaded Wasm with a subject of more than one chunk. Masked subjects on the units:
-//! tblastx_soft_units.rs.
+//! `Int4`, and for the two scan-chunk variables (`LOSAT_TBLASTX_PARALLEL_CHUNKS` at two or more
+//! threads). Masked subjects on the units: tblastx_soft_units.rs.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:500-505
 //! Both paths give NCBI's list of each subject (module doc of x_pair_par.rs), so a report may not

@@ -7852,8 +7852,7 @@ Scheduling (each value computed by one thread with the original function; order 
   reference's sort and merge in the reference order (`tblastx/x_pair_par.rs`, exactness argument in
   its header). The rule stays, per batch, in this order (`decide`): the reference frame loop runs
   ("fallback: gate") with the trace, debug, diagnostics and chunk switches
-  (`LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS`, `LOSAT_TBLASTX_PARALLEL_CHUNKS` at 2+ threads, threaded Wasm
-  with a subject of more than one chunk), for `-window_size 0`, for a masked `-db` with
+  (`LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS`, `LOSAT_TBLASTX_PARALLEL_CHUNKS` at 2+ threads), for `-window_size 0`, for a masked `-db` with
   soft masks out of order or overlapping hard ones, and for a masked search with a `-threshold`
   beyond `Int4` (`only_the_frame_loop` in `blast_engine/batch_setup.rs`); then ("fallback:
   guard") when `slack` (diagonal table size minus query length) plus twice the longest subject chunk

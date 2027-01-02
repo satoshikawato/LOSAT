@@ -261,31 +261,16 @@ fn tblastx_scan_chunk_size_for_run(search_unit_len: usize, num_threads: usize) -
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:221-255
-fn tblastx_estimated_aa_chunks(aa_len: usize, max_dbseq_len: usize) -> usize {
-    if aa_len == 0 {
-        return 0;
-    }
-    if aa_len <= max_dbseq_len {
-        return 1;
-    }
-    let stride = max_dbseq_len.saturating_sub(DBSEQ_CHUNK_OVERLAP).max(1);
-    1 + aa_len.saturating_sub(max_dbseq_len).div_ceil(stride)
+// No NCBI counterpart: a diagnostic variable.
+/// Whether the frame loop searches the chunks of a frame in parallel, each on a diagonal table of
+/// its own (`LOSAT_TBLASTX_PARALLEL_CHUNKS` at two or more threads): a gate of the unit path
+/// (`x_pair_par::decide`), read before the lookup build and by `search_query_batch`.
+fn tblastx_parallel_chunks(requested_parallel: bool, use_serial_scan_chunks: bool) -> bool {
+    requested_parallel
+        && !use_serial_scan_chunks
+        && std::env::var_os("LOSAT_TBLASTX_PARALLEL_CHUNKS").is_some()
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1296-1308
-fn tblastx_estimated_subject_chunk_work_items(
-    subject_nucl_len: usize,
-    max_dbseq_len: usize,
-) -> usize {
-    let mut max_frame_chunks = 0usize;
-    for frame_offset in 0..3usize {
-        let aa_len = subject_nucl_len.saturating_sub(frame_offset) / 3;
-        let frame_chunks = tblastx_estimated_aa_chunks(aa_len, max_dbseq_len);
-        max_frame_chunks = max_frame_chunks.max(frame_chunks);
-    }
-    max_frame_chunks
-}
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127
 fn tblastx_scan_interiors(
     search_unit_len: usize,
@@ -5869,14 +5854,7 @@ fn search_query_batch<S: TbxScore>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:452-584
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188
     let use_parallel = requested_parallel;
-    let use_parallel_chunks = requested_parallel
-        && !use_serial_scan_chunks
-        && (std::env::var_os("LOSAT_TBLASTX_PARALLEL_CHUNKS").is_some()
-            || (cfg!(all(target_arch = "wasm32", feature = "wasm-threads"))
-                && tblastx_estimated_subject_chunk_work_items(
-                    subjects.longest_and_total().0,
-                    tblastx_max_dbseq_len_for_run(),
-                ) > 1));
+    let use_parallel_chunks = tblastx_parallel_chunks(requested_parallel, use_serial_scan_chunks);
     crate::utils::threading::report_stage(
         "tblastx",
         "subjects",

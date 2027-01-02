@@ -2356,6 +2356,66 @@ fn a_damaged_nucleotide_in_the_file_fails_as_one_read_whole() {
     }
 }
 
+/// `BasePieces::around` against a map of the bases: the pieces are the runs of the blocks of 128
+/// bases in which a span with the pad on both sides has a base, in order, one after another in the
+/// buffer, and each such span is in one piece. The order of the spans changes nothing. `at_places`
+/// gives the pieces with a letter at the places asked for.
+#[test]
+fn pieces_around_spans_are_the_blocks_that_the_spans_touch() {
+    let mut rng = Random::xorshift(0x0BA5_E91E_CE50_0002);
+    for (count, length, longest) in [
+        (0, 500, 90),
+        (1, 1, 1),
+        (1, 500, 90),
+        (40, 20_000, 90),
+        (40, 8_192 * 5, 90),
+        (30, 1_000_000, 60_000),
+        (3_000, 300_000, 90),
+        (9_000, 9_000_000, 90),
+    ] {
+        for pad in [0, 16, 300] {
+            let mut spans: Vec<(usize, usize)> = (0..count)
+                .map(|_| {
+                    let from = rng.below(length as u64) as usize;
+                    let to = from + 1 + rng.below(longest) as usize;
+                    (from, to.min(length))
+                })
+                .collect();
+            let pieces = super::BasePieces::around(spans.iter().copied(), pad, length);
+            let mut held = vec![false; length];
+            for &(from, to) in &spans {
+                let (from, to) = (from.saturating_sub(pad), (to + pad).min(length));
+                held[from / 128 * 128..to.next_multiple_of(128).min(length)].fill(true);
+                assert!(
+                    pieces.piece_with(from, to).is_some(),
+                    "{count}: {from}..{to}"
+                );
+            }
+            let mut want: Vec<(usize, usize, usize)> = Vec::new();
+            let (mut base, mut place) = (0, 0);
+            for run in held.chunk_by(|one, two| one == two) {
+                if run[0] {
+                    want.push((base, base + run.len(), place));
+                    place += run.len();
+                }
+                base += run.len();
+            }
+            assert_eq!(pieces.pieces, want, "{count} spans, pad {pad}");
+            assert_eq!(pieces.bases(), place);
+            for _ in 0..20 {
+                let from = rng.below(place as u64 + 1) as usize;
+                let to = from + rng.below(5_000) as usize;
+                let there = want.iter().copied();
+                let there =
+                    there.filter(|piece| piece.2 < to && from < piece.2 + piece.1 - piece.0);
+                assert!(pieces.at_places(from, to).eq(there), "{from}..{to}");
+            }
+            spans.sort_unstable_by_key(|span| std::cmp::Reverse(span.1));
+            assert_eq!(super::BasePieces::around(spans, pad, length), pieces);
+        }
+    }
+}
+
 /// `BasePieces` against a map of the bases its parts hold: random parts in any order, some empty,
 /// touching, inside another or past the end. The pieces are the runs of held bases, in order; a
 /// base's place is the number of held bases before it; `around` gives the whole piece that holds

@@ -207,9 +207,9 @@
 </Iteration>
 <Iteration>
   <Iteration_iter-num>2</Iteration_iter-num>
-  <Iteration_query-ID>NP_000001.1</Iteration_query-ID>
-  <Iteration_query-def>first title</Iteration_query-def>
-  <Iteration_query-len>364</Iteration_query-len>
+  <Iteration_query-ID>NP_000001</Iteration_query-ID>
+  <Iteration_query-def>second title</Iteration_query-def>
+  <Iteration_query-len>300</Iteration_query-len>
 <Iteration_hits>
 <Hit>
   <Hit_num>1</Hit_num>

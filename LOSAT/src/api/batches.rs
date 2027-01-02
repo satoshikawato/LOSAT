@@ -593,12 +593,8 @@ fn cross_batch_repeat_views(
 /// database (the batches' reports are tabular); `None` without the option or with a PSSM query
 /// (one batch).
 fn batch_count(search: &Search, inputs: Inputs<'_>) -> Option<BatchCount> {
-    use crate::blastinput::query_batch::QueryScopeSpan;
-    if !search.parse_deflines() || inputs.query_file.is_some() {
-        return None;
-    }
-    let span = QueryScopeSpan::of(!inputs.database, false);
-    Some(BatchCount::new(span, program_name(search)))
+    let believed = search.parse_deflines() && inputs.query_file.is_none();
+    BatchCount::of_search(believed, !inputs.database, false, program_name(search))
 }
 
 /// The program's name in NCBI's scopes of query records (`query_batch::QueryScopes`).

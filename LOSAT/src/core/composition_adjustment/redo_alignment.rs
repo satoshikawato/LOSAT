@@ -1568,6 +1568,9 @@ pub fn test_near_identical(
 // `test_near_identical`)
 /// BLASTX's `test_near_identical`: the words of `build_query_word_hashes(query_context)` are read
 /// from `query_context` (`x_find_num_identical_on_residues`), with no table of them.
+// Not inlined: inlined into BLASTX's `get_range`, its walk took 8 % more instructions when that
+// function changed.
+#[inline(never)]
 pub(crate) fn x_test_near_identical_on_residues(
     seq_data: &BlastCompoSequenceData,
     seq_offset: i32,

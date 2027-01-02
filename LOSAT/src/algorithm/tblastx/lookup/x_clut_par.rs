@@ -84,9 +84,10 @@
 //!   entry no stripe writes differs from the fresh build's where the spare has the room.
 //! - lent vectors (line NP, SC9d: `XParallelCuts::lent`, BLASTX's builds in parts): `starts` and
 //!   `hits` are those of a set the pool of BLASTX's tables lends, taken as the spare's above (no
-//!   entry is read before the stripes write it), and `pv` that set's, cleared and zero-filled. The hits are of the table's offset type `H` (`u16` for BLASTX's query
-//!   batches of at most `X_U16_LETTERS` letters, whose offsets are below 2^16): each stripe writes
-//!   `H::from_offset` of the offset it wrote as `i32`, the same number.
+//!   entry is read before the stripes write it), and `pv` that set's, cleared and zero-filled. The
+//!   hits are of the table's offset type `H` (`u16` for BLASTX's query batches of at most
+//!   `X_U16_LETTERS` letters, whose offsets are below 2^16): each stripe writes `H::from_offset` of
+//!   the offset it wrote as `i32`, the same number.
 //! - kept segments (item SC2d-2, `XSegmentPool`, the block search's): the appends pass takes a kept
 //!   segment before it makes a new one, and the stripes pass keeps at most as many segments as threads
 //!   for the next build, in place of what the pool still holds. A segment's values are not read: each piece writes every entry of its range

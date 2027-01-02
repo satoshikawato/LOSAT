@@ -1493,9 +1493,10 @@ fn num_identical_by<Q: WalkLetters>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1153-1188 (see
 // `find_num_identical`); c++/src/algo/blast/core/blast_kappa.c:2235-2272 (`build_query_word_hashes`)
 /// BLASTX's `find_num_identical`, without the table of the query's word hashes: `word_residues` are
-/// the residues of the whole query context from the first position the table slice would start at. A hash is its word's letters in 5 bits each and residues are below
-/// 32, so two hashes are equal exactly where the 8 letters are; the table's last entry is the one
-/// its loop leaves 0 (`build_query_word_hashes`), equal only to a subject word of 8 letters 0.
+/// the residues of the whole query context from the first position the table slice would start at.
+/// A hash is its word's letters in 5 bits each and residues are below 32, so two hashes are equal
+/// exactly where the 8 letters are; the table's last entry is the one its loop leaves 0
+/// (`build_query_word_hashes`), equal only to a subject word of 8 letters 0.
 #[inline(always)]
 fn x_find_num_identical_on_residues(
     query_seq: &[u8],

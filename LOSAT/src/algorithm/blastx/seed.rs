@@ -524,11 +524,10 @@ fn x_give_back_compressed(table: &mut XBxCompressedLookup) {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1352-1354
 /// EXPERIMENT (LOSAT_X_BPCLUT): the compressed table of a query batch (`-word_size` 5 to 7), flat as
 /// TBLASTN's with `u16` query offsets (`i32` past `X_U16_LETTERS` letters;
-/// `x_bx_build_compressed_lookup`, on vectors kept between builds), on one
-/// thread, or in `parts` above 1 (`LOSAT_X_BXBUILDPAR`, the same table). One table for the batch,
-/// with as many overflow banks as its words need (approved exception Q-BANK,
-/// `compressed_list_get_new_cell`). Cold and not inlined, so that the standard table's build keeps
-/// its code.
+/// `x_bx_build_compressed_lookup`, on vectors kept between builds), on one thread, or in `parts`
+/// above 1 (`LOSAT_X_BXBUILDPAR`, the same table). One table for the batch, with as many overflow
+/// banks as its words need (approved exception Q-BANK, `compressed_list_get_new_cell`). Cold and not
+/// inlined, so that the standard table's build keeps its code.
 #[cold]
 #[inline(never)]
 fn x_compressed_lookup(

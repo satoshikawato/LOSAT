@@ -17,6 +17,22 @@ fn diag_table_windows_over_2_to_the_30_are_rejected() {
 }
 
 #[test]
+fn windows_whose_positions_pass_31_bits_are_rejected() {
+    // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:57-60: `last_hit:31` holds window + position, of a piece of at most 5,000,000 letters.
+    const LAST: i32 = 1_068_741_823;
+    assert_eq!(LAST + 5_000_000, (1 << 30) - 1);
+    assert!(check_diag_table_positions(LAST, "BLASTN").is_ok());
+    // What a 32-bit table adds up: the last hit (window + position) plus the window.
+    assert!(2 * i64::from(LAST) + 5_000_000 <= i64::from(i32::MAX));
+    for window in [LAST + 1, (1 << 30) - 1000] {
+        assert_eq!(
+            check_diag_table_positions(window, "TBLASTN").unwrap_err().to_string(),
+            format!("a -window_size of {window} (over {LAST}, where NCBI BLAST+ loses hits without a message) is not supported by LOSAT's TBLASTN")
+        );
+    }
+}
+
+#[test]
 fn seg_values_that_strtod_does_not_read_are_ncbi_errors() {
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:405-406,423-428 (StringToDouble with default flags).
     for value in [

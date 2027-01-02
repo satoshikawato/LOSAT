@@ -12130,7 +12130,8 @@ fn check_batch_window(args: &BlastnArgs, records: &[FastaRecord]) -> Result<()> 
         i32::try_from(rooms.saturating_sub(1)).unwrap_or(i32::MAX),
         window,
         args.app().name(),
-    )
+    )?;
+    crate::blastinput::app::check_diag_table_positions(window, args.app().name())
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:318-321 (cited at

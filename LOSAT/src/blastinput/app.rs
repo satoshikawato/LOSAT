@@ -1444,6 +1444,33 @@ pub fn check_diag_table_window(
     Ok(())
 }
 
+/// The largest window with which every position of a subject fits NCBI's diagonal table.
+///
+/// The table keeps the end of the last hit on a diagonal as window plus position, in a signed
+/// field of 31 bits. From a sum of 2^30 on it comes back negative, so the next word on the
+/// diagonal counts as out of the window, and NCBI BLAST+ loses each hit that needs two words,
+/// without a message (run with 2.17.0: `blastn`, `blastp` and `tblastn` find a hit at position P
+/// while window + P is below 2^30 and lose it from there on). A subject is searched in pieces of
+/// at most `MAX_DBSEQ_LEN` letters, whose positions start at 0.
+///
+/// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:57-60,62-71
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:246-257
+const MAX_POSITION_WINDOW: i32 = (1 << 30) - 1 - crate::core::subject_split::MAX_DBSEQ_LEN as i32;
+
+/// Refuses a window over `MAX_POSITION_WINDOW`, after `check_diag_table_window`, in the programs
+/// whose table holds 32-bit positions (BLASTN, TBLASTN): they would lose other hits than NCBI
+/// does, where twice the window plus the position passes 2^31 - 1. BLASTP, BLASTX and TBLASTX
+/// keep NCBI's 31-bit field and give its output.
+pub(crate) fn check_diag_table_positions(window: i32, program: &str) -> anyhow::Result<()> {
+    if window > MAX_POSITION_WINDOW {
+        return Err(DiagTableRefusal(format!(
+            "a -window_size of {window} (over {MAX_POSITION_WINDOW}, where NCBI BLAST+ loses hits without a message) is not supported by LOSAT's {program}"
+        ))
+        .into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "app_tests.rs"]
 mod tests;

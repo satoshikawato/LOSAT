@@ -305,6 +305,20 @@ fn tblastn_web_pair_returns_the_cli_bytes_of_the_shared_vector() {
             "{error}"
         );
     }
+    // A window with which positions of a subject's piece pass NCBI's 31 bits
+    // (`check_diag_table_positions`): a second search lost hits without a word.
+    for (program, query, subject) in [
+        ("tblastn", query_text, subject_text),
+        ("blastn", subject_text, subject_text),
+    ] {
+        assert_eq!(
+            run_pair(program, query, subject, "6", "-window_size\x001068741824"),
+            Err(format!(
+                "a -window_size of 1068741824 (over 1068741823, where NCBI BLAST+ loses hits without a message) is not supported by LOSAT's {}",
+                program.to_uppercase()
+            ))
+        );
+    }
     // The serial module has no threads to give (as the CLI built without them).
     #[cfg(not(feature = "parallel"))]
     assert!(run_pair(

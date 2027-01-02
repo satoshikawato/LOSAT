@@ -2672,9 +2672,10 @@ fn tabular_subject_ids(
         .collect()
 }
 
-/// The records of the call's `-subject` set as `-parse_deflines` reads them, by subject index (the
-/// set's one table, `FastaSubjects::parsed`); none for a database's listed titles, which parse
-/// their own, and without the option.
+/// The records of the call's `-subject` set by their Seq-ids, by subject index (the set's one
+/// table, `FastaSubjects::parsed`): under `-parse_deflines`, or of a search strategy's subjects of
+/// which one or more have ids of their own (`StrategySubjects`; `None` for the others). None for a
+/// database's listed titles, which parse their own, and for any other set.
 fn set_parsed<'a>(
     subject_source: BlastpSubjectSource<'a>,
     args: &ResolvedBlastpArgs,

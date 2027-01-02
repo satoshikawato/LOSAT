@@ -66,7 +66,9 @@ fn read_subjects(
     protein: bool,
 ) -> Result<Vec<FastaRecord>, String> {
     let program = if protein { "BLASTP" } else { "BLASTN" };
-    let config = ReaderConfig::subject(program, protein, false).with_defline(true);
+    let config = ReaderConfig::subject(program, protein, false)
+        .with_defline(true)
+        .with_of_bioseqs(true);
     let mut source = FastaInputSource::from_bytes(text, config);
     source.set_strategy_subjects(ids.map(std::sync::Arc::new));
     read_all(&mut source, &mut |post| {
@@ -260,7 +262,7 @@ fn an_entry_is_walked_once_each_set_before_its_entries() {
     };
     let mut queries = Vec::new();
     for entry in entries() {
-        let (bioseqs, _) = entry_bioseqs(entry, "query").expect("an entry without annotations");
+        let (bioseqs, _) = entry_bioseqs(entry).expect("an entry without annotations");
         // One block of the entry's number of Bioseqs (counted before they are read).
         assert_eq!(bioseqs.capacity(), bioseqs.len());
         queries.extend(bioseqs);
@@ -284,12 +286,14 @@ fn an_entry_is_walked_once_each_set_before_its_entries() {
         );
         assert_eq!(query.reads.shape.length, own.shape.length);
         assert_eq!(query.reads.length, length);
-        let inst = InstReads::of_reads(&query.reads);
-        let read = InstReads::of(query.bioseq);
-        assert_eq!((inst.protein, inst.length), (protein, length));
-        assert_eq!((read.protein, read.length), (protein, length));
-        assert!(std::ptr::eq(inst.inst.value, read.inst.value));
-        assert_eq!(inst.inst.ty, read.inst.ty);
+        // What the query's line and letters are written from (`FastaOstream::write_title`) is what
+        // the Bioseq itself gives.
+        let inst = query.bioseq.value().field(member::bioseq::INST);
+        assert_eq!(query.reads.shape.is_aa, protein);
+        assert_eq!(query.bioseq.molecule() == MOL_AA, protein);
+        assert_eq!(query.bioseq.length(), length);
+        assert!(std::ptr::eq(query.reads.inst, inst.value));
+        assert_eq!(inst.ty, member::bioseq::INST.ty);
         let sets: Vec<String> = query
             .parents
             .iter()
@@ -1657,11 +1661,11 @@ fn a_strategys_subject_is_read_under_its_own_ids() {
         ("local str \"a|b\"", title(), "lcl|a|b my title"),
         ("local str \"13\"", title(), "lcl|13 my title"),
         ("local str \"s1:5-20\"", title(), "lcl|s1:5-20 my title"),
-        // A line whose title is not the Bioseq's.
+        // A line whose title is not the Bioseq's: its first word stays.
         (
             "local str \"z\"",
             format!("{}, title \"my title\"", defline(">z another title")),
-            "lcl|z my title",
+            "z my title",
         ),
     ];
     let bioseqs: Vec<(&str, String)> = seqs
@@ -1784,9 +1788,57 @@ fn a_strategys_subject_without_an_id_is_refused() {
     });
 }
 
+/// A Seq-id with a line end (a file edited by hand: a PDB chain 10 or 13) is refused where the
+/// subject's definition line is made from it: the rest of the line would be read as letters (review
+/// 2 S1 of PR #2767). Any other chain is taken.
+#[test]
+fn a_strategys_subject_whose_id_holds_a_line_end_is_refused() {
+    for (chain, refused) in [(10, true), (13, true), (9, false), (65, false)] {
+        let id = format!("pdb {{ mol \"1ABC\", chain {chain} }}");
+        let seqs = [(&id[..], "title \"t\"".to_string())];
+        with_subjects(&seqs, |bioseqs| {
+            for parse_deflines in [false, true] {
+                match rendered_subjects(bioseqs, false, parse_deflines) {
+                    Err(RenderError::Unsupported(part)) if refused => assert_eq!(
+                        part,
+                        "a subject Bioseq whose Seq-id holds a line end or NUL"
+                    ),
+                    Ok((text, ids)) if !refused => {
+                        let records = read_subjects(&text, ids, false).expect("the records");
+                        assert_eq!(records[0].title, b"t");
+                        assert_eq!(records[0].sequence, b"ACGT");
+                    }
+                    other => panic!("{chain}: {other:?}"),
+                }
+            }
+        });
+    }
+}
+
+/// A subject whose title ends in letters of a sequence gives no warning of NCBI's FASTA reader,
+/// which reads no Bioseq of a strategy's subjects (`read_subjects` takes none), with an id of its own
+/// and with `Subject_N` (review 2 S2 of PR #2767).
+#[test]
+fn a_strategys_subject_gets_no_warning_of_its_title() {
+    let title = || format!("title \"t {}\"", "ACGT".repeat(5));
+    let seqs = [
+        ("local str \"Subject_1\"", title()),
+        ("local str \"a\"", title()),
+    ];
+    with_subjects(&seqs, |bioseqs| {
+        for parse_deflines in [false, true] {
+            let (text, ids) =
+                rendered_subjects(bioseqs, false, parse_deflines).expect("the subjects");
+            let records = read_subjects(&text, ids, false).expect("the records");
+            assert!(records.iter().all(|record| record.warnings.is_empty()));
+        }
+    });
+}
+
 /// A title with a byte outside ASCII, which NCBI's ASN.1 reader makes `#` while the `DefLine` holds
 /// its escape: the title is the Bioseq's with its `>` (review 1 S1 of PR #2767: `CFastaOstream`'s
-/// `_` stood there).
+/// `_` stood there), after the line's first word, so that the text given back as `-subject` with
+/// `-parse_deflines` has the same ids (review 2 S3: `lcl|a|c` stood there, which no reader takes).
 #[test]
 fn a_strategys_title_that_its_line_does_not_give_keeps_its_angle_bracket() {
     let descr = |line: &str, title: &str| format!("{}, title \"{title}\"", defline(line));
@@ -1799,16 +1851,20 @@ fn a_strategys_title_that_its_line_does_not_give_keeps_its_angle_bracket() {
             "local str \"own\"",
             descr(r">own Prot\351ine A->B x", "Prot#ine A->B x"),
         ),
+        (
+            "local str \"a|c\"",
+            descr(r">a|c Prot\351ine t", "Prot#ine t"),
+        ),
     ];
     with_subjects(&seqs, |bioseqs| {
         for (parse_deflines, lines) in [
             (
                 false,
-                ">sn1 Prot#ine A->B x\nACGT\n>lcl|own Prot#ine A->B x\nACGT\n",
+                ">sn1 Prot#ine A->B x\nACGT\n>own Prot#ine A->B x\nACGT\n>a|c Prot#ine t\nACGT\n",
             ),
             (
                 true,
-                ">lcl|Subject_1 sn1 Prot#ine A->B x\nACGT\n>lcl|own Prot#ine A->B x\nACGT\n",
+                ">lcl|Subject_1 sn1 Prot#ine A->B x\nACGT\n>own Prot#ine A->B x\nACGT\n>a|c Prot#ine t\nACGT\n",
             ),
         ] {
             let (text, ids) =
@@ -1817,6 +1873,18 @@ fn a_strategys_title_that_its_line_does_not_give_keeps_its_angle_bracket() {
             let records = read_subjects(&text, ids, false).expect("the records");
             assert_eq!(records[0].title, b"sn1 Prot#ine A->B x");
             assert_eq!(records[1].title, b"Prot#ine A->B x");
+            assert_eq!(records[2].title, b"Prot#ine t");
+            if parse_deflines {
+                let config = ReaderConfig::subject("BLASTN", false, false)
+                    .with_parse_deflines(true)
+                    .with_defline(true);
+                let mut source = FastaInputSource::from_bytes(&text, config);
+                let back = read_all(&mut source, &mut |_| Ok(())).expect("the text given back");
+                for (record, own) in back.iter().zip(&records) {
+                    assert_eq!(record.local_id, own.local_id);
+                    assert_eq!(record.title, own.title);
+                }
+            }
         }
     });
 }

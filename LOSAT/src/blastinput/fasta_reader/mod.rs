@@ -51,6 +51,10 @@ pub struct ReaderConfig {
     /// The strand of a query's Seq-loc (`CBlastInputSourceConfig::GetStrand`), read with
     /// `-parse_deflines`.
     pub strand: crate::report::archive::bioseq::SeqLocStrand,
+    /// Whether the text stands for Bioseqs that NCBI BLAST+ reads without a FASTA reader: a search
+    /// strategy's subjects (`ImportRun::subject_config`). A title that ends in letters of a sequence
+    /// then gets no warning, which is NCBI's FASTA reader's.
+    pub of_bioseqs: bool,
 }
 
 impl ReaderConfig {
@@ -69,6 +73,12 @@ impl ReaderConfig {
     /// The reader with `-parse_deflines` or without it (`believed`).
     pub fn with_parse_deflines(mut self, parse_deflines: bool) -> Self {
         self.parse_deflines = parse_deflines;
+        self
+    }
+
+    /// The reader of a text that stands for Bioseqs (`of_bioseqs`), or of a FASTA file.
+    pub(crate) fn with_of_bioseqs(mut self, of_bioseqs: bool) -> Self {
+        self.of_bioseqs = of_bioseqs;
         self
     }
 
@@ -95,6 +105,7 @@ impl ReaderConfig {
             } else {
                 crate::report::archive::bioseq::SeqLocStrand::Both
             },
+            of_bioseqs: false,
         }
     }
 
@@ -115,6 +126,7 @@ impl ReaderConfig {
             } else {
                 crate::report::archive::bioseq::SeqLocStrand::Both
             },
+            of_bioseqs: false,
         }
     }
 }
@@ -317,7 +329,8 @@ impl RecordSource {
 // these would bring along.
 #[doc(hidden)]
 impl FastaRecord {
-    /// The Seq-ids `-parse_deflines` read, `None` without the option (and for the ids that the
+    /// The Seq-ids `-parse_deflines` read, or those of a search strategy's subject with ids of its
+    /// own (`believed::StrategySubjects`); `None` for any other record (and for the ids that the
     /// reports do not show, `keeping_bioseq_ids`).
     pub fn believed(&self) -> Option<&believed::BelievedIds> {
         self.source
@@ -547,7 +560,8 @@ pub struct RecordNames<'a> {
     pub local_id: &'a str,
     /// The title as read, bytes (also bytes that are not UTF-8).
     pub title: &'a [u8],
-    /// The Seq-ids `-parse_deflines` read, `None` without the option.
+    /// The Seq-ids `-parse_deflines` read, or those of a search strategy's subject with ids of its
+    /// own (`believed::StrategySubjects`); `None` for any other record.
     pub believed: Option<&'a believed::BelievedIds>,
     /// The Seq-ids whose best is the id of the record's Seq-loc (`FastaRecord::seq_loc_believed`):
     /// `believed`, but a repeated query's own record's.

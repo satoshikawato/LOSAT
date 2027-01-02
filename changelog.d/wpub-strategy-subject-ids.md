@@ -5,6 +5,8 @@
   each subject as NCBI BLAST+ does, except a subject named like NCBI's ID of a query (`Query_1`)
   without `-parse_deflines`: LOSAT shows that subject, NCBI BLAST+ shows the query in its place or
   stops. Two subjects of one ID stay refused. The same holds for the library and LOSAT Web.
-- `-import_search_strategy` in the same programs: `sallseqid` and `sallacc` of a subject without a
-  title and with an ID that NCBI gave it (`Subject_2`) are now that ID, as in NCBI BLAST+, not
-  `unnamed`.
+- `-import_search_strategy` in `blastp` and `blastx` without `-parse_deflines`: `sallseqid` and
+  `sallacc` of a subject without a title and with an ID that NCBI gave it (`Subject_2`) are now that
+  ID, as in NCBI BLAST+, not `unnamed`.
+- `-import_search_strategy` no longer warns "Title ends with at least 50 valid amino acid
+  characters" (or 20 nucleotide characters) of a subject that the strategy holds, as in NCBI BLAST+.

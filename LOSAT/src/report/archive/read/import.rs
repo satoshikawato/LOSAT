@@ -788,16 +788,18 @@ impl ImportRun {
         parse_deflines || !subject_ids_read
     }
 
-    /// The reader `config` of the run's `-subject` records: without the ids of their lines for a
-    /// strategy's (`import`), whose ids come beside the text (`subject_source`), else with
-    /// `-parse_deflines` or without it (`parse_deflines`).
+    /// The reader `config` of the run's `-subject` records: for a strategy's (`import`), which are
+    /// Bioseqs (`ReaderConfig::of_bioseqs`), without the ids of their lines, as the ids come beside
+    /// the text (`subject_source`); else with `-parse_deflines` or without it (`parse_deflines`).
     pub(crate) fn subject_config(
         import: Option<&ImportRun>,
         parse_deflines: bool,
         config: crate::blastinput::fasta_reader::ReaderConfig,
     ) -> crate::blastinput::fasta_reader::ReaderConfig {
         let of_strategy = import.is_some_and(|run| run.subjects.is_some());
-        config.with_parse_deflines(parse_deflines && !of_strategy)
+        config
+            .with_parse_deflines(parse_deflines && !of_strategy)
+            .with_of_bioseqs(of_strategy)
     }
 
     /// The source of the run's `-subject` records, which `open` opens with the reader that it gets

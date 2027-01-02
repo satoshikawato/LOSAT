@@ -1209,7 +1209,9 @@ impl<R: Read> FastaReader<R> {
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:2018-2043
     /// The long-title and modifier warnings are ignored problems.
     fn parse_title(&mut self, title: LineText, warn: Warn<'_>) -> Result<(), ReadError> {
-        self.create_warnings_for_seq_data_in_title(&title.text, warn)?;
+        if !self.config.of_bioseqs {
+            self.create_warnings_for_seq_data_in_title(&title.text, warn)?;
+        }
         // `TruncateSpacesInPlace` (`eTrunc_Both`) on the title's own bytes.
         let mut text = title.text;
         text.truncate(truncate_spaces_end(&text).len());

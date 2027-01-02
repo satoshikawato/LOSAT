@@ -11381,15 +11381,9 @@ struct DomainResults<'a> {
     /// (`QueryBatches::dropped_run`): no later section of the batch makes the XML2 or JSON report
     /// that holds the section's result (`BlastpReports::held_report_unmade`).
     batch_last: bool,
-    /// The walk of `-db` that loads the `-db` `Hit`s of the report that the section's arrival
-    /// makes (`blast_xml::BlastpXml::db_walk`): the made reports and their records
-    /// (`report_prep::ReportedPrefetch`) of the `-db` call of the section's query that the run
-    /// reports next, which joins the section (`PsiRoundIo::follows_section`); `None` at the
-    /// section's search and prefetch, and where no such call follows it.
-    db_walk: Option<(
-        &'a [crate::report::db_subject::HeldMade],
-        &'a [crate::algorithm::blastp::held_report::MadeRecord],
-    )>,
+    /// The texts of the loads of the `-db` `Hit`s of the report that the section's arrival makes
+    /// (`psi_round::section_db_arrivals`), for the section's writer.
+    db_arrivals: &'a [crate::report::blast_xml2::HeldArrival],
     /// NCBI's prefetch of the batch's domain results, which the section's reports read
     /// (`BlastpReports::batch_seq_aligns`, `BlastpReports::prefetch_limit`).
     prefetch: DomainPrefetch,
@@ -11905,19 +11899,6 @@ impl<'a> BlastpReports<'a> {
         self.domain_results
             .is_some_and(|domain| domain.prefetch == DomainPrefetch::None && domain.batch_last)
             && crate::blastinput::app::prefetch_seqs_limit().is_err()
-    }
-
-    /// The database whose walk loads the call's `Hit`s of its held reports
-    /// (`held_report::HeldOf`): the domain database's for a deltablast domain section
-    /// (`domain_results`), else `-db`'s. Every call makes its held reports where NCBI makes them
-    /// (`blast_xml::BlastpXml::made`), and a call whose documents the run's other calls continue
-    /// hands its kept `Search`es and held `Hit`s on (`held_report::HeldCarries`).
-    pub(super) fn held_of(&self) -> crate::algorithm::blastp::held_report::HeldOf {
-        if self.domain_results.is_some() {
-            crate::algorithm::blastp::held_report::HeldOf::Domain
-        } else {
-            crate::algorithm::blastp::held_report::HeldOf::Db
-        }
     }
 }
 
@@ -15404,22 +15385,14 @@ fn prefetch_call<'a>(
     // throw answer's subjects (`report_prep::prefetch_reported_subjects`) and those below, which
     // fail alone once the prep leaves the call's outputs (below).
     let mut refusals = crate::report::query_bioseq::HeldRefusals::of(&outputs.formats);
-    // deltablast's walk of `-db` that makes the report a domain section's arrival made before this
-    // prefetch, which a failure of this prefetch after it, or the refusal of an unreportable
-    // subject below, carries to that section (`ErrorAfterBatchReports::with_made_first_walk`).
-    let mut made_first_walk = None;
     let mut prefetched = report_prep::prefetch_reported_subjects(
         &prep,
         &mut query_warning_lines,
         &mut psiblast_pssms,
         &mut refusals,
-        &mut made_first_walk,
     )
     .map_err(|error| {
-        crate::blastinput::app::ErrorAfterBatchReports::with_made_first_walk(
-            crate::blastinput::app::ErrorAfterBatchReports::after_reads(error, reads.utf8()),
-            made_first_walk.take(),
-        )
+        crate::blastinput::app::ErrorAfterBatchReports::after_reads(error, reads.utf8())
     })?;
     // An ungapped HSP of length 0 at the first letter of a `-subject`'s searched part ends the call
     // with NCBI's exception in the search of its query's batch (`empty_alignments`).
@@ -15434,10 +15407,7 @@ fn prefetch_call<'a>(
             // The batch's title posts before its prefetch's, as written before its report.
             let mut posts = std::mem::take(&mut prefetched.title_posts);
             posts.append(&mut prefetched.posts);
-            crate::blastinput::app::ErrorAfterBatchReports::with_made_first_walk(
-                crate::blastinput::app::ErrorAfterBatchReports::after_prefetch(error, &mut posts),
-                prefetched.made_first_walk(),
-            )
+            crate::blastinput::app::ErrorAfterBatchReports::after_prefetch(error, &mut posts)
         },
     )?;
     let refused_alone = refusals.into_alone();
@@ -16360,7 +16330,6 @@ fn report_call(
         rank_reads: prefetched
             .answer_records
             .reads_of(crate::report::db_subject::FormatAnswers::FIRST),
-        made_records: &prefetched.made_records,
         held_reads: prefetched.held_reads,
         engine_counts: &engine_counts,
         uncut: uncut.as_ref(),
@@ -16657,7 +16626,10 @@ fn report_call(
             let of = (first_lines.is_some(), by_other);
             let warnings = warnings.with_reads_of_first(prefetched.subject_reads.queries(), of);
             match of {
-                (true, None) => warnings.with_held_arrivals(&prefetched.held_arrivals),
+                (true, None) => warnings.with_held_arrivals(
+                    (reports.domain_results)
+                        .map_or(&prefetched.held_arrivals, |domain| domain.db_arrivals),
+                ),
                 _ => warnings,
             }
         });

@@ -31,7 +31,6 @@ pub(crate) mod gapalign;
 // them.
 mod held_report;
 // The walk a failed `-db` call made, carried by its error to the domain sections (`blastinput::app`).
-pub(crate) use held_report::MadeFirstWalk;
 pub(crate) mod hsp;
 mod query_split;
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_cxx.cpp:145-171 (`CQuerySplitter`): the protein query batch's

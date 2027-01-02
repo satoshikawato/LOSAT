@@ -69,18 +69,17 @@ pub struct HeldHitText {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2205-2216
 /// The texts of the loads of a held database report's `Hit`s where NCBI makes the report (at the
-/// arrival of report `at` of a call, after its batch's prefetch, or at the epilog), in the
-/// program's model of the run's loads (`report::db_subject::HeldMade`): the text of each `Hit`'s
-/// load (`reads`, each named by the `Hit`'s place among the report's, as
-/// `query_warnings::SubjectRead` gives it), the texts of opening the taxonomy database where a
-/// `Hit`'s own lookup opens it (`opening`, written at the first `Hit` that asks), and the place of
-/// the `Hit` whose load threw and failed the report (`thrown`: no `Hit` after it is made).
+/// arrival of report `at` of a call, after its batch's prefetch, or at the epilog): the text of
+/// each load (`reads`, each named by the `Hit`'s place among the report's last `hits` ones: a
+/// deltablast domain section's `Hit`s come before them, and their loads write none), and the texts
+/// of opening the taxonomy database where a `Hit`'s own lookup opens it (`opening`, written at the
+/// first `Hit` that asks).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HeldArrival {
     pub at: usize,
+    pub hits: usize,
     pub reads: crate::report::query_warnings::QueryReads,
     pub opening: Vec<u8>,
-    pub thrown: Option<usize>,
 }
 
 /// Which of NCBI's four document forms a run writes.
@@ -499,18 +498,6 @@ impl Xml2Carries {
 }
 
 impl<F: SideFiles> Xml2Document<F> {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2203-2216
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
-    /// The held report's `Hit` threw where NCBI made the report, at the next query's arrival or
-    /// the epilog (`db_subject::HitLoads::held_failure`): the report fails with `exception` where
-    /// it is written (`report`, `epilog`), as one whose making threw. A report that already failed
-    /// keeps its first exception.
-    pub fn fail_held(&mut self, exception: crate::ncbi_exception::NcbiException) {
-        if self.has_pending && self.pending_failure.is_none() {
-            self.pending_failure = Some(exception);
-        }
-    }
-
     /// Takes the state of the run so far, leaving the document as new. A later call's document
     /// takes it up with [`Xml2Document::resume`].
     pub fn take_carry(&mut self) -> Xml2Carry {
@@ -783,32 +770,33 @@ impl<F: SideFiles> Xml2Document<F> {
     /// loads its subject, which writes the model's text of that load (`arrival`: the first
     /// format's, `HeldArrival::reads`), then makes its lookups, the first `Hit` that asks with the
     /// texts of opening the taxonomy database (`HeldArrival::opening`), and posts their messages
-    /// (`hold_hits`); the `Hit` whose load threw (`HeldArrival::thrown`) writes its load's text and
-    /// ends the making. NCBI posts all of it after the report's separator and before its bytes
+    /// (`hold_hits`). NCBI posts all of it after the report's separator and before its bytes
     /// (`x_WriteXML2`): one post at the report's start. Nothing is held: nothing is posted.
     pub fn arrive(&mut self, arrival: Option<&HeldArrival>) {
         if !(self.delayed && self.has_pending) {
             return;
         }
         let hits = std::mem::take(&mut self.pending_hits);
-        let (reads, opening, thrown) = match arrival {
-            Some(arrival) => (&arrival.reads[..], &arrival.opening[..], arrival.thrown),
-            None => (&[][..], &[][..], None),
+        let (reads, opening, loads) = match arrival {
+            Some(arrival) => (&arrival.reads[..], &arrival.opening[..], arrival.hits),
+            None => (&[][..], &[][..], 0),
         };
+        // The place of the first `Hit` of `reads` among all of the report's.
+        let first = hits.len().saturating_sub(loads);
         let places = reads
             .iter()
-            .map(|read| read.subject as usize + 1)
+            .map(|read| first + read.subject as usize + 1)
             .max()
             .unwrap_or(0)
             .max(hits.len());
         let mut text = Vec::new();
         let mut opened = false;
         for place in 0..places {
-            for read in reads.iter().filter(|read| read.subject as usize == place) {
+            let here = |read: &&crate::report::query_warnings::SubjectRead| {
+                first + read.subject as usize == place
+            };
+            for read in reads.iter().filter(here) {
                 text.extend(read.placed());
-            }
-            if thrown == Some(place) {
-                break;
             }
             if let Some(hit) = hits.get(place) {
                 if hit.asks && !opened {
@@ -917,12 +905,6 @@ impl<F: SideFiles> Xml2Document<F> {
             return self.failed(made, exception, out.len());
         }
         self.write(&mut pending, made, out)
-    }
-
-    /// The held database report that its writer made where NCBI makes it (`StructuredXml::write_made`),
-    /// written now as `report` writes the report held before an arriving one (`write_held`).
-    pub fn write_made(&mut self, out: &mut Vec<u8>) -> Result<()> {
-        self.write_held(out)
     }
 
     /// The `Search`es of the report that the next report call holds (`HeldSearches`), which its

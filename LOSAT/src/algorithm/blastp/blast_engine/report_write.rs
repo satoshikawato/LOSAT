@@ -122,10 +122,6 @@ pub(super) struct ReportView<'a> {
     /// reports check the titles of the subjects that a report the run makes shows
     /// (`check_pairwise_shown_titles`); `None` where every subject is loaded.
     pub(super) rank_reads: Option<&'a [crate::algorithm::common::database::RankReads]>,
-    /// The records that the call's walk gives the `Hit`s that the calls before handed on where it
-    /// makes their report (`ReportedPrefetch::made_records`), the held reports' forms
-    /// (`held_report::KeptRecords`).
-    pub(super) made_records: &'a [crate::algorithm::blastp::held_report::MadeRecord],
     /// Whether the first format's held database reports make their lookups where NCBI makes each
     /// report (`ReportedPrefetch::held_reads`), not where the call writes it.
     pub(super) held_reads: bool,
@@ -703,7 +699,6 @@ fn write_xml_of<const PHI: bool>(
         xml_matrix_failure,
         xml_only_xml2,
         held_reads,
-        made_records,
         ..
     } = *view;
     // The XML2 and JSON documents of outfmt 15 and 16 (`blast_xml2`) take the path

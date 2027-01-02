@@ -90,9 +90,13 @@ fn calls() -> Vec<Vec<&'static str>> {
 }
 
 impl Given {
-    /// Whether the run wrote a message beside the error that ends it.
+    /// Whether the run wrote a message beside the error that ends it. A message goes on in lines
+    /// that start with a space, and may end with an empty one.
     fn has_messages(&self) -> bool {
-        self.messages.lines().count() > usize::from(self.report.is_none())
+        let messages = (self.messages.lines())
+            .filter(|line| !line.is_empty() && !line.starts_with(' '))
+            .count();
+        messages > usize::from(self.report.is_none())
     }
 }
 
@@ -164,7 +168,14 @@ impl Setting<'_> {
                 });
                 let mut messages = of_reads(&messages);
                 if let Some(refusal) = file(&format!("o.{place}.refused")) {
-                    messages += &format!("Error: {}\n", refusal.trim_end());
+                    // The command line writes LOSAT's own errors after this word, NCBI's as they are.
+                    if !refusal.starts_with("Error: ") {
+                        messages += "Error: ";
+                    }
+                    messages += &refusal;
+                    if !refusal.ends_with('\n') {
+                        messages += "\n";
+                    }
                     return Given {
                         messages,
                         report: None,

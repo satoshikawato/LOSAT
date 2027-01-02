@@ -1299,7 +1299,7 @@ fn with_other_form_handle<R>(id: &ParsedSeqId, f: impl FnOnce(&[u8]) -> R) -> Op
 
 /// Whether the handle of `id` (`mask_handle_key`) is `handle`: the confirm of a handle key
 /// (`hash_handle_bytes`, which two handles may share), and the test of each id of a database
-/// sequence's header (`common::database::header_holds_handle`).
+/// sequence's header.
 pub(crate) fn has_handle(id: &ParsedSeqId, handle: &[u8]) -> bool {
     with_handle_key(id, |own| own == handle) == Some(true)
 }
@@ -1718,8 +1718,7 @@ pub(crate) enum LoadedFind {
 /// LOSAT's words for a [`LoadedFind::Unsure`] find of an id in a sequence, after the words that
 /// name that id and that sequence: the one text of each refusal of it (the scope's reads of a
 /// subject, `common::database::scope_bioseq` and `ParsedSubject::scope_unsure_reason`;
-/// deltablast's domain loader, the dropped query's find (`report::query_bioseq::Unsure::KeptFind`)
-/// and `blast_formatter`'s other loads; `blast_formatter`'s
+/// deltablast's domain loader and `blast_formatter`'s other loads; `blast_formatter`'s
 /// `database_sequence_of` refuses it with `SCOPE_ELSEWHERE` instead; line RG-KB item 12i-c).
 pub(crate) const UNSURE_FIND: &str = "whose Bioseq NCBI BLAST+'s scope gets for that id only by \
      a name alone on the line of the Bioseq (for a pir or prf accession alone of up to 4 letters \

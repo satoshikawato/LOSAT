@@ -9005,9 +9005,8 @@ fn x_query_block_plan(
             // runs, blastp's hits being each its own sequence): the refusal of the reports that
             // read the records one by one holds the records of the run's earlier batches
             // (`db_subject::refuse_weak_batches`), which a block's call would not see. The run's
-            // answer, made once (`RunRecords::refusable`, the caller's `reads_refusable`):
-            // `db_subject::records_find_each_other` of these records, as the archive lists a
-            // record as another or refuses only where one finds another.
+            // answer, made once (`RunRecords::refusable`, the caller's `reads_refusable`), as the
+            // archive lists a record as another or refuses only where one finds another.
             if reads_refusable {
                 return None;
             }
@@ -15354,7 +15353,7 @@ fn prefetch_call<'a>(
     // in the archive's where the PSSM reaches a file, `RecordReads::pssm_reads`). A
     // refusal comes before any byte of the call, in a run of one call the whole run's: the block
     // search, whose later blocks would refuse after the bytes of the earlier ones, does not run
-    // with such records (`x_query_block_plan`, `db_subject::records_find_each_other`). A call of
+    // with such records (`x_query_block_plan`). A call of
     // deltablast's round 1 is one result of its batch (`DeltaResult`), whose records are the run's,
     // by the run's indices (`RecordReads::numbered_from`), made once for the batch's calls
     // (`DeltaResult::run_believed`); the run's earlier results are read before it. The batch's

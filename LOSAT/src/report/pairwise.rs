@@ -4382,7 +4382,7 @@ fn section_hsps(
 /// the records that the report of the section's query reads in their subjects' places in
 /// `parsed` (`FoundRecords::parsed_of`: a found query's, or the holder's whose record that
 /// query's batch writes, line DBID hlb), which the writer and the models asked before the
-/// reports read alike (`blastp_section_aborts`, `blastp_section_frees`, BLASTN's
+/// reports read alike (`blastp_section_frees`, BLASTN's
 /// `section_aborts` of `blastn_section_hsps`, and the translated sections'
 /// `anchored_section_stop`); `loads`: the loads of the writer's call (`HitLoads::anchored_row_in`
 /// in the scope of the section's query). The subjects that the scope finds as one query Bioseq
@@ -5128,8 +5128,7 @@ pub(crate) fn tblastx_section_hsps(
 /// rows of the call's hits in the final order (with what an archive gives of them, which the
 /// sorts read: `PairwiseConfig::given_scores`), `parsed` the subjects with parsed Seq-ids
 /// by subject index, whose hits join as the report's (`db_subject::rank_search_joins`), and
-/// `found` the records that the query's report writes in its subjects' places (as
-/// `blastp_section_aborts`').
+/// `found` the records that the query's report writes in its subjects' places.
 pub(crate) fn blastp_section_frees(
     view: PairwiseView,
     sort: super::hit_sort::ReportSort,

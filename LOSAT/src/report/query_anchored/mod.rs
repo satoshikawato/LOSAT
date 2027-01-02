@@ -1488,7 +1488,7 @@ pub(crate) fn database_label(
 
 /// The refusal of a run whose query, of the ids `believed` (one record as a query and as a subject
 /// under `-parse_deflines`, or a query whose own Bioseq NCBI's scope finds for a reported sequence
-/// or `-subject` record: `subject_section_asked`), has a query-anchored section that NCBI BLAST+
+/// or `-subject` record), has a query-anchored section that NCBI BLAST+
 /// aborts on (`merge_stop`, asked by `pairwise::section_aborts` and
 /// `pairwise::anchored_section_stop`), named by its Seq-align id (`label::fasta`; the callers pass
 /// `FastaRecord::seq_loc_believed`). It is LOSAT's refusal (`common::database::parsed_records_refusal`), not an
@@ -1940,7 +1940,7 @@ pub(crate) fn write_decorated_section<W: Write + ?Sized, D: super::pairwise::Row
 ///
 /// The merge reads the HSPs' positions and lengths only (no
 /// `fCalcScore`), so the encoding of the PSSM's sequence plays no part. A PSSM query is never one
-/// of the subjects' Bioseqs (only a FASTA query record is, `subject_is_query_record`), so
+/// of the subjects' Bioseqs (only a FASTA query record is), so
 /// `MixError::NcbiAborts` stays an internal error.
 pub(crate) fn write_unreadable_section<W: Write + ?Sized>(
     writer: &mut W,
@@ -2113,7 +2113,7 @@ pub(crate) enum MergeStop {
 /// Where NCBI BLAST+'s merge of the section of `hsps` stops, its groups merged in order (`None`:
 /// a section that it writes). On an abort (`MergeStop::Aborts`) a program asks it before any
 /// format of the search's call is written and refuses the run there
-/// (`pairwise::blastp_section_aborts`; in a block search, after the reports of the blocks
+/// (`pairwise::section_aborts`; in a block search, after the reports of the blocks
 /// before): NCBI's output before the abort is what its stream had flushed, which depends on its
 /// buffer (to a file or a pipe, the version line and the two `NcbiEndl` of `PrintProlog`,
 /// blast_format.cpp:387-395, plus each full buffer; more on a terminal), so no prefix of it is

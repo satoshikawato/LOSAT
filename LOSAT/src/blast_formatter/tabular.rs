@@ -4042,7 +4042,7 @@ pub(super) fn asks_no_server(id: &ParsedSeqId) -> bool {
 /// database's lookup gives (false where `from_loader` is, the loader's map of ids, which it
 /// answers first, did not give it, and none of its ids, `GetSeqIDs`, every definition line's,
 /// compares equal to the handle's Seq-id: `ParsedSubject::loader_id`;
-/// `algorithm::common::database::loader_keeps`, the test of `loader_oid` too, of a header with
+/// `algorithm::common::database::loader_keeps` of a header with
 /// parsed Seq-ids). Where it does not, the loader serves nothing for `id`, and NCBI's scope asks
 /// its next loader, GenBank's, which asks NCBI's servers but for an id of [`asks_no_server`] (line
 /// RG-KB item 12i-d2: `pir|AB12|` of `tests/db_search/kb12ic/al8`, whose lookup gives `aAo` by

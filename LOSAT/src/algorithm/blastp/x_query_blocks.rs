@@ -76,9 +76,9 @@
 //!   way, in the call of the block that holds the query, before that block's first byte and after
 //!   the reports of the blocks before (`run_call`): outfmt 1 to 4's refusal of the section of a
 //!   record that is both a query and a subject under `-parse_deflines` that NCBI BLAST+ aborts on
-//!   (`pairwise::blastp_section_aborts`; what NCBI writes before its abort depends on its
+//!   (`pairwise::section_aborts`; what NCBI writes before its abort depends on its
 //!   buffers). The refusals of a database sequence that NCBI shows as a query
-//!   (`ListedTitles::refuse_generated_ids`, `refuse_display_ids_of_queries`) sit at the same
+//!   (`refuse_display_ids_of_queries`) sit at the same
 //!   place, each block's call making them for the subjects it reports.
 //! - nothing else is written to standard error while a block is searched (only the debug trace and
 //!   `LOSAT_TIMING`'s lines, which each block prints for itself). NCBI's warning of a header record
@@ -114,8 +114,8 @@
 //! reads and title caches reach a block's first batch as the batches before left them. The
 //! loads of the batches before, which the search of all queries' one walk holds in hand (the
 //! loader's `m_Ids`, the blobs it loaded, outfmt 5's run scope), are the run's record of loads
-//! (`TaxdbRun::loaded`): it takes the state of each block call's walk at its end as it is
-//! (`report_prep::record_loads`, `ScopeRecord::take_walk`), and the next block's walks and
+//! (`TaxdbRun::loaded`): it takes the state of each block call's walk at its end as it is,
+//! and the next block's walks and
 //! prefetch stops start from it (`TaxdbRun::loads_before`,
 //! `TaxdbRun::loads_at_stop`); the block's mark copies it
 //! (`TaxdbRun::mark`). The queries' scopes (`QueryScopes`, which the refusals of a subject shown

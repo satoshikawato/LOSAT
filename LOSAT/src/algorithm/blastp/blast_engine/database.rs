@@ -2919,7 +2919,7 @@ impl ListedTitles<'_> {
 
     /// The subjects of the call's one walk, by report and rank: those of the final hit lists
     /// `hit_lists` (in the order of the reports) and each report's further prefetched subjects
-    /// (`prefetched`), of which `found_keys` and `report_prep::DomainRecords::of` take those that
+    /// (`prefetched`), of which `found_keys` takes those that
     /// another place than `-db`'s loader gives out of the walk's loads.
     pub(super) fn walked_subjects<'h>(
         hit_lists: &'h [Option<BlastpHitList>],
@@ -2959,8 +2959,8 @@ impl ListedTitles<'_> {
     /// subjects of its batch's other calls (`report::db_subject::CallReads::batch_pass`): every
     /// subject of the hit lists `hit_lists` (all the Seq-aligns of the call's results, as
     /// `walked_subjects` takes them) but those that the scope finds as a query (`found`, by query
-    /// and rank, `found_keys`) or in the domain database (`domain`, by rank,
-    /// `report_prep::DomainRecords::of`), once each, by ordinal id, without `skip`'s.
+    /// and rank, `found_keys`) or in the domain database (`domain`, by rank), once each, by ordinal
+    /// id, without `skip`'s.
     pub(super) fn pass_subjects(
         &self,
         hit_lists: &[Option<BlastpHitList>],
@@ -4189,8 +4189,8 @@ impl ListedTitles<'_> {
     /// are the query's; NCBI reads none of their definition lines and looks none of their taxids
     /// up, `report::db_subject::HitLoads::loaded`). A subject for which the reports of some
     /// query batches only write a holder's record (`scoped`, `ShownRecords::scoped`, line DBID
-    /// hlb) has its own record's taxonomy where a batch that writes that record loads it
-    /// (`own_record_loaded`): the rows of those batches read it here, those of the holder's
+    /// hlb) has its own record's taxonomy where a batch that writes that record loads it:
+    /// the rows of those batches read it here, those of the holder's
     /// batches the holder's (`tabular::holder_values`). A header that does not decode is refused
     /// before the report, as BLASTN's (`common::tabular::tabular_taxonomy`).
     pub(super) fn tabular_taxonomy(

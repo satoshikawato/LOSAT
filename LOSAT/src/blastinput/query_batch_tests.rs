@@ -2434,23 +2434,6 @@ fn setup_queries_omf_failures_match_ncbi_across_ranges_strands_and_programs() {
     assert!(ScopeRefusal::of(&err).is_some(), "{err}");
 }
 
-/// The scope of a run (`QueryScopeSpan::Run`) with the batches of `batches` (FASTA text, each a
-/// batch; the searched queries numbered in order) added, with the keys of each batch
-/// (`with_batch_keys(keys)`). Every batch is added without a refusal.
-fn run_scopes_of_batches(batches: &[&[u8]], keys: bool) -> super::QueryScopes {
-    use super::{QueryScopeSpan, QueryScopes};
-    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_keys(keys);
-    let mut first = 0;
-    for batch in batches {
-        let records = parsed_records(batch);
-        scopes
-            .add_batch(&records, &vec![false; records.len()], first)
-            .unwrap();
-        first += records.len();
-    }
-    scopes
-}
-
 /// The keys of a reported `pir|KCPIR7|`, which find `pir||KCPIR7` and `gb||KCPIR7` (not
 /// `sp||KCPIR7`) weakly (`a_batch_scope_keeps_the_keys_that_a_weak_id_finds`).
 fn weak_pir_keys() -> crate::seqid::relation::ReportedKeys {

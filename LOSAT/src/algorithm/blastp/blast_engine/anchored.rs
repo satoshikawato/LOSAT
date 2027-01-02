@@ -66,9 +66,9 @@ impl ReportSequences for AnchoredSequences<'_> {
     }
 
     /// A `-subject` record read with `-parse_deflines` that is the query's record, or for which
-    /// the scope of the query finds the query's own Bioseq (`subject_is_query_record`, line RG-XT
+    /// the scope of the query finds the query's own Bioseq (line RG-XT
     /// item X7-6), or a database sequence for which it finds the query's own Bioseq
-    /// (`report_prep::HeldLetters::found_is_query`, line RG item X7-3).
+    /// (line RG item X7-3): none, as each hit is its own record.
     fn subject_is_query(&self, _: usize, _: u32) -> bool {
         false
     }

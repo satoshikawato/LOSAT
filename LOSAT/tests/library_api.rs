@@ -5674,7 +5674,7 @@ fn split_row(
 /// A psiblast call of two queries that writes XML2 or JSON with BLAST XML from one search (line RG
 /// item X7-2c, review 31 C2-1): BLAST XML gives the call the run's scope, but the XML2 and JSON
 /// report of the first query is made after NCBI drops it, in the scope of the second query's batch
-/// alone (`QueryScopes::of_query_batch`), which does not hold the first query's id: each format is
+/// alone, which does not hold the first query's id: each format is
 /// written as the call of that format alone (the run's scope refused every such call).
 #[test]
 fn a_psiblast_call_of_two_queries_with_xml2_and_blast_xml_writes_each_format_alone() {

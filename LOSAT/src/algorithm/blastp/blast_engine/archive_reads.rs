@@ -22,7 +22,7 @@
 //!   (`common::database::held_keys`, `asked_keys`);
 //! - (c) the read of the call's lead walk, whose PSSM it is, gave S's own letters
 //!   (`PssmReads::is_held` is false), or the letters of the query whose Bioseq NCBI's scope finds for
-//!   S's Seq-align id (`SubjectKeys::found_letters`, `PssmReads::found`, line RG-XT item X7-2d):
+//!   S's Seq-align id (`PssmReads::found`, line RG-XT item X7-2d):
 //!   such a read loads nothing in either run and takes that query's letters in both, as the
 //!   archive's own run notes every find that the shared walk notes (the shared notes are those of
 //!   the walk of the formats that stay, the archive among them, and `FoundWriters::shows_shown` is

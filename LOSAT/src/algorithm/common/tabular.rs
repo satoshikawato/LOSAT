@@ -170,8 +170,7 @@ impl<'a> FailedValues<'a> {
     /// where the query's batch has its prefetch off (`report::db_subject::HitLoads::thrown`), where
     /// `bioseq_only` only the build of its Bioseq throws while `sequence::GetLength` succeeds
     /// (`report::tabular::ThrownLookup::bioseq_only`: `ParsedSubject::throw_keeps_length` of its own
-    /// load; a deltablast domain section's subject whose `-db` load throws,
-    /// `HitLoads::section_thrown`, whose length the domain loader reads).
+    /// load).
     pub(crate) fn thrown(
         subject: &ParsedSubject,
         exception: &'a crate::ncbi_exception::NcbiException,

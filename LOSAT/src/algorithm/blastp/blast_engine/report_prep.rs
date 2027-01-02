@@ -1588,11 +1588,11 @@ pub(super) fn prefetch_reported_subjects(
     // outfmt 5 report that NCBI's XML stream cut, `xml_cuts`: review 6, H2), and the subjects
     // that psiblast's PSSM includes (`PssmReads::after_reads`, where a PSSM is made). Made only
     // where the batch at `start` stops, and for the run's record of psiblast's rounds where a
-    // prefetch of the run can stop (`BlastpDatabase::note_call_loads`); with `held_later`, also
-    // those that a held report's arrival makes after the call (`dropped_loads`).
+    // prefetch of the run can stop; with `held_later`, also those that a held report's arrival
+    // makes after the call.
     // Of the throw answer `answer`'s walk and batches, and of the rows `rows` and the cuts `cuts`
     // of its first format (`rows_at`, `cuts_at`): what that answer's run alone loaded, for its run
-    // record (`record_answer_loads`); the run-wide reads take the first format's (`loaded`).
+    // record; the run-wide reads take the first format's (`loaded`).
     let (after, ranks_of) = (&after, &ranks_of);
     let loaded = |start: usize| {
         let own = prep.answer_batches(false);
@@ -2025,7 +2025,7 @@ fn raise_reached_title_refusal(
 /// (`db_subject::FormatAnswers`, line RG item X7-2h, lead answer L14), for
 /// `prefetch_reported_subjects`: the run's answers (`run_answers`), or one answer that reads
 /// nothing where no lookup throws, whose one walk is every answer's (each run alone reads as one
-/// that reads nothing there) and which every answer's run record takes (`record_answer_loads`).
+/// that reads nothing there) and which every answer's run record takes.
 /// No lookup throws without a subject of parsed Seq-ids, the call's
 /// or one of its batch's other calls that its walk loads in the batch's one prefetch
 /// (`CallReads::batch_pass`, each of parsed Seq-ids): every format's run alone reads as one that
@@ -2662,7 +2662,7 @@ fn other_answers_texts(
             continue;
         }
         // The answer's reports read the subjects one by one as its first format does, whose walk
-        // is the answer's (`call_hit_loads`).
+        // is the answer's.
         let Some(first) = formats_of(answer).next() else {
             continue;
         };
@@ -3351,7 +3351,7 @@ fn make_pssms(
 /// where the call has not made every row before (`pairwise_hits`); `prefetched` gives each throw
 /// answer of the call (`ReportedPrefetch::answers`) and the holders' records that its reports
 /// write for subjects (`ReportedPrefetch::records_of`), whose display ids the refusals of display
-/// ids read (`ListedTitles::refuse_display_ids`). The check of the generated ids judges each
+/// ids read. The check of the generated ids judges each
 /// format as its command line alone (`refusals`, the call's formats: line RG item X7-2h), each
 /// throw answer of the call apart with its records (`query_bioseq::per_answer`), the rest the
 /// call's.
@@ -3383,7 +3383,7 @@ pub(super) fn refuse_unreportable(
     // Outfmt 1 to 4 of a psiblast `-subject` search (blastp writes each hit as its own sequence,
     // which is no row of a query's section): a query whose own record is one of the subjects
     // (`-parse_deflines`) and whose query-anchored section NCBI BLAST+ aborts on is refused
-    // before any format of the call is written (`pairwise::blastp_section_aborts`; line RG T3a,
+    // before any format of the call is written (`pairwise::section_aborts`; line RG T3a,
     // PD-LOSAT-NCBI-DEFECTS rule 3): in a block search (`x_query_block_plan`), the call of the
     // query's block, after the bytes of the blocks before (`run_call`; NCBI's own bytes before its
     // abort depend on its buffers, so no prefix is NCBI's). The formats 1 to 4 merge one section
@@ -3447,7 +3447,7 @@ pub(super) fn refuse_unreportable(
     // last (the walk of the other writers passes them). Nothing is walked where none of them can
     // refuse (below).
     // A psiblast or deltablast database search (blastp and rpsblast write each hit as its own
-    // sequence: `GeneratedIdCheck::of` makes no check) whose queries are read without
+    // sequence) whose queries are read without
     // `-parse_deflines` (line RG item X7, decision XT-X7-1b; T3a review 2 D2 and D1, PS15a-1,
     // PS15a-2): a reported database sequence whose Seq-align id is the generated id (`lcl|Query_N`,
     // or the local id of a PSSM's query) of a query of the batch that reports it (in outfmt 5,
@@ -3461,7 +3461,7 @@ pub(super) fn refuse_unreportable(
     // nothing of it, or only an id, letters and a length that are its own where the found query's
     // record has them, and the organism report of a sequence without a taxid are NCBI's bytes), and
     // one whose description line shows such an id as its display id (outfmt 0 to 4: NCBI shows the
-    // query's title there, `ListedTitles::refuse_display_ids`). Under `-parse_deflines` (or a PSSM
+    // query's title there). Under `-parse_deflines` (or a PSSM
     // query shown with its ids) the scopes of the batches refuse
     // (`ListedTitles::refuse_ids_of_queries`, and below by the display id). A `-subject` search
     // cannot meet it: without `-parse_deflines` the subjects are `lcl|Subject_N`, and with it a
@@ -4072,9 +4072,7 @@ impl HeldLetters {
     /// `report::query_bioseq::FoundWriters`, whose refusals are of found queries only). A batch
     /// holder's record takes the place of a description's record of its pair
     /// (`ListedTitles::described_records`, which leaves out the ranks of the call's holders, whose
-    /// description lines are the holders'); a found query's pair is never one
-    /// (`database::ListedTitles::keep_shown` refuses a holder in a batch that finds the subject
-    /// as a query).
+    /// description lines are the holders'); a found query's pair is never one.
     #[allow(clippy::type_complexity)]
     pub(super) fn join_batch_pairs(
         (found, found_records): (
@@ -4164,13 +4162,13 @@ impl HeldLetters {
     /// `found_hits` and `pairwise::found_record`, as `found_pairs` makes them), by (query, subject
     /// index), ascending: the records that the query-anchored section's writer reads there
     /// (`HeldLetters::found_records`, `pairwise::FoundRecords::parsed_of`), for the models of that
-    /// section asked before the reports (`pairwise::blastp_section_aborts`,
-    /// `blastp_section_frees`), which skip a subject whose Bioseq NCBI's scope does not get by
-    /// the record in its place. Empty where the scope finds no reported subject (`found` `None`).
-    /// The writer's other records in a subject's place keep the subject's own answer there: a
-    /// found query's title (`ListedTitles::described_records`, `ParsedSubject::set_described_as`
-    /// on the subject's record) and a holder's that a scoped batch writes for a subject whose
-    /// Bioseq NCBI's scope gets (`ReportedPrefetch::scoped_records`).
+    /// section asked before the reports (`pairwise::blastp_section_frees`), which skip a subject
+    /// whose Bioseq NCBI's scope does not get by the record in its place. Empty where the scope
+    /// finds no reported subject (`found` `None`). The writer's other records in a subject's place
+    /// keep the subject's own answer there: a found query's title
+    /// (`ListedTitles::described_records`, `ParsedSubject::set_described_as` on the subject's
+    /// record) and a holder's that a scoped batch writes for a subject whose Bioseq NCBI's scope
+    /// gets (`ReportedPrefetch::scoped_records`).
     #[allow(clippy::type_complexity)]
     pub(super) fn found_section_records<'f>(
         query: usize,
@@ -4203,7 +4201,7 @@ impl HeldLetters {
     /// (`ParsedSubject::showing_gis`: with it NCBI writes no space after a description id that is
     /// not a GI, line RG item X7-3) and with the subject's Seq-align id, which NCBI's line in
     /// place of an alignment names (`pairwise::found_record`); and the pairs whose found query is
-    /// the pair's query itself (`HeldLetters::found_is_query`).
+    /// the pair's query itself.
     #[allow(clippy::type_complexity)]
     fn found_pairs<'f>(
         hit_lists: &[Option<BlastpHitList>],

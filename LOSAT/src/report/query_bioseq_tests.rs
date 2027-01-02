@@ -4531,16 +4531,6 @@ fn span_holders_read_weak_holders_and_a_several_that_a_later_batch_adds() {
     assert_eq!(read.index.found(&keys("gb|AAQ00002.1|")), None);
 }
 
-/// Opens the protein databases `names` of `tests/db_search` as one list.
-fn open_protein_db_list(names: &[&str]) -> crate::seqdb::SeqDb {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
-    let list: Vec<String> = names
-        .iter()
-        .map(|name| dir.join(name).to_str().unwrap().to_owned())
-        .collect();
-    crate::seqdb::SeqDb::open(&list.join(" "), crate::seqdb::SeqType::Protein).unwrap()
-}
-
 /// The reported sequence of `pdbdual`'s `dual` record (OID 1, the 1AB1 chains 321 and 65 without
 /// chain-ids: Seq-align id `pdb|1AB1|A`), as the reports parse its header.
 fn pdbdual_dual(pdbdual: &crate::seqdb::SeqDb) -> ParsedSubject {

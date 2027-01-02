@@ -11,6 +11,7 @@ use std::path::PathBuf;
 
 use super::support::temp_path;
 use crate::cli::Commands;
+use crate::lib_child_support;
 use crate::utils::random_tests::Random;
 
 /// The id that two sequences of a search share, and the one in its place where none meet.
@@ -914,4 +915,68 @@ fn deltablasts_domain_section_writes_a_domain_of_the_querys_id_as_itself() {
     assert_eq!(pairwise.matches("\n>CDD:197513 ").count(), 2);
     assert!(!pairwise.contains("\n>CDD:197513 the query"), "{pairwise}");
     assert_eq!(pairwise.matches("\n>CDD:197513 record d\n").count(), 1);
+}
+
+/// The `-db` rows of deltablast are the same with and without the domain database in the scope
+/// (`-show_domain_hits`), and hold `row`, whatever sequence of that database has the hit's id:
+/// `pdbdualdom`'s of 220 letters, whose load throws, `pdbdualdoms`' of 200, `pdbdualdomn`'s, which
+/// the lookup gives and the load does not keep, and `pdbdualdomok`'s, which loads.
+fn assert_the_domain_database_changes_no_hit(names: &[&str], row: &str, length: &str) {
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/pdbchain");
+    let path = |name: &str| tests.join(name).display().to_string();
+    let query = path("q_norm0.faa");
+    let database = names.iter().map(|name| path(name)).collect::<Vec<_>>();
+    let database = database.join(" ");
+    for domains in ["pdbdualdom", "pdbdualdoms", "pdbdualdomn", "pdbdualdomok"] {
+        let domains = path(domains);
+        let words = [
+            "deltablast", "-query", &query, "-db", &database, "-rpsdb", &domains,
+        ];
+        let shown = [&words[..], &["-show_domain_hits"]].concat();
+        for (fields, line) in [
+            ("6 sseqid slen stitle nident", row),
+            // A row that reads the length alone, which NCBI asks the domain database for first.
+            ("6 qseqid slen", length),
+        ] {
+            let own = report(&words, fields);
+            assert!(own.contains(line), "{names:?} {domains} {fields}: {own}");
+            let both = report(&shown, fields);
+            assert!(
+                both.ends_with(&own),
+                "{names:?} {domains} {fields}: {both}\nwithout the domain section: {own}"
+            );
+        }
+    }
+}
+
+fn assert_the_domain_databases_change_no_hit() {
+    assert_the_domain_database_changes_no_hit(
+        &["pdbdual"],
+        "pdb|1AB1|A\t220\tdual\t",
+        "qn0\t220\n",
+    );
+    assert_the_domain_database_changes_no_hit(
+        &["pdbtagdual"],
+        "pdb|1AB1|A\t220\tdual\t",
+        "qn0\t220\n",
+    );
+    assert_the_domain_database_changes_no_hit(
+        &["pdbv5ids", "pdbv5noids"],
+        "pdb|1AB1|A\t220\tv5 dual letters\t",
+        "qn0\t220\n",
+    );
+}
+
+#[test]
+fn a_domain_database_with_a_hits_id_changes_nothing_of_the_hit() {
+    assert_the_domain_databases_change_no_hit();
+}
+
+#[test]
+fn a_domain_database_with_a_hits_id_changes_nothing_of_the_hit_without_a_prefetch() {
+    let test = "a_domain_database_with_a_hits_id_changes_nothing_of_the_hit_without_a_prefetch";
+    let vars = [("PRE_FETCH_SEQS_LIMIT", "0")];
+    if lib_child_support::in_child(module_path!(), test, &vars) {
+        assert_the_domain_databases_change_no_hit();
+    }
 }

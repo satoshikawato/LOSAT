@@ -5891,7 +5891,7 @@ pub(crate) fn sequence_record(
 /// lookup gives it for (line RG-KB item 12i-b: `gnl|BL_ORD_ID|6` of `pordt_v5` gives the second
 /// sequence of `pordt_x`). The one reader of the lookup's other sequence (`resolution`) and of a
 /// holder's record (`sequence_record`) and lines (`holder_lines`), and of the Bioseq of an
-/// ordinal header that `x_GetOid` keeps ([`KeptHeader::into_bioseq`]: deltablast's domain
+/// ordinal header that `x_GetOid` keeps (deltablast's domain
 /// sequence, `blastp::blast_engine::database`'s `loader_shown`, and the dropped query's find).
 pub(crate) fn bioseq_lines(
     db: &SeqDb,
@@ -9752,8 +9752,7 @@ impl AnswerRecords {
     /// its loads (deltablast's domain database, whose domain sections are deltablast's reports)
     /// has one record until a call walks a later answer: that answer's record, and those before
     /// it, start as copies of the first answer's as it is then, which is every answer's, as every
-    /// call before had one answer and noted its walk in every record
-    /// (`blastp::report_prep::record_answer_loads`).
+    /// call before had one answer and noted its walk in every record.
     fn of(&self, answer: usize) -> crate::report::db_subject::SharedRecord {
         if let Some(record) = self.0.read().expect("the run's records").get(answer) {
             return record.clone();
@@ -9794,7 +9793,7 @@ impl AnswerRecords {
 /// The note of the loads of the query batch `batch`, `subjects`, in the record `record` (the
 /// run's, `TaxdbRun::note_loaded`, or a stop's copy, [`TaxdbRun::loads_at_stop`]): its sequences
 /// with parsed Seq-ids, with the batch's loads `held` that NCBI's places answered with another
-/// sequence ([`TaxdbRun::note_loaded_with`]; `ScopeRecord::note_with`), none where it has neither,
+/// sequence (`ScopeRecord::note_with`), none where it has neither,
 /// and the order of the walk of the batch's loads where one ran (`order`,
 /// `report::db_subject::WalkIds`); the one producer of a record's notes of batches.
 fn note_batch<'s>(
@@ -9875,7 +9874,7 @@ pub(crate) struct TaxdbMark {
     rows_open: Option<Vec<String>>,
     load_texts: crate::report::query_warnings::LoadTextsMark,
     /// A mark of the run's records of loads (`TaxdbRun::loaded`), which the calls of the block's
-    /// batches note (EXPERIMENT LOSAT_X_BPQBLOCK, `blastp::report_prep::record_loads`).
+    /// batches note (EXPERIMENT LOSAT_X_BPQBLOCK).
     loaded: Vec<crate::report::db_subject::ScopeRecordMark>,
     /// The runs of the other answers' formats (`TaxdbRun::as_answer_run`).
     answer_runs: Vec<(usize, AnswerRun)>,
@@ -12638,9 +12637,8 @@ impl<'a> PrefetchQueries<'a> {
 
     /// Whether the batch's scope finds the subject `ordinal` as a query
     /// (`FoundFrom::finds_in_batch` of the batch's searched queries; of a generated id, a query that the
-    /// scope holds at the prefetch, not a later batch's of outfmt 5:
-    /// `report::query_bioseq::note_generated_find`): its prefetch neither looks it up nor loads
-    /// it. False on an ordinary run (no found subject: one test).
+    /// scope holds at the prefetch, not a later batch's of outfmt 5): its prefetch neither looks it
+    /// up nor loads it. False on an ordinary run (no found subject: one test).
     #[inline(always)]
     pub(crate) fn finds(&self, ordinal: u32) -> bool {
         self.batch_found.finds_in_batch(ordinal)
@@ -14792,7 +14790,7 @@ pub(crate) fn other_bioseq(
 }
 
 /// [`ScopeBioseq`] of the sequence `other`, of the definition lines `set`, that `x_GetOid` keeps
-/// for the handle's Seq-id `id` ([`loader_keeps_header`] holds): the scope gets its Bioseq where
+/// for the handle's Seq-id `id` ([`loader_keeps`] holds): the scope gets its Bioseq where
 /// the line `GetBioseq` builds it from (the first that holds `id` or its local form) holds an id
 /// by whose handle the scope finds `id`, with the handles of every id of `set`, which the load
 /// registers (`seqid::relation::loaded_find`; `LoadedFind::Unsure` where the rest of the run's
@@ -14826,7 +14824,7 @@ fn kept_bioseq(
     }
 }
 
-/// [`loader_keeps_header`] of a header with parsed Seq-ids, the definition lines `set`; also
+/// Whether `x_GetOid` keeps a header with parsed Seq-ids, the definition lines `set`; also
 /// blast_formatter's test of the database sequence that its lookup of an archive's Seq-id gives
 /// (`blast_formatter::tabular::database_sequence_of`).
 pub(crate) fn loader_keeps(

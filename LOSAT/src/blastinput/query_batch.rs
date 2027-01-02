@@ -161,8 +161,7 @@ pub(crate) enum QueryScopeSpan {
 impl QueryScopeSpan {
     /// The span of a search with `-subject` (`subject`) or a database, whose reports `xml`
     /// include outfmt 5 (where one call writes several formats, outfmt 5 among them gives the
-    /// larger span; the maker of a held XML2 or JSON report still asks its batch's scope alone,
-    /// `QueryScopes::of_query_batch`).
+    /// larger span; the maker of a held XML2 or JSON report still asks its batch's scope alone).
     pub(crate) fn of(subject: bool, xml: bool) -> Self {
         if subject || xml {
             QueryScopeSpan::Run
@@ -1301,7 +1300,7 @@ impl<'a> GeneratedQueries<'a> {
 
     /// These queries with `records(item)`, the record of each number `item` of `make`'s scope (a
     /// protein where `protein`): the found query's Bioseq is then noted with each sequence that
-    /// the scope finds (`report::query_bioseq::note_generated_find`), whose reports write it.
+    /// the scope finds (`report::query_bioseq::check`), whose reports write it.
     #[cfg(test)]
     pub(crate) fn with_records(
         self,
@@ -1364,7 +1363,7 @@ impl<'a> GeneratedQueries<'a> {
     /// batch's, which NCBI's reader has not read yet, so that its prefetch looks the sequence up
     /// and loads it (probe `x72a2/p1` of line RG item X7-2a-2, 2026-12-01: NCBI stops at its
     /// lookup, `db.ldo.bn.later.5`; review 2 of X7-2a-1, N1). Only such a find is noted for the
-    /// prefetch (`report::query_bioseq::note_generated_find`).
+    /// prefetch (`report::query_bioseq::check`).
     pub(crate) fn held_at_prefetch(
         &self,
         subject: &crate::report::db_subject::ParsedSubject,
@@ -1940,7 +1939,7 @@ pub(crate) struct QueryScopes {
     /// makes after it drops their queries, or the description lines (outfmt 0 to 4) of a database
     /// search (`with_batch_keys`): each batch's first searched query and the keys of its records'
     /// ids alone, the scope of one batch that NCBI's formatter of those formats keeps
-    /// (`of_query_batch`, `common::database::DisplayIdScope`).
+    /// (`common::database::DisplayIdScope`).
     batch_keys: Option<Vec<(usize, crate::seqid::relation::ScopeKeySet)>>,
     /// With `QueryScopeSpan::Run`: each batch's first searched query and the number of its first
     /// record in the scope (`batch_items`).
@@ -3150,7 +3149,7 @@ impl QueryScopes {
     /// (`batch_keys_of`) that two readers ask: the maker of an outfmt 13 to 16 report that NCBI
     /// makes after it drops its queries (`report::blast_xml2::queries_dropped`: psiblast and
     /// deltablast against a database; a library call of theirs writes outfmt 5 with them from one
-    /// search; review 31 of line RG item X7-2c, C2-1; `of_query_batch`), and the
+    /// search; review 31 of line RG item X7-2c, C2-1), and the
     /// description lines (outfmt 0 to 4) of a database search beside outfmt 5
     /// (`outfmts_describe_beside_xml`), which look a display id up in the reporting batch's scope
     /// alone (`common::database::DisplayIdScope`; review rv2011b M2 of line RG-KB). Other calls,

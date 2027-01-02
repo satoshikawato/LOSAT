@@ -2266,7 +2266,7 @@ impl FoundCheck<'_> {
         }
         // The batch's searched queries (`range`), the scope's span: the PSSM's query of `-in_pssm`
         // (the run's one query) with what its Bioseq's descriptors give (`PsiSearch::
-        // query_source`: its taxids and titles), as psiblast's (`PsiSearch::query_ref`).
+        // query_source`: its taxids and titles).
         let source = self.pssm.and_then(|psi| psi.query_source.as_deref());
         let record = |query: usize| {
             Some(

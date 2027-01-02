@@ -92,7 +92,7 @@ pub struct Xml2Run {
     /// Seq-loc's id (`AsFastaString`) without a title, and each `Hsp` is the catch's: its Seq-align
     /// scores without coordinates or rows (`blast_xml::writer::write_caught_hsp`), unless the
     /// database holds that id in a sequence whose Bioseq the load builds (`XmlQuery::found`; a
-    /// load of the id that throws leaves the catch's, `report::query_bioseq::DroppedLoad`). A
+    /// load of the id that throws leaves the catch's). A
     /// `-subject` search never resets its scope, and psiblast's PSSM query (`-in_pssm`,
     /// `-in_msa`) is not reset either (`query_dropped`).
     pub query_dropped: bool,

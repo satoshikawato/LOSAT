@@ -2564,10 +2564,8 @@ const PROBE_ROWS: [(&str, &str); 29] = [
 /// The rejection rows of the same probe whose blocks of one batch write, by decision X-98-1, the
 /// reports and messages of the blocks before the refusing block, where the search of all queries
 /// refuses before its first byte (review 1 of PR #2201, "X-98-1 visible change", and the rows whose
-/// refusal the first fix of F1 brought back in a later block, or the run's record of how the
-/// scopes of the blocks before find a reported subject, `BlastpDatabase::finds_after_calls`, or
-/// of what their loads gave it, `BlastpDatabase::shown_after_calls`, or of the subjects that the
-/// prefetches of the blocks before released into NCBI's cache of released blobs,
+/// refusal the first fix of F1 brought back in a later block, or the run's record of the
+/// subjects that the prefetches of the blocks before released into NCBI's cache of released blobs,
 /// `seqdb::BlobCache`), with the number of the row's query records before the refusing batch: the
 /// search of all queries of those records alone writes the blocks' reports and messages (the
 /// probe of review 2 of PR #2201, `x981.py`).

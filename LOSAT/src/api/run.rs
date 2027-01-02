@@ -1351,8 +1351,7 @@ pub(super) fn check_inputs(
 /// the call (whose subject another replaced), copies of them with the call's mark
 /// (`BelievedIds::shared`), as one reading of both gives them (`reader::add_to_id_scope`). The mark
 /// changes only the reports of the query-anchored formats (outfmt 1 to 4, which stack the subject's
-/// rows on the query's or refuse the section that NCBI BLAST+ aborts on:
-/// `query_anchored::subject_is_query_record`, `query_anchored::subject_section_asked`; BLASTX's
+/// rows on the query's or refuse the section that NCBI BLAST+ aborts on; BLASTX's
 /// held records read it too, whose queries, of the other molecule type, are never one record with a
 /// subject), so the copies are made only for a call that asks one of them: one copy of the call's
 /// queries, dropped at the call's end (line RG-XT item lib-two-read-tx-anchored).

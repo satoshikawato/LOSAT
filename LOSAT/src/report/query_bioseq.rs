@@ -110,8 +110,7 @@ impl<'r> QueryRecordRef<'r> {
     /// (`ParsedSubject::of_record`) whose titles `GenerateDefline` makes of the whole Bioseq
     /// (`ParsedSubject::with_bioseq_titles`, [`QuerySource::titles`]) where it holds more than
     /// titles, else of its title. The one maker of the found query's record and titles in every
-    /// report: `report::shown_bioseq::FoundBioseq` and the held XML2 and JSON `Hit` of
-    /// `report::blast_xml::SubjectNames::of_found_query`
+    /// report: `report::shown_bioseq::FoundBioseq`
     /// ([`QueryRecordRef::generated_bioseq_title`] is its title where the ids are generated).
     /// `None` where LOSAT does not make those titles ([`QuerySource::titles`] `Err`) and the run
     /// reads them ([`QueryRecordRef::found_titles`]).
@@ -293,7 +292,7 @@ pub struct FoundShown {
     /// them ([`SpanHolders`]), made at the span's first sequence that a query holds and read on as
     /// a later batch's caller has more of them (the scope of the run in outfmt 5), so that a span
     /// walks each query once; read again from the first by a walk that reads the call's batches
-    /// again ([`FoundShown::walk_again`]).
+    /// again.
     holders: rustc_hash::FxHashMap<std::ops::Range<usize>, SpanHolders>,
     /// The Bioseqs made, by searched query (`None`: one whose tabular ids LOSAT refuses, or whose
     /// own ids are replaced in the tables where LOSAT does not make its titles), by a walk that
@@ -546,13 +545,6 @@ impl FoundShown {
             (NoteTo::RunNotes, None) => {}
             _ => note(&mut self.notes, value),
         }
-    }
-
-    /// [`FoundShown::of_with_own_in`] of the call's notes (the tests' view; the reports read
-    /// [`FoundFrom::of_with_own`]).
-    #[cfg(test)]
-    pub fn of_with_own(&self, query: usize, ordinal: u32) -> Option<(&FoundBioseq, bool)> {
-        self.of_with_own_in(&self.notes, query, ordinal)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-262
@@ -2571,9 +2563,8 @@ pub(crate) fn refuse_pairwise_formats(
 }
 
 /// A refusal that the call makes once and that each format it concerns fails with, as its command
-/// line alone does: those of the reports of dropped queries ([`DroppedQueries::refuse_batch_loads`]
-/// takes the batch's loads, so it is not asked again for each format), which psiblast's and
-/// deltablast's XML2 and JSON reports make (line RG item X7-2h, review RV2H-1 A3). The first
+/// line alone does: those of a check that takes the batch's loads, so that it is not
+/// asked again for each format (line RG item X7-2h, review RV2H-1 A3). The first
 /// format that keeps it has the error itself ([`Self::own`]), any other a copy of its messages
 /// ([`Self::copy`]).
 #[derive(Debug)]
@@ -2675,8 +2666,8 @@ pub(crate) enum FormatWalk {
 /// failed walk adds only what the formats that pass add too, so the walks of one call can share
 /// the caller's notes, each scope's apart where the walks note them so (`FoundShown::notes_to`).
 /// Which queries a scope holds is read per walk: a walk that reads the call's batches again from
-/// its first (BLASTP's call of several batches) reads them after
-/// [`FoundShown::walk_again`], which starts the scopes' reading over; a walk of one batch reads
+/// its first (BLASTP's call of several batches) starts the scopes'
+/// reading over; a walk of one batch reads
 /// the same queries in every walk. `refusals` is the call's formats, 1:1 with `writers.writers`.
 pub(crate) fn per_format<T: Default, R: FormatRefusals + ?Sized>(
     writers: &FoundWriters<'_>,
@@ -3187,7 +3178,7 @@ pub(crate) fn found_length(db: &crate::seqdb::SeqDb, ordinal: u32) -> Option<usi
 // reads the subject over its alignment)
 /// How the query record of length `length` whose whole letters are `record` (as the FASTA reader
 /// keeps them: IUPAC, in lower case where the mask covers them; empty where the caller dropped
-/// them) compares with the database sequence of the letters `letters` ([`found_letters`]) over the
+/// them) compares with the database sequence of the letters `letters` over the
 /// subject ranges `ranges` (0-based, end exclusive, on its plus strand) of the reported HSPs, as
 /// NCBI's formatter reads the found query's Bioseq: its residues in upper case, a protein's as
 /// ncbieaa letters (`tabular.cpp`'s `SetAaCoding`). A `>?` gap line's letters are the record's `X`
@@ -3290,11 +3281,10 @@ pub(crate) struct SeenRun<'s, 'r> {
 /// reports a database sequence, found by the run's scope of outfmt 5 (NCBI keeps that scope for
 /// the run, `query_batch::BatchOfFind::Earlier` and `Later`): the record that the run's scope
 /// numbers `item` (`record(item)`, whole under `-query_loc`) and the letters of the database
-/// sequence `ordinal` as [`compare_found_letters`] reads them (`letters(ordinal)`, [`found_letters`]), to
+/// sequence `ordinal` as [`compare_found_letters`] reads them (`letters(ordinal)`), to
 /// tell whether that query is the sequence's own record (`own_record`), and whether a data loader
 /// that the scope asks before the database's answers the sequence's Seq-align id
-/// (`domain(subject)`, [`ScopeDatabase::answers`] of deltablast's domain database of
-/// `-show_domain_hits`; none in every other run).
+/// (`domain(subject)`).
 #[derive(Clone, Copy)]
 pub(crate) struct OtherBatches<'s, 'r> {
     pub record: &'s dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
@@ -3682,8 +3672,8 @@ pub(crate) fn check(
                     None => Ok(()),
                 };
             }
-            // The reports' own notes (`note_generated_find`) hold no query whose titles LOSAT does
-            // not make, also where these do: such a report writes the sequence's record.
+            // The reports' own notes (`note_generated_titled`) hold no query whose titles LOSAT
+            // does not make, also where these do: such a report writes the sequence's record.
             let effect = writers
                 .generated_effect_beside(
                     (subject, note.noted && note.unmade.is_none()),
@@ -3788,7 +3778,7 @@ pub(crate) fn check(
     // A later batch's query that outfmt 5's scope of the run finds for a database sequence whose
     // load by its Seq-align id throws (`ParsedSubject::lookup_throws`, the one owner of that
     // throw; not where deltablast's domain database of `-show_domain_hits` serves the id, whose
-    // Bioseq enters the kept scope: `ParsedSubject::loaded_by_domain`, refused below by
+    // Bioseq enters the kept scope: refused below by
     // `own_record_of_another_batch`): decision XT-X7-2c-6's take needs a load that succeeds (NCBI's
     // load of the reporting batch puts the sequence's Bioseq into the kept scope, which then takes
     // it for that query). Where the load throws, nothing enters that scope: the reporting batch's
@@ -4045,7 +4035,7 @@ fn own_record_of_another_batch(
 /// `subject`'s own record, as NCBI's formatters read a Bioseq of either: the sequence has one
 /// definition line, without a taxid and without a UTF8String read, whose Seq-ids are the
 /// record's ids in their order and whose title is the record's title, and `letters()` (the
-/// sequence's letters, [`found_letters`]) are the record's whole letters as [`compare_found_letters`]
+/// sequence's letters) are the record's whole letters as [`compare_found_letters`]
 /// compares them (a record whose letters the caller dropped is not the sequence's).
 fn own_record(
     subject: &ParsedSubject,
@@ -4198,7 +4188,8 @@ pub(crate) fn found_load_effect(
         .then_some("loads nothing of it where LOSAT posts the warning of its header")
 }
 
-/// [`note_generated_find`] into the notes that `to` names (`check`, [`NoteTo`]), in a run whose
+/// Notes the query that the scope finds for `subject` by its generated id, in the notes that
+/// `to` names (`check`, [`NoteTo`]), in a run whose
 /// reports write the title of the found query's whole Bioseq where `titles_read`
 /// ([`FoundWriters::reads_found_title`]; else the record is noted with the titles of its title,
 /// [`QueryRecordRef::titles_read`]): `None` where the scope finds no query for `subject`. A query

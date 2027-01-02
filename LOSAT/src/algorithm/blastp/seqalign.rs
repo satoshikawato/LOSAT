@@ -72,17 +72,17 @@ impl EngineCounts {
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/psiblast_args.cpp:123-131
     /// The engine counts of a call, PHI-BLAST's (`phi`) or another's, which every reader of the
     /// call's counts reads: the rows and tables of its lists and of PHI-BLAST's occurrence lists,
-    /// the Seq-aligns, the read orders and the checks of the queries found by a subject's id
-    /// (`report_prep::GeneratedIdCheck`). Another call's are the HSPs' own counts, but those that
-    /// a recount replaced (`keep`). PHI-BLAST's are 0 for every HSP: its traceback
-    /// (`s_PHITracebackFromHSPList`) counts no identities (`Blast_HSPUpdateWithTraceback` sets the
-    /// score and the ends only), so `num_ident` stays the 0 of `Blast_HSPNew`'s `calloc`; the
-    /// Seq-align writes it as it is (the program is `eBlastTypePhiBlastp`, also for psiblast
-    /// `-phi_pattern`, so the psiblast `0` to `-1` does not apply). The reports read 0
-    /// where NCBI does (a table of `nident` alone opens no alignment for it, so a query found by a
-    /// subject's id is not read; the sorts by identity read none, `hit_sort`). A table's row shows
-    /// the count of its letters instead (`TabularSpec::shows_counts`), and the 0 only where that
-    /// count is another record's (`shows_other`, `TabularSpec::keeps_engine_count`).
+    /// the Seq-aligns, the read orders and the checks of the queries found by a subject's id.
+    /// Another call's are the HSPs' own counts, but those that a recount replaced (`keep`).
+    /// PHI-BLAST's are 0 for every HSP: its traceback (`s_PHITracebackFromHSPList`) counts no
+    /// identities (`Blast_HSPUpdateWithTraceback` sets the score and the ends only), so `num_ident`
+    /// stays the 0 of `Blast_HSPNew`'s `calloc`; the Seq-align writes it as it is (the program is
+    /// `eBlastTypePhiBlastp`, also for psiblast `-phi_pattern`, so the psiblast `0` to `-1` does
+    /// not apply). The reports read 0 where NCBI does (a table of `nident` alone opens no alignment
+    /// for it, so a query found by a subject's id is not read; the sorts by identity read none,
+    /// `hit_sort`). A table's row shows the count of its letters instead
+    /// (`TabularSpec::shows_counts`), and the 0 only where that count is another record's
+    /// (`shows_other`, `TabularSpec::keeps_engine_count`).
     pub(crate) fn of_call(phi: bool) -> Self {
         Self {
             recounted: None,

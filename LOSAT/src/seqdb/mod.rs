@@ -5512,7 +5512,7 @@ impl SeqDb {
     /// the subjects they show (`ListedSubjects::x_read_shown`): another sequence's letters shown
     /// for a subject (`report_prep::HeldLetters`) and those of psiblast's PSSM
     /// (`ListedTitles::pssm_letters`), each up to the end of the subject's positions that its
-    /// readers read, and a found query's whole sequence (`report::query_bioseq::found_letters`):
+    /// readers read, and a found query's whole sequence:
     /// a long sequence then maps no buffer of the pool, and is not read past that end.
     pub(crate) fn x_read_protein_head(
         &self,

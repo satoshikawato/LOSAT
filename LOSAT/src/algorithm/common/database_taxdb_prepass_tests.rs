@@ -1437,14 +1437,6 @@ fn the_record_before_a_stop_holds_only_what_ncbis_reports_and_prefetches_loaded(
     assert_eq!(record(&both, None, cuts), [1, holder]);
 }
 
-/// The batch whose stop names the query `query` and whose scope holds no query (a run whose
-/// queries have none of the ids of the database).
-/// [`load_before_stop`] of a stopping batch whose reported sequences are `subjects`, none of them
-/// hidden by a query (the batch's map is theirs, [`batch_map`]).
-fn stop_order(db: &SeqDb, subjects: &[PrefetchSubject<'_>]) -> LoadOrder {
-    load_before_stop(db, subjects, batch_map(db, subjects))
-}
-
 fn stop_queries(query: usize) -> PrefetchQueries<'static> {
     PrefetchQueries::new(
         query,

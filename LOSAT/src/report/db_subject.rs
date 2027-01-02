@@ -191,13 +191,7 @@ enum ListedBy {
     HeadingAndDescription,
 }
 
-/// Whether the data loader's build of the Bioseq by the Seq-align id throws (the subject's own;
-/// after [`ParsedSubject::thrown_by_domain`], that of the domain database's sequence), with
-/// whether [`ParsedSubject::length_by_domain`] noted that deltablast's domain database
-/// (`-show_domain_hits`) gives the length where `-db`'s throw stays. Without the note a build's
-/// throw keeps its length too ([`ParsedSubject::throw_keeps_length`]), which can be the domain
-/// database's. The two do not depend on each other; one value holds both, so that a subject takes
-/// no more bytes.
+/// Whether the data loader's build of the subject's own Bioseq by the Seq-align id throws.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum OwnBuild {
     /// It does not throw.
@@ -2649,15 +2643,15 @@ pub struct ScopeRecord {
     /// Run-wide recorded scope, kept only when `keeps_scope != Some(false)` (outfmt 5 or unknown).
     all_scope: Option<RecordedBatchScope>,
     /// EXPERIMENT (LOSAT_X_BPQBLOCK): in place of the recorded scopes, what the walk of the block
-    /// search's last call held at its end ([`ScopeRecord::take_walk`]); `None` elsewhere.
+    /// search's last call held at its end; `None` elsewhere.
     walked: Option<std::sync::Arc<WalkedState>>,
     notes: u32,
     total_loads: u32,
 }
 
 /// EXPERIMENT (LOSAT_X_BPQBLOCK): what a [`ScopeWalk`] holds at the end of its call beside the
-/// loader's ids, blobs and blob ids, which the record holds in its own fields
-/// ([`ScopeRecord::take_walk`]): the parts that the next call's walk goes on with
+/// loader's ids, blobs and blob ids, which the record holds in its own fields:
+/// the parts that the next call's walk goes on with
 /// ([`ScopeWalk::go_on_with`]).
 #[derive(Debug)]
 struct WalkedState {
@@ -3251,7 +3245,7 @@ impl ScopeRecord {
     /// The record as it is now, for a return to it ([`ScopeRecord::restore`]): every part but the
     /// blob ids, whose shared parts (`ids`, `loader_blobs`, `current_batch`, `walked`) are `Arc`s; the blob
     /// ids are not copied, as a note only adds blob ids, each with the note's number, and the
-    /// numbers only rise (`take_walk`), so the mark's `notes` tells those of the notes after it.
+    /// numbers only rise, so the mark's `notes` tells those of the notes after it.
     pub fn mark(&self) -> ScopeRecordMark {
         ScopeRecordMark(ScopeRecord {
             keeps_scope: self.keeps_scope,
@@ -3630,7 +3624,7 @@ impl ScopeWalk {
     }
 
     /// EXPERIMENT (LOSAT_X_BPQBLOCK): goes on where the walk of the call before ended
-    /// (`walked`, [`ScopeRecord::take_walk`]; the loader's ids and blobs are the record's), as one
+    /// (`walked`; the loader's ids and blobs are the record's), as one
     /// walk of both calls' reports would: with what does not end with a scope, and with its last
     /// batch's scope where this walk starts in it.
     fn go_on_with(&mut self, walked: &WalkedState) {
@@ -8507,8 +8501,7 @@ impl ParsedSubject {
 /// The Seq-id that NCBI's data loader looks the Seq-id `id` up as and compares with the ids of
 /// the sequence its lookup gives (`CSeq_id_Handle::GetSeqId` of the id's handle): `id` but for a
 /// PDB `chain` that the handle normalizes (`handle_changes`). The one form of a reported
-/// sequence's Seq-align id (`ParsedSubject::loader_id`) and of a dropped query's Seq-id
-/// (`report::query_bioseq::ScopeDatabase::serves`).
+/// sequence's Seq-align id (`ParsedSubject::loader_id`).
 pub(crate) fn loader_seq_id(id: &ParsedSeqId) -> std::borrow::Cow<'_, ParsedSeqId> {
     match handle_changes(id) {
         Some(handle) => std::borrow::Cow::Owned(handle),
@@ -9688,7 +9681,7 @@ const PSSM_AFTER_ARCHIVE: &str = "where the archive (-outfmt 11) lists one as th
 /// LOSAT writes); of the records with hits (`with_hits`), a record with an id by which the scope
 /// finds another such record weakly (`seqid::relation::weak_keys` of the id among the other's
 /// `kind_keys`), either way, where the reports of a batch whose prefetch is off may read them in
-/// either order (`records_find_each_other`; the reports of a batch read them in their order,
+/// either order (the reports of a batch read them in their order,
 /// `refuse_batch_reads`). NCBI then shows the record found in the other's place (probes of line
 /// DBID item S7, `blastdb-ids-20261021/R/ad63/s7wk/HANDOVER1.md` and `p2/`), which LOSAT's reports
 /// do not act on (a weak find is only refused, decision XT-X7-2a1-11). At the default prefetch the
@@ -9696,7 +9689,7 @@ const PSSM_AFTER_ARCHIVE: &str = "where the archive (-outfmt 11) lists one as th
 /// (`blast_xml::subjects::XmlSubjects::joins`).
 /// `program` names the running application. The tests' statement of the refusal of the records
 /// together: a run refuses its calls' reads (`refuse_weak_reads`), which none can refuse where
-/// no record finds another (`records_find_each_other`, `reads_refusable`; line DBID s7dl).
+/// no record finds another (`reads_refusable`; line DBID s7dl).
 #[cfg(test)]
 pub fn refuse_weak_records(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
@@ -11094,7 +11087,7 @@ impl FormatAnswers {
     }
 
     /// The call's answer to a lookup that throws, which its held XML2 and JSON report takes to
-    /// the next call (`HeldCarry::run`): the answer of the call's first format ([`Self::FIRST`]),
+    /// the next call: the answer of the call's first format ([`Self::FIRST`]),
     /// whose batches are the call's.
     #[cfg(test)]
     pub fn run_throw(&self) -> FormatThrow {
@@ -11472,12 +11465,6 @@ struct PrefetchRecord {
 }
 
 impl PrefetchRecord {
-    /// Whether no answer is noted (`PrefetchRecord::default()`).
-    #[cfg(test)]
-    fn is_empty(&self) -> bool {
-        let PrefetchRecord { one, several } = self;
-        one.is_empty() && several.is_empty()
-    }
 
 
     /// The record's key of the subject `key`, an ordinal id or its rank among a call's subjects
@@ -11649,36 +11636,6 @@ struct CallScopes {
 }
 
 impl CallScopes {
-    /// Whether this is `CallScopes::default()`'s state (see [`HitLoads::is_resting`]).
-    #[cfg(test)]
-    fn is_resting(&self) -> bool {
-        let CallScopes {
-            current,
-            by_making,
-            unmade,
-            split,
-            entries,
-            scopes,
-            start,
-            own,
-            watched,
-            unsure,
-            keyed,
-            end,
-        } = self;
-        *current == 0
-            && !by_making
-            && *unmade == 0
-            && !split
-            && entries.is_empty()
-            && scopes.is_empty()
-            && *start == 0
-            && own.is_empty()
-            && watched.is_empty()
-            && unsure.is_empty()
-            && keyed.is_empty()
-            && *end == 0
-    }
 
 
     /// The scope of the report `report`.
@@ -11963,12 +11920,6 @@ pub struct HitLoads {
     /// The found subjects whose Bioseq is a sequence of deltablast's domain database
     /// ([`CallReads::domain`]): loaded, though `-db`'s loader is not asked for them.
     domain: std::collections::HashMap<usize, (u32, u32)>,
-    /// The subjects of a deltablast domain section whose `-db` load throws, which every format
-    /// of the call catches, with the exception (`ListedTitles::section_shown`,
-    /// [`HitLoads::note_section_throws`]): kept apart from `throws`, which the walk's own loads
-    /// answer (an XML2 report ends at those, while its catch of these writes the `Hit`), and read
-    /// only by a table's rows ([`HitLoads::section_thrown`]).
-    section_throws: std::collections::HashMap<usize, crate::ncbi_exception::NcbiException>,
     /// The records of the walk's scopes where the reports are of more than one
     /// ([`HitLoads::scope_of`], the `_in` forms of the per-subject answers).
     scoped: CallScopes,
@@ -11998,12 +11949,6 @@ struct ReadRun {
 }
 
 impl ReportReads {
-    /// Whether no run is noted (`ReportReads::default()`).
-    #[cfg(test)]
-    fn is_resting(&self) -> bool {
-        let ReportReads { first, more } = self;
-        first.is_none() && more.is_empty()
-    }
 
 
     /// The reads of the walk's `reports`. A report that reads as the one before it costs one
@@ -12095,8 +12040,8 @@ pub const NO_HOLDER_LINES: HolderLines<'static> = &|_| None;
 /// epilog, makes it);
 /// `held_in`: the `Hit`s of the held report that the calls before handed on (psiblast's rounds
 /// and queries, each a call of its own), loaded at this call's first arrival or its epilog;
-/// `held_made_first`: a result of another database made that report before this call's prefetch
-/// (`HeldCarry::made_first`), so they load as the walk enters the call's first batch, before its
+/// `held_made_first`: a result of another database made that report before this call's prefetch,
+/// so they load as the walk enters the call's first batch, before its
 /// prefetch: where `hand_held_on` made their bytes (`ScopeWalk::made_later`). A held report's
 /// `Hit`s give the written holders as their loads where it is made give them (or the loads of
 /// `hand_held_on`), in the scope there: the arrival's batch's, and at the epilog a scope of its
@@ -12121,7 +12066,7 @@ pub struct CallReads {
     /// drops the call's batch (`dropped`), the queries of the batch of the first later query of
     /// another Seq-id, which makes it (psiblast's and deltablast's rounds), for the call's own
     /// `Hit`s and the carried ones; in the batch's kept scope (not `dropped`), for the carried ones
-    /// (`HeldKey::Carried`) that it still holds there ([`CallReads::makes_carried`] false), by the
+    /// (`HeldKey::Carried`) that it still holds there, by the
     /// making's own lookup (psiblast's PSSM query of `-in_pssm` or `-in_msa`, which the epilog's
     /// scope holds; else the batch's queries), the call's own found ones being
     /// [`CallReads::found`]; empty elsewhere. `hand_held_on` loads nothing of them
@@ -12205,7 +12150,7 @@ pub enum HeldKey {
 /// loaded, and the report fails there (outfmt 15 and 16 leave it out with the exception's post,
 /// 13 and 14 end the run). `made_first`: the walk made it as it entered its first batch, before
 /// that batch's prefetch (`at` 0, [`CallReads::held_made_first`]): the report that a result of
-/// another database before the call makes at its arrival ([`HeldCarry::made_first`]): with
+/// another database before the call makes at its arrival: with
 /// rounds, deltablast's domain section, whose writer writes it with this walk's answers (of
 /// `-db`'s walk), or the first query's round 1 after the sections of a batch of several queries,
 /// whose writer wrote the last section's report before (of the domain database's walk, at the
@@ -12365,80 +12310,6 @@ fn held_hits<'p>(
 }
 
 impl HitLoads {
-    /// Whether the walk is `HitLoads::default()`'s: it noted nothing (a call whose reports read no
-    /// subject's record, a `-subject` set's). The destructuring has no `..`: a new field must be
-    /// told here, or the walk of a call that has it would be taken for the default one.
-    #[cfg(test)]
-    pub fn is_resting(&self) -> bool {
-        let HitLoads {
-            throws,
-            stops_report,
-            shown,
-            placed,
-            unread,
-            made_found,
-            prefetched_only,
-            refused,
-            mixed,
-            reached,
-            ended_lines,
-            ended_at_arrival,
-            made,
-            carried,
-            held_out,
-            prefetched,
-            read_alone,
-            loader_holds,
-            after_shown,
-            held,
-            batch_pass,
-            written,
-            described,
-            rows,
-            reads,
-            writes_shown,
-            keeps_scope,
-            found,
-            found_only,
-            made_reads,
-            domain,
-            section_throws,
-            scoped,
-        } = self;
-        throws.is_empty()
-            && stops_report.is_empty()
-            && shown.is_empty()
-            && placed.is_empty()
-            && unread.is_empty()
-            && made_found.is_empty()
-            && prefetched_only.is_empty()
-            && refused.is_none()
-            && mixed.is_empty()
-            && reached.is_none()
-            && ended_lines.is_none()
-            && !ended_at_arrival
-            && made.is_empty()
-            && carried.is_empty()
-            && held_out.is_empty()
-            && prefetched.is_empty()
-            && read_alone.is_empty()
-            && loader_holds.is_empty()
-            && after_shown.is_empty()
-            && held.is_empty()
-            && batch_pass.is_empty()
-            && written.is_empty()
-            && described.is_empty()
-            && rows.is_empty()
-            && reads.is_resting()
-            && !writes_shown
-            && !keeps_scope
-            && found.is_empty()
-            && found_only.is_empty()
-            && made_reads.is_empty()
-            && domain.is_empty()
-            && section_throws.is_empty()
-            && scoped.is_resting()
-    }
 
     /// The loads of the query reports `reports`, in the order of the reports: whether the
     /// query's batch has its prefetch off, so that its report loads each subject where it reaches
@@ -12552,7 +12423,7 @@ impl HitLoads {
 
     /// [`HitLoads::of_call`] with the loader's `m_Ids` after the call's walk ([`WalkIds`]), for
     /// the record of the call's batch, which reads the order of the walk's loads
-    /// (`common::database::TaxdbRun::note_loaded_with`; line DBID ord-hold). The caller keeps it
+    /// (line DBID ord-hold). The caller keeps it
     /// only until that note: a walk of many subjects holds as many handles, which no report
     /// reads (`None` where the walk tells no order: two walks, `ScopeWalk::other`, or a run whose
     /// formats refuse a throw and that loads one by one, in an order that LOSAT does not know,
@@ -14346,11 +14217,6 @@ impl HitLoads {
                 .into_iter()
                 .filter_map(|(old, served)| Some((key(old)?, served)))
                 .collect(),
-            section_throws: self
-                .section_throws
-                .into_iter()
-                .filter_map(|(old, exception)| Some((key(old)?, exception)))
-                .collect(),
             // The scopes are the reports': only the subjects' keys are renamed.
             scoped: self.scoped.renamed(&key),
         }
@@ -14520,13 +14386,6 @@ impl HitLoads {
         self.reached.is_none_or(|reached| report < reached)
     }
 
-    /// Whether the call holds its reports ([`CallReads::held`]): the walk joins their `Hit`s by
-    /// the subjects' own records (`held_hits`).
-    #[cfg(test)]
-    pub fn holds_reports(&self) -> bool {
-        self.scoped.by_making
-    }
-
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
     // `HitLoads::reaches`)
     /// How many of the first hits of the report `report` (counted from 0, in the order that the
@@ -14552,17 +14411,6 @@ impl HitLoads {
     /// (a held report's `Hit` that threw, `CallReads::held`), after its batch's prefetch.
     pub fn prefetches(&self, report: usize) -> bool {
         self.reaches(report) || (self.ended_at_arrival && self.reached == Some(report))
-    }
-
-    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:283-321
-    /// Whether NCBI's run passes the report `report` (counted from 0): it reaches the reads after
-    /// it ([`HitLoads::prefetches`] of the next report), where psiblast makes the query's PSSM and
-    /// writes its file, before the next query's search. A report whose load ended the run, or
-    /// whose PSSM's read did, is not passed; a held report made at the next arrival or the epilog
-    /// leaves its query passed though it throws there.
-    #[cfg(test)]
-    pub fn passes(&self, report: usize) -> bool {
-        self.prefetches(report + 1)
     }
 
     /// Whether a load ended NCBI's run in this call or an earlier one ([`HitLoads::reaches`]): the
@@ -14672,13 +14520,6 @@ impl HitLoads {
         (!self.shown.contains_key(&key)).then_some(exception)
     }
 
-    /// The exception of the domain section's subject `key` whose `-db` load throws
-    /// ([`HitLoads::note_section_throws`]), which a table's rows write as NCBI's `catch` of it.
-    #[cfg(test)]
-    pub fn section_thrown(&self, key: usize) -> Option<&crate::ncbi_exception::NcbiException> {
-        self.section_throws.get(&key)
-    }
-
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
     // `ParsedSubject::hidden_by_query`)
     /// [`HitLoads::thrown`] in the report `report` (of those given): `None` where the scope of
@@ -14726,18 +14567,6 @@ impl HitLoads {
     /// that ends a report, as `thrown_in` searches them.
     pub fn stops_report_in(&self, report: usize, key: usize) -> bool {
         self.stops_report(key) && !self.found(report, key)
-    }
-
-    /// The exception that the `Hit` at `place` among those that the calls before handed on threw
-    /// (its made report's, [`HeldMade::exception`]).
-    #[cfg(test)]
-    pub fn carried_thrown(&self, place: usize) -> Option<&crate::ncbi_exception::NcbiException> {
-        self.made.iter().find_map(|made| {
-            made.thrown
-                .and_then(|thrown| made.hits.get(thrown))
-                .filter(|&&hit| hit == HeldKey::Carried(place))
-                .and(made.exception.as_ref())
-        })
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:749-1096 (cited at

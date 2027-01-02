@@ -665,14 +665,6 @@ fn the_hit_of_a_found_subject_record_has_the_query_bioseqs_names() {
     );
 }
 
-/// The protein database `name` of `tests/db_search/pdbchain` (`make_pdbchain.py`).
-fn pdbchain(name: &str) -> crate::seqdb::SeqDb {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/db_search/pdbchain")
-        .join(name);
-    crate::seqdb::SeqDb::open(path.to_str().unwrap(), crate::seqdb::SeqType::Protein).unwrap()
-}
-
 /// Two `-subject` records whose ids match are one `Hit` where the program joins them as NCBI BLAST+
 /// 2.17.0 does (`joins_ids`), and two where it shows every hit as its own sequence.
 #[test]

@@ -390,6 +390,16 @@ fn the_by_byte_decode_equals_the_by_base_decode() {
         if case % 2 == 0 {
             runs.sort_by_key(|run| run.offset);
         }
+        if matches!(case % 10, 2 | 5 | 7 | 9) {
+            // Runs in order inside the sequence or past its end, as NCBI writes them.
+            runs.sort_by_key(|run| run.offset);
+            let mut end = 0;
+            runs.retain(|run| {
+                let kept = run.offset >= end && run.offset < 0x8000_0000;
+                end = if kept { run.offset + run.length } else { end };
+                kept
+            });
+        }
         if case % 10 == 2 {
             runs.push(AmbiguityRun {
                 offset: u32::MAX - 9,

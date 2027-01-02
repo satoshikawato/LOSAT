@@ -3281,7 +3281,7 @@ pub(crate) struct XStoredLetters<'a> {
 impl<'a> XStoredLetters<'a> {
     fn new(packed: XPacked<'a>, length: usize, runs: std::borrow::Cow<'a, [AmbiguityRun]>) -> Self {
         let last = runs.last().map_or(0, |run| run.offset);
-        let ordered = last <= i32::MAX as u32 && runs_in_order(&runs);
+        let ordered = i32::try_from(last).is_ok() && runs_in_order(&runs);
         Self {
             packed,
             length,

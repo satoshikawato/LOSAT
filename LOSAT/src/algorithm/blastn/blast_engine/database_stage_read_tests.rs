@@ -15,6 +15,7 @@ use std::sync::{Mutex, OnceLock};
 use super::*;
 #[cfg(target_os = "linux")]
 use crate::seqdb::file::{failing_ranges, refused_reads};
+use crate::utils::random_tests::Random;
 use crate::utils::test_dir::TempDir;
 
 /// The lengths of the long sequences of the test database (each a block of its own): below one
@@ -35,15 +36,8 @@ fn long_ordinal(i: usize) -> u32 {
 
 /// Letters from a fixed generator, with a run of `N` and an `R` (ambiguity data).
 fn letters(seed: u64, len: usize) -> Vec<u8> {
-    let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
-    let mut out: Vec<u8> = (0..len)
-        .map(|_| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            b"ACGT"[(state >> 32) as usize & 3]
-        })
-        .collect();
+    let mut random = Random::splitmix(seed);
+    let mut out = random.picks(b"ACGT", len);
     if len > 2_000 {
         out[len - 1_500..len - 1_490].copy_from_slice(b"NNNNNNNNNN");
         out[len / 3] = b'R';
@@ -483,24 +477,16 @@ struct Nucleotide {
     letters: Vec<u8>,
 }
 
-/// A number below `n` from a fixed generator.
-fn below(state: &mut u64, n: usize) -> usize {
-    *state ^= *state << 13;
-    *state ^= *state >> 7;
-    *state ^= *state << 17;
-    ((*state >> 20) % n as u64) as usize
-}
-
 impl Nucleotide {
-    fn new(length: usize, state: &mut u64) -> Self {
-        let mut letters: Vec<u8> = (0..length).map(|_| below(state, 4) as u8).collect();
+    fn new(length: usize, random: &mut Random) -> Self {
+        let mut letters: Vec<u8> = (0..length).map(|_| random.below(4) as u8).collect();
         let packed = (letters.chunks(4))
             .map(|four| (0..4).fold(0, |byte, i| (byte << 2) | four.get(i).copied().unwrap_or(0)))
             .collect();
         let (mut runs, mut masks) = (Vec::new(), Vec::new());
         for start in (0..length).step_by(5_000) {
-            let at = start + 100 + below(state, 3_000);
-            runs.push((at, 1 + below(state, 20), below(state, 16) as u8));
+            let at = start + 100 + random.below(3_000);
+            runs.push((at, 1 + random.below(20), random.below(16) as u8));
             if start.is_multiple_of(20_000) {
                 masks.push((at + 30, at + 90));
             }
@@ -551,7 +537,7 @@ fn units_of_a_sequence_give_the_list_of_the_whole_sequence() {
 
     const CUTOFF: i32 = 50;
     const IDENTITY: f64 = 80.0;
-    let state = &mut 0x1234_5678_9abc_def1u64;
+    let random = &mut Random::xorshift(0x1234_5678_9abc_def1);
     let matrix: [i32; 256] = std::array::from_fn(|at| match (at / 16, at % 16) {
         (query, subject) if query == subject && query < 4 => 2,
         (15, _) | (_, 15) => -40,
@@ -559,7 +545,7 @@ fn units_of_a_sequence_give_the_list_of_the_whole_sequence() {
     });
     let evalue_of = |hit: &PrelimHit| 700.0 / f64::from(hit.prelim_score);
     for (length, units) in [(5_000_000usize, 1usize), (10_000_137, 3)] {
-        let subject = Nucleotide::new(length, state);
+        let subject = Nucleotide::new(length, random);
         let mut spans = vec![
             (0, 100),
             (0, 1),
@@ -574,7 +560,7 @@ fn units_of_a_sequence_give_the_list_of_the_whole_sequence() {
             (10_000_000, 137),
             (4_999_000, 5_002_000),
         ];
-        spans.extend((0..600).map(|_| (below(state, length - 400), 20 + below(state, 300))));
+        spans.extend((0..600).map(|_| (random.below(length - 400), 20 + random.below(300))));
         spans.retain(|span| span.0 < length);
         // The queries one after another: the sequence's letters with some drawn again.
         let mut query = Vec::new();
@@ -589,8 +575,8 @@ fn units_of_a_sequence_give_the_list_of_the_whole_sequence() {
             query.extend((from..from + letters).map(|place| {
                 let letter = subject.letters.get(place).copied().unwrap_or(0);
                 match letter {
-                    0..=3 if below(state, 100) >= drawn => letter,
-                    _ => below(state, 4) as u8,
+                    0..=3 if random.below(100) >= drawn => letter,
+                    _ => random.below(4) as u8,
                 }
             }));
             let mut hit = PrelimHit {
@@ -602,7 +588,7 @@ fn units_of_a_sequence_give_the_list_of_the_whole_sequence() {
                 prelim_qe: at + letters as i32,
                 prelim_ss: from,
                 prelim_se: from + letters,
-                prelim_score: 60 + below(state, 400) as i32,
+                prelim_score: 60 + random.below(400) as i32,
                 seed_qs: at,
                 seed_ss: from,
                 prelim_evalue: 0.0,
@@ -612,7 +598,7 @@ fn units_of_a_sequence_give_the_list_of_the_whole_sequence() {
         }
         let mut masked_query = query.clone();
         for _ in 0..200 {
-            let at = below(state, query.len());
+            let at = random.below(query.len());
             masked_query[at] = 14;
         }
         let values = |hits: &[PrelimHit]| -> Vec<_> {
@@ -917,14 +903,9 @@ fn a_subjects_bytes_at_any_range_are_the_whole_reads() {
                 (1, stored - 1),
             ]);
         }
-        let mut state = u64::from(ordinal).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut random = Random::splitmix(u64::from(ordinal));
         for _ in 0..32 {
-            let mut next = || {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                (state % stored as u64) as usize
-            };
+            let mut next = || random.below(stored);
             let (a, b) = (next(), next());
             pairs.push((a.min(b), a.max(b) + 1));
         }

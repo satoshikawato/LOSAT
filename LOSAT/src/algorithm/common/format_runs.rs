@@ -112,6 +112,11 @@ impl OtherAnswerRuns {
         Self(own.collect())
     }
 
+    /// Whether every format of the call reads as the first.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// The run of its own of the format `format` of the call, by that index; `None`: its texts are
     /// those of the first format's reads.
     pub(crate) fn own_run(&self, format: usize) -> Option<usize> {

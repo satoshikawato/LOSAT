@@ -611,6 +611,12 @@ pub fn fixture(name: &str) -> PathBuf {
     test_file("fixtures").join(name)
 }
 
+/// The `-db` list of the databases `names` (paths under `tests/db_search/`).
+pub fn db_search_list(names: &[&str]) -> String {
+    let databases: Vec<String> = names.iter().map(|name| db_search(name)).collect();
+    databases.join(" ")
+}
+
 /// The directory of a test's generated inputs: the one that an environment variable names, which
 /// stays (the README files of the fixtures freeze NCBI's reports from it), or a [`scratch`] one.
 pub enum RunDir {

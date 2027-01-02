@@ -18,37 +18,18 @@
 //! 2027-01-01; TBLASTN refuses the title before it asks the loads).
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
-fn losat() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command.env_remove("BLASTDB").env_remove("BATCH_SIZE");
-    command
-}
-
-fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "losat-prefetch-stop-title-posts-{tag}-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search")
-}
+use crate::support::reports::{
+    fam5_title_posts, title_post, w1_title_post, NO_ACCESSION_STOP as STOP,
+};
+use crate::support::{db_search_list, letters, losat, makeblastdb, scratch, test_file};
 
 /// The records of `files` (paths under `tests/db_search/`) in one query file.
 fn query(dir: &Path, name: &str, files: &[&str]) -> PathBuf {
     let mut text = String::new();
     for file in files {
-        text.push_str(&std::fs::read_to_string(fixtures().join(file)).unwrap());
+        text.push_str(&std::fs::read_to_string(test_file("db_search").join(file)).unwrap());
         if !text.ends_with('\n') {
             text.push('\n');
         }
@@ -58,29 +39,13 @@ fn query(dir: &Path, name: &str, files: &[&str]) -> PathBuf {
     path
 }
 
-/// The letters of the first record of `file` (a path under `tests/db_search/`).
-fn letters(file: &str) -> String {
-    let text = std::fs::read_to_string(fixtures().join(file)).unwrap();
-    text.split('>')
-        .nth(1)
-        .unwrap()
-        .lines()
-        .skip(1)
-        .collect::<String>()
-}
-
 fn list(kind: &str) -> String {
-    let at = fixtures();
-    format!(
-        "{} {} {}",
-        at.join(format!("multidb/lda{kind}")).display(),
-        at.join(format!("multidb/ldp{kind}")).display(),
-        at.join(format!(
-            "tchar/tc_v5_{}",
-            if kind.is_empty() { "p" } else { "n" }
-        ))
-        .display()
-    )
+    let v5 = if kind.is_empty() { "p" } else { "n" };
+    db_search_list(&[
+        &format!("multidb/lda{kind}"),
+        &format!("multidb/ldp{kind}"),
+        &format!("tchar/tc_v5_{v5}"),
+    ])
 }
 
 fn run(
@@ -106,24 +71,15 @@ fn run(
         .unwrap()
 }
 
-/// NCBI BLAST+ 2.17.0's post of the title `w1 fam\xE9one` (in LOSAT's words where they differ).
-fn post(program: &str) -> Vec<u8> {
-    let mut post = format!("Error: (803.7) [{program}] Blast-def-line-set.E.title\n").into_bytes();
-    post.extend_from_slice(b"Bad char [0xE9] in string at byte 18\nw1 fam\xe9one\n");
-    post
-}
-
-const STOP: &[u8] = b"LOSAT database error: DB contains no accession info.\n";
-
 /// BLASTP, as TBLASTX below, looks no id up and has no such stop: it refuses the title in the
 /// formats that read it (0, 5, 6 and 18), and outfmt 8 posts it alone, as NCBI does (NCBI
 /// BLAST+ 2.17.0 on this laptop, 2027-01-01: the post of outfmt 8, exit status 0; its stop in the
 /// other formats comes from the lookup of the hit's id, #2709 class 5, which LOSAT does not copy).
 #[test]
 fn blastp_has_no_stop_and_refuses_the_title_that_posts() {
-    let dir = temp_dir("blastp");
+    let dir = scratch("losat-prefetch-stop-title-posts-blastp");
     let query = query(&dir, "q.faa", &["multidb/mix2_q.faa", "tchar/tc_qv5.faa"]);
-    let bad_magic = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/bad_magic");
+    let bad_magic = test_file("seqdb/taxdb/bad_magic");
     let db = list("");
     let refusal = "Error: database sequence 3 has a stored title with a byte outside ' ' to '~' \
                    (NCBI BLAST+ shows it as '#' and writes an error message each time it reads the \
@@ -146,9 +102,8 @@ fn blastp_has_no_stop_and_refuses_the_title_that_posts() {
         assert_eq!(output.status.code(), Some(1), "{cell}");
     }
     let output = run(&dir, "blastp", (&query, &[]), (&db, None), "8");
-    assert_eq!(output.stderr, post("blastp"));
+    assert_eq!(output.stderr, w1_title_post("blastp"));
     assert_eq!(output.status.code(), Some(0));
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// BLASTN, TBLASTN and TBLASTX go on where NCBI's lookup of an id ends its run, and refuse the title in
@@ -164,9 +119,9 @@ fn blastn_tblastn_and_tblastx_have_no_stop_and_refuse_the_title_that_posts() {
         ("tblastn", protein, &[]),
         ("tblastx", nucleotide, &["-max_hsps", "1"]),
     ] {
-        let dir = temp_dir(name);
+        let dir = scratch(&format!("losat-prefetch-stop-title-posts-{name}"));
         let query = query(&dir, "q.fa", &records);
-        let bad_magic = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/bad_magic");
+        let bad_magic = test_file("seqdb/taxdb/bad_magic");
         let bad_magic = Some(bad_magic.as_path());
         let (db, input) = (list("n"), (query.as_path(), extra));
         let refusal =
@@ -184,7 +139,7 @@ fn blastn_tblastn_and_tblastx_have_no_stop_and_refuse_the_title_that_posts() {
         let with_text = if name == "tblastn" { &program } else { load };
         // BLASTN has posted the batch's Seq-align title when it asks its loads.
         let posted = match name {
-            "blastn" => post(name),
+            "blastn" => w1_title_post(name),
             _ => Vec::new(),
         };
         for (outfmt, taxdb, start) in [
@@ -207,9 +162,8 @@ fn blastn_tblastn_and_tblastx_have_no_stop_and_refuse_the_title_that_posts() {
             assert_eq!(output.status.code(), Some(1), "{cell}");
         }
         let output = run(&dir, name, input, (&db, None), "8");
-        assert_eq!(output.stderr, post(name), "{name}");
+        assert_eq!(output.stderr, w1_title_post(name), "{name}");
         assert_eq!(output.status.code(), Some(0), "{name}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 
@@ -220,8 +174,8 @@ fn blastn_tblastn_and_tblastx_have_no_stop_and_refuse_the_title_that_posts() {
 /// begins.
 #[test]
 fn a_prefetch_that_does_not_stop_refuses_a_load_that_writes_a_taxonomy_text() {
-    let bad_magic = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/bad_magic");
-    let db = fixtures().join("tchar/tc_tax_n");
+    let bad_magic = test_file("seqdb/taxdb/bad_magic");
+    let db = test_file("db_search/tchar/tc_tax_n");
     for (program, query) in [
         ("blastn", "tchar/tc_q1.fna"),
         ("tblastx", "tchar/tc_q1.fna"),
@@ -231,7 +185,7 @@ fn a_prefetch_that_does_not_stop_refuses_a_load_that_writes_a_taxonomy_text() {
             .env("BLASTDB", &bad_magic)
             .arg(program)
             .arg("-query")
-            .arg(fixtures().join(query))
+            .arg(test_file("db_search").join(query))
             .arg("-db")
             .arg(&db)
             .args(["-num_threads", "1", "-outfmt", "6"])
@@ -253,14 +207,14 @@ fn a_prefetch_that_does_not_stop_refuses_a_load_that_writes_a_taxonomy_text() {
 /// title and stops; LOSAT refuses it as it refuses that title where it writes the report alone.
 #[test]
 fn psiblast_refuses_a_stopping_batch_whose_traceback_reports_a_posting_title() {
-    let dir = temp_dir("psiblast");
+    let dir = scratch("losat-prefetch-stop-title-posts-psiblast");
     let query = dir.join("chim.faa");
     std::fs::write(
         &query,
         format!(
             ">chim ldo_c+qv5\n{}{}\n",
-            letters("multidb/ldo_qc.faa"),
-            letters("tchar/tc_qv5.faa")
+            letters(&test_file("db_search/multidb/ldo_qc.faa")),
+            letters(&test_file("db_search/tchar/tc_qv5.faa"))
         ),
     )
     .unwrap();
@@ -275,7 +229,6 @@ fn psiblast_refuses_a_stopping_batch_whose_traceback_reports_a_posting_title() {
         );
         assert_eq!(output.status.code(), Some(1), "psiblast -outfmt {outfmt}");
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A database title that only a sequence without a Seq-align has (all its hits score 0 in the
@@ -289,8 +242,8 @@ fn psiblast_refuses_a_stopping_batch_whose_traceback_reports_a_posting_title() {
 fn the_title_of_a_subject_with_score_0_alone_posts_before_the_stop() {
     const G: (&str, &str) = ("GGGSSSAGGSGAAG", "AGAGAGAGGGAGGAAGGGGGGGGGTCNVQVHV");
     const K: (&str, &str) = ("KERRKKRKKKKRKNNNNN", "VKRREELRREEELRNNERRRVKKRR");
-    let dir = temp_dir("score0");
-    let rpsdb = fixtures().join("dlz/dg");
+    let dir = scratch("losat-prefetch-stop-title-posts-score0");
+    let rpsdb = test_file("db_search/dlz/dg");
     let rounds = ["-num_iterations", "2"];
     let domains = ["-rpsdb", rpsdb.to_str().unwrap()];
     for (program, (head, x1), extra) in [
@@ -306,20 +259,13 @@ fn the_title_of_a_subject_with_score_0_alone_posts_before_the_stop() {
             format!(">x0 f\nGG\n>x1 zeroQZQZP\n{x1}\n>x2 f\nGG\n"),
         )
         .unwrap();
-        let made = losat()
-            .args(["makeblastdb", "-dbtype", "prot", "-in"])
-            .arg(&input)
-            .arg("-out")
-            .arg(&db)
-            .output()
-            .unwrap();
-        assert!(made.status.success());
+        makeblastdb(&input, "prot", &db, &[]);
         let headers = dir.join("s.phr");
         let mut bytes = std::fs::read(&headers).unwrap();
         let at = bytes.windows(4).position(|at| at == b"QZQZ").unwrap();
         bytes[at + 1] = 0xe9;
         std::fs::write(&headers, bytes).unwrap();
-        let multidb = fixtures().join("multidb");
+        let multidb = test_file("db_search/multidb");
         let list = format!("{0}/lda {0}/ldp {1}", multidb.display(), db.display());
         // The formats 6 and 0 cut the lists after the traceback, 18 does not.
         for outfmt in ["6", "0", "18"] {
@@ -331,9 +277,7 @@ fn the_title_of_a_subject_with_score_0_alone_posts_before_the_stop() {
                 .args(options)
                 .output()
                 .unwrap();
-            let mut want =
-                format!("Error: (803.7) [{program}] Blast-def-line-set.E.title\n").into_bytes();
-            want.extend_from_slice(b"Bad char [0xE9] in string at byte 20\nx1 zeroQ\xe9QZP\n");
+            let mut want = title_post(program, 20, "x1 zeroQ?QZP");
             want.extend_from_slice(STOP);
             let cell = format!("{program} {extra:?} -outfmt {outfmt}");
             assert_eq!(
@@ -345,21 +289,11 @@ fn the_title_of_a_subject_with_score_0_alone_posts_before_the_stop() {
             assert_eq!(output.status.code(), Some(2), "{cell}");
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A path under `tests/db_search/tchar/`.
 fn tchar(name: &str) -> PathBuf {
-    fixtures().join("tchar").join(name)
-}
-
-/// The `-db` list of the databases `names` (paths under `tests/db_search/`).
-fn db_list(names: &[&str]) -> String {
-    names
-        .iter()
-        .map(|name| fixtures().join(name).display().to_string())
-        .collect::<Vec<_>>()
-        .join(" ")
+    test_file("db_search/tchar").join(name)
 }
 
 /// The `-outfmt` of most cells (`tchar_run`).
@@ -385,7 +319,7 @@ fn tchar_run(
         .arg(program)
         .arg("-query")
         .arg(query)
-        .args(["-db", &db_list(db), "-num_threads", "1"])
+        .args(["-db", &db_search_list(db), "-num_threads", "1"])
         .args(extra)
         .args(["-outfmt", outfmt, "-out"])
         .arg(&out)
@@ -420,7 +354,7 @@ fn check_cell(
 /// no id up, so the run has no stop, and it refuses a title of the reported sequences.
 #[test]
 fn tblastn_refuses_a_run_whose_batches_have_titles_that_post_after_a_lookup_that_stops_ncbi() {
-    let dir = temp_dir("tblastn-titles");
+    let dir = scratch("losat-prefetch-stop-title-posts-tblastn-titles");
     for (query, db) in [
         ("tc_qv5aba.faa", &["tchar/tc_fam5_n", "tchar/tc_v5_n"][..]),
         ("tc_qv5u2.faa", &["tchar/tc_u85_n", "tchar/tc_v5_n"]),
@@ -443,7 +377,6 @@ fn tblastn_refuses_a_run_whose_batches_have_titles_that_post_after_a_lookup_that
         assert!(written.is_empty() && output.stdout.is_empty(), "{query}");
         assert_eq!(output.status.code(), Some(1), "{query}");
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// The rows (`-outfmt "6 qseqid slen"`) of `multidb/mix2_qt` on `multidb/na multidb/nnp`.
@@ -461,8 +394,8 @@ const MIX: &str = "mix2_u\t1043\nP69905.2\t577\nP69905.2\t576\nP69905.2\t577\nP6
 /// `mw`: V5's w1 (`tc_v5`, parsed Seq-ids); a batch per query, or one.
 #[test]
 fn tblastn_writes_the_reports_and_the_title_posts_after_a_lookup_that_stops_ncbi() {
-    let dir = temp_dir("tblastn-no-end");
-    let mix = std::fs::read_to_string(fixtures().join("multidb/mix2_qt.faa")).unwrap();
+    let dir = scratch("losat-prefetch-stop-title-posts-tblastn-no-end");
+    let mix = std::fs::read_to_string(test_file("db_search/multidb/mix2_qt.faa")).unwrap();
     let text = std::fs::read_to_string(tchar("tc_qaba.faa")).unwrap();
     let a: String = text.split_inclusive('\n').take(2).collect();
     let w1 = std::fs::read_to_string(tchar("tc_qv5.faa")).unwrap();
@@ -478,7 +411,7 @@ fn tblastn_writes_the_reports_and_the_title_posts_after_a_lookup_that_stops_ncbi
             format!("{mix}{a}"),
             &each[..],
             fam,
-            family_a_posts(),
+            fam5_title_posts("tblastn"),
             &after,
         ),
         (
@@ -486,7 +419,7 @@ fn tblastn_writes_the_reports_and_the_title_posts_after_a_lookup_that_stops_ncbi
             format!("{mix}{a}"),
             one_batch,
             fam,
-            family_a_posts(),
+            fam5_title_posts("tblastn"),
             &after,
         ),
         (
@@ -494,7 +427,7 @@ fn tblastn_writes_the_reports_and_the_title_posts_after_a_lookup_that_stops_ncbi
             format!("{a}{mix}"),
             &each,
             fam,
-            family_a_posts(),
+            fam5_title_posts("tblastn"),
             &before,
         ),
         (
@@ -502,7 +435,7 @@ fn tblastn_writes_the_reports_and_the_title_posts_after_a_lookup_that_stops_ncbi
             format!("{mix}{w1}"),
             &each,
             v5,
-            post("tblastn"),
+            w1_title_post("tblastn"),
             &with_w1,
         ),
         (
@@ -510,7 +443,7 @@ fn tblastn_writes_the_reports_and_the_title_posts_after_a_lookup_that_stops_ncbi
             format!("{mix}{w1}"),
             one_batch,
             v5,
-            post("tblastn"),
+            w1_title_post("tblastn"),
             &with_w1,
         ),
     ] {
@@ -526,20 +459,6 @@ fn tblastn_writes_the_reports_and_the_title_posts_after_a_lookup_that_stops_ncbi
         let cell = format!("tblastn {name} {env:?}");
         check_cell(&cell, output, &posts, rows.as_bytes(), 0);
     }
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// NCBI BLAST+ 2.17.0's posts of the titles `f00 fam\xE9` to `f05 fam\xE9` of `tc_fam5`'s family
-/// A, as a batch's Seq-aligns read them in TBLASTN.
-fn family_a_posts() -> Vec<u8> {
-    let mut posts = Vec::new();
-    for oid in 0..6 {
-        posts.extend_from_slice(b"Error: (803.7) [tblastn] Blast-def-line-set.E.title\n");
-        posts.extend_from_slice(b"Bad char [0xE9] in string at byte 16\n");
-        posts.extend_from_slice(format!("f{oid:02} fam").as_bytes());
-        posts.extend_from_slice(b"\xe9\n");
-    }
-    posts
 }
 
 /// The run reaches the batch whose title reads, or whose posts before
@@ -553,10 +472,10 @@ fn family_a_posts() -> Vec<u8> {
 /// error after the reports of the batches before.
 #[test]
 fn tblastn_refuses_the_title_reads_of_a_batch_that_the_run_reaches() {
-    let dir = temp_dir("tblastn-title-refusal-reached");
+    let dir = scratch("losat-prefetch-stop-title-posts-tblastn-title-refusal-reached");
     // The lines of `file` (a path under `tests/db_search/`) after its first `skip`, `take` of them.
     let lines = |file: &str, skip: usize, take: usize| -> String {
-        std::fs::read_to_string(fixtures().join(file))
+        std::fs::read_to_string(test_file("db_search").join(file))
             .unwrap()
             .split_inclusive('\n')
             .skip(skip)
@@ -609,7 +528,6 @@ fn tblastn_refuses_the_title_reads_of_a_batch_that_the_run_reaches() {
             1,
         );
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// LOSAT's refusal of a load whose title posts, where NCBI's prefetch stops after it (review
@@ -621,15 +539,15 @@ fn tblastn_refuses_the_title_reads_of_a_batch_that_the_run_reaches() {
 /// they refuse the title of A alone.
 #[test]
 fn a_posting_load_before_ncbis_prefetch_stop_is_refused() {
-    let dir = temp_dir("stop-after-posting-load");
+    let dir = scratch("losat-prefetch-stop-title-posts-stop-after-posting-load");
     for (program, suffix, extra) in [
         ("tblastn", "faa", &[][..]),
         ("tblastx", "fna", &["-max_hsps", "1"][..]),
     ] {
         let aba = std::fs::read_to_string(tchar(&format!("tc_qaba.{suffix}"))).unwrap();
         let two: String = aba.split_inclusive('\n').take(4).collect();
-        let a = letters(&format!("tchar/tc_qaba.{suffix}"));
-        let w1 = letters(&format!("tchar/tc_qv5.{suffix}"));
+        let a = letters(&tchar(&format!("tc_qaba.{suffix}")));
+        let w1 = letters(&tchar(&format!("tc_qv5.{suffix}")));
         let query = dir.join(format!("abs.{suffix}"));
         std::fs::write(&query, format!("{two}>qas famA then w1\n{a}{w1}\n")).unwrap();
         let db = ["tchar/tc_fam5_n", "tchar/tc_v5_n"];
@@ -642,5 +560,4 @@ fn a_posting_load_before_ncbis_prefetch_stop_is_refused() {
         );
         check_cell(program, output, stderr.as_bytes(), b"", 1);
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }

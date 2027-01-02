@@ -847,69 +847,43 @@ fn deltablast_shows_a_domain_that_an_alias_range_leaves_out() {
     assert_eq!(search(Some((1, 1))), Ok(all));
 }
 
-// psiblast and deltablast write what NCBI BLAST+ 2.17.0 does: for a hit whose Seq-id another sequence of
-// the search or the query has, the title, length and letters of the one that NCBI's lookup gives.
+// psiblast and deltablast too: for a hit whose Seq-id another sequence of the search or the query
+// has, NCBI BLAST+ 2.17.0 writes the one that its lookup gives. Each hit is itself, in every format.
 #[test]
-fn psiblast_and_deltablast_write_the_record_that_ncbi_looks_up() {
-    let id = format!("gb|{SHARED}.1|");
-    let (letters, query) = (query_letters(), longer_query());
+fn psiblast_and_deltablast_write_every_hit_as_itself() {
     let domains = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/delta");
     let domains = domains.join("deltatest").display().to_string();
-    let a = row((&id, "record a"), &letters, 0..200, &letters);
-
-    // Two databases, each with a sequence of the id: both hits are the first database's.
     for (program, turned) in [
         ("psiblast", false),
         ("psiblast", true),
         ("deltablast", false),
     ] {
-        let folder = Folder::new();
-        let mut words = two_hits(program, &folder, SHARED, turned);
-        if program == "deltablast" {
-            words.extend(["-rpsdb".to_owned(), domains.clone()]);
-        }
-        let words: Vec<&str> = words.iter().map(String::as_str).collect();
-        assert_eq!(report(&words, FIELDS), a.repeat(2), "{program} {turned}");
-        let pairwise = report(&words, "0");
-        let hits: Vec<&str> = pairwise.split("\n>").skip(1).collect();
-        assert_eq!(hits.len(), 1, "{program} {turned}: {pairwise}");
-        assert!(hits[0].starts_with("KPA00001.1 record a\nLength=200\n"));
-        assert_eq!(hits[0].matches("Identities = 200/200").count(), 2);
-        // Which of the two NCBI's XML2 and JSON name depends on more: LOSAT refuses them.
-        for outfmt in ["15", "16"] {
-            let error = try_report(&words, outfmt).expect_err("refused");
-            assert!(error.contains("are not copies of one record"), "{error}");
-        }
+        let search = |folder: &Folder, id: &str| {
+            let mut words = two_hits(program, folder, id, turned);
+            if program == "deltablast" {
+                words.extend(["-rpsdb".to_owned(), domains.clone()]);
+            }
+            words
+        };
+        assert_as_with_another_id(search);
     }
-
-    // The query's id, in `-db` and in `-subject`: the hit is the query.
-    let shown = |range: std::ops::Range<usize>, aligned: &str| {
-        row((&id, "N/A"), &longer_query(), range, aligned)
-    };
-    let search =
-        |folder: &Folder, id: &str| querys_id("psiblast", "-db", "gb|KPA00001.1|", folder, id);
-    assert_eq!(table_of(search), shown(0..203, &query));
-    let search = |folder: &Folder, id: &str| two_subjects("psiblast", folder, id, SHARED);
-    assert_eq!(
-        table_of(search),
-        shown(0..200, &query) + &shown(0..203, &query)
-    );
-    // The record of the shorter id has the interval's coordinates, the other one the sequence's.
-    let search = |folder: &Folder, id: &str| {
-        let mut words = two_subjects("psiblast", folder, id, SHARED);
+    // The query's id, in `-db` and in `-subject`, and with an interval of the subjects.
+    for option in ["-db", "-subject"] {
+        assert_as_with_another_id(|folder: &Folder, id: &str| {
+            querys_id("psiblast", option, "gb|KPA00001.1|", folder, id)
+        });
+    }
+    assert_as_with_another_id(|folder: &Folder, id: &str| {
+        let mut words = querys_id("psiblast", "-subject", "gb|KPA00001.1|", folder, id);
         words.extend(["-subject_loc".to_owned(), "13-180".to_owned()]);
         words
-    };
-    assert_eq!(
-        table_of(search),
-        shown(0..168, &query[12..]) + &shown(12..180, &query[12..])
-    );
+    });
 }
 
-// deltablast's domain section shows a domain of the query's id with the query's title, length and letters,
-// and its hit list a sequence of that id too.
+// deltablast's domain section shows a domain of the query's id with its own title, length and letters,
+// and its hit list a sequence of that id too. NCBI BLAST+ 2.17.0 writes the query for both.
 #[test]
-fn deltablasts_domain_section_writes_the_record_that_ncbi_looks_up() {
+fn deltablasts_domain_section_writes_a_domain_of_the_querys_id_as_itself() {
     let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/delta");
     let domains = tests.join("deltatest").display().to_string();
     let serpin = std::fs::read_to_string(tests.join("q_serpin.faa")).expect("the query");
@@ -932,11 +906,12 @@ fn deltablasts_domain_section_writes_the_record_that_ncbi_looks_up() {
         report(&words, "6 sseqid slen sstart send nident length"),
         "gnl|CDD|29117\t364\t2\t364\t291\t363\n\
          gnl|CDD|200983\t369\t3\t366\t214\t365\n\
-         gnl|CDD|197513\t364\t1\t356\t23\t362\n\
-         gnl|CDD|197513\t364\t1\t364\t364\t364\n"
+         gnl|CDD|197513\t359\t1\t356\t177\t362\n\
+         gnl|CDD|197513\t364\t1\t364\t328\t364\n"
     );
     // The domain and the database's sequence, each in its hit list and over its alignment.
     let pairwise = report(&words, "0");
-    assert_eq!(pairwise.matches("\n>CDD:197513 the query\n").count(), 2);
-    assert!(!pairwise.contains("record d"), "{pairwise}");
+    assert_eq!(pairwise.matches("\n>CDD:197513 ").count(), 2);
+    assert!(!pairwise.contains("\n>CDD:197513 the query"), "{pairwise}");
+    assert_eq!(pairwise.matches("\n>CDD:197513 record d\n").count(), 1);
 }

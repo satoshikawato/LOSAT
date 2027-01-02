@@ -8470,7 +8470,6 @@ fn write_tblastx_alignment<W: Write>(
             )
         },
         &PlainRows,
-        hit.hit.s_idx,
     )
 }
 
@@ -9678,7 +9677,6 @@ fn write_tblastn_alignment<W: Write>(
             )
         },
         &PlainRows,
-        hit.hit.s_idx,
     )
 }
 
@@ -10400,7 +10398,6 @@ fn write_blastx_alignment(
             )
         },
         &PlainRows,
-        hit.hit.s_idx,
     )
 }
 

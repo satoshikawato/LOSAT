@@ -2728,7 +2728,10 @@ fn alias_files_that_name_each_other_by_other_spellings_end_every_walk() {
     use super::super::SearchPath;
     use super::{database_lookup_files, list_volume_paths, LocalCopy};
     const RECURSIVE: &str = "Illegal configuration: DB alias files are mutually recursive.";
-    let dir = crate::utils::test_dir::TempDir::unique("alias-ring");
+    let made = crate::utils::test_dir::TempDir::unique("alias-ring");
+    // Behind no symbolic link, so that a file's first spelling is its only one (macOS's temporary
+    // directory is under a link, and the lists hold the name as given and as the reader gives it).
+    let dir = crate::utils::test_dir::ncbi_dir(&made);
     std::fs::create_dir_all(dir.join("sub")).unwrap();
     std::fs::create_dir_all(dir.join("away")).unwrap();
     let write = |name: &str, dblist: &str| {

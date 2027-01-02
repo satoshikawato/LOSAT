@@ -1747,11 +1747,20 @@ pub(super) fn run_in(
 
 /// A report's writer that the caller gave (`run`): its failure is marked
 /// (`error::CallersWriteFailure`), so that the call's error has the exit status of a failed write.
+/// A write that takes nothing is such a failure already here (`write_all`'s `WriteZero`): the
+/// engine's writers around this one (`alone::CountingWriter`) would make the error themselves,
+/// without the mark.
 struct CallersWriter<'a>(&'a mut (dyn Write + Send));
 
 impl Write for CallersWriter<'_> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.write(bytes).map_err(CallersWriteFailure::of)
+        match self.0.write(bytes) {
+            Ok(0) if !bytes.is_empty() => Err(CallersWriteFailure::of(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                "failed to write whole buffer",
+            ))),
+            written => written.map_err(CallersWriteFailure::of),
+        }
     }
 
     fn write_all(&mut self, bytes: &[u8]) -> std::io::Result<()> {

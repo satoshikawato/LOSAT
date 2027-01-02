@@ -321,7 +321,8 @@ fn an_error_of_a_strategys_sequences_comes_after_the_imports_warnings() {
         let search = validate(Program::Blastn, argv).unwrap();
         match search.read_strategy(&strategy) {
             Err(Error::Input(message)) => {
-                // `CATCH_ALL`'s end of an exception that is not BLAST's own (`CSeqVectorException`).
+                // The command line's status; NCBI BLAST+ 2.17.0 ends with 3 on this strategy
+                // (docs/manual/src/refusals.md, "Incompatible sequence codings").
                 assert_eq!(message.exit_status(), 255, "{message:?}");
                 String::from_utf8(message.into()).unwrap()
             }

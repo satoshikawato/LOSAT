@@ -279,7 +279,7 @@ impl Error {
 
 // No NCBI counterpart: the writers of the library's callers.
 /// The failed write or flush of a report's writer that the caller gave (`run`): the writer's error,
-/// whose kind and text it keeps.
+/// whose kind, text and causes it keeps.
 #[derive(Debug)]
 pub(crate) struct CallersWriteFailure(std::io::Error);
 
@@ -310,7 +310,11 @@ impl fmt::Display for CallersWriteFailure {
     }
 }
 
-impl std::error::Error for CallersWriteFailure {}
+impl std::error::Error for CallersWriteFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.0.source()
+    }
+}
 
 /// The bytes of `error` in anyhow's alternate form (the error and its causes joined by `: `), with
 /// the bytes of each `cli::NativeError` and `NcbiException` of the chain, the text the command

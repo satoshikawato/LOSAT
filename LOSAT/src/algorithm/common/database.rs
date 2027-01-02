@@ -11876,7 +11876,7 @@ pub(crate) fn subject_read_texts<'s>(
 /// - When `ends_on_throw` is true (`AfterThrow::EndsReport` / `EndsRun`), truncates immediately
 ///   after the first key whose lookup throws in the query's report (`ScopeLoads::stops_report` of
 ///   `loads`, the query's report's loads, `HitLoads::in_report`, where the call is of several
-///   batches: BLASTP's; else the call's record, `HitLoads::merged`), so subjects after a throwing
+///   batches: PSI-BLAST's and DELTA-BLAST's; else the call's record, `HitLoads::merged`), so subjects after a throwing
 ///   `Hit` in that query do not perform phantom taxonomy/slot loads even if a later query reaches
 ///   them.
 pub(crate) fn one_by_one_query_reads<P>(

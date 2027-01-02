@@ -11,8 +11,7 @@
 //! what it cannot write as NCBI does.
 //!
 //! This module is a child of `blast_engine` for the private items of that file it reads
-//! (`BlastpReport`, `BlastpReports`, `BlastpRanges`, `blastp_pairwise_view_of`,
-//! `blastp_seq_aligns`) and its sibling modules `database`,
+//! (`BlastpReport`, `BlastpReports`, `BlastpRanges`, `blastp_seq_aligns`) and its sibling modules `database`,
 //! `psi_round` and `pssm_hooks`.
 //!
 //! Before the rows of the reports, `run_call` calls the functions after those three, also once
@@ -2200,7 +2199,7 @@ pub(super) fn prefetch_reported_subjects(
     // throw that ends the report or the run reads none (`one_by_one_query_reads`; rows that read
     // a subject only for its identities read none of a query whose HSPs have none, and XML, XML2
     // and JSON read adjacent copies that join a `Hit` once), and those that its writer reads, in
-    // its order: outfmt 0 to 4 (`blastp_pairwise_view_of`), which place the texts where they read
+    // its order: outfmt 0 to 4 (`ReportPrep::pairwise_reading_of`), which place the texts where they read
     // each subject, as NCBI's `PrintOneResultSet` sorts the hits by `-sorthits` and writes the
     // description lines before the alignments in all five (blast_format.cpp:1523-1541;
     // `QueryGroup::read_order`, `PairwiseReads::subjects`), the other formats in their rows'

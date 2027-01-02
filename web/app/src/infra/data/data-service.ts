@@ -139,7 +139,11 @@ interface Turn {
   asked: boolean;
   /** Whether it has begun. */
   begun: boolean;
+  /** Ends an early check that runs with GAVE_WAY: it waits again, and begins anew in its next turn. */
+  giveWay?: () => void;
 }
+/** Why an early check ended that another source's check, asked for, did not wait for. */
+const GAVE_WAY = new Error('the check gave way to one that was asked for');
 
 /** The check of a whole source that begins with its scan (indexSource), until checkInput takes it. */
 interface EarlyCheck {
@@ -285,9 +289,9 @@ export class DataService implements DataGateway {
   private readonly checkPieceBytes: number;
   private readonly maxInputBytes: number;
   /** The checks of inputs larger than one window that wait for the one that runs (`inTurn`), in the order in which they came. */
-  private readonly largeWaiting: Array<{ readonly turn: Turn; readonly begin: () => Promise<unknown> }> = [];
-  /** Whether one of them runs. */
-  private largeRuns = false;
+  private readonly largeWaiting: Array<{ readonly turn: Turn; readonly begin: () => Promise<void> }> = [];
+  /** The one that runs. */
+  private largeRuns: Turn | undefined;
   /** The checks that run, with the revisions that each reads: `dropSource` ends those of its source. */
   private readonly checks = new Set<{ readonly revisions: readonly DatasetRevision[]; readonly stop: AbortController }>();
   private cleanup: CleanupState = { state: 'pending' };
@@ -514,7 +518,7 @@ export class DataService implements DataGateway {
    *
    * Inputs larger than one window (`checkPieceBytes`) are checked one after another: the engine's memory of a check is about its
    * input, and two large inputs given together would fill both at the same time (line WPUB-BIGFA, 2026-12-26). A smaller input,
-   * such as a query typed meanwhile, waits for none. Those asked for here go before the early checks that wait. What the sizes
+   * such as a query typed meanwhile, waits for none. Those asked for here wait for no early check. What the sizes
    * refuse is refused at once; a source dropped while its check waits is let go, and never read, and one dropped during its
    * check ends the check.
    *
@@ -570,7 +574,15 @@ export class DataService implements DataGateway {
     const turn: Turn = { asked: false, begun: false };
     const check = async () => {
       stop.signal.throwIfAborted();
-      return this.checkRanges(reader, this.wholeSource(sourceId), stop.signal);
+      const run = new AbortController();
+      const end = () => run.abort(stop.signal.reason);
+      stop.signal.addEventListener('abort', end);
+      turn.giveWay = () => run.abort(GAVE_WAY);
+      try {
+        return await this.checkRanges(reader, this.wholeSource(sourceId), run.signal);
+      } finally {
+        stop.signal.removeEventListener('abort', end);
+      }
     };
     const early: EarlyCheck = { reader, turn, stop, verdict: withinMemory(() => this.inTurn(size, turn, check)) };
     this.earlyChecks.set(sourceId, early);
@@ -610,6 +622,7 @@ export class DataService implements DataGateway {
     const running = { revisions: [revision], stop };
     this.checks.add(running);
     turn.asked = true;
+    this.nextLargeCheck();
     try {
       if (turn.begun) await readRest(this.wholeSource(revision.sourceId), 0, stop.signal);
       return await verdict;
@@ -629,35 +642,44 @@ export class DataService implements DataGateway {
 
   /**
    * Runs `check`, the check of an input of `bytes`: at once if it is no larger than one window, else once the large one that runs
-   * has ended, well or not, and before the early checks that wait if it was asked for. A closure that waits holds no source.
+   * has ended, well or not. One that was asked for waits for no early check: one that runs gives way to it. So the early check of
+   * a large source never makes another source wait. A closure that waits holds no source.
    */
   private async inTurn(bytes: number, turn: Turn, check: () => Promise<InputVerdict>): Promise<InputVerdict> {
     if (bytes <= this.checkPieceBytes) {
       turn.begun = true;
       return check();
     }
-    return new Promise((resolve) => {
-      const begin = () => {
-        const checked = check();
-        resolve(checked);
-        return checked;
+    return new Promise((resolve, reject) => {
+      const begin = async () => {
+        try {
+          resolve(await check());
+        } catch (error) {
+          if (error !== GAVE_WAY) return reject(error as Error);
+          turn.begun = false;
+          this.largeWaiting.unshift({ turn, begin });
+        }
       };
       this.largeWaiting.push({ turn, begin });
       this.nextLargeCheck();
     });
   }
 
+  /** Begins the next check that waits, unless one runs; has an early one that runs give way to one that was asked for. */
   private nextLargeCheck(): void {
-    if (this.largeRuns) return;
     const asked = this.largeWaiting.findIndex(({ turn }) => turn.asked);
+    if (this.largeRuns !== undefined) {
+      if (asked >= 0 && !this.largeRuns.asked) this.largeRuns.giveWay?.();
+      return;
+    }
     const [next] = this.largeWaiting.splice(Math.max(0, asked), 1);
     if (next === undefined) return;
-    this.largeRuns = next.turn.begun = true;
-    const ended = () => {
-      this.largeRuns = false;
+    this.largeRuns = next.turn;
+    next.turn.begun = true;
+    void next.begin().then(() => {
+      this.largeRuns = undefined;
       this.nextLargeCheck();
-    };
-    next.begin().then(ended, ended);
+    });
   }
 
   async indexInput(reader: FastaReader, bytes: Blob): Promise<InputIndex> {

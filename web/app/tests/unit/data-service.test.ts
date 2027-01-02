@@ -2135,7 +2135,7 @@ describe('DataService checkInput: the run input read from its sources, a window 
     end('a');
     await expect(a).resolves.toEqual({ ok: true, records: 1 });
     // Nothing of it is left where a check waits, runs or is kept for checkInput.
-    expect(data).toMatchObject({ largeWaiting: [], largeRuns: false, checks: new Set(), earlyChecks: new Map() });
+    expect(data).toMatchObject({ largeWaiting: [], largeRuns: undefined, checks: new Set(), earlyChecks: new Map() });
   });
   describe('the check of a whole source that begins with its scan', () => {
     const TWO = '>a\nACGT\n>b\nGG\n';
@@ -2177,7 +2177,7 @@ describe('DataService checkInput: the run input read from its sources, a window 
         await until(() => scans.length === before + 1 && checks.length === begun);
         return { sourceId, indexed, stop, scanned: scans[before]!, check: checks[begun - 1]! };
       };
-      const nothingLeft = () => expect(data).toMatchObject({ largeWaiting: [], largeRuns: false, checks: new Set(), earlyChecks: new Map() });
+      const nothingLeft = () => expect(data).toMatchObject({ largeWaiting: [], largeRuns: undefined, checks: new Set(), earlyChecks: new Map() });
       return { data, log, scans, checks, add, index, nothingLeft };
     }
     const VERDICT = { ok: true, records: 1 };
@@ -2287,28 +2287,68 @@ describe('DataService checkInput: the run input read from its sources, a window 
       nothingLeft();
     });
 
-    it('takes its turn among the large inputs, after those that checkInput asked for', async () => {
+    it('takes its turn among the large inputs, and gives way to one that checkInput asked for', async () => {
       const { data, log, checks, index, nothingLeft } = beside();
       const a = await index('>a\nACGT\n');
       const b = await index('>b\nACGT\n', 1);
       const c = await index('>c\nACGT\n', 1);
       const d = await index('>d\nACGT\n', 1);
-      c.scanned();
-      const verdict = data.checkInput(NUCLEOTIDE, [(await c.indexed).revisionId]);
       await data.dropSource(d.sourceId);
       // The check of b's first scan is not made in its turn: that of its second is.
       data.indexSource(b.sourceId, NUCLEOTIDE).catch(() => undefined);
       await settle();
       expect(log).toEqual(['a begins']);
-      a.check.end();
+      c.scanned();
+      const ofC = data.checkInput(NUCLEOTIDE, [(await c.indexed).revisionId]);
       await until(() => checks.length === 2);
+      expect(a.check.stop.aborted).toBe(true);
+      // One that was asked for too waits for it.
+      a.scanned();
+      const ofA = data.checkInput(NUCLEOTIDE, [(await a.indexed).revisionId]);
+      await settle();
+      expect(log).toEqual(['a begins', 'a ends', 'c begins']);
       checks[1]!.end();
-      await expect(verdict).resolves.toEqual(VERDICT);
+      await expect(ofC).resolves.toEqual(VERDICT);
       await until(() => checks.length === 3);
       checks[2]!.end();
+      await expect(ofA).resolves.toEqual(VERDICT);
+      await until(() => checks.length === 4);
+      checks[3]!.end();
       await settle();
-      expect(log).toEqual(['a begins', 'a ends', 'c begins', 'c ends', 'b begins', 'b ends']);
-      for (const { sourceId } of [a, b]) await data.dropSource(sourceId);
+      expect(log).toEqual(['a begins', 'a ends', 'c begins', 'c ends', 'a begins', 'a ends', 'b begins', 'b ends']);
+      await data.dropSource(b.sourceId);
+      nothingLeft();
+    });
+
+    it('is not stopped for another source once checkInput has taken it, and begins again where nobody has', async () => {
+      const { data, log, checks, index, nothingLeft } = beside();
+      const a = await index('>a\nACGT\n');
+      const b = await index('>b\nACGT\n', 1);
+      a.scanned();
+      const ofA = data.checkInput(NUCLEOTIDE, [(await a.indexed).revisionId]);
+      b.scanned();
+      const ofB = data.checkInput(NUCLEOTIDE, [(await b.indexed).revisionId]);
+      await settle();
+      expect(a.check.stop.aborted).toBe(false);
+      a.check.end();
+      await expect(ofA).resolves.toEqual(VERDICT);
+      await until(() => checks.length === 2);
+      checks[1]!.end();
+      await expect(ofB).resolves.toEqual(VERDICT);
+
+      const c = await index('>c\nACGT\n');
+      const d = await index('>d\nACGT\n', 3);
+      d.scanned();
+      const ofD = data.checkInput(NUCLEOTIDE, [(await d.indexed).revisionId]);
+      await until(() => checks.length === 4);
+      checks[3]!.end();
+      await expect(ofD).resolves.toEqual(VERDICT);
+      // c's begins again while its scan goes on, and ends with its source.
+      await until(() => checks.length === 5);
+      await data.dropSource(c.sourceId);
+      await settle();
+      expect(checks[4]!.stop.aborted).toBe(true);
+      expect(log.slice(4)).toEqual(['c begins', 'c ends', 'd begins', 'd ends', 'c begins', 'c ends']);
       nothingLeft();
     });
 

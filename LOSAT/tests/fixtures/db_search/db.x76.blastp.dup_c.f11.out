@@ -64,8 +64,7 @@ MRWEYFTAICSWIFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW"
         {
           id {
             genbank {
-              accession "KCDUP01",
-              version 1
+              accession "KCDUP01"
             }
           },
           descr {
@@ -74,18 +73,19 @@ MRWEYFTAICSWIFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW"
               data {
                 {
                   label str "DefLine",
-                  data str ">gb|KCDUP01.1| dup first"
+                  data str ">gb|KCDUP01| dup second"
                 }
               }
             },
-            title "dup first"
+            title "dup second"
           },
           inst {
             repr raw,
             mol aa,
-            length 120,
-            seq-data ncbieaa "IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYE
-MRWEYFTAICSWIFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW"
+            length 200,
+            seq-data ncbieaa "QFSPMAFKTTLWDPVSGESIAFAVCDNNGDDNKVESTYDFERATQLHQ
+IWSNNTPHAFQMCQSLNRKITGTSVPGRHLDPGAIGRIIGRRDSGDSQEGDNPDSEDHRVATSHNRREESTCIPPRGQ
+DNLPPTQFWCKRPKTAIYVMFQELDEYSSMDLQNQSRIEFFSRFKKPKGNMIDIWTIDSVTQVVKILLTKQRTE"
           }
         },
         {
@@ -98,19 +98,19 @@ MRWEYFTAICSWIFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW"
               data {
                 {
                   label str "DefLine",
-                  data str ">lcl|kcdz9 q finds S3 (no duplicate)"
+                  data str ">lcl|kcdz9 filler"
                 }
               }
             },
-            title "q finds S3 (no duplicate)"
+            title "filler"
           },
           inst {
             repr raw,
             mol aa,
-            length 160,
-            seq-data ncbieaa "IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYE
-MRWEYFTAICSWIFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAWDTGTSG
-QDIKAPEDFTWIPACHKDGPMIWWRDSIDLTPDL"
+            length 200,
+            seq-data ncbieaa "YMKCTWHLCNMHKINPPFKTWVDYTKAPYNQKYRHVMVVWLPMTGVRC
+ISWVIFTETVGRADVHTHESQSERDQMIAQGRPQAEHHWRLEYALWKYDCRLRGITSPCSPLPYYPQDGCMDWEMTQW
+WYTINTDKWFNTGLPCCKSTDWREDMHKWTNKDTHECTSKKMLCGRRQTKGDMRFAWPLCRFFTEDCAGRLMCQ"
           }
         }
       },

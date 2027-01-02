@@ -308,8 +308,10 @@ pub struct Batches<'a> {
 /// so the records of the batches, one after the other, are those of `run_collect` with a tabular
 /// format: the same HSPs, statistics, search messages and diagnostics, except that a later call
 /// does not see the queries of the calls before, so it refuses a `-subject` record found as one of
-/// them (`-parse_deflines`, line RG-XT item X7-6; not in BLASTN, BLASTX and TBLASTX, which show every
-/// record as itself).
+/// them (`-parse_deflines`, line RG-XT item X7-6; not in BLASTN, BLASTP, BLASTX and TBLASTX, whose
+/// hits are their own records). Nor does it see, in PSIBLAST and TBLASTN, which database sequences
+/// those calls loaded: where two sequences of the database share an id, a later batch can have
+/// other HSPs or fail.
 ///
 /// A caller reports progress between batches (`Batch::query_indices`), and stops the search by not
 /// asking for the next batch. A batch that fails gives its error (`Error::Search`) and ends the
@@ -634,12 +636,12 @@ impl Batches<'_> {
     /// - `Batch::diagnostics` has that report's messages too: the warning of a taxonomy name
     ///   without a taxonomy database (`taxdb`), for example, or NCBI's messages about a title with
     ///   a character that is not printable, for each row that reads the definition line.
-    /// - The command line searches all queries in one run, a batch only its own. In a batch after
-    ///   the first, a value can differ where a database sequence has the generated id of a query
-    ///   (`Query_2`) or the id of another sequence (not in BLASTN, BLASTX, RPSTBLASTN and TBLASTX,
-    ///   which show every record as itself). Outside these four programs, `qcovs` and `qcovus` can be
-    ///   refused for a query that finds two sequences with matching ids, where only a later batch
-    ///   shows that they are copies of one record.
+    /// - The command line searches all queries in one run, a batch only its own. So, outside
+    ///   `blastn`, `blastp`, `blastx`, `rpsblast`, `rpstblastn` and `tblastx`, a value in a batch
+    ///   after the first can differ where a database sequence has the generated id of a query
+    ///   (`Query_2`) or the id of another sequence, and `qcovs` and `qcovus` can be refused for a
+    ///   query that finds two sequences with matching ids, where only a later batch shows that they
+    ///   are copies of one record.
     /// - Two inputs that only a caller can make fail a batch: a taxonomy database whose super
     ///   kingdom holds a tab, where two columns may show it, and a query record with a tab in its id
     ///   beside a database title with a character that is not printable, where a column shows the id
@@ -831,9 +833,12 @@ impl Batches<'_> {
             None if !scope_repeats.is_empty() => Some(BatchScope::Repeats(scope_repeats)),
             None => None,
         };
+        // A size of 0, which reads no record (`next_range`), is the program's to read: it fails as
+        // its run does.
+        let one_query_batch = self.sizes.current() != 0;
         match &mut command {
             Commands::Blastn(args) => {
-                args.one_query_batch = true;
+                args.one_query_batch = one_query_batch;
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
             }
@@ -847,7 +852,7 @@ impl Batches<'_> {
                 args.batch_scope = batch_scope;
             }
             Commands::Tblastx(args) => {
-                args.one_query_batch = true;
+                args.one_query_batch = one_query_batch;
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
             }

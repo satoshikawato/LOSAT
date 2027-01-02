@@ -6057,7 +6057,7 @@ fn pdb_str_key(pdb: &PdbSeqId) -> Vec<u8> {
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3552-3615
 struct PdbIndex<'a> {
-    stored: FxHashMap<Vec<u8>, Vec<(u32, Option<Date>, &'a ParsedSeqId)>>,
+    stored: FxHashMap<Vec<u8>, Vec<(u32, Option<Box<Date>>, &'a ParsedSeqId)>>,
     dated: FxHashMap<Vec<u8>, Vec<u32>>,
 }
 

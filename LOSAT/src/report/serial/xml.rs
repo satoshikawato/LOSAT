@@ -39,7 +39,9 @@
 //! member is one line, `<T_m>value</T_m>`.
 
 use super::asn_text::itoa_i64;
-use super::encoder::{drop_front, Encoder, Replaced, ReplacedChar, SerialError, StreamPosition};
+use super::encoder::{
+    drop_front, octets_part_end, Encoder, Replaced, ReplacedChar, SerialError, StreamPosition,
+};
 use super::real::write_xml_double;
 use crate::ncbi_exception::NcbiException;
 use crate::ncbi_str::utf8::{decode_to_ascii, Utf8Error};
@@ -1213,19 +1215,21 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
 
     /// `WriteBytes` of the object mode: the bytes as upper-case hex digits, unwrapped
     /// (`WriteBytes`, objostrxml.cpp:1702-1709); the other pieces write no OCTET STRING.
-    fn octets(&mut self, value: &[u8]) {
+    fn octets_part(&mut self, value: &[u8], at: usize) -> usize {
         if !OBJECT {
             self.fail(SerialError::OctetString);
-            return;
+            return value.len();
         }
         if OBJECT && self.pending_elem {
             self.open_element();
         }
-        self.out.reserve(2 * value.len());
-        for &byte in value {
+        let end = octets_part_end(value.len(), at);
+        self.out.reserve(2 * (end - at));
+        for &byte in &value[at..end] {
             self.out.push(b"0123456789ABCDEF"[usize::from(byte >> 4)]);
             self.out.push(b"0123456789ABCDEF"[usize::from(byte & 0xf)]);
         }
+        end
     }
 
     /// `WriteDouble`: `WriteDouble2` of `data` with `DBL_DIG`, `NStr::DoubleToStringPosix` of

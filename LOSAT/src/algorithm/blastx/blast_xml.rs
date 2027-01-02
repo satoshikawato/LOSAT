@@ -18,31 +18,30 @@
 //! (`report::blast_xml2`), take the same path
 //! with another writer: `write_blastx_xml` is generic over `StructuredXml`, and the run keeps
 //! one `Xml2Writer` across the query batches (`xml2_writer`), as it passes `queries_before` to
-//! outfmt 5's. Its document start is written with the prolog, before the first batch.
+//! outfmt 5's. Its document start is made with the prolog, before the first batch, and waits in
+//! NCBI's buffer of the stream (`NcbiOstream::begin`).
 //!
-//! Every refusal (`XmlRefusal`: a title NCBI's definition line generator reads past the end of,
-//! `names::Refusal`, where NCBI crashes) comes before the first byte of the document, though the
-//! query file is read batch by batch:
+//! LOSAT's refusals (`refuses_report`) come after the output of the batches before, as BLASTN's
+//! (`blastn::blast_xml`):
+//! - a title that NCBI's definition line generator reads past the end of (`XmlRefusal`,
+//!   `names::Refusal`), where NCBI crashes: with outfmt 13 to 16 where NCBI makes the report, after
+//!   the reports before it, with outfmt 5 before the batch's reports;
+//! - the database counts where NCBI's sums overflow (`ReportSumRefusal`): before the run's first
+//!   report;
+//! - a damaged record of the taxonomy database that a hit needs (`TaxonomyRefusal`), and a hit of a
+//!   database with parsed Seq-ids whose stored Seq-id has a byte outside ' ' to '~'
+//!   (`ParsedRefusal`), where NCBI goes on: before the first report of the batch, so without a side
+//!   file of outfmt 13 and 14.
 //!
-//! - `prescan_queries` reads the query file once more before the search (only with outfmt 5,
-//!   13 to 16) and refuses the first query whose title the writer would refuse;
-//! - when some `-subject` title would be refused if its subject had a hit
-//!   (`subjects_may_be_refused`), or some query's message would be (a title that is refused only
-//!   in the message of a query NCBI did not search), or (with `-db`) the taxonomy database is
-//!   on the search path and the lookup of the taxid of some sequence of the database would be
-//!   refused (a damaged record, which outfmt 5 reads
-//!   in each batch's prefetch, `ReportedSubjects::batch_prefetch`: checked once before the
-//!   first byte, `taxdb_may_refuse`, with the names for XML2 and JSON only), so that a later
-//!   batch could refuse it,
-//!   the run holds the document in memory (`HeldOutput`; with outfmt 13 and 14 the side files'
-//!   bytes too, `HeldSideFiles`) and writes it at the epilog; a refusal found while the batches
-//!   are reported drops it, with nothing written (an empty master file, no side file).
+//! What the run writes goes to its output as NCBI writes it: no document is held in memory.
+//!
+//! The query file is read once more before the search (`prescan_queries`, only with outfmt 5 and
+//! 13 to 16) for what the reports of a batch take from the batches after it: whether the run stops
+//! at a later batch, so that NCBI never makes the `-subject` report that it holds back
+//! (`QueryScan::stops_after`), and under `-parse_deflines` the scopes of the queries.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
-use std::io::{self, Write};
-use std::rc::Rc;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::io::Write;
 
 use anyhow::{ensure, Context, Result};
 
@@ -68,9 +67,8 @@ use crate::report::blast_xml::{
     filter, hit_ranges, written_queries, BlastXmlWriter, QueryMask, StructuredXml, XmlHit, XmlHsp,
     XmlQuery, XmlRun, XmlStats, REFERENCE_GAPPED_BLAST,
 };
-use crate::report::blast_xml2::framing::side_file_open_error;
 use crate::report::blast_xml2::{
-    RunSideFiles, SideFiles, Xml2Document, Xml2Kind, Xml2Run, Xml2Target, Xml2Writer,
+    RunSideFiles, Xml2Document, Xml2Kind, Xml2Run, Xml2Target, Xml2Writer,
 };
 use crate::report::serial::seqalign::{
     read_num_ident, row_range_exception, seqalign_evalue, std_seg_lengths_not_accurate,
@@ -79,7 +77,7 @@ use crate::report::serial::seqalign::{
 /// LOSAT's refusal of a title that NCBI crashes on (`names::Refusal`; not an error of NCBI's
 /// engine: the run ends with exit status 1 and the message, `native::report_error` passes it
 /// on).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct XmlRefusal(String);
 
 impl std::fmt::Display for XmlRefusal {
@@ -92,10 +90,9 @@ impl std::error::Error for XmlRefusal {}
 
 impl XmlRefusal {
     /// The error of the taxonomy lookups of outfmt 15 and 16 (`ReportedSubjects::for_batch`): a
-    /// [`TaxonomyRefusal`] becomes a refusal that carries its message (it drops what the run
-    /// holds), but one where NCBI crashes (`TaxonomyRefusal::fails_its_batch`); any other error,
-    /// such as a header or taxonomy file that cannot be read, is returned as it is, so that the
-    /// run writes what it holds, as NCBI writes what it has before a reader error.
+    /// [`TaxonomyRefusal`] becomes a refusal that carries its message, but one where NCBI crashes
+    /// (`TaxonomyRefusal::fails_its_batch`); any other error, such as a header or taxonomy file
+    /// that cannot be read, is returned as it is.
     pub(super) fn of_taxonomy(error: anyhow::Error) -> anyhow::Error {
         if error.is::<TaxonomyRefusal>() && !TaxonomyRefusal::fails_its_batch(&error) {
             XmlRefusal(format!("{error:#}")).into()
@@ -105,20 +102,36 @@ impl XmlRefusal {
     }
 }
 
-/// Whether `error` is one of LOSAT's refusals for which a run that holds its BLAST XML, XML2 or
-/// JSON document drops what it holds, so that the refusal follows no byte: a title NCBI crashes
-/// on (`XmlRefusal`), the database counts of the reports that NCBI's sums overflow
-/// (`ReportSumRefusal`), a reported database sequence with parsed Seq-ids
+/// Whether `error` is one of LOSAT's refusals of a report of BLAST XML or of an XML2 or JSON
+/// document: a title NCBI crashes on (`XmlRefusal`), the database counts of the reports that
+/// NCBI's sums overflow (`ReportSumRefusal`), a reported database sequence with parsed Seq-ids
 /// (`ParsedRefusal`), or a taxonomy database name or record (`TaxonomyRefusal`), but a lookup
-/// where NCBI crashes, which fails its batch after the reports of the batches before
-/// (`TaxonomyRefusal::fails_its_batch`, line DBID rf-1). After any other error the run writes
-/// what it holds, the bytes of the batches before it, as the run without a hold does (the
-/// command line's `HeldOutput`; a library call's `HeldFormats`).
-pub(super) fn drops_held_document(error: &anyhow::Error) -> bool {
+/// where NCBI crashes, which fails its batch as an error of NCBI's does
+/// (`TaxonomyRefusal::fails_its_batch`, line DBID rf-1). A run that ends with one of them loses
+/// what waits in NCBI's buffer of the stream, as in a crash: before the first report the start of an
+/// XML2 or JSON document, which stands only where something flushed it (on standard output a
+/// warning before, the read of a query from standard input, a terminal). After any other error the
+/// start stands, as NCBI's exit flushes it.
+fn refuses_report(error: &anyhow::Error) -> bool {
     error.is::<XmlRefusal>()
         || error.is::<crate::algorithm::common::database::ReportSumRefusal>()
         || error.is::<crate::algorithm::common::database::ParsedRefusal>()
         || (error.is::<TaxonomyRefusal>() && !TaxonomyRefusal::fails_its_batch(error))
+}
+
+/// The run of the format of `writer` ends with `error`: after a refusal of a report
+/// (`refuses_report`) a start of its document that still waits is lost, after any other error it
+/// stands. `None`: the format's run alone follows a library call's shared search
+/// (`FormatRefusal::ends_alone`) and makes the start again.
+pub(super) fn end_start(
+    writer: &mut crate::cli::NcbiOstream<'_>,
+    error: Option<&anyhow::Error>,
+) -> std::io::Result<()> {
+    if error.is_some_and(|error| !refuses_report(error)) {
+        return writer.release();
+    }
+    writer.lose_start();
+    Ok(())
 }
 
 /// `refusal` of `what`, naming `program` (the running application's, `Program::name`).
@@ -331,776 +344,6 @@ fn xml_rows(
 /// 14 (`RunSideFiles`) of the run.
 pub(super) type RunXml2 = Xml2Writer<RunSideFiles>;
 
-/// The output of a run with outfmt 5, 13, 14, 15 or 16: it passes the bytes on, or, once `hold`
-/// is called, keeps them in memory until `release` (the epilog), so that a refusal found while
-/// the batches are reported leaves nothing written. A run that ends with any other error writes
-/// what it held (the bytes of the batches before it, as the run without a hold does); `discard`
-/// is for the refusal alone.
-///
-/// Outfmt 13 and 14 write their reports to side files: `side` is the hold of those files, which
-/// follows this output's `hold`, `discard` and `release` (the master file is this output).
-#[derive(Clone)]
-pub(super) struct HeldOutput(Rc<RefCell<HeldState>>);
-
-// No NCBI counterpart: NCBI writes BLAST XML, XML2 and JSON reports directly to its stream,
-// while LOSAT's `HeldOutput` buffers them until refusal checks finish and replays each batch's
-// strategy `Posts` at the held byte offset.
-/// One diagnostics step held while `HeldOutput` buffers a BLAST XML, XML2 or JSON document:
-/// plain text written through `HeldStderr`, or a batch's search strategy `Posts` (`BatchTake`)
-/// released at that exact byte offset of the report so strategy writes and `803.7` posts
-/// interleave with the report in NCBI's order.
-enum HeldDiag {
-    Text(Vec<u8>),
-    Posts(crate::report::diag_log::Posts),
-}
-
-struct HeldState {
-    inner: Box<dyn Write>,
-    holding: bool,
-    held: Vec<u8>,
-    discarded: bool,
-    side: Option<HeldSideFiles>,
-    /// The run's standard error (`HeldOutput::stderr`), and what the run writes there while the
-    /// output is held: each item with the length of the held output before it (`HeldDiag`).
-    stderr: Option<(Box<dyn Write>, Vec<(usize, HeldDiag)>)>,
-    /// The command line's report stream behind `inner` (`HeldOutput::with_report`), which takes
-    /// NCBI's regions and flushes (`ostream::ReportWrite`).
-    report: Option<crate::report::ostream::ReportHandle>,
-    /// While the output is held, in the order they were made: the end of each insertion (each
-    /// write, one of NCBI's), the regions and flushes that the formatter declared to the report's
-    /// stream (`ostream::Cut`), at the held output's length then, and the index in the texts
-    /// before which each comes.
-    events: Vec<(usize, usize, crate::report::ostream::Cut)>,
-}
-
-impl HeldState {
-    /// Writes the held output with the texts written to standard error while it was held, each
-    /// after the output before it (NCBI's `cerr` flushes `cout` first), and empties both: each of
-    /// the held insertions by itself, with the regions and flushes declared between them, in the
-    /// order they were made with the texts (`ostream::CutCursor::write_until`), so that the
-    /// report's stream fails where NCBI's does. Where NCBI's formatter catches a failed insertion
-    /// (`ostream::is_caught_report_write_failure`: an `Iteration` of BLAST XML, whose post the
-    /// stream made), the rest of that region is not written, nor the texts of its reads (NCBI
-    /// makes no later `Hit`), as the cursor skips it; after an exception that ends the run,
-    /// nothing more.
-    fn write_held(&mut self) -> std::io::Result<()> {
-        use crate::report::ostream::{is_caught_report_write_failure, Cuts};
-        let held = std::mem::take(&mut self.held);
-        let texts = self
-            .stderr
-            .as_mut()
-            .map(|(_, texts)| std::mem::take(texts))
-            .unwrap_or_default();
-        let events = std::mem::take(&mut self.events);
-        let mut cuts = Cuts::default();
-        cuts.reserve(events.len());
-        // By event: the number of texts written before it.
-        let mut befores = Vec::with_capacity(events.len());
-        for (at, before, cut) in events {
-            cuts.push(at, cut);
-            befores.push(before);
-        }
-        let HeldState {
-            inner,
-            stderr,
-            report,
-            ..
-        } = self;
-        let mut target = HeldTarget {
-            inner: &mut **inner,
-            report: report.as_ref(),
-        };
-        let mut cursor = cuts.cursor();
-        // A failure that NCBI's formatter catches ended its region (the cursor skips the rest).
-        let caught = |written: std::io::Result<()>| match written {
-            Err(error) if is_caught_report_write_failure(&error) => Ok(()),
-            written => written,
-        };
-        let mut written = 0;
-        for (k, (at, item)) in texts.into_iter().enumerate() {
-            let cuts_end = befores.partition_point(|&before| before <= k);
-            caught(cursor.write_until(&mut target, &held, written, at, cuts_end))?;
-            written = written.max(at);
-            if cursor.skipping() {
-                continue;
-            }
-            // NCBI's writes before the text are made, then the text or strategy request mark,
-            // whose stream makes them first too; where they fail in a caught region, the region
-            // ends there and its texts are not written.
-            let flushed = target.inner.flush().and_then(|()| match stderr.as_mut() {
-                Some((stderr, _)) => match item {
-                    HeldDiag::Text(text) => stderr.write_all(&text).and_then(|()| stderr.flush()),
-                    HeldDiag::Posts(posts) => posts
-                        .write(&mut **stderr, None)
-                        .and_then(|()| stderr.flush()),
-                },
-                None => Ok(()),
-            });
-            match flushed {
-                Err(error) if is_caught_report_write_failure(&error) => {
-                    cursor.caught_outside(&mut target)?;
-                }
-                flushed => flushed?,
-            }
-        }
-        caught(cursor.write(&mut target, &held, written, held.len()))?;
-        caught(target.inner.flush())
-    }
-
-    // No NCBI counterpart: NCBI writes BLAST XML, XML2 and JSON directly; when LOSAT discards a
-    // held document on a refusal, queued stderr texts and strategy posts (including `803.7`
-    // replaced-byte diagnostics) are still emitted to stderr before the refusal.
-    fn drain_stderr_on_discard(&mut self) {
-        if let Some((stderr, texts)) = self.stderr.as_mut() {
-            for (_, item) in std::mem::take(texts) {
-                match item {
-                    HeldDiag::Text(text) => {
-                        let _ = stderr.write_all(&text);
-                    }
-                    HeldDiag::Posts(posts) => {
-                        let _ = posts.write(&mut **stderr, None);
-                    }
-                }
-            }
-            let _ = stderr.flush();
-        }
-    }
-}
-
-/// The held output's writer (`inner`) and its report stream (`report`), which takes NCBI's
-/// regions and flushes: what `HeldState::write_held` writes the held output to.
-struct HeldTarget<'h> {
-    inner: &'h mut dyn Write,
-    report: Option<&'h crate::report::ostream::ReportHandle>,
-}
-
-impl Write for HeldTarget<'_> {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.inner.write(bytes)
-    }
-
-    fn write_all(&mut self, bytes: &[u8]) -> std::io::Result<()> {
-        self.inner.write_all(bytes)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.inner.flush()
-    }
-}
-
-impl crate::report::ostream::ReportWrite for HeldTarget<'_> {
-    fn site(&mut self, site: crate::report::ostream::Site) -> std::io::Result<()> {
-        self.report.map_or(Ok(()), |report| report.declare(site))
-    }
-
-    fn ncbi_flush(&mut self) -> std::io::Result<()> {
-        self.report.map_or(Ok(()), |report| report.ncbi_flush())
-    }
-
-    fn resolve_object(
-        &mut self,
-        object: &mut dyn crate::report::ostream::ObjectPieces,
-    ) -> std::io::Result<()> {
-        self.report.map_or(Ok(()), |report| report.resolve(object))
-    }
-}
-
-impl HeldOutput {
-    pub(super) fn new(inner: Box<dyn Write>, side: Option<HeldSideFiles>) -> Self {
-        HeldOutput(Rc::new(RefCell::new(HeldState {
-            inner,
-            holding: false,
-            held: Vec::new(),
-            discarded: false,
-            side,
-            stderr: None,
-            report: None,
-            events: Vec::new(),
-        })))
-    }
-
-    /// This output before the command line's report stream `report` (`native::run_inner`): the
-    /// regions and flushes that the formatter declares (`ostream::ReportWrite`) go to it, kept in
-    /// order with the bytes while the output is held.
-    pub(super) fn with_report(self, report: crate::report::ostream::ReportHandle) -> Self {
-        self.0.borrow_mut().report = Some(report);
-        self
-    }
-
-    /// A region or flush declared to the report's stream: at once, or held with the output.
-    fn declare(&self, event: crate::report::ostream::Cut) -> std::io::Result<()> {
-        let mut state = self.0.borrow_mut();
-        if state.discarded {
-            return Ok(());
-        }
-        if state.holding {
-            let at = state.held.len();
-            let texts = state.stderr.as_ref().map_or(0, |(_, texts)| texts.len());
-            state.events.push((at, texts, event));
-            return Ok(());
-        }
-        match (event, &state.report) {
-            (crate::report::ostream::Cut::Site(site), Some(report)) => report.declare(site),
-            (crate::report::ostream::Cut::Flush, Some(report)) => report.ncbi_flush(),
-            _ => Ok(()),
-        }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:493-500
-    /// The run's standard error `inner` through this output (`HeldStderr`): while the output is
-    /// held, what the run writes there is kept with the place in the output where NCBI, which
-    /// writes its document as it goes, writes it (the taxonomy texts of a `Hit`'s read between
-    /// the `Hit`s), and written there at `release`; at `discard` the texts alone.
-    pub(super) fn stderr(&self, inner: Box<dyn Write>) -> HeldStderr {
-        self.0.borrow_mut().stderr = Some((inner, Vec::new()));
-        HeldStderr(Rc::clone(&self.0))
-    }
-
-    // No NCBI counterpart: queues a batch's strategy `Posts` in `HeldOutput` so `release`
-    // interleaves strategy writes with the buffered report at NCBI's offset.
-    /// Queues `posts` (a batch's search strategy request mark and any `803.7` posts) at the
-    /// current held output length while a single-stream document (`5`, `15`, `16`: no side files)
-    /// is held, so `release` interleaves the strategy writes with the report in NCBI's order.
-    /// Returns `true` when queued, `false` when the caller should write them immediately.
-    pub(super) fn push_posts(&self, posts: crate::report::diag_log::Posts) -> bool {
-        let mut state = self.0.borrow_mut();
-        if !state.holding || state.discarded || state.side.is_some() {
-            return false;
-        }
-        let at = state.held.len();
-        if let Some((_, texts)) = state.stderr.as_mut() {
-            texts.push((at, HeldDiag::Posts(posts)));
-            true
-        } else {
-            false
-        }
-    }
-
-    /// Keeps everything written from now on in memory.
-    pub(super) fn hold(&self) {
-        let mut state = self.0.borrow_mut();
-        state.holding = true;
-        if let Some(side) = &state.side {
-            side.hold();
-        }
-    }
-
-    /// Drops what is held, and everything written after (the run ends with a refusal).
-    pub(super) fn discard(&self) {
-        let mut state = self.0.borrow_mut();
-        state.discarded = true;
-        state.held.clear();
-        if let Some(side) = &state.side {
-            side.discard();
-        }
-        // What the run wrote to standard error in the meantime stays (before the refusal).
-        state.drain_stderr_on_discard();
-    }
-
-    /// Writes what the run held when it ends with an error (`HeldState::write_unless_discarded`),
-    /// before the run's search strategy ends (`strategy::end_run`, which drops the requests that
-    /// no post released): NCBI wrote the requests of the batches whose posts are queued here
-    /// (`push_posts`) before the error.
-    pub(super) fn end_with_error(&self) {
-        self.0.borrow_mut().write_unless_discarded();
-    }
-
-    /// Writes what is held and passes the bytes on again: the side files first (in order), then
-    /// the master file. A side file that cannot be opened stops the run there, as NCBI's does
-    /// (`Cannot open output file`, exit status 1): the side files before it stay and the master
-    /// file stays empty.
-    pub(super) fn release(&self) -> Result<()> {
-        let mut state = self.0.borrow_mut();
-        state.holding = false;
-        if let Some(side) = state.side.clone() {
-            if let Err(error) = side.release() {
-                state.discarded = true;
-                state.held.clear();
-                // What the run wrote to standard error in the meantime stays.
-                state.drain_stderr_on_discard();
-                return Err(error);
-            }
-        }
-        state.write_held()?;
-        Ok(())
-    }
-}
-
-/// The run's standard error while its output may be held (`HeldOutput::stderr`).
-pub(super) struct HeldStderr(Rc<RefCell<HeldState>>);
-
-impl Write for HeldStderr {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        let mut state = self.0.borrow_mut();
-        let at = state.held.len();
-        let holding = state.holding && !state.discarded;
-        let Some((stderr, texts)) = state.stderr.as_mut() else {
-            return Ok(bytes.len());
-        };
-        if holding {
-            texts.push((at, HeldDiag::Text(bytes.to_vec())));
-            Ok(bytes.len())
-        } else {
-            stderr.write(bytes)
-        }
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        let mut state = self.0.borrow_mut();
-        let holding = state.holding && !state.discarded;
-        match state.stderr.as_mut() {
-            Some((stderr, _)) if !holding => stderr.flush(),
-            _ => Ok(()),
-        }
-    }
-}
-
-impl Write for HeldOutput {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        let mut state = self.0.borrow_mut();
-        if state.discarded {
-            Ok(bytes.len())
-        } else if state.holding {
-            state.held.extend_from_slice(bytes);
-            let at = state.held.len();
-            let texts = state.stderr.as_ref().map_or(0, |(_, texts)| texts.len());
-            state
-                .events
-                .push((at, texts, crate::report::ostream::Cut::Insertion));
-            Ok(bytes.len())
-        } else {
-            state.inner.write_all(bytes)?;
-            Ok(bytes.len())
-        }
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        let mut state = self.0.borrow_mut();
-        if state.holding || state.discarded {
-            Ok(())
-        } else {
-            state.inner.flush()
-        }
-    }
-}
-
-/// The formatter's regions and flushes, in order with the held bytes (`HeldOutput::declare`).
-impl crate::report::ostream::ReportWrite for HeldOutput {
-    fn site(&mut self, site: crate::report::ostream::Site) -> std::io::Result<()> {
-        self.declare(crate::report::ostream::Cut::Site(site))
-    }
-
-    fn ncbi_flush(&mut self) -> std::io::Result<()> {
-        self.declare(crate::report::ostream::Cut::Flush)
-    }
-}
-
-impl HeldState {
-    /// Writes what is held, with the texts and the search strategy posts queued with it, unless
-    /// the run dropped it (`HeldOutput::discard`): a run that ends with any other error leaves the
-    /// bytes of the batches before it, as NCBI's run does. A failure to write is the report
-    /// stream's own (`ReportStream::finish`).
-    fn write_unless_discarded(&mut self) {
-        let texts = self
-            .stderr
-            .as_ref()
-            .is_some_and(|(_, texts)| !texts.is_empty());
-        if !self.discarded && (!self.held.is_empty() || texts) {
-            let _ = self.write_held();
-        }
-    }
-}
-
-impl Drop for HeldState {
-    fn drop(&mut self) {
-        self.write_unless_discarded();
-    }
-}
-
-/// The side files of an outfmt 13 or 14 run (the files next to `-out`, `FsSideFiles`, or a
-/// caller's receiver of them), which a hold keeps in memory: the n-th report is written at once,
-/// or, while the run holds its output, at `release` (the epilog) in the order of the reports. A
-/// refusal found while the batches are reported drops them, so that the run leaves no side file
-/// (design OF5 4.4); any other error ends the run with the side files of the earlier reports
-/// written (`SideState::drop`), as NCBI leaves them. The hold of the command line's document
-/// (`HeldOutput`) and of a library call's formats (`HeldFormats`) lead it.
-#[derive(Clone)]
-pub(super) struct HeldSideFiles(Arc<Mutex<SideState>>);
-
-struct SideState {
-    files: RunSideFiles,
-    holding: bool,
-    discarded: bool,
-    /// The reports held, as `(n, bytes)` in the order they were made.
-    held: Vec<(u32, Vec<u8>)>,
-}
-
-impl HeldSideFiles {
-    pub(super) fn new(files: RunSideFiles) -> Self {
-        HeldSideFiles(Arc::new(Mutex::new(SideState {
-            files,
-            holding: false,
-            discarded: false,
-            held: Vec::new(),
-        })))
-    }
-
-    fn state(&self) -> MutexGuard<'_, SideState> {
-        self.0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    pub(super) fn hold(&self) {
-        self.state().holding = true;
-    }
-
-    pub(super) fn discard(&self) {
-        let mut state = self.state();
-        state.discarded = true;
-        state.held.clear();
-    }
-
-    /// Writes the held side files, each whole (a file is created, truncating one of that name).
-    pub(super) fn release(&self) -> Result<()> {
-        let mut state = self.state();
-        state.holding = false;
-        state.write_held()
-    }
-
-    /// The n-th report, whole: dropped after `discard`; kept while the run holds its output, once
-    /// its file can be opened (where NCBI opens it, `SideFiles::check_openable`: a failure is
-    /// NCBI's "Cannot open output file"); else written at once.
-    fn put(&self, n: u32, report: &[u8]) -> Result<()> {
-        let mut state = self.state();
-        if state.discarded {
-            return Ok(());
-        }
-        if state.holding {
-            state
-                .files
-                .check_openable(n)
-                .map_err(|_| side_file_open_error())?;
-            state.held.push((n, report.to_vec()));
-            return Ok(());
-        }
-        state.files.write_file(n, report)
-    }
-}
-
-impl SideState {
-    /// A file that cannot be created is NCBI's "Cannot open output file"; a write to one that was
-    /// opened is the side-file write error of every program (`SideFiles::write_file`).
-    fn write_held(&mut self) -> Result<()> {
-        let held = std::mem::take(&mut self.held);
-        for (n, bytes) in held {
-            self.files.write_file(n, &bytes)?;
-        }
-        Ok(())
-    }
-}
-
-impl Drop for SideState {
-    fn drop(&mut self) {
-        if !self.discarded {
-            // The run's error is decided: a file that fails here ends the run through its report
-            // stream (`report::ostream::write_side_file`, `Core::end`), not through this error.
-            let _ = self.write_held();
-        }
-    }
-}
-
-/// A report from `HeldSideFiles::create`: its bytes go to the side files (`HeldSideFiles::put`) at
-/// its first flush, or when it is dropped without one.
-struct HeldReport {
-    side: HeldSideFiles,
-    n: u32,
-    bytes: Vec<u8>,
-    put: bool,
-}
-
-impl HeldReport {
-    fn put(&mut self) -> io::Result<()> {
-        if std::mem::replace(&mut self.put, true) {
-            return Ok(());
-        }
-        let bytes = std::mem::take(&mut self.bytes);
-        self.side.put(self.n, &bytes).map_err(io::Error::other)
-    }
-}
-
-impl Write for HeldReport {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.bytes.extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.put()
-    }
-}
-
-impl Drop for HeldReport {
-    fn drop(&mut self) {
-        let _ = self.put();
-    }
-}
-
-impl SideFiles for HeldSideFiles {
-    /// A writer that hands the report over when it is flushed or dropped (the trait's other
-    /// callers; a run writes through `write_file`). A run that holds its side files checks here
-    /// that the file can be opened.
-    fn create(&mut self, n: u32) -> io::Result<Box<dyn Write + '_>> {
-        let state = self.state();
-        if state.discarded {
-            return Ok(Box::new(io::sink()));
-        }
-        if state.holding {
-            state.files.check_openable(n)?;
-        }
-        Ok(Box::new(HeldReport {
-            side: self.clone(),
-            n,
-            bytes: Vec::new(),
-            put: false,
-        }))
-    }
-
-    fn listed(&self, n: u32) -> Vec<u8> {
-        self.state().files.listed(n)
-    }
-
-    fn write_file(&mut self, n: u32, report: &[u8]) -> Result<()> {
-        self.put(n, report)
-    }
-
-    /// A report written in parts goes to the run's side files as it comes while the run does not
-    /// hold them (no copy of the report); else it is taken whole at its last part (`put`).
-    fn open_parts(&mut self, n: u32) -> Result<crate::report::blast_xml2::framing::SideFileParts> {
-        let mut state = self.state();
-        if state.holding || state.discarded {
-            return Ok(crate::report::blast_xml2::framing::SideFileParts::Whole(
-                Vec::new(),
-            ));
-        }
-        state.files.open_parts(n)
-    }
-}
-
-/// No NCBI counterpart: the output streams of a library call in which a later batch may still be
-/// refused by a BLAST XML, XML2 or JSON document (`local::report_batches`), held in the order in
-/// which they are written: each write and each flush keeps its stream's index (`writer`,
-/// `HeldWrite`), so that `release` makes them in that order, as the run would have made them
-/// without the hold (the reports of every format, as a stream that they all go to reads them from
-/// NCBI; a buffered stream's bytes reach their device before the text written after them on
-/// another stream), and `discard` drops them. Outside `hold` the writes pass through. The side
-/// files of an outfmt 13 or 14 document of the run follow it (`side_files`): held, written before
-/// the streams and dropped as they are.
-pub(super) struct HeldFormats<S: Write>(std::sync::Arc<std::sync::Mutex<FormatsState<S>>>);
-
-struct FormatsState<S> {
-    holding: bool,
-    discarded: bool,
-    sinks: Vec<S>,
-    held: Vec<HeldWrite>,
-    /// The side files of the run's outfmt 13 and 14 documents.
-    sides: Vec<HeldSideFiles>,
-}
-
-/// What one stream of a `HeldFormats` was given while held, between the writes of the others:
-/// `bytes`, then a flush where `flushed` (the writes of one stream with no flush between them
-/// are one `HeldWrite`).
-struct HeldWrite {
-    sink: usize,
-    bytes: Vec<u8>,
-    flushed: bool,
-}
-
-/// A stream of a `HeldFormats`.
-pub(crate) struct HeldFormatWriter<S: Write> {
-    hold: HeldFormats<S>,
-    sink: usize,
-}
-
-impl<S: Write> Clone for HeldFormats<S> {
-    fn clone(&self) -> Self {
-        HeldFormats(self.0.clone())
-    }
-}
-
-impl<S: Write> HeldFormats<S> {
-    pub(crate) fn new() -> Self {
-        HeldFormats(std::sync::Arc::new(std::sync::Mutex::new(FormatsState {
-            holding: false,
-            discarded: false,
-            sinks: Vec::new(),
-            held: Vec::new(),
-            sides: Vec::new(),
-        })))
-    }
-
-    fn state(&self) -> std::sync::MutexGuard<'_, FormatsState<S>> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// A stream that writes to `sink`.
-    pub(crate) fn writer(&self, sink: S) -> HeldFormatWriter<S> {
-        let mut state = self.state();
-        state.sinks.push(sink);
-        HeldFormatWriter {
-            hold: self.clone(),
-            sink: state.sinks.len() - 1,
-        }
-    }
-
-    /// The side files `files` of an outfmt 13 or 14 document of the run, which follow this hold
-    /// (`blast_xml::HeldSideFiles`): the command line holds its document's side files the same way
-    /// (`blast_xml::HeldOutput`).
-    pub(crate) fn side_files(
-        &self,
-        files: crate::report::blast_xml2::RunSideFiles,
-    ) -> crate::report::blast_xml2::RunSideFiles {
-        let side = HeldSideFiles::new(files);
-        let mut state = self.state();
-        if state.discarded {
-            side.discard();
-        } else if state.holding {
-            side.hold();
-        }
-        state.sides.push(side.clone());
-        Box::new(side)
-    }
-
-    /// Keeps everything written from now on.
-    pub(crate) fn hold(&self) {
-        let mut state = self.state();
-        state.holding = true;
-        for side in &state.sides {
-            side.hold();
-        }
-    }
-
-    /// Writes what is held and passes the writes on again: the side files first (in order), then
-    /// the streams' writes and flushes in their order, as the run without the hold made them. A
-    /// side file that cannot be opened stops the run there, as NCBI's does (`Cannot open output
-    /// file`, exit status 1): the side files before it stay, and the streams and the side files of
-    /// the later documents get nothing of what was held. A write or flush of a stream that fails
-    /// stops the release there with its error (as the run would have stopped at it), and nothing
-    /// held after it is written then or later. The writes of a stream for which `refused` is true
-    /// (a format that failed alone, `FormatRefusal`) are dropped: its sink gets none of them.
-    pub(crate) fn release(&self, refused: &dyn Fn(usize) -> bool) -> Result<()> {
-        let mut state = self.state();
-        state.holding = false;
-        let held = std::mem::take(&mut state.held);
-        if state.discarded {
-            return Ok(());
-        }
-        for (index, side) in state.sides.iter().enumerate() {
-            if let Err(error) = side.release() {
-                // Nothing more of what was held is written: neither the streams, nor the side
-                // files of the documents after this one.
-                for later in &state.sides[index + 1..] {
-                    later.discard();
-                }
-                state.discarded = true;
-                return Err(error);
-            }
-        }
-        for HeldWrite {
-            sink,
-            bytes,
-            flushed,
-        } in held
-        {
-            if refused(sink) {
-                continue;
-            }
-            let sink = &mut state.sinks[sink];
-            let written =
-                sink.write_all(&bytes)
-                    .and_then(|()| if flushed { sink.flush() } else { Ok(()) });
-            if let Err(error) = written {
-                state.discarded = true;
-                return Err(error.into());
-            }
-        }
-        Ok(())
-    }
-
-    /// Drops what is held and everything written after.
-    pub(crate) fn discard(&self) {
-        let mut state = self.state();
-        state.discarded = true;
-        state.held.clear();
-        for side in &state.sides {
-            side.discard();
-        }
-    }
-
-    /// The end of a run that stopped with `error` and held its output for its BLAST XML, XML2 or
-    /// JSON documents: dropped after one of the refusals that such a hold is for
-    /// (`blast_xml::drops_held_document`), written after any other error (the bytes of the batches
-    /// before it, as the run without a hold writes them, a write that fails then being the run's
-    /// error in place of `error`: the run without the hold stopped there, before it), as the
-    /// command line's document (`blast_xml::HeldOutput`). `refused` as for `release`.
-    pub(crate) fn end_document_with(
-        &self,
-        error: &anyhow::Error,
-        refused: &dyn Fn(usize) -> bool,
-    ) -> Result<()> {
-        if drops_held_document(error) {
-            self.discard();
-            Ok(())
-        } else {
-            self.release(refused)
-        }
-    }
-}
-
-impl<S: Write> Write for HeldFormatWriter<S> {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        let mut state = self.hold.state();
-        if state.discarded {
-            return Ok(bytes.len());
-        }
-        if state.holding {
-            match state.held.last_mut() {
-                Some(held) if held.sink == self.sink && !held.flushed => {
-                    held.bytes.extend_from_slice(bytes)
-                }
-                _ => state.held.push(HeldWrite {
-                    sink: self.sink,
-                    bytes: bytes.to_vec(),
-                    flushed: false,
-                }),
-            }
-            return Ok(bytes.len());
-        }
-        state.sinks[self.sink].write(bytes)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        let mut state = self.hold.state();
-        if state.discarded {
-            return Ok(());
-        }
-        if state.holding {
-            match state.held.last_mut() {
-                Some(held) if held.sink == self.sink => held.flushed = true,
-                _ => state.held.push(HeldWrite {
-                    sink: self.sink,
-                    bytes: Vec::new(),
-                    flushed: true,
-                }),
-            }
-            return Ok(());
-        }
-        state.sinks[self.sink].flush()
-    }
-}
-
 /// The `QueryText` of a query, refused as the writer refuses it. `search_skipped`: NCBI did not
 /// search the query's batch (its message then carries the query's id, made of its title).
 /// `labelled`: no written result shows the query's names (`query_batch::names_unshown_in`), so it
@@ -1113,7 +356,7 @@ fn query_text(
     has_hits: bool,
     merged_volumes: bool,
     labelled: bool,
-) -> Result<QueryText> {
+) -> std::result::Result<QueryText, XmlRefusal> {
     // RPSTBLASTN's results of several volumes keep no warning (`report::query_warning`).
     let messages =
         if merged_volumes || (!search_skipped && !filtered_empty && !query.sequence.is_empty()) {
@@ -1134,7 +377,7 @@ fn query_text_with_repeats(
     repeats: crate::blastinput::query_batch::RepeatSlice<'_>,
     ordinal: usize,
     flags: (bool, bool, bool, bool, bool),
-) -> Result<QueryText> {
+) -> std::result::Result<QueryText, XmlRefusal> {
     let (search_skipped, filtered_empty, has_hits, merged_volumes, labelled) = flags;
     match repeats.get(ordinal) {
         Some(past_first) => {
@@ -1164,7 +407,7 @@ fn query_text_with_messages(
     messages: &[String],
     has_hits: bool,
     labelled: bool,
-) -> Result<QueryText> {
+) -> std::result::Result<QueryText, XmlRefusal> {
     if labelled {
         return Ok(names::labelled_query_text(
             query.warning_id(),
@@ -1184,7 +427,7 @@ fn query_text_with_messages(
         messages,
         has_hits,
     )
-    .map_err(|error| anyhow::Error::new(XmlRefusal(error.to_string())))
+    .map_err(|error| XmlRefusal(error.to_string()))
 }
 
 /// What the read of the queries before the search found (`scan_queries`).
@@ -1202,14 +445,13 @@ pub(super) struct QueryScan {
 
 /// Reads the query file once before the search (`scan_queries`), with the search's reader
 /// reading as the search reads (`settings`: same records and titles, cut to `range` as the search
-/// cuts them: a record the range skips is never reported and is not checked) in the search's
+/// cuts them) in the search's
 /// batches of `batch_size` letters. A reader error ends the read (under `-parse_deflines`, a first
 /// line that is not a defline; the run reads the file again and fails there as it always did,
 /// after the reports of the batches before it), and so does a record it refuses for every format
 /// (a title that is not UTF-8). A batch size of 0 reads no query (NCBI's first batch is empty and
-/// the search stops at it): nothing is checked. Under `-parse_deflines` (`query_scopes`, without a
-/// batch yet) the read adds the batches to the scopes of the queries, `checks_titles` as
-/// `scan_queries` does.
+/// the search stops at it). Under `-parse_deflines` (`query_scopes`, without a
+/// batch yet) the read adds the batches to the scopes of the queries.
 ///
 /// `file` is the query file the search reads (`-query`, a regular file, named `query` in NCBI's
 /// error when its position cannot be read or set): the read takes it and gives it back with the
@@ -1218,8 +460,8 @@ pub(super) struct QueryScan {
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:856-873
 // NCBI reads ahead of the search on the argument's one stream (`m_Ios`, c++/src/corelib/ncbiargs.cpp:727-735) and
 // seeks it back to `orig_p`. This read has no NCBI counterpart (NCBI reads the query file once; this
-// read is LOSAT's, for its refusals before the first byte), and it reads the same way: on the one
-// open file, put back where it started.
+// read is LOSAT's, for `QueryScan`), and it reads the same way: on the one open file, put back
+// where it started.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn prescan_queries(
     file: crate::blastinput::input_files::InputFile,
@@ -1229,8 +471,6 @@ pub(super) fn prescan_queries(
     lowercase: bool,
     batch_size: usize,
     range: Option<&crate::blastinput::seq_range::SequenceRange>,
-    holds_back: bool,
-    checks_titles: bool,
     query_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
 ) -> Result<(QueryScan, crate::blastinput::input_files::InputFile)> {
     use std::io::{Seek, SeekFrom};
@@ -1247,10 +487,8 @@ pub(super) fn prescan_queries(
             lowercase,
             batch_size,
             range,
-            holds_back,
-            checks_titles,
             query_scopes,
-        )?;
+        );
         file = stream.into_input();
         scan
     };
@@ -1260,48 +498,35 @@ pub(super) fn prescan_queries(
 }
 
 /// The read of `prescan_queries` on its stream of the query file.
-#[allow(clippy::too_many_arguments)]
 fn scan_query_stream<R: std::io::Read>(
     stream: &mut super::input_source::QueryStream<R>,
     options: &ResolvedOptions,
     lowercase: bool,
     batch_size: usize,
     range: Option<&crate::blastinput::seq_range::SequenceRange>,
-    holds_back: bool,
-    checks_titles: bool,
     query_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
-) -> Result<QueryScan> {
-    scan_queries(
-        options,
-        holds_back,
-        checks_titles,
-        query_scopes,
-        &mut |deliver| {
-            stream.read_batches(
-                lowercase,
-                batch_size,
-                range,
-                deliver,
-                &mut |_| Ok(()),
-                &mut super::input_source::no_wait,
-            )
-        },
-    )
+) -> QueryScan {
+    scan_queries(options, query_scopes, &mut |deliver| {
+        stream.read_batches(
+            lowercase,
+            batch_size,
+            range,
+            deliver,
+            &mut |_| Ok(()),
+            &mut super::input_source::no_wait,
+        )
+    })
 }
 
-/// Refuses the first query the writer would refuse (a title NCBI crashes on, `names::Refusal`)
-/// in a report that the document writes, among the reader batches that `read` gives its
-/// argument in order, so that no refusal can follow a written byte (`QueryScan`; the command
+/// Reads the reader batches that `read` gives its argument in order (`QueryScan`; the command
 /// line's `prescan_queries`, the records of `local::run_local`).
 ///
-/// The batches end where the run stops before a batch's search, whose records are never written
-/// and need no check: the end of `read` with an error (a reader error, or another error of LOSAT's
-/// reading, which the search meets in its place) and a batch that NCBI fails at its set-up
+/// The batches end where the run stops before a batch's search, whose records are never written:
+/// the end of `read` with an error (a reader error, or another error of LOSAT's reading, which the
+/// search meets in its place) and a batch that NCBI fails at its set-up
 /// (`archive::written_batch`, which `options` decide). A document that holds each report back
-/// until the next query's arrives (`holds_back`: a `-subject` XML2 or JSON document) never writes
-/// the last query of the batches before such a stop: that query is checked only when the next
-/// batch is written or `read` ends without an error. Without `checks_titles` (a run whose XML
-/// format fails for its matrix name before any report, `xml_matrix_failure`) no title is checked.
+/// until the next query's arrives (a `-subject` XML2 or JSON document) never writes the last query
+/// of the batches before such a stop.
 ///
 /// Under `-parse_deflines` (`query_scopes`, without a batch yet) the read adds each batch that NCBI
 /// does not fail to the scopes of the queries (`QueryScopes::add_batch_ids`; a batch that NCBI fails
@@ -1315,17 +540,12 @@ fn scan_query_stream<R: std::io::Read>(
 /// (`query_batch::BatchCount`).
 pub(super) fn scan_queries(
     options: &ResolvedOptions,
-    holds_back: bool,
-    checks_titles: bool,
     mut query_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
     read: &mut dyn FnMut(&mut dyn FnMut(&[FastaRecord]) -> Result<()>) -> Result<()>,
-) -> Result<QueryScan> {
+) -> QueryScan {
     let mut scan = QueryScan::default();
-    // The queries of the batches that the run writes, and the checks of the queries of the report
-    // that the document holds back (the last query's, with those before it whose results it
-    // joins, `XmlShow::joins_held`), made when that report is written.
+    // The queries of the batches that the run writes.
     let mut written = 0usize;
-    let mut held: Vec<Result<()>> = Vec::new();
     // The batches added to the scopes, and the refusals of the batches: those that the run's XML
     // failure for its matrix name may take (`ScopeRefusal::xml_takes`), after which the read goes
     // on, and the one that ends it.
@@ -1353,121 +573,14 @@ pub(super) fn scan_queries(
             }
             batches += 1;
         }
-        // A run whose XML format fails for its matrix name writes no report, and no title
-        // (`xml_matrix_failure`): its batches are read for their scopes alone.
-        if !checks_titles {
-            written += batch.len();
-            return Ok(());
-        }
-        let scopes = query_scopes.as_ref();
-        let repeats = crate::blastinput::query_batch::repeat_slice(scopes);
-        for (index, query) in batch.iter().enumerate() {
-            // A query read past its earlier record (`read_past`) shows that record's title
-            // (`RepeatQuery`), which the batch does not hold (an earlier batch's record, checked
-            // by its own result, or one that `-query_loc` skips). A run without scopes (`None`
-            // without `-parse_deflines`) has no label and no repeat.
-            let (show, read_past) = match scopes {
-                Some(_) => {
-                    let show = crate::blastinput::query_batch::QueryScopes::xml_show(
-                        scopes,
-                        written + index,
-                    );
-                    let read_past = show.label.is_none() && repeats.get(written + index).is_some();
-                    (show, read_past)
-                }
-                None => (crate::blastinput::query_batch::XmlShow::default(), false),
-            };
-            // Check the record whose title this result actually shows: a result that joins a held
-            // report shows the held report's lead, not its own record; one with a batch label
-            // shows that earlier record of the batch when this result is written.
-            let check = if (holds_back && show.joins_held) || read_past {
-                Ok(())
-            } else {
-                let shown = show.label.map_or(query, |label| &batch[label - written]);
-                query_text(
-                    options.program().refusal,
-                    shown,
-                    false,
-                    false,
-                    true,
-                    options.merged_volumes(),
-                    false,
-                )
-                .map(drop)
-            };
-            if !holds_back {
-                check?;
-                continue;
-            }
-            // A query whose result does not join the held report makes it written.
-            if !show.joins_held {
-                held.drain(..).try_for_each(|check| check)?;
-            }
-            held.push(check);
-        }
         written += batch.len();
         Ok(())
     });
     scan.query_scopes = query_scopes.map(|scopes| scopes.read_ahead(refusals));
-    match scanned {
-        Err(error) if error.is::<XmlRefusal>() => Err(error),
-        // The end of the queries: the epilog writes the held report.
-        Ok(()) => {
-            held.into_iter().try_for_each(|check| check)?;
-            Ok(scan)
-        }
-        Err(_) => {
-            scan.stops_after = (written > 0).then_some(written);
-            Ok(scan)
-        }
+    if scanned.is_err() {
+        scan.stops_after = (written > 0).then_some(written);
     }
-}
-
-/// Whether the XML documents of a run (BLAST XML, outfmt 5; the XML2 and JSON documents, 13 to
-/// 16; `outfmts` are the run's format numbers) may refuse after their first byte, the decision of
-/// both the command line (`native::run_inner`, `HeldOutput::hold`) and the library
-/// (`local::write_run`, `archive::ArchiveHold`), which then hold their output so that the refusal
-/// follows no byte: with `-db` a later batch's taxonomy database or subject with parsed Seq-ids
-/// (`BlastxDatabase::later_batch_may_refuse`) or the database counts the reports would print where
-/// NCBI's sums overflow (`common::database::report_sum_refusal`, refused at the first report:
-/// `StructuredXml::start` in `write_blastx_xml`), and without it a `-subject` title
-/// (`subjects_may_be_refused`).
-pub(super) fn documents_may_refuse(
-    outfmts: &[i32],
-    database: Option<&super::database::BlastxDatabase>,
-    subjects: &[FastaRecord],
-) -> bool {
-    let documents = || {
-        outfmts
-            .iter()
-            .filter(|&&outfmt| matches!(outfmt, 5 | 13..=16))
-    };
-    if documents().next().is_none() {
-        return false;
-    }
-    match database {
-        Some(database) => {
-            let pairwise = database.pairwise_database();
-            database.later_batch_may_refuse()
-                || documents().any(|&outfmt| {
-                    crate::algorithm::common::database::report_sum_refusal(
-                        pairwise.num_sequences,
-                        pairwise.total_letters_overflow,
-                        outfmt,
-                    )
-                    .is_some()
-                })
-        }
-        None => subjects_may_be_refused(subjects),
-    }
-}
-
-/// Whether the title of some `-subject` would be refused if the subject had a hit (a title whose
-/// `GenerateDefline` throws is the writers' catch, `SubjectNames::of_unknown`).
-pub(super) fn subjects_may_be_refused(subjects: &[FastaRecord]) -> bool {
-    subjects.iter().any(|subject| {
-        names::xml_subject_names(subject.internal_id.as_bytes(), &subject.title, true).is_err()
-    })
+    scan
 }
 
 /// The document of outfmt 13, 14, 15 or 16 for `outfmt` (`None` for any other format).
@@ -1525,8 +638,7 @@ pub(super) fn xml2_writer(
 /// with the fact of the search: subject records (`subject_set`: `-subject`, `m_IsBl2Seq`); BLASTX
 /// does not iterate. Decided once for the run and given to the batch whose report fails
 /// (`write_blastx_xml`), to the end of a run of one query (`report::write_epilog`) and to the
-/// reads of the titles before the search, which then check no title (`native::run_inner`,
-/// `local::scan_xml_titles`).
+/// reads of the queries before the search (`native::run_inner`, `local::scan_xml_queries`).
 pub(super) fn xml_matrix_failure(
     formats: &[ResolvedOptions],
     subject_set: bool,
@@ -1547,9 +659,11 @@ pub(super) fn xml_matrix_failure(
 /// `queries_before` queries of the batches before it) through `document` (BLAST XML, or the XML2
 /// / JSON documents) to `writer`: the document's header before the first query of the run, each
 /// query's Iteration or report, and nothing else; the end of the document is `write_epilog`'s.
-/// What LOSAT refuses is refused before this call's first byte, for the reports that the document
-/// writes: a query title or a title of a subject with hits that NCBI crashes on
-/// (`names::Refusal`; with a hold, the whole run's bytes stay in memory, `HeldOutput`); every
+/// What LOSAT refuses (a query title or a title of a subject with hits that NCBI crashes on,
+/// `names::Refusal`) is refused by BLASTN's rule (`blastn::blast_xml::write_blastn_xml`): BLAST XML
+/// before this call's first byte, after the reports of the batches before; an XML2 or JSON
+/// document where NCBI makes the report (`StructuredXml::hold_refused`), after the reports before
+/// it. Every
 /// other byte NCBI's stream writes or fails at by itself (`report::serial::xml`). A run that stops after
 /// this batch (`stops`) never writes the `-subject` report of its last query, which NCBI holds
 /// back (`written_queries`). NCBI's messages about the taxonomy database go to `diagnostics` at
@@ -1629,8 +743,10 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
         db_lines,
         positives: Some(&positives),
     };
-    // The definition line and message of every query, and the names of the subjects with hits,
-    // made (and refused) before the first byte, for the written reports.
+    // The definition line and message of every query, and the names of the subjects with hits, for
+    // the written reports. An XML2 or JSON document refuses a report where NCBI makes it
+    // (`per_report`: the loop below), BLAST XML before the call's first byte.
+    let per_report = options.outfmt != 5;
     let shows = |query: usize| crate::blastinput::query_batch::xml_show_of(query_scopes, query);
     let call_queries: usize = batches.iter().map(|batch| batch.queries.len()).sum();
     let reports = written_queries(
@@ -1639,14 +755,7 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
         document.holds_back(),
         crate::blastinput::query_batch::held_start_of(query_scopes, call_queries),
     );
-    // The refusal of the database counts that the written reports would print, before any byte
-    // of the batch (`StructuredXml::start`; the XML2 and JSON documents' start came with the
-    // prolog, which a run that may refuse them holds, `native::run_inner`).
-    let mut buf: Vec<u8> = Vec::new();
-    document.start((reports > 0).then_some(&run), &mut buf)?;
-    writer.write_all(&buf)?;
-    buf.clear();
-    let mut texts: Vec<QueryText> = Vec::new();
+    let mut texts: Vec<std::result::Result<QueryText, XmlRefusal>> = Vec::new();
     let mut subject_cache: HashMap<usize, HitNames> = HashMap::new();
     // Every subject is loaded as itself.
     let loads = crate::report::db_subject::HitLoads::default();
@@ -1682,7 +791,7 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                     has_hits,
                     options.merged_volumes(),
                     labelled,
-                )?
+                )
             } else {
                 query_text_with_repeats(
                     options.program().refusal,
@@ -1696,30 +805,25 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                         options.merged_volumes(),
                         labelled,
                     ),
-                )?
+                )
             };
-            texts.push(text);
-            for list in lists.iter().filter(|list| reported(list, options.gapped)) {
-                if let std::collections::hash_map::Entry::Vacant(slot) =
-                    subject_cache.entry(list.oid)
-                {
-                    let parsed = match shown {
-                        ShownSubjects::Database { reported, .. } => {
-                            reported.parsed_subject(list.oid)
-                        }
-                        ShownSubjects::Fasta { .. } => None,
-                    };
-                    slot.insert(HitNames::of(
-                        &loads,
-                        list.oid,
-                        parsed,
-                        None,
-                        options.app.name(),
-                        || subject_names(shown, &subjects[list.oid], list.oid, options.app.name()),
-                    )?);
+            if !per_report {
+                if let Err(refusal) = &text {
+                    return Err(refusal.clone().into());
                 }
+                name_subjects(&mut subject_cache, &loads, shown, subjects, options, lists)?;
             }
+            texts.push(text);
         }
+    }
+    // The refusal of the database counts that the written reports would print, and the start of
+    // BLAST XML; that of an XML2 or JSON document is made with the run's prolog, and waits in
+    // NCBI's buffer of the stream (`NcbiOstream::begin`).
+    let mut buf: Vec<u8> = Vec::new();
+    document.start((reports > 0).then_some(&run), &mut buf)?;
+    if !buf.is_empty() {
+        writer.write_all(&buf)?;
+        buf.clear();
     }
     let loc = SubjectLoc::of(shown);
     let code = crate::utils::genetic_code::GeneticCode::from_id(options.query_gencode);
@@ -1743,26 +847,9 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
             let Some(text) = texts.get(written) else {
                 // The held report that is never written (`written_queries`); the one held before
                 // it is written, or fails (`CaughtException`: its message follows).
-                let post = match document.unwritten(&mut buf, show.joins_held) {
-                    Ok(()) => None,
-                    Err(error) => match error.downcast::<CaughtException>() {
-                        Ok(CaughtException(exception)) => {
-                            Some(crate::ncbi_exception::error_post_line(
-                                None,
-                                Some(options.app_name()),
-                                &document.caught_message(&exception),
-                            ))
-                        }
-                        Err(error) => return Err(error),
-                    },
-                };
-                write_with_posts(&buf, document.take_posts(), writer, diagnostics)?;
+                let written = document.unwritten(&mut buf, show.joins_held);
+                write_arrival(written, &buf, document, options, writer, diagnostics)?;
                 buf.clear();
-                if let Some(post) = post {
-                    writer.flush()?;
-                    diagnostics.write_all(&post)?;
-                    diagnostics.flush()?;
-                }
                 break 'batches;
             };
             // The query whose id, title and length the result shows (`XmlShow::label`; its text
@@ -1770,6 +857,29 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
             let label = show.label.unwrap_or(ordinal);
             let label_text = &texts[written - (ordinal - label)];
             written += 1;
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2416
+            // A report that LOSAT refuses (the title it shows, or that of a subject of its hits):
+            // a `-db` document refuses it here, after the reports before it; a `-subject` document
+            // writes the report held before it, and the refusal comes where NCBI makes this one.
+            let refusal: Option<anyhow::Error> = match (label_text, text) {
+                (Err(refusal), _) | (_, Err(refusal)) => Some(refusal.clone().into()),
+                // BLAST XML's names are made above.
+                _ if !per_report => None,
+                _ => {
+                    name_subjects(&mut subject_cache, &loads, shown, subjects, options, lists).err()
+                }
+            };
+            if let Some(refusal) = refusal {
+                let refused = document.hold_refused(&mut buf, show.joins_held, refusal);
+                write_arrival(refused, &buf, document, options, writer, diagnostics)?;
+                buf.clear();
+                continue;
+            }
+            let (Ok(text), Ok(label_text)) = (text, label_text) else {
+                anyhow::bail!(
+                    "LOSAT internal error: a refused query text of BLAST XML was written"
+                );
+            };
             // A record cut to `-query_loc`: `query-len` is the interval's, the coordinates and
             // frames the record's (`RemapToQueryLoc`, `report::alignment`).
             let place = query.placement();
@@ -1822,15 +932,14 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                 for range in hits {
                     // The copies of a database record that one `Hit` shows have the names of the one
                     // that NCBI's lookup gives first.
-                    let named = match shown {
-                        ShownSubjects::Database { .. } => lists[range.clone()]
-                            .iter()
-                            .filter(|list| reported(list, options.gapped))
-                            .map(|list| list.oid)
-                            .min()
-                            .unwrap_or(lists[range.start].oid),
-                        ShownSubjects::Fasta { .. } => lists[range.start].oid,
-                    };
+                    let shown_lists = (lists[range.clone()].iter())
+                        .filter(|list| reported(list, options.gapped))
+                        .map(|list| list.oid);
+                    let named = crate::report::db_subject::named_in_hit(
+                        shown.parsed_subjects(),
+                        shown_lists,
+                    )
+                    .unwrap_or(lists[range.start].oid);
                     let names = subject_cache
                         .get(&named)
                         .context("names of a subject with hits")?
@@ -1979,6 +1088,57 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
     Ok(())
 }
 
+/// Makes the names of the subjects with hits in `lists` (`HitNames`), each once: a title that NCBI
+/// crashes on is the error.
+fn name_subjects(
+    names: &mut HashMap<usize, HitNames>,
+    loads: &crate::report::db_subject::HitLoads,
+    shown: &ShownSubjects<'_>,
+    subjects: &[FastaRecord],
+    options: &ResolvedOptions,
+    lists: &[super::results::HspList],
+) -> Result<()> {
+    for list in lists.iter().filter(|list| reported(list, options.gapped)) {
+        if let std::collections::hash_map::Entry::Vacant(slot) = names.entry(list.oid) {
+            let parsed = match shown {
+                ShownSubjects::Database { reported, .. } => reported.parsed_subject(list.oid),
+                ShownSubjects::Fasta { .. } => None,
+            };
+            slot.insert(HitNames::of(
+                loads,
+                list.oid,
+                parsed,
+                None,
+                options.app.name(),
+                || subject_names(shown, &subjects[list.oid], list.oid, options.app.name()),
+            )?);
+        }
+    }
+    Ok(())
+}
+
+/// Writes `buf`, what `document` writes where a result arrives whose report is not made
+/// (`StructuredXml::unwritten`, `hold_refused`: the report held before it), whose writing returned
+/// `written` (`query_warnings::write_document_end`).
+fn write_arrival<W: StructuredXml>(
+    written: Result<()>,
+    buf: &[u8],
+    document: &mut W,
+    options: &ResolvedOptions,
+    writer: &mut dyn crate::report::ostream::ReportWrite,
+    diagnostics: &mut dyn Write,
+) -> Result<()> {
+    let mut posts = crate::report::query_warnings::QueryWarnings::of_posts(&[], None, diagnostics);
+    crate::report::query_warnings::write_document_end(
+        written,
+        buf,
+        document,
+        options.app_name(),
+        writer,
+        Some(&mut posts),
+    )
+}
+
 /// The end of the document (`PrintEpilog`): its trailer when `queries` queries were formatted,
 /// else the epilog's end of line alone. For the XML2 and JSON documents `xml2` is the run's
 /// writer: it writes the report held back by a `-subject` run and the document's end; `app`
@@ -2049,11 +1209,3 @@ mod taxonomy_error_tests;
 #[cfg(test)]
 #[path = "blast_xml_scan_tests.rs"]
 mod scan_tests;
-
-#[cfg(test)]
-#[path = "blast_xml_held_side_files_tests.rs"]
-mod held_side_files_tests;
-
-#[cfg(test)]
-#[path = "blast_xml_held_formats_tests.rs"]
-mod held_formats_tests;

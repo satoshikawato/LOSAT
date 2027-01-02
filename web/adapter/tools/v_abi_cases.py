@@ -387,14 +387,14 @@ FOUND_QUERY_PROGRAMS = ("blastn", "blastp", "blastx", "tblastn", "tblastx", "psi
 # 7, the search's own -outfmt is 6 and stream 0 fails alone beside them (`FOUND_QUERY_OWN_6`); where it refuses all
 # three, the search fails as the CLI's run of outfmt 0 fails (`FOUND_QUERY_FAILS`). Every other search writes outfmt 0,
 # its own. v_abi.js stops at a search whose CLI run of its own -outfmt fails or succeeds otherwise ("native ...
-# failed"), which names the search to move when LOSAT's refusals change. BLASTN, BLASTX and TBLASTX write every hit with
-# its own record (#2700, #2707, #2579), so they have no such refusal.
+# failed"), which names the search to move when LOSAT's refusals change. BLASTN, BLASTP, BLASTX and TBLASTX write every
+# hit with its own record (#2700, #2709, #2707, #2579), so they have no such refusal.
 FOUND_QUERY_OWN_6 = {
-    "blastp.disp_several", "tblastn.disp.p1", "tblastn.disp.p2", "tblastn.qloc_nohit",
+    "tblastn.disp.p1", "tblastn.disp.p2", "tblastn.qloc_nohit",
     "tblastn.weak_pir.p2.num_descriptions.2.num_alignments.1",
 }
 FOUND_QUERY_FAILS = {
-    "blastp.qloc", "blastp.several", "blastp.weak_superset", "psiblast.hid_later", "psiblast.phi",
+    "psiblast.hid_later", "psiblast.phi",
     "tblastn.own_lcl.p1", "tblastn.own_nonbest.p1", "tblastn.own_ref.p1", "tblastn.qloc", "tblastn.weak_pir.p1",
     "tblastn.weak_pir.p2", "tblastn.weak_pir.p2.num_descriptions.1",
 }

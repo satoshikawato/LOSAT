@@ -66,10 +66,11 @@
 //! cell's head) and relies on `calloc`'s zeros; on a kept table every cell of the build's table is
 //! 0 before the fill starts (its cells that earlier builds wrote are set to 0, and no build writes
 //! past its own cells), so the fill sees what it sees in a fresh table and writes the same cells
-//! (the other arrays, `next_pos`, `pv_array` and the counters of `longest_chain`, are allocated as
-//! before). Every reader takes cells by a word's index, below `1 << 2 * lut_word_length` (the
-//! table's cells), and the table given out ends there. A CSR build writes 0 to the elements of its
-//! `offsets` before it counts the positions into them and reads no element it has not written
+//! (the other arrays, `next_pos`, `pv_array` and the counters of `longest_chain`, are allocated for
+//! each build, `next_pos`, on a kept table and below 32 MiB, with its zeros written on the pool,
+//! `fresh_zeroed`). Every reader takes cells by a word's index, below `1 << 2 * lut_word_length`
+//! (the table's cells), and the table given out ends there. A CSR build writes 0 to the elements of
+//! its `offsets` before it counts the positions into them and reads no element it has not written
 //! (`x_dc_csr::build`), so a kept buffer gives the CSR of a fresh one. No floating-point operation
 //! is involved.
 //!
@@ -177,13 +178,13 @@
 //! Timing: with LOSAT_TIMING, `[TIMING] x_mb_lut_keep: kept= fresh= csr= zero= released= qs_kept=
 //! qs_fresh= qs_idle= qs_last=` gives the loop's builds of a hashtable or chain heads on the kept
 //! table, its builds on a fresh one (of either layout: nothing kept, or the kept table too short,
-//! freed first), its CSR builds whose `offsets` is the kept table, the time spent zeroing (also
-//! inside `x_mb_lookup_split`'s `alloc=`), the kept tables freed after a loop's last preliminary
-//! stage (`Keep::release`), and (LOSAT_X_CSRQSKEEP) its discontiguous CSR builds whose `qs` is the
-//! kept one, those that allocated their `qs` (none kept, or the kept one too small, freed first),
-//! the kept `qs` that `close_qs` freed (no later build took it: the loop's last tables are chains,
-//! or the run stopped at a batch) and the CSRs dropped after `close_qs`, which freed their own `qs`
-//! (the loop's last CSR); all four 0 with the switch off.
+//! freed first), its CSR builds whose `offsets` is the kept table, the time spent zeroing the kept
+//! table (also inside `x_mb_lookup_split`'s `alloc=`), the kept tables freed after a loop's last
+//! preliminary stage (`Keep::release`), and (LOSAT_X_CSRQSKEEP) its discontiguous CSR builds whose
+//! `qs` is the kept one, those that allocated their `qs` (none kept, or the kept one too small,
+//! freed first), the kept `qs` that `close_qs` freed (no later build took it: the loop's last
+//! tables are chains, or the run stopped at a batch) and the CSRs dropped after `close_qs`, which
+//! freed their own `qs` (the loop's last CSR); all four 0 with the switch off.
 
 use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -414,6 +415,24 @@ fn zeroed(mut table: Vec<u32>, cells: usize, on_pool: bool) -> Vec<u32> {
     // above).
     unsafe { table.set_len(cells) };
     table
+}
+
+/// A new array of `len` elements, each 0, for a table that is not kept: `next_pos` of
+/// `build_mb_lookup`, one element per letter of both query strands (30 MB for a full batch of short
+/// reads). Where the heap gives out memory that was in use before, `calloc` writes the zeros on the
+/// calling thread, and maps there every page that nothing has touched yet, while the pool waits:
+/// with `used_heap` (a build on a kept table, so after another batch) the threads of the pool that
+/// the build runs on write them, where there is one. Not an array of `X_MAPPED_BYTES` or more, which
+/// glibc maps anew unless an arena has a free chunk that large: the kernel gives the zeros of a
+/// mapping, and its pages of masked letters stay unmapped.
+pub(super) fn fresh_zeroed(len: usize, used_heap: bool) -> Vec<u32> {
+    use crate::utils::x_mapped::{X_MAPPED_ALLOCATOR, X_MAPPED_BYTES};
+    let mapped = X_MAPPED_ALLOCATOR && len.saturating_mul(4) >= X_MAPPED_BYTES;
+    if used_heap && !mapped && super::x_mb_lookup_par::pool_threads().is_some() {
+        zeroed(Vec::with_capacity(len), len, true)
+    } else {
+        vec![0u32; len]
+    }
 }
 
 /// Writes 0 to every element, with the pool's threads when `on_pool`.

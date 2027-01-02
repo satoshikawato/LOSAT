@@ -1,1 +1,1 @@
-Error: a BLAST archive on which NCBI BLAST+ has no defined result (the Bioseq of a query location of a local or SRA Seq-id that neither the database nor the subjects hold) is not supported by LOSAT's BLAST_FORMATTER
+Error: the archive does not tell which query each hit or mask is of: queries have one Seq-id or like ones (such as gb|X| and gb|X.1|), or the hits are in another order than the queries; run the search again with the wanted -outfmt

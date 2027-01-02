@@ -265,6 +265,16 @@ fn counts_of_zero_and_concatenated_lengths_are_refused() {
     };
     assert!(one_hit(1 << 30));
     assert!(!one_hit((1 << 30) + 1));
+    // A negative `Lc` does not let a window above 2^30 through.
+    let wide = |window: i32| {
+        unit(560, (560, 3), 3, -100)
+            .check_engine_length(window, "RPSBLAST")
+            .map_err(|error| error.to_string())
+    };
+    assert!(wide(1 << 30).is_ok());
+    assert!(wide((1 << 30) + 1)
+        .unwrap_err()
+        .contains("a -window_size of 1073741825 (above 2^30"));
 }
 
 /// A hit list of one query whose groups are one Seq-align each: subject `oid`, E-value

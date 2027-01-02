@@ -27,10 +27,10 @@ Length=120
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-PIG:x001 other query                                                  254     1e-94
+PIG:x001 throwing record                                              254     1e-94
 
 
->PIG:x001 other query
+>PIG:x001 throwing record
 Length=120
 
  Score = 254 bits (650),  Expect = 1e-94, Method: Compositional matrix adjust.

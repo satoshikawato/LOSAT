@@ -337,7 +337,23 @@ fn a_range_outside_every_run_stays_unchanged() {
     assert_eq!(letters, b"CCNNNN");
 }
 
-// LOSAT_X_BNDECODE: the by-byte decode gives the bytes of the decode `=0` runs, for the whole
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:455-471
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:590-607
+/// NCBI's decode of `length` stored bases to BLASTNA, the reference of `x_blastna_by_byte`: each
+/// base `1 << p` from its two bits, then the runs' NCBI4na codes (`rebuild`: `whole_runs` or
+/// `slice_runs`), then every byte mapped.
+fn blastna_by_base(packed: &[u8], length: usize, rebuild: impl Fn(&mut [u8])) -> Vec<u8> {
+    let mut seq: Vec<u8> = (0..length)
+        .map(|at| 1 << ((packed[at / 4] >> (6 - 2 * (at % 4))) & 3))
+        .collect();
+    rebuild(&mut seq);
+    for base in &mut seq {
+        *base = super::NCBINA8_TO_BLASTNA8[usize::from(*base & 0xF)];
+    }
+    seq
+}
+
+// The by-byte decode gives the bytes of NCBI's two passes (`blastna_by_base`), for the whole
 // sequence and for ranges that start and end inside a stored byte, with every stored byte
 // value, ordered and shuffled runs, runs of each code, offsets of 2^31 and more (negative as
 // NCBI's Int4) and runs past the end.
@@ -372,8 +388,7 @@ fn the_by_byte_decode_equals_the_by_base_decode() {
         if case % 2 == 0 {
             runs.sort_by_key(|run| run.offset);
         }
-        let mut by_base = vec![0u8; length];
-        super::x_blastna_by_base(&packed, &runs, &mut by_base);
+        let by_base = blastna_by_base(&packed, length, |seq| whole_runs(&runs, seq));
         let mut by_byte = vec![0u8; length];
         super::x_blastna_by_byte(
             &packed,
@@ -392,16 +407,15 @@ fn the_by_byte_decode_equals_the_by_base_decode() {
             ranges.push((at, to));
             at = to + rng.below(12) as usize;
         }
+        let in_ranges = blastna_by_base(&packed, length, |seq| {
+            for &(from, to) in &ranges {
+                slice_runs(&runs, from as i64, to as i64, seq);
+            }
+        });
         let mut by_base = vec![201u8; length];
-        super::x_blastna_by_base_ranges(
-            &packed,
-            length,
-            &runs,
-            &ranges,
-            &mut by_base,
-            |at| at,
-            true,
-        );
+        for &(from, to) in &ranges {
+            by_base[from..to].copy_from_slice(&in_ranges[from..to]);
+        }
         let mut by_byte = vec![201u8; length];
         super::x_blastna_by_byte(&packed, length, &runs, &ranges, &mut by_byte, |at| at, true);
         assert_eq!(by_byte, by_base, "case {case}, ranges {ranges:?}");
@@ -2197,14 +2211,13 @@ fn letters_decoded_from_the_file_are_those_of_the_sequence_read_whole() {
         assert!(!whole.x_in_file(), "{length}");
         let listed = db.x_read_listed_letters(ordinal, Some((whole_bases, || true)), true);
         let listed = listed.unwrap();
-        assert_eq!(listed.x_in_file(), super::x_bn_decode(), "{length}");
+        assert!(listed.x_in_file(), "{length}");
         let stored = listed.block().nucleotide_stored(0).unwrap();
         assert_eq!(stored, whole.block().nucleotide_stored(0).unwrap());
         assert_eq!(stored.0, length);
         let runs = stored.1;
         let packed = whole.block().nucleotide_packed(0);
-        let mut by_base = vec![0u8; length];
-        super::x_blastna_by_base(packed, &runs, &mut by_base);
+        let by_base = blastna_by_base(packed, length, |seq| whole_runs(&runs, seq));
         for mapped in [false, true] {
             let letters = listed.x_blastna_whole(mapped, length, &runs).unwrap();
             assert!(letters[1..=length] == by_base[..], "{length} whole");
@@ -2339,6 +2352,66 @@ fn a_damaged_nucleotide_in_the_file_fails_as_one_read_whole() {
                 let (slices, _, (_, _, reach)) = listed.unwrap();
                 assert!(reach.is_some() && slices[0].is_ok() && slices[1].is_err());
             }
+        }
+    }
+}
+
+/// `BasePieces::around` against a map of the bases: the pieces are the runs of the blocks of 128
+/// bases in which a span with the pad on both sides has a base, in order, one after another in the
+/// buffer, and each such span is in one piece. The order of the spans changes nothing. `at_places`
+/// gives the pieces with a letter at the places asked for.
+#[test]
+fn pieces_around_spans_are_the_blocks_that_the_spans_touch() {
+    let mut rng = Random::xorshift(0x0BA5_E91E_CE50_0002);
+    for (count, length, longest) in [
+        (0, 500, 90),
+        (1, 1, 1),
+        (1, 500, 90),
+        (40, 20_000, 90),
+        (40, 8_192 * 5, 90),
+        (30, 1_000_000, 60_000),
+        (3_000, 300_000, 90),
+        (9_000, 9_000_000, 90),
+    ] {
+        for pad in [0, 16, 300] {
+            let mut spans: Vec<(usize, usize)> = (0..count)
+                .map(|_| {
+                    let from = rng.below(length as u64) as usize;
+                    let to = from + 1 + rng.below(longest) as usize;
+                    (from, to.min(length))
+                })
+                .collect();
+            let pieces = super::BasePieces::around(spans.iter().copied(), pad, length);
+            let mut held = vec![false; length];
+            for &(from, to) in &spans {
+                let (from, to) = (from.saturating_sub(pad), (to + pad).min(length));
+                held[from / 128 * 128..to.next_multiple_of(128).min(length)].fill(true);
+                assert!(
+                    pieces.piece_with(from, to).is_some(),
+                    "{count}: {from}..{to}"
+                );
+            }
+            let mut want: Vec<(usize, usize, usize)> = Vec::new();
+            let (mut base, mut place) = (0, 0);
+            for run in held.chunk_by(|one, two| one == two) {
+                if run[0] {
+                    want.push((base, base + run.len(), place));
+                    place += run.len();
+                }
+                base += run.len();
+            }
+            assert_eq!(pieces.pieces, want, "{count} spans, pad {pad}");
+            assert_eq!(pieces.bases(), place);
+            for _ in 0..20 {
+                let from = rng.below(place as u64 + 1) as usize;
+                let to = from + rng.below(5_000) as usize;
+                let there = want.iter().copied();
+                let there =
+                    there.filter(|piece| piece.2 < to && from < piece.2 + piece.1 - piece.0);
+                assert!(pieces.at_places(from, to).eq(there), "{from}..{to}");
+            }
+            spans.sort_unstable_by_key(|span| std::cmp::Reverse(span.1));
+            assert_eq!(super::BasePieces::around(spans, pad, length), pieces);
         }
     }
 }

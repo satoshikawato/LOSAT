@@ -54,19 +54,19 @@ MRWEYFTAICSWIFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW"
               data {
                 {
                   label str "DefLine",
-                  data str ">gb|KCDUP01| q finds S2"
+                  data str ">gb|KCDUP01| dup second"
                 }
               }
             },
-            title "q finds S2"
+            title "dup second"
           },
           inst {
             repr raw,
             mol aa,
-            length 160,
-            seq-data ncbieaa "IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYE
-MRWEYFTAICSWIFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAWDTGTSG
-QDIKAPEDFTWIPACHKDGPMIWWRDSIDLTPDL"
+            length 200,
+            seq-data ncbieaa "QFSPMAFKTTLWDPVSGESIAFAVCDNNGDDNKVESTYDFERATQLHQ
+IWSNNTPHAFQMCQSLNRKITGTSVPGRHLDPGAIGRIIGRRDSGDSQEGDNPDSEDHRVATSHNRREESTCIPPRGQ
+DNLPPTQFWCKRPKTAIYVMFQELDEYSSMDLQNQSRIEFFSRFKKPKGNMIDIWTIDSVTQVVKILLTKQRTE"
           }
         },
         {

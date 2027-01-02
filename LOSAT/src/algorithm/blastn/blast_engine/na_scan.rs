@@ -482,7 +482,7 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
             let (level, saved) = if x.x_lv_ref {
                 state
                     .diag_hash
-                    .retrieve_below::<false>(diag as i32, &scan.x_lv_seeds, s_off_pos)
+                    .retrieve_below(diag as i32, &scan.x_lv_seeds, s_off_pos)
             } else {
                 state.diag_hash.retrieve(diag as i32)
             }
@@ -514,7 +514,7 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
         let mut hit_ready = true;
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:674-717 (the diagonal
         // array's) and :841-886 (the hash's)
-        if TWO_HITS && (hit_saved || s_end_pos as i32 > last_hit + scan.window_size as i32) {
+        if TWO_HITS && (hit_saved || s_end_pos as i32 - scan.window_size as i32 > last_hit) {
             off_found = pair_extend::off_diagonal_found(pair_extend::OffDiagonal {
                 use_array_indexing: TABLE == ARRAY,
                 window_size: scan.window_size,
@@ -569,9 +569,9 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
             // (The body of `insert_of`, inlined.)
             let table = &mut *state.diag_hash;
             if TABLE == HASH_SPEC {
-                table.insert_inl::<false, false>(diag, level, hit_len, flag, s_off_pos, window);
+                table.insert_inl::<false>(diag, level, hit_len, flag, s_off_pos, window);
             } else {
-                table.insert_inl::<false, true>(diag, level, hit_len, flag, s_off_pos, window);
+                table.insert_inl::<true>(diag, level, hit_len, flag, s_off_pos, window);
             }
         } else {
             let entry = &mut state.hit_level_array[diag as usize];

@@ -61,13 +61,26 @@
                       <hseq>MSHDTHSTVFPEGMYGSIDCQEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTTIMT</hseq>
                       <midline>MSHDTHSTVFPEGMYGSIDCQEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTT+ T</midline>
                     </Hsp>
+                  </hsps>
+                </Hit>
+                <Hit>
+                  <num>2</num>
+                  <description>
+                    <HitDescr>
+                      <id>gb|JHT00001|</id>
+                      <accession>JHT00001</accession>
+                      <title>record one again</title>
+                    </HitDescr>
+                  </description>
+                  <len>160</len>
+                  <hsps>
                     <Hsp>
-                      <num>2</num>
+                      <num>1</num>
                       <bit-score>100.138</bit-score>
                       <score>248</score>
                       <evalue>1.1897e-32</evalue>
-                      <identity>1</identity>
-                      <positive>1</positive>
+                      <identity>46</identity>
+                      <positive>46</positive>
                       <query-from>56</query-from>
                       <query-to>105</query-to>
                       <hit-from>46</hit-from>
@@ -75,13 +88,13 @@
                       <align-len>50</align-len>
                       <gaps>0</gaps>
                       <qseq>GACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIM</qseq>
-                      <hseq>EGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTTIMTMTCYCKPNKGPF</hseq>
-                      <midline>                                    M             </midline>
+                      <hseq>GLDALLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIM</hseq>
+                      <midline>G    LGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIM</midline>
                     </Hsp>
                   </hsps>
                 </Hit>
                 <Hit>
-                  <num>2</num>
+                  <num>3</num>
                   <description>
                     <HitDescr>
                       <id>gb|JHT00001.2|</id>

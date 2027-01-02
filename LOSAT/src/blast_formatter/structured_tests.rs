@@ -174,115 +174,6 @@ fn dense_seg_start_and_stop_match_ncbi_on_mixed_strands() {
     assert_eq!(positions(&normal_minus), [(1, 120), (101, 220)]);
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:486
-// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:206-216
-#[test]
-fn xml2_cumulative_scope_conflicts_only_for_repeated_added_queries() {
-    let q2 =
-        crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(b"Query_2".to_vec()));
-    let q3 =
-        crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(b"Query_3".to_vec()));
-    let mut ids = ScopeIds::default();
-    for added in [&q2, &q3, &q2] {
-        record_added_query(&mut ids.added_counts, added);
-    }
-    let scope = QueryScope::new(None, &ids);
-    assert!(scope.conflicted(Some(&q2)));
-    assert!(!scope.conflicted(Some(&q3)));
-    assert!(!scope.conflicted(None));
-    // A Seq-id whose sequence object 1's query locations found keeps that handle
-    // (`ScopeIds::obj1_located`, scope_impl.cpp:1115-1126): no conflict.
-    ids.obj1_located.push(q2.clone(), ());
-    let kept = QueryScope::new(None, &ids);
-    assert!(!kept.conflicted(Some(&q2)));
-}
-
-// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:206-216
-// A query Bioseq is counted under the first Seq-id counted before that matches its own
-// (`CSeq_id::Match`), as a scan of the counts in order finds it: `X` after `X.1` and `X.2` is
-// `X.1`'s; `X.2` and `X.1` match `X` but not each other; a local id's number and its string match.
-#[test]
-fn xml2_added_queries_count_under_the_first_matching_id() {
-    use crate::seqid::model::{ObjectId, TextseqId};
-    let gb = |version: Option<i32>| {
-        crate::seqid::ParsedSeqId::Genbank(TextseqId {
-            name: None,
-            accession: Some(b"AB000015".to_vec()),
-            release: None,
-            version,
-        })
-    };
-    let emb = crate::seqid::ParsedSeqId::Embl(TextseqId {
-        name: None,
-        accession: Some(b"ab000015".to_vec()),
-        release: None,
-        version: Some(2),
-    });
-    let local = |tag: ObjectId| crate::seqid::ParsedSeqId::Local(tag);
-    let added = [
-        gb(Some(1)),
-        gb(Some(2)),
-        gb(None),
-        emb.clone(),
-        local(ObjectId::Str(b"7".to_vec())),
-        local(ObjectId::Id(7)),
-        local(ObjectId::Str(b"07".to_vec())),
-    ];
-    let mut ids = ScopeIds::default();
-    // The counts that a scan of the list in order makes (the form before the index).
-    let mut scanned: Vec<(crate::seqid::ParsedSeqId, usize)> = Vec::new();
-    for id in &added {
-        record_added_query(&mut ids.added_counts, id);
-        match scanned
-            .iter_mut()
-            .find(|(existing, _)| compare(existing, id) == Sic::Yes)
-        {
-            Some((_, count)) => *count += 1,
-            None => scanned.push((id.clone(), 1)),
-        }
-    }
-    assert_eq!(ids.added_counts.ids, scanned);
-    let counts: Vec<usize> = scanned.iter().map(|&(_, count)| count).collect();
-    assert_eq!(counts, [2, 2, 2, 1]);
-    let scope = QueryScope::new(None, &ids);
-    assert!(scope.conflicted(Some(&gb(None))));
-    assert!(scope.conflicted(Some(&emb)));
-    assert!(!scope.conflicted(Some(&gb(Some(3)))));
-    assert!(scope.conflicted(Some(&local(ObjectId::Id(7)))));
-    assert!(!scope.conflicted(Some(&local(ObjectId::Str(b"07".to_vec())))));
-}
-
-/// A query's summary keeps the results' query id only where it is another id than its best id:
-/// an id equal to the best id in every field (a location's id, a separate object) keeps no copy
-/// and reads as that id; an id that differs in any field (here only the version) is kept.
-#[test]
-fn stale_query_keeps_the_results_id_only_where_it_differs_from_the_best_id() {
-    use crate::seqid::model::TextseqId;
-    let gb = |version| {
-        ParsedSeqId::Genbank(TextseqId {
-            accession: Some(b"AB000011".to_vec()),
-            version,
-            ..TextseqId::default()
-        })
-    };
-    let identity = |seq_id| (Vec::new(), Vec::new(), Vec::new(), seq_id);
-    let best = gb(Some(1));
-    let equal = gb(Some(1));
-    let other = gb(None);
-    for result in [&best, &equal] {
-        let query = StaleQuery::new(identity(Some(&best)), 1, Some(result));
-        assert!(query.result_id.is_none());
-        assert_eq!(query.result_id(), Some(&equal));
-    }
-    let query = StaleQuery::new(identity(Some(&best)), 1, Some(&other));
-    assert_eq!(query.result_id.as_deref(), Some(&other));
-    assert_eq!(query.result_id(), Some(&other));
-    let query = StaleQuery::new(identity(None), 1, Some(&other));
-    assert_eq!(query.result_id(), Some(&other));
-    let query = StaleQuery::new(identity(Some(&best)), 1, None);
-    assert_eq!(query.result_id(), Some(&best));
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:209-259
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:197-247
 /// An archive's HSP whose subject row starts past 2^31 or 2^32 (`build_xml_hsp`, outfmt 5 and
@@ -680,26 +571,21 @@ fn a_pssm_query_of_the_molecule_other_is_reported_without_its_letters() {
     assert_database_row("ps_other_none", "../db_search/paja", "1", "psothern_1");
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
-/// A blastp archive whose query rows are of two query Bioseqs, one of the molecule `other` and one
-/// a protein (in/mix_oa.asn, in/mix_ao1.asn: AAA00001 and AAA00001.1), the first Bioseq the
-/// block's query. `CAlnMix` reads the `other` one as not a protein, whichever row it is: the merge
-/// of the three HSPs throws (`Proper row not found for the match`, exit status 255), which LOSAT
-/// refused. With `-num_alignments 1` the section has one query row: another query's of the
-/// molecule `other`, whose letters do not read (`mix_ao1_1a1`, a line feed), and one whose
-/// letters are nucleotides, a row of the width 3 (`mix_na_1a1`).
+/// Hits of the queries AAA00001, AAA00001.1 and AAA00001 in that order (in/mix_oa.asn,
+/// in/mix_na.asn; in/mix_ao1.asn the other way): the third's query comes before the second's, so no
+/// query would show it. Refused before the first byte (NCBI takes the ids for one query's).
 #[test]
-fn a_query_row_of_the_molecule_other_is_no_protein_whichever_query_it_is() {
-    for (archive, one) in [("mix_oa", false), ("mix_ao1", true), ("mix_na", true)] {
-        assert_database_row(archive, "../db_search/paja", "1", &format!("{archive}_1"));
-        if one {
-            assert_database_row_with(
-                archive,
-                "../db_search/paja",
-                "1",
-                &["-num_alignments", "1"],
-                &format!("{archive}_1a1"),
-            );
-        }
+fn hits_of_queries_whose_ids_match_out_of_the_queries_order_are_refused() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter/in/");
+    for (archive, format) in [("mix_oa", "1"), ("mix_ao1", "6"), ("mix_na", "5")] {
+        let input = std::fs::read(format!("{dir}{archive}.asn")).unwrap();
+        let paja = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/db_search/paja");
+        let input = swapped(&input, b"../db_search/paja", paja.as_bytes());
+        let line = ["-archive", "-", "-outfmt", format].map(std::ffi::OsString::from);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let status = super::super::run_with(&line, &mut &input[..], &mut out, &mut err);
+        let err = String::from_utf8_lossy(&err);
+        assert_eq!((status, out.len()), (1, 0), "{archive}: {err}");
+        assert!(err.contains("in another order than the queries"), "{err}");
     }
 }

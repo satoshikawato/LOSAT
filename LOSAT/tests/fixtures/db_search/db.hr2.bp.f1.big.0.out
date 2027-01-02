@@ -231,43 +231,42 @@ Length=9000
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-XX_000001.1 X copy in H                                               19.6    1.0  
+XX_000001.1 X protein                                                 19.6    1.0  
 
 
->HB_000001.1 H protein
- XX_000001.1 X copy in H
+>XX_000001.1 X protein
 Length=80
 
  Score = 19.6 bits (39),  Expect = 1.0, Method: Compositional matrix adjust.
- Identities = 0/12 (0%), Positives = 0/12 (0%), Gaps = 0/12 (0%)
+ Identities = 7/12 (58%), Positives = 10/12 (83%), Gaps = 0/12 (0%)
 
 Query  4423  HGMLSTDREQLD  4434
-                         
-Sbjct  39    RVYFRRVGLHGT  50
+             H +LS DR+Q+D
+Sbjct  39    HTILSADRKQVD  50
 
 
  Score = 18.1 bits (35),  Expect = 4.2, Method: Compositional matrix adjust.
- Identities = 2/42 (5%), Positives = 8/42 (19%), Gaps = 1/42 (2%)
+ Identities = 10/42 (24%), Positives = 17/42 (40%), Gaps = 1/42 (2%)
 
 Query  3984  YGSELIPG-YGYYWYNTHKCDFFWKAKWNCQVRIARNWIGDL  4024
-             + ++         + N        +       R       + 
-Sbjct  11    HLAQFYAKFDKRQFKNISVWQNQMENYKRVYFRRVGLHGTNK  52
+             YG  L    Y  Y Y T  C  + + +W+  +   R  +  +
+Sbjct  11    YGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKM  52
 
 
  Score = 17.7 bits (34),  Expect = 4.8, Method: Compositional matrix adjust.
- Identities = 0/8 (0%), Positives = 2/8 (25%), Gaps = 0/8 (0%)
+ Identities = 6/8 (75%), Positives = 6/8 (75%), Gaps = 0/8 (0%)
 
 Query  1886  GPRLFDAC  1893
-               + +   
-Sbjct  12    LAQFYAKF  19
+             G RLFD C
+Sbjct  12    GERLFDVC  19
 
 
  Score = 17.3 bits (33),  Expect = 8.2, Method: Compositional matrix adjust.
- Identities = 2/55 (4%), Positives = 8/55 (15%), Gaps = 6/55 (11%)
+ Identities = 15/55 (27%), Positives = 24/55 (44%), Gaps = 6/55 (11%)
 
 Query  2619  IWSNWHFTS--QQPTSIGAGQYGCE---CEIYAKDLELHPTLSTGKSNYWKNFSL  2668
-             +     F     Q  +    +        +   +             +       
-Sbjct  2     LGIFIGFDVHLAQFYAKFDKRQFKNISVWQNQME-NYKRVYFRRVGLHGTNKNRK  55
+             +   WH TS  ++   +   +YG     C IYA+ +  H  LS  +    K  +L
+Sbjct  2     VRRTWHGTSYGERLFDVCYPRYGYATDCCHIYAR-MRWHTILSADRKQVDKMITL  55
 
 
 
@@ -399,31 +398,30 @@ Length=9000
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-XX_000001.1 X copy in H                                               21.6    0.28 
+XX_000001.1 X protein                                                 21.6    0.28 
 
 
->HB_000001.1 H protein
- XX_000001.1 X copy in H
+>XX_000001.1 X protein
 Length=80
 
  Score = 21.6 bits (44),  Expect = 0.28, Method: Compositional matrix adjust.
- Identities = 0/37 (0%), Positives = 0/37 (0%), Gaps = 4/37 (11%)
+ Identities = 12/37 (32%), Positives = 19/37 (51%), Gaps = 4/37 (11%)
 
 Query  4566  DCSNCHIYHWTSWHRGALATTQELRKVMFHRIVNWHP  4602
-                                                  
-Sbjct  28    SV--WQNQMENYKRVYFRRVGLHGTNKNR--KYKPFW  60
+             DC  CHIY    WH    A  +++ K++   + +W P
+Sbjct  28    DC--CHIYARMRWHTILSADRKQVDKMIT--LADWEP  60
 
 
  Score = 18.1 bits (35),  Expect = 4.2, Method: Compositional matrix adjust.
- Identities = 4/69 (6%), Positives = 13/69 (19%), Gaps = 9/69 (13%)
+ Identities = 17/69 (25%), Positives = 28/69 (41%), Gaps = 9/69 (13%)
 
 Query  803  TYGQRLYDRHHLFSWHGFNKKQFFVHFSRHQHPFHDHDRQGNETNHIRPRETL--WTQLW  860
-             +  + Y +         N   +      ++  +           H   +          
-Sbjct  10   VHLAQFYAK--FDKRQFKNISVWQNQMENYKRVYFRRVGL-----HGTNKNRKYKPFWSV  62
+            +YG+RL+D    +  +G+      ++     H     DR+      +    TL  W    
+Sbjct  10   SYGERLFDV--CYPRYGYATDCCHIYARMRWHTILSADRK-----QVDKMITLADWEPEL  62
 
 Query  861  QEIFHHCSP  869
-              I +    
-Sbjct  63   IWIHNFDQR  71
+             +  HHCSP
+Sbjct  63   PDAAHHCSP  71
 
 
 
@@ -443,23 +441,22 @@ Length=80
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-XX_000001.1 X copy in H                                               169     5e-62
+XX_000001.1 X protein                                                 169     5e-62
 
 
->HB_000001.1 H protein
- XX_000001.1 X copy in H
+>XX_000001.1 X protein
 Length=80
 
  Score = 169 bits (429),  Expect = 5e-62, Method: Compositional matrix adjust.
- Identities = 2/80 (3%), Positives = 9/80 (11%), Gaps = 0/80 (0%)
+ Identities = 80/80 (100%), Positives = 80/80 (100%), Gaps = 0/80 (0%)
 
 Query  1   RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  60
-           ++        +  + +     R                                      
-Sbjct  1   KLGIFIGFDVHLAQFYAKFDKRQFKNISVWQNQMENYKRVYFRRVGLHGTNKNRKYKPFW  60
+           RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP
+Sbjct  1   RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  60
 
 Query  61  ELPDAAHHCSPPQDWHKMDL  80
-            +    +    P        
-Sbjct  61  SVIWIHNFDQRPAQCIFSRK  80
+           ELPDAAHHCSPPQDWHKMDL
+Sbjct  61  ELPDAAHHCSPPQDWHKMDL  80
 
 
 

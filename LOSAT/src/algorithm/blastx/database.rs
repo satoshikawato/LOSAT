@@ -38,6 +38,7 @@ use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::report::blast_xml::HitTaxonomy;
 use crate::report::db_subject::ParsedSubject;
 use crate::report::pairwise::PairwiseDatabase;
+use crate::report::subject_titles::SubjectTitle;
 use crate::report::tabular::SubjectFetch;
 use crate::seqdb::{SeqDb, SeqType};
 
@@ -350,26 +351,6 @@ impl BlastxDatabase {
         shared::prefetch_warning(app)
     }
 
-    /// Whether a later query batch of an XML, XML2 or JSON run could still refuse a taxonomy
-    /// database record (`algorithm::common::database::taxdb_may_refuse`: every sequence's taxid
-    /// looked up once, before the first byte).
-    pub(crate) fn taxdb_may_refuse(&self) -> bool {
-        shared::taxdb_may_refuse(&self.db)
-    }
-
-    /// Whether a later query batch of a run that writes BLAST XML or an XML2 or JSON document
-    /// could still be refused, which only the batch's hits show, so that the run holds what it
-    /// writes until its epilog (the command line's document, `native::run_inner`; every format of
-    /// a library call, `local::report_batches`) and the refusal follows no byte:
-    /// - with `taxdb.bti` on the search path, a taxonomy database record (`taxdb_may_refuse`);
-    /// - with parsed Seq-ids, one of the batch's subjects (`ReportedSubjects::for_batch`).
-    ///
-    /// The taxids of every sequence are looked up here, once (DECISIONS 32); the usual run, in
-    /// which none would be refused, writes batch by batch.
-    pub(crate) fn later_batch_may_refuse(&self) -> bool {
-        self.taxdb_found() && self.taxdb_may_refuse() || self.parsed_seqids()
-    }
-
     /// What the `Database:` lines of outfmt 0 show (title, date, real totals).
     pub(crate) fn pairwise_database(&self) -> PairwiseDatabase {
         shared::pairwise_database(&self.db)
@@ -602,13 +583,12 @@ pub(super) fn too_long(what: impl std::fmt::Display, length: usize, app: &str) -
 }
 
 /// The reported sequences of one query batch, by rank (their order of ordinal ids): the
-/// records the report writers index (`gnl|BL_ORD_ID|n`, the stored title, the letters of
-/// the stored bytes), the stored titles, and the tabular ids when a tabular format is
-/// written.
+/// records the report writers index (`gnl|BL_ORD_ID|n`, the letters of the stored bytes, no
+/// title), the stored titles, and the tabular ids when a tabular format is written.
 #[derive(Default)]
 pub(crate) struct ReportedSubjects {
     records: Vec<FastaRecord>,
-    titles: Vec<Arc<[u8]>>,
+    titles: Vec<SubjectTitle>,
     /// `None` where the lookup fails (`common::tabular::SubjectId`).
     tabular_ids: Vec<Option<String>>,
     /// The ordinal id of each rank, ascending.
@@ -679,7 +659,7 @@ struct ReportedTabular {
 /// id: `None` for a listed sequence that no report shows; the sequences with parsed Seq-ids; the
 /// sources from which NCBI makes the others' empty stored titles (only those not `Unnamed`).
 pub(crate) struct BatchTitles {
-    listed: BTreeMap<usize, Option<Arc<[u8]>>>,
+    listed: BTreeMap<usize, Option<SubjectTitle>>,
     parsed: BTreeMap<usize, Arc<ParsedSubject>>,
     sources: BTreeMap<usize, crate::report::defline::SourceTaxname>,
     /// The batch's distinct subjects with a Seq-align, in the order of their first reads (as
@@ -842,13 +822,12 @@ impl ReportedSubjects {
     ) -> Result<BatchTitles> {
         // Every listed subject gets a record (the tabular writer looks its list's subject
         // up before it filters the HSPs); only the reported ones have their titles kept.
-        let mut listed: BTreeMap<usize, Option<Arc<[u8]>>> = BTreeMap::new();
+        let mut listed: BTreeMap<usize, Option<SubjectTitle>> = BTreeMap::new();
         let mut parsed: BTreeMap<usize, Arc<ParsedSubject>> = BTreeMap::new();
         // The sources of the empty stored titles that NCBI makes from them.
         let mut sources: BTreeMap<usize, crate::report::defline::SourceTaxname> = BTreeMap::new();
         let mut subjects = Vec::new();
         // The batch's records by which its copies are known (`shared::read_own_header`).
-        let mut titles = BTreeMap::new();
         let mut records = shared::OwnRecords::default();
         let headers = shared::HeaderReader::new(&database.db, database.taxdb.unrecorded_calls());
         headers.note_earlier(earlier);
@@ -884,7 +863,10 @@ impl ReportedSubjects {
                     subjects.push(ordinal);
                     match shared::read_own_header(
                         &headers,
-                        (&titles, &mut records),
+                        (
+                            &|first| parsed.get(&(first as usize)).map(Arc::as_ref),
+                            &mut records,
+                        ),
                         ordinal,
                         batch.query_ordinal + qidx,
                         database.program,
@@ -920,7 +902,7 @@ impl ReportedSubjects {
                             if stored.source != crate::report::defline::SourceTaxname::Unnamed {
                                 sources.insert(list.oid, stored.source);
                             }
-                            listed.insert(list.oid, Some(Arc::from(stored.title)));
+                            listed.insert(list.oid, Some(stored.title.into()));
                         }
                         shared::ReportedHeader::Parsed(subject) => {
                             match shared::check_reported_title(
@@ -942,11 +924,7 @@ impl ReportedSubjects {
                                 }
                                 Ok(()) => {}
                             }
-                            listed.insert(list.oid, Some(Arc::from(subject.first_title())));
-                            titles.insert(
-                                ordinal,
-                                shared::ReportedHeader::Parsed(Arc::clone(&subject)),
-                            );
+                            listed.insert(list.oid, Some(SubjectTitle::from(&subject)));
                             parsed.insert(list.oid, subject);
                         }
                     }
@@ -1048,7 +1026,7 @@ impl ReportedSubjects {
             // Whether a report reads the subject: the checks of the reports' reads are its alone;
             // NCBI's prefetch loads the others too.
             let read_here = !past_cut.contains(&oid);
-            let title = title.clone().unwrap_or_else(|| Arc::from(&b""[..]));
+            let title = title.clone().unwrap_or_else(SubjectTitle::empty);
             let source = sources.remove(&oid).unwrap_or_default();
             if read_here && shown && !parsed.contains_key(&oid) && pairwise {
                 shared::check_shown_protein_title(
@@ -1170,7 +1148,8 @@ impl ReportedSubjects {
             let db_oid = database.db.oid(ordinal);
             reported.records.push(FastaRecord {
                 internal_id: db_oid.fasta_id(),
-                title: title.to_vec(),
+                // Every writer reads a database sequence's title in `titles` (`stored_titles`).
+                title: Vec::new(),
                 sequence: encoded
                     .iter()
                     .map(|&residue| NCBISTDAA_TO_AMINOACID[usize::from(residue)])
@@ -1598,15 +1577,11 @@ impl ReportedSubjects {
             db_mask::row_subject_ranges(hits),
             |rank| masks.get(rank as usize).map(Vec::as_slice),
             |rank| {
-                let (mut first, mut alignment) = db_mask::subject_id_keys(
+                let keys = db_mask::subject_id_keys(
                     self.parsed_subject(rank as usize),
                     self.oid(rank as usize),
                 );
-                // The keys of this sequence alone.
-                for key in first.iter_mut().chain([&mut alignment]) {
-                    key.extend(rank.to_be_bytes());
-                }
-                (first, alignment)
+                db_mask::own_mask_keys(rank, keys)
             },
         ))
     }
@@ -1655,10 +1630,9 @@ impl ReportedSubjects {
     /// definition line), read after the batch's prefetch or its reports' reads one by one
     /// (`native::reported_batch`), whose loads write their texts, so that the texts of opening the
     /// database that a `Hit`'s lookup makes are the `Hit`'s (`TaxdbNotes`). A taxonomy database
-    /// LOSAT cannot read as NCBI does is LOSAT's refusal of the XML2 document (a run that holds its
-    /// output drops it). Nothing for another format. Of the copies of a record that one `Hit` of
-    /// the hit lists `batches` (`cut`, `every_list`: `BatchResults::read_lists`) shows, the one
-    /// that names it alone is asked for.
+    /// LOSAT cannot read as NCBI does is LOSAT's refusal of the batch's reports. Nothing for another
+    /// format. Of the copies of a record that one `Hit` of the hit lists `batches` (`cut`,
+    /// `every_list`: `BatchResults::read_lists`) shows, the one that names it alone is asked for.
     pub(crate) fn read_taxonomy(
         &mut self,
         database: &BlastxDatabase,
@@ -1723,7 +1697,7 @@ impl ReportedSubjects {
     }
 
     /// The stored titles by rank (the outfmt 0 alignment headings).
-    pub(crate) fn stored_titles(&self) -> &[Arc<[u8]>] {
+    pub(crate) fn stored_titles(&self) -> &[SubjectTitle] {
         &self.titles
     }
 

@@ -243,13 +243,16 @@ fn a_records_id_is_the_id_that_the_reports_write() {
 /// An exception of `Search::record_id`: under `-parse_deflines` a `-subject` record whose Seq-id
 /// NCBI's scope finds as a query's (the x76 fixtures' `gb|KCW91004|`, found as the query
 /// `gb|KCW91004.1|`; line RG-XT item X7-6) shows that query's id in its rows (`FoundSubject`), not
-/// the record's own id. Every other HSP's ids are the records'.
+/// the record's own id. Every other HSP's ids are the records'. PSI-BLAST holds it (NCBI's
+/// `psiblast` 2.17.0 on this laptop, 2027-01-01: `gb|KCW91004.1|` in the second column of the row
+/// of the found subject, as LOSAT's); BLASTP (#2709) writes the record's own `gb|KCW91004|`, as
+/// TBLASTX does (#2579).
 #[test]
 fn a_subject_found_as_a_query_shows_the_querys_id() {
     let x76 = |name: &str| test_file("db_search/x76").join(name);
     let query = std::fs::read(x76("qpp_weak_unver_2.faa")).unwrap();
     let subject = std::fs::read(x76("kcp.fa")).unwrap();
-    let search = validate(Program::Blastp, &["-evalue", "1e-10", "-parse_deflines"]).unwrap();
+    let search = validate(Program::Psiblast, &["-evalue", "1e-10", "-parse_deflines"]).unwrap();
     let records = read_input_records(&search, &query, &subject).unwrap();
     let outcome = run_collect(&search, records.inputs(), &["6"]).unwrap();
     let query_ids: Vec<_> = records

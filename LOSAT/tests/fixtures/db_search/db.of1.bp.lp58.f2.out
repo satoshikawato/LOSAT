@@ -32,11 +32,10 @@ lp58 copies                                                           97.4    1e
 
 
 lp58  1    PHFTVNAAMNHTRFRLSWRHFNIQPHKHRWCPYACGDACSTGYCWTCGCT  50
-lp58  79   PHFAFS--------------------------------------------  84
-                                                             
-                                                             
-                                                        YHWHHR
-lp58  91         APGNATRFRLSWRHFRIQPHKHRWCPYPCGDHCSSGYCWTC     131
+lp58  79   PHFAFSAPGNATRFRLSWRHFRIQPHKHRWCPYPCGDHCSSGYCWTC     131
+                 \                                           
+                 |                                           
+            YHWHHR
 lp58  175  PHFTVNYAMNHTRFMLSWRHFNIIYHKHEWCPYACGDACSTGYWWICGCT  225
                        \                                     
                        |                                     

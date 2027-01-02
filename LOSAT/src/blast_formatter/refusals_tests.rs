@@ -68,7 +68,11 @@ fn the_texts_are_losat_s() {
     assert_eq!(format!("{error:#}"), Refusal::FatalMessage.reason());
     for refusal in documented() {
         let reason = refusal.reason();
-        assert!(reason.contains("LOSAT's BLAST_FORMATTER"), "{reason}");
+        let lost = matches!(refusal, Refusal::LostSequence(_) | Refusal::HitsOutOfOrder);
+        assert!(
+            lost || reason.contains("LOSAT's BLAST_FORMATTER"),
+            "{reason}"
+        );
         assert!(!reason.contains("user manual"), "{reason}");
     }
 }

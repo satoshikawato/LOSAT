@@ -3578,8 +3578,8 @@ fn emit_hit_records(
             let hit = &record.hit;
             // A PHI-BLAST HSP is the record of the query whose result reports it, with that
             // query's length (`PhiOccurrence`: with `-query_loc` the interval's as given, which
-            // `hit.query_length` is in the other searches), as the library's `HspRecord`
-            // (decision D-78-Q1). Null: a query without letters, searched without `-query_loc`.
+            // `hit.query_length` is in the other searches), as the library's `HspRecord`. Null
+            // where the length is 0, which no query with an HSP has.
             let phi = part
                 .occurrences
                 .as_ref()

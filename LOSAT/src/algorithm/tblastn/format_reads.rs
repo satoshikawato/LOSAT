@@ -91,13 +91,16 @@ impl CallBatches<'_> {
             }
             let run = self.database.taxdb_run();
             let warnings = &mut posts[span.clone()];
-            runs.read_batch(run, span, self.xml_cut, formats, warnings, |format, cuts| {
-                self.posts(
-                    span,
-                    own[format].as_ref().expect("a run of its own"),
-                    cuts,
-                )
-            })?;
+            runs.read_batch(
+                run,
+                span,
+                self.xml_cut,
+                formats,
+                warnings,
+                |format, cuts| {
+                    self.posts(span, own[format].as_ref().expect("a run of its own"), cuts)
+                },
+            )?;
             self.database.reset_scope();
         }
         Ok((posts.into_iter().enumerate())

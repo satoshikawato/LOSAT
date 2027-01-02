@@ -90,14 +90,9 @@ pub(super) fn read_batch(
         let scopes = (batch.query_scopes).map(|scopes| scopes.numbered_from(first));
         xml_report_cut(scopes, query - first, (batch.queries, None), false, None)
     };
-    runs.read_batch(
-        run,
-        &batch.span,
-        &cut,
-        formats,
-        warnings,
-        |format, cuts| batch.posts(&output_formats[format], cuts),
-    )
+    runs.read_batch(run, &batch.span, &cut, formats, warnings, |format, cuts| {
+        batch.posts(&output_formats[format], cuts)
+    })
 }
 
 impl AnswerBatch<'_> {
@@ -108,11 +103,7 @@ impl AnswerBatch<'_> {
     /// where it is off, those of each query's reads one by one, but for a report that `cuts` cuts.
     /// The texts of opening the taxonomy database that a row's own lookup makes are kept for its
     /// report (`write_in_own_run`).
-    fn posts(
-        &self,
-        format: &BlastnOutputFormat,
-        cuts: shared::XmlCuts<'_>,
-    ) -> Result<Vec<Posts>> {
+    fn posts(&self, format: &BlastnOutputFormat, cuts: shared::XmlCuts<'_>) -> Result<Vec<Posts>> {
         let Self {
             database,
             titles,

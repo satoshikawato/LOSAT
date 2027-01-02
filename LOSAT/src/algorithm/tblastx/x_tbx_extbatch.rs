@@ -656,80 +656,85 @@ impl<M: TbxScore> XPairPar<M> {
             early: 0,
         };
 
-        let seq_ranges = x_unit_seq_ranges(inp, unit.f, &chunk);
-        let mut scan_range = x_first_scan_range(&seq_ranges, wordsize, subject.len());
-        while scan_range[1] <= scan_range[2] {
-            let prev_scan_left = scan_range[1];
-            let hits = group.scan(
-                subject,
-                &seq_ranges,
-                &mut scratch.offset_pairs[..],
-                offset_array_size,
-                &mut scan_range,
-                h.bias(),
-            );
-            if hits == 0 && scan_range[1] == prev_scan_left {
-                break;
-            }
-            let diag_ptr = scratch.diag.as_mut_ptr();
-            let offset_pairs_ptr = scratch.offset_pairs.as_ptr();
-            // EXPERIMENT (LOSAT_X_TBXHITBF): the loop below, with the too-far and overlap
-            // outcomes taken without a branch (x_tbx_hitbf.rs).
-            if BF {
-                // SAFETY: as in `scan_unit_hits`; every candidate's cell is a cell of this
-                // unit's table.
-                unsafe {
-                    x_tbx_hitbf::x_hits_bf::<C, PF, STEP>(
-                        diag_ptr,
-                        offset_pairs_ptr,
-                        hits as usize,
-                        cells,
-                        width,
-                        window,
-                        wordsize,
-                        |cell, query_offset, subject_offset| {
-                            x_hit_batched::<S, _, SENT>(
-                                diag_ptr,
-                                cell,
-                                query_offset,
-                                subject_offset,
-                                &h,
-                                &mut b,
-                                init_hsps,
-                            );
-                        },
-                    )
-                };
-                continue;
-            }
-            for i in 0..hits as usize {
-                if PF && i + X_PREFETCH_AHEAD < hits as usize {
-                    // SAFETY: as in `scan_unit`.
-                    unsafe {
-                        let ahead = &*offset_pairs_ptr.add(i + X_PREFETCH_AHEAD);
-                        let cell = cells.cell(ahead.q_off, ahead.s_off);
-                        crate::utils::x_hint::prefetch(diag_ptr.wrapping_add(cell));
-                    }
+        let mut ranges = XUnitRanges::new(inp, unit.f, &chunk);
+        while let Some(range) = ranges.next_range() {
+            let seq_ranges = [range];
+            // Initialize `scan_range` to range index 0, start offset, and last word position.
+            let mut scan_range: [i32; 3] = [0, range.0, range.1 - wordsize];
+            // Scan batches until the current subject offset advances past the end bound.
+            while scan_range[1] <= scan_range[2] {
+                let prev_scan_left = scan_range[1];
+                let hits = group.scan(
+                    subject,
+                    &seq_ranges,
+                    &mut scratch.offset_pairs[..],
+                    offset_array_size,
+                    &mut scan_range,
+                    h.bias(),
+                );
+                if hits == 0 && scan_range[1] == prev_scan_left {
+                    break;
                 }
-                // SAFETY: i < hits <= offset_array_size <= offset_pairs.len().
-                let pair = unsafe { &*offset_pairs_ptr.add(i) };
-                let query_offset = pair.q_off;
-                let subject_offset = pair.s_off;
-                let diag_coord = cells.cell(query_offset, subject_offset);
-                debug_assert!(diag_coord < width, "unit diagonal outside its table");
-                // SAFETY: diag_coord < width <= scratch.diag.len() (as in `scan_unit`), and
-                // every candidate's cell is such a cell of this unit.
-                unsafe {
-                    x_hit_batched::<S, _, SENT>(
-                        diag_ptr,
-                        diag_coord,
-                        query_offset,
-                        subject_offset,
-                        &h,
-                        &mut b,
-                        init_hsps,
-                    )
-                };
+                let diag_ptr = scratch.diag.as_mut_ptr();
+                let offset_pairs_ptr = scratch.offset_pairs.as_ptr();
+                // EXPERIMENT (LOSAT_X_TBXHITBF): the loop below, with the too-far and overlap
+                // outcomes taken without a branch (x_tbx_hitbf.rs).
+                if BF {
+                    // SAFETY: as in `scan_unit_hits`; every candidate's cell is a cell of this
+                    // unit's table.
+                    unsafe {
+                        x_tbx_hitbf::x_hits_bf::<C, PF, STEP>(
+                            diag_ptr,
+                            offset_pairs_ptr,
+                            hits as usize,
+                            cells,
+                            width,
+                            window,
+                            wordsize,
+                            |cell, query_offset, subject_offset| {
+                                x_hit_batched::<S, _, SENT>(
+                                    diag_ptr,
+                                    cell,
+                                    query_offset,
+                                    subject_offset,
+                                    &h,
+                                    &mut b,
+                                    init_hsps,
+                                );
+                            },
+                        )
+                    };
+                    continue;
+                }
+                for i in 0..hits as usize {
+                    if PF && i + X_PREFETCH_AHEAD < hits as usize {
+                        // SAFETY: as in `scan_unit`.
+                        unsafe {
+                            let ahead = &*offset_pairs_ptr.add(i + X_PREFETCH_AHEAD);
+                            let cell = cells.cell(ahead.q_off, ahead.s_off);
+                            crate::utils::x_hint::prefetch(diag_ptr.wrapping_add(cell));
+                        }
+                    }
+                    // SAFETY: i < hits <= offset_array_size <= offset_pairs.len().
+                    let pair = unsafe { &*offset_pairs_ptr.add(i) };
+                    let query_offset = pair.q_off;
+                    let subject_offset = pair.s_off;
+                    let diag_coord = cells.cell(query_offset, subject_offset);
+                    debug_assert!(diag_coord < width, "unit diagonal outside its table");
+                    // SAFETY: diag_coord < width <= scratch.diag.len() (as in `scan_unit`), and
+                    // every candidate's cell is such a cell of this unit.
+                    unsafe {
+                        x_hit_batched::<S, _, SENT>(
+                            diag_ptr,
+                            diag_coord,
+                            query_offset,
+                            subject_offset,
+                            &h,
+                            &mut b,
+                            init_hsps,
+                        )
+                    };
+                }
             }
         }
         if b.n > 0 {

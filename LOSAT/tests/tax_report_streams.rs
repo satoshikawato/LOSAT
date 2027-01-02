@@ -21,7 +21,7 @@
 //! unreported; LOSAT's run ends with "BLAST failed to write output", exit 6, Owner decision
 //! RGCUT-1, 2026-12-04, Q-RGCUT=A: a run that failed always ends non-zero). And a query without
 //! warnings writes nothing to `cerr` (NCBI posts none), so it does not flush `cout` (fix 3's
-//! `T/t2/fix3/probe_tie.sh`, `blastx_tie.stdout.txt`), and a blastx run that holds its output for
+//! `T/t2/fix3/probe_tie.sh`, `blastx_tie.stdout.txt`), and a blastx run with
 //! `-export_search_strategy` writes the same bytes (review 4 D1, `blastx_strategy.*`), also when it
 //! ends in NCBI's error or a failed write (review 5 D1, `blastx_hold_error.*`). A query batch that
 //! NCBI does not search stops NCBI's report after its `Length=` line, where LOSAT refuses (review 5

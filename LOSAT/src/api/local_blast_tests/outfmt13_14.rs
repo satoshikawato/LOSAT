@@ -27,9 +27,7 @@ fn frozen() -> PathBuf {
 #[test]
 fn run_local_does_not_write_outfmt_13_and_14() {
     use super::support::reader_records as records;
-    use crate::api::local_blast::{
-        run_local_blastn, run_local_blastp, FormatOutput, OutputSink, ReportOutputs,
-    };
+    use crate::api::local_blast::{run_local_blastn, run_local_blastp, OutputSink, ReportOutputs};
     use crate::blastinput::fasta_reader::ReaderConfig;
     use crate::cli::{try_parse_from, Cli, Commands};
     let (query, subject) = (frozen().join("qprot.faa"), inputs().join("sprot.faa"));
@@ -37,19 +35,8 @@ fn run_local_does_not_write_outfmt_13_and_14() {
     for format in ["13", "14"] {
         let mut diagnostics = Vec::new();
         let mut sink = Vec::new();
-        let mut outputs = ReportOutputs {
-            other_outfmts: &[],
-            html_posts: None,
-            formats: vec![FormatOutput {
-                outfmt: format.as_bytes(),
-                refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                sink: OutputSink::Writer(&mut sink),
-            }],
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
-            hits: None,
-            observer: None,
-        };
+        let mut outputs =
+            ReportOutputs::single(format, OutputSink::Writer(&mut sink), &mut diagnostics);
         let cli: Cli = try_parse_from([
             "LOSAT",
             "blastp",
@@ -116,8 +103,7 @@ fn run_local_does_not_write_outfmt_13_and_14() {
 fn run_local_does_not_write_outfmt_13_and_14_in_tblastn_tblastx_and_blastx() {
     use super::support::reader_records as records;
     use crate::api::local_blast::{
-        run_local_blastx, run_local_tblastn, run_local_tblastx, FormatOutput, OutputSink,
-        ReportOutputs,
+        run_local_blastx, run_local_tblastn, run_local_tblastx, OutputSink, ReportOutputs,
     };
     use crate::blastinput::fasta_reader::ReaderConfig;
     use crate::cli::{try_parse_from, Cli, Commands};
@@ -136,19 +122,8 @@ fn run_local_does_not_write_outfmt_13_and_14_in_tblastn_tblastx_and_blastx() {
         for program in ["tblastn", "tblastx", "blastx"] {
             let mut diagnostics = Vec::new();
             let mut sink = Vec::new();
-            let mut outputs = ReportOutputs {
-                other_outfmts: &[],
-                html_posts: None,
-                formats: vec![FormatOutput {
-                    outfmt: format.as_bytes(),
-                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                    sink: OutputSink::Writer(&mut sink),
-                }],
-                diagnostics: &mut diagnostics,
-                later_warnings: None,
-                hits: None,
-                observer: None,
-            };
+            let mut outputs =
+                ReportOutputs::single(format, OutputSink::Writer(&mut sink), &mut diagnostics);
             let query = if program == "tblastn" {
                 &pquery
             } else {
@@ -268,7 +243,7 @@ fn run_local_writes_outfmt_13_and_14_to_a_receiver_as_the_command_line_writes_fi
     use super::support::reader_records as records;
     use crate::api::local_blast::{
         run_local_blastn, run_local_blastp, run_local_blastx, run_local_tblastn, run_local_tblastx,
-        FormatOutput, OutputSink, ReportOutputs,
+        OutputSink, ReportOutputs,
     };
     use crate::blastinput::fasta_reader::ReaderConfig;
     use crate::cli::{try_parse_from, Cli, Commands};
@@ -323,19 +298,11 @@ fn run_local_writes_outfmt_13_and_14_to_a_receiver_as_the_command_line_writes_fi
             let received = Arc::new(Received::default());
             let mut master = Vec::new();
             let mut diagnostics = Vec::new();
-            let mut outputs = ReportOutputs {
-                other_outfmts: &[],
-                html_posts: None,
-                formats: vec![FormatOutput {
-                    outfmt: format.as_bytes(),
-                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                    sink: OutputSink::Files(&mut master, SideFileSink::new("r", received.clone())),
-                }],
-                diagnostics: &mut diagnostics,
-                later_warnings: None,
-                hits: None,
-                observer: None,
-            };
+            let mut outputs = ReportOutputs::single(
+                format,
+                OutputSink::Files(&mut master, SideFileSink::new("r", received.clone())),
+                &mut diagnostics,
+            );
             let mut parse_argv = vec!["LOSAT"];
             parse_argv.extend_from_slice(&argv);
             parse_argv.extend_from_slice(&["-num_threads", "1"]);

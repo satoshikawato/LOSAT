@@ -2,6 +2,7 @@ use super::exercise_tests::profile_bounds;
 use super::*;
 use crate::algorithm::rps_search::score_check::LOWEST_SCORE;
 use crate::ncbi_app::files::LineEnds;
+use crate::utils::random_tests::Random;
 
 /// A temporary directory of this test (tests of one binary run in parallel).
 fn scratch(name: &str) -> crate::utils::test_dir::TempDir {
@@ -478,14 +479,7 @@ fn the_redos_matrix_information_from_the_freq_bytes_is_that_of_the_copied_rows()
         k: 0.134,
         h: 0.4012,
     };
-    // Marsaglia's xorshift64.
-    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
-    let mut random = move |below: u64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state % below
-    };
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     let dir = scratch("freq-info");
     // Of the 80 profiles of each alphabet, this generator's ratios give a negative mean score or
     // no usable score range (the given block stays), so matrix information, for all 80 of 26
@@ -496,10 +490,10 @@ fn the_redos_matrix_information_from_the_freq_bytes_is_that_of_the_copied_rows()
         for _ in 0..20 {
             let base = write_volume(&dir, alphabet, AUX);
             let mut freq = vec![RPS_MAGIC_NUM_28, 2, 0, 4, 7];
-            freq.extend((0..7 * 28).map(|_| match random(8) {
+            freq.extend((0..7 * 28).map(|_| match random.below(8) {
                 0 => 0,
-                1 => random(200_000) as i32,
-                _ => random(100_000_000) as i32,
+                1 => random.below(200_000),
+                _ => random.below(100_000_000),
             }));
             let file = words(&freq);
             std::fs::write(base.with_extension("freq"), &file).unwrap();
@@ -507,7 +501,7 @@ fn the_redos_matrix_information_from_the_freq_bytes_is_that_of_the_copied_rows()
             let mut bytes = Vec::new();
             for (start, count) in [(0, 7), (4, 4), (2, 3), (6, 1)] {
                 // Letters of NCBIstdaa from A to Y, X among them.
-                let query: Vec<u8> = (0..count).map(|_| random(22) as u8 + 1).collect();
+                let query: Vec<u8> = (0..count).map(|_| random.below(22) + 1).collect();
                 let copied = copied_freq_rows(&file, alphabet, start, count);
                 let rows = files.freq_ratios(start, count, &mut bytes).unwrap();
                 let rows = rows.unwrap();
@@ -1189,30 +1183,26 @@ pub(crate) fn write_wide_volume(dir: &Path, cell_hits: &[(usize, &[i32])]) -> Pa
 // head and run, with entries in and out of the rows.
 #[test]
 fn the_check_walk_and_the_sorts_test_agree_on_ascending_cells() {
-    let mut state = 12345u64;
-    let mut next = move || {
-        state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        (state >> 33) as u32
-    };
+    let mut random = Random::lcg(12345);
     let (mut ascending, mut unordered) = (0, 0);
     for case in 0..4_000 {
-        let len = 1 + next() as usize % 40;
+        let len = 1 + random.below(40);
         let rows = 140_000u32;
-        let mut list: Vec<i32> = (0..len).map(|_| 2 + (next() % (rows - 2)) as i32).collect();
+        let mut list: Vec<i32> = (0..len)
+            .map(|_| 2 + random.below(rows - 2) as i32)
+            .collect();
         if case % 3 != 0 {
             list.sort_unstable();
         }
         if case % 5 == 0 {
             // One drop, or none, between any two neighbors.
-            let at = next() as usize % len;
+            let at = random.below(len);
             list.swap(at, (at + 1) % len);
         }
         if case % 11 == 0 {
             list[len / 2] = 1; // a hit outside the rows
         }
-        let split = (next() as usize % 4).min(len);
+        let split = random.below(4).min(len);
         let (head, run) = list.split_at(split);
         let mut walk_unordered = false;
         let in_rows = hits_in_rows_and_order(head, run, rows - 2, &mut walk_unordered);

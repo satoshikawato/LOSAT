@@ -1,0 +1,5 @@
+Error: [blastx] Error: Tax database file has wrong magic number.
+220
+6
+220
+6

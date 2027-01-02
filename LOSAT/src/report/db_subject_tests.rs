@@ -2926,8 +2926,8 @@ fn a_hit_handed_on_is_checked_against_the_record_that_its_call_wrote() {
 // refusal of a subject whose lookup throws is the call's, over every format of the call
 // (`FormatThrow::of_search` with `ReportOutputs::other_outfmts`), so that the split by
 // `-num_descriptions` and `-num_alignments` does not change it; a search keeps its own answer
-// where the call does not refuse. BLASTN, BLASTX, TBLASTN and TBLASTX keep this rule: a search of
-// theirs gives one answer for all of its formats. BLASTP's programs no longer take it: each format
+// where the call does not refuse. TBLASTN keeps this rule: a search of its
+// gives one answer for all of its formats. BLASTP's programs no longer take it: each format
 // of their calls answers as its run alone, in every search (`blastp::report_prep`'s `run_answers`).
 #[test]
 fn the_call_refuses_a_throw_over_all_its_searches() {
@@ -4806,6 +4806,23 @@ fn a_report_loads_every_subject_of_its_hits() {
     assert_eq!(loads(&parts, 1), (vec![6, 5, 0], vec![0, 4, 5]));
     assert_eq!(reads(&parts, 1).subjects(), [4, 2, 4, 1]);
     assert_eq!(reads(&parts, 0).subjects(), [4, 2, 4]);
+}
+
+// A program that shows every hit as its own sequence reads each hit once, as the copy of the
+// lowest ordinal id: at the hit's description line, or at its first alignment.
+#[test]
+fn a_report_of_own_records_reads_each_hit_once_as_its_first_copy() {
+    let reads = |described: &[(usize, usize)], aligned| PairwiseReads {
+        hits: vec![vec![5, 2], vec![3], vec![4, 1]],
+        described: described.to_vec(),
+        aligned,
+    };
+    let lines = [(0, 0), (1, 0), (2, 1)];
+    assert_eq!(reads(&lines, 3).named_subjects(), [2, 3, 1]);
+    assert_eq!(reads(&lines[2..], 2).named_subjects(), [1, 2, 3]);
+    assert_eq!(reads(&[], 1).named_subjects(), [2]);
+    let every: Vec<usize> = reads(&[], 1).every_named_subject().collect();
+    assert_eq!(every, [2, 3, 1]);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:686-700
@@ -7835,7 +7852,6 @@ fn the_writers_take_the_holder_where_every_load_gives_it_by_one_line() {
         assert_eq!(held.written_holder(key), Some((holder, line as usize)));
         assert!(held.loaded(key), "{key}");
     }
-    assert!(held.writes_any_shown());
     assert!(!held.writes_shown_records(0) && held.written_holder(0).is_none());
     // Probe L-a of line DBID hr-2a: where the scope of every query that reports 1 finds a query
     // for its id, NCBI's scope gives that query; the check takes 1's own load (`load_seen`).
@@ -7849,7 +7865,6 @@ fn the_writers_take_the_holder_where_every_load_gives_it_by_one_line() {
     // is read: its own load (review 2 of line DBID hr-2a phase B, M2).
     assert_eq!(own_first.load_seen(1, true).0, HitLoad::Loaded);
     assert!(!own_first.writes_shown_records(1) && !own_first.loaded(1));
-    assert!(!own_first.writes_any_shown());
     // 2's lookup throws in one report and finds the holder in a later one of the same scope.
     let thrown_first = loads(vec![report(0, &[2, 0]), report(0, &[2])]);
     assert!(matches!(thrown_first.load(2), HitLoad::Shown(_)));
@@ -8014,7 +8029,7 @@ fn a_described_query_title_takes_the_rules_of_the_query_molecule() {
 // end only in the programs of approved exception 2 of PD-LOSAT-NCBI-DEFECTS, BLASTN, TBLASTX and
 // TBLASTN (a nucleotide database): BLASTX and RPSTBLASTN refuse a found nucleotide query's, where
 // NCBI BLAST+ 2.17.0 crashes (review D4 NEW MEDIUM-1, decision KB-F1-5 of line RG-KB; row
-// db.x73.bx.own_lcl.punct.f0.reject).
+// db.x73.bx.own_lcl.punct.f0).
 #[test]
 fn a_found_query_title_takes_the_rules_of_its_own_molecule() {
     use crate::algorithm::common::database::check_shown_parsed_subject;

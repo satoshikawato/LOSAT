@@ -40,29 +40,6 @@ impl AloneReads {
     pub(crate) fn alike(self, other: AloneReads, limit: Option<i32>) -> bool {
         self.batches.batches_as(other.batches, limit) && self.copies == other.copies
     }
-
-    /// The run of its own, by the format's index in the call, of each of the call's formats
-    /// `formats` (in order) that reads otherwise than the first; `None` for the others. A format
-    /// that is given one writes none of the texts of the first format's reads, but those of its
-    /// own run's (`report::diag_log::Posts::other_answer`, `write_own`, `led_by`). The one owner
-    /// of that for the programs whose formats each are a throw answer of their own (BLASTN,
-    /// BLASTX, TBLASTN and TBLASTX). A call of one format asks no environment.
-    pub(crate) fn own_runs(
-        formats: impl ExactSizeIterator<Item = AloneReads>,
-    ) -> Vec<Option<usize>> {
-        if formats.len() < 2 {
-            return vec![None; formats.len()];
-        }
-        let limit = prefetch_seqs_limit();
-        let mut first = None;
-        formats
-            .enumerate()
-            .map(|(index, format)| {
-                let first = *first.get_or_insert(format);
-                (!format.alike(first, limit)).then_some(index)
-            })
-            .collect()
-    }
 }
 
 /// What the rows of a format's report read beside what [`AloneReads`] says: which of them fetch
@@ -76,7 +53,9 @@ pub(crate) struct RowReads {
 /// The runs alone of the call's later formats that read the subjects otherwise than its first
 /// format, across the call's batches: the one owner of them for the programs whose formats each
 /// are an answer of their own (the program gives the reads of a batch,
-/// [`OtherAnswerRuns::read_batch`]).
+/// [`OtherAnswerRuns::read_batch`]). Such a format writes none of the texts of the first format's
+/// reads, but those of its own run's (`report::diag_log::Posts::other_answer`, `write_own`,
+/// `led_by`).
 pub(crate) struct OtherAnswerRuns(Vec<OwnRun>);
 
 /// The run of its own of the format of this index in the call.
@@ -86,14 +65,16 @@ struct OwnRun {
     /// it differs only in which copies and rows are read, which shows in the texts of the taxonomy
     /// database and of the UTF8String headers alone.
     other_batches: bool,
+    /// Another text can come of its reads ([`OtherAnswerRuns::followed_where`]).
+    other_texts: bool,
 }
 
 impl OtherAnswerRuns {
     /// Of the call's formats `formats`, in order. A later format whose rows look taxids up always
     /// has a run of its own: the first lookup of a run writes the texts of opening the taxonomy
     /// database, which a format before it in the call would have taken. So has each other format
-    /// behind a first one whose rows do: they open the database for its rows, not at a load. A call of one format asks
-    /// no environment and allocates nothing.
+    /// behind a first one whose rows do: they open the database for its rows, not at a load. A call
+    /// of one format asks no environment and allocates nothing.
     pub(crate) fn new(formats: impl ExactSizeIterator<Item = (AloneReads, RowReads)>) -> Self {
         if formats.len() < 2 {
             return Self(Vec::new());
@@ -107,9 +88,20 @@ impl OtherAnswerRuns {
             (format > 0 && !reads_as_first).then(|| OwnRun {
                 format,
                 other_batches: !alone.batches.batches_as(first.batches, limit),
+                other_texts: false,
             })
         });
         Self(own.collect())
+    }
+
+    /// These runs, each followed in every batch where `texts`: the program's reads can write a
+    /// text that is neither of the taxonomy database nor of a UTF8String header (the warning of a
+    /// prefetch that fails at a hit).
+    pub(crate) fn followed_where(mut self, texts: bool) -> Self {
+        for own in &mut self.0 {
+            own.other_texts |= texts;
+        }
+        self
     }
 
     /// Whether every format of the call reads as the first.
@@ -169,7 +161,8 @@ impl OtherAnswerRuns {
         let mut read = Vec::new();
         for own in &self.0 {
             if refusals[own.format].refused()
-                || !own.other_batches && *silent.get_or_insert_with(|| run.reads_are_silent(db))
+                || !(own.other_batches || own.other_texts)
+                    && *silent.get_or_insert_with(|| run.reads_are_silent(db))
             {
                 continue;
             }

@@ -6336,7 +6336,7 @@ fn post_process_hits_and_write(
         let side_sink = format.sink.side_files().cloned();
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:68-93
         // The format's report, whose error goes to its refusal (below).
-        let written = (|| -> anyhow::Result<()> {
+        let write = || -> anyhow::Result<()> {
             let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
             if let BlastnOutputFormat::Pairwise(view) = output_format {
                 let (queries, pairwise_report) = pairwise_data
@@ -6556,7 +6556,9 @@ fn post_process_hits_and_write(
             }
             std::io::Write::flush(&mut writer)?;
             Ok(())
-        })();
+        };
+        let own = (output_format, own_runs.own_run(format_index));
+        let written = other_answer::write_in_own_run(report.database_reader, own, write);
         // An error of the format's report fails the call, or this format alone (`FormatRefusal`):
         // the formats after it are written then.
         format.refusal.check(written)?;

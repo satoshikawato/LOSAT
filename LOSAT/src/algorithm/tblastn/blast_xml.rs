@@ -125,8 +125,6 @@ pub(super) struct PreparedXml<'a> {
     /// What XML2 needs of the run beyond outfmt 5: the target, the gap costs, `cbs` and
     /// `db-gencode`.
     xml2: Xml2Run,
-    /// NCBI's messages about the taxonomy database (XML2 and JSON with `-db`).
-    taxa_notes: crate::algorithm::common::database::TaxdbNotes,
     /// The PSSM query's Bioseq letters where they are not its record's
     /// (`PsiSearch::bioseq_letters`), which the rows show and the counts compare as they are
     /// (`row_letters::QueryLetters`); a run of such a query has no other.
@@ -252,7 +250,7 @@ pub(super) fn prepare<'a>(
     ranges: &ReportRanges<'_>,
     xml2: bool,
     only_xml2: bool,
-    taxa: XmlTaxa,
+    taxa: &XmlTaxa,
     pssm: Option<&crate::algorithm::pssm_search::PsiSearch>,
 ) -> Result<PreparedXml<'a>> {
     ensure!(
@@ -458,7 +456,6 @@ pub(super) fn prepare<'a>(
             .collect(),
         all_masks: xml2,
         xml2: xml2_run,
-        taxa_notes: taxa.notes,
         query_bioseq: pssm.and_then(|psi| {
             psi.bioseq_letters
                 .as_ref()
@@ -541,6 +538,8 @@ impl PreparedXml<'_> {
         seg: Option<&SegParams>,
         mask_lowercase: bool,
         ranges: &ReportRanges<'_>,
+        // NCBI's messages about the taxonomy database (XML2 and JSON with `-db`).
+        notes: &crate::algorithm::common::database::TaxdbNotes,
         mut warnings: Option<&mut QueryWarnings<'_>>,
     ) -> Result<()> {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:682-684
@@ -592,7 +591,7 @@ impl PreparedXml<'_> {
             return Ok(());
         };
         let code = GeneticCode::try_from_id(genetic_code).map_err(anyhow::Error::msg)?;
-        let mut taxdb_printer = self.taxa_notes.printer();
+        let mut taxdb_printer = notes.printer();
         let mut masks: Vec<QueryMask> = Vec::new();
         let mut x_window: Vec<u8> = Vec::new();
         let mut qrow = String::new();

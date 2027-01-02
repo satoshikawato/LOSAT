@@ -134,6 +134,12 @@ impl TblastnDatabase {
         self
     }
 
+    /// The database and the run's state of its taxonomy database, for the runs alone of the later
+    /// formats (`format_runs::OtherAnswerRuns`).
+    pub(super) fn taxdb_run(&self) -> (&SeqDb, &shared::TaxdbRun) {
+        (&self.db, &self.taxdb)
+    }
+
     /// Mirrors `CBlastFormat::ResetScopeHistory` at the end of a query batch
     /// (`shared::TaxdbRun::reset_scope`).
     pub(super) fn reset_scope(&self) {

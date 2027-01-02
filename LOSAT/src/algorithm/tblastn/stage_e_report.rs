@@ -573,7 +573,8 @@ pub(super) fn render(
     query_reads: &[crate::report::query_warnings::QueryReads],
     ranges: &ReportRanges<'_>,
     xml_values: super::blast_xml::XmlValues<'_>,
-    xml_taxa: super::database::XmlTaxa,
+    // By format, what it shows of the taxonomy database.
+    format_names: &[super::format_reads::FormatNames<'_>],
     out: Option<&std::path::Path>,
     archive: Option<&super::archive::ArchiveRender<'_>>,
     tabular: &super::tabular::TabularInputs,
@@ -768,7 +769,10 @@ pub(super) fn render(
             ranges,
             xml_is_xml2,
             xml_only_xml2,
-            xml_taxa,
+            // The taxids and names are those of every such format; the messages are each one's.
+            (format_names.iter().map(|names| &names.xml_taxa))
+                .find(|taxa| !taxa.taxids.is_empty())
+                .unwrap_or(&Default::default()),
             pssm,
         )?)
     } else {
@@ -1158,13 +1162,8 @@ pub(super) fn render(
     // neither the prefetch's (`lead_posts`) nor those of the reads one by one
     // (`QueryWarnings::with_reads_of_first`), also as the first written format, where those before
     // it failed alone.
-    use crate::algorithm::common::format_runs::AloneReads;
-    let own_runs = AloneReads::own_runs(
-        (outputs.formats.iter())
-            .map(super::database::format_prefetch)
-            .map(AloneReads::of_each_copy),
-    );
-    let lead_posts = outputs.lead_posts(query_posts, |format| own_runs[format]);
+    let own_runs = super::format_reads::own_runs(&outputs.formats);
+    let lead_posts = outputs.lead_posts(query_posts, |format| own_runs.own_run(format));
     let mut warning_lines = Some(&*lead_posts);
     // What each format's reports write to standard error also goes to the caller's receiver of
     // the format (`ReportOutputs::later_warnings`, `local_blast::later_receivers`).
@@ -1252,7 +1251,7 @@ pub(super) fn render(
             &mut *outputs.diagnostics,
             (
                 format_number(format.outfmt) == ARCHIVE_FORMAT,
-                own_runs[format_index],
+                own_runs.own_run(format_index),
             ),
             &shared_posts,
             archive.map(|render| render.handle),
@@ -1285,13 +1284,14 @@ pub(super) fn render(
                     .or(diagnostics),
             )
             .with_title_decodes(Some(&tabular.title_decodes));
-            let of = (first.is_some(), own_runs[format_index]);
+            let of = (first.is_some(), own_runs.own_run(format_index));
             warnings.with_reads_of_first(query_reads, of)
         });
         // The caller's receiver of the side files of outfmt 13 and 14, if it gives one.
         let side_sink = format.sink.side_files().cloned();
         // The format's report, whose error goes to its refusal (below).
-        let written = (|| -> Result<()> {
+        let names = &format_names[format_index];
+        let write = || -> Result<()> {
             let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
             match format_number(format.outfmt) {
                 // The tabular reports with a field list or a delimiter, and outfmt 10 and 20
@@ -1301,6 +1301,7 @@ pub(super) fn render(
                         &super::tabular::TblastnTabular {
                             spec: custom_tabular.as_ref().expect("a custom tabular report"),
                             inputs: tabular,
+                            names: names.tabular.as_ref(),
                             queries: query_records,
                             query_bioseq,
                             letters: subject_letters,
@@ -1386,6 +1387,7 @@ pub(super) fn render(
                         seg,
                         mask_lowercase,
                         ranges,
+                        &names.xml_taxa.notes,
                         warnings.as_mut(),
                     )?,
                 // The XML2 and JSON documents (outfmt 16 and 15, and 14 and 13 as side files next to
@@ -1411,6 +1413,7 @@ pub(super) fn render(
                         seg,
                         mask_lowercase,
                         ranges,
+                        &names.xml_taxa.notes,
                         warnings.as_mut(),
                     )?;
                 }
@@ -1458,7 +1461,8 @@ pub(super) fn render(
             }
             writer.flush()?;
             Ok(())
-        })();
+        };
+        let written = names.write_in_own_run(write);
         // An error of the format's report fails the call, or this format alone (`FormatRefusal`):
         // the formats after it are written then.
         format.refusal.check(written)?;

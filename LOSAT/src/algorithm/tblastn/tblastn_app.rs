@@ -1921,7 +1921,7 @@ fn cut_queries<R, K>(
 /// one view's order, `FormatThrow::and`), for the loads of a subject whose lookup throws and the
 /// texts of its reads (line DBID item pfoff-3), with the sort of a later one that reads another
 /// (`PairwiseReading::with_later`); `None` without one.
-fn pairwise_reading(
+pub(super) fn pairwise_reading(
     resolved: &ResolvedTblastnArgs,
     formats: &[crate::api::local_blast::FormatOutput<'_>],
 ) -> Option<crate::report::pairwise::PairwiseReading> {
@@ -2376,30 +2376,31 @@ impl FoundCheck<'_> {
     }
 }
 
-/// What the first of a TBLASTN run's formats reads of the subjects of a query's report that loads
+/// What the first of a TBLASTN run's formats (or the one of a later format's run alone,
+/// `format_reads`) reads of the subjects of a query's report that loads
 /// them one by one (`search`'s loads of the query batches, `TblastnDatabase::subject_read_texts`
 /// and `TblastnDatabase::open_for_rows`).
 #[derive(Clone, Copy)]
-struct FirstReads {
+pub(super) struct FirstReads {
     /// The first format's report.
-    report: Option<crate::blastinput::app::ReportFormat>,
+    pub(super) report: Option<crate::blastinput::app::ReportFormat>,
     /// Whether its writer writes the texts of those reads where it reads each subject
     /// (`ReportFormat::places_subject_reads`).
     places_reads: bool,
     /// The order in which the pairwise report (outfmt 0 to 4) reads its subjects (its
     /// `-sorthits`).
-    pairwise: Option<crate::report::pairwise::PairwiseReading>,
+    pub(super) pairwise: Option<crate::report::pairwise::PairwiseReading>,
     /// The taxonomy lookups of its rows (`shared::RowLookups`).
-    row_lookups: crate::algorithm::common::database::RowLookups,
+    pub(super) row_lookups: crate::algorithm::common::database::RowLookups,
     /// Whether a load that throws ends its report or the run (`database::after_throw`).
-    ends_on_throw: bool,
+    pub(super) ends_on_throw: bool,
 }
 
 impl FirstReads {
     /// Of the run's formats `formats` (with `call`, the call's other `-outfmt` values and whether
     /// it has `-html`; `pairwise`, `pairwise_reading`), where `taxdb_found` says that `taxdb.bti`
     /// is found.
-    fn of(
+    pub(super) fn of(
         formats: &[crate::api::local_blast::FormatOutput<'_>],
         call: (&[&str], bool),
         pairwise: Option<crate::report::pairwise::PairwiseReading>,
@@ -4029,52 +4030,48 @@ fn search(
                 Err(error) => return Err(error),
             }
         }
-        // `-db`, XML2 and JSON: the taxid of each reported sequence, and what the taxonomy
-        // database says about it (the refusals of both come before any byte).
-        let xml_taxa = match (&reported, database) {
-            (Some(reported), Some(database))
-                if outputs
-                    .formats
-                    .iter()
-                    .any(|format| super::stage_e_report::xml2_kind(format.outfmt).is_some()) =>
-            {
-                database.read_taxids(reported, &results)?
+        // The later formats' reads in runs of their own, after the first format's.
+        let own_posts = match (&reported, database) {
+            (Some(reported), Some(database)) => super::format_reads::CallBatches {
+                database,
+                reported,
+                resolved: &resolved,
+                reads: &reads,
+                hitlists: &results,
+                spans: &batch_spans,
+                nullb: has_nullb,
+                scope: &batch_scope,
             }
-            _ => Default::default(),
+            .own_posts(
+                super::format_reads::own_runs(&outputs.formats),
+                &mut outputs.formats,
+            )?,
+            _ => Vec::new(),
         };
         // The custom tabular reports (`tabular`): whether `taxdb.bti` was found, the taxids of the
         // reported database sequences where a field shows them and the taxonomy database's names
         // that the rows look up (read here, before any byte, so that their refusals come before
         // it), and the `-query_loc` range's length (`qlen`, `qcovs`).
-        let tabular_specs: Vec<_> = outputs
-            .formats
-            .iter()
-            .filter_map(|format| super::tabular::tabular_spec(format.outfmt))
-            .collect();
+        let mut tabular_specs = (outputs.formats.iter())
+            .filter_map(|format| super::tabular::tabular_spec(format.outfmt));
         let taxonomy = match (&reported, database) {
-            (Some(reported), Some(database))
-                if tabular_specs.iter().any(|spec| spec.needs().taxonomy) =>
-            {
+            (Some(reported), Some(database)) if tabular_specs.any(|spec| spec.needs().taxonomy) => {
                 database.tabular_taxonomy(reported, &results)?
             }
             _ => Vec::new(),
         };
-        // A `-subject` search's organism report (outfmt 18) looks names up in the run's
-        // database.
-        let names = (tabular_specs.into_iter())
-            .map(|spec| {
-                let names = match database {
-                    Some(database) => database.tabular_names(&spec, &taxonomy)?,
-                    None => (args.subject_taxdb.as_ref())
-                        .map(|taxdb| taxdb.report_names(Some("TBLASTN"))),
-                };
-                Ok((spec, names))
-            })
-            .collect::<Result<Vec<_>>>()?;
+        // With them, `-db`, XML2 and JSON: the taxid of each reported sequence, and what the
+        // taxonomy database says about it.
+        let format_names = super::format_reads::names_of_formats(
+            &mut outputs.formats,
+            database.zip(reported.as_ref()),
+            args.subject_taxdb.as_ref(),
+            &results,
+            &taxonomy,
+        )?;
         let tabular_inputs = super::tabular::TabularInputs {
             taxdb_found: args.tabular_taxdb.unwrap_or(false),
             taxonomy,
-            names,
             range_length: resolved
                 .query_range
                 .as_ref()
@@ -4160,7 +4157,11 @@ fn search(
                 .map_or_else(Vec::new, |strategy| strategy.take_posts(queries.len())),
             // The posts of the titles that the batches' Seq-aligns read, which come before their
             // prefetches' (a stable sort by the batch's first query) and are the archive's too.
-            reads.take_title_posts(|first| batch_reached(ended, reported.as_ref(), first))?,
+            // The later formats' own reads follow them, at their queries.
+            (reads.take_title_posts(|first| batch_reached(ended, reported.as_ref(), first))?)
+                .into_iter()
+                .chain(own_posts)
+                .collect(),
             prefetch_posts,
             archive_prefetches,
             |query| batches.warnings[query].len(),
@@ -4229,7 +4230,7 @@ fn search(
                 pssm: pssm.is_some(),
                 messages: messages.as_ref(),
             },
-            xml_taxa,
+            &format_names,
             args.out.as_deref(),
             archive_render.as_ref(),
             &tabular_inputs,

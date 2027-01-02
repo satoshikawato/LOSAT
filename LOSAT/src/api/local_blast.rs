@@ -1140,7 +1140,7 @@ impl<'s> LaterReceivers<'s> {
     ///
     /// `own_run`: the format's throw answer (`report::db_subject::FormatAnswers`, by index) where
     /// it reads the subjects otherwise than the call's first format, in a run of its own
-    /// (`common::format_runs::AloneReads::own_runs`), whose reads' texts a later format's own
+    /// (`common::format_runs::OtherAnswerRuns`), whose reads' texts a later format's own
     /// lines write (`LaterLines::Own`); `None` where it reads them as the first.
     ///
     /// The last value gives the diagnostics back where the format's standard error goes nowhere
@@ -1985,7 +1985,7 @@ impl<'a> ReportOutputs<'a> {
     /// format (`lead`) writes them to the diagnostics (`query_warnings::lead_posts`), at the
     /// place where a program starts to write its formats, after its last refusal before them.
     /// `own_run`: the throw answer of a format that reads the subjects in a run of its own
-    /// (`common::format_runs::AloneReads::own_runs`).
+    /// (`common::format_runs::OtherAnswerRuns`).
     pub(crate) fn lead_posts<'p>(
         &self,
         posts: &'p [crate::report::diag_log::Posts],

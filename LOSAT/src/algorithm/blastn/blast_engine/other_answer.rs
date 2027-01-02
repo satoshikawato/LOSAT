@@ -1,6 +1,7 @@
-//! The reads of a call's later formats whose batches prefetch by the other answer of NCBI's
-//! `s_PreFetchSeqs` than its first format's (outfmt 6 after outfmt 8), as each format's run alone,
-//! a process of its own, makes them: BLASTN's counterpart of
+//! The reads of a call's later formats that read the subjects otherwise than its first: whose
+//! batches prefetch by the other answer of NCBI's `s_PreFetchSeqs` (outfmt 6 after outfmt 8), or
+//! whose rows read or look up otherwise. As each format's run alone, a process of its own, makes
+//! them: BLASTN's counterpart of
 //! `blastp::blast_engine::report_prep::other_answer_prefetch_posts` (line WQA's walk F2, open point
 //! (ii), piece (d)). A part of `run_in_pool`'s batch loop, whose length the function size limit
 //! caps.
@@ -18,16 +19,40 @@ use crate::report::diag_log::Posts;
 use crate::report::query_warnings::QueryReads;
 use crate::report::tabular::SubjectFetch;
 
+/// What decides whether two formats read the subjects alike, of the format `format`.
+fn reads_of(format: &BlastnOutputFormat) -> (AloneReads, RowReads) {
+    let rows = RowReads {
+        fetch: database::format_rows(Some(format)),
+        lookups: shared::RowLookups::of_first_format(
+            Some(format.report_format()),
+            (format.tabular_spec()).is_some_and(|spec| spec.looks_up_every_taxid()),
+        ),
+    };
+    (AloneReads::of_each_copy(format.prefetch_format()), rows)
+}
+
 /// The runs alone of the call's formats that read the subjects otherwise than the first, whose
-/// reads' texts their lines write (`Posts::other_answer`). The rows' own reads are not told apart.
+/// reads' texts their lines write (`Posts::other_answer`).
 pub(super) fn own_runs(output_formats: &[BlastnOutputFormat]) -> OtherAnswerRuns {
-    OtherAnswerRuns::new((output_formats.iter()).map(|format| {
-        let rows = RowReads {
-            fetch: SubjectFetch::Every,
-            lookups: shared::RowLookups::None,
-        };
-        (AloneReads::of_each_copy(format.prefetch_format()), rows)
-    }))
+    OtherAnswerRuns::new(output_formats.iter().map(reads_of))
+}
+
+/// `write`, the writing of the report of the format `output`, in the state of its own run `own`
+/// (`TaxdbRun::as_answer_run`) where it looks the taxonomy database up: an XML2 or JSON document,
+/// a table of a field list. Else in the call's.
+pub(super) fn write_in_own_run<T>(
+    database: Option<&BlastnDatabase>,
+    (output, own): (BlastnOutputFormat, Option<usize>),
+    write: impl FnOnce() -> T,
+) -> T {
+    let looks_up = output.xml2_kind().is_some() || output.tabular_spec().is_some();
+    match (database, own.filter(|_| looks_up)) {
+        (Some(database), Some(own)) => {
+            let (db, run) = database.taxdb_run();
+            run.as_answer_run(db, own, write)
+        }
+        _ => write(),
+    }
 }
 
 /// A query batch as those runs read it, before its reports.
@@ -66,8 +91,8 @@ impl AnswerBatch<'_> {
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:297-312
     /// The posts of the batch's queries that the run alone of `format` makes with its reads of the
     /// subjects: those of the batch's prefetch where it runs, at the batch's first query, then,
-    /// where it is off, those of each query's reads one by one. The rows' own lookups of
-    /// the taxonomy database are not modelled (`shared::RowLookups::None`).
+    /// where it is off, those of each query's reads one by one. The texts of opening the taxonomy
+    /// database that a row's own lookup makes are kept for its report (`write_in_own_run`).
     fn posts(&self, format: &BlastnOutputFormat) -> Result<Vec<Posts>> {
         let Self {
             database,
@@ -86,10 +111,28 @@ impl AnswerBatch<'_> {
         let own = std::slice::from_ref(format);
         let gapped = !self.args.ungapped;
         let prefetch_format = format.prefetch_format();
-        let rows = database::format_rows(Some(format));
+        let (_, rows) = reads_of(format);
         let seq_aligns = database::seq_aligns_of(hit_lists, gapped);
         let read = database::batches_prefetch(prefetch_format, hit_lists, 0, &[], gapped)
             .report_read(0, start);
+        let (placements, placements_first) = self.placements;
+        let fetches = database::QueryFetches {
+            // Every format's reads are placed by subject here, in the order of its reads.
+            places: true,
+            ..database::QueryFetches::of(
+                (database, titles),
+                Some(format.report_format()),
+                (
+                    rows.lookups,
+                    database::pairwise_reading(
+                        own,
+                        self.args.formatting.report_sort(),
+                        self.args.report_counts,
+                    ),
+                ),
+                (gapped, placements),
+            )
+        };
         if seq_aligns > 0 && !shared::prefetch_off(prefetch_format, seq_aligns) {
             let queries = shared::PrefetchQueries::without_queries(start, read.batch)
                 .where_reports_unchanged_by_load_throws(
@@ -98,30 +141,15 @@ impl AnswerBatch<'_> {
             let loads = database.batch_prefetch(titles, hit_lists, &queries)?;
             posts[0].append(&loads);
         }
-        if read.one_by_one && (taxdb_found || database.db.scope_utf8_seen()) {
-            let (placements, placements_first) = self.placements;
-            let fetches = database::QueryFetches {
-                // Every format's reads are placed by subject here, in the order of its reads.
-                places: true,
-                ..database::QueryFetches::of(
-                    (database, titles),
-                    Some(format.report_format()),
-                    (
-                        shared::RowLookups::None,
-                        database::pairwise_reading(
-                            own,
-                            self.args.formatting.report_sort(),
-                            self.args.report_counts,
-                        ),
-                    ),
-                    (gapped, placements),
-                )
-            };
+        // The rows of a batch whose reports load one by one open it with each query's reads (below).
+        if !read.one_by_one {
+            fetches.rows_open(hit_lists)?;
+        } else if taxdb_found || database.db.scope_utf8_seen() {
             let mut reads = vec![QueryReads::new(); hit_lists.len()];
             fetches.batch(
                 hit_lists,
                 placements_first,
-                rows != SubjectFetch::Never,
+                rows.fetch != SubjectFetch::Never,
                 &mut reads,
             )?;
             for (query, reads) in posts.iter_mut().zip(reads) {

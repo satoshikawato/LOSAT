@@ -1406,7 +1406,7 @@ impl<'a> QueryWarnings<'a> {
     /// one by one, where the format's own run makes them too: the call's first written format
     /// (`first`) and a later one that writes its own reads' texts (`with_own_lines`), but none
     /// that reads the subjects in a run of its own (`own_run`: its throw answer,
-    /// `common::format_runs::AloneReads::own_runs`), whose reads are not the first's
+    /// `common::format_runs::OtherAnswerRuns`), whose reads are not the first's
     /// (`Posts::other_answer`).
     pub(crate) fn with_reads_of_first(
         self,
@@ -1628,7 +1628,7 @@ impl<'a> QueryWarnings<'a> {
     /// reads among them (`Posts::write_own`, in a ledger of this format's own, which its reads
     /// one by one take too, `with_subject_reads`; line WQA's walk F2, plan C' and open point (ii),
     /// 2026-12-24). Where the format reads the subjects otherwise than the first (`own_run`: the
-    /// format's throw answer, `common::format_runs::AloneReads::own_runs`), the texts of its own
+    /// format's throw answer, `common::format_runs::OtherAnswerRuns`), the texts of its own
     /// run's reads instead (`Posts::other_answer`; piece (d)).
     pub(crate) fn with_own_lines(
         mut self,
@@ -2051,7 +2051,7 @@ pub fn query_posts(
 /// The posts of each query (`posts`, made for the call's first format) as the first written
 /// format writes them to the diagnostics (`Posts::led_by`; `ReportOutputs::lead_posts`): `lead`
 /// gives, where that is a later format, the ones before it having failed alone, its throw answer
-/// where it reads the subjects in a run of its own (`AloneReads::own_runs`), and whether it
+/// where it reads the subjects in a run of its own (`OtherAnswerRuns`), and whether it
 /// writes the queries' result warnings. The posts themselves, not copied, where the call's first
 /// format is written.
 pub(crate) fn lead_posts(

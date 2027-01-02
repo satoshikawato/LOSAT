@@ -535,12 +535,16 @@ fn write_kept_inputs(dir: &Path) {
 /// to `send` 5,000,013 with the invalidated score `-1`). With `-parse_deflines` and the query
 /// `gb|PZQ3.1|` on the subject `gb|PZQ3|`, NCBI's remap keeps the pair at the searched
 /// coordinates (`serial::seqalign::subject_remap_keeps`), so that clip does not apply: `send`
-/// 5,000,024 and score 417, without `-subject_loc`, with `1-5000013` and, on the subject with one
-/// letter put before it, with `2-5000014` (the same rows). The moved control `lcl|pzr` with that
-/// letter at `2-5000014` is clipped and shifted (`send` 5,000,014). Expected bytes frozen from
-/// official NCBI BLAST+ 2.17.0 on the inputs `write_kept_inputs` writes (`PHI_KEPT_DIR=<dir>`
-/// keeps them), with `P="-phi_pattern zf.pat -num_iterations 1 -num_threads 1 -parse_deflines"`
-/// and `F` = `KEPT_OUTFMT`:
+/// 5,000,024 and score 417, the alignment that the search found and that a search of a database of
+/// that subject writes (`phi_merge.q3.end.db.6.out`). NCBI's rows then show the query's id and
+/// length as the subject's; LOSAT writes the subject itself (PD-LOSAT-NCBI-DEFECTS #2709): its id,
+/// its `slen` and, with one letter put before it and `-subject_loc 2-5000014`, its own coordinates,
+/// one letter further. The moved control `lcl|pzr` with that letter at `2-5000014` is clipped and
+/// shifted (`send` 5,000,014). Expected bytes frozen from official NCBI BLAST+ 2.17.0 on the inputs
+/// `write_kept_inputs` writes (`PHI_KEPT_DIR=<dir>` keeps them), with
+/// `P="-phi_pattern zf.pat -num_iterations 1 -num_threads 1 -parse_deflines"` and `F` =
+/// `KEPT_OUTFMT` (the kept pair's cells `sseqid`, `sstart`, `send` and `slen` are then the
+/// subject's, `kept_rows`):
 ///
 /// ```text
 /// psiblast -query q_kept.faa -subject s_kept.faa $P -outfmt "$F" > phi_kept.kept.6.out
@@ -550,7 +554,7 @@ fn write_kept_inputs(dir: &Path) {
 ///     > phi_kept.moved_a.6.out
 /// ```
 #[test]
-fn phi_hsp_past_the_subjects_end_of_a_pair_the_remap_keeps_matches_ncbi() {
+fn phi_hsp_past_the_subjects_end_of_a_pair_the_remap_keeps_shows_the_subject() {
     const KEPT_OUTFMT: &str = "6 qseqid sseqid length gapopen qstart qend sstart send evalue \
 bitscore score gaps qcovhsp qcovs slen";
     let (dir, _scratch) = run_dir("PHI_KEPT_DIR", "losat-psiblast-phi-kept");
@@ -561,15 +565,31 @@ bitscore score gaps qcovhsp qcovs slen";
     const LOC_1: &[&str] = &["-subject_loc", "1-5000013"];
     const LOC_2: &[&str] = &["-subject_loc", "2-5000014"];
     let mut failed = Vec::new();
-    for (label, subject, location, frozen) in [
-        ("kept", "s_kept.faa", NONE, "kept"),
-        ("kept 1-5000013", "s_kept.faa", LOC_1, "kept"),
-        ("kept_a 2-5000014", "s_kept_a.faa", LOC_2, "kept"),
-        ("moved_a 2-5000014", "s_moved_a.faa", LOC_2, "moved_a"),
+    // NCBI's rows of the kept pair with the subject's own id and length, `further` letters on.
+    let kept_rows = |rows: &[u8], further: usize| -> Vec<u8> {
+        let mut own = String::new();
+        for row in std::str::from_utf8(rows).unwrap().lines() {
+            let mut cells: Vec<String> = row.split('\t').map(str::to_string).collect();
+            assert_eq!((&*cells[1], &*cells[14]), ("gb|PZQ3.1|", "103"), "{row}");
+            cells[1] = "gb|PZQ3|".to_string();
+            for cell in &mut cells[6..8] {
+                *cell = (cell.parse::<usize>().unwrap() + further).to_string();
+            }
+            cells[14] = (5_000_013 + further).to_string();
+            own.push_str(&(cells.join("\t") + "\n"));
+        }
+        own.into_bytes()
+    };
+    for (label, subject, location, frozen, further) in [
+        ("kept", "s_kept.faa", NONE, "kept", Some(0)),
+        ("kept 1-5000013", "s_kept.faa", LOC_1, "kept", Some(0)),
+        ("kept_a 2-5000014", "s_kept_a.faa", LOC_2, "kept", Some(1)),
+        ("moved_a 2-5000014", "s_moved_a.faa", LOC_2, "moved_a", None),
     ] {
         let path = fixture("db_search_long").join(format!("phi_kept.{frozen}.6.out"));
         let want =
             std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let want = further.map_or(want.clone(), |further| kept_rows(&want, further));
         for threads in [1, 4] {
             let run = losat()
                 .current_dir(dir)

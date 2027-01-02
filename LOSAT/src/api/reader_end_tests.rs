@@ -1091,7 +1091,7 @@ const OWN_RECORDS: [Program; 4] = [
 // command line's run of those queries and a record that its reader fails on in that place fails,
 // and `run_batches` gives the rows of those batches, then the refusal (before: both refused the
 // records before any batch). Its search meets it after the options and the formats
-// (`tests/library_api.rs`). BLASTN, BLASTP, BLASTX and TBLASTX refuse no such query (the next test).
+// (`tests/library_api.rs`). TBLASTN alone refuses such a query (the next test).
 #[test]
 fn a_query_that_two_readings_refuse_ends_the_search_in_its_batch() {
     let options = ["-parse_deflines"];
@@ -1154,8 +1154,8 @@ fn a_query_that_two_readings_refuse_ends_the_search_in_its_batch() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
-// BLASTN, BLASTP, BLASTX and TBLASTX show each hit as the record that it is aligned to (line RG-ID), so a
-// query whose id a subject record has with other contents is searched like the others: `read_inputs`
+// BLASTN, BLASTP, BLASTX, TBLASTX and PSIBLAST show each hit as the record that it is aligned to
+// (line RG-ID), so a query whose id a subject record has with other contents is searched like the others: `read_inputs`
 // reads it, and the records of one reading, of two readings (one of the queries, one of the
 // subjects) and of `read_input_records` give the command line's report, whose last batch holds that
 // query's rows, those of its own id's subject among them; `run_batches` gives as many.
@@ -1163,7 +1163,14 @@ fn a_query_that_two_readings_refuse_ends_the_search_in_its_batch() {
 fn a_query_whose_id_a_subject_has_is_searched_where_hits_are_their_own_records() {
     let options = ["-parse_deflines"];
     let found = ["lcl|kfound".to_string()];
-    for case in (cases().into_iter()).filter(|case| OWN_RECORDS.contains(&case.program)) {
+    let psiblast = Case {
+        program: Program::Psiblast,
+        query: letters(b"ACDEFGHIKLMNPQRSTVWY", 300, 7),
+        subject: letters(b"ACDEFGHIKLMNPQRSTVWY", 300, 7),
+        records: 2,
+    };
+    let own = (cases().into_iter()).filter(|case| OWN_RECORDS.contains(&case.program));
+    for case in own.chain([psiblast]) {
         let name = case.program.name();
         let mut query = fasta(case.records, &case.query);
         query.extend_from_slice(&fasta_named(&found, &other_letters(&case.query)));

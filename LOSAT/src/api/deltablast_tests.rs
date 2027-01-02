@@ -6,7 +6,7 @@ use super::tests::each_report_is_its_formats_alone;
 use super::*;
 use crate::algorithm::blastp::args::ListCut;
 use crate::algorithm::psiblast::pssm::PssmCheckScope;
-use crate::api::{read_fasta, read_input_records, run_batches, validate, Batch};
+use crate::api::{read_fasta, read_input_records, run_batches, validate, Batch, SubjectHits};
 use crate::lib_child_support::in_child;
 use crate::utils::test_dir::TempDir;
 
@@ -495,4 +495,155 @@ fn a_later_batch_saves_the_pssm_of_its_first_query() {
     std::fs::remove_file(&path).expect("the PSSM");
     batches_of_the_whole(&search, records.inputs(), "the PSSM");
     assert!(pssm() == whole, "another query's PSSM");
+}
+
+/// The letters of each record of `subj_serpin.faa`.
+fn serpin_letters() -> Vec<String> {
+    let records = read("subj_serpin.faa");
+    (records.split('>').skip(1))
+        .map(|record| record.split('\n').skip(1).collect())
+        .collect()
+}
+
+/// The FASTA text of `records`: each a title and the number of its letters in `letters`.
+fn records_of(letters: &[String], records: &[(&str, usize)]) -> String {
+    (records.iter())
+        .map(|(title, number)| format!(">{title}\n{}\n", letters[*number]))
+        .collect()
+}
+
+/// The path of the database `name` of `fasta`, made in `directory` with parsed Seq-ids.
+fn protein_database(directory: &TempDir, name: &str, fasta: &str) -> String {
+    let path = directory.join(name).to_string_lossy().into_owned();
+    let options = "-in - -dbtype prot -parse_seqids -title t -out";
+    let argv: Vec<&str> = options.split(' ').chain([path.as_str()]).collect();
+    crate::api::run_makeblastdb(
+        &argv,
+        &mut fasta.as_bytes(),
+        &mut Vec::new(),
+        &mut Vec::new(),
+    )
+    .expect(name);
+    path
+}
+
+/// A later batch writes each hit as the record that it is aligned to, as the one search of all
+/// queries does, in psiblast and deltablast, with rounds and without: a sequence of the database with
+/// the id that the run makes for its third query (`lcl|Query_3`; the batch of the second and the
+/// third query, and the third one's own, number their queries from 1), and two sequences of one id
+/// in two databases, whose loads by the batches before a batch does not see.
+#[test]
+fn a_later_batch_writes_each_hit_as_its_own_record() {
+    let test = "a_later_batch_writes_each_hit_as_its_own_record";
+    if !in_child(module_path!(), test, &[("BATCH_SIZE", "150")]) {
+        return;
+    }
+    let directory = TempDir::new("own_records_of_batches");
+    let letters = serpin_letters();
+    let made = |name: &str, records: &[(&str, usize)]| {
+        protein_database(&directory, name, &records_of(&letters, records))
+    };
+    let generated = made("generated", &[("lcl|Query_3 a", 0), ("lcl|Query_2 b", 1)]);
+    let first = made("first", &[("gb|DUP00009.1| a", 0)]);
+    let pair = format!("{first} {}", made("second", &[("gb|DUP00009.1| b", 1)]));
+    let serpin = read("q_serpin.faa");
+    let (_, serpin) = serpin.split_once('\n').expect("a title");
+    let query = format!(">q1\n{serpin}>q2\n{}\n>q3\n{serpin}", &serpin[..120]);
+    let query = read_fasta(Program::Deltablast, Role::Query, query.as_bytes()).expect("queries");
+    for rounds in ["1", "2"] {
+        let options = ["-num_iterations", rounds];
+        let psiblast = validate(Program::Psiblast, &options).expect("the options");
+        for (program, search, count) in [
+            ("psiblast", psiblast, 3),
+            (
+                "deltablast",
+                search(&options),
+                if rounds == "1" { 2 } else { 3 },
+            ),
+        ] {
+            for (database, ids) in [
+                (&generated, ["Query_3", "Query_2"]),
+                (&pair, ["DUP00009.1"; 2]),
+            ] {
+                let case = format!("{program}, {rounds} rounds, {database}");
+                let batches =
+                    batches_of_the_whole(&search, Inputs::database(&query, database), &case);
+                assert_eq!(batches.len(), count, "{case}");
+                // The third query has each sequence, its id and its letters.
+                for (id, letters) in ids.into_iter().zip(&letters) {
+                    let of_sequence = |hsp: &&HspRecord| {
+                        let row = hsp.subject_aligned.as_deref().expect("the letters");
+                        hsp.q_idx == 2
+                            && letters.contains(&row.replace('-', "").to_ascii_uppercase())
+                    };
+                    let hsps = batches.iter().flat_map(|batch| &batch.hsps);
+                    let own: Vec<_> = hsps.filter(of_sequence).collect();
+                    assert!(!own.is_empty(), "{case}: {id}");
+                    for hsp in own {
+                        assert_eq!(hsp.subject_id.to_string_lossy(), id, "{case}");
+                        assert_eq!(hsp.subject_length, letters.len(), "{case}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A subject's row of the description table (`Outcome::subject_row`) has the scores of its own HSPs
+/// in every round of psiblast and deltablast, also where the sequence after it has a matching id:
+/// two sequences of two databases, and two `-subject` records. Copies of one record that follow
+/// each other have one row, as in NCBI.
+#[test]
+fn a_row_of_the_subjects_is_of_one_record() {
+    let directory = TempDir::new("rows_of_own_records");
+    let letters = serpin_letters();
+    let made = |name: &str, title: &str, number: usize| {
+        protein_database(&directory, name, &records_of(&letters, &[(title, number)]))
+    };
+    let id = "gb|DUP00009.1| a";
+    let first = made("first", id, 0);
+    let other = format!("{first} {}", made("other", "gb|DUP00009.1| b", 1));
+    let copies = format!("{first} {}", made("copy", id, 0));
+    let subjects = records_of(&letters, &[("emb||LOCUSW a", 0), ("gb||LOCUSW b", 1)]);
+    let query = read("q_serpin.faa");
+    for rounds in ["1", "2"] {
+        let options = ["-num_iterations", rounds, "-parse_deflines"];
+        let psiblast = validate(Program::Psiblast, &options).expect("the options");
+        for (program, search) in [("psiblast", psiblast), ("deltablast", search(&options))] {
+            let given = read_input_records(&search, query.as_bytes(), subjects.as_bytes());
+            let given = given.expect("the records");
+            for (door, inputs, one_row) in [
+                ("two sequences", given.database(&other), false),
+                ("copies", given.database(&copies), true),
+                ("-subject", given.inputs(), false),
+            ] {
+                let case = format!("{program}, {rounds} rounds, {door}");
+                let outcome = run_collect(&search, inputs.subject_rows(true), &["6"]);
+                let outcome = outcome.expect(&case);
+                let subjects: Vec<_> = (outcome.queries())
+                    .flat_map(|query| query.subjects())
+                    .collect();
+                let mut last = 0;
+                for round in subjects.chunk_by(|left, right| left.round == right.round) {
+                    last = round[0].round;
+                    let case = format!("{case}, round {last}");
+                    assert_eq!(round.len(), 2, "{case}");
+                    let bits = |subjects: &[SubjectHits<'_>]| -> f64 {
+                        let hsps = subjects.iter().flat_map(|subject| subject.hsps);
+                        hsps.map(|hsp| hsp.bit_score).sum()
+                    };
+                    for subject in round {
+                        let row = outcome.subject_row(subject).expect(&case);
+                        let total = bits(if one_row {
+                            round
+                        } else {
+                            std::slice::from_ref(subject)
+                        });
+                        assert_eq!(row.total_score, total, "{case}");
+                    }
+                }
+                assert_eq!(last.to_string(), rounds, "{case}");
+            }
+        }
+    }
 }

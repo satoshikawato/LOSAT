@@ -6,13 +6,13 @@
 //! tests add the part of `CBuildDatabase::AddSequences` that decides whether a sequence is
 //! stored (`run`), so that a whole input compares with makeblastdb's messages and database.
 
+use crate::utils::case_file_tests::CaseFile;
 use crate::utils::random_tests::Random;
 use std::io::Read;
 
 use super::line_reader::BUFFER_SIZE;
 use super::*;
 use crate::seqdb::{SeqDb, SeqType};
-use crate::writedb::tests::case_files::CaseFile;
 
 /// A sequence of a makeblastdb database.
 struct Rec {

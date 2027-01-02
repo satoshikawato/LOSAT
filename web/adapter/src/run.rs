@@ -3213,12 +3213,17 @@ fn search_all(
     for position in std::iter::once(own).chain(others) {
         let (result, warnings) = &outcomes[position];
         if position != own {
-            texts.warnings(warnings, diagnostics);
+            // What its formats' reports wrote there, which their receivers note.
+            let posts = match result {
+                Ok(done) => done.later.iter().map(own_lines).collect(),
+                Err(_) => Vec::new(),
+            };
+            texts.warnings(warnings, posts, diagnostics);
         }
         match result {
             Err(failed) => {
                 for handler in &handlers[position][1..] {
-                    texts.warnings(handler, diagnostics);
+                    texts.warnings(handler, Vec::new(), diagnostics);
                 }
                 let place = texts.error(failed, diagnostics);
                 for output in &groups[position] {
@@ -3245,7 +3250,7 @@ fn search_all(
                             texts.alone(&shared, &handlers[position][index], alone, diagnostics);
                             // A format that the search served beside a first one that ended in its
                             // run alone has no handler's line in its text (`LaterPosts::alone`).
-                            texts.warnings(handler, diagnostics);
+                            texts.warnings(handler, Vec::new(), diagnostics);
                         }
                         None => texts.format(&shared, [handler, &posts.own], diagnostics),
                     }
@@ -3406,6 +3411,17 @@ impl std::io::Write for Kept<'_> {
 /// Lines of a text, each with the number of times the text holds it (`Diagnostics`).
 type LineCounts<'t> = std::collections::HashMap<&'t [u8], usize>;
 
+/// The lines of `text`, each with its line end.
+fn lines_of(text: &[u8]) -> impl Iterator<Item = &[u8]> {
+    text.split_inclusive(|&byte| byte == b'\n')
+}
+
+/// The lines that a format's reports wrote to its search's warnings, in their order
+/// (`LaterPosts::copies`).
+fn own_lines(posts: &LaterPosts) -> Vec<&[u8]> {
+    posts.copies().flat_map(lines_of).collect()
+}
+
 /// Stream 3 of a run that completes (`search_all`, docs/web/abi_v2.md §5): the CLI's standard
 /// error for the argv, then what that of the other formats adds, where each text comes once. The
 /// other search writes only the lines of its warnings that stream 3 does not hold yet: the reader's
@@ -3448,10 +3464,9 @@ impl<'t> Diagnostics<'t> {
 
     /// The warnings `text` of the other search, or of the formatting handler for a format of a
     /// search that failed: a line is added by `sink` (`CallerSink::add`) where `text` has it more
-    /// times than stream 3 holds it (its n-th copy of a line repeats the n-th copy that stream 3
-    /// holds).
-    fn warnings(&mut self, text: &'t [u8], sink: &mut CallerSink<'_>) {
-        for line in self.added(&LineCounts::new(), [text, &[]]) {
+    /// times than stream 3 holds it, those of `posts` last left out (`Diagnostics::added`).
+    fn warnings(&mut self, text: &'t [u8], posts: Vec<Vec<&'t [u8]>>, sink: &mut CallerSink<'_>) {
+        for line in self.added(&LineCounts::new(), [text, &[]], posts) {
             sink.add(line);
         }
     }
@@ -3483,7 +3498,7 @@ impl<'t> Diagnostics<'t> {
     fn format(&mut self, shared: &LineCounts<'t>, texts: [&'t [u8]; 2], sink: &mut CallerSink<'_>) {
         let held = |line: &[u8]| self.lines.get(line).copied().unwrap_or(0);
         debug_assert!(shared.iter().all(|(line, &count)| held(line) >= count));
-        for line in self.added(shared, texts) {
+        for line in self.added(shared, texts, Vec::new()) {
             sink.add(line);
         }
     }
@@ -3499,7 +3514,10 @@ impl<'t> Diagnostics<'t> {
         sink: &mut CallerSink<'_>,
     ) {
         let unwritten = Self::unwritten(shared, handler, alone);
-        self.format(&unwritten, [&alone.whole, &[]], sink);
+        let posts = vec![lines_of(&alone.own).collect()];
+        for line in self.added(&unwritten, [&alone.whole, &[]], posts) {
+            sink.add(line);
+        }
     }
 
     /// The lines `shared` of a search (`Diagnostics::shared`) beyond those that the run alone
@@ -3523,27 +3541,55 @@ impl<'t> Diagnostics<'t> {
 
     /// The lines of `texts` that stream 3 does not hold yet, in their order, counted after the
     /// lines `shared` (`Diagnostics::format`); stream 3 holds them after (each line as many times
-    /// as the most that a text of it holds).
-    fn added(&mut self, shared: &LineCounts<'t>, texts: [&'t [u8]; 2]) -> Vec<&'t [u8]> {
-        let mut copies = LineCounts::new();
-        let mut added = Vec::new();
-        let lines = texts
-            .into_iter()
-            .flat_map(|text| text.split_inclusive(|&byte| byte == b'\n'));
-        for line in lines {
-            let copy = copies
-                .entry(line)
-                .or_insert_with(|| shared.get(line).copied().unwrap_or(0));
-            *copy += 1;
-            if *copy > self.lines.get(line).copied().unwrap_or(0) {
-                added.push(line);
-            }
+    /// as the most that a text of it holds). `posts`: by format, the lines of `texts` that the
+    /// format's reports wrote, in their order. Of the copies of a line, those that stream 3 holds
+    /// are first the ones of no post, which the run of every format writes, wherever they stand:
+    /// so a post of the archive keeps the title that it quotes where a PSSM file's posts, which
+    /// every format's run writes too, quote the same title after it.
+    fn added(
+        &mut self,
+        shared: &LineCounts<'t>,
+        texts: [&'t [u8]; 2],
+        posts: Vec<Vec<&'t [u8]>>,
+    ) -> Vec<&'t [u8]> {
+        let mut posts: Vec<_> = (posts.into_iter())
+            .map(|lines| lines.into_iter().peekable())
+            .collect();
+        let lines: Vec<(&[u8], bool)> = (texts.into_iter().flat_map(lines_of))
+            .map(|line| {
+                let posted = (posts.iter_mut()).any(|lines| lines.next_if_eq(&line).is_some());
+                (line, posted)
+            })
+            .collect();
+        // By line: its copies in no post and in one.
+        let mut copies: std::collections::HashMap<&[u8], [usize; 2]> = Default::default();
+        for &(line, posted) in &lines {
+            copies.entry(line).or_default()[usize::from(posted)] += 1;
         }
-        for (line, copies) in copies {
+        // Then those of each that stream 3 holds already.
+        for (line, copies) in &mut copies {
             let held = self.lines.entry(line).or_default();
-            *held = (*held).max(copies);
+            let shared = shared.get(line).copied().unwrap_or(0);
+            let repeated = held.saturating_sub(shared);
+            *held = (*held).max(shared + copies[0] + copies[1]);
+            copies[0] = copies[0].min(repeated);
+            copies[1] = copies[1].min(repeated - copies[0]);
         }
-        added
+        (lines.into_iter())
+            .filter(|(line, posted)| {
+                let repeated = copies
+                    .get_mut(line)
+                    .map(|copies| &mut copies[usize::from(*posted)]);
+                match repeated.filter(|repeated| **repeated > 0) {
+                    Some(repeated) => {
+                        *repeated -= 1;
+                        false
+                    }
+                    None => true,
+                }
+            })
+            .map(|(line, _)| line)
+            .collect()
     }
 
     /// An error of a search, or a refusal of a format that failed alone, `failed`: written by
@@ -9073,7 +9119,9 @@ pub(crate) mod tests {
             texts: [&'t [u8]; 2],
         ) -> Vec<u8> {
             let shared = Diagnostics::shared(warnings, handler, copied.iter().copied());
-            Diagnostics::after(warnings).added(&shared, texts).concat()
+            Diagnostics::after(warnings)
+                .added(&shared, texts, Vec::new())
+                .concat()
         }
         // F2: the strategy's posts (every format's run writes them) end with the title's line,
         // which the archive's post ends with too: the archive adds its post whole.
@@ -9109,6 +9157,90 @@ pub(crate) mod tests {
             reader
         );
         assert_eq!(added(reader, b"", &[reader, reader], [b"", reader]), b"");
+    }
+
+    /// The posts of a search's formats keep their lines together where stream 3 holds some of them
+    /// already (`Diagnostics::added`): of the copies of a title, those that the run of every format
+    /// writes are left out, whether they come before the posts or after.
+    #[test]
+    fn a_post_keeps_the_title_that_stream_3_holds_from_another_text() {
+        let posts = |what: &str| format!("Error: {what}\nBad char [0xC3]\nt\u{e9}\n").repeat(2);
+        let (pssm, archive) = (posts("pssm"), posts("archive"));
+        let warning = "Warning: reader\n";
+        let held = [warning, &pssm].concat();
+        for text in [
+            [warning, &archive, &pssm].concat(),
+            [warning, &pssm, &archive].concat(),
+        ] {
+            let posts = vec![lines_of(archive.as_bytes()).collect()];
+            let mut texts = Diagnostics::after(held.as_bytes());
+            let none = LineCounts::new();
+            let added = texts.added(&none, [text.as_bytes(), &[]], posts.clone());
+            assert_eq!(added.concat(), archive.as_bytes(), "{text}");
+            // Stream 3 holds the text then.
+            let again = texts.added(&none, [text.as_bytes(), &[]], posts);
+            assert!(again.is_empty(), "{text}");
+        }
+        // Where stream 3 holds more of a line than every format's run writes, the first posts'.
+        let posts = vec![lines_of(b"a\nt\nb\nt\n").collect()];
+        let added = Diagnostics::after(b"t\nt\n").added(
+            &LineCounts::new(),
+            [b"a\nt\nb\nt\nt\n", &[]],
+            posts,
+        );
+        assert_eq!(added.concat(), b"a\nb\nt\n");
+    }
+
+    /// The archive of a psiblast run of one round that saves its PSSM has a search of its own
+    /// (`archive_joins`) or, beside the argv's `-outfmt 18`, a run alone (`Diagnostics::alone`),
+    /// which posts its `Bad char` of the query's title and then the PSSM file's, as every format's
+    /// run does: stream 3 has each post of the archive with its title (found in PR #2426's
+    /// follow-up). With two rounds the archive shares the tabular search.
+    #[test]
+    fn the_archives_posts_keep_their_title_beside_those_of_a_pssm_file() {
+        let letters = "MKVLAAGIVGLCAKAYWEHNPDRQSTFMKRLEDWYHCNPQGITSVAKELMRWDHFYCGNPQISTVKLAE";
+        let query = format!(">q t\u{e9}\n{letters}\n");
+        let subject = format!(">s one\n{letters}\n");
+        // Each round writes the PSSM file.
+        for (rounds, outfmt, of_pssm) in [("1", "6", 2), ("1", "18", 2), ("2", "6", 4)] {
+            let words = [
+                "psiblast",
+                "-query",
+                "q.faa",
+                "-subject",
+                "s.faa",
+                "-num_iterations",
+                rounds,
+                "-out_pssm",
+                "r.pssm",
+                "-save_pssm_after_last_round",
+                "-outfmt",
+                outfmt,
+            ];
+            let streams = registered_streams(&words, query.as_bytes(), subject.as_bytes());
+            let diagnostics = String::from_utf8_lossy(&streams[&STREAM_DIAGNOSTICS]).into_owned();
+            let lines: Vec<&str> = diagnostics.lines().collect();
+            let posts = |from: &str| {
+                let heads = lines
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, line)| line.starts_with("Error: (803.7)") && line.contains(from));
+                heads.map(|(at, _)| at).collect::<Vec<_>>()
+            };
+            let (pssm, archive) = (posts("PssmWithParameters"), posts("Blast4-archive"));
+            assert_eq!(
+                (pssm.len(), archive.len()),
+                (of_pssm, 2),
+                "{rounds} {outfmt}: {diagnostics}"
+            );
+            for at in pssm.into_iter().chain(archive) {
+                assert!(lines[at + 1].starts_with("Bad char ["), "{diagnostics}");
+                assert!(
+                    lines[at + 2].ends_with("t\u{e9}"),
+                    "{rounds} {outfmt}: {diagnostics}"
+                );
+            }
+        }
     }
 
     /// Stream 3's count of the run alone of a joined archive (`Diagnostics::alone`): the lines

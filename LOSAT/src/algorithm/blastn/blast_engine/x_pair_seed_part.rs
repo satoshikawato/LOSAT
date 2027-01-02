@@ -12,7 +12,13 @@
 //! (`s_BlastnDiagHashExtendInitialHit`)
 //!
 //! How the stage runs (`seed_stage_part`): the participants are the owner (the thread that
-//! searches the chunk) and `threads - 1` jobs of an `in_place_scope`. Each participant claims
+//! searches the chunk) and up to `threads - 1` jobs of an `in_place_scope` (one per helper,
+//! EXPERIMENT LOSAT_X_BNUNITS: a claimant of the chunk's subject that offered itself or an idle
+//! thread; `threads - 1` without a count). With a count the stage starts with the helpers it finds
+//! (at most as many as it has strips less one), and while strips are not handed out a participant
+//! that finished a unit starts one more for each helper that came since (`Late`), at the next seat
+//! never used, until `threads` seats are taken. Who scans or folds changes nothing below. Each
+//! participant claims
 //! the next strip of the scan (`plan_strips`; the parent's `scan_strip` or
 //! `disc::scan_strip_disc`) when it lies within `ahead` strips of the slowest partition, cuts
 //! the strip's seeds by partition (`bucket % parts`, `bucket` NCBI's hash of the seed's
@@ -45,12 +51,15 @@
 //!
 //! Every stage on the chains copies the stage's table into every partition's table
 //! (`rebuild`), so the partition tables never carry anything from one stage to the next; only
-//! their allocations (and those of the strip and merge buffers) stay in the subject scratch
+//! their allocations (and those of the strip and merge buffers) stay, in the batch's free list
+//! (`PartPool`, LOSAT_X_BNUNITS) or, without the batch's registry, in the subject scratch
 //! (`PartScratch`, a field of `run.rs` `SubjectScratch`). With LOSAT_X_DCLATEST the strips stage
 //! folds on the maps instead and copies no table (`rebuild` calls `DiagLatest::begin` on each
 //! partition's map): the maps (`PartState::latest`) carry their entries from stage to stage,
 //! all dead at the next stage's start (module comment (vii) of `x_dc_latest.rs`), and are emptied
-//! after the offset's clear.
+//! where they may not be (after the offset's clear, or on another thread's table). A stage from a
+//! later point of its chunk gives each map the live entries of its buckets in the map of the thread
+//! that scanned the chunk before the point (module comment (viii) there).
 //!
 //! Why the output is the same:
 //! - A seed's fold reads and writes the table only through its own diagonal's bucket: the
@@ -82,6 +91,11 @@
 //!   one, so the hits in key order are the reference's list element for element.
 //! - No floating-point value is computed in the fold, so no order of floating-point
 //!   operations changes.
+//! - A one-hit table searched without the one-thread history (`diag_spec.rs`, "Where it is used")
+//!   keeps, beside the chains, a state per bucket for the check in ordinal order. The folds without
+//!   `HISTORY` keep it in the partition's table, by the steps of the reference scan, and the merge
+//!   takes the state of each partition's buckets instead of the chains, which nothing reads again:
+//!   no cell needs its number, so the appends are not recorded.
 
 use super::super::{DiagHashCell, DiagHashTable, UngappedHit, DIAGHASH_NUM_BUCKETS};
 use super::latest::DiagLatest;
@@ -109,7 +123,7 @@ fn switch_on() -> bool {
 pub(super) fn partitions(threads: usize) -> Option<usize> {
     if switch_on() {
         // A stage on a pool has two threads or more; one thread in the dc-megablast stages
-        // of a search on one thread, of a task of the pool, or of several subjects on one table
+        // of a search on one thread, or of a chunk that no thread of the pool helps
         // (LOSAT_X_BNDCONE).
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARFOLD", threads >= 2);
     }
@@ -134,8 +148,8 @@ fn merge_on() -> bool {
 }
 
 /// No NCBI counterpart (scheduling only, LOSAT_X_PAIRPARMERGE): the ranges of strips per thread of
-/// the pool in `hits_by_strips` (more ranges than threads, so that a range with many hits does not
-/// hold the others back).
+/// the pool that `hits_by_strips` asks for (more ranges than threads, so that a range with many hits
+/// does not hold the others back); a stage of many hits asks for more, one per `MERGE_BACK` hits.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -242,7 +256,7 @@ pub(super) fn insert<const PT: bool, const LEAN: bool>(
     s_off: i32,
     window_size: i32,
 ) {
-    insert_t::<PT, LEAN, true>(
+    insert_t::<PT, LEAN, true, true>(
         hash,
         out,
         key,
@@ -256,10 +270,12 @@ pub(super) fn insert<const PT: bool, const LEAN: bool>(
 }
 
 /// `insert`; EXPERIMENT (LOSAT_X_DCSEEDLEAN, LOSAT_X_BNSEEDLISTS): without `TRACK` a partition's
-/// insert does not record the diagonal's bucket (`PartOut::all_dirty`).
+/// insert does not record the diagonal's bucket (`PartOut::all_dirty`). Without `HISTORY` the table
+/// is a one-hit one searched without the one-thread history (`diag_spec.rs`): the insert keeps the
+/// bucket's state, and a partition records nothing (`merge`).
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-pub(super) fn insert_t<const PT: bool, const LEAN: bool, const TRACK: bool>(
+pub(super) fn insert_t<const PT: bool, const LEAN: bool, const TRACK: bool, const HISTORY: bool>(
     hash: &mut DiagHashTable,
     out: &mut PartOut,
     key: u64,
@@ -270,6 +286,12 @@ pub(super) fn insert_t<const PT: bool, const LEAN: bool, const TRACK: bool>(
     s_off: i32,
     window_size: i32,
 ) {
+    if !HISTORY {
+        debug_assert!(!LEAN, "a two-hit fold without the history");
+        debug_assert!(hash.is_spec());
+        hash.insert_plain(diag, level, hit_len, hit_saved, s_off, window_size);
+        return;
+    }
     if PT {
         // a stage whose folds do not record their buckets merges every bucket
         debug_assert!(
@@ -314,8 +336,7 @@ pub(super) fn insert_t<const PT: bool, const LEAN: bool, const TRACK: bool>(
 #[repr(align(128))]
 struct OwnLines<T>(T);
 
-/// The fold state of one partition (its allocations kept in the subject scratch between
-/// stages; its contents set by `rebuild` at the start of every stage).
+/// The fold state of one partition (its allocations kept in the `PartScratch` between stages; its contents set by `rebuild` at the start of every stage).
 pub(super) struct PartState {
     /// The partition's table: a copy of the stage's table at the start of the stage, of which
     /// the partition reads and changes only the chains of its own buckets.
@@ -349,7 +370,7 @@ impl PartState {
                 window: 0,
                 max_level: Vec::new(),
                 spec: None,
-                handed_over: None,
+                apart: Vec::new(),
             },
             hits: Vec::new(),
             out: PartOut {
@@ -382,6 +403,33 @@ impl PartState {
         self.fold_ns = 0;
         self.next = 0;
         self.map.clear();
+    }
+
+    /// No NCBI counterpart (EXPERIMENT LOSAT_X_BNUNITS): room for the keys of the hits of `seeds`
+    /// more seeds (one hit per seed at most), before they are folded: a long list of keys is
+    /// mapped, as the hits are (`x_push_ungapped`), so that `give_back` returns it to the system.
+    #[inline(always)]
+    fn room_for_keys(&mut self, seeds: usize) {
+        let keys = &mut self.out.hit_keys;
+        if keys.capacity() - keys.len() < seeds && super::super::x_bnunits::on() {
+            crate::utils::x_mapped::x_reserve_mapped(keys, seeds);
+        }
+    }
+
+    /// No NCBI counterpart (EXPERIMENT LOSAT_X_BNUNITS): the partition's hits and their keys freed
+    /// where they are long (`X_MAPPED_FROM` bytes: mapped buffers), once the merge has copied the
+    /// hits into the chunk's list. A chunk of 5 Mb with a million hits left 40 to 70 MB of them in
+    /// each free scratch, the longest list each partition ever had, while the chunk's gapped
+    /// stage and other chunks' stages ran; the short lists of a stage of few hits stay for the
+    /// next one.
+    fn give_back(&mut self) {
+        fn free_long<T>(list: &mut Vec<T>) {
+            if list.capacity() * size_of::<T>() >= crate::utils::x_mapped::X_MAPPED_FROM {
+                *list = Vec::new();
+            }
+        }
+        free_long(&mut self.hits);
+        free_long(&mut self.out.hit_keys);
     }
 }
 
@@ -444,10 +492,11 @@ impl SeedOut for PartSink<'_> {
 }
 
 /// No NCBI counterpart (scheduling only): the allocations of the partitioned fold's partition
-/// tables and buffers, kept in the subject scratch (`run.rs` `SubjectScratch`) from one stage
-/// to the next. No content is carried over: every stage copies the stage's table into the
+/// tables and buffers, kept from one stage to the next in the batch's free list (`PartPool`) or
+/// the subject scratch (`run.rs` `SubjectScratch`). No content is carried over: every stage copies the stage's table into the
 /// partition tables (`rebuild`); only the maps of LOSAT_X_DCLATEST go on to the next stage,
-/// whose entries are all dead there (`x_dc_latest.rs`, module comment (vii)).
+/// whose entries are all dead there, or the map is emptied (`begin`; `x_dc_latest.rs`, module
+/// comment (vii)).
 #[derive(Default)]
 pub(in super::super) struct PartScratch {
     parts: Vec<PartState>,
@@ -463,18 +512,97 @@ pub(in super::super) struct PartScratch {
     /// `Some(0)` the strips' lists, `Some(k)` pieces of `k` seeds.
     #[cfg(test)]
     pub(super) x_pieces: Option<usize>,
-    /// EXPERIMENT (LOSAT_X_DCLATEST): the owner's map of the latest inserts in a stage without
-    /// partitions (`x_pair_seed_disc.rs` `seed_stage_latest`); carried from stage to stage.
-    pub(super) latest: DiagLatest,
+}
+
+/// No NCBI counterpart (scheduling only, EXPERIMENT LOSAT_X_BNUNITS): the free scratches of a
+/// batch's partitioned stages (`x_bnunits::XUnits::folds`), the last given back taken first. A
+/// stage holds one while it runs (`FoldScratch::take`), so a batch keeps as many as stages ran at
+/// once, not one per thread that ran a stage (about 100 MB each on a chunk of 5 Mb).
+#[derive(Default)]
+pub(in super::super) struct PartPool(Mutex<Vec<PartScratch>>);
+
+impl PartPool {
+    /// The free scratches freed: the batch has no more stages.
+    pub(in super::super) fn clear(&self) {
+        let free = std::mem::take(&mut *lock(&self.0));
+        drop(free);
+    }
+}
+
+/// No NCBI counterpart (scheduling only): where a chunk's stage gets its `PartScratch`: from the
+/// batch's free list `pool` if the batch has its registry (LOSAT_X_BNUNITS), else the subject
+/// scratch's `own`, which stays empty with a pool.
+pub(in super::super) struct FoldScratch<'a> {
+    pub(in super::super) own: &'a mut PartScratch,
+    pub(in super::super) pool: Option<&'a PartPool>,
+}
+
+impl<'a> FoldScratch<'a> {
+    /// The same for another stage of the chunk.
+    pub(super) fn again(&mut self) -> FoldScratch<'_> {
+        FoldScratch {
+            own: &mut *self.own,
+            pool: self.pool,
+        }
+    }
+
+    /// The scratch of a stage that runs (a chunk that goes to the reference scan takes none, and no
+    /// lock), given back when the stage ends.
+    pub(super) fn take(self) -> StageScratch<'a> {
+        if let Some(pool) = self.pool {
+            let free = lock(&pool.0).pop();
+            *self.own = free.unwrap_or_default();
+        }
+        StageScratch(self)
+    }
+}
+
+/// No NCBI counterpart (scheduling only): the scratch a stage holds (`FoldScratch::take`); its
+/// drop gives the pool's back, without the partitions' long lists (`PartState::give_back`) and
+/// without the pieces' seeds (`PartScratch::store`, whose pages the pieces of every stage add to: a
+/// free scratch of a megablast `-db` search at 16 threads held 5 to 10 MB of them). A stage that
+/// unwinds frees it: its partitions are gone.
+pub(super) struct StageScratch<'a>(FoldScratch<'a>);
+
+impl std::ops::Deref for StageScratch<'_> {
+    type Target = PartScratch;
+
+    fn deref(&self) -> &PartScratch {
+        self.0.own
+    }
+}
+
+impl std::ops::DerefMut for StageScratch<'_> {
+    fn deref_mut(&mut self) -> &mut PartScratch {
+        self.0.own
+    }
+}
+
+impl Drop for StageScratch<'_> {
+    fn drop(&mut self) {
+        if let Some(pool) = self.0.pool {
+            let mut scratch = std::mem::take(self.0.own);
+            if !std::thread::panicking() {
+                scratch.parts.iter_mut().for_each(PartState::give_back);
+                scratch.store = piece::Store::default();
+                lock(&pool.0).push(scratch);
+            }
+        }
+    }
 }
 
 /// How a strips stage folds when the switch is on: the scratch and the partition count; with
-/// `latest` (EXPERIMENT LOSAT_X_DCLATEST, the level bound of the stage's first position) the
+/// `latest` (EXPERIMENT LOSAT_X_DCLATEST, how the stage's maps start: `latest::Start`) the
 /// partitions fold into their maps of the latest inserts instead of copies of the table.
 pub(super) struct FoldPart<'a> {
     pub(super) scratch: &'a mut PartScratch,
     pub(super) parts: usize,
-    pub(super) latest: Option<i32>,
+    /// EXPERIMENT (LOSAT_X_DCLATEST): the partitions fold into their maps, which start so.
+    pub(super) latest: Option<super::latest::Start<'a>>,
+    /// EXPERIMENT (LOSAT_X_BNUNITS): the offers of the subject's claimants and the
+    /// tokens of the idle threads that help the stage (`Inputs::helpers`): one participant job for
+    /// each (`run_participants`).
+    pub(super) helpers: Option<&'a crate::utils::threading::XHelpers<'a>>,
 }
 
 /// What one partitioned stage did.
@@ -628,11 +756,11 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
-/// The seed stage of `n` strips on `threads` threads (this one and `threads - 1` jobs of an
-/// `in_place_scope`) with the fold cut into `parts` partitions (module comment): `scan` makes
-/// the seeds of a strip, `fold` folds a partition's seeds of one strip (`PartOut::strip` set)
-/// into the partition's state; the hits go to `hits` and the table changes to `hash`, both as
-/// the reference fold makes them.
+/// The seed stage of `n` strips on `threads` threads (this one and up to `threads - 1` jobs of
+/// an `in_place_scope`, one per helper: `run_participants`) with the fold cut into `parts`
+/// partitions (module comment): `scan` makes the seeds of a strip, `fold` folds a partition's seeds
+/// of one strip (`PartOut::strip` set) into the partition's state; the hits go to `hits` and the
+/// table changes to `hash`, both as the reference fold makes them.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn seed_stage_part<FS, FF>(
     n: usize,
@@ -719,6 +847,7 @@ where
             scratch,
             parts,
             latest,
+            helpers,
         } = fold_part;
         assert!(
             (1..=DIAGHASH_NUM_BUCKETS).contains(&parts),
@@ -739,6 +868,7 @@ where
             scan_piece,
             fold,
             timed,
+            helpers,
         );
     }
     seed_stage_in(
@@ -784,6 +914,7 @@ where
         scratch,
         parts,
         latest,
+        helpers,
     } = fold_part;
     assert!(
         (1..=DIAGHASH_NUM_BUCKETS).contains(&parts),
@@ -795,6 +926,7 @@ where
     if home {
         return seed_stage_home(
             n, threads, ahead, hash, hits, scratch, parts, occ0, scan, scan_lists, fold, timed,
+            helpers,
         );
     }
 
@@ -856,7 +988,7 @@ where
     };
 
     // (the owner's time in scans, in waits and in the ungapped extensions of its folds)
-    let participant = |me: usize, owner: bool| -> (u64, u64, u64) {
+    let participant = |me: usize, owner: bool, late: &dyn Fn(usize)| -> (u64, u64, u64) {
         // A helper job that this thread steals while it waits inside a participant (a nested
         // parallel call) does not join: it could wait for the partition that participant holds.
         if !owner && IN_STAGE.with(Cell::get) {
@@ -902,6 +1034,7 @@ where
                     st.out.strip = i as u64;
                     let t0 = timed.then(std::time::Instant::now);
                     let pause0 = st.scan_pause_ns;
+                    st.room_for_keys(b - a);
                     fold(st, &strip.seeds[a..b], &strip.pos[a..b]);
                     if let Some(t0) = t0 {
                         st.fold_ns += t0.elapsed().as_nanos() as u64;
@@ -953,6 +1086,7 @@ where
             if did {
                 idle = 0;
                 stall.reset();
+                late(n.saturating_sub(cursor.load(Ordering::Relaxed)));
                 if let Some(t0) = wait_start.take() {
                     wait_ns += t0.elapsed().as_nanos() as u64;
                 }
@@ -973,7 +1107,8 @@ where
         }
     };
 
-    let (owner_scan_ns, wait_ns, owner_pause_ns) = run_participants(threads, &participant);
+    let (owner_scan_ns, wait_ns, owner_pause_ns) =
+        run_participants(n, threads, helpers, &participant);
 
     let mut states: Vec<PartState> = states
         .into_iter()
@@ -1098,6 +1233,7 @@ fn seed_stage_home<FS, FL, FF>(
     scan_lists: Option<&FL>,
     fold: &FF,
     timed: bool,
+    helpers: Option<&crate::utils::threading::XHelpers<'_>>,
 ) -> PartStats
 where
     FS: Fn(usize, &mut Vec<Seed>) + Sync,
@@ -1228,7 +1364,7 @@ where
     };
 
     // (the owner's time in scans, in waits and in the ungapped extensions of its folds)
-    let participant = |me: usize, owner: bool| -> (u64, u64, u64) {
+    let participant = |me: usize, owner: bool, late: &dyn Fn(usize)| -> (u64, u64, u64) {
         // A helper job that this thread steals while it waits inside a participant (a nested
         // parallel call) does not join: it could wait for the partition that participant holds.
         if !owner && IN_STAGE.with(Cell::get) {
@@ -1274,6 +1410,7 @@ where
                     st.out.strip = i as u64;
                     let t0 = timed.then(std::time::Instant::now);
                     let pause0 = st.scan_pause_ns;
+                    st.room_for_keys(seeds.len());
                     fold(st, seeds, pos);
                     if let Some(t0) = t0 {
                         st.fold_ns += t0.elapsed().as_nanos() as u64;
@@ -1363,6 +1500,7 @@ where
             if did {
                 idle = 0;
                 stall.reset();
+                late(n.saturating_sub(cursor.load(Ordering::Relaxed)));
                 if let Some(t0) = wait_start.take() {
                     wait_ns += t0.elapsed().as_nanos() as u64;
                 }
@@ -1398,7 +1536,8 @@ where
         (scan_ns, wait_ns, pause_ns)
     };
 
-    let (owner_scan_ns, wait_ns, owner_pause_ns) = run_participants(threads, &participant);
+    let (owner_scan_ns, wait_ns, owner_pause_ns) =
+        run_participants(n, threads, helpers, &participant);
 
     let mut states: Vec<PartState> = states
         .into_iter()
@@ -1445,42 +1584,163 @@ where
     stats
 }
 
-/// No NCBI counterpart (scheduling only): `participant(0, true)` on this thread (the owner)
-/// and `participant(h, false)` for `h` in `1..threads` as jobs of an `in_place_scope` of its
-/// pool; outside a pool, only the owner. Returns the owner's result.
-fn run_participants(
+/// No NCBI counterpart (scheduling only, EXPERIMENT LOSAT_X_BNUNITS): the seats of a stage that runs
+/// with `helpers` on a pool of `threads` threads. Participant `h` is the home of the partitions
+/// `p % threads == h` (`AtHome`), so a late one takes the next seat never used. The one form of
+/// the late helpers, for the partitioned stages (`run_participants`) and the owner's fold
+/// (`run_strips`, whose helpers have no seat of their own but are counted the same).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(super) struct Late<'s, 'h, P> {
     threads: usize,
-    participant: &(impl Fn(usize, bool) -> (u64, u64, u64) + Sync),
+    helpers: &'s crate::utils::threading::XHelpers<'h>,
+    /// what participant `h` runs, with its call after each unit (`join`; the strips not handed out)
+    participant: &'s P,
+    /// the seats used (the owner's is 0); it grows under `seating`
+    seats: AtomicUsize,
+    seating: Mutex<()>,
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl<'s, 'h, P: Fn(usize, &dyn Fn(usize)) + Sync> Late<'s, 'h, P> {
+    pub(super) fn new(
+        threads: usize,
+        helpers: &'s crate::utils::threading::XHelpers<'h>,
+        participant: &'s P,
+    ) -> Self {
+        Late {
+            threads,
+            helpers,
+            participant,
+            seats: AtomicUsize::new(1),
+            seating: Mutex::new(()),
+        }
+    }
+
+    /// The jobs of a stage of `n` strips at its start: one per helper held, at most one per strip
+    /// but the owner's and one per seat.
+    pub(super) fn start<'scope>(&'scope self, scope: &rayon::Scope<'scope>, n: usize) {
+        let jobs = self.helpers.keep(self.threads.min(n).saturating_sub(1));
+        self.seats.store(jobs + 1, Ordering::Relaxed);
+        for h in 1..=jobs {
+            self.spawn(scope, h);
+        }
+        if jobs + 1 >= self.threads {
+            // (after the jobs, as in `join`)
+            self.helpers.close();
+        }
+        // the threads asleep in `x_flow_wait` run these jobs
+        if jobs > 0 {
+            crate::utils::threading::x_flow_wake();
+        }
+    }
+
+    fn spawn<'scope>(&'scope self, scope: &rayon::Scope<'scope>, h: usize) {
+        scope.spawn(move |scope| {
+            // the job takes up its helper (one that lands on a participant's own thread returns
+            // at once, `IN_STAGE`)
+            let _x_helping = self.helpers.take_up();
+            (self.participant)(h, &|left| self.join(scope, left));
+        });
+    }
+
+    /// After a participant's unit, with `left` strips not handed out: a job for each helper that
+    /// came since, at most `left` and while a seat is free; with none left the chunk takes no more
+    /// threads. (While another participant seats one, this one goes on.)
+    pub(super) fn join<'scope>(&'scope self, scope: &rayon::Scope<'scope>, left: usize) {
+        if left == 0 {
+            self.helpers.close();
+            return;
+        }
+        if self.seats.load(Ordering::Relaxed) >= self.threads {
+            return;
+        }
+        let Ok(_seating) = self.seating.try_lock() else {
+            return;
+        };
+        let mut joined = 0usize;
+        while joined < left {
+            let h = self.seats.load(Ordering::Relaxed);
+            if h >= self.threads || !self.helpers.late() {
+                break;
+            }
+            self.seats.store(h + 1, Ordering::Relaxed);
+            self.spawn(scope, h);
+            if h + 1 >= self.threads {
+                // (the last seat: no claimant offers itself in vain. After the job, so that a
+                // claimant that sees the chunk closed finds the job its offer was taken for)
+                self.helpers.close();
+            }
+            joined += 1;
+        }
+        if joined > 0 {
+            crate::utils::threading::x_flow_wake();
+        }
+    }
+}
+
+/// No NCBI counterpart (scheduling only): `participant(0, true, ..)` on this thread (the owner)
+/// and `participant(h, false, ..)` for `h` in `1..threads` as jobs of an `in_place_scope` of its
+/// pool; outside a pool, only the owner. Returns the owner's result. EXPERIMENT
+/// (LOSAT_X_BNUNITS): with `helpers` the jobs of a stage of `n` strips are those of its helpers at
+/// its start (`XHelpers::keep`) and those that come while it has strips to hand out (`Late`), and
+/// each counts its thread helping; a participant calls its third argument with the strips not
+/// handed out after each turn in which it did something (without `helpers` that call does
+/// nothing). The owner alone can do the whole stage (module comment), so a participant that never
+/// comes only leaves its home partitions to the others.
+fn run_participants(
+    n: usize,
+    threads: usize,
+    helpers: Option<&crate::utils::threading::XHelpers<'_>>,
+    participant: &(impl Fn(usize, bool, &dyn Fn(usize)) -> (u64, u64, u64) + Sync),
 ) -> (u64, u64, u64) {
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
     if threads > 1 && rayon::current_thread_index().is_some() {
+        if let Some(helpers) = helpers {
+            let helper = |h: usize, late: &dyn Fn(usize)| {
+                participant(h, false, late);
+            };
+            let late = Late::new(threads, helpers, &helper);
+            let late = &late;
+            return rayon::in_place_scope(|scope| {
+                late.start(scope, n);
+                participant(0, true, &|left| late.join(scope, left))
+            });
+        }
         return rayon::in_place_scope(|scope| {
             for h in 1..threads {
                 scope.spawn(move |_| {
-                    participant(h, false);
+                    participant(h, false, &|_| {});
                 });
             }
-            participant(0, true)
+            participant(0, true, &|_| {})
         });
     }
-    let _ = threads;
-    participant(0, true)
+    let _ = (n, threads, helpers);
+    participant(0, true, &|_| {})
 }
 
 /// No NCBI counterpart: every partition's table made a copy of the stage's table, and its
 /// per-stage fields reset (at the start of every stage; only the allocations are reused).
-/// EXPERIMENT (LOSAT_X_DCLATEST): with `latest` (the level bound of the stage's first position)
-/// the partitions fold into their maps instead, which start the stage (`DiagLatest::begin`), and
-/// the tables are not copied.
+/// On a one-hit table searched without the one-thread history the copies have its state too
+/// (`DiagHashTable::x_begin_part`).
+/// EXPERIMENT (LOSAT_X_DCLATEST): with `latest` the partitions fold into their maps instead, which
+/// start the stage (`DiagLatest::begin`; from a later point of the chunk with the live entries of
+/// their buckets in the thread's map, `DiagLatest::take_over`), and the tables are not copied.
 fn rebuild(
     scratch: &mut PartScratch,
     hash: &DiagHashTable,
     parts: usize,
     all_dirty: bool,
-    latest: Option<i32>,
+    latest: Option<super::latest::Start<'_>>,
 ) {
     scratch.parts.truncate(parts);
     while scratch.parts.len() < parts {
@@ -1490,8 +1750,8 @@ fn rebuild(
         st.reset();
         st.out.all_dirty = all_dirty;
         st.out.latest = latest.is_some();
-        if let Some(bound0) = latest {
-            st.latest.begin(bound0);
+        if let Some(start) = latest {
+            st.latest.begin(start.bound0);
             continue;
         }
         let t = &mut st.hash;
@@ -1507,6 +1767,14 @@ fn rebuild(
         t.offset = hash.offset;
         t.window = hash.window;
         t.max_level.clone_from(&hash.max_level);
+        t.x_begin_part(hash);
+    }
+    if let Some((bound0, (alone, s0))) = latest.and_then(|start| Some((start.bound0, start.from?)))
+    {
+        alone.each_live(bound0, |diag, level, saved| {
+            let part = &mut scratch.parts[bucket_of_diag(diag) % parts];
+            part.latest.take_over(diag, level, saved, s0, bound0);
+        });
     }
 }
 
@@ -1524,10 +1792,12 @@ fn rebuild(
 /// of thousands of hits, where the ranges on the pool take a third to a fifth of the sort's time)
 /// or small (the two-hit fold of dc-megablast and megablast's, at most a few thousand hits,
 /// where the pool's start costs tens of microseconds per stage, a ten-thousandth of the search).
-/// Returns `false`, having written nothing, where the switch is off (`merge` sorts the hits then).
+/// The partitions' lists are read once, from their start to their end in each range, and their pages
+/// go back as they are read (`PartHits`): the partitions' lists are empty after it.
+/// Returns `false`, having changed nothing, where the switch is off (`merge` sorts the hits then).
 fn hits_by_strips(
     hits: &mut Vec<UngappedHit>,
-    states: &[PartState],
+    states: &mut [PartState],
     strips: usize,
     runs: &mut Vec<(u64, u32, u32)>,
 ) -> bool {
@@ -1536,6 +1806,31 @@ fn hits_by_strips(
     }
     // every stage takes the switch's path (once per stage)
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARMERGE", true);
+    let lists: Vec<PartHits> = states
+        .iter_mut()
+        .map(|st| {
+            PartHits::of(
+                std::mem::take(&mut st.hits),
+                std::mem::take(&mut st.out.hit_keys),
+            )
+        })
+        .collect();
+    hits_of_lists(hits, &lists, strips, runs);
+    // (their room for the next stage)
+    for (st, list) in states.iter_mut().zip(lists) {
+        (st.hits, st.out.hit_keys) = (list.hits, list.keys);
+    }
+    true
+}
+
+/// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): `hits_by_strips` for the partitions' lists `lists`,
+/// on the pool or on this thread.
+fn hits_of_lists(
+    hits: &mut Vec<UngappedHit>,
+    lists: &[PartHits],
+    strips: usize,
+    runs: &mut Vec<(u64, u32, u32)>,
+) {
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1549,65 +1844,139 @@ fn hits_by_strips(
             1
         };
         if threads >= 2 && strips >= 2 {
-            hits_by_strips_on_pool(hits, states, strips, threads * MERGE_RANGES_PER_THREAD);
-            return true;
+            let total: usize = lists.iter().map(|list| list.n).sum();
+            let ranges = (threads * MERGE_RANGES_PER_THREAD).max(total / MERGE_BACK);
+            hits_by_strips_on_pool(hits, lists, strips, ranges);
+            return;
         }
     }
-    hits_by_strips_here(hits, states, strips, runs);
-    true
+    hits_by_strips_here(hits, lists, strips, runs);
+}
+
+/// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): the hits of a partition that the merge has read when
+/// it gives their pages back (128 KiB of hits, 32 KiB of keys; the rest at its end), and the hits of
+/// a range of the merge on the pool in a stage of many hits, about (at least a strip): the ranges
+/// are taken in order, so the hits held twice are those of the ranges in work, one per thread, those
+/// of the ranges that ended after one still in work, and at most a sixteenth of the stage's
+/// (`RangesRead::STEPS`).
+const MERGE_BACK: usize = 4096;
+
+/// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): the hits of one partition of a stage and their keys
+/// while the merge reads them, each once: both `Vec`s are empty, their `n` elements still in place
+/// behind that length, so that the pages of those read can go back (`give_back`). The merge writes as
+/// many bytes of hits as it reads: with the lists held to its end a chunk of a million hits held them
+/// twice (pyani's fragments of a genome against another at 2 to 8 threads: 35 to 42 MiB of 104 to 117).
+struct PartHits {
+    hits: Vec<UngappedHit>,
+    keys: Vec<u64>,
+    n: usize,
+}
+
+impl PartHits {
+    fn of(mut hits: Vec<UngappedHit>, mut keys: Vec<u64>) -> Self {
+        assert_eq!(hits.len(), keys.len(), "one key per hit");
+        let n = hits.len();
+        hits.clear();
+        keys.clear();
+        PartHits { hits, keys, n }
+    }
+
+    /// The keys, before any of them is given back.
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    fn all_keys(&self) -> &[u64] {
+        // SAFETY: `of` had `n` elements in the list, which nothing has pushed to since.
+        unsafe { std::slice::from_raw_parts(self.keys.as_ptr(), self.n) }
+    }
+
+    /// The key of hit `j`, not given back yet.
+    #[inline(always)]
+    fn key(&self, j: usize) -> u64 {
+        assert!(j < self.n);
+        // SAFETY: `j` is below the `n` elements `of` had in the list, which nothing has pushed to
+        // since; a page given back reads as zeros, a value of the type.
+        unsafe { self.keys.as_ptr().add(j).read() }
+    }
+
+    /// Hit `j`, not given back yet.
+    #[inline(always)]
+    fn hit(&self, j: usize) -> UngappedHit {
+        assert!(j < self.n);
+        // SAFETY: as `key`; an `UngappedHit` is integers only.
+        unsafe { self.hits.as_ptr().add(j).read() }
+    }
+
+    /// Gives back the pages that lie whole inside hits `read` and their keys, which are not read
+    /// again, where the lists are mapped (LOSAT_X_BNMAPPED). The caller has read the hits from
+    /// `first` on, up to `read.start` in other calls (or other threads have): the page that those
+    /// ended in goes back with this one.
+    fn give_back(&self, first: usize, read: std::ops::Range<usize>) {
+        /// The largest page of the systems LOSAT runs on.
+        const PAGE: usize = 1 << 16;
+        fn pages<T>(list: &Vec<T>, first: usize, read: std::ops::Range<usize>) {
+            if crate::utils::x_mapped::x_is_mapped(list.capacity() * size_of::<T>()) {
+                let from = read.start.saturating_sub(PAGE / size_of::<T>()).max(first);
+                let base = list.as_ptr().wrapping_add(from).cast();
+                crate::utils::x_mapped::x_return_pages(base, (read.end - from) * size_of::<T>());
+            }
+        }
+        if super::super::x_bn_mapped() {
+            pages(&self.hits, first, read.clone());
+            pages(&self.keys, first, read);
+        }
+    }
 }
 
 /// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): `hits_by_strips` on this thread, the strips in
 /// order from each partition's first hit.
 fn hits_by_strips_here(
     hits: &mut Vec<UngappedHit>,
-    states: &[PartState],
+    lists: &[PartHits],
     strips: usize,
     runs: &mut Vec<(u64, u32, u32)>,
 ) {
-    let mut cur = vec![0usize; states.len()];
-    super::super::x_reserve_ungapped(hits, states.iter().map(|st| st.hits.len()).sum(), false);
-    hits_of_strips(states, 0..strips, &mut cur, runs, |hit| hits.push(hit));
+    let mut cur = vec![0usize; lists.len()];
+    let ends: Vec<usize> = lists.iter().map(|list| list.n).collect();
+    super::super::x_reserve_ungapped(hits, ends.iter().sum(), super::super::x_bn_mapped());
+    hits_of_strips(lists, 0..strips, &mut cur, &ends, runs, |hit| {
+        hits.push(hit)
+    });
+    // (the pages that `hits_of_strips` has not given back)
+    for (list, &end) in lists.iter().zip(&ends) {
+        list.give_back(0, 0..end);
+    }
     // every key is of one of the stage's strips
-    assert!(cur.iter().zip(states).all(|(&c, st)| c == st.hits.len()));
+    assert!(cur == ends);
 }
 
 /// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): `hits_by_strips` on the current pool with the
-/// strips cut into `ranges` ranges of equal strip counts (at most one per strip). A range starts
+/// strips cut into about `ranges` ranges (`range_bounds`). A range starts
 /// each partition's cursor at its first key of the range's first strip (binary search) and
-/// writes its hits into its own slice of the spare capacity of `hits`.
+/// writes its hits into its own slice of the spare capacity of `hits`. A job per thread takes the
+/// ranges in order, and the pages of the partitions' lists go back when every range before a point
+/// has ended (`RangesRead`): a range's hits of one partition are often less than a page, which only
+/// the ranges on both sides of it can give back together.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 fn hits_by_strips_on_pool(
     hits: &mut Vec<UngappedHit>,
-    states: &[PartState],
+    lists: &[PartHits],
     strips: usize,
     ranges: usize,
 ) {
-    let ranges = ranges.clamp(1, strips.max(1));
-    let bounds: Vec<usize> = (0..=ranges).map(|r| r * strips / ranges).collect();
     // per range boundary, each partition's first hit at or after it, and the hits before it
-    let starts: Vec<Vec<usize>> = bounds
-        .iter()
-        .map(|&b| {
-            let key = (b as u64) << 32;
-            states
-                .iter()
-                .map(|st| {
-                    debug_assert_eq!(st.hits.len(), st.out.hit_keys.len());
-                    st.out.hit_keys.partition_point(|&k| k < key)
-                })
-                .collect()
-        })
-        .collect();
+    let (bounds, starts) = range_bounds(lists, strips, ranges);
+    let ranges = bounds.len() - 1;
     let before: Vec<usize> = starts.iter().map(|c| c.iter().sum()).collect();
     let total = before[ranges];
     // every key is of one of the stage's strips
-    assert_eq!(total, states.iter().map(|st| st.hits.len()).sum::<usize>());
+    assert_eq!(total, lists.iter().map(|list| list.n).sum::<usize>());
     let len0 = hits.len();
-    super::super::x_reserve_ungapped(hits, total, false);
+    super::super::x_reserve_ungapped(hits, total, super::super::x_bn_mapped());
     let mut rest = &mut hits.spare_capacity_mut()[..total];
     let mut slices = Vec::with_capacity(ranges);
     for r in 0..ranges {
@@ -1615,26 +1984,46 @@ fn hits_by_strips_on_pool(
         slices.push(slice);
         rest = tail;
     }
+    let jobs = rayon::current_num_threads().min(ranges);
+    let (todo, read) = (
+        Mutex::new(slices.into_iter().enumerate()),
+        Mutex::new(RangesRead::new(ranges)),
+    );
     rayon::scope(|scope| {
-        for (r, slice) in slices.into_iter().enumerate() {
-            let (bounds, starts) = (&bounds, &starts);
-            scope.spawn(move |_| {
-                let mut cur = starts[r].clone();
+        for _ in 0..jobs {
+            scope.spawn(|_| {
                 let mut runs = Vec::new();
-                let mut k = 0usize;
-                hits_of_strips(
-                    states,
-                    bounds[r]..bounds[r + 1],
-                    &mut cur,
-                    &mut runs,
-                    |hit| {
-                        slice[k].write(hit);
-                        k += 1;
-                    },
-                );
-                // the range wrote every element of its slice, and only those
-                assert!(k == slice.len() && cur == starts[r + 1]);
+                loop {
+                    let next = lock(&todo).next();
+                    let Some((r, slice)) = next else { break };
+                    let mut cur = starts[r].clone();
+                    let mut k = 0usize;
+                    hits_of_strips(
+                        lists,
+                        bounds[r]..bounds[r + 1],
+                        &mut cur,
+                        &starts[r + 1],
+                        &mut runs,
+                        |hit| {
+                            slice[k].write(hit);
+                            k += 1;
+                        },
+                    );
+                    // the range wrote every element of its slice, and only those
+                    assert!(k == slice.len() && cur == starts[r + 1]);
+                    let back = lock(&read).take_back(r, &before);
+                    if let Some(back) = back {
+                        let ends = starts[back.start].iter().zip(&starts[back.end]);
+                        for (list, (&start, &end)) in lists.iter().zip(ends) {
+                            list.give_back(0, start..end);
+                        }
+                    }
+                }
             });
+        }
+        // EXPERIMENT (LOSAT_X_BNUNITS): the threads asleep in `x_flow_wait` run these jobs.
+        if super::super::x_bnunits::on() {
+            crate::utils::threading::x_flow_wake();
         }
     });
     // SAFETY: the slices cover `len0 .. len0 + total` of the allocation (`reserve(total)`), and
@@ -1643,28 +2032,134 @@ fn hits_by_strips_on_pool(
     unsafe { hits.set_len(len0 + total) };
 }
 
+/// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): the first strips of the ranges of
+/// `hits_by_strips_on_pool`, ascending, and `strips` after them, each with every partition's first hit
+/// at or after it. The strips are cut into `ranges` ranges of equal strip counts (at most one per
+/// strip), and a range with more than twice the mean hits of `ranges` ranges is cut again in the same
+/// way, down to one strip: a repeat gives a few strips most of a stage's hits, and the ranges that
+/// end after such a range wait for it to give their pages back (`RangesRead`).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn range_bounds(lists: &[PartHits], strips: usize, ranges: usize) -> (Vec<usize>, Vec<Vec<usize>>) {
+    let first_hits = |strip: usize| -> Vec<usize> {
+        let key = (strip as u64) << 32;
+        lists
+            .iter()
+            .map(|list| list.all_keys().partition_point(|&k| k < key))
+            .collect()
+    };
+    let ranges = ranges.clamp(1, strips.max(1));
+    let total: usize = lists.iter().map(|list| list.n).sum();
+    let most = 2 * total.div_ceil(ranges);
+    let (mut bounds, mut starts) = (vec![0], vec![first_hits(0)]);
+    // (the ends of the ranges to come, the next one last)
+    let mut ends: Vec<(usize, Vec<usize>)> = (1..=ranges)
+        .rev()
+        .map(|r| r * strips / ranges)
+        .map(|end| (end, first_hits(end)))
+        .collect();
+    while let Some((end, end_hits)) = ends.pop() {
+        let (from, from_hits) = (bounds[bounds.len() - 1], &starts[starts.len() - 1]);
+        let hits = end_hits.iter().sum::<usize>() - from_hits.iter().sum::<usize>();
+        if hits <= most || end - from <= 1 {
+            bounds.push(end);
+            starts.push(end_hits);
+            continue;
+        }
+        let (width, pieces) = (end - from, (2 * hits).div_ceil(most).min(end - from));
+        ends.push((end, end_hits));
+        for piece in (1..pieces).rev() {
+            let end = from + piece * width / pieces;
+            ends.push((end, first_hits(end)));
+        }
+    }
+    (bounds, starts)
+}
+
+/// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): which ranges of `hits_by_strips_on_pool` have ended,
+/// and up to which one the pages of the partitions' lists have gone back.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+struct RangesRead {
+    ended: Vec<bool>,
+    /// every range before this one has ended
+    all_before: usize,
+    /// the pages of the ranges before this one have gone back
+    back: usize,
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl RangesRead {
+    /// The hits of a stage that has any are given back in at most this many steps, and one more at
+    /// the end (a step is two system calls per partition).
+    const STEPS: usize = 16;
+
+    fn new(ranges: usize) -> Self {
+        RangesRead {
+            ended: vec![false; ranges],
+            all_before: 0,
+            back: 0,
+        }
+    }
+
+    /// Range `r` has ended: the ranges whose pages its thread gives back now, each once and only
+    /// when every range before them has ended too, a `STEPS`th of the stage's hits or the rest at
+    /// its end; `before[i]` counts the hits of the ranges before range `i`.
+    fn take_back(&mut self, r: usize, before: &[usize]) -> Option<std::ops::Range<usize>> {
+        self.ended[r] = true;
+        while self.ended.get(self.all_before) == Some(&true) {
+            self.all_before += 1;
+        }
+        let (from, to) = (self.back, self.all_before);
+        let (hits, total) = (before[to] - before[from], before[self.ended.len()]);
+        let last = to == self.ended.len();
+        if from == to || (!last && hits < total.div_ceil(Self::STEPS)) {
+            return None;
+        }
+        self.back = to;
+        Some(from..to)
+    }
+}
+
 /// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): the hits of strips `strips` in key order, passed
 /// to `put`: for each strip, every partition's run of keys below the next strip's from `cur[p]`
-/// on (which moves past it) is gathered in `runs` and sorted (`hits_by_strips`).
+/// on (which moves past it) is gathered in `runs` and sorted (`hits_by_strips`). The strips' hits of
+/// partition p end at `ends[p]`: no key from there on is read, as the range that has it may have
+/// given its page back. The hits read are given back, `MERGE_BACK` of a partition at a time; the
+/// caller gives back the rest, with the pages at both ends.
 fn hits_of_strips(
-    states: &[PartState],
+    lists: &[PartHits],
     strips: std::ops::Range<usize>,
     cur: &mut [usize],
+    ends: &[usize],
     runs: &mut Vec<(u64, u32, u32)>,
     mut put: impl FnMut(UngappedHit),
 ) {
+    // (each partition's first hit of these strips, and its first one not given back)
+    let first = cur.to_vec();
+    let mut held = first.clone();
     for strip in strips {
         let end = ((strip as u64) + 1) << 32;
         runs.clear();
-        for (p, st) in states.iter().enumerate() {
-            let keys = &st.out.hit_keys;
+        for (p, list) in lists.iter().enumerate() {
             let mut j = cur[p];
-            while j < keys.len() && keys[j] < end {
+            while j < ends[p] {
+                let key = list.key(j);
+                if key >= end {
+                    break;
+                }
                 debug_assert!(
-                    j == cur[p] || keys[j - 1] < keys[j],
+                    j == cur[p] || list.key(j - 1) < key,
                     "a partition's keys ascend"
                 );
-                runs.push((keys[j], p as u32, j as u32));
+                runs.push((key, p as u32, j as u32));
                 j += 1;
             }
             cur[p] = j;
@@ -1673,7 +2168,13 @@ fn hits_of_strips(
             runs.sort_unstable();
         }
         for &(_, p, j) in runs.iter() {
-            put(states[p as usize].hits[j as usize]);
+            put(lists[p as usize].hit(j as usize));
+        }
+        for (p, list) in lists.iter().enumerate() {
+            if cur[p] - held[p] >= MERGE_BACK {
+                list.give_back(first[p], held[p]..cur[p]);
+                held[p] = cur[p];
+            }
         }
     }
 }
@@ -1697,7 +2198,9 @@ fn fill_hits(hits: &mut Vec<UngappedHit>, states: &[PartState]) {
 /// `PartOut::all_dirty`) written into `hash` with those numbers (each cell at its
 /// number, its link and the bucket's head mapped; the partition tables themselves are left as
 /// they are); the capacity of the reference's doublings. EXPERIMENT (LOSAT_X_DCLATEST): in a
-/// stage whose partitions folded into their maps (`PartOut::latest`) the hits only.
+/// stage whose partitions folded into their maps (`PartOut::latest`) the hits only. On a one-hit table
+/// searched without the one-thread history (`diag_spec.rs`) the hits, the state of the buckets and
+/// their level bounds, no chain: the chunk's end empties them.
 fn merge(
     hash: &mut DiagHashTable,
     hits: &mut Vec<UngappedHit>,
@@ -1729,7 +2232,7 @@ fn merge(
             );
         }
         order.sort_unstable();
-        super::super::x_reserve_ungapped(hits, order.len(), false);
+        super::super::x_reserve_ungapped(hits, order.len(), super::super::x_bn_mapped());
         for &(_, p, j) in order.iter() {
             hits.push(states[p as usize].hits[j as usize]);
         }
@@ -1739,6 +2242,17 @@ fn merge(
     debug_assert!(states.iter().all(|st| st.out.latest == latest));
     if latest {
         debug_assert!(states.iter().all(|st| st.out.appends.is_empty()));
+        return;
+    }
+    if hash.is_spec() {
+        debug_assert!(states.iter().all(|st| st.out.appends.is_empty()));
+        for (p, st) in states.iter().enumerate() {
+            hash.x_end_part(&st.hash, |bucket| bucket % parts == p);
+            let bounds = hash.max_level.iter_mut().zip(&st.hash.max_level);
+            for (bound, &of_part) in bounds.skip(p).step_by(parts) {
+                *bound = of_part;
+            }
+        }
         return;
     }
 

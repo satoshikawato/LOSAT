@@ -52,7 +52,7 @@
 //! - Traceback (`traceback_list::traceback_subject_hits`, which
 //!   `traceback_subject::traceback_subject` calls with the kept HSPs), per query from its first
 //!   HSP, with LOSAT_X_BNQGANY also for subjects searched in parallel: the kept HSPs are the hit
-//!   lists of the queries one after another (`prelim_hits_by_subject`), so each query's HSPs are
+//!   lists of the queries one after another (`listed_prelim_hits`), so each query's HSPs are
 //!   one slice. Each slice runs the traceback loop, the first purge (trimmed HSPs at its end), the
 //!   re-evaluation of the trimmed HSPs, the second purge, the score sort, the final tree and the
 //!   e-values; the final lists go to the hit lists in query order (`SubjectHits::ByQuery`). The
@@ -435,15 +435,21 @@ pub(super) fn group_in_place<T>(items: &mut [T], query_of: impl Fn(&T) -> u32, c
         for (&(query, _), &start) in census.groups.iter().zip(&census.starts) {
             next[query as usize] = start as u32;
         }
-        let destination: Vec<u32> = items
-            .iter()
-            .map(|item| {
-                let next = &mut next[query_of(item) as usize];
-                let at = *next;
-                *next += 1;
-                at
-            })
-            .collect();
+        // EXPERIMENT (LOSAT_X_BNMAPPED): from 1 MiB on a mapped buffer, whose free does not raise
+        // glibc's mmap threshold, and with it the free room that each thread's arena keeps
+        // (`utils/x_mapped.rs`).
+        let mut destination: Vec<u32> = Vec::new();
+        if super::x_bn_mapped() {
+            crate::utils::x_mapped::x_reserve_mapped(&mut destination, items.len());
+        } else {
+            destination.reserve_exact(items.len());
+        }
+        destination.extend(items.iter().map(|item| {
+            let next = &mut next[query_of(item) as usize];
+            let at = *next;
+            *next += 1;
+            at
+        }));
         for &(query, _) in &census.groups {
             next[query as usize] = 0;
         }

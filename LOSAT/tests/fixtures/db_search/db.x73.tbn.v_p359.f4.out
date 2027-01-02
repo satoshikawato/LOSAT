@@ -19,15 +19,15 @@ Length=359
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-kco1 q plus len359                                                    256     8e-90
+kco1 kc12c own_lcl subject                                            256     8e-90
 
 
 
 kco1  1    IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSW  60
-kco1  1    IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSW  60
+kco1  1    IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSW  180
 
 kco1  61   IFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW  120
-kco1  61   IFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW  120
+kco1  181  IFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW  360
 
 
 Lambda      K        H        a         alpha

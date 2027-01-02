@@ -21,7 +21,8 @@
 //! That such a search gives NCBI's rows is tested in `blastn_db_soft_order.rs`.
 //! The stage in the tasks of a pool (`LOSAT_X_BNDCONE`) against `LOSAT_X_BNDCONE=0`, the general
 //! loop: that database, 61 subjects of a `-subject` file, and one subject of two chunks
-//! (`MAX_DBSEQ_LEN`) searched as tasks, with the diagonal hash and with the diagonal array.
+//! (`MAX_DBSEQ_LEN`) searched as tasks, with the diagonal hash and with the diagonal array (the two
+//! `-subject` searches with `LOSAT_X_BNUNITS=0`, where no other thread helps a task).
 //! EXPERIMENT (LOSAT_X_DCFOLDREG, `x_dc_fold_reg.rs`, also in the strict set): the fold on the maps
 //! with the map in registers. The tests named `dc_fold_reg_*` compare the default with
 //! `LOSAT_X_DCFOLDREG=0` on the same searches (and with `LOSAT_X_FOLDLEAN=0`, whose fold calls
@@ -486,7 +487,8 @@ fn dc_fold_reg_db_several_subjects() {
 /// (`LOSAT_X_BNDCONE=0`), the same by default and with `LOSAT_X_BNDCONE=0` at one, two and four
 /// threads. By default the `units` chunks took the stage named `line` (`[TIMING] <line>: chunks=`),
 /// each on its task's thread (`LOSAT_X_BNDCONE`'s side, no partitioned fold), and with
-/// `LOSAT_X_BNDCONE=0` none did.
+/// `LOSAT_X_BNDCONE=0` none did. All with `LOSAT_X_BNUNITS=0`: by default the idle threads of the
+/// pool help a task's stage (`blastn_bnunits.rs`).
 fn check_tasks(query: &Path, subject: &Path, vars: &[(&str, &str)], line: &str, units: u64) {
     let target = ("-subject", subject);
     let chunks = |stderr: &str| -> u64 {
@@ -505,7 +507,7 @@ fn check_tasks(query: &Path, subject: &Path, vars: &[(&str, &str)], line: &str, 
             let at = format!("{line} threads {threads} stage on one thread {one}");
             let reach = reach_support::Reach::new("dc-tasks");
             let mut vars = vars.to_vec();
-            vars.extend([reach.var(), ("LOSAT_TIMING", "1")]);
+            vars.extend([reach.var(), ("LOSAT_TIMING", "1"), ("LOSAT_X_BNUNITS", "0")]);
             if !one {
                 vars.push(ONE_OFF);
             }
@@ -529,7 +531,8 @@ fn lc874_3000(dir: &TestDir) -> PathBuf {
 }
 
 // Many subjects as tasks of the pool: 60 pieces of LC738868 (5,000 letters each) and one of 8
-// letters, shorter than the template (no chunk of the stage).
+// letters, shorter than the template (no chunk of the stage). With `LOSAT_X_BNUNITS=0`
+// (`check_tasks`).
 #[test]
 fn dc_megablast_subject_tasks_run_the_stage() {
     let dir = TestDir::new("tasks");
@@ -546,7 +549,8 @@ fn dc_megablast_subject_tasks_run_the_stage() {
 }
 
 // One subject of two chunks (5 Mb and 0.2 Mb) whose chunks are tasks of the pool
-// (`LOSAT_X_BNFEWSUBJ=0`: they are not searched one at a time on the whole pool): LC738868 across
+// (`LOSAT_X_BNUNITS=0` as in `check_tasks`, and `LOSAT_X_BNFEWSUBJ=0`: they are not searched one at
+// a time on the whole pool): LC738868 across
 // the chunks' border in pseudo-random letters.
 #[test]
 fn dc_megablast_chunk_tasks_run_the_stage() {

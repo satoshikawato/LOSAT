@@ -92,10 +92,10 @@
 </Hit>
 <Hit>
   <Hit_num>2</Hit_num>
-  <Hit_id>gi|5201|ref|NM_100001.1|</Hit_id>
-  <Hit_def>xtitle holder with the letters of qp1</Hit_def>
+  <Hit_id>ref|NM_100001|</Hit_id>
+  <Hit_def>vtitle 1 unversioned</Hit_def>
   <Hit_accession>NM_100001</Hit_accession>
-  <Hit_len>900</Hit_len>
+  <Hit_len>420</Hit_len>
   <Hit_hsps>
     <Hsp>
       <Hsp_num>1</Hsp_num>
@@ -108,13 +108,13 @@
       <Hsp_hit-to>285</Hsp_hit-to>
       <Hsp_query-frame>0</Hsp_query-frame>
       <Hsp_hit-frame>1</Hsp_hit-frame>
-      <Hsp_identity>2</Hsp_identity>
-      <Hsp_positive>9</Hsp_positive>
+      <Hsp_identity>64</Hsp_identity>
+      <Hsp_positive>69</Hsp_positive>
       <Hsp_gaps>1</Hsp_gaps>
       <Hsp_align-len>85</Hsp_align-len>
       <Hsp_qseq>WDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLSTSRPWGPDRR-YWMISFYNYGVITMRMRSLI</Hsp_qseq>
-      <Hsp_hseq>RIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIGWDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQ</Hsp_hseq>
-      <Hsp_midline>  Q          +        +E    +                  +               +      +         +    </Hsp_midline>
+      <Hsp_hseq>WDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLSTTRPWGRQQEGHWGRPAYCWDRIRDYMHNAI</Hsp_hseq>
+      <Hsp_midline>WDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLST+RPWG  +  +W    Y +  I   M + I</Hsp_midline>
     </Hsp>
     <Hsp>
       <Hsp_num>2</Hsp_num>
@@ -127,13 +127,13 @@
       <Hsp_hit-to>209</Hsp_hit-to>
       <Hsp_query-frame>0</Hsp_query-frame>
       <Hsp_hit-frame>-2</Hsp_hit-frame>
-      <Hsp_identity>0</Hsp_identity>
-      <Hsp_positive>0</Hsp_positive>
+      <Hsp_identity>5</Hsp_identity>
+      <Hsp_positive>7</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>11</Hsp_align-len>
       <Hsp_qseq>PNGLSTSRPWG</Hsp_qseq>
-      <Hsp_hseq>TRQFRLCWSQP</Hsp_hseq>
-      <Hsp_midline>           </Hsp_midline>
+      <Hsp_hseq>PHGRVVDRPFG</Hsp_hseq>
+      <Hsp_midline>P+G    RP+G</Hsp_midline>
     </Hsp>
   </Hit_hsps>
 </Hit>
@@ -158,10 +158,10 @@
 <Iteration_hits>
 <Hit>
   <Hit_num>1</Hit_num>
-  <Hit_id>gi|5201|ref|NM_100001.1|</Hit_id>
-  <Hit_def>xtitle holder with the letters of qp1</Hit_def>
+  <Hit_id>ref|NM_100001|</Hit_id>
+  <Hit_def>vtitle 1 unversioned</Hit_def>
   <Hit_accession>NM_100001</Hit_accession>
-  <Hit_len>900</Hit_len>
+  <Hit_len>420</Hit_len>
   <Hit_hsps>
     <Hsp>
       <Hsp_num>1</Hsp_num>
@@ -174,13 +174,13 @@
       <Hsp_hit-to>390</Hsp_hit-to>
       <Hsp_query-frame>0</Hsp_query-frame>
       <Hsp_hit-frame>1</Hsp_hit-frame>
-      <Hsp_identity>3</Hsp_identity>
-      <Hsp_positive>9</Hsp_positive>
+      <Hsp_identity>66</Hsp_identity>
+      <Hsp_positive>66</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>70</Hsp_align-len>
       <Hsp_qseq>NGLSTTRPWGRQQEGHWGRPAYCWYRIRDYMHNAIESEHVLPKKKGPDESRMAQKMDDNPLYSVRFGKAI</Hsp_qseq>
-      <Hsp_hseq>WDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLSTSRPWGPDRRYWMISF</Hsp_hseq>
-      <Hsp_midline>             +   G           ++           +K  P                  +  + </Hsp_midline>
+      <Hsp_hseq>NGLSTTRPWGRQQEGHWGRPAYCWDRIRDYMHNAIESEHVLEKKKGPDESREAQKMDRNPLYSVRFGKAI</Hsp_hseq>
+      <Hsp_midline>NGLSTTRPWGRQQEGHWGRPAYCW RIRDYMHNAIESEHVL KKKGPDESR AQKMD NPLYSVRFGKAI</Hsp_midline>
     </Hsp>
   </Hit_hsps>
 </Hit>

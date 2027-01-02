@@ -538,22 +538,23 @@ fn formats_that_all_fail_alone_write_their_alone_bytes_k3() {
 }
 
 /// Two database sequences whose Seq-align ids match (`gb|AF000040|` and `gb|AF000040.1|`) are two
-/// hits of BLASTN and TBLASTX, each with its own record, in every format (NCBI BLAST+ 2.17.0's
-/// outfmt 0 and 5 show them as one).
+/// hits of BLASTN, TBLASTN and TBLASTX, each with its own record, in every format (NCBI BLAST+ 2.17.0's outfmt 0 and 5
+/// show them as one).
 #[test]
 fn two_sequences_whose_ids_match_are_two_hits() {
-    let own = super::support::fasta_own_records(&[
-        "tests/db_search/ids/njoined_a.fna",
-        "tests/db_search/ids/njoined_b.fna",
-    ]);
-    for program in ["blastn", "tblastx"] {
+    for (program, query) in [
+        ("blastn", "qnucl.fa"),
+        ("tblastn", "qprot.fa"),
+        ("tblastx", "qnucl.fa"),
+    ] {
+        let query = format!("tests/seqid/fasta/{query}");
         let argv = [
             "losat",
             program,
             "-db",
             "tests/db_search/ids/njoined",
             "-query",
-            "tests/seqid/fasta/qnucl.fa",
+            &query,
             "-max_hsps",
             "1",
             "-evalue",
@@ -562,13 +563,20 @@ fn two_sequences_whose_ids_match_are_two_hits() {
         for outfmts in [["5", "0"], ["0", "5"], ["6", "16"]] {
             assert_owned_as_alone(&argv, &outfmts);
         }
+        let own = super::support::fasta_own_records(&[
+            "tests/db_search/ids/njoined_a.fna",
+            "tests/db_search/ids/njoined_b.fna",
+        ]);
         let reported = ["gb|AF000040|", "gb|AF000040.1|"];
         super::support::assert_rows_show_their_records(&argv, &own, &reported);
         for (outfmt, hit) in [("5", "<Hit_num>"), ("0", "\n>")] {
             let report = alone(&argv, &[outfmt]).remove(0).0.expect("the report");
             let report = String::from_utf8_lossy(&report);
-            let hits = report.matches(hit).count();
-            assert_eq!(hits, 2, "{program}, outfmt {outfmt}: {report}");
+            assert_eq!(
+                report.matches(hit).count(),
+                2,
+                "{program} outfmt {outfmt}: {report}"
+            );
         }
     }
 }
@@ -605,10 +613,10 @@ fn a_format_that_fails_alone_on_its_subject_ids_is_read_by_no_other_k3() {
 // that finds a database sequence by the id of an earlier batch's query (a Seq-id read under
 // `-parse_deflines`, or blastp's generated `lcl|Query_1`): NCBI BLAST+ 2.17.0 keeps the run's scope
 // for outfmt 5 and one batch's for the other formats, so outfmt 5 shows that query and the others
-// the database sequence (BLASTX's and TBLASTN's outfmt 5 refuses it alone). Each format writes or
-// refuses as its command line alone, in every program (the kept tests of 4b703127e1 and the
+// the database sequence. These programs look no sequence up and write the database sequence in every
+// format, each as its command line alone (the kept tests of 4b703127e1 and the
 // generated id of 86bec36437, branch -2lk2: the formats of one batch's scope refused the find
-// beside outfmt 5, as the engines' own call still does, `support::assert_refused_beside_outfmt_5`).
+// beside outfmt 5).
 #[test]
 fn a_find_of_an_earlier_batchs_query_beside_outfmt_5_is_each_formats_alone_k8() {
     let mut unlike = Vec::new();
@@ -837,13 +845,12 @@ fn tblastn_formats_of_a_replaced_parsed_title_are_each_formats_alone_k1() {
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 // K1 beside an interim refusal in TBLASTN (the kept test of 54887df681, branch -2ltw, TTW
 // `held_batch`): with `BATCH_SIZE=1` and a taxonomy database of a bad magic number, query 2 of
-// `tc_qpsth.faa` reports OID 1 (`lcl|Query_2`, which the formats that read its Bioseq refuse as the
-// generated id of an earlier batch's query) and OID 0 (`lcl|pst1`, its second definition line's
-// title holding 0xE9). Outfmt 8 and 11 write NCBI BLAST+ 2.17.0's bytes and post 803.7 once (the
-// batch's Seq-aligns), outfmt 6 refuses `lcl|Query_2` after NCBI's post at the Seq-aligns and at its
-// prefetch's load of OID 0 (both before the batch's report, whose first row is `lcl|Query_2`'s);
-// [8, 6], [6, 8] and LOSAT Web's lists write and refuse as each format's run alone and post as their
-// first format alone. In a child with the variables.
+// `tc_qpsth.faa` reports OID 1 (`lcl|Query_2`, a record of its own, also where a query before has
+// that id) and OID 0 (`lcl|pst1`, its second definition line's title holding 0xE9). Outfmt 8 and 11
+// write NCBI BLAST+ 2.17.0's bytes and post 803.7 once (the batch's Seq-aligns), outfmt 6 refuses
+// the title of OID 0, whose posts at the loads of a database with parsed Seq-ids LOSAT does not
+// model; [8, 6], [6, 8] and LOSAT Web's lists write and refuse as each format's run alone and post
+// as their first format alone. In a child with the variables.
 #[test]
 fn tblastn_formats_beside_an_interim_refusal_are_each_formats_alone_k1() {
     let test = "tblastn_formats_beside_an_interim_refusal_are_each_formats_alone_k1";
@@ -864,18 +871,16 @@ fn tblastn_formats_beside_an_interim_refusal_are_each_formats_alone_k1() {
     assert_ncbis(&each[0].0, &eight, "outfmt 8");
     assert_ncbis(&each[1].0, &archive, "outfmt 11");
     assert!(
-        each[2]
-            .0
-            .as_ref()
-            .is_err_and(|error| error.contains("has the Seq-id lcl|Query_2")),
-        "outfmt 6 alone refuses lcl|Query_2: {:?}",
+        each[2].0.as_ref().is_err_and(
+            |error| error.contains("database sequence 0 has a stored title with a byte")
+        ),
+        "outfmt 6 alone refuses the title of OID 0: {:?}",
         each[2].0
     );
-    let twice = [PST_POSTS, PST_POSTS].concat();
     for (outfmt, (_, posts), expected) in [
         ("8", &each[0], PST_POSTS),
         ("11", &each[1], PST_POSTS),
-        ("6", &each[2], twice.as_slice()),
+        ("6", &each[2], b""),
     ] {
         assert_eq!(
             String::from_utf8_lossy(posts),
@@ -884,7 +889,7 @@ fn tblastn_formats_beside_an_interim_refusal_are_each_formats_alone_k1() {
         );
     }
     let mut unlike = Vec::new();
-    for (outfmts, first) in [(["8", "6"], PST_POSTS), (["6", "8"], twice.as_slice())] {
+    for (outfmts, first) in [(["8", "6"], PST_POSTS), (["6", "8"], b"")] {
         unlike.extend(owned_unlike_alone(&argv, &outfmts, &[true, false]));
         for web in [true, false] {
             let formats: Vec<(&str, bool)> = outfmts
@@ -1335,10 +1340,11 @@ fn formats_beside_one_that_refuses_a_title_alone_have_their_own_title_posts() {
 /// which are refused alone (finding L5 of round 5 of PR #2426's review). NCBI BLAST+ 2.17.0, on the
 /// inputs of the tests below: outfmt 6 with `qseqid evalue bitscore` writes "Error pre-fetching
 /// sequence data" and its rows; 6 and 7 write that line and stop with a null pointer (exit status
-/// 255; LOSAT refuses them); 8 and 11 write no such line. BLASTN, BLASTP, BLASTX and TBLASTX, which show
-/// each hit's own record and look no sequence up, have no such line in any format and refuse none.
+/// 255; LOSAT refuses them); 8 and 11 write no such line. BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX,
+/// which show each hit's own record and look no sequence up, have no such line in any format and
+/// refuse none.
 fn assert_archive_without_prefetch_lines(argv: &[&str]) {
-    let throws = !super::support::shows_own_records(argv[1]);
+    let throws = !shows_own_records(argv[1]);
     let served = "6 qseqid evalue bitscore";
     let outfmts = [served, "8", "11"];
     for (outfmt, (result, posts)) in outfmts.iter().zip(alone(argv, &outfmts)) {
@@ -1367,8 +1373,28 @@ fn assert_archive_without_prefetch_lines(argv: &[&str]) {
     }
 }
 
+/// [`assert_archive_without_prefetch_lines`] of PSIBLAST, which looks its subjects up by their ids:
+/// hd1 of `make_t5.py` against `gnl|PIG|x001`, whose lookup throws.
+#[test]
+fn an_archive_after_refused_formats_has_no_line_of_their_prefetch_psiblast() {
+    let test = "an_archive_after_refused_formats_has_no_line_of_their_prefetch_psiblast";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    assert_archive_without_prefetch_lines(&[
+        "losat",
+        "psiblast",
+        "-db",
+        "tests/db_search/t5/ppig1",
+        "-query",
+        "tests/db_search/t5/hd_q1.faa",
+        "-evalue",
+        "1e-5",
+    ]);
+}
+
 /// [`assert_archive_without_prefetch_lines`] of TBLASTN (the query and database of row
-/// `db.x73.tbn.thr.b1.f0.reject`: the prefetch throws at a subject's id).
+/// `db.x73.tbn.thr.b1.f0`: the prefetch of NCBI's throws at a subject's id).
 #[test]
 fn an_archive_after_refused_formats_has_no_line_of_their_prefetch_tblastn() {
     let test = "an_archive_after_refused_formats_has_no_line_of_their_prefetch_tblastn";
@@ -1764,10 +1790,10 @@ fn a_later_format_has_the_title_warning_of_the_first_search_once_after_reads_one
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-/// Where outfmt 6, the first written format of its search, stops at the second query's batch, the
-/// formats served after it have the reader's warnings of the later queries, which the other search
-/// holds: in the later search, and in the first one (finding L1 of round 9 of PR #2426's review:
-/// outfmt 8 had none).
+/// Where NCBI's outfmt 6 stops at the second query's batch, these programs write it, and in a call
+/// that searches outfmt 5 apart each format has the reader's warnings of all four queries, also of
+/// those that the other search holds (finding L1 of round 9 of PR #2426's review: outfmt 8 had
+/// none).
 #[test]
 fn a_search_apart_has_the_reader_s_warnings_after_its_first_format_s_stop() {
     let test = "a_search_apart_has_the_reader_s_warnings_after_its_first_format_s_stop";
@@ -1792,11 +1818,10 @@ fn a_search_apart_has_the_reader_s_warnings_after_its_first_format_s_stop() {
         let mut argv = vec!["losat", program, "-db", db, "-query", query.as_str()];
         argv.extend(["-evalue", "1e-5", "-max_target_seqs", "1"]);
         argv.push("-parse_deflines");
-        // The counts of NCBI BLAST+ 2.17.0: its outfmt 6 ends in the second query's batch, the
-        // others read the four queries, as the outfmt 6 of BLASTN, BLASTP, BLASTX and TBLASTX does,
-        // which look no sequence up.
-        let read = if shows_own_records(program) { 4 } else { 2 };
-        for (outfmt, count) in [("5", 4), ("6", read), ("8", 4)] {
+        // NCBI BLAST+ 2.17.0's outfmt 6 ends in the second query's batch, with two warnings; its
+        // others read the four queries, as every format of these programs does, which look no
+        // sequence up.
+        for (outfmt, count) in [("5", 4), ("6", 4), ("8", 4)] {
             let posts = alone(&argv, &[outfmt]).remove(0).1;
             assert_eq!(
                 String::from_utf8_lossy(&posts)
@@ -1813,9 +1838,7 @@ fn a_search_apart_has_the_reader_s_warnings_after_its_first_format_s_stop() {
         ] {
             ended_alone(&argv, &formats, web);
         }
-        if shows_own_records(program) {
-            assert_dup5_rows(&argv);
-        }
+        assert_dup5_rows(&argv);
     }
 }
 

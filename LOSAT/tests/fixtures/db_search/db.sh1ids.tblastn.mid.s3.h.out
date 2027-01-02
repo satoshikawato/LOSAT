@@ -27,9 +27,11 @@ Length=100
                                                                       Score   Total  Query    E     Max
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
-<a title="Show report for AAA00005.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >AAA00005.1 </a>t1                                                         <a href=#AAA00005.1>226</a>      533    100%   3e-84  100%      
-<a title="Show report for BBB00000.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/BBB00000.1?report=genbank&log$=nucltop&blast_rank=2&RID=" >BBB00000.1 </a>filler 0                                                   <a href=#BBB00000.1>209</a>      209    100%   1e-77  92%       
-<a title="Show report for BBB00001.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/BBB00001.1?report=genbank&log$=nucltop&blast_rank=3&RID=" >BBB00001.1 </a>filler 1                                                   <a href=#BBB00001.1>174</a>      174    100%   1e-63  82%       
+<a title="Show report for AAA00005.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >AAA00005.1 </a>t1                                                         <a href=#AAA00005.1>226</a>      226    100%   3e-84  100%      
+<a title="Show report for AAA00005" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005?report=genbank&log$=nucltop&blast_rank=2&RID=" >AAA00005 </a>t5                                                           <a href=#AAA00005>127</a>      127    57%    9e-45  100%      
+<a title="Show report for AAA00005.2" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005.2?report=genbank&log$=nucltop&blast_rank=3&RID=" >AAA00005.2 </a>t2                                                         <a href=#AAA00005.2>179</a>      179    81%    2e-65  98%       
+<a title="Show report for BBB00000.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/BBB00000.1?report=genbank&log$=nucltop&blast_rank=4&RID=" >BBB00000.1 </a>filler 0                                                   <a href=#BBB00000.1>209</a>      209    100%   1e-77  92%       
+<a title="Show report for BBB00001.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/BBB00001.1?report=genbank&log$=nucltop&blast_rank=5&RID=" >BBB00001.1 </a>filler 1                                                   <a href=#BBB00001.1>174</a>      174    100%   1e-63  82%       
 
 
 ><a title="Show report for AAA00005.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005.1?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >AAA00005.1</a><a name=AAA00005.1></a> t1
@@ -48,24 +50,35 @@ Query  61   FCTARACHFRDIRSHMGIGLPRNSVCQQVIDRNMITHPYI  100
 Sbjct  181  FCTARACHFRDIRSHMGIGLPRNSVCQQVIDRNMITHPYI  300
 
 
-Sequence with id AAA00005 no longer exists in database...alignment skipped
-><a title="Show report for AAA00005.2" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005.2?report=genbank&log$=nuclalign&blast_rank=2&RID=0" >AAA00005.2</a><a name=AAA00005></a> query
-Length=100
+><a title="Show report for AAA00005" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005?report=genbank&log$=nuclalign&blast_rank=2&RID=0" >AAA00005</a><a name=AAA00005></a> t5
+Length=261
+
+ Score = 127 bits (318),  Expect = 9e-45
+ Identities = 57/57 (100%), Positives = 57/57 (100%), Gaps = 0/57 (0%)
+ Frame = +1
+
+Query  41   SRRMTLYEANYPLVNWHYRVFCTARACHFRDIRSHMGIGLPRNSVCQQVIDRNMITH  97
+            SRRMTLYEANYPLVNWHYRVFCTARACHFRDIRSHMGIGLPRNSVCQQVIDRNMITH
+Sbjct  91   SRRMTLYEANYPLVNWHYRVFCTARACHFRDIRSHMGIGLPRNSVCQQVIDRNMITH  261
+
+
+><a title="Show report for AAA00005.2" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005.2?report=genbank&log$=nuclalign&blast_rank=3&RID=0" >AAA00005.2</a><a name=AAA00005.2></a> t2
+Length=363
 
  Score = 179 bits (454),  Expect = 2e-65
- Identities = 0/81 (0%), Positives = 0/81 (0%), Gaps = 0/81 (0%)
+ Identities = 79/81 (98%), Positives = 79/81 (98%), Gaps = 0/81 (0%)
  Frame = +1
 
 Query  14   NHCWCLCMSEKIDLESHYPNVCKLKQYSRRMTLYEANYPLVNWHYRVFCTARACHFRDIR  73
-                                                                        
-Sbjct  121  ------------------------------------------------------------  300
+            NHCWC CMSEKIDLESHYPNVCKLKQYSRRMTLYEANYPLVNWHYRVFCTARACHFRDI 
+Sbjct  121  NHCWCECMSEKIDLESHYPNVCKLKQYSRRMTLYEANYPLVNWHYRVFCTARACHFRDIH  300
 
 Query  74   SHMGIGLPRNSVCQQVIDRNM  94
-                                 
-Sbjct  301  ---------------------  363
+            SHMGIGLPRNSVCQQVIDRNM
+Sbjct  301  SHMGIGLPRNSVCQQVIDRNM  363
 
 
-><a title="Show report for BBB00000.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/BBB00000.1?report=genbank&log$=nuclalign&blast_rank=3&RID=0" >BBB00000.1</a><a name=BBB00000.1></a> filler 0
+><a title="Show report for BBB00000.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/BBB00000.1?report=genbank&log$=nuclalign&blast_rank=4&RID=0" >BBB00000.1</a><a name=BBB00000.1></a> filler 0
 Length=300
 
  Score = 209 bits (533),  Expect = 1e-77
@@ -81,7 +94,7 @@ Query  61   FCTARACHFRDIRSHMGIGLPRNSVCQQVIDRNMITHPYI  100
 Sbjct  181  FCTARACHFMDIRSHMGEGLPRNQVCQQVIDKNMITHPYI  300
 
 
-><a title="Show report for BBB00001.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/BBB00001.1?report=genbank&log$=nuclalign&blast_rank=4&RID=0" >BBB00001.1</a><a name=BBB00001.1></a> filler 1
+><a title="Show report for BBB00001.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/BBB00001.1?report=genbank&log$=nuclalign&blast_rank=5&RID=0" >BBB00001.1</a><a name=BBB00001.1></a> filler 1
 Length=300
 
  Score = 174 bits (442),  Expect = 1e-63

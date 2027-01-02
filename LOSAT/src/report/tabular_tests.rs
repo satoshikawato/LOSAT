@@ -2432,11 +2432,9 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
 }
 
 // Line DBID hr-2: a table whose `slen` is its only field of the subject's Bioseq asks NCBI's scope
-// for the length apart (`sequence::GetLength`, tabular.cpp:891-898: `light_length`), and a table
-// prints identities that NCBI counts on the Bioseq's letters (`prints_identities`, the default
-// fields too).
+// for the length apart (`sequence::GetLength`, tabular.cpp:891-898: `light_length`).
 #[test]
-fn a_table_reads_the_length_apart_and_prints_identities_by_its_fields() {
+fn a_table_reads_the_length_apart_by_its_fields() {
     let spec = |fields: &str| {
         blastp_spec(
             ReportFormat::Tabular,
@@ -2452,21 +2450,6 @@ fn a_table_reads_the_length_apart_and_prints_identities_by_its_fields() {
     assert!(!spec("qseqid sseqid slen evalue").light_length());
     assert!(!spec("qseqid stitle slen").light_length());
     assert!(!spec("qseqid sseqid evalue").light_length());
-    assert!(prints_identities(None));
-    for fields in [
-        "qseqid nident",
-        "qseqid pident",
-        "qseqid mismatch",
-        "std qcovhsp",
-    ] {
-        assert!(prints_identities(Some(&spec(fields))), "{fields}");
-    }
-    assert!(!prints_identities(Some(&spec(
-        "qseqid sseqid slen positive"
-    ))));
-    // With the rows, the identities are the rows' (line DBID hr-2c).
-    assert!(!prints_identities(Some(&spec("qseqid pident sseq"))));
-    assert!(!prints_identities(Some(&spec("qseqid nident btop"))));
 }
 
 // RG-KB 9b-2 (probe `K/kb/i9b2/probe`, NCBI BLAST+ 2.17.0): a row reads the subject's definition

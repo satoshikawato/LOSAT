@@ -96,6 +96,10 @@ pub(super) struct TraceBatch<'a> {
     pub(super) num_threads: usize,
     pub(super) parallel_pool: &'a SearchPool<'a>,
     pub(super) x_qgroup_batch: bool,
+    /// EXPERIMENT (LOSAT_X_BNUNITS): the batch's idle count (`PrelimBatch::x_idle`).
+    pub(super) x_idle: Option<&'a crate::utils::threading::XIdle>,
+    /// EXPERIMENT (LOSAT_X_BNUNITS, stage D2a): the batch's registry (`PrelimBatch::x_units`).
+    pub(super) x_units: Option<&'a super::x_bnunits::XUnits>,
     /// The progress bar (one step per subject traced) and the diagnostics: BLEMIR_DEBUG,
     /// LOSAT_DEBUG_BLASTN and the trace lines (`blastn_trace`).
     pub(super) progress_bar: &'a Option<ProgressBar>,
@@ -107,7 +111,7 @@ pub(super) struct TraceBatch<'a> {
 /// The traceback of one subject, `search_subject`'s traceback stage: the early return of a subject
 /// shorter than a word and the debug line of its cutoffs (each stage has its own: the preliminary
 /// stage reads a database sequence's masks before them); the HSPs that the preliminary stage kept
-/// (`kept`, copied into the list this function owns); if there are any, the subject's letters in
+/// (`kept`, read in place); if there are any, the subject's letters in
 /// blastna (`traceback_subject_blastna`) and the values the traceback reads (`TracebackCtx`); then
 /// an ungapped search's hits (`ungapped_traceback_hits`), or the interval tree set to the
 /// subject's bounds and the traceback of the kept HSPs with the purges and the final list
@@ -123,7 +127,7 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
     batch: &TraceBatch<'_>,
     subject_ctx: &SubjectCtx<'_>,
     subject: BlastnSubjectRef<'_>,
-    kept: &Vec<PrelimHit>,
+    kept: &[PrelimHit],
     gap_scratch: &mut GapAlignScratch,
     subject_scratch: &mut SubjectScratch,
     subject_hits: &mut Option<SubjectHits>,
@@ -154,6 +158,8 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
         num_threads,
         parallel_pool,
         x_qgroup_batch,
+        x_idle,
+        x_units,
         progress_bar,
         debug_mode,
         blastn_debug,
@@ -186,10 +192,8 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
         subject_ctx.debug_cutoffs(cutoff_scores);
     }
 
-    let mut combined_prelim_hits: Vec<PrelimHit> = Vec::new();
     // The traceback of the HSPs that the preliminary stage kept (`search_subjects`).
-    combined_prelim_hits.clone_from(kept);
-    if combined_prelim_hits.is_empty() {
+    if kept.is_empty() {
         return;
     }
 
@@ -248,7 +252,7 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
     // The traceback of an ungapped (`-ungapped`) search aligns nothing and purges nothing
     // (`ungapped_traceback_hits`); a subject with hits gives them to the results.
     if UNGAPPED {
-        let final_hits = ungapped_traceback_hits(&traceback_ctx, &combined_prelim_hits);
+        let final_hits = ungapped_traceback_hits(&traceback_ctx, kept);
         if !final_hits.is_empty() {
             *subject_hits = Some(SubjectHits::Mixed(final_hits));
         }
@@ -280,6 +284,8 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
         x_ahead_window,
         num_threads,
         parallel_pool,
+        x_idle,
+        x_units,
     };
 
     // =================================================================
@@ -291,7 +297,6 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
     // The traceback of the subject's kept HSPs (`traceback_list::traceback_subject_hits`): the
     // traceback loop, the purges and the final list, per query on the pool (LOSAT_X_QGROUPPAR)
     // or over the subject's list on this thread with the subject's scratch.
-    let prelim_hits = &mut combined_prelim_hits;
     let (final_hits, [hits_step1, hits_step2, hits_step3, hits_step4, final_tree_hit_count]) =
         traceback_list::traceback_subject_hits(
             &traceback_ctx,
@@ -301,7 +306,7 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
                 query_concat_length,
                 s_len_full,
             },
-            prelim_hits,
+            kept,
             traceback_list::TraceListState {
                 interval_tree,
                 gap_scratch,
@@ -312,7 +317,6 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
                 traceback_alignment_lengths: &mut traceback_alignment_lengths,
             },
         );
-    prelim_hits.clear();
 
     // Phase 2 debug output
     if debug_mode || blastn_debug {
@@ -536,7 +540,7 @@ pub(super) fn trace_record<const UNGAPPED: bool, R>(
 /// of the size of the whole letters and written only as far as the pieces need. With a buffer
 /// of the pieces' own size, new for every query batch, max RSS rose by 4 MB (all fruit fly cDNAs
 /// against one chromosome arm, one thread).
-pub(super) struct RecordLetters {
+struct RecordLetters {
     length: usize,
     letters: Vec<u8>,
     pieces: BasePieces,
@@ -546,7 +550,7 @@ impl RecordLetters {
     /// The letters of the record `subject` in each of `spans` and the pad of a range on both sides
     /// of it (`x_tb_range_pad`), in the pieces of `BasePieces::around`: the outermost base of a
     /// piece, in the pad or outside it, is the fence.
-    pub(super) fn around(
+    fn around(
         subject: &BlastnSubjectRef<'_>,
         spans: impl Iterator<Item = (usize, usize)>,
         pool: &SearchPool<'_>,
@@ -569,7 +573,7 @@ impl RecordLetters {
         }
     }
 
-    pub(super) fn traced(&self) -> TracedLetters<'_> {
+    fn traced(&self) -> TracedLetters<'_> {
         TracedLetters::in_pieces(self.length, &self.letters, &self.pieces)
     }
 }
@@ -577,10 +581,9 @@ impl RecordLetters {
 /// EXPERIMENT (LOSAT_X_BNTBRANGE): whether the record `subject` of a subject set is decoded in the
 /// ranges of its HSPs `hits` only: not a record below `x_tb_range_min` bases or without an HSP, and
 /// none with the switch at `0`. `false` too for a database's sequence, which comes with its letters
-/// or has none here (`database::traceback_listed` and `BlastnDatabase::with_blastna` decode it).
-pub(super) fn x_record_in_ranges(subject: &BlastnSubjectRef<'_>, hits: &[PrelimHit]) -> bool {
-    let record = subject.store.is_some() || subject.letters.is_some();
-    if !record || subject.blastna.is_some() || hits.is_empty() || !x_bn_tb_range() {
+/// (`database::traceback_listed` decodes it).
+fn x_record_in_ranges(subject: &BlastnSubjectRef<'_>, hits: &[PrelimHit]) -> bool {
+    if subject.blastna.is_some() || hits.is_empty() || !x_bn_tb_range() {
         return false;
     }
     let in_ranges = subject.length >= x_tb_range_min();
@@ -589,7 +592,7 @@ pub(super) fn x_record_in_ranges(subject: &BlastnSubjectRef<'_>, hits: &[PrelimH
 }
 
 /// The spans `[from, to)` of the HSPs `hits` on their subject.
-pub(super) fn x_hsp_spans(hits: &[PrelimHit]) -> impl Iterator<Item = (usize, usize)> + '_ {
+fn x_hsp_spans(hits: &[PrelimHit]) -> impl Iterator<Item = (usize, usize)> + '_ {
     hits.iter().map(|hit| (hit.prelim_ss, hit.prelim_se))
 }
 
@@ -616,7 +619,7 @@ pub(super) fn x_read_spans<'a>(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1526,1691-1696
 pub(super) fn ungapped_traceback_hits(
     traceback_ctx: &TracebackCtx<'_>,
-    combined_prelim_hits: &[PrelimHit],
+    kept: &[PrelimHit],
 ) -> Vec<BlastnHsp> {
     let &TracebackCtx {
         s_idx,
@@ -630,8 +633,8 @@ pub(super) fn ungapped_traceback_hits(
         ..
     } = traceback_ctx;
 
-    let mut final_hits: Vec<BlastnHsp> = Vec::with_capacity(combined_prelim_hits.len());
-    for prelim in combined_prelim_hits.iter() {
+    let mut final_hits: Vec<BlastnHsp> = Vec::with_capacity(kept.len());
+    for prelim in kept {
         let context_idx = prelim.context_idx as usize;
         let length = (prelim.prelim_qe - prelim.prelim_qs) as usize;
         // In the concatenated letters from NCBI's start, which an HSP that NCBI keeps outside its

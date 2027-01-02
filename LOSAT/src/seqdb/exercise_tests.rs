@@ -201,7 +201,8 @@ pub(crate) fn exercise(dir: &Path, name: &str, seqtype: SeqType, masks: bool, ta
 }
 
 /// The traceback's read of nucleotide `ordinal` with its packed bytes in the file
-/// (`SeqDb::x_read_listed_letters`) gives the letters and errors of the sequence read whole.
+/// (`SeqDb::x_read_listed_letters`) gives the letters and errors of the sequence read whole, and
+/// the reader of ranges (`XStoredLetters`) the whole decode's letters.
 fn listed_as_whole(db: &SeqDb, ordinal: u32) {
     let read = |min_bases: Option<u64>| -> Result<_, String> {
         let text = |error: SeqDbError| error.to_string();
@@ -221,6 +222,15 @@ fn listed_as_whole(db: &SeqDb, ordinal: u32) {
             letters.map_err(text)
         });
         let whole = stored.x_blastna_whole(false, length, &runs).map_err(text)?;
+        let letters = stored.x_stored_letters().map_err(text)?;
+        for (from, to) in [(0, length), ranges[0], ranges[1]] {
+            let mut range = vec![0xee; to - from];
+            letters.blastna_into(from, to, &mut range).map_err(text)?;
+            assert!(
+                range == whole[from + 1..to + 1],
+                "sequence {ordinal}, letters {from}..{to}"
+            );
+        }
         let overrun = stored.block().overrun_error(0).to_string();
         Ok((length, runs, reach, slices, whole, overrun))
     };
@@ -257,7 +267,6 @@ fn read_letters(block: &SequenceBlock, seqtype: SeqType, tally: &mut Tally) {
                     tally.check(block.ambiguity_runs(i, RebuildDna::Na4, length));
                 }
                 tally.check(block.nucleotide_blastna(i));
-                tally.check(block.x_nucleotide_blastna_mapped(i));
                 tally.check(block.nucleotide_iupac(i));
                 tally.check(block.nucleotide_stored(i));
             }

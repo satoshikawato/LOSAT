@@ -565,7 +565,7 @@ static X_PROCESS_RUN: XCapRun = XCapRun {
 
 /// No NCBI counterpart (scheduling only): the run's composition-redo board (`x_redo_board.rs`)
 /// when `XCapRun` is attached to `pool`.
-pub(crate) fn redo_board<'a>(
+pub(in crate::algorithm::blastx) fn redo_board<'a>(
     pool: &crate::utils::threading::SearchPool<'a>,
 ) -> Option<&'a std::sync::Arc<crate::algorithm::blastx::runtime::x_redo_board::XRedoBoard>> {
     pool.x_ext::<XCapRun>().map(|run| {

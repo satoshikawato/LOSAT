@@ -3,6 +3,6 @@
 # Database: tests/db_search/pdbchain/pdbnthrow
 # Fields: query id, subject id, subject title, subject length, evalue
 # 2 hits found
-pdb|1AB1|A	pdb|1AB1|A	N/A	220	3.62e-173
-pdb|1AB1|A	pdb|1AB1|A	N/A	220	0.58
+pdb|1AB1|A	pdb|1AB1|A	t1	660	3.62e-173
+pdb|1AB1|A	pdb|1AB1|A	t1	660	0.58
 # BLAST processed 1 queries

@@ -26,17 +26,11 @@ pub(crate) struct SubjectReportOutcome {
 /// Runs TBLASTN's `-subject` mapping (`put_in_report_order(true)`) and `stage_e_report::render`
 /// (`"5"`, `"16"`, or `"7 qseqid sseqid qcovs"`) on a single gapped HSP with edit script `ops`.
 pub(crate) fn run_subject_report(ops: Vec<GapEditOp>, outfmt: &str) -> SubjectReportOutcome {
-    run_report(ops, outfmt, 10, None)
+    run_report(ops, outfmt, 10)
 }
 
-/// `run_subject_report` of an HSP whose engine's count of the identities is `num_ident`, or its
-/// report as the sequence of rank 0 of the database's subjects `database`.
-pub(super) fn run_report(
-    ops: Vec<GapEditOp>,
-    outfmt: &str,
-    num_ident: i32,
-    database: Option<&ShownSubjects<'_>>,
-) -> SubjectReportOutcome {
+/// `run_subject_report` of an HSP whose engine's count of the identities is `num_ident`.
+fn run_report(ops: Vec<GapEditOp>, outfmt: &str, num_ident: i32) -> SubjectReportOutcome {
     let [q_len, s_len] = ops.iter().fold([0i32, 0i32], |[q, s], op| match *op {
         Sub(n) => [q + n as i32, s + n as i32],
         Ins(n) => [q + n as i32, s],
@@ -156,12 +150,10 @@ pub(super) fn run_report(
             &queries,
             &subjects,
             SubjectLetters::Records(&subject_seqs),
-            database.unwrap_or(&ShownSubjects::Fasta {
+            &ShownSubjects::Fasta {
                 path: Path::new("subject.fna"),
                 parsed: &[],
-                seen: Default::default(),
-                listing: crate::report::db_subject::ArchiveListing::own(),
-            }),
+            },
             SubjectSetNumbers::default(),
             &mut hitlists,
             &parameters,
@@ -201,7 +193,6 @@ pub(super) fn run_report(
             &Default::default(),
             None,
             false,
-            &[],
         )
     };
     let error = match result {
@@ -215,5 +206,17 @@ pub(super) fn run_report(
         stdout: String::from_utf8(stdout).unwrap(),
         stderr: String::from_utf8(stderr).unwrap(),
         error,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
+// `nident` alone with an engine's count of 0: the row shows the count of the hit's own letters
+// (ten identical columns) and its frame (`TabularSpec::shows_counts`).
+#[test]
+fn nident_alone_shows_the_hits_count_where_the_engine_counts_none() {
+    for num_ident in [0, 3] {
+        let report = run_report(vec![Sub(10)], "6 nident sframe", num_ident);
+        assert!(report.error.is_none(), "{num_ident}: {:?}", report.error);
+        assert_eq!(report.stdout, "10\t1\n", "{num_ident}");
     }
 }

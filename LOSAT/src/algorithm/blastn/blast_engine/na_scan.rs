@@ -34,6 +34,7 @@
 
 use super::pair_extend;
 use super::prelim_subject::ScanBatch;
+use super::x_bnunits::{ScanHook, ScanPoint, Split};
 use super::{
     blastn_trace, extend_hit_ungapped_approx_ncbi, scan_subject_kmers_with_ranges,
     select_mb_scan_kind, x_push_ungapped, DiagHashTable, DiagStruct, SubjectChunk, UngappedHit,
@@ -97,6 +98,24 @@ pub(super) struct NaScanState<'s> {
     pub(super) dbg_window_seeds: &'s mut usize,
     pub(super) dbg_ungapped_low: &'s mut usize,
     pub(super) dbg_gapped_attempted: &'s mut usize,
+}
+
+/// EXPERIMENT (LOSAT_X_BNUNITS): `scan_na_lookup` of `prelim_subject::prelim_chunk_hits`: without
+/// `split` the reference walk; with it (a chunk whose stage found no idle thread) the walk with the
+/// split hook, its own instance. Returns where the scan stopped (`None`: the whole chunk).
+#[inline(always)]
+pub(super) fn scan_na_with(
+    x: &NaScanInputs<'_>,
+    state: &mut NaScanState<'_>,
+    split: Option<Split<'_, '_>>,
+) -> Option<ScanPoint> {
+    match split {
+        None => {
+            scan_na_lookup(x, state, ());
+            None
+        }
+        Some(hook) => scan_na_lookup(x, state, hook),
+    }
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241,752
@@ -600,7 +619,18 @@ const HASH_SPEC: u8 = 2;
 /// (`s_BlastNaExtendDirect`, :963-1030; the diagonal array's loop, :1012-1028, calls
 /// `s_BlastnDiagTableExtendInitialHit`, :631-775, the same way), which hands each pair, with the
 /// word length as the lookup word length, to `s_BlastnDiagHashExtendInitialHit` (:799-944)
-pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) {
+///
+/// EXPERIMENT (LOSAT_X_BNUNITS): `hook` walks the ranges (`x_bnunits::ScanHook`): `()`, the walk
+/// of every range, or `Split` (`scan_na_with`). A hook that stops the walk before a segment stops
+/// the scan there (no batch to extend: each seed's steps ran when it was found), and the return
+/// value says where it stopped. Only a chunk in the strips stage's scope gets one
+/// (`x_pair_seed_na::scope`: a diagonal hash in one-hit mode), so without diagnostics no other form
+/// is compiled for it.
+pub(super) fn scan_na_lookup<H: ScanHook>(
+    x: &NaScanInputs<'_>,
+    state: &mut NaScanState<'_>,
+    hook: H,
+) -> H::Out {
     let scan = x.scan;
     let table = match (scan.use_array_indexing, state.diag_hash.is_spec()) {
         (true, _) => ARRAY,
@@ -611,15 +641,26 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
         || scan.timing_enabled
         || scan.seed_bound.is_some_and(SeedBound::counts_seeds)
     {
-        return scan_with_diagnostics(x, state, table);
+        return scan_with_diagnostics(x, state, table, hook);
+    }
+    if H::SPLITS {
+        return match (table, scan.two_hits) {
+            (HASH, false) => scan_words::<HASH, false, false, H>(x, state, NOT_HANDED_OVER, hook),
+            (HASH_SPEC, false) => {
+                scan_words::<HASH_SPEC, false, false, H>(x, state, NOT_HANDED_OVER, hook)
+            }
+            _ => unreachable!("a scan with a split hook is one-hit on a diagonal hash"),
+        };
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:985-992
     match (table, scan.two_hits) {
-        (ARRAY, false) => scan_words::<ARRAY, false, false>(x, state, NOT_HANDED_OVER),
-        (ARRAY, true) => scan_words::<ARRAY, true, false>(x, state, NOT_HANDED_OVER),
-        (HASH, false) => scan_words::<HASH, false, false>(x, state, NOT_HANDED_OVER),
-        (HASH, true) => scan_words::<HASH, true, false>(x, state, NOT_HANDED_OVER),
-        (HASH_SPEC, false) => scan_words::<HASH_SPEC, false, false>(x, state, NOT_HANDED_OVER),
+        (ARRAY, false) => scan_words::<ARRAY, false, false, H>(x, state, NOT_HANDED_OVER, hook),
+        (ARRAY, true) => scan_words::<ARRAY, true, false, H>(x, state, NOT_HANDED_OVER, hook),
+        (HASH, false) => scan_words::<HASH, false, false, H>(x, state, NOT_HANDED_OVER, hook),
+        (HASH, true) => scan_words::<HASH, true, false, H>(x, state, NOT_HANDED_OVER, hook),
+        (HASH_SPEC, false) => {
+            scan_words::<HASH_SPEC, false, false, H>(x, state, NOT_HANDED_OVER, hook)
+        }
         _ => unreachable!("a checked hash takes one hit"),
     }
 }
@@ -634,7 +675,12 @@ const NOT_HANDED_OVER: WordHits = |_, _, _, _, _| unreachable!("a scan without d
 /// `scan_na_lookup` of a run with diagnostics on the table `table`.
 #[cold]
 #[inline(never)]
-fn scan_with_diagnostics(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>, table: u8) {
+fn scan_with_diagnostics<H: ScanHook>(
+    x: &NaScanInputs<'_>,
+    state: &mut NaScanState<'_>,
+    table: u8,
+    hook: H,
+) -> H::Out {
     let scan = x.scan;
     let scan_start = scan.timing_enabled.then(std::time::Instant::now);
     let word_hits: WordHits = match (table, scan.two_hits) {
@@ -646,7 +692,7 @@ fn scan_with_diagnostics(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>, tabl
         _ => unreachable!("a checked hash takes one hit"),
     };
     // One scan for all the forms: with `DIAGNOSTICS` it reads neither of the other two constants.
-    scan_words::<ARRAY, false, true>(x, state, word_hits);
+    let stop = scan_words::<ARRAY, false, true, H>(x, state, word_hits, hook);
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:193-207
     if let (Some(scan_start), Some(timing)) = (scan_start, scan.timing_ref) {
         let elapsed_ns = scan_start.elapsed().as_nanos() as u64;
@@ -654,12 +700,16 @@ fn scan_with_diagnostics(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>, tabl
             elapsed_ns.saturating_sub(state.scan_pause_ns),
             std::sync::atomic::Ordering::Relaxed,
         );
-        timing
-            .scan_calls
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        // No NCBI counterpart: a search of the chunk again takes the count back (`diag_spec.rs`).
-        state.diag_hash.note_scan();
+        // No NCBI counterpart: a scan that stopped is counted by the stage that takes the rest of
+        // the chunk, and a search of the chunk again takes the count back (`diag_spec.rs`).
+        if !H::stopped(&stop) {
+            timing
+                .scan_calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            state.diag_hash.note_scan();
+        }
     }
+    stop
 }
 
 /// The words of the chunk in scan order, each with its lookup hits given to `word_hits`: with
@@ -667,11 +717,12 @@ fn scan_with_diagnostics(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>, tabl
 /// named here. That form handed over as a value of a generic `Fn` type gave the same steps with
 /// 3.5 % more instructions in two searches in two-hit mode, 1.3 % more on the diagonal array and
 /// 0.9 % fewer in a blastn-short search of many queries.
-fn scan_words<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
+fn scan_words<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool, H: ScanHook>(
     x: &NaScanInputs<'_>,
     state: &mut NaScanState<'_>,
     form: WordHits,
-) {
+    hook: H,
+) -> H::Out {
     let scan = x.scan;
     let safe_k = scan.safe_k;
     let use_direct_lookup = scan.use_direct_lookup;
@@ -686,6 +737,7 @@ fn scan_words<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
         x.subject_seq_ranges,
         x.subject_masked,
         select_mb_scan_kind(safe_k, scan.scan_step, x.subject_masked),
+        hook,
         move |kmer_start, _s_range, current_kmer| {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:193-207
             if DIAGNOSTICS && scan.debug_enabled {
@@ -711,5 +763,5 @@ fn scan_words<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
                 }
             }
         },
-    );
+    )
 }

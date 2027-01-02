@@ -1,0 +1,110 @@
+PSITBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: a translated database sequence under the id of a query
+           2 sequences; 962 total letters
+
+
+
+Query= tnq protein query
+
+Length=150
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+other_t other                                                         152     4e-53
+Query_1 nucleotide named as the query                                 149     2e-51
+
+
+>other_t other
+Length=421
+
+ Score = 152 bits (385),  Expect = 4e-53
+ Identities = 67/87 (77%), Positives = 70/87 (80%), Gaps = 0/87 (0%)
+ Frame = +2
+
+Query  44   TIWKHCMWKCWDTSFPTSKSHCVTCTSQQQQQQQQQQQQQQQQEQFSANDWFCRWRFCFK  103
+              WKHCMWKCWDTSFP SKSHCVTCTS +         Q+   EQFSANDWFCRW FCFK
+Sbjct  161  GTWKHCMWKCWDTSFPYSKSHCVTCTSSKTLPGDHIHLQRIAVEQFSANDWFCRWDFCFK  340
+
+Query  104  GWLINPDVPCPTKVRVDTYLNCGCCEV  130
+            GWLINPDVPCPTKVRV+TYLNCGCCEV
+Sbjct  341  GWLINPDVPCPTKVRVNTYLNCGCCEV  421
+
+
+ Score = 111 bits (277),  Expect = 9e-37
+ Identities = 51/55 (93%), Positives = 51/55 (93%), Gaps = 0/55 (0%)
+ Frame = +1
+
+Query  1    AYTHGMRFCPKVKQQCTFYCMEQDNVTQVMVCSFKTEDFSTHGTIWKHCMWKCWD  55
+            AYTHGMRFC KVKQQCTF CMEQ NVTQVMVCS KTEDFSTHGTIWKHCMWKCWD
+Sbjct  1    AYTHGMRFCFKVKQQCTFMCMEQMNVTQVMVCSDKTEDFSTHGTIWKHCMWKCWD  165
+
+
+ Score = 12.8 bits (21),  Expect = 5.8
+ Identities = 9/30 (30%), Positives = 14/30 (47%), Gaps = 2/30 (7%)
+ Frame = -3
+
+Query  20   CMEQDNVTQVMVCSFKTEDFSTHGTIWKHC  49
+            C+E+ +V      ++ T   S H  I  HC
+Sbjct  125  CVEKSSVLSEHTITWVTFICSMH--INVHC  42
+
+
+>Query_1 nucleotide named as the query
+Length=541
+
+ Score = 149 bits (377),  Expect = 2e-51
+ Identities = 71/90 (79%), Positives = 73/90 (81%), Gaps = 0/90 (0%)
+ Frame = -1
+
+Query  61   SKSHCVTCTSQQQQQQQQQQQQQQQQEQFSANDWFCRWRFCFKGWLINPDVPCPTKVRVD  120
+            SKS CVTCTS +         Q+   EQFSANDWFCRWR CFKGWLINPDVPC TKVRVD
+Sbjct  541  SKSRCVTCTSSKTLPGDHHHLQRIAVEQFSANDWFCRWRGCFKGWLINPDVPCRTKVRVD  362
+
+Query  121  TYLNCGCCEVWDKEITESDAQNYIHEANAE  150
+            TYLNCGCCEVWDKEITE DAQNYIHEANAE
+Sbjct  361  TYLNCGCCEVWDKEITEVDAQNYIHEANAE  272
+
+
+ Score = 142 bits (359),  Expect = 1e-48
+ Identities = 65/73 (89%), Positives = 67/73 (92%), Gaps = 0/73 (0%)
+ Frame = +1
+
+Query  1    AYTHGMRFCPKVKQQCTFYCMEQDNVTQVMVCSFKTEDFSTHGTIWKHCMWKCWDTSFPT  60
+            AYTHGMRFCPKVKQQCTFYCMEQDNVT+VMV  FKTEDFSTHGT WKHCMWKCWDTSF T
+Sbjct  1    AYTHGMRFCPKVKQQCTFYCMEQDNVTEVMVRPFKTEDFSTHGTFWKHCMWKCWDTSFKT  180
+
+Query  61   SKSHCVTCTSQQQ  73
+            SKSHCVTCTS + 
+Sbjct  181  SKSHCVTCTSSKT  219
+
+
+
+Lambda      K        H        a         alpha
+   0.326    0.135    0.513    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0391    0.140     1.90     42.6     43.6 
+
+Effective search space used: 35862
+
+
+  Database: a translated database sequence under the id of a query
+    Posted date:  Nov 15, 2026  2:47 AM
+  Number of letters in database: 962
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

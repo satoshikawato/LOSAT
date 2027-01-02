@@ -740,7 +740,7 @@ fn a_complete_id_index_pair_is_no_input_for_a_logfile_that_names_a_kind_the_head
 // Line WQA D26 rounds 1 and 2: the files of a database that a run can open follow its program and
 // its options (`DbUse`): a search of the sequences opens the volume's index, header and sequence
 // files and the LMDB file, and where it looks the ids of its hits up (not `blastn`, `blastp`,
-// `blastx`, `rpsblast`, `rpstblastn` and `tblastx`) the id indexes whose two files the volume has
+// `blastx`, `rpsblast`, `rpstblastn`, `tblastn` and `tblastx`) the id indexes whose two files the volume has
 // (string, GI and trace ids; line WQA D41); the LMDB lookup files of an id list or
 // a taxonomy filter only with that option, the IPG index only with an IPG list, the column files
 // and GI-mask files only with a mask option, the RPS files only for the RPS searches; a name that
@@ -810,8 +810,8 @@ fn database_files_follow_what_the_run_asks_for() {
     for name in ["y.nsi", "y.nsd", "y.nti", "y.ntd"] {
         assert!(!has(&gis, name), "{name} in {gis:?}");
     }
-    // BLASTN and TBLASTX, as BLASTX and RPSTBLASTN, write a hit from its own record: no id index.
-    for program in ["blastn", "tblastx"] {
+    // BLASTN, BLASTX, TBLASTN and TBLASTX, as RPSTBLASTN, write a hit from its own record: no id index.
+    for program in ["blastn", "blastx", "tblastn", "tblastx"] {
         for (base, exts) in [("x", ["nsi", "nsd"]), ("y", ["nni", "nnd"])] {
             let own = files(
                 base.as_bytes(),

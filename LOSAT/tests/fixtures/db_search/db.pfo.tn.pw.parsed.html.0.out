@@ -342,3 +342,76 @@ Length=295
 Sequences producing significant alignments:                          (Bits)  Value
 
 loadord the unparsed hit at OID 0                                     <a href=#BL_ORD_ID:0>318</a>     9e-113
+<a title="Show report for NM_000002.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/NM_000002.1?report=genbank&log$=nucltop&blast_rank=2&RID=" >NM_000002.1 </a>loadord packed number 2                                   <a href=#NM_000002.1>293</a>     5e-105
+
+
+><a name=BL_ORD_ID:0></a> loadord the unparsed hit at OID 0
+Length=1043
+
+ Score = 318 bits (815),  Expect = 9e-113, Method: Compositional matrix adjust.
+ Identities = 153/153 (100%), Positives = 153/153 (100%), Gaps = 0/153 (0%)
+ Frame = +3
+
+Query  143  MNSDEVQLIKKTWEIPVATPTDSGAAILTQFFNRFPSNLEKFPFRDVPLEELSGNARFRA  202
+            MNSDEVQLIKKTWEIPVATPTDSGAAILTQFFNRFPSNLEKFPFRDVPLEELSGNARFRA
+Sbjct  225  MNSDEVQLIKKTWEIPVATPTDSGAAILTQFFNRFPSNLEKFPFRDVPLEELSGNARFRA  404
+
+Query  203  HAGRIIRVFDESIQVLGQDGDLEKLDEIWTKIAVSHIPRTVSKESYNQLKGVILDVLTAA  262
+            HAGRIIRVFDESIQVLGQDGDLEKLDEIWTKIAVSHIPRTVSKESYNQLKGVILDVLTAA
+Sbjct  405  HAGRIIRVFDESIQVLGQDGDLEKLDEIWTKIAVSHIPRTVSKESYNQLKGVILDVLTAA  584
+
+Query  263  CSLDESQAATWAKLVDHVYGIIFKAIDDDGNAK  295
+            CSLDESQAATWAKLVDHVYGIIFKAIDDDGNAK
+Sbjct  585  CSLDESQAATWAKLVDHVYGIIFKAIDDDGNAK  683
+
+
+><a title="Show report for NM_000002.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/NM_000002.1?report=genbank&log$=nuclalign&blast_rank=2&RID=0" >NM_000002.1</a><a name=NM_000002.1></a> loadord packed number 2
+Length=577
+
+ Score = 293 bits (749),  Expect = 5e-105, Method: Compositional matrix adjust.
+ Identities = 145/158 (92%), Positives = 147/158 (93%), Gaps = 0/158 (0%)
+ Frame = +2
+
+Query  1    MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  60
+            MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG
+Sbjct  38   MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  217
+
+Query  61   KKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP  120
+            KKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP
+Sbjct  218  KKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP  397
+
+Query  121  AVHASLDKFLASVSTVLTSKYRMNSDEVQLIKKTWEIP  158
+            AVHASLDKFLASVSTVLTSKYR     V ++   W  P
+Sbjct  398  AVHASLDKFLASVSTVLTSKYR*AGASVAMLLAPWASP  511
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.133    0.391    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 148332
+
+
+  Database: multidb ldpn
+    Posted date:  Nov 16, 2026  8:25 AM
+  Number of letters in database: 937
+  Number of sequences in database:  2
+
+  Database: multidb ldan
+    Posted date:  Nov 16, 2026  8:25 AM
+  Number of letters in database: 1,043
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

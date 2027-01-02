@@ -1,0 +1,71 @@
+PSITBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set (Input: s).
+           2 sequences; 180 total letters
+
+
+
+Query= gi|4504347 hemoglobin subunit alpha [Homo sapiens]
+
+Length=30
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NP_000001.1                                                           56.9    3e-19
+NP_000001 x                                                           56.9    3e-19
+
+
+>NP_000001.1 
+Length=90
+
+ Score = 56.9 bits (136),  Expect = 3e-19
+ Identities = 30/30 (100%), Positives = 30/30 (100%), Gaps = 0/30 (0%)
+ Frame = +1
+
+Query  1   MVLSPADKTNVKAAWGKVGAHAGEYGAEAL  30
+           MVLSPADKTNVKAAWGKVGAHAGEYGAEAL
+Sbjct  1   MVLSPADKTNVKAAWGKVGAHAGEYGAEAL  90
+
+
+>NP_000001 x
+Length=90
+
+ Score = 56.9 bits (136),  Expect = 3e-19
+ Identities = 30/30 (100%), Positives = 30/30 (100%), Gaps = 0/30 (0%)
+ Frame = +1
+
+Query  1   MVLSPADKTNVKAAWGKVGAHAGEYGAEAL  30
+           MVLSPADKTNVKAAWGKVGAHAGEYGAEAL
+Sbjct  1   MVLSPADKTNVKAAWGKVGAHAGEYGAEAL  90
+
+
+
+Lambda      K        H        a         alpha
+   0.310    0.126    0.376    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0429    0.140     1.90     42.6     43.6 
+
+Effective search space used: 1800
+
+
+  Database: User specified sequence set (Input: s).
+    Posted date:  Unknown
+  Number of letters in database: 180
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

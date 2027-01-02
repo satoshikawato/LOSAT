@@ -1,4 +1,4 @@
-- `blastp`, `psiblast` without `-phi_pattern`, `deltablast` and `blastn` with `-db` and `-parse_deflines`: where a
+- `psiblast` without `-phi_pattern` and `deltablast` with `-db` and `-parse_deflines`: where a
   reported database sequence has an id whose database lookup fails on the id itself (such as `gnl|PIG|x001`) and a
   query of the same query batch has that id, NCBI BLAST+ 2.17.0 shows that query for the sequence in the pairwise
   reports (such as `-outfmt 0`) and goes on, where LOSAT stopped with `Error: Invalid choice selection` (exit status

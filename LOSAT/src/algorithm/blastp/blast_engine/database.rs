@@ -8247,7 +8247,7 @@ impl ListedTitles<'_> {
                         };
                         let written = crate::report::shown_bioseq::Written::of(
                             shown.as_ref(),
-                            (ordinal, subject),
+                            subject,
                             || load,
                         );
                         written

@@ -10,21 +10,23 @@ from pathlib import Path
 NOTEBOOK = Path(__file__).resolve().parents[1] / "examples" / "repeated_searches.ipynb"
 
 
-def test_repeated_searches(capsys):
+def test_repeated_searches(losat, capsys):
     small = {
         "SEARCHES": 12,
         "STEPS": 12,
         "FAMILIES": 30,
         "BLASTP": None,
-        "LOSAT": os.environ.get("LOSAT_BIN"),
+        "LOSAT": os.environ["LOSAT_BIN"],
     }
     names: dict[str, object] = {}
     for cell in json.loads(NOTEBOOK.read_text(encoding="utf-8"))["cells"]:
-        tags = cell["metadata"].get("tags", [])
-        # The tests install no matplotlib.
-        if cell["cell_type"] != "code" or "chart" in tags:
+        if cell["cell_type"] != "code":
             continue
-        exec(compile("".join(cell["source"]), f"{NOTEBOOK.name}:{cell['id']}", "exec"), names)
+        tags = cell["metadata"].get("tags", [])
+        code = compile("".join(cell["source"]), f"{NOTEBOOK.name}:{cell['id']}", "exec")
+        # The tests install no matplotlib.
+        if "chart" not in tags:
+            exec(code, names)
         if "parameters" in tags:
             assert small.keys() <= names.keys()
             names.update(small)

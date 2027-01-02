@@ -52,7 +52,7 @@
 //! - Traceback (`traceback_list::traceback_subject_hits`, which
 //!   `traceback_subject::traceback_subject` calls with the kept HSPs), per query from its first
 //!   HSP, with LOSAT_X_BNQGANY also for subjects searched in parallel: the kept HSPs are the hit
-//!   lists of the queries one after another (`prelim_hits_by_subject`), so each query's HSPs are
+//!   lists of the queries one after another (`listed_prelim_hits`), so each query's HSPs are
 //!   one slice. Each slice runs the traceback loop, the first purge (trimmed HSPs at its end), the
 //!   re-evaluation of the trimmed HSPs, the second purge, the score sort, the final tree and the
 //!   e-values; the final lists go to the hit lists in query order (`SubjectHits::ByQuery`). The

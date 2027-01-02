@@ -1083,7 +1083,7 @@ fn the_collector_keeps_prelim_hitlist_size_subjects_per_query() {
     assert_eq!(prelim_scores(&query1), vec![(0, vec![90])]);
 }
 
-// The traceback of a subject set reads the subjects with a kept HSP alone, ascending, each with the
+// The traceback reads the subjects with a kept HSP alone, ascending, each with the
 // kept lists of the queries, a query after another. Catches a subject without one in the list (a
 // pass over every subject of the set again) and an entry with another subject's index.
 #[test]
@@ -1096,7 +1096,10 @@ fn the_traceback_reads_the_subjects_with_kept_hsps_alone() {
         Vec::new(),
     ];
     let hit_lists = collect_prelim_hit_lists(subject_hits, 2, 5);
-    let kept: Vec<(u32, Vec<i32>)> = prelim_hits_by_subject(hit_lists, 5)
+    let listed = listed_prelim_hits(hit_lists);
+    // (no room is held past a list's end)
+    assert!(listed.iter().all(|(_, hits)| hits.capacity() == hits.len()));
+    let kept: Vec<(u32, Vec<i32>)> = listed
         .into_iter()
         .map(|(oid, hits)| (oid, hits.iter().map(|hit| hit.prelim_score).collect()))
         .collect();

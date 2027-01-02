@@ -102,9 +102,8 @@ impl PrelimCulling {
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_culling.c:516-587
     /// The merge of a split query (`merge_prelim_hit_list`, `Blast_HitListMerge`) and the
-    /// traceback input (`prelim_hits_by_subject`, `listed_prelim_hits`) read a hit list
-    /// through its lists only; the first chunk's list is moved as it is, with more lists
-    /// than `hsplist_max`.
+    /// traceback input (`listed_prelim_hits`) read a hit list through its lists only; the
+    /// first chunk's list is moved as it is, with more lists than `hsplist_max`.
     pub(super) fn finish(self) -> PrelimHitLists {
         let mut hit_lists: PrelimHitLists = Vec::with_capacity(self.query_lengths.len());
         hit_lists.resize_with(self.query_lengths.len(), || None);

@@ -4407,53 +4407,39 @@ impl PrelimHitCollector {
     }
 }
 
-/// The preliminary HSPs that the traceback reads: the subjects of a subject set with a kept HSP,
-/// ascending, each with the kept lists of the queries, a query after another. NCBI's `BlastHSPStreamClose` sorts the kept lists by
-/// subject, and the traceback reads each subject's lists (`BlastHSPStreamBatchRead`); the
-/// traceback of one query's list does not depend on the lists of the other queries.
+/// The preliminary HSPs that the traceback reads: the subjects or database sequences with a kept
+/// HSP, ascending, each with the kept lists of the queries, a query after another. NCBI's
+/// `BlastHSPStreamClose` sorts the kept lists by subject, and the traceback reads each subject's
+/// lists (`BlastHSPStreamBatchRead`); the traceback of one query's list does not depend on the
+/// lists of the other queries. Each subject's list is made at its size: it is not copied again as
+/// it grows, and no room past its end is held through the traceback.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:196-203
-fn prelim_hits_by_subject(
-    hit_lists: PrelimHitLists,
-    num_subjects: usize,
-) -> Vec<(u32, Vec<PrelimHit>)> {
-    // No NCBI counterpart: each subject's list is made at its size, so that it is not copied as it
-    // grows (with one subject, every kept HSP of the batch was copied again at each doubling).
-    let mut sizes = vec![0usize; num_subjects];
-    for list in hit_lists
-        .iter()
-        .flatten()
-        .flat_map(|hit_list| &hit_list.hsplist_array)
-    {
-        sizes[list.oid as usize] += list.hsps.len();
-    }
-    let mut by_subject: Vec<Vec<PrelimHit>> = sizes.into_iter().map(Vec::with_capacity).collect();
-    for hit_list in hit_lists.into_iter().flatten() {
-        for list in hit_list.hsplist_array {
-            by_subject[list.oid as usize].extend(list.hsps);
-        }
-    }
-    // (NCBI's stream holds lists of kept HSPs only: a subject without one is not in it)
-    (0u32..)
-        .zip(by_subject)
-        .filter(|(_, kept)| !kept.is_empty())
-        .collect()
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:196-203
-/// `prelim_hits_by_subject` for a database: the ordinal ids of the kept lists, ascending,
-/// each with its kept HSPs in the same order (the lists of the queries, a query after
-/// another), so that the traceback reads only these sequences
-/// (`database::traceback_listed`).
 fn listed_prelim_hits(hit_lists: PrelimHitLists) -> Vec<(u32, Vec<PrelimHit>)> {
-    let mut by_subject: std::collections::BTreeMap<u32, Vec<PrelimHit>> =
-        std::collections::BTreeMap::new();
-    for hit_list in hit_lists.into_iter().flatten() {
-        for list in hit_list.hsplist_array {
-            by_subject.entry(list.oid).or_default().extend(list.hsps);
+    // (NCBI's stream holds lists of kept HSPs only: a subject without one is not in it)
+    let mut lists: Vec<PrelimHspList> = hit_lists
+        .into_iter()
+        .flatten()
+        .flat_map(|hit_list| hit_list.hsplist_array)
+        .filter(|list| !list.hsps.is_empty())
+        .collect();
+    // (stable: a subject's lists stay in the order of their queries)
+    lists.sort_by_key(|list| list.oid);
+    let mut listed: Vec<(u32, Vec<PrelimHit>)> = Vec::new();
+    let mut lists = lists.into_iter();
+    while let Some(PrelimHspList { oid, mut hsps, .. }) = lists.next() {
+        let others = lists.as_slice().iter().take_while(|list| list.oid == oid);
+        let (count, more) = others.fold((0, 0), |(count, sum), list| {
+            (count + 1, sum + list.hsps.len())
+        });
+        hsps.reserve_exact(more);
+        for other in lists.by_ref().take(count) {
+            hsps.extend(other.hsps);
         }
+        hsps.shrink_to_fit();
+        listed.push((oid, hsps));
     }
-    by_subject.into_iter().collect()
+    listed
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:488-491

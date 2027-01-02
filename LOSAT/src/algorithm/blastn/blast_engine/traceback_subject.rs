@@ -108,7 +108,7 @@ pub(super) struct TraceBatch<'a> {
 /// The traceback of one subject, `search_subject`'s traceback stage: the early return of a subject
 /// shorter than a word and the debug line of its cutoffs (each stage has its own: the preliminary
 /// stage reads a database sequence's masks before them); the HSPs that the preliminary stage kept
-/// (`kept`, copied into the list this function owns); if there are any, the subject's letters in
+/// (`kept`, read in place); if there are any, the subject's letters in
 /// blastna (`traceback_subject_blastna`) and the values the traceback reads (`TracebackCtx`); then
 /// an ungapped search's hits (`ungapped_traceback_hits`), or the interval tree set to the
 /// subject's bounds and the traceback of the kept HSPs with the purges and the final list

@@ -2314,7 +2314,7 @@ Rebuilding less:
   shared only while no subject can be claimed: none is left (the claim of the last one ends this, before its search), or
   the window of results is full or holds more waiting bytes than its bound. Before that
   rule a megablast search of a database of 5 to 10 Mb genomes at 16 threads was 3 to 4 % slower than without the switch.
-  The traceback pass over a subject set visits only the subjects with a kept HSP (`prelim_hits_by_subject`), as the
+  The traceback pass over a subject set visits only the subjects with a kept HSP (`listed_prelim_hits`), as the
   database path does.
   Where the block of a `-db` pass that a thread claimed has several sequences (`utils::threading::XItemOfMany`, set by
   `search_block`), a chunk of one of them that no claimant took takes no idle thread at its start, and at a split only

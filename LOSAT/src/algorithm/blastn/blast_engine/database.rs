@@ -2155,10 +2155,10 @@ where
 /// The parallel iterator gives each thread runs of neighbours in listed (ordinal id) order, as
 /// NCBI's guided OpenMP schedule over its batches, which are in that order, does. A thread without
 /// one takes any sequence of another's run that is not begun (`with_max_len(1)`): without that, rayon
-/// stops to cut at runs of a few sequences, and the thread with the run of the largest ones (the
-/// chromosomes, listed first) traced them one after another while the others waited. Handing out the
-/// heaviest first instead traces the largest sequences at the same time, whole decodes included:
-/// more memory, no time saved (measured 2026-12-26).
+/// stops cutting at about two runs per thread, and the thread with the run of the largest ones (the
+/// chromosomes, listed first) traced them one after another while the others waited. The sequences of
+/// that run can then be open at the same time, at most one per thread as before. Handing out the
+/// heaviest first took more memory and no less time than the runs (measured 2026-12-26).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn traceback_listed<T, P, R, I, K, S, G, L>(
     database: &BlastnDatabase,

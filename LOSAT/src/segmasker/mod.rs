@@ -7,10 +7,9 @@
 
 mod work;
 
-use std::ffi::{OsStr, OsString};
-use std::io::{Read, Write};
+use std::ffi::OsStr;
 
-use crate::ncbi_app::Tool;
+use crate::ncbi_app::{App, Body, Tool};
 
 /// The name in LOSAT's refusals.
 const PROGRAM: &str = "SEGMASKER";
@@ -40,58 +39,15 @@ pub(crate) static TOOL: Tool = Tool {
 };
 
 // NCBI reference (598d8ae6): c++/src/app/segmasker/segmasker.cpp:265-272
-/// Runs `segmasker` with `words` (the command line after `losat segmasker`), after its
-/// application start `start`, on the process's standard streams; the exit status.
-pub(crate) fn run(
-    words: &[OsString],
-    start: &crate::blastinput::ncbi_environment::ApplicationStart,
-) -> i32 {
-    crate::ncbi_app::run(&TOOL, words, start, work::run)
-}
+/// segmasker with its `Run`.
+pub(crate) static APP: App = App {
+    tool: &TOOL,
+    body: work::run,
+};
 
-/// The run of one command line with `input` as its standard input, its output on `out` and its
-/// errors on `err`; the exit status (NCBI's application around segmasker's `Run`:
-/// `ncbi_app::run_with`). The library API's `run_segmasker`.
-pub(crate) fn run_with(
-    words: &[OsString],
-    input: &mut dyn Read,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    crate::ncbi_app::run_with(&TOOL, words, input, out, err, work::run)
-}
-
-/// `run_with` of LOSAT Web's run (`ncbi_app::run_in`; line NP WW4c, 2026-11-28): the files that
-/// the run writes (`-out FILE`, `-logfile FILE`) go to `files`, and `-xmlhelp` prints NCBI's XML,
-/// as on the command line.
-pub(crate) fn run_in(
-    words: &[OsString],
-    files: &crate::report::run_files::RunFiles,
-    input: &mut dyn Read,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    crate::ncbi_app::run_in(&TOOL, words, files, (input, out, err), work::run)
-}
-
-/// The checks of a segmasker run up to its opening of `-out` (LOSAT Web's validation of the
-/// words, `web_adapter::check_segmasker`; line NP WW4c, WW4f): `run_in` with the body
-/// `work::check`. The standard input is empty; the exit status, with the standard error on `err`
-/// and the file of `-logfile` to `files`.
-pub(crate) fn check_in(
-    words: &[OsString],
-    files: &crate::report::run_files::RunFiles,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    crate::ncbi_app::run_in(
-        &TOOL,
-        words,
-        files,
-        (&mut std::io::empty(), out, err),
-        work::check,
-    )
-}
+/// The body of `APP.check_in` (`web_adapter::check_segmasker`): `Run` up to its opening of
+/// `-out`.
+pub(crate) const CHECK: Body = work::check;
 
 // No NCBI counterpart: LOSAT Web reads `-logfile` and `-out` against the input names the run
 // opens for reading, so a write name equal to a missing input is refused instead of diverging

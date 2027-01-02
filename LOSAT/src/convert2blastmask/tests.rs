@@ -1,10 +1,12 @@
+use std::ffi::OsString;
+
 use super::*;
 
 fn run_words(line: &[&str], input: &[u8]) -> (i32, String, String) {
     let words: Vec<OsString> = line.iter().map(OsString::from).collect();
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let status = run_with(&words, &mut &input[..], &mut out, &mut err);
+    let status = APP.run_with(&words, &mut &input[..], &mut out, &mut err);
     (
         status,
         String::from_utf8_lossy(&out).into_owned(),

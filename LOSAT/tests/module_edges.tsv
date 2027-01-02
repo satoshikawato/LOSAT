@@ -146,7 +146,6 @@ cli	writedb	code
 convert2blastmask	blastinput	code
 convert2blastmask	ncbi_app	code
 convert2blastmask	ncbi_version	test
-convert2blastmask	report	code
 convert2blastmask	seqdb	code
 convert2blastmask	seqid	code
 convert2blastmask	seqmasks_io	code

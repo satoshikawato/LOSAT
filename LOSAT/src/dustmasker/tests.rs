@@ -1,10 +1,13 @@
+use std::ffi::OsString;
+use std::io::Write;
+
 use super::*;
 
 fn run_words(line: &[&str]) -> (i32, String, String) {
     let words: Vec<OsString> = line.iter().map(OsString::from).collect();
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let status = run_with(&words, &mut std::io::empty(), &mut out, &mut err);
+    let status = APP.run_with(&words, &mut std::io::empty(), &mut out, &mut err);
     (
         status,
         String::from_utf8(out).unwrap(),
@@ -115,7 +118,7 @@ fn a_closed_pipe_ends_the_run_at_once_as_a_failed_write() {
             OsString::from(outfmt),
         ];
         let mut err = Vec::new();
-        let status = run_with(&words, &mut std::io::empty(), &mut ClosedPipe, &mut err);
+        let status = APP.run_with(&words, &mut std::io::empty(), &mut ClosedPipe, &mut err);
         assert_eq!(
             (status, err),
             (6, b"BLAST failed to write output\n".to_vec()),
@@ -156,7 +159,7 @@ fn a_failed_write_ends_the_text_writers_with_status_6_refuses_seqloc_and_posts_m
         ];
         let mut err = Vec::new();
         assert_eq!(
-            run_with(&words, &mut std::io::empty(), &mut FullDisk, &mut err),
+            APP.run_with(&words, &mut std::io::empty(), &mut FullDisk, &mut err),
             status,
             "{outfmt}"
         );
@@ -164,7 +167,7 @@ fn a_failed_write_ends_the_text_writers_with_status_6_refuses_seqloc_and_posts_m
         let expected = if outfmt.starts_with("maskinfo") {
             let mut object = Vec::new();
             assert_eq!(
-                run_with(&words, &mut std::io::empty(), &mut object, &mut Vec::new()),
+                APP.run_with(&words, &mut std::io::empty(), &mut object, &mut Vec::new()),
                 0
             );
             crate::report::ostream::close_failure_posts("", object.len())
@@ -234,14 +237,14 @@ fn a_maskinfo_object_of_8191_bytes_or_more_on_a_failed_out_file_is_refused() {
     // The run on a writer that takes its writes: exit status, the object, the standard error.
     let run = |text: &[u8]| {
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let status = run_with(&words, &mut &text[..], &mut out, &mut err);
+        let status = APP.run_with(&words, &mut &text[..], &mut out, &mut err);
         (status, out.len(), String::from_utf8(err).unwrap())
     };
     // The runs with `-out /dev/full`: exit status and standard error of each.
     let full_runs = |text: &[u8]| {
         let mut runs = Vec::new();
         let mut err = Vec::new();
-        let status = run_in(
+        let status = APP.run_in(
             &full_words,
             &RunFiles::receiver(std::sync::Arc::new(Dropped)),
             &mut &text[..],
@@ -251,7 +254,7 @@ fn a_maskinfo_object_of_8191_bytes_or_more_on_a_failed_out_file_is_refused() {
         runs.push(("web", status, String::from_utf8(err).unwrap()));
         if std::path::Path::new("/dev/full").exists() {
             let mut err = Vec::new();
-            let status = run_with(&full_words, &mut &text[..], &mut Vec::new(), &mut err);
+            let status = APP.run_with(&full_words, &mut &text[..], &mut Vec::new(), &mut err);
             runs.push(("system", status, String::from_utf8(err).unwrap()));
         }
         runs
@@ -329,12 +332,12 @@ fn a_maskinfo_object_on_a_failed_callers_writer_ends_as_on_the_command_lines_sta
         ];
         let mut object = Vec::new();
         assert_eq!(
-            run_with(&words, &mut std::io::empty(), &mut object, &mut Vec::new()),
+            APP.run_with(&words, &mut std::io::empty(), &mut object, &mut Vec::new()),
             0
         );
         assert_eq!(object.len(), length, "{input}");
         let mut err = Vec::new();
-        let status = run_with(&words, &mut std::io::empty(), &mut FullDisk, &mut err);
+        let status = APP.run_with(&words, &mut std::io::empty(), &mut FullDisk, &mut err);
         let expected = if aborts {
             (
                 1,

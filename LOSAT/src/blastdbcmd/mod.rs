@@ -27,13 +27,12 @@ pub(crate) use retrieve::{
     bare_number_misses_gis, entry_batch_lookups, entry_lookups, EntryLookups, OutputReads,
 };
 
-use std::ffi::OsString;
-use std::io::{Read, Write};
+use std::io::Write;
 
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::ncbi_app::args::Args;
 use crate::ncbi_app::files::Cin;
-use crate::ncbi_app::{database_error, Diag, Tool};
+use crate::ncbi_app::{database_error, App, Body, Diag, Tool};
 use crate::ncbi_str::{int_with_commas, with_commas};
 use crate::report::ostream::CutBuffer;
 use crate::seqdb::{SearchPath, SeqDb, SeqDbError, SeqType, TaxidList};
@@ -64,58 +63,15 @@ pub(crate) static TOOL: Tool = Tool {
     closed_pipe_ends_run: true,
 };
 
-/// Runs `blastdbcmd` with `words` (the command line after `losat blastdbcmd`), after its
-/// application start `start`, on the process's standard streams; the exit status.
-pub fn run(
-    words: &[OsString],
-    start: &crate::blastinput::ncbi_environment::ApplicationStart,
-) -> i32 {
-    crate::ncbi_app::run(&TOOL, words, start, run_body)
-}
+/// blastdbcmd with its `Run`.
+pub(crate) static APP: App = App {
+    tool: &TOOL,
+    body: run_body,
+};
 
-/// The run of one command line with `input` as its standard input (a batch file `-`), its
-/// output on `out` and its errors on `err`; the exit status (NCBI's application around
-/// blastdbcmd's `Run`: `ncbi_app::run_with`).
-pub(crate) fn run_with(
-    words: &[OsString],
-    input: &mut dyn Read,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    crate::ncbi_app::run_with(&TOOL, words, input, out, err, run_body)
-}
-
-/// `run_with` of LOSAT Web's run (`ncbi_app::run_in`; line WPUB item S14, 2026-12-21): the files
-/// that the run writes (`-out FILE`, `-logfile FILE`) go to `files`, and `-xmlhelp` prints NCBI's
-/// XML, as on the command line.
-pub(crate) fn run_in(
-    words: &[OsString],
-    files: &crate::report::run_files::RunFiles,
-    input: &mut dyn Read,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    crate::ncbi_app::run_in(&TOOL, words, files, (input, out, err), run_body)
-}
-
-/// The checks of a blastdbcmd run up to its opening of `-out`, which comes before the database and
-/// every other input (LOSAT Web's validation of the words, `web_adapter::check_blastdbcmd`):
-/// `run_in` with the body `check_body`. The standard input is empty; the exit status, with the
-/// standard error on `err` and the file of `-logfile` to `files`.
-pub(crate) fn check_in(
-    words: &[OsString],
-    files: &crate::report::run_files::RunFiles,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    crate::ncbi_app::run_in(
-        &TOOL,
-        words,
-        files,
-        (&mut std::io::empty(), out, err),
-        check_body,
-    )
-}
+/// The body of `APP.check_in` (`web_adapter::check_blastdbcmd`): `Run` up to its opening of
+/// `-out`, which comes before the database and every other input.
+pub(crate) const CHECK: Body = check_body;
 
 /// `run_body` up to where `-out` is opened, by its device (`Args::output_device`: the opening of
 /// every mode, `Args::output_file` is its stream): NCBI's error of a file that does not open, or

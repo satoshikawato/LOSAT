@@ -74,8 +74,8 @@ pub(crate) struct Tool {
 }
 
 /// The programs on this reader, each with its `Tool` (the command line's entry runs each through
-/// its module's `run`, `cli::main_entry`); every other program of `cli::ENTRY_NAMES` but NCBI's
-/// `cleanup-blastdb-volumes.py` is on `cli::reader`.
+/// its module's `APP` or `run`, `cli::main_entry`); every other program of `cli::ENTRY_NAMES` but
+/// NCBI's `cleanup-blastdb-volumes.py` is on `cli::reader`.
 static TOOLS: [&Tool; 10] = [
     &crate::blastdbcmd::TOOL,
     &crate::dustmasker::TOOL,
@@ -894,6 +894,60 @@ pub(crate) fn run_in(
         files,
         false,
     )
+}
+
+/// A tool with its `Run`: the `APP` of the tool's module. Neither the body nor the body of its
+/// checks is a field of `Tool`, whose table `TOOLS` LOSAT Web's build reads: function pointers in it
+/// would link every tool's run into the engine, where a static is linked only where it is named.
+pub(crate) struct App {
+    pub(crate) tool: &'static Tool,
+    pub(crate) body: Body,
+}
+
+impl App {
+    /// The command line's run, on the process's standard streams (`run`).
+    pub(crate) fn run(&self, words: &[OsString], start: &ApplicationStart) -> i32 {
+        run(self.tool, words, start, self.body)
+    }
+
+    /// The library API's run (`run_with`).
+    pub(crate) fn run_with(
+        &self,
+        words: &[OsString],
+        input: &mut dyn Read,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> i32 {
+        run_with(self.tool, words, input, out, err, self.body)
+    }
+
+    /// LOSAT Web's run (`run_in`): the files that the run writes (`-out FILE`, `-logfile FILE`) go
+    /// to `files`, and `-xmlhelp` prints NCBI's XML, as on the command line.
+    pub(crate) fn run_in(
+        &self,
+        words: &[OsString],
+        files: &RunFiles,
+        input: &mut dyn Read,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> i32 {
+        run_in(self.tool, words, files, (input, out, err), self.body)
+    }
+
+    /// LOSAT Web's validation of the words (`web_adapter::check_tool_in`): `run_in` with the body
+    /// `check`, the module's `CHECK`, and an empty standard input. `check` is an argument and not a
+    /// field, which would link the checks into the command line's binary.
+    pub(crate) fn check_in(
+        &self,
+        check: Body,
+        words: &[OsString],
+        files: &RunFiles,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> i32 {
+        let input = &mut std::io::empty();
+        run_in(self.tool, words, files, (input, out, err), check)
+    }
 }
 
 /// Shared stdout state for a `Receiver` tool run whose `-logfile` is `/dev/stdout`

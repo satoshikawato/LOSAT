@@ -1,10 +1,12 @@
+use std::ffi::OsString;
+
 use super::*;
 
 fn run_words(line: &[&str]) -> (i32, String, String) {
     let words: Vec<OsString> = line.iter().map(OsString::from).collect();
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let status = run_with(&words, &mut std::io::empty(), &mut out, &mut err);
+    let status = APP.run_with(&words, &mut std::io::empty(), &mut out, &mut err);
     (
         status,
         String::from_utf8(out).unwrap(),
@@ -273,7 +275,7 @@ fn the_counts_modes_write_an_out_name_that_is_not_utf8() {
     let run = |line: Vec<OsString>| {
         let mut out = Vec::new();
         let mut err = Vec::new();
-        let status = run_with(&line, &mut std::io::empty(), &mut out, &mut err);
+        let status = APP.run_with(&line, &mut std::io::empty(), &mut out, &mut err);
         (status, out, String::from_utf8(err).unwrap())
     };
     let dir = crate::utils::test_dir::temp_dir().join(format!(
@@ -462,7 +464,7 @@ fn a_run_of_losat_web_writes_the_files_of_the_command_line() {
         let cli_words: Vec<OsString> = cli.iter().map(OsString::from).collect();
         let web_words: Vec<OsString> = web.iter().map(OsString::from).collect();
         let (mut cli_out, mut cli_err) = (Vec::new(), Vec::new());
-        let cli_status = run_with(
+        let cli_status = APP.run_with(
             &cli_words,
             &mut std::io::empty(),
             &mut cli_out,
@@ -470,7 +472,7 @@ fn a_run_of_losat_web_writes_the_files_of_the_command_line() {
         );
         let kept = Arc::new(Kept::default());
         let (mut web_out, mut web_err) = (Vec::new(), Vec::new());
-        let web_status = run_in(
+        let web_status = APP.run_in(
             &web_words,
             &RunFiles::receiver(kept.clone()),
             &mut std::io::empty(),
@@ -509,7 +511,7 @@ fn a_run_of_losat_web_writes_the_files_of_the_command_line() {
     }
     std::fs::remove_dir_all(&disk).unwrap();
     let mut out = Vec::new();
-    let status = run_in(
+    let status = APP.run_in(
         &[OsString::from("-xmlhelp")],
         &RunFiles::Disk,
         &mut std::io::empty(),
@@ -545,7 +547,8 @@ fn the_checks_of_each_mode_read_names_by_their_bytes() {
         }
         let mut out = Vec::new();
         let mut err = Vec::new();
-        let status = check_in(
+        let status = APP.check_in(
+            CHECK,
             &words,
             &crate::report::run_files::RunFiles::Disk,
             &mut out,
@@ -602,7 +605,7 @@ fn a_receiver_windowmasker_reads_logfile_against_the_runs_files() {
         let kept = Arc::new(Kept::default());
         let args: Vec<OsString> = words.iter().map(OsString::from).collect();
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let status = run_in(
+        let status = APP.run_in(
             &args,
             &RunFiles::receiver(kept.clone()),
             &mut std::io::empty(),

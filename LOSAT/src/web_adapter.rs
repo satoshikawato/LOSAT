@@ -551,7 +551,7 @@ pub fn run_windowmasker(
     err: &mut dyn std::io::Write,
 ) -> i32 {
     let words: Vec<OsString> = words.iter().map(OsString::from).collect();
-    crate::windowmasker::run_in(&words, run_files, input, out, err)
+    crate::windowmasker::APP.run_in(&words, run_files, input, out, err)
 }
 
 /// Runs `blast_formatter` with `words` (the command line after `blast_formatter`), its written
@@ -624,7 +624,7 @@ fn check_tool_in(
 }
 
 /// Checks `words` (the command line after `windowmasker`) as the command line reads them, up to
-/// where `windowmasker` reads an input past its start (`windowmasker::check_in`; line NP WW3a,
+/// where `windowmasker` reads an input past its start (`windowmasker::CHECK`; line NP WW3a,
 /// D-WW3-10, 2026-11-23; line NP WW4f): the masking up to its opening of `-out`, which opens `-in`
 /// and reads its start; `-mk_counts` without an id list up to its opening of `-out`; `-convert` and
 /// `-mk_counts` with an id list before they read the counts or the list. `Err` with what the
@@ -634,7 +634,9 @@ pub fn check_windowmasker(words: &[&str]) -> Result<(), String> {
     check_tool_in(
         words,
         crate::windowmasker::read_files,
-        crate::windowmasker::check_in,
+        |words, files, out, err| {
+            crate::windowmasker::APP.check_in(crate::windowmasker::CHECK, words, files, out, err)
+        },
     )
 }
 
@@ -653,7 +655,7 @@ pub fn check_blast_formatter(words: &[&str]) -> Result<(), String> {
 /// it in its working directory, and its exit status (the tool runs of ABI v2, `losat_web2_tool`;
 /// line NP WW4c, 2026-11-28): as `run_windowmasker`, its input files are opened by name in the
 /// run's working directory, `input` is its standard input, `out` and `err` its standard output and
-/// error, and its files (`-out FILE`, `-logfile FILE`) go to `run_files` (`dustmasker::run_in`).
+/// error, and its files (`-out FILE`, `-logfile FILE`) go to `run_files` (`dustmasker::APP`).
 pub fn run_dustmasker(
     words: &[&str],
     run_files: &RunFiles,
@@ -662,19 +664,21 @@ pub fn run_dustmasker(
     err: &mut dyn std::io::Write,
 ) -> i32 {
     let words: Vec<OsString> = words.iter().map(OsString::from).collect();
-    crate::dustmasker::run_in(&words, run_files, input, out, err)
+    crate::dustmasker::APP.run_in(&words, run_files, input, out, err)
 }
 
 /// Checks `words` (the command line after `dustmasker`) as the command line reads them, up to
 /// where `dustmasker` reads its input past the start: `-out` opened, the writer made, `-in` opened
-/// (`dustmasker::check_in`; line NP WW4c, WW4f). `Err` with what the command line
+/// (`dustmasker::CHECK`; line NP WW4c, WW4f). `Err` with what the command line
 /// writes for the words that it refuses: its standard error, then the file of `-logfile`, without
 /// the last line end.
 pub fn check_dustmasker(words: &[&str]) -> Result<(), String> {
     check_tool_in(
         words,
         crate::dustmasker::read_files,
-        crate::dustmasker::check_in,
+        |words, files, out, err| {
+            crate::dustmasker::APP.check_in(crate::dustmasker::CHECK, words, files, out, err)
+        },
     )
 }
 
@@ -688,7 +692,7 @@ pub fn dustmasker_read_files(words: &[&str]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
 /// it in its working directory, and its exit status (the tool runs of ABI v2, `losat_web2_tool`;
 /// line NP WW4c, 2026-11-28): as `run_windowmasker`, its input files are opened by name in the
 /// run's working directory, `input` is its standard input, `out` and `err` its standard output and
-/// error, and its files (`-out FILE`, `-logfile FILE`) go to `run_files` (`segmasker::run_in`).
+/// error, and its files (`-out FILE`, `-logfile FILE`) go to `run_files` (`segmasker::APP`).
 pub fn run_segmasker(
     words: &[&str],
     run_files: &RunFiles,
@@ -697,18 +701,20 @@ pub fn run_segmasker(
     err: &mut dyn std::io::Write,
 ) -> i32 {
     let words: Vec<OsString> = words.iter().map(OsString::from).collect();
-    crate::segmasker::run_in(&words, run_files, input, out, err)
+    crate::segmasker::APP.run_in(&words, run_files, input, out, err)
 }
 
 /// Checks `words` (the command line after `segmasker`) as the command line reads them, up to
-/// `segmasker`'s opening of `-out` (`segmasker::check_in`; line NP WW4c, WW4f). `Err` with what the command line
+/// `segmasker`'s opening of `-out` (`segmasker::CHECK`; line NP WW4c, WW4f). `Err` with what the command line
 /// writes for the words that it refuses: its standard error, then the file of `-logfile`, without
 /// the last line end.
 pub fn check_segmasker(words: &[&str]) -> Result<(), String> {
     check_tool_in(
         words,
         crate::segmasker::read_files,
-        crate::segmasker::check_in,
+        |words, files, out, err| {
+            crate::segmasker::APP.check_in(crate::segmasker::CHECK, words, files, out, err)
+        },
     )
 }
 
@@ -722,7 +728,7 @@ pub fn segmasker_read_files(words: &[&str]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
 /// it in its working directory, and its exit status (the tool runs of ABI v2, `losat_web2_tool`;
 /// line NP WW4c, 2026-11-28): as `run_windowmasker`, its input files are opened by name in the
 /// run's working directory, `input` is its standard input, `out` and `err` its standard output and
-/// error, and its files (`-out FILE`, `-logfile FILE`) go to `run_files` (`convert2blastmask::run_in`).
+/// error, and its files (`-out FILE`, `-logfile FILE`) go to `run_files` (`convert2blastmask::APP`).
 pub fn run_convert2blastmask(
     words: &[&str],
     run_files: &RunFiles,
@@ -731,18 +737,26 @@ pub fn run_convert2blastmask(
     err: &mut dyn std::io::Write,
 ) -> i32 {
     let words: Vec<OsString> = words.iter().map(OsString::from).collect();
-    crate::convert2blastmask::run_in(&words, run_files, input, out, err)
+    crate::convert2blastmask::APP.run_in(&words, run_files, input, out, err)
 }
 
 /// Checks `words` (the command line after `convert2blastmask`) as the command line reads them, up
-/// to `convert2blastmask`'s opening of `-out` (`convert2blastmask::check_in`; line NP WW4c, WW4f). `Err` with what the command line
+/// to `convert2blastmask`'s opening of `-out` (`convert2blastmask::CHECK`; line NP WW4c, WW4f). `Err` with what the command line
 /// writes for the words that it refuses: its standard error, then the file of `-logfile`, without
 /// the last line end.
 pub fn check_convert2blastmask(words: &[&str]) -> Result<(), String> {
     check_tool_in(
         words,
         crate::convert2blastmask::read_files,
-        crate::convert2blastmask::check_in,
+        |words, files, out, err| {
+            crate::convert2blastmask::APP.check_in(
+                crate::convert2blastmask::CHECK,
+                words,
+                files,
+                out,
+                err,
+            )
+        },
     )
 }
 
@@ -757,7 +771,7 @@ pub fn convert2blastmask_read_files(words: &[&str]) -> (Vec<Vec<u8>>, Vec<Vec<u8
 /// `losat_web2_tool`; line WPUB item S14, 2026-12-21): as `run_windowmasker`, the files of its
 /// database and its batch files are opened by name in the run's working directory, `input` is its
 /// standard input, `out` and `err` its standard output and error, and its files (`-out FILE`,
-/// `-logfile FILE`) go to `run_files` (`blastdbcmd::run_in`).
+/// `-logfile FILE`) go to `run_files` (`blastdbcmd::APP`).
 pub fn run_blastdbcmd(
     words: &[&str],
     run_files: &RunFiles,
@@ -766,18 +780,20 @@ pub fn run_blastdbcmd(
     err: &mut dyn std::io::Write,
 ) -> i32 {
     let words: Vec<OsString> = words.iter().map(OsString::from).collect();
-    crate::blastdbcmd::run_in(&words, run_files, input, out, err)
+    crate::blastdbcmd::APP.run_in(&words, run_files, input, out, err)
 }
 
 /// Checks `words` (the command line after `blastdbcmd`) as the command line reads them, up to
-/// `blastdbcmd`'s opening of `-out`, before the database (`blastdbcmd::check_in`). `Err` with what
+/// `blastdbcmd`'s opening of `-out`, before the database (`blastdbcmd::CHECK`). `Err` with what
 /// the command line writes for the words that it refuses: its standard error, then the file of
 /// `-logfile`, without the last line end.
 pub fn check_blastdbcmd(words: &[&str]) -> Result<(), String> {
     check_tool_in(
         words,
         crate::blastdbcmd::read_files,
-        crate::blastdbcmd::check_in,
+        |words, files, out, err| {
+            crate::blastdbcmd::APP.check_in(crate::blastdbcmd::CHECK, words, files, out, err)
+        },
     )
 }
 

@@ -59,7 +59,7 @@ flowchart LR
   `cli::try_parse_from` for the callers that run no application start; since line RG item
   K4i-3c, 2026-11-24, clap's conversion before), and dispatches on `cli::Commands` to the
   program. `losat blastdbcmd` and the other tools read their arguments with NCBI's reader alone
-  (`blastdbcmd::run`).
+  (`blastdbcmd::APP`).
 - The library: `api` is the only documented module of the crate (`lib.rs`). It reads FASTA
   records, validates a command line and runs it through `api::local_blast`, which re-exports the
   programs' `run_local*` functions. A library search writes nothing to the process's standard

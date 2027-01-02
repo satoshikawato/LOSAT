@@ -1,3 +1,5 @@
+use std::ffi::OsString;
+
 use super::*;
 
 #[test]
@@ -65,7 +67,7 @@ impl Write for ClosedPipe {
 fn run_on(words: &[&str], input: &str, out: &mut dyn Write) -> (i32, String) {
     let words: Vec<OsString> = words.iter().map(OsString::from).collect();
     let mut err = Vec::new();
-    let status = run_with(&words, &mut input.as_bytes(), out, &mut err);
+    let status = APP.run_with(&words, &mut input.as_bytes(), out, &mut err);
     (status, String::from_utf8(err).unwrap())
 }
 
@@ -147,7 +149,7 @@ fn diagnostics_come_after_the_output_written_before_them() {
         assert_eq!(err, error, "{words:?}");
         let merged = Merged(Default::default());
         let words: Vec<OsString> = words.iter().map(OsString::from).collect();
-        let status_merged = run_with(
+        let status_merged = APP.run_with(
             &words,
             &mut batch.as_bytes(),
             &mut merged.clone(),
@@ -166,7 +168,7 @@ fn diagnostics_come_after_the_output_written_before_them() {
         .map(OsString::from)
         .collect();
     let merged = Merged(Default::default());
-    let status = run_with(
+    let status = APP.run_with(
         &words,
         &mut &b"1001 21\n1002 99\n1003 21\n"[..],
         &mut merged.clone(),

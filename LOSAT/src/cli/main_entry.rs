@@ -110,28 +110,28 @@ fn run_main_entry() -> Result<()> {
     // The start of the program `name`, which the entry made above when `argv` names it.
     let started = |name: &str| start.as_ref().filter(|start| start.program() == name);
     if let Some(start) = started("blastdbcmd") {
-        std::process::exit(crate::blastdbcmd::run(&argv[2..], start));
+        std::process::exit(crate::blastdbcmd::APP.run(&argv[2..], start));
     }
     // NCBI reference (598d8ae6): c++/src/app/dustmasker/main.cpp:39-42
     // `losat dustmasker` reads its command line with NCBI's argument reader (`ncbi_app`), as
     // blastdbcmd does.
     if let Some(start) = started("dustmasker") {
-        std::process::exit(crate::dustmasker::run(&argv[2..], start));
+        std::process::exit(crate::dustmasker::APP.run(&argv[2..], start));
     }
     // NCBI reference (598d8ae6): c++/src/app/segmasker/segmasker.cpp:265-272
     // `losat segmasker` too.
     if let Some(start) = started("segmasker") {
-        std::process::exit(crate::segmasker::run(&argv[2..], start));
+        std::process::exit(crate::segmasker::APP.run(&argv[2..], start));
     }
     // NCBI reference (598d8ae6): c++/src/app/winmasker/main.cpp:39-42
     // `losat windowmasker` too.
     if let Some(start) = started("windowmasker") {
-        std::process::exit(crate::windowmasker::run(&argv[2..], start));
+        std::process::exit(crate::windowmasker::APP.run(&argv[2..], start));
     }
     // NCBI reference (598d8ae6): c++/src/app/blastdb/convert2blastmask.cpp:259-263
     // `losat convert2blastmask` too.
     if let Some(start) = started("convert2blastmask") {
-        std::process::exit(crate::convert2blastmask::run(&argv[2..], start));
+        std::process::exit(crate::convert2blastmask::APP.run(&argv[2..], start));
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/makeindex/main.cpp:51-54
     // `losat makembindex` too.

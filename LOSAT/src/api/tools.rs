@@ -136,7 +136,7 @@ pub fn run_blastdbcmd(
     diagnostics: &mut dyn Write,
 ) -> Result<(), Error> {
     run_tool(
-        crate::blastdbcmd::run_with,
+        |words, input, out, err| crate::blastdbcmd::APP.run_with(words, input, out, err),
         argv,
         input,
         output,
@@ -159,7 +159,7 @@ pub fn run_dustmasker(
     diagnostics: &mut dyn Write,
 ) -> Result<(), Error> {
     run_tool(
-        crate::dustmasker::run_with,
+        |words, input, out, err| crate::dustmasker::APP.run_with(words, input, out, err),
         argv,
         input,
         output,
@@ -180,7 +180,13 @@ pub fn run_segmasker(
     output: &mut dyn Write,
     diagnostics: &mut dyn Write,
 ) -> Result<(), Error> {
-    run_tool(crate::segmasker::run_with, argv, input, output, diagnostics)
+    run_tool(
+        |words, input, out, err| crate::segmasker::APP.run_with(words, input, out, err),
+        argv,
+        input,
+        output,
+        diagnostics,
+    )
 }
 
 /// Runs `windowmasker` with the words after the program name, as on the command line: as
@@ -198,7 +204,7 @@ pub fn run_windowmasker(
     diagnostics: &mut dyn Write,
 ) -> Result<(), Error> {
     run_tool(
-        crate::windowmasker::run_with,
+        |words, input, out, err| crate::windowmasker::APP.run_with(words, input, out, err),
         argv,
         input,
         output,
@@ -218,7 +224,7 @@ pub fn run_convert2blastmask(
     diagnostics: &mut dyn Write,
 ) -> Result<(), Error> {
     run_tool(
-        crate::convert2blastmask::run_with,
+        |words, input, out, err| crate::convert2blastmask::APP.run_with(words, input, out, err),
         argv,
         input,
         output,

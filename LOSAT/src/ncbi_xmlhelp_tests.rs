@@ -211,11 +211,21 @@ fn the_library_refuses_xmlhelp() {
         &mut dyn std::io::Write,
     ) -> i32;
     let readers: [(&str, RunWith); 10] = [
-        ("BLASTDBCMD", crate::blastdbcmd::run_with),
-        ("DUSTMASKER", crate::dustmasker::run_with),
-        ("SEGMASKER", crate::segmasker::run_with),
-        ("WINDOWMASKER", crate::windowmasker::run_with),
-        ("CONVERT2BLASTMASK", crate::convert2blastmask::run_with),
+        ("BLASTDBCMD", |words, input, out, err| {
+            crate::blastdbcmd::APP.run_with(words, input, out, err)
+        }),
+        ("DUSTMASKER", |words, input, out, err| {
+            crate::dustmasker::APP.run_with(words, input, out, err)
+        }),
+        ("SEGMASKER", |words, input, out, err| {
+            crate::segmasker::APP.run_with(words, input, out, err)
+        }),
+        ("WINDOWMASKER", |words, input, out, err| {
+            crate::windowmasker::APP.run_with(words, input, out, err)
+        }),
+        ("CONVERT2BLASTMASK", |words, input, out, err| {
+            crate::convert2blastmask::APP.run_with(words, input, out, err)
+        }),
         ("MAKEMBINDEX", crate::makembindex::run_with),
         ("MAKEPROFILEDB", crate::makeprofiledb::run_with),
         ("BLASTDB_ALIASTOOL", crate::blastdb_aliastool::run_with),
@@ -254,11 +264,21 @@ fn the_ncbi_readers_read_every_argument_of_the_xml() {
         &mut dyn std::io::Write,
     ) -> i32;
     let readers: [(&str, RunWith); 10] = [
-        ("blastdbcmd", crate::blastdbcmd::run_with),
-        ("dustmasker", crate::dustmasker::run_with),
-        ("segmasker", crate::segmasker::run_with),
-        ("windowmasker", crate::windowmasker::run_with),
-        ("convert2blastmask", crate::convert2blastmask::run_with),
+        ("blastdbcmd", |words, input, out, err| {
+            crate::blastdbcmd::APP.run_with(words, input, out, err)
+        }),
+        ("dustmasker", |words, input, out, err| {
+            crate::dustmasker::APP.run_with(words, input, out, err)
+        }),
+        ("segmasker", |words, input, out, err| {
+            crate::segmasker::APP.run_with(words, input, out, err)
+        }),
+        ("windowmasker", |words, input, out, err| {
+            crate::windowmasker::APP.run_with(words, input, out, err)
+        }),
+        ("convert2blastmask", |words, input, out, err| {
+            crate::convert2blastmask::APP.run_with(words, input, out, err)
+        }),
         ("makembindex", crate::makembindex::run_with),
         ("makeprofiledb", crate::makeprofiledb::run_with),
         ("blastdb_aliastool", crate::blastdb_aliastool::run_with),

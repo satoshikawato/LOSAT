@@ -1,10 +1,13 @@
+use std::ffi::OsString;
+use std::io::Write;
+
 use super::*;
 
 fn run_words(line: &[&str], input: &[u8]) -> (i32, String, String) {
     let words: Vec<OsString> = line.iter().map(OsString::from).collect();
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let status = run_with(&words, &mut &input[..], &mut out, &mut err);
+    let status = APP.run_with(&words, &mut &input[..], &mut out, &mut err);
     (
         status,
         String::from_utf8_lossy(&out).into_owned(),
@@ -233,7 +236,7 @@ fn a_closed_pipe_ends_the_run_at_once_as_a_failed_write() {
     for outfmt in ["interval", "fasta", "seqloc_asn1_text", "maskinfo_asn1_bin"] {
         let words = [OsString::from("-outfmt"), OsString::from(outfmt)];
         let mut err = Vec::new();
-        let status = run_with(
+        let status = APP.run_with(
             &words,
             &mut &b">a\nQQQQQQQQQQQQQQQQQQQQ\n"[..],
             &mut ClosedPipe,
@@ -280,7 +283,7 @@ fn a_failed_write_ends_the_text_writers_with_status_6_refuses_seqloc_and_posts_m
         let input = b">a\nQQQQQQQQQQQQQQQQQQQQ\n";
         let mut err = Vec::new();
         assert_eq!(
-            run_with(&words, &mut &input[..], &mut FullDisk, &mut err),
+            APP.run_with(&words, &mut &input[..], &mut FullDisk, &mut err),
             status,
             "{outfmt}"
         );
@@ -288,7 +291,7 @@ fn a_failed_write_ends_the_text_writers_with_status_6_refuses_seqloc_and_posts_m
             // A maskinfo_* object under 4 KiB: the posts of the stream's failed `Close`.
             let mut object = Vec::new();
             assert_eq!(
-                run_with(&words, &mut &input[..], &mut object, &mut Vec::new()),
+                APP.run_with(&words, &mut &input[..], &mut object, &mut Vec::new()),
                 0
             );
             crate::report::ostream::close_failure_posts("", object.len())

@@ -5212,6 +5212,28 @@ fn an_other_answers_run_keeps_its_own_lookups_texts_of_opening_and_utf8_posts() 
     assert_eq!(opening(), wrong_magic);
     assert!(run.as_answer_run(&db, 1, opening).is_empty());
     assert!(std::ptr::eq(opened, files.database().unwrap()));
+    // The texts of opening kept for the rows are the run's whose lookup made them.
+    run.restart();
+    let for_rows = || std::mem::take(&mut *run.rows_open().lock().unwrap());
+    run.as_answer_run(&db, 1, || run.open_for_rows(&db, "BLASTP").unwrap());
+    assert!(for_rows().is_empty());
+    run.open_for_rows(&db, "BLASTP").unwrap();
+    assert_eq!(run.as_answer_run(&db, 1, for_rows), wrong_magic);
+    assert!(run.as_answer_run(&db, 1, for_rows).is_empty());
+    assert_eq!(for_rows(), wrong_magic);
+}
+
+#[test]
+fn the_reads_of_a_run_are_silent_with_a_sound_taxonomy_database_or_none() {
+    for (taxdb, silent) in [(None, true), (Some("bad_magic"), false)] {
+        let taxdb = taxdb.map(variant);
+        let db = database("sprot", taxdb.as_deref());
+        let run = TaxdbRun::default();
+        assert_eq!(run.reads_are_silent(&db), silent, "{taxdb:?}");
+        // A UTF8String header that a reader met can post its warning.
+        db.note_scope_utf8();
+        assert!(!run.reads_are_silent(&db), "{taxdb:?}");
+    }
 }
 
 /// Line LIB-SESSION: the runs of the other answers' formats (`TaxdbRun::as_answer_run`) of a held

@@ -2,7 +2,16 @@
 //! its own in NCBI, and which formats so need a model of that run beside the call's, which is that
 //! of its first format.
 
-use super::database::{prefetch_seqs_limit, CopyReads, PrefetchFormat};
+use std::ops::Range;
+
+use anyhow::Result;
+
+use super::database::{
+    batch_loads_failure, prefetch_seqs_limit, CopyReads, PrefetchFormat, RowLookups, TaxdbRun,
+};
+use crate::report::diag_log::Posts;
+use crate::report::tabular::SubjectFetch;
+use crate::seqdb::SeqDb;
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753 (cited at
 // `database::FormatBatches`)
@@ -55,3 +64,102 @@ impl AloneReads {
             .collect()
     }
 }
+
+/// What the rows of a format's report read beside what [`AloneReads`] says: which of them fetch
+/// their subject where the batch's prefetch is off, and which look its taxids up themselves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RowReads {
+    pub(crate) fetch: SubjectFetch,
+    pub(crate) lookups: RowLookups,
+}
+
+/// The runs alone of the call's later formats that read the subjects otherwise than its first
+/// format, across the call's batches: the one owner of them for the programs whose formats each
+/// are an answer of their own (the program gives the reads of a batch,
+/// [`OtherAnswerRuns::read_batch`]).
+pub(crate) struct OtherAnswerRuns(Vec<OwnRun>);
+
+/// The run of its own of the format of this index in the call.
+struct OwnRun {
+    format: usize,
+    /// Its batches prefetch by the other answer of `s_PreFetchSeqs` than the first format's. Else
+    /// it differs only in which copies and rows are read, which shows in the texts of the taxonomy
+    /// database and of the UTF8String headers alone.
+    other_batches: bool,
+}
+
+impl OtherAnswerRuns {
+    /// Of the call's formats `formats`, in order. A later format whose rows look taxids up always
+    /// has a run of its own: the first lookup of a run writes the texts of opening the taxonomy
+    /// database, which a format before it in the call would have taken. A call of one format asks
+    /// no environment and allocates nothing.
+    pub(crate) fn new(formats: impl ExactSizeIterator<Item = (AloneReads, RowReads)>) -> Self {
+        if formats.len() < 2 {
+            return Self(Vec::new());
+        }
+        let limit = prefetch_seqs_limit();
+        let mut first = None;
+        let own = formats.enumerate().filter_map(|(format, (alone, rows))| {
+            let (first, first_rows) = *first.get_or_insert((alone, rows));
+            let reads_as_first = alone.alike(first, limit)
+                && rows.fetch == first_rows.fetch
+                && rows.lookups == RowLookups::None;
+            (format > 0 && !reads_as_first).then(|| OwnRun {
+                format,
+                other_batches: !alone.batches.batches_as(first.batches, limit),
+            })
+        });
+        Self(own.collect())
+    }
+
+    /// The run of its own of the format `format` of the call, by that index; `None`: its texts are
+    /// those of the first format's reads.
+    pub(crate) fn own_run(&self, format: usize) -> Option<usize> {
+        (self.0.iter())
+            .any(|own| own.format == format)
+            .then_some(format)
+    }
+
+    /// The texts of the reads of a query batch (the searched queries `span`) that each run alone
+    /// makes, in its own state ([`TaxdbRun::as_answer_run`]), to `warnings`, the posts of the
+    /// batch's queries; `posts` models the reads of the format of an index, by query of the batch.
+    /// A run that stops there refuses its format as alone (`FormatRefusal::check`): the error,
+    /// where it fails the call.
+    ///
+    /// NCBI writes some texts once per process, so a run is followed from the first batch. One
+    /// that prefetches as the first format does is left out while no read of the call can write a
+    /// text ([`TaxdbRun::reads_are_silent`]): it leaves no state then that a later batch asks.
+    pub(crate) fn read_batch(
+        &self,
+        (db, run): (&SeqDb, &TaxdbRun),
+        span: &Range<usize>,
+        formats: &mut [crate::api::local_blast::FormatOutput<'_>],
+        warnings: &mut [Posts],
+        mut posts: impl FnMut(usize) -> Result<Vec<Posts>>,
+    ) -> Result<()> {
+        let mut silent = None;
+        for own in &self.0 {
+            if formats[own.format].refusal.refused()
+                || !own.other_batches && *silent.get_or_insert_with(|| run.reads_are_silent(db))
+            {
+                continue;
+            }
+            match run.as_answer_run(db, own.format, || posts(own.format)) {
+                Ok(posts) => {
+                    for (query, own_posts) in warnings.iter_mut().zip(&posts) {
+                        query.other_answer(own.format, own_posts);
+                    }
+                }
+                Err(error) => {
+                    let (Ok((_, error)) | Err(error)) = batch_loads_failure(span.clone(), error);
+                    formats[own.format].refusal.check(Err(error))?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[path = "format_runs_tests.rs"]
+mod tests;

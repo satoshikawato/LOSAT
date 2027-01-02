@@ -13,25 +13,22 @@ use super::database::{self, BlastnDatabase, DatabaseTitles};
 use crate::algorithm::blastn::args::BlastnArgs;
 use crate::algorithm::blastn::hsp::{BlastnHitList, BlastnOutputFormat};
 use crate::algorithm::common::database as shared;
-use crate::algorithm::common::format_runs::AloneReads;
+use crate::algorithm::common::format_runs::{AloneReads, OtherAnswerRuns, RowReads};
 use crate::report::diag_log::Posts;
 use crate::report::query_warnings::QueryReads;
 use crate::report::tabular::SubjectFetch;
 
-/// The run of its own (by the format's index in the call) of each of the call's formats that
-/// reads the subjects otherwise than the first (`AloneReads::own_runs`), whose reads' texts its
-/// lines write (`Posts::other_answer`); `None` for the others.
-pub(super) fn own_runs(output_formats: &[BlastnOutputFormat]) -> Vec<Option<usize>> {
-    AloneReads::own_runs(
-        (output_formats.iter())
-            .map(|format| format.prefetch_format())
-            .map(AloneReads::of_each_copy),
-    )
+/// The runs alone of the call's formats that read the subjects otherwise than the first, whose
+/// reads' texts their lines write (`Posts::other_answer`). The rows' own reads are not told apart.
+pub(super) fn own_runs(output_formats: &[BlastnOutputFormat]) -> OtherAnswerRuns {
+    OtherAnswerRuns::new((output_formats.iter()).map(|format| {
+        let rows = RowReads {
+            fetch: SubjectFetch::Every,
+            lookups: shared::RowLookups::None,
+        };
+        (AloneReads::of_each_copy(format.prefetch_format()), rows)
+    }))
 }
-
-/// The runs alone of the call's formats of the other answer, by the format's index, kept
-/// across the call's batches.
-pub(super) struct OtherAnswerRuns(Vec<usize>);
 
 /// A query batch as those runs read it, before its reports.
 pub(super) struct AnswerBatch<'a> {
@@ -49,44 +46,19 @@ pub(super) struct AnswerBatch<'a> {
     pub(super) placements: (&'a crate::blastinput::seq_range::Placements, usize),
 }
 
-impl OtherAnswerRuns {
-    pub(super) fn new(output_formats: &[BlastnOutputFormat]) -> Self {
-        Self(own_runs(output_formats).into_iter().flatten().collect())
-    }
-
-    /// The texts of the reads of the batch that each run alone makes, in its own state
-    /// (`shared::TaxdbRun::as_answer_run`), to `warnings`, the posts of the batch's queries. A run
-    /// that stops there refuses its format as alone (`FormatRefusal::check`): the error, where it
-    /// fails the call.
-    pub(super) fn read_batch(
-        &self,
-        batch: &AnswerBatch<'_>,
-        output_formats: &[BlastnOutputFormat],
-        formats: &mut [crate::api::local_blast::FormatOutput<'_>],
-        warnings: &mut [Posts],
-    ) -> Result<()> {
-        for index in &self.0 {
-            let format = &output_formats[*index];
-            let refusal = &mut formats[*index].refusal;
-            if refusal.refused() {
-                continue;
-            }
-            let posts = batch.database.as_answer_run(*index, || batch.posts(format));
-            match posts {
-                Ok(posts) => {
-                    for (query, own) in warnings.iter_mut().zip(&posts) {
-                        query.other_answer(*index, own);
-                    }
-                }
-                Err(error) => {
-                    let (Ok((_, error)) | Err(error)) =
-                        shared::batch_loads_failure(batch.span.clone(), error);
-                    refusal.check(Err(error))?;
-                }
-            }
-        }
-        Ok(())
-    }
+/// The texts of the reads of the batch `batch` that each run alone makes
+/// (`OtherAnswerRuns::read_batch`).
+pub(super) fn read_batch(
+    runs: &OtherAnswerRuns,
+    batch: &AnswerBatch<'_>,
+    output_formats: &[BlastnOutputFormat],
+    formats: &mut [crate::api::local_blast::FormatOutput<'_>],
+    warnings: &mut [Posts],
+) -> Result<()> {
+    let run = batch.database.taxdb_run();
+    runs.read_batch(run, &batch.span, formats, warnings, |format| {
+        batch.posts(&output_formats[format])
+    })
 }
 
 impl AnswerBatch<'_> {

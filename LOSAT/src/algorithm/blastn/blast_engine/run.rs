@@ -6225,7 +6225,7 @@ fn post_process_hits_and_write(
     // the format (`ReportOutputs::later_warnings`, `local_blast::later_receivers`).
     let later_search = outputs.later_search();
     let own_runs = other_answer::own_runs(output_formats);
-    let lead_posts = outputs.lead_posts(query_warnings, |format| own_runs[format]);
+    let lead_posts = outputs.lead_posts(query_warnings, |format| own_runs.own_run(format));
     let observer = &mut outputs.observer;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-89
     // The statistics of each query for the observer, the values of the XML reports: `q_idx` is
@@ -6288,7 +6288,7 @@ fn post_process_hits_and_write(
             &mut *outputs.diagnostics,
             (
                 output_format == BlastnOutputFormat::Archive,
-                own_runs[format_index],
+                own_runs.own_run(format_index),
             ),
             &shared_posts,
             report.archive,
@@ -6329,7 +6329,7 @@ fn post_process_hits_and_write(
                     .or(diagnostics),
             )
             .with_title_decodes(Some(&title_decodes));
-            let of = (first.is_some(), own_runs[format_index]);
+            let of = (first.is_some(), own_runs.own_run(format_index));
             warnings.with_reads_of_first(report.query_reads, of)
         });
         // The caller's receiver of the side files of outfmt 13 and 14, if it gives one.
@@ -10284,7 +10284,7 @@ fn run_in_pool(
     let mut input_start = 0;
     // NCBI's reader's count of the records into the batches (`BatchCount`).
     let mut batch_count = BatchCount::of(query_scopes.as_ref());
-    let other_answers = other_answer::OtherAnswerRuns::new(&output_formats);
+    let other_answers = other_answer::own_runs(&output_formats);
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277-279
     // The reader is at the end of its input after the last record, unless an `eEOF` or an
     // error ends the reading there; that comes in the batch being read when the records
@@ -11035,9 +11035,14 @@ fn run_in_pool(
                     placements: (batch_placements, batch_placements_first),
                 };
                 let warnings = batch_warnings_slice!();
-                if let Err(error) =
-                    other_answers.read_batch(&read, &output_formats, &mut outputs.formats, warnings)
-                {
+                let formats = &mut outputs.formats;
+                if let Err(error) = other_answer::read_batch(
+                    &other_answers,
+                    &read,
+                    &output_formats,
+                    formats,
+                    warnings,
+                ) {
                     fail_batch!(error);
                 }
             }

@@ -981,10 +981,10 @@ impl BlastnDatabase {
         self.taxdb.reset_scope();
     }
 
-    /// `model`, the reads of one query batch, in the state of the run alone of another answer's
-    /// formats (`shared::TaxdbRun::as_answer_run`), whose lookups `reset_scope` resets too.
-    pub(super) fn as_answer_run<T>(&self, answer: usize, model: impl FnOnce() -> T) -> T {
-        self.taxdb.as_answer_run(&self.db, answer, model)
+    /// The database and the run's state of its taxonomy database, for the runs alone of the later
+    /// formats (`format_runs::OtherAnswerRuns`), whose lookups `reset_scope` resets too.
+    pub(super) fn taxdb_run(&self) -> (&SeqDb, &shared::TaxdbRun) {
+        (&self.db, &self.taxdb)
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:191-197

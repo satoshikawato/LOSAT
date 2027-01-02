@@ -9593,8 +9593,9 @@ pub(crate) struct TaxdbRun {
 /// alone of the formats of another answer than the call's first format's
 /// ([`TaxdbRun::as_answer_run`]): its lookups ([`RunLookups`]), whether the handle has
 /// handed over the texts of opening (`LazyTaxDb::swap_handed`), the posts of NCBI's warning of
-/// a UTF8String header (`SeqDb::swap_utf8_run`) and the texts of its loads that NCBI does not make
-/// (`TaxdbRun::load_texts`, `LoadTexts::swap`). A new run's looked nothing up.
+/// a UTF8String header (`SeqDb::swap_utf8_run`), the texts of its loads that NCBI does not make
+/// (`TaxdbRun::load_texts`, `LoadTexts::swap`) and the texts of opening that its rows have not
+/// written yet (`TaxdbRun::rows_open`). A new run's looked nothing up.
 #[derive(Default)]
 struct AnswerRun {
     lookups: RunLookups,
@@ -9602,6 +9603,7 @@ struct AnswerRun {
     warned: bool,
     utf8: crate::seqdb::Utf8RunState,
     texts: crate::report::query_warnings::LoadTexts,
+    rows_open: Vec<String>,
 }
 
 impl AnswerRun {
@@ -9612,6 +9614,7 @@ impl AnswerRun {
         AnswerRun {
             lookups: self.lookups.clone(),
             texts,
+            rows_open: self.rows_open.clone(),
             ..*self
         }
     }
@@ -9943,6 +9946,10 @@ impl TaxdbRun {
         }
         db.swap_utf8_run(&mut run.utf8);
         self.load_texts.swap(&run.texts);
+        std::mem::swap(
+            &mut *self.rows_open().lock().expect("the rows' texts"),
+            &mut run.rows_open,
+        );
     }
 
     /// Back to the state in which the search began, a run that has looked nothing up or a later
@@ -10366,6 +10373,13 @@ impl TaxdbRun {
     /// [`TaxdbRun::loads_write_texts`], or LOSAT's one warning of a short `taxdb.btd`.
     pub(crate) fn loads_can_post(&self, db: &SeqDb) -> bool {
         self.prefetch_texts(db).can_post() || self.load_throws(db)
+    }
+
+    /// Whether no load of this run and no lookup of its rows can post anything or fail: the
+    /// taxonomy database is absent or sound, and no reader met a UTF8String header so far. Once
+    /// false it stays false.
+    pub(crate) fn reads_are_silent(&self, db: &SeqDb) -> bool {
+        !self.loads_can_post(db) && !self.prefetch_texts(db).open_failed && !db.scope_utf8_seen()
     }
 
     /// Whether [`subject_read_texts`] on `db` can write any text or fail: `db` has a UTF8String

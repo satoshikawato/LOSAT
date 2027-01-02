@@ -622,6 +622,17 @@ unsafe fn copy_two(
             put_four(d.add(from), src.add(from), high);
             i += 4;
         }
+        // Most chains of a short query's table end here, after one test.
+        if numhits <= X_CHAIN_FIXED {
+            continue;
+        }
+        // One four more, so that a chain that ends in it takes the tests of a loop of fours.
+        let from = i.min(last);
+        put_four(d.add(from), src.add(from), high);
+        i += 4;
+        if numhits <= i {
+            continue;
+        }
         // A long chain's hits, eight a step with one test and no `min`: most of the hits of a long
         // query's table lie here.
         while i + 8 <= numhits {

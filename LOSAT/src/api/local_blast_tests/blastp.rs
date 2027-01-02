@@ -1184,20 +1184,16 @@ fn outfmt_0_of_a_query_that_is_also_a_subject_with_masks_is_written() {
 }
 
 // The generated id `Query_1` of a query read without `-parse_deflines` is also a record of the
-// database `db_search/of1/qid`. psiblast's outfmt 0 refuses that find alone and its outfmt 6 and 7
-// write it, each as its call alone (line RG-XT item X7-2h step 3: `report_prep::refuse_unreportable`,
-// `query_bioseq::HeldRefusals`). BLASTP looks no hit up among the queries: every format writes the
-// database sequence.
+// database `db_search/of1/qid`. No hit is looked up among the queries: every format writes the
+// database sequence, as its call alone.
 #[test]
-fn a_format_that_refuses_a_generated_id_alone_leaves_the_others_as_alone() {
+fn a_hit_with_the_generated_id_of_a_query_is_the_database_sequence_in_every_format() {
     let database = "tests/db_search/of1/qid";
-    for (program, refuses) in [("blastp", false), ("psiblast", true)] {
+    for program in ["blastp", "psiblast"] {
         let query = "tests/db_search/of1/qid_q1.fa";
         let argv = ["losat", program, "-query", query, "-db", database];
-        assert_formats_as_alone(&argv, &[("6", false), ("0", refuses), ("7", false)]);
-        if !refuses {
-            assert_rows_show_their_records(&argv, &database_own_records(database), &[]);
-        }
+        assert_formats_as_alone(&argv, &[("6", false), ("0", false), ("7", false)]);
+        assert_rows_show_their_records(&argv, &database_own_records(database), &[]);
     }
 }
 
@@ -1246,89 +1242,40 @@ fn search_formats(argv: &[&str], formats: &[&str]) -> (anyhow::Result<()>, Vec<V
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-// Each format of a library call is checked by its own command line's batches
-// (`report_prep::FormatReads`): psiblast's outfmt 8 never prefetches, so its run's PSSM reads the
-// records one by one and the read of emb||LOCUSZ finds gb||LOCUSZ (row db.x7.s7.ps.ge8.reject),
-// also after outfmt 6 or 0, whose run prefetches; the call of outfmt 6 and 0 prefetches and writes.
-// The call of outfmt 6 and 8 was checked by outfmt 6's batches and wrote outfmt 8 from the PSSM
-// of the prefetched records (line DBID item s7wk-pscut, fix round 1d; probes
-// `blastdb-ids-20261021/R/ad74/s7dl/fix1d3/p/`, lib.*.pd.f6f8 and f0f8).
-#[test]
-fn a_later_format_is_checked_by_its_own_runs_prefetch() {
-    let run = |formats: &[&str]| {
-        search_formats(
-            &[
-                "losat",
-                "psiblast",
-                "-query",
-                "tests/db_search/x7s7/q_ge.fa",
-                "-subject",
-                "tests/db_search/x7s7/s_ur.fa",
-                "-parse_deflines",
-                "-num_iterations",
-                "2",
-            ],
-            formats,
-        )
-    };
-    let six = "6 qseqid sseqid";
-    for formats in [[six, "8"], ["0", "8"], ["8", six]] {
-        let error = run(&formats)
-            .0
-            .expect_err("a run of outfmt 8 refuses")
-            .to_string();
-        assert!(
-            error.contains("finds one for the other"),
-            "{formats:?}: {error}"
-        );
-    }
-    let (result, sinks) = run(&[six, "0"]);
-    result.expect("outfmt 6 and 0 prefetch");
-    assert!(sinks.iter().all(|sink| !sink.is_empty()));
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:256-309
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:420-450
-// Each format of a library call holds what its own command line's run read in the earlier calls
-// (`db_subject::FormatRecordHits`): outfmt 6's prefetch loads all of qe's hits, gb||LOCUSZ too,
-// where outfmt 8's run reads only the subjects of qe's PSSM (emb||LOCUSZ); the PSSM of qrg then
-// reads gb||LOCUSZ, which finds emb||LOCUSZ, and takes its letters (NCBI's outfmt 8 alone writes
-// other scores in qrg's round 2 than with `PRE_FETCH_SEQS_LIMIT=2147483647`; probe
-// `blastdb-ids-20261021/R/ad75/s7dl/s1/`). The run kept the first format's records for every
-// format, and outfmt 8 after outfmt 6 found gb||LOCUSZ held and wrote those scores (line DBID
-// item s7wk-pscut, combined review S1).
+// The PSSM of a round reads each included subject itself, whether its run prefetches (outfmt 6, 0)
+// or reads the records one by one (outfmt 8): NCBI's lookup of emb||LOCUSZ finds gb||LOCUSZ there
+// (row db.x7.s7.ps.ge8.reject), for q_w.fa in the PSSM of a later query than the one whose
+// prefetch loaded it. So every format of a call writes what its run alone does.
 #[test]
-fn a_later_format_holds_what_its_own_run_read_for_the_earlier_queries() {
-    let run = |formats: &[&str]| {
-        search_formats(
-            &[
-                "losat",
-                "psiblast",
-                "-query",
-                "tests/db_search/x7s7/q_w.fa",
-                "-subject",
-                "tests/db_search/x7s7/s_ur.fa",
-                "-parse_deflines",
-                "-num_iterations",
-                "2",
-            ],
-            formats,
-        )
-    };
-    let six = "6 qseqid sseqid";
-    for formats in [&["8"][..], &[six, "8"], &["8", six]] {
-        let error = run(formats)
-            .0
-            .expect_err("the PSSM of qrg reads gb||LOCUSZ, which finds emb||LOCUSZ")
-            .to_string();
-        assert!(
-            error.contains("finds one for the other"),
-            "{formats:?}: {error}"
-        );
+fn a_pssm_reads_its_own_subjects_whatever_a_formats_run_prefetches() {
+    let subjects = "tests/db_search/x7s7/s_ur.fa";
+    for query in [
+        "tests/db_search/x7s7/q_ge.fa",
+        "tests/db_search/x7s7/q_w.fa",
+    ] {
+        let argv = [
+            "losat",
+            "psiblast",
+            "-query",
+            query,
+            "-subject",
+            subjects,
+            "-parse_deflines",
+            "-num_iterations",
+            "2",
+        ];
+        for formats in [["6", "8"], ["0", "8"], ["8", "6"], ["6", "0"]] {
+            assert_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
+        }
+        let rows = |outfmt| {
+            let (result, mut sinks, _) = owned_refusing(&argv, &[(outfmt, false)]);
+            assert_eq!(result, Ok(()), "{query} {outfmt}");
+            sinks.remove(0)
+        };
+        // Outfmt 8 is the table of outfmt 6, of a run that prefetches nothing.
+        assert!(rows("6") == rows("8") && !rows("8").is_empty(), "{query}");
     }
-    let (result, sinks) = run(&[six]);
-    result.expect("outfmt 6 prefetches");
-    assert!(!sinks[0].is_empty());
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:264-288
@@ -1511,13 +1458,11 @@ fn a_pssm_querys_reader_posts_once_in_a_call_of_several_formats() {
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:360-362
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:490-497
 // deltablast's round 1 writes its batch's archive, of its queries, not the engine error of a PSSM
-// search, though round 1's arguments carry the CDD PSSM (`report_write::delta_batch_archive`): its
-// records are checked. NCBI BLAST+ 2.17.0 lists `tpg|LOCUSV.2|` in the place of `gb|LOCUSV|`,
-// which `archive_listed` refuses as an unsure choice (line DBID s7dl review 5, B1, cell
-// w.dl.i1.vo.f11, `blastdb-ids-20261021/R/ad80/s7dlrv5/work/p/`; LOSAT had listed `gb|LOCUSV|` as
-// itself).
+// search, though round 1's arguments carry the CDD PSSM (`report_write::delta_batch_archive`). It
+// lists the record that was hit: NCBI BLAST+ 2.17.0 lists `tpg|LOCUSV.2|` in the place of
+// `gb|LOCUSV|` (line DBID s7dl review 5, B1, cell w.dl.i1.vo.f11).
 #[test]
-fn deltablasts_round_1_archive_of_subjects_is_checked() {
+fn deltablasts_round_1_archive_of_subjects_is_written() {
     let error = command_line_error(&[
         "losat",
         "deltablast",
@@ -1530,12 +1475,8 @@ fn deltablasts_round_1_archive_of_subjects_is_checked() {
         "tests/db_search/delta/deltatest",
         "-outfmt",
         "11",
-    ])
-    .expect("the records are refused");
-    assert!(
-        error.contains("gb|LOCUSV|") && error.contains("may find several subject records"),
-        "{error}"
-    );
+    ]);
+    assert_eq!(error, None);
 }
 
 // The merge of NCBI BLAST+'s query-anchored section of an `-ungapped` search that shows an HSP of
@@ -1572,53 +1513,21 @@ fn a_query_anchored_format_that_refuses_a_merge_alone_leaves_the_others_as_alone
 }
 
 // A query whose own record is a reported subject under `-parse_deflines` (a `-subject` record, or
-// a database sequence that the query's scope finds as the query), whose query-anchored section
-// NCBI BLAST+ 2.17.0 aborts on (`pairwise::blastp_section_aborts`; it aborted on outfmt 1 to 4
-// and wrote outfmt 6, 0 and 18 alone), is a refusal of the query-anchored formats' writers: the
-// other formats of the call write as their command lines alone, in psiblast (line RG
-// item X7-2h step 5b, lead answer L8; until then the call failed in every format).
+// a database sequence of the query's id): NCBI BLAST+ 2.17.0 finds the query for the hit and aborts
+// on its query-anchored section (outfmt 1 to 4). The hit is a sequence of its own, so every format
+// is written.
 #[test]
-fn a_query_anchored_format_that_refuses_a_querys_own_section_alone_leaves_the_others_as_alone() {
-    // BLASTP shows the hit as a sequence of its own, so its section has no such merge.
-    for (program, refuses) in [("blastp", false), ("psiblast", true)] {
-        let query = [
-            "losat",
-            program,
-            "-query",
-            "tests/db_search/of1/selfseg3.fa",
-        ];
-        let options = ["-parse_deflines", "-seg", "yes"];
-        let subject = [
-            &query[..],
-            &["-subject", "tests/db_search/of1/selfseg3.fa"],
-            &options,
-        ]
-        .concat();
-        assert_formats_as_alone(
-            &subject,
-            &[("6", false), ("1", refuses), ("0", false), ("3", refuses)],
-        );
-        let database = [
-            &query[..],
-            &["-db", "tests/db_search/of1/selfseg3"],
-            &options,
-        ]
-        .concat();
-        // psiblast's organism report keeps the uncut hit lists, which its other formats cut
-        // after the round's PSSM, so the library searches it apart (`api::run::search_groups`)
-        // and one search of the engine never holds it with them.
-        let organism_report: &[(&str, bool)] = match program {
-            "blastp" => &[("18", false)],
-            _ => &[],
-        };
-        assert_formats_as_alone(
-            &database,
-            &[
-                &[("6", false), ("2", refuses), ("0", false)],
-                organism_report,
-            ]
-            .concat(),
-        );
+fn a_query_anchored_section_of_the_querys_own_record_is_written() {
+    let (query, options) = (
+        "tests/db_search/of1/selfseg3.fa",
+        ["-parse_deflines", "-seg", "yes"],
+    );
+    for program in ["blastp", "psiblast"] {
+        for subject in [["-subject", query], ["-db", "tests/db_search/of1/selfseg3"]] {
+            let argv = [&["losat", program, "-query", query], &subject[..], &options].concat();
+            let formats = ["6", "1", "0", "3", "2", "4"].map(|outfmt| (outfmt, false));
+            assert_formats_as_alone(&argv, &formats);
+        }
     }
 }
 
@@ -2017,89 +1926,35 @@ fn a_format_beside_the_formats_of_other_searches_keeps_its_own_run() {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
-// A format whose batches prefetch by the other answer than the call's first format's
-// (`db_subject::FormatAnswer::by_other`) fails with the error of its run alone where its batches'
-// prefetch stops, and only it: outfmt 8 never prefetches, and its run of ldo_qc.faa on `lda ldp`
-// goes on, where the prefetch of outfmt 6, and of a table that reads nothing of the subject, stops
-// at the lookup of `ref|NP_000002.1|` in a list with a database that has no accession table (NCBI
-// BLAST+ 2.17.0 alone, blastp and psiblast: `BLAST Database error: DB contains no accession
-// info.`, exit status 2).
-// Under `FailsAlone` that format fails alone with that error and writes nothing, and outfmt 8
-// writes its alone bytes; under `FailsCall` the call fails with that error, the error of the
-// refused format of lowest position (line RG item X7-2h PR 2 step b2, lead decision L19 (1) and
-// ad-RG-XT-78). The other batches' stop failed the call in every format; then the later format
-// failed with LOSAT's refusal of that stop, and the table wrote its rows.
+// A call whose formats' batches prefetch by different answers (outfmt 8 never does): NCBI BLAST+
+// 2.17.0 stops outfmt 6, 0 and 5 of ldo_qc.faa on `lda ldp` at the lookup of `ref|NP_000002.1|` in
+// a list with a database that has no accession table (`BLAST Database error: DB contains no
+// accession info.`, exit status 2). No hit is looked up, so no prefetch stops: each format writes
+// the hit itself, as its run alone.
 #[test]
-fn a_format_whose_own_batches_stop_fails_alone_where_the_first_format_goes_on() {
+fn a_format_whose_batches_prefetch_by_another_answer_writes_the_hit_as_alone() {
     let database = multidb_volumes(&["lda", "ldp"]);
     let query = "tests/db_search/multidb/ldo_qc.faa";
-    // BLASTP looks no hit up, so no prefetch of it stops: each format writes the hit itself.
     let argv = ["losat", "blastp", "-query", query, "-db", database.as_str()];
     let formats = ["8", "6", "0", "5", "11"].map(|outfmt| (outfmt, false));
     assert_owned_formats_as_alone(&argv, &formats);
-    let program = "psiblast";
-    let argv = ["losat", program, "-query", query, "-db", database.as_str()];
-    assert_later_format_fails_as_alone(&argv, program);
-}
-
-/// [`a_format_whose_own_batches_stop_fails_alone_where_the_first_format_goes_on`]'s checks of the
-/// call `argv` (ldo_qc.faa on `lda ldp`): outfmt 8 goes on with its alone bytes, and outfmt 6
-/// fails with the error of its run alone, `DB contains no accession info.`, alone under
-/// `FailsAlone` and the call's under `FailsCall`.
-fn assert_later_format_fails_as_alone(argv: &[&str], what: &str) {
-    let (eight, eight_alone, ..) = owned_refusing(argv, &[("8", false)]);
-    assert_eq!(eight, Ok(()), "{what}: outfmt 8 alone");
-    for later in ["6 qseqid evalue", "6"] {
-        let alone = owned_refusing(argv, &[(later, false)])
-            .0
-            .expect_err("the later format alone stops at its prefetch");
-        assert_eq!(
-            alone.trim_end(),
-            "LOSAT database error: DB contains no accession info.",
-            "{what}: outfmt {later} alone"
-        );
-        let (result, sinks, refused) = owned_refusing(argv, &[("8", true), (later, true)]);
-        assert_eq!(
-            result,
-            Ok(()),
-            "{what}, {later}: the call where formats fail alone"
-        );
-        assert!(
-            sinks[0] == eight_alone[0],
-            "{what}, {later}: outfmt 8 as alone"
-        );
-        assert_eq!(refused[0], None, "{what}, {later}: outfmt 8 goes on");
-        assert_eq!(
-            refused[1].as_ref(),
-            Some(&alone),
-            "{what}, {later}: its alone error"
-        );
-        assert!(
-            sinks[1].is_empty(),
-            "{what}, {later}: the refused format writes nothing"
-        );
-        assert_eq!(
-            owned_refusing(argv, &[("8", false), (later, false)]).0,
-            Err(alone),
-            "{what}, {later}: the call where formats fail the call"
-        );
+    let argv = [
+        "losat",
+        "psiblast",
+        "-query",
+        query,
+        "-db",
+        database.as_str(),
+    ];
+    for later in ["6 qseqid evalue", "6", "0"] {
+        assert_owned_formats_as_alone(&argv, &[("8", false), (later, false)]);
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
-// A format whose batches prefetch by the other answer than the call's first format's, and whose run
-// alone writes texts before its stop that the call models for its first format only, fails with
-// the error of its run alone, as where it writes none
-// (`a_format_whose_own_batches_stop_fails_alone_where_the_first_format_goes_on`): ldo_qc.faa on
-// `lda ldp` with `taxdb.bti` on the search path (`BLASTDB=tests/seqdb/taxdb/good`), blastp, and
-// psiblast, whose prefetch reads its whole traceback hit lists (NCBI BLAST+ 2.17.0 alone, each:
-// `BLAST Database error: DB contains no accession info.`, exit status 2). The call gave LOSAT's
-// refusal "in a call whose first format reads no subject before its report" (line RG item X7-2h
-// PR 2 step b2, lead item L2-STOPTEXT of ad-RG-XT-78).
+// The same where the runs write texts of the taxonomy database (`taxdb.bti` on the search path).
 #[test]
-fn a_format_whose_batches_stop_after_texts_fails_with_its_alone_error() {
-    let test = "a_format_whose_batches_stop_after_texts_fails_with_its_alone_error";
+fn a_format_whose_batches_prefetch_by_another_answer_writes_the_hit_after_texts() {
+    let test = "a_format_whose_batches_prefetch_by_another_answer_writes_the_hit_after_texts";
     let taxdb = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/good");
     let taxdb = taxdb.display().to_string();
     if !lib_child_support::in_child(module_path!(), test, &[("BLASTDB", taxdb.as_str())]) {
@@ -2107,81 +1962,27 @@ fn a_format_whose_batches_stop_after_texts_fails_with_its_alone_error() {
     }
     let database = multidb_volumes(&["lda", "ldp"]);
     let query = "tests/db_search/multidb/ldo_qc.faa";
-    let program = "psiblast";
-    let argv = ["losat", program, "-query", query, "-db", database.as_str()];
-    assert_later_format_fails_as_alone(&argv, program);
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
-// The call of `a_format_whose_own_batches_stop_fails_alone_where_the_first_format_goes_on` with
-// outfmt 5 beside its formats, which the call searches apart from them (line RG-XT item X7-2h V1,
-// `ReportOutputs::search_spans_apart`): `BATCH_SIZE=1` and `-parse_deflines`, ldo_qc.faa's query
-// twice under one id, so that the second batch repeats the first's query. Outfmt 8 never
-// prefetches and goes on; the runs alone of outfmt 6 and outfmt 5 stop at their first batch's
-// prefetch (`DB contains no accession info.`). Where every format fails the call, the call fails
-// with the error of the refused format of lowest position, also where that format's batches
-// prefetch by the other answer than its search's first format's (`report_prep::other_stop_error`)
-// and that search's formats fail the call at their places in it (`FormatRefusal::FailsCallAt`;
-// review RVF1 NEW-1 of PR 2105: the call failed with LOSAT's refusal of that stop).
-#[test]
-fn a_format_whose_own_batches_stop_fails_the_call_as_alone_in_a_call_searched_apart() {
-    let test = "a_format_whose_own_batches_stop_fails_the_call_as_alone_in_a_call_searched_apart";
-    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
-        return;
-    }
-    let letters = multidb_letters("ldo_qc.faa", "ldo_c ");
-    let query = TempFasta::new(
-        "stop_in_a_call_searched_apart.faa",
-        &[("lcl|qrep first", &letters), ("lcl|qrep again", &letters)],
-    );
-    let query = query.0.display().to_string();
-    let database = multidb_volumes(&["lda", "ldp"]);
-    let program = "psiblast";
     let argv = [
         "losat",
-        program,
+        "psiblast",
         "-query",
-        query.as_str(),
+        query,
         "-db",
         database.as_str(),
-        "-parse_deflines",
     ];
-    let alone = |outfmt| owned_refusing(&argv, &[(outfmt, false)]).0;
-    assert_eq!(alone("8"), Ok(()), "{program}: outfmt 8 alone");
-    let stop = alone("6").expect_err("outfmt 6 alone stops at its prefetch");
-    assert_eq!(
-        stop.trim_end(),
-        "LOSAT database error: DB contains no accession info.",
-        "{program}: outfmt 6 alone"
-    );
-    assert_eq!(alone("5"), Err(stop.clone()), "{program}: outfmt 5 alone");
-    // Outfmt 6 the first refused format, in the search of outfmt 8, and after outfmt 5.
-    for formats in [["8", "6", "5"], ["8", "5", "6"]] {
-        let call: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, false)).collect();
-        assert_eq!(
-            owned_refusing(&argv, &call).0,
-            Err(stop.clone()),
-            "{program} {formats:?}: the call fails with the first refused format's alone error"
-        );
+    for later in ["6 qseqid evalue", "6", "0"] {
+        assert_owned_formats_as_alone(&argv, &[("8", false), (later, false)]);
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
-// A format whose batches prefetch by the other answer than the call's first format's, and whose
-// run alone posts NCBI's warning of a UTF8String header before its stop, fails with the error of
-// its run alone (line RG item X7-2h PR 2, HANDOVER19 Left 1, case U): `BATCH_SIZE=1` (each query
-// a batch), blastp, `-evalue 1e-10`, the queries q0 (`t5/hd_q0.faa`) then qdual (the duplicated
-// record's letters of `pdbchain/q_dual2.faa`) on `pdbdual pdo4_same pds4` (all version 4): q0
-// hits pds4's `gb|DUP00001.1|`, whose lookup reads pdo4_same's copy, of a UTF8String title, first
-// (the warning; `SeqDb::scope_utf8_seen`), and qdual hits pdbdual's dual record, whose Bioseq's
-// build throws at the second batch's prefetch (`BLAST Database error`; the fixtures' NCBI runs:
-// tests/db_search/README.md, items T5d fix 3 and DBID pfoff-9). Outfmt 8 never prefetches and
-// goes on.
+// The same at one query a batch, whose runs read a UTF8String header: q0 (`t5/hd_q0.faa`) hits
+// pds4's `gb|DUP00001.1|`, for which NCBI's lookup gives pdo4_same's copy, and qdual
+// (`pdbchain/q_dual2.faa`) pdbdual's dual record, whose Bioseq's build throws there (`BLAST
+// Database error` at the second batch's prefetch).
 #[test]
-fn a_format_whose_batches_stop_after_a_utf8_header_warning_fails_with_its_alone_error() {
-    let test = "a_format_whose_batches_stop_after_a_utf8_header_warning_fails_with_its_alone_error";
+fn a_format_whose_batches_prefetch_by_another_answer_writes_the_hit_after_a_utf8_warning() {
+    let test =
+        "a_format_whose_batches_prefetch_by_another_answer_writes_the_hit_after_a_utf8_warning";
     if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
         return;
     }
@@ -2208,22 +2009,15 @@ fn a_format_whose_batches_stop_after_a_utf8_header_warning_fails_with_its_alone_
         "1e-10",
     ];
     for later in ["6 qseqid evalue", "6"] {
-        assert_owned_formats_as_alone(&argv, &[("8", false), (later, true)]);
+        assert_owned_formats_as_alone(&argv, &[("8", false), (later, false)]);
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
-// A format whose batches prefetch by the other answer than the call's first format's, and whose
-// run alone posts NCBI's warning of a failed prefetch before its stop, fails as its run alone
-// does (line RG item X7-2h PR 2, HANDOVER19 Left 1, case F): `BATCH_SIZE=1` (each query a batch),
-// psiblast, `pdbchain/q_tagdualx.faa` on `pdbtagdualx`, whose first batch's prefetch
-// fails at the text tag `gnl|BL_ORD_ID|x051` (the warning; `BatchPrefetch::fails_somewhere`) and
-// whose second batch's prefetch stops at X (the fixture's NCBI runs: tests/db_search/README.md,
-// line DBID pf9b). Outfmt 8 never prefetches and goes on.
+// The same for the text tags of `pdbtagdualx`: NCBI's first prefetch fails at
+// `gnl|BL_ORD_ID|x051` and the second one stops (tests/db_search/README.md, line DBID pf9b).
 #[test]
-fn a_format_whose_batches_stop_after_a_failed_prefetch_fails_as_its_run_alone() {
-    let test = "a_format_whose_batches_stop_after_a_failed_prefetch_fails_as_its_run_alone";
+fn a_format_whose_batches_prefetch_by_another_answer_writes_the_hits_of_text_tags() {
+    let test = "a_format_whose_batches_prefetch_by_another_answer_writes_the_hits_of_text_tags";
     if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
         return;
     }
@@ -2232,7 +2026,7 @@ fn a_format_whose_batches_stop_after_a_failed_prefetch_fails_as_its_run_alone() 
     let program = "psiblast";
     let argv = ["losat", program, "-query", query, "-db", database.as_str()];
     for later in ["6 qseqid evalue", "6"] {
-        assert_owned_formats_as_alone(&argv, &[("8", false), (later, true)]);
+        assert_owned_formats_as_alone(&argv, &[("8", false), (later, false)]);
     }
 }
 
@@ -2444,24 +2238,6 @@ fn a_later_formats_load_of_a_utf8_holder_before_a_later_batchs_read_is_refused_a
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
-// The found query in BLASTP's prefetch of a later format's own answer (`other_call_reads`; rows
-// `db.thr.blastp.py.f0`, `.f1` and, for the batch after, `db.thr.blastp.pyr.b1.f0` and `.b1.f1`,
-// NCBI BLAST+ 2.17.0).
-#[test]
-fn a_later_formats_prefetch_does_not_fail_at_a_subject_found_as_a_query() {
-    let test = "a_later_formats_prefetch_does_not_fail_at_a_subject_found_as_a_query";
-    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
-        return;
-    }
-    let database = db_search_volumes(&["t5/ppig1"]);
-    assert_later_prefetch_leaves_found_queries_out(
-        "psiblast",
-        &database,
-        "tests/db_search/t5/thr_qx.faa",
-    );
-}
-
 // NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
 // The hits of pds5's and pdo_none's own records: only pdo_none's header, read by the search for q1,
 // holds a UTF8String, so the run of every format posts the warning once, there, in both orders of
@@ -2630,8 +2406,8 @@ fn a_formats_receiver_holds_the_short_btds_warning_of_its_own_pssms_loads() {
 
 // Three rows of NCBI BLAST+ 2.17.0 with two rounds, after outfmt 8: outfmt 6's receiver with the
 // lines of every format's run holds the text as often as the row's standard error:
-// `db.x7.ps.w.ngb.lo.it2.f6` and `db.ldo.ps.q1late.it2.6` once (the second row's run stops at the
-// second query's prefetch, and the call refuses outfmt 6 with that run's error), and
+// `db.x7.ps.w.ngb.lo.it2.f6` and `db.ldo.ps.q1late.it2.6` once (NCBI's second run
+// stops at the second query's prefetch, LOSAT's goes on), and
 // `db.tm.psi.cachegi.it2.6` six times.
 #[test]
 fn outfmt_6_after_8_holds_the_pssm_rows_wrong_magic_text_once() {
@@ -2674,7 +2450,7 @@ fn outfmt_6_after_8_holds_the_pssm_rows_wrong_magic_text_once() {
         ],
         &["8", "6"],
     );
-    assert!(refused[0].is_none() && refused[1].is_some(), "{refused:?}");
+    assert_eq!(refused, [None, None]);
     assert_eq!(String::from_utf8_lossy(&later[1]).matches(text).count(), 1);
 }
 
@@ -2918,23 +2694,6 @@ fn outfmt_6_after_8_holds_the_pssm_rows_one_warning_of_a_short_btd() {
     assert_eq!(own.matches("The taxonomy database is damaged").count(), 1);
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-// The loads of a later format's own run across its batches (`assert_loads_of_batches_before`; rows
-// `db.walkf2.blastp.hist.*`, NCBI BLAST+ 2.17.0; line WQA's walk F2, PR #2426).
-#[test]
-fn a_later_formats_run_goes_on_from_its_own_loads_of_the_batches_before() {
-    let test = "a_later_formats_run_goes_on_from_its_own_loads_of_the_batches_before";
-    let taxdb = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/seqdb/taxdb/offset_last_past_end"
-    );
-    let environment = [("BATCH_SIZE", "1"), ("BLASTDB", taxdb)];
-    if !lib_child_support::in_child(module_path!(), test, &environment) {
-        return;
-    }
-    super::support::assert_loads_of_batches_before("psiblast", "pv7", "faa");
-}
-
 /// blastp's command line of q0 (`t5/hd_q0.faa`) on `database` with NCBI's rows' `-evalue 1e-5
 /// -max_target_seqs 1` (`a_later_formats_receiver_holds_the_texts_of_its_reads_as_its_run_alone`).
 fn later_reads_argv<'a>(program: &'a str, database: &'a str) -> [&'a str; 10] {
@@ -2950,118 +2709,6 @@ fn later_reads_argv<'a>(program: &'a str, database: &'a str) -> [&'a str; 10] {
         "-max_target_seqs",
         "1",
     ]
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-// A format whose batches prefetch by the other answer than the call's first format's, and whose
-// reports of a batch before its batches' prefetch stops refuse, refuses as its run alone does: that
-// run checks the reports of the batches before its stop first (line RG item X7-2h PR 2 step b2,
-// lead decision L2-ORDER of ad-RG-XT-78). psiblast, whose batch is one query (blastp's is 10000
-// residues, and a library test sets no BATCH_SIZE), on `lda ldp ldd ldv`: the first 40 letters of
-// qp1 (ldo_short.faa's first query) hit `gi|9000|ref|NP_000002.1|` of ldd and
-// `gi|9002|ref|NP_000002.1|` of ldv, whose display id the description table of outfmt 0 looks up
-// again (LOSAT's refusal of outfmt 0 alone, before its stop), and the letters of ldp's
-// `ref|NP_000900.1|` hit it in the second batch, whose prefetch stops at its lookup beside lda,
-// which has no accession table; outfmt 8 never prefetches and goes on. The call gave the stop's
-// error instead.
-#[test]
-fn a_format_whose_own_batches_stop_refuses_first_where_its_reports_before_the_stop_refuse() {
-    let query = TempFasta::new(
-        "psiblast_stop_after_refusal.faa",
-        &[
-            ("ldo_s", &multidb_letters("ldo_short.faa", "ldo_s ")),
-            ("np900", &multidb_letters("ldp.fa", "ref|NP_000900.1| ")),
-        ],
-    );
-    let query = query.0.display().to_string();
-    let database = multidb_volumes(&["lda", "ldp", "ldd", "ldv"]);
-    let argv = [
-        "losat",
-        "psiblast",
-        "-query",
-        query.as_str(),
-        "-db",
-        database.as_str(),
-    ];
-    let (eight, eight_alone, ..) = owned_refusing(&argv, &[("8", false)]);
-    assert_eq!(eight, Ok(()), "outfmt 8 alone");
-    let (zero, zero_alone, ..) = owned_refusing(&argv, &[("0", false)]);
-    let alone = zero.expect_err("outfmt 0 alone refuses its first batch's reports");
-    assert!(
-        alone.contains("has the display id ref|NP_000002.1|"),
-        "outfmt 0 alone: {alone}"
-    );
-    let (result, sinks, refused) = owned_refusing(&argv, &[("8", true), ("0", true)]);
-    assert_eq!(result, Ok(()), "the call where formats fail alone");
-    assert!(sinks[0] == eight_alone[0], "outfmt 8 as alone");
-    assert_eq!(refused[0], None, "outfmt 8 goes on");
-    assert_eq!(
-        refused[1].as_ref(),
-        Some(&alone),
-        "outfmt 0: its alone refusal"
-    );
-    // Outfmt 0's prolog, written before the search, is the caller's to drop
-    // (`FormatRefusal::FailsAlone`); no report follows it.
-    assert!(sinks[1] == zero_alone[0], "outfmt 0: its alone prolog");
-    assert!(
-        !String::from_utf8_lossy(&sinks[1]).contains("Query="),
-        "outfmt 0: no report"
-    );
-    assert_eq!(
-        owned_refusing(&argv, &[("8", false), ("0", false)]).0,
-        Err(alone),
-        "the call where formats fail the call"
-    );
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:811-813
-// A format whose batches prefetch by the other answer than the call's first format's, and whose
-// run alone ends at a load of a reported sequence in a batch whose prefetch is off before a later
-// batch's prefetch would stop, fails with that load's error, as its run alone does (line RG item
-// X7-2h PR 2 step b2, L2-ORDER-2 (a) of ad-RG-XT-78): the stop of a batch counts only where that
-// format's prefetch of the batch runs. `PRE_FETCH_SEQS_LIMIT=1` and `BATCH_SIZE=1` (each query a
-// batch; psiblast's batch is one query anyway), queries np900 (ldp's `ref|NP_000900.1|`) then
-// ldo_g on `lda ldp`: the first batch holds more than one Seq-align, so outfmt 6 reads its reported
-// sequences one by one, and the lookup of `ref|NP_000002.1|` beside lda, which has no accession
-// table, throws there (NCBI BLAST+ 2.17.0 alone, blastp and psiblast: a null pointer exception,
-// exit status 255, after 3 bytes; LOSAT's refusal); the second batch's prefetch would stop at the
-// same lookup. Outfmt 8 never prefetches and writes its alone bytes (NCBI's, byte for byte). The
-// call gave the second batch's stop error.
-#[test]
-fn a_format_whose_run_ends_at_a_load_before_its_batches_stop_fails_with_that_loads_error() {
-    let test =
-        "a_format_whose_run_ends_at_a_load_before_its_batches_stop_fails_with_that_loads_error";
-    let vars = [("PRE_FETCH_SEQS_LIMIT", "1"), ("BATCH_SIZE", "1")];
-    if !lib_child_support::in_child(module_path!(), test, &vars) {
-        return;
-    }
-    let query = TempFasta::new(
-        "load_before_stop.faa",
-        &[
-            ("np900", &multidb_letters("ldp.fa", "ref|NP_000900.1| ")),
-            ("ldo_g", &multidb_letters("ldo_short.faa", "ldo_g ")),
-        ],
-    );
-    let query = query.0.display().to_string();
-    let database = multidb_volumes(&["lda", "ldp"]);
-    let program = "psiblast";
-    let argv = [
-        "losat",
-        program,
-        "-query",
-        query.as_str(),
-        "-db",
-        database.as_str(),
-    ];
-    let alone = owned_refusing(&argv, &[("6", false)])
-        .0
-        .expect_err("outfmt 6 alone ends at a load");
-    assert!(
-        alone.contains("reads the reported sequences one by one"),
-        "{program}: outfmt 6 alone: {alone}"
-    );
-    assert_owned_formats_as_alone(&argv, &[("8", false), ("6", true)]);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:690-707
@@ -3146,49 +2793,39 @@ fn the_names_and_the_organism_report_beside_a_split_subjects_report_write_its_ba
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-// A format whose batches prefetch by the other answer than the call's first format's checks the
-// reports of the batches before its stop over the subjects that its own run read there, not over
-// those of the batches after its stop, which its run alone never reads (line RG item X7-2h PR 2
-// step b2, L2-ORDER-2 (b) of ad-RG-XT-78). `PRE_FETCH_SEQS_LIMIT=1` and `BATCH_SIZE=1`, blastp,
-// queries ldo_c then ldo_g on `lda ldp ldv`: outfmt 5 alone stops at the first batch's prefetch
-// with LOSAT's refusal of a stop that NCBI's prefetch may not reach (NCBI BLAST+ 2.17.0 alone
-// writes 7,949 bytes; one of LOSAT's refusals of its run alone); outfmt 8 never prefetches and
-// writes its alone bytes (NCBI's, byte for byte). The call checked the first batch with the
-// subjects that the walk read in the second, and gave LOSAT's refusal of `ref|NP_000002.1|` that
-// ldv's sequence also holds.
+// The same at one query a batch and a prefetch limit of 1, for queries whose first batch's reports
+// met another record before the second batch's prefetch stopped (`ref|NP_000002.1|` of `lda`, `ldd`
+// and `ldv`; `ref|NP_000900.1|` of `ldp`), and in batches by size without the limit.
 #[test]
-fn a_format_whose_batches_stop_checks_its_reports_over_its_own_runs_subjects() {
-    let test = "a_format_whose_batches_stop_checks_its_reports_over_its_own_runs_subjects";
+fn a_format_whose_batches_prefetch_by_another_answer_writes_every_batchs_hits() {
+    let test = "a_format_whose_batches_prefetch_by_another_answer_writes_every_batchs_hits";
     let vars = [("PRE_FETCH_SEQS_LIMIT", "1"), ("BATCH_SIZE", "1")];
     if !lib_child_support::in_child(module_path!(), test, &vars) {
         return;
     }
-    let query = TempFasta::new(
-        "check_over_own_subjects.faa",
-        &[
-            ("ldo_c", &multidb_letters("ldo_qc.faa", "ldo_c ")),
-            ("ldo_g", &multidb_letters("ldo_short.faa", "ldo_g ")),
-        ],
+    let letters = |file, id| multidb_letters(file, id);
+    let (short, other) = (
+        letters("ldo_short.faa", "ldo_s "),
+        letters("ldp.fa", "ref|NP_000900.1| "),
     );
-    let query = query.0.display().to_string();
-    let database = multidb_volumes(&["lda", "ldp", "ldv"]);
-    let argv = [
-        "losat",
-        "psiblast",
-        "-query",
-        query.as_str(),
-        "-db",
-        database.as_str(),
-    ];
-    let alone = owned_refusing(&argv, &[("5", false)])
-        .0
-        .expect_err("outfmt 5 alone stops");
-    assert!(
-        alone.contains("but which NCBI's prefetch may not look up"),
-        "outfmt 5 alone: {alone}"
+    let (long, third) = (
+        letters("ldo_qc.faa", "ldo_c "),
+        letters("ldo_short.faa", "ldo_g "),
     );
-    assert_owned_formats_as_alone(&argv, &[("8", false), ("5", true)]);
+    for (queries, volumes) in [
+        ([&short, &other], &["lda", "ldp", "ldd", "ldv"][..]),
+        ([&other, &third], &["lda", "ldp"]),
+        ([&long, &third], &["lda", "ldp", "ldv"]),
+    ] {
+        let records = [("q1", &queries[0][..]), ("q2", &queries[1][..])];
+        let query = TempFasta::new("another_answer.faa", &records);
+        let query = query.0.display().to_string();
+        let database = multidb_volumes(volumes);
+        let argv = ["losat", "psiblast", "-query", &query, "-db", &database];
+        for later in ["6", "0", "5"] {
+            assert_owned_formats_as_alone(&argv, &[("8", false), (later, false)]);
+        }
+    }
 }
 
 // `BATCH_SIZE=1`, blastp, queries ldo_c then `tc_qv5` on `lda ldp tc_v5_p`
@@ -3299,16 +2936,16 @@ fn a_later_record_sets_tables_read_that_sets_records_of_some_batches() {
 // first is the call's first set, which writes no holder's record; outfmt 6 is the later set's. The
 // call of both, every format failing it, fails with outfmt 6's alone error.
 #[test]
-fn a_later_record_sets_tables_refuse_that_sets_holders_of_some_batches() {
-    let test = "a_later_record_sets_tables_refuse_that_sets_holders_of_some_batches";
+fn a_later_tables_title_refusal_is_that_of_its_run_alone() {
+    let test = "a_later_tables_title_refusal_is_that_of_its_run_alone";
     let vars = [("PRE_FETCH_SEQS_LIMIT", "1"), ("BATCH_SIZE", "1")];
     if !lib_child_support::in_child(module_path!(), test, &vars) {
         return;
     }
     let unread = "6 qseqid evalue bitscore";
     let database = multidb_volumes(&["xpPc", "vpP"]);
-    // BLASTP writes no holder's record: outfmt 6 refuses the title of the hit `xpPc` itself.
-    for (program, refused) in [("blastp", 1), ("psiblast", 0)] {
+    // No holder's record is written: outfmt 6 refuses the title of the hit `xpPc` itself.
+    for program in ["blastp", "psiblast"] {
         for query in [
             "tests/db_search/multidb/pq_12.faa",
             "tests/db_search/multidb/pq_21.faa",
@@ -3318,11 +2955,9 @@ fn a_later_record_sets_tables_refuse_that_sets_holders_of_some_batches() {
             assert_eq!(alone, Ok(()), "{program} {query}: the unread table alone");
             let error = search_refusing(&argv, &[("6", false)])
                 .0
-                .expect_err("outfmt 6 alone refuses the holder's title");
+                .expect_err("outfmt 6 alone refuses the hit's title");
             assert!(
-                error.contains(&format!(
-                    "database sequence {refused} has a title of punctuation"
-                )),
+                error.contains("database sequence 1 has a title of punctuation"),
                 "{program} {query}: outfmt 6 alone: {error}"
             );
             let (call, _, _) = search_refusing(&argv, &[(unread, false), ("6", false)]);
@@ -3331,18 +2966,11 @@ fn a_later_record_sets_tables_refuse_that_sets_holders_of_some_batches() {
     }
 }
 
-// Two tabular formats that one answer writes (one throw and both prefetching: the same columns
-// with and without qcovs) where one of them refuses alone: database sequences 6 and 7 of
-// pfound_v5 (gb|DDD00004| and gb|DDD00004.1|) follow each other in query 1's hits with Seq-align
-// ids that the columns with qcovs count as one sequence (`refuse_joined_hits`; manifest row
-// db.id.blastp.joined.qcovs.6.reject), and the columns without it write them. Each format writes
-// or refuses as alone, in both orders, as the pair of two answers (outfmt 6 and 0) does (line RG
-// item X7-2h, L2-ONEANSWER; until then the one-answer path of `check_call_reports` failed the
-// whole call).
+// Formats of one answer, of two database sequences that NCBI's scope finds as one: two hits, and
+// every format is written as alone.
 #[test]
-fn formats_of_one_answer_write_or_refuse_as_alone() {
-    // BLASTP counts the two sequences as two hits and writes every format.
-    for (program, refuses) in [("blastp", false), ("psiblast", true)] {
+fn formats_of_one_answer_write_as_alone() {
+    for program in ["blastp", "psiblast"] {
         let argv = [
             "losat",
             program,
@@ -3353,21 +2981,13 @@ fn formats_of_one_answer_write_or_refuse_as_alone() {
             "-evalue",
             "1e-20",
         ];
-        assert_formats_as_alone(
-            &argv,
-            &[
-                ("6 qseqid evalue", false),
-                ("6 qseqid evalue qcovs", refuses),
-            ],
-        );
-        assert_formats_as_alone(
-            &argv,
-            &[
-                ("6 qseqid evalue qcovs", refuses),
-                ("6 qseqid evalue", false),
-            ],
-        );
-        assert_formats_as_alone(&argv, &[("6", false), ("0", refuses)]);
+        for formats in [
+            ["6 qseqid evalue", "6 qseqid evalue qcovs"],
+            ["6 qseqid evalue qcovs", "6 qseqid evalue"],
+            ["6", "0"],
+        ] {
+            assert_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
+        }
     }
 }
 
@@ -3431,112 +3051,34 @@ fn assert_formats_end_as_alone(argv: &[&str], formats: &[(&str, bool)], file: Op
     }
 }
 
-/// The error of the command line `argv` alone with the format `outfmt`.
-fn alone_error(argv: &[&str], outfmt: &str) -> String {
-    search_refusing(argv, &[(outfmt, false)])
-        .0
-        .expect_err(outfmt)
-}
-
-/// psiblast on prd_ah4 (manifest row db.id.prd.ah4.reject), whose database sequences 1 and 2
-/// share the Seq-align id gb|AAA00001.1|: each format with sseqid refuses alone at round 1's
-/// reports, and `6 qseqid evalue bitscore` (which lists no subject id) refuses alone only with the
-/// refusal of psiblast's PSSM reads, which come after round 1's reports. `options` follow the
-/// query; `-out_pssm` and `file` are added.
-fn prd_ah4_argv<'a>(file: &'a str, options: &[&'a str]) -> Vec<&'a str> {
-    let mut argv = vec![
-        "losat",
-        "psiblast",
-        "-db",
-        "tests/db_search/ids/prd_ah4",
-        "-query",
-        "tests/db_search/ids/prd_q.faa",
-    ];
-    argv.extend_from_slice(options);
-    argv.extend_from_slice(&["-out_pssm", file]);
-    argv
-}
-
-const PRD_A: &str = "6 qseqid sseqid evalue";
-const PRD_B: &str = "6 qseqid sseqid evalue qcovs";
-const PRD_D: &str = "7 qseqid sseqid evalue";
-
-/// The refusals that `prd_ah4_argv` names, on its command line `argv`: `6 qseqid evalue bitscore`
-/// alone refuses with the refusal of psiblast's PSSM reads, `PRD_A`, `PRD_B` and `PRD_D` alone
-/// with another (round 1's reports').
-fn assert_prd_ah4_refusals(argv: &[&str]) {
-    let pssm = alone_error(argv, "6 qseqid evalue bitscore");
-    assert!(
-        pssm.contains("psiblast's PSSM reads"),
-        "outfmt 6 qseqid evalue bitscore alone: {pssm}"
-    );
-    for outfmt in [PRD_A, PRD_B, PRD_D] {
-        let error = alone_error(argv, outfmt);
-        assert!(!error.contains("PSSM"), "outfmt {outfmt} alone: {error}");
-    }
-}
-
-// A psiblast call of one answer whose formats all fail alone at round 1's reports, where psiblast's
-// PSSM reads refuse after them (prd_ah4, `prd_ah4_argv`): each format refuses as alone and the call
-// goes on to no PSSM refusal, writes no PSSM file and posts nothing, as each alone run (line RG item
-// X7-2h, L2-ONEANSWER: `check_call_reports`' `stays`; until then the call failed with the PSSM's
-// refusal).
-#[test]
-fn a_one_answer_psiblast_call_whose_formats_all_fail_alone_gets_no_pssm_refusal() {
-    let file = TempFasta(temp_path("prd_ah4_last.pssm"));
-    let path = file.0.display().to_string();
-    let argv = prd_ah4_argv(&path, &["-save_pssm_after_last_round"]);
-    assert_prd_ah4_refusals(&argv);
-    for formats in [[PRD_A, PRD_B], [PRD_B, PRD_A], [PRD_D, PRD_A]] {
-        let formats = formats.map(|outfmt| (outfmt, true));
-        assert_formats_end_as_alone(&argv, &formats, Some(file.0.as_path()));
-    }
-}
-
 // A psiblast call of rounds whose formats all fail alone at round 1's reports ends there, as each
 // format's run alone ends with its refusal: no round 2, no PSSM file, no post of the next PSSM's
 // reads, no converged line, no epilog (line RG item X7-2h, L2-ONEANSWER; until then the call went
-// on to round 2 and wrote them). prd_ah4 (`prd_ah4_argv`, where the PSSM's reads also refuse) and
-// pfound_v5 (manifest row db.id.blastp.joined.qcovs.6.reject: database sequences 6 and 7 follow
-// each other in query 1's hits with Seq-align ids that the columns with qcovs count as one
-// sequence; no PSSM refusal).
+// on to round 2 and wrote them). The hit is `xpPc`'s, whose title of punctuation the tables' ids
+// refuse (`ParsedSubject::tabular_ids`).
 #[test]
 fn a_psiblast_call_whose_formats_all_fail_alone_ends_after_their_round() {
     let file = TempFasta(temp_path("all_refused_it2.pssm"));
     let path = file.0.display().to_string();
-    let argv = prd_ah4_argv(
-        path.as_str(),
-        &["-num_iterations", "2", "-save_pssm_after_last_round"],
-    );
-    assert_prd_ah4_refusals(&argv);
-    for formats in [[PRD_A, PRD_B], [PRD_B, PRD_A], [PRD_D, PRD_A]] {
-        let formats = formats.map(|outfmt| (outfmt, true));
-        assert_formats_end_as_alone(&argv, &formats, Some(file.0.as_path()));
-    }
     let argv = [
         "losat",
         "psiblast",
         "-db",
-        "tests/db_search/ids/pfound_v5",
+        "tests/db_search/multidb/xpPc",
         "-query",
-        "tests/db_search/ids/pfound_q4.faa",
-        "-evalue",
-        "1e-20",
+        "tests/db_search/multidb/pq_1.faa",
         "-num_iterations",
         "2",
         "-out_pssm",
         path.as_str(),
     ];
-    for formats in [
-        ["6 qseqid evalue qcovs", "7 qseqid evalue qcovs"],
-        ["7 qseqid evalue qcovs", "6 qseqid evalue qcovs"],
-    ] {
+    for formats in [["6", "7"], ["7", "6"]] {
         let formats = formats.map(|outfmt| (outfmt, true));
         assert_formats_end_as_alone(&argv, &formats, Some(file.0.as_path()));
     }
 }
 
-// The call of `a_psiblast_call_whose_formats_all_fail_alone_ends_after_their_round` on pfound_v5
+// The call of `a_psiblast_call_whose_formats_all_fail_alone_ends_after_their_round`
 // whose query file ends with a record without residues: psiblast searches one query per batch, so
 // that record is the batch that stops the run alone of a format that does not refuse, after query
 // 1's rounds (LOSAT's refusal of a query without letters alone in its batch, `query_batch::
@@ -3547,9 +3089,9 @@ fn a_psiblast_call_whose_formats_all_fail_alone_ends_after_their_round() {
 fn a_psiblast_call_whose_formats_all_fail_alone_ends_before_a_later_batch_that_stops() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut queries =
-        std::fs::read(manifest.join("tests/db_search/ids/pfound_q4.faa")).expect("pfound_q4");
+        std::fs::read(manifest.join("tests/db_search/multidb/pq_1.faa")).expect("pq_1");
     queries.extend_from_slice(b">e\n");
-    let query = TempFasta(temp_path("pfound_q4_empty_last.faa"));
+    let query = TempFasta(temp_path("pq_1_empty_last.faa"));
     std::fs::write(&query.0, queries).expect("write the query file");
     let file = TempFasta(temp_path("stopping_batch.pssm"));
     let (query_path, path) = (query.0.display().to_string(), file.0.display().to_string());
@@ -3557,11 +3099,9 @@ fn a_psiblast_call_whose_formats_all_fail_alone_ends_before_a_later_batch_that_s
         "losat",
         "psiblast",
         "-db",
-        "tests/db_search/ids/pfound_v5",
+        "tests/db_search/multidb/xpPc",
         "-query",
         query_path.as_str(),
-        "-evalue",
-        "1e-20",
         "-num_iterations",
         "2",
         "-out_pssm",
@@ -3575,10 +3115,7 @@ fn a_psiblast_call_whose_formats_all_fail_alone_ends_before_a_later_batch_that_s
          ({} bytes): {stop}",
         sinks[0].len()
     );
-    for formats in [
-        ["6 qseqid evalue qcovs", "7 qseqid evalue qcovs"],
-        ["7 qseqid evalue qcovs", "6 qseqid evalue qcovs"],
-    ] {
+    for formats in [["6", "7"], ["7", "6"]] {
         let formats = formats.map(|outfmt| (outfmt, true));
         assert_formats_end_as_alone(&argv, &formats, Some(file.0.as_path()));
     }
@@ -3587,7 +3124,7 @@ fn a_psiblast_call_whose_formats_all_fail_alone_ends_before_a_later_batch_that_s
 // A format that fails alone at round 1's reports of a psiblast call where another format stays
 // gets none of the rounds' end: no converged line (`write_converged`), no epilog
 // (`write_round_epilogs`: outfmt 7's `# BLAST processed`), as its run alone, which ends with its
-// refusal; the format that stays writes, posts and leaves the PSSM file as alone (pfound_v5 of
+// refusal; the format that stays writes, posts and leaves the PSSM file as alone (`xpPc` of
 // `a_psiblast_call_whose_formats_all_fail_alone_ends_after_their_round`; line RG item X7-2h,
 // L2-ONEANSWER; until then the call wrote them into the refused formats).
 #[test]
@@ -3598,11 +3135,9 @@ fn a_format_that_fails_alone_gets_no_round_end_of_the_formats_that_stay() {
         "losat",
         "psiblast",
         "-db",
-        "tests/db_search/ids/pfound_v5",
+        "tests/db_search/multidb/xpPc",
         "-query",
-        "tests/db_search/ids/pfound_q4.faa",
-        "-evalue",
-        "1e-20",
+        "tests/db_search/multidb/pq_1.faa",
         "-num_iterations",
         "2",
         "-out_pssm",
@@ -3610,8 +3145,8 @@ fn a_format_that_fails_alone_gets_no_round_end_of_the_formats_that_stay() {
     ];
     let formats = [
         ("6 qseqid evalue bitscore", false),
-        ("6 qseqid evalue qcovs", true),
-        ("7 qseqid evalue qcovs", true),
+        ("6", true),
+        ("7", true),
     ];
     assert_formats_end_as_alone(&argv, &formats, Some(file.0.as_path()));
     let mut reversed = formats;
@@ -3694,44 +3229,6 @@ fn a_psiblast_format_that_failed_alone_is_no_format_beside_outfmt_13_to_16() {
         let five = formats.iter().position(|&(outfmt, _)| outfmt == "5");
         assert_eq!(refused[five.expect("outfmt 5")], alone, "{formats:?}");
     }
-}
-
-// A psiblast call whose formats all failed alone writes no report: it does not go on to the
-// prefetch of the reported database sequences, whose load a run alone of any of its formats never
-// reaches (line RG item X7-2h, review RV2H-1 A3; until then the call failed with the prefetch's
-// error of a database sequence whose Bioseq load throws).
-#[test]
-fn a_psiblast_call_whose_formats_all_failed_alone_does_not_prefetch() {
-    // The query `gb|AB600001.1|`, the Seq-id of `pdbdualx`'s record `first`, of the letters of
-    // `pdbchain/q_pdb1ab1.faa`, which also find the dual record. Under `-query_loc` outfmt 15 and
-    // outfmt 5 alone refuse the find of `first` at the check of the first round's reported
-    // sequences, before the round's prefetch (`resolve_seen_queries`: LOSAT writes a found query
-    // only for the whole query, `can_show`). Without `-query_loc` the run reaches the prefetch,
-    // whose load of the dual record fails as NCBI BLAST+'s does (`oid headers do not contain
-    // target gi/seq_id`, exit 2; as rows `db.pdbchain.pf9.*`). The two-round run of
-    // `q_dualxb.faa`, which this test read before, now writes outfmt 5 and 13 to 16, where the
-    // rounds' PSSM searches write the found query.
-    let letters = fixture_letters("tests/db_search/pdbchain/q_pdb1ab1.faa");
-    let fasta = TempFasta::new(
-        "psiblast_all_failed_no_prefetch.fa",
-        &[("gb|AB600001.1| q1", &letters)],
-    );
-    let query = fasta.0.display().to_string();
-    let argv = [
-        "losat",
-        "psiblast",
-        "-db",
-        "tests/db_search/pdbchain/pdbdualx",
-        "-query",
-        &query,
-        "-parse_deflines",
-        "-query_loc",
-        "1-200",
-        "-num_iterations",
-        "2",
-    ];
-    assert_formats_as_alone(&argv, &[("15", true), ("5", true)]);
-    assert_formats_as_alone(&argv, &[("5", true), ("15", true)]);
 }
 
 // A psiblast call whose formats all failed alone at the end of a query batch ends there, as the

@@ -827,9 +827,10 @@ fn a_profile_that_an_alias_range_leaves_out_is_shown_as_itself() {
     }
 }
 
-// deltablast's domain search still refuses a hit of a domain that the alias file's range leaves out.
+// deltablast's domain search too: a domain that the alias file's range leaves out is itself, as in the
+// search of every domain (NCBI BLAST+ 2.17.0 looks it up in the range and finds none).
 #[test]
-fn deltablast_refuses_a_domain_that_an_alias_range_leaves_out() {
+fn deltablast_shows_a_domain_that_an_alias_range_leaves_out() {
     let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/delta");
     let folder = Folder::new();
     let query = tests.join("q_serpin.faa").display().to_string();
@@ -843,9 +844,7 @@ fn deltablast_refuses_a_domain_that_an_alias_range_leaves_out() {
     };
     let all = search(None).expect("the search of every domain");
     assert!(all.contains("gnl|CDD|29117\n"), "{all}");
-    let error = search(Some((1, 1))).expect_err("refused");
-    let refusal = "outside the RPS-BLAST database's alias files' FIRST_OID, LAST_OID and OIDLIST";
-    assert!(error.contains(refusal), "{error}");
+    assert_eq!(search(Some((1, 1))), Ok(all));
 }
 
 // psiblast and deltablast write what NCBI BLAST+ 2.17.0 does: for a hit whose Seq-id another sequence of

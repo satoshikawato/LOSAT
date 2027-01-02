@@ -351,18 +351,18 @@ fn a_tab_in_an_id_or_a_title_moves_no_value() {
     }
 }
 
-/// In PSI-BLAST, a database sequence that has the generated id of the query is shown as the query:
-/// every id of it is then the first word of the query's title, which may hold a tab. BLASTP shows
-/// it as itself (PD-LOSAT-NCBI-DEFECTS #2709), as NCBI BLAST+ 2.17.0 does where the sequence has
-/// another id (`lcl|Zuery_1` in a copy of the database, 2027-01-02: that id in both fields).
+/// A database sequence that has the generated id of the query is shown as itself
+/// (PD-LOSAT-NCBI-DEFECTS #2709), not as the query, whose title's first word holds a tab: NCBI
+/// BLAST+ 2.17.0 writes the sequence's id where it has another one (`lcl|Zuery_1` in a copy of the
+/// database, 2027-01-02: that id in both fields).
 #[test]
-fn a_tab_of_a_query_shown_as_the_subject_moves_no_value() {
+fn a_tab_of_a_query_of_the_subjects_id_moves_no_value() {
     let bytes = std::fs::read("tests/db_search/of1/qid_q1.fa").unwrap();
     let read = read_fasta(Program::Blastp, Role::Query, &bytes).unwrap();
     let query = [FastaRecord::new("Query_1", b"q\tr one", read[0].seq())];
     let inputs = Inputs::database(&query, "tests/db_search/of1/qid");
     for (program, shown) in [
-        (Program::Psiblast, &b"q\tr"[..]),
+        (Program::Psiblast, &b"Query_1"[..]),
         (Program::Blastp, &b"Query_1"[..]),
     ] {
         let search = validate(program, &[]).unwrap();

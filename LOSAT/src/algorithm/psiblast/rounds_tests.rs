@@ -186,12 +186,16 @@ fn a_later_round_knows_a_copy_of_a_record_and_no_other_sequence_of_its_id() {
         first_round.insert(ordinal, Some(subject(ordinal)));
     }
     let mut records = EarlierRecords::new(&db, first_round.parsed(), "PSIBLAST").unwrap();
-    let mut record = |ordinal: u32| records.record_of(ordinal, &subject(ordinal)).unwrap();
-    assert_eq!(record(4), 4);
-    assert_eq!(record(second + 4), 4, "a copy read first in this round");
-    assert_eq!(record(second + 7), 7);
-    assert_eq!(record(8), 8, "another sequence whose id matches 7's");
-    assert_eq!(record(second + 8), 8, "its copy in the same round");
+    // `own`: the first of the record's copies that this round read.
+    let mut record = |own: u32, copy: u32| records.record_of(own, &subject(copy)).unwrap();
+    assert_eq!(record(4, 4), 4);
+    assert_eq!(
+        record(second + 7, second + 7),
+        7,
+        "a copy read first in this round"
+    );
+    assert_eq!(record(8, 8), 8, "another sequence whose id matches 7's");
+    assert_eq!(record(8, second + 8), 8, "its copy in the same round");
     let converges = |second_round: [u32; 2]| {
         let mut state = IterationState::new(0);
         state.advance(first_round.clone());

@@ -1093,7 +1093,7 @@ fn a_phi_pssm_reads_the_first_occurrences_subjects_alone() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
 // Line DBID hlb-b3-db fix round 1 (review B1): where the batch reads one by one with `taxdb.bti` on
 // the search path, the loads of PHI-BLAST's round-1 PSSM are its reads, of the first pattern
-// occurrence's included subjects in their order (`QueryLoads::ranks`, made from
+// occurrence's included subjects in their order (`PssmReads::loads`, made from
 // `PhiCall::pssm_input`), whatever the merged hit list that the reports show after the formatter's
 // cut: with occurrence 1 shorter than that list LOSAT stopped with an internal error, and where the
 // lengths agreed (`-max_target_seqs 1`) it loaded the merged list's subject (rows
@@ -1152,7 +1152,7 @@ fn a_phi_pssm_loads_the_first_occurrences_reads_in_their_order() {
             )
             .map_err(|error| error.to_string())?;
         let texts = titles
-            .pssm_load_texts(&db, &reads, None, 0)
+            .pssm_load_texts(&db, &reads, 0)
             .map_err(|error| error.to_string())?;
         Ok(texts.into_iter().map(|(rank, _)| rank).collect())
     };

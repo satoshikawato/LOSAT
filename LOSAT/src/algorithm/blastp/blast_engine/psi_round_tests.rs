@@ -443,23 +443,20 @@ fn the_pssm_borrows_a_stored_subjects_residues() {
     let keys = SubjectKeys {
         listed_ordinals: None,
         parsed: &[],
-        records: &[],
         reads: &reads,
-        held: None,
-        found: FoundReads::Keys,
     };
     let subjects = [EncodedProtein {
         aa_seq: vec![0, 1, 2, 3, 0],
         aa_len: 3,
     }];
     let listed = ShownSubjects::Listed(&subjects);
-    let letters = keys.letters(listed, 0, 0).unwrap().unwrap();
+    let letters = keys.letters(listed, 0).unwrap().unwrap();
     assert!(matches!(letters, Cow::Borrowed(_)));
     assert_eq!(&*letters, &[1, 2, 3]);
     assert_eq!(letters.as_ptr(), subjects[0].aa_seq[1..].as_ptr());
     let records = [FastaRecord::new("s1", b"record", b"ACD")];
     let letters = keys
-        .letters(ShownSubjects::Records(&records), 0, 0)
+        .letters(ShownSubjects::Records(&records), 0)
         .unwrap()
         .unwrap();
     assert!(matches!(letters, Cow::Owned(_)));
@@ -895,10 +892,8 @@ fn an_xml2_format_of_a_line_apart_where_a_line_holds_a_report_fails_as_losats_re
 
 /// The reads of the next PSSM of two included subjects without parsed Seq-ids (ranks 0 and 1 of
 /// `prot_v4`) as `PssmMaking::archive_reads` makes them (the producer of
-/// `RoundOutcome::archive_keys`), whose reads another sequence holds as `held` says (`None`: none).
-fn pssm_archive_keys(
-    held: Option<&super::super::database::PssmHeld>,
-) -> Vec<crate::algorithm::blastp::blast_engine::archive_reads::ReadKeys> {
+/// `RoundOutcome::archive_keys`): each is of the subject itself.
+fn pssm_archive_keys() -> Vec<crate::algorithm::blastp::blast_engine::archive_reads::ReadKeys> {
     use crate::algorithm::psiblast::pssm::{PssmAlignment, PssmAncillary, PssmSeqAligns};
     let args = match crate::cli::try_parse_from(["losat", "psiblast", "-db", "d"])
         .expect("argv")
@@ -953,10 +948,7 @@ fn pssm_archive_keys(
     let keys = SubjectKeys {
         listed_ordinals: Some((&ordinals, crate::seqdb::OidMap::unrestricted())),
         parsed: &parsed,
-        records: &[],
         reads: &reads,
-        held,
-        found: FoundReads::Keys,
     };
     making.archive_reads(&args, &next, Some(&database), keys)
 }
@@ -1013,9 +1005,9 @@ fn archives_stopped(
 #[test]
 fn an_archive_stops_where_its_own_run_makes_another_pssm() {
     use crate::algorithm::blastp::blast_engine::archive_reads::ArchiveReads;
-    let rank_1 = super::super::database::PssmHeld::from([((0, 1), None)]);
-    let own = pssm_archive_keys(None);
-    let held = pssm_archive_keys(Some(&rank_1));
+    let own = pssm_archive_keys();
+    let mut held = pssm_archive_keys();
+    held[1].held = true;
     assert!(own.iter().all(|read| !read.held));
     assert!(held[1].held && !held[0].held);
     let none = Vec::<usize>::new();

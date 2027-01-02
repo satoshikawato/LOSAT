@@ -29,6 +29,7 @@ use super::queries::{render_queries, RenderError, Rendered, Text};
 use super::request::{Queries, Request, Subject};
 use super::Stop as RequestStop;
 use crate::blastinput::app::Program;
+use crate::blastinput::fasta_reader::believed::StrategySubjects;
 use crate::cli::{Commands, NativeError};
 use crate::ncbi_exception::NcbiException;
 use crate::report::archive::options::{Param, ParamValue, RemoteOptions};
@@ -717,6 +718,10 @@ pub(crate) struct ImportRun {
     /// The strategy's subject Bioseqs as FASTA text (`queries::render_subjects`), read in place
     /// of `-subject` and named in no report (`User specified sequence set.`).
     pub(crate) subjects: Option<std::sync::Arc<StrategyText>>,
+    /// The ids of these subjects, which their reader takes beside the text (`subject_source`);
+    /// none where it reads the text as any `-subject` file: each subject's one id is the
+    /// `Subject_N` that the reader gives it, and the run has no `-parse_deflines`.
+    pub(crate) subject_ids: Option<std::sync::Arc<StrategySubjects>>,
     /// The strategy's subject Bioseqs as read, for the archive's request
     /// (`archive::ArchiveRequest::subjects`), where the run may write one (`import_into`).
     pub(crate) subject_bioseqs: Option<std::sync::Arc<Vec<Value>>>,
@@ -765,24 +770,50 @@ impl ImportRun {
         inputs.application = import.map(|run| run.app.ncbi_name());
     }
 
-    /// Whether the ids of the run's `-subject` records are read: those of a strategy's subjects
-    /// (`import`) always, as NCBI searches each Bioseq under its own; a file's with
-    /// `-parse_deflines` (`parse_deflines`, which alone decides how the queries are read).
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:354-367
+    /// Whether `-subject` records of the run have ids of their own: with `-parse_deflines`
+    /// (`parse_deflines`, which alone decides how the queries are read), or where a subject Bioseq
+    /// of the strategy (`import`) has another id than the reader's, as NCBI searches each Bioseq
+    /// under its own.
     pub(crate) fn subject_ids_read(import: Option<&ImportRun>, parse_deflines: bool) -> bool {
-        parse_deflines || import.is_some_and(|run| run.subjects.is_some())
+        parse_deflines || import.is_some_and(|run| run.subject_ids.is_some())
     }
 
-    /// The reader `config` of the run's `-subject` records (`subject_ids_read`).
-    pub(crate) fn subject_reader(
+    /// Whether a mask goes to the rows of every sequence whose Seq-id matches its own
+    /// (`seqid::relation::row_matches`), as in NCBI BLAST+: not where the queries have the ids
+    /// `Query_N` of the reader (no `-parse_deflines`) and the subjects are a strategy's with ids of
+    /// their own (`subject_ids_read`), of which one may be `Query_N` too
+    /// (`PD-LOSAT-NCBI-DEFECTS.d/2767.md`).
+    pub(crate) fn rows_match_by_id(subject_ids_read: bool, parse_deflines: bool) -> bool {
+        parse_deflines || !subject_ids_read
+    }
+
+    /// The reader `config` of the run's `-subject` records: without the ids of their lines for a
+    /// strategy's (`import`), whose ids come beside the text (`subject_source`), else with
+    /// `-parse_deflines` or without it (`parse_deflines`).
+    pub(crate) fn subject_config(
         import: Option<&ImportRun>,
         parse_deflines: bool,
         config: crate::blastinput::fasta_reader::ReaderConfig,
     ) -> crate::blastinput::fasta_reader::ReaderConfig {
-        if import.is_some_and(|run| run.subjects.is_some()) {
-            config.with_strategy_subjects(parse_deflines)
-        } else {
-            config.with_parse_deflines(parse_deflines)
-        }
+        let of_strategy = import.is_some_and(|run| run.subjects.is_some());
+        config.with_parse_deflines(parse_deflines && !of_strategy)
+    }
+
+    /// The source of the run's `-subject` records, which `open` opens with the reader that it gets
+    /// (`config` as `subject_config` makes it); a strategy's records get their ids
+    /// (`subject_ids`). The one place where a run opens its subjects.
+    pub(crate) fn subject_source<R: std::io::Read>(
+        import: Option<&ImportRun>,
+        parse_deflines: bool,
+        config: crate::blastinput::fasta_reader::ReaderConfig,
+        open: impl FnOnce(
+            crate::blastinput::fasta_reader::ReaderConfig,
+        ) -> crate::blastinput::fasta_reader::FastaInputSource<R>,
+    ) -> crate::blastinput::fasta_reader::FastaInputSource<R> {
+        let mut source = open(Self::subject_config(import, parse_deflines, config));
+        source.set_strategy_subjects(import.and_then(|run| run.subject_ids.clone()));
+        source
     }
 
     /// The query range of a search of the import `import` and the argument `query_loc`
@@ -1003,17 +1034,18 @@ pub(crate) fn start(
 }
 
 impl Start {
-    /// The run state of the import: the subjects rendered for the run's `-subject` reader, the
-    /// strategy's query range unless the command line gives `-query_loc` (`query_loc`), the queries
-    /// moved in (no copy), and the warnings of the options for the strategy's program and task; with
-    /// `archive`, the subject Bioseqs too (moved).
+    /// The run state of the import: the subjects rendered for a reader with or without
+    /// `-parse_deflines` and their ids, the strategy's query range unless the command line gives
+    /// `-query_loc` (`query_loc`), the queries moved in (no copy), and the warnings of the options
+    /// for the strategy's program and task; with `archive`, the subject Bioseqs too (moved).
     pub(crate) fn run(
         &mut self,
+        parse_deflines: bool,
         query_loc: Option<&std::ffi::OsStr>,
         archive: bool,
         program: &str,
     ) -> Result<ImportRun> {
-        let mut subject_bioseqs = None;
+        let (mut subject_bioseqs, mut subject_ids) = (None, None);
         // The subjects' molecule is that of the strategy's program, as its database's
         // (`StrategyReads::database_type`).
         let protein = !self.imported.program().subject_is_nucleotide();
@@ -1023,12 +1055,14 @@ impl Start {
                     .iter()
                     .map(|bioseq| V::new(named::BIOSEQ, bioseq))
                     .collect();
-                let text = super::queries::render_subjects(
+                let (text, ids) = super::queries::render_subjects(
                     &values,
                     protein,
+                    parse_deflines,
                     strategy_text(self.imported.to_files, "subject")?,
                 )
                 .map_err(|error| render_error(error, program))?;
+                subject_ids = ids.map(std::sync::Arc::new);
                 subject_bioseqs = archive.then(|| std::sync::Arc::new(std::mem::take(bioseqs)));
                 Some(std::sync::Arc::new(StrategyText::new(text)))
             }
@@ -1043,6 +1077,7 @@ impl Start {
                 .take()
                 .map(|text| std::sync::Arc::new(StrategyText::new(text))),
             subjects,
+            subject_ids,
             subject_bioseqs,
             warnings: self.imported.warnings.clone(),
             option_warnings: ignored_option_warnings(
@@ -2085,6 +2120,7 @@ fn import_into<T: StrategyArgs>(start: &mut Start, mut kept: Kept) -> Result<Com
     let program = app.name();
     let mut out = T::defaults()?;
     let path = kept.path.clone();
+    let parse_deflines = kept.parse_deflines;
     let query_loc = kept.query_loc.clone();
     let database = kept.database.take();
     let mb_index = std::mem::replace(&mut kept.mb_index, MbIndexRequest::None);
@@ -2096,7 +2132,7 @@ fn import_into<T: StrategyArgs>(start: &mut Start, mut kept: Kept) -> Result<Com
         ))
         .is_ok_and(|choice| choice.number == crate::blastinput::app::output_format::ARCHIVE_FORMAT);
     out.keep(kept)?;
-    let mut run = start.run(query_loc.as_deref(), archive, program)?;
+    let mut run = start.run(parse_deflines, query_loc.as_deref(), archive, program)?;
     let fields = out.fields();
     *fields.import_search_strategy = Some(path);
     // `CBlastDatabaseArgs` of the command line when it gives the database or the subjects, else

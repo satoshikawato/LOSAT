@@ -507,26 +507,6 @@ pub struct DeltaOptions {
 }
 
 impl BlastpArgs {
-    /// Whether the ids of the `-subject` records are read (`ImportRun::subject_ids_read`).
-    pub(crate) fn subject_ids_read(&self) -> bool {
-        crate::report::archive::read::import::ImportRun::subject_ids_read(
-            self.import.as_ref(),
-            self.parse_deflines,
-        )
-    }
-
-    /// The reader `config` of the `-subject` records (`ImportRun::subject_reader`).
-    pub(crate) fn subject_reader(
-        &self,
-        config: crate::blastinput::fasta_reader::ReaderConfig,
-    ) -> crate::blastinput::fasta_reader::ReaderConfig {
-        crate::report::archive::read::import::ImportRun::subject_reader(
-            self.import.as_ref(),
-            self.parse_deflines,
-            config,
-        )
-    }
-
     /// The `-db` value as NCBI keeps it (white space at its ends removed), `None` for a
     /// search of `-subject`.
     ///
@@ -720,7 +700,7 @@ pub struct ResolvedBlastpArgs {
     pub subject: PathBuf,
     /// `-parse_deflines`, for the reports of the `-subject` records whose ids it read.
     pub parse_deflines: bool,
-    /// Whether the ids of the `-subject` records are read (`BlastpArgs::subject_ids_read`).
+    /// Whether the ids of the `-subject` records are read (`ImportRun::subject_ids_read`).
     pub(crate) subject_ids_read: bool,
     /// `-show_gis`, for the same reports.
     pub show_gis: bool,
@@ -940,6 +920,14 @@ pub struct ResolvedBlastpArgs {
 }
 
 impl ResolvedBlastpArgs {
+    /// `ImportRun::rows_match_by_id` of the run.
+    pub(crate) fn rows_match_by_id(&self) -> bool {
+        crate::report::archive::read::import::ImportRun::rows_match_by_id(
+            self.subject_ids_read,
+            self.parse_deflines,
+        )
+    }
+
     /// Program name for LOSAT's refusal messages, the program the user ran: `"DELTABLAST"` in
     /// `deltablast`'s domain search (`RpsSearch::domain_search`, an rpsblast call) and in the
     /// domain sections of `-show_domain_hits`, which report its arguments
@@ -1824,7 +1812,10 @@ impl BlastpArgs {
             query: self.query.clone(),
             subject: self.subject.clone().unwrap_or_default(),
             parse_deflines: self.parse_deflines,
-            subject_ids_read: self.subject_ids_read(),
+            subject_ids_read: crate::report::archive::read::import::ImportRun::subject_ids_read(
+                self.import.as_ref(),
+                self.parse_deflines,
+            ),
             show_gis: self.show_gis,
             html,
             is_html: self.html,

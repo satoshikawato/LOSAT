@@ -52,6 +52,8 @@ pub(super) struct AnchoredSequences<'a> {
     pub(super) show_gis: bool,
     pub(super) query_masks: Option<&'a [Vec<(i32, i32)>]>,
     pub(super) subject_masks: HashMap<(u32, u32), Vec<(i32, i32)>>,
+    /// `ResolvedBlastpArgs::rows_match_by_id` of the run.
+    pub(super) rows_match_by_id: bool,
 }
 
 /// Appends the masks `masks` as positions.
@@ -64,6 +66,10 @@ fn push_masks(masks: &[(i32, i32)], out: &mut Vec<Mask>) {
 }
 
 impl ReportSequences for AnchoredSequences<'_> {
+    fn rows_match_by_id(&self) -> bool {
+        self.rows_match_by_id
+    }
+
     /// A `-subject` record read with `-parse_deflines` that is the query's record, or for which
     /// the scope of the query finds the query's own Bioseq (`subject_is_query_record`, line RG-XT
     /// item X7-6), or a database sequence for which it finds the query's own Bioseq

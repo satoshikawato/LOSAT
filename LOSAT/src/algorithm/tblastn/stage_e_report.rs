@@ -46,6 +46,8 @@ pub(super) enum ShownSubjects<'a> {
         /// The archive's listing of the records (`db_subject::archive_listed`), made once by the
         /// run before its search.
         listing: &'a crate::report::db_subject::ArchiveListing,
+        /// `ImportRun::rows_match_by_id` of the run.
+        rows_match_by_id: bool,
     },
     /// `-db`: the `-db` value (outfmt 7's `# Database:` line), the database's `Database:`
     /// lines (outfmt 0) and the reported sequences by rank (their tabular ids).
@@ -66,6 +68,16 @@ pub(super) enum ShownSubjects<'a> {
 }
 
 impl ShownSubjects<'_> {
+    /// Whether a mask of a query goes to the rows of a subject of a matching Seq-id too.
+    pub(super) fn rows_match_by_id(&self) -> bool {
+        match self {
+            Self::Fasta {
+                rows_match_by_id, ..
+            } => *rows_match_by_id,
+            Self::Database { .. } => true,
+        }
+    }
+
     /// The name in the pairwise report (`report::pairwise::subject_set_definition`: an imported
     /// strategy's subjects, an empty tag, name no input).
     pub(super) fn pairwise_name(&self) -> Vec<u8> {
@@ -2048,6 +2060,7 @@ fn pairwise_hits(
             // Whether the rows' Seq-ids match (`seqid::relation::row_matches`): a query mask that
             // misses the query's row then goes through the subject's (`query_row_masks`).
             let pair = !report_masks.is_empty()
+                && shown.rows_match_by_id()
                 && crate::seqid::relation::row_matches(
                     query_records[q_idx].seq_id(),
                     shown.seq_id(oid, subject_records),

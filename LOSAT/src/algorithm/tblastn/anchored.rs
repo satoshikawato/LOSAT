@@ -51,6 +51,10 @@ pub(super) struct AnchoredSequences<'a> {
 }
 
 impl ReportSequences for AnchoredSequences<'_> {
+    fn rows_match_by_id(&self) -> bool {
+        self.shown.rows_match_by_id()
+    }
+
     /// A database sequence for which the scope of the query finds the query's own Bioseq
     /// (`AnchoredFinds::is_query`, line RG item X7-3); a `-subject` record never is.
     fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool {

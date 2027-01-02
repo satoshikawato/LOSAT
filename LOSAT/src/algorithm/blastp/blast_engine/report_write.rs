@@ -304,7 +304,7 @@ impl RowMasks<'_> {
 
     /// Lowers the masks `queries` and `subjects` of `rows` (`set_row_masks`), through the other row
     /// of a pair whose rows' Seq-ids match (the query's record and the subject's Seq-align id,
-    /// `seqid::relation::RowPairs`).
+    /// `seqid::relation::RowPairs`; `ResolvedBlastpArgs::rows_match_by_id`).
     fn lower(
         &self,
         rows: &mut [PairwiseHit],
@@ -312,11 +312,14 @@ impl RowMasks<'_> {
         subjects: [&SubjectRowMasks; 2],
         html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
     ) {
-        let pairs = crate::seqid::relation::RowPairs::of(
-            rows.iter().map(|row| (row.hit.q_idx, row.hit.s_idx)),
-            |q_idx| self.query_records[q_idx as usize].seq_id(),
-            |s_idx| self.names.seq_id(s_idx as usize),
-        );
+        let pairs = match self.args.rows_match_by_id() {
+            true => crate::seqid::relation::RowPairs::of(
+                rows.iter().map(|row| (row.hit.q_idx, row.hit.s_idx)),
+                |q_idx| self.query_records[q_idx as usize].seq_id(),
+                |s_idx| self.names.seq_id(s_idx as usize),
+            ),
+            false => Default::default(),
+        };
         set_row_masks(rows, queries, subjects, &pairs, html_masks);
     }
 
@@ -2076,6 +2079,7 @@ pub(super) fn write_pairwise(
                     } else {
                         db_subject_masks.clone().unwrap_or_default()
                     },
+                    rows_match_by_id: args.rows_match_by_id(),
                 }
             });
         // Under `-html` the rows' masks of each HSP (`HtmlRowMasks`, the spans of outfmt 0).
@@ -2235,6 +2239,7 @@ fn write_phi_window(
         show_gis: args.show_gis,
         query_masks: phi_query_masks.as_deref(),
         subject_masks: Default::default(),
+        rows_match_by_id: args.rows_match_by_id(),
     };
     use crate::report::pairwise::psiblast_round::phi_round;
     for q_idx in window {

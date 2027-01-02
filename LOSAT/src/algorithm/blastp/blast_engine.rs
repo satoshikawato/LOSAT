@@ -5339,12 +5339,12 @@ fn read_cli_subjects(
     // there (`read_subjects_held`). Records without residues (and intervals without letters) are
     // read without a message and reported when the formatter sets up the subjects
     // (`make_formatter`).
-    let mut subject_source = FastaInputSource::from_file(
-        subject_file,
-        args.subject_reader(
-            ReaderConfig::subject(args.app.name(), true, settings.data_loaders)
-                .with_record_files(files),
-        ),
+    let mut subject_source = crate::report::archive::read::import::ImportRun::subject_source(
+        args.import.as_ref(),
+        args.parse_deflines,
+        ReaderConfig::subject(args.app.name(), true, settings.data_loaders)
+            .with_record_files(files),
+        |config| FastaInputSource::from_file(subject_file, config),
     );
     subject_source.set_id_scope(args.id_scope.clone());
     // Diagnostic (LOSAT_TIMING): the subject FASTA, read and coded, for the common line

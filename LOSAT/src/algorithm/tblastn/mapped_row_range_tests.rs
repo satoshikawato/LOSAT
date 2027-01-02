@@ -160,6 +160,7 @@ pub(super) fn run_report(
                 path: Path::new("subject.fna"),
                 parsed: &[],
                 seen: Default::default(),
+                rows_match_by_id: true,
                 listing: crate::report::db_subject::ArchiveListing::own(),
             }),
             SubjectSetNumbers::default(),

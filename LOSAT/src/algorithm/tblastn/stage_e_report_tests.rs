@@ -205,6 +205,7 @@ fn initial_tabular_oracle_bytes() {
                 path: subject_path,
                 parsed: &[],
                 seen: Default::default(),
+                rows_match_by_id: true,
                 listing: crate::report::db_subject::ArchiveListing::own(),
             },
             SubjectSetNumbers::default(),

@@ -420,14 +420,14 @@ pub fn register_inputs<'a>(
     let subject_error = |error| crate::run::input_error(&command, false, error);
     let query_error = |error| crate::run::input_error(&command, true, error);
     let parse_deflines = losat::web_adapter::parse_deflines_of(&command);
-    let config =
-        |role| reader_config(program, role, data_loaders).with_parse_deflines(parse_deflines);
     // Where the subject's refusal or error ends the call, the query is scanned all the same: the
     // host's failure to give it goes before them.
-    let query_given = || query.whole(scan::scan_ncbi(query, config(ROLE_QUERY)).map(|_| ()));
     let together = reading();
+    // The scan reads each input with the reader of the run.
+    let (query_config, subject_config) = (together.query_config(), together.subject_config());
+    let query_given = || query.whole(scan::scan_ncbi(query, query_config).map(|_| ()));
     // The subject of a database is empty and is not checked: the run reads the database.
-    let read = scan::read_scanned(subject, config(ROLE_SUBJECT), Vec::new(), |input| {
+    let read = scan::read_scanned(subject, subject_config, Vec::new(), |input| {
         together.subject(input)
     })?;
     let (subject_scan, subjects) = match read {
@@ -446,7 +446,7 @@ pub fn register_inputs<'a>(
             return Err(subject_error(before.err().map_or(message, text)));
         }
     };
-    let read = scan::read_scanned(query, config(ROLE_QUERY), Vec::new(), |input| {
+    let read = scan::read_scanned(query, query_config, Vec::new(), |input| {
         together.query(input)
     })?;
     let (query_scan, queries) = match read {

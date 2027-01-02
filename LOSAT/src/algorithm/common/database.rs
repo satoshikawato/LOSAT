@@ -2174,11 +2174,13 @@ pub(crate) fn report_sum_refusal(
 // error of the setup, "The average subject length is too short", probe p5_pr_sum2#6 of line RG
 // D1a-3) never reaches the documents' sums. The documents' refusals are LOSAT's report writers'
 // (`StructuredXml::start` of `report::blast_xml::writer` and `report::blast_xml2::writer`), made
-// before the first byte of the document (the XML2 and JSON documents' start included, which NCBI
-// writes before the search: BLASTX holds it, `blastx::blast_xml::HeldOutput`).
+// before the document's first report. The start of an XML2 or JSON document, which NCBI writes into
+// its stream's buffer before the search, is not written then (`blastn::blast_xml::StartFirst`),
+// but where a warning before flushed it, and in BLASTX on standard output also a read of the query
+// from standard input or a terminal (`blastx::blast_xml::refuses_report`).
 /// LOSAT's refusal of the database counts of the report of `outfmt` that NCBI's sums overflow
-/// (`report_sum_refusal`): its own type, so that a run that holds its document drops it
-/// (`blastx::blast_xml::drops_held_document`) and the refusal follows no byte.
+/// (`report_sum_refusal`): its own type, which BLASTX's documents tell from the errors after which
+/// their start stands (`blastx::blast_xml::refuses_report`).
 #[derive(Debug)]
 pub(crate) struct ReportSumRefusal(String);
 
@@ -6280,8 +6282,7 @@ pub(crate) fn refuse_reported_ids_of_queries<R: Fn() -> Vec<std::ops::Range<usiz
 /// LOSAT's refusal of a reported database sequence with parsed Seq-ids (`parsed_refusal`,
 /// `refuse_joined_hits`), or of `-subject` records with parsed Seq-ids that NCBI's scope takes
 /// for one (`parsed_records_refusal`). BLASTX finds one only when it reports a
-/// batch, after the start of its document: a run that holds its XML, XML2 or JSON document
-/// drops it on this error (`ReportedSubjects::for_batch`).
+/// batch (`ReportedSubjects::for_batch`), after the reports of the batches before.
 #[derive(Debug)]
 pub(crate) struct ParsedRefusal {
     text: String,
@@ -10932,10 +10933,9 @@ impl TaxdbRun {
 }
 
 /// LOSAT's refusal of a taxonomy database record (`read_reported_taxonomy`): a name NCBI reads
-/// past its mapping of `taxdb.btd`, or a record of an empty one (NCBI faults). A run that
-/// holds its XML2 or JSON document drops it on this error and no other (BLASTX,
-/// `XmlRefusal::of_taxonomy`); the other errors of the lookups (a read error of a file) are not
-/// refusals, and the held document is written as NCBI writes what it has.
+/// past its mapping of `taxdb.btd`, or a record of an empty one (NCBI faults). It is a refusal of
+/// the batch's reports, after those of the batches before (BLASTX, `XmlRefusal::of_taxonomy`); the
+/// other errors of the lookups (a read error of a file) are not refusals.
 #[derive(Debug)]
 pub(crate) struct TaxonomyRefusal {
     text: String,
@@ -10961,11 +10961,11 @@ impl TaxonomyRefusal {
 
     /// Whether `error` is the refusal of a lookup where NCBI crashes
     /// ([`TaxonomyRefusal::ncbi_crashes`]), which fails the query batch whose loads make it after
-    /// the reports of the batches before ([`batch_loads_error`]); a run that holds its BLAST XML,
-    /// XML2 or JSON document writes what it holds of those batches (BLASTX,
-    /// `blast_xml::drops_held_document`). Any other refusal is returned as it is: each program's
-    /// loop places it, after the reports of the batches before in BLASTN's and TBLASTX's streams
-    /// (TBLASTX: D-SO-5), before the run's first byte where the program models every batch first.
+    /// the reports of the batches before ([`batch_loads_error`]; the start of an XML2 or JSON
+    /// document stands: BLASTX, `blast_xml::refuses_report`). Any other refusal is returned as it is: each program's
+    /// loop places it, after the reports of the batches before in BLASTN's, BLASTX's and TBLASTX's
+    /// streams (BLASTX: OBX-1; TBLASTX: D-SO-5), before the run's first byte where the program models
+    /// every batch first.
     pub(crate) fn fails_its_batch(error: &anyhow::Error) -> bool {
         error
             .downcast_ref::<TaxonomyRefusal>()

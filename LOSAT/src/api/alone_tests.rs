@@ -303,8 +303,8 @@ struct Scripted {
 }
 
 /// How the shared search of `scripted` meets each format: by place, `Diverge` (an error of the
-/// call's model at its check), `Own` (an error of its own writer, `AloneExact`), `Drop` (its bytes
-/// held and dropped, its events given: BLASTX's held formats), `Run` (the run's own error before
+/// call's model at its check), `Own` (an error of its own writer, `AloneExact`), `Drop` (its
+/// events given, its bytes not written yet), `Run` (the run's own error before
 /// any format, given to no check), or `Late` (the run's own error after every format and its last
 /// post: a later batch's crash after the reports of the batches before).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1628,9 +1628,7 @@ fn a_failed_write_of_a_formats_writer_is_not_searched_again() {
 
 // The run alone of a diverged format gives the call's observer the events of its rows after those
 // that the shared search gave of the format, by their count: also where the shared search gave
-// the events of rows whose bytes it dropped (BLASTX's held formats, whose events come before
-// their bytes, and whose diverged format's bytes the hold drops), no event comes twice and none
-// is lost.
+// the events of rows whose bytes it did not write, no event comes twice and none is lost.
 #[test]
 fn a_diverged_formats_events_come_once() {
     for meets in [Meets::Diverge, Meets::Drop] {

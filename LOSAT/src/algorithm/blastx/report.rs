@@ -639,10 +639,12 @@ pub(super) fn render_queries_with(
     // `native::reported_batch`)
     // `-subject`'s prefetch before the batch's reports, as `-db`'s (`native::batch_prefetch`): a
     // subject's Seq-align whose empty rows or remaining leading subject gap the mapper leaves
-    // makes it write its warning (below).
+    // makes it write its warning (below), before which a start that waits is written
+    // (`NcbiOstream::begin`).
     if SubjectLoc::of(shown) == SubjectLoc::Interval
         && super::native::batch_prefetch(batches, options, SubjectLoc::Interval).fails
     {
+        writer.flush()?;
         stderr.write_all(&crate::algorithm::common::database::prefetch_warning(
             options.app_name(),
         ))?;

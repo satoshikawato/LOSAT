@@ -421,14 +421,14 @@ fn zeroed(mut table: Vec<u32>, cells: usize, on_pool: bool) -> Vec<u32> {
 /// `build_mb_lookup`, one element per letter of both query strands (30 MB for a full batch of short
 /// reads). Where the heap gives out memory that was in use before, `calloc` writes the zeros on the
 /// calling thread, and maps there every page that nothing has touched yet, while the pool waits:
-/// with `used_heap` (a build on a pool and on a kept table, so after another batch) the pool's
-/// threads write them. Not an array of `X_MAPPED_BYTES` or more, which glibc maps anew unless an
-/// arena has a free chunk that large: the kernel gives the zeros of a mapping, and its pages of
-/// masked letters stay unmapped.
+/// with `used_heap` (a build on a kept table, so after another batch) the threads of the pool that
+/// the build runs on write them, where there is one. Not an array of `X_MAPPED_BYTES` or more, which
+/// glibc maps anew unless an arena has a free chunk that large: the kernel gives the zeros of a
+/// mapping, and its pages of masked letters stay unmapped.
 pub(super) fn fresh_zeroed(len: usize, used_heap: bool) -> Vec<u32> {
     use crate::utils::x_mapped::{X_MAPPED_ALLOCATOR, X_MAPPED_BYTES};
     let mapped = X_MAPPED_ALLOCATOR && len.saturating_mul(4) >= X_MAPPED_BYTES;
-    if used_heap && !mapped {
+    if used_heap && !mapped && super::x_mb_lookup_par::pool_threads().is_some() {
         zeroed(Vec::with_capacity(len), len, true)
     } else {
         vec![0u32; len]

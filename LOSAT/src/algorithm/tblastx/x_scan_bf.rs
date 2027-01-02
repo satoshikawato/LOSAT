@@ -166,8 +166,8 @@ pub(crate) fn x_reach_scan_byte_not_taken() {
 /// `x_scan_one_range_held_at` on the table and presence bytes of `held`. Same result, same
 /// `s_range`; `offset_pairs` must hold `array_size + X_SCAN_BYTE_SLACK` entries. A call that stops
 /// on a full offset array leaves its block in `held`, and the next call copies on from there: the
-/// array holds the hits of a few words of a long query's table, so without it each block of words
-/// was listed again at every one of its stops.
+/// array holds the hits of about 25 words of a genome-long query's table, so without it a block of
+/// 256 words was listed about ten times.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn x_scan_subject_byte(
     held: &mut x_scan_byte::XScanHeldRef<'_, '_>,

@@ -1325,10 +1325,11 @@ struct XGroup {
     /// that thread's heap. On Sakai x MG1655 `-subject` at 16 threads (84 slice tables of
     /// LOSAT_X_TBXQSLICE, 2.6 MiB of bytes) glibc then kept the freed tables in the main heap after
     /// the seed release (`[heap]` 624 MiB to the end of the run, 58 MiB with the switch off), and
-    /// max RssAnon was 2,225 MiB against 1,984 MiB with the switch off. The scan reads this field
-    /// as before: a lazy cell read in `scan` (made by its first call) gave the same memory as the
-    /// switch off but changed the code of the units' scan loops (`scan_unit_bf`: two stack reloads
-    /// per hit, 1.6 % more instructions on ViPTreeGen's Begomovirus.40).
+    /// max RssAnon was 2,225 MiB against 1,984 MiB with the switch off. `x_held`
+    /// reads this field once per unit and table. A lazy cell read in `scan` (made by its first
+    /// call) had given the same memory as the switch off but changed the code of the units' scan
+    /// loops (`scan_unit_bf`: two stack reloads per hit, 1.6 % more instructions on ViPTreeGen's
+    /// Begomovirus.40).
     presence: Option<crate::algorithm::tblastx::x_scan_byte::XPresence>,
 }
 

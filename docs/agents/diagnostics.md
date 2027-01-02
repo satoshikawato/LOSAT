@@ -7254,7 +7254,7 @@ Scheduling (each value computed by one thread with the original function; order 
   every candidate's cell (its entries and its hit count) are written as four pairs and the places of the chains are listed,
   and then the listed chains are written in those places, with the cursor and the count read back from the pairs of the
   first step: 16 hits without a branch on the count (the last four of a shorter chain more than once), the rest eight a
-  step with one test (four a step until perf/spd-arm-sparsebyte, 2027-01-02; `LOSAT_X_TBXSCANBYTE`'s entry has the times)
+  step with one test (four a step until perf/spd-arm-sparsebyte, 2027-01-02; times at the end of this entry)
   and its last fours one at a time. From the first chain on every candidate takes NCBI's test of the offset array's room. Nothing is written past a chain's hits. A table whose candidates are nearly all cells of up to 3 hits, one
   protein's, stays in the loop it had. The pairs and the `s_range` of every call are NCBI's (unit tests
   `the_copy_stage_equals_ncbis_statements_at_every_exit`, `x_scan_byte_equals_ncbi_scan_on_random_subjects`,
@@ -7277,6 +7277,12 @@ Scheduling (each value computed by one thread with the original function; order 
   (GitHub run 53229009851, both values of one read of `/proc/<pid>/status`, medians of 25 rounds; max RSS moves in steps of
   128 KB there). On x86-64 tblastn's medians are 0.04 to 0.5 MB higher in 17 of 18 cases, in rounds that lie 2 MB apart in
   every arm; blastx's are not.
+  The eight hits a step (same day, GitHub's runners, N2, one V3, AMD EPYC 7763, 9V45 and 9V74, Intel Xeon 6975P-C; against
+  dev 9a18c81b0c, which writes four; same output) leave these times as they are: tblastn x0.99 to 1.01 on both, blastx
+  x0.99 to 1.01, a second dev arm x0.99 to 1.01. One protein against the fly genome takes x1.01 on N2 (380 ms, 0.07 % more
+  instructions) and x0.99 on x86-64. On arm64 4 to 64 proteins take 0.7 to 1.5 % more instructions, blastx 0.1 to 1.1 %: the
+  new test of a chain of more than 16 hits; max RSS x0.966 to 0.999. It is there for the longer chains of tblastx
+  (`LOSAT_X_TBXSCANBYTE`): genome-long queries on arm64 take 1.7 to 2.3 % fewer instructions with it.
 - `LOSAT_X_LISTSTEP=1` tblastn, tblastx, blastx (speed; in the strict set from the pull request that added it, 2026-11-23;
   `=0` turns it off; `tblastx/x_scan_byte_vector.rs` `list_mask`, `X_MASK_POS`, `opaque_entry`, `opaque_bits`,
   `X_LIST_STEP`; `x_scan_byte_lanes.rs` `put_lanes16`, `bits_set`): the vector candidate stage of the scan on presence
@@ -7604,12 +7610,11 @@ Scheduling (each value computed by one thread with the original function; order 
   made once the query batch's tables are built, in the memory regions of those tables, and freed with them), and each candidate copied
   once, NCBI's room test kept where the block could fill the offset array and from a block's first overflow chain on
   (`LOSAT_X_COPYTWO`). NCBI's range walk (`s_BlastAaScanSubject`, `blast_aascan.c:48-131`) is kept around
-  it, and a call that stops on a full offset array keeps its block for the next call of the unit (`x_pair_par.rs`
-  `XGroup::x_held`, as `LOSAT_X_TBNSCANRESUME` does for tblastn): the array holds the hits of a few words of a long
-  query's table, and each stop had its block of 256 words listed again. So every call returns NCBI's pairs and scan
-  range (test
-  `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects`, byte arm, against
-  `s_blast_aa_scan_subject`). The offset arrays get `X_SCAN_BYTE_SLACK` (20) entries more while the
+  it, and a call that stops on a full offset array keeps its block, from which the unit's next call goes on at the word
+  that did not fit (`x_pair_par.rs` `XGroup::x_held`, as `LOSAT_X_TBNSCANRESUME` does for tblastn). So every call returns
+  NCBI's pairs and scan range (test `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects`, byte arm, against
+  `s_blast_aa_scan_subject`). The array holds the hits of about 25 words of a genome-long query's table, so without the
+  kept block a block of 256 words was listed about ten times. The offset arrays get `X_SCAN_BYTE_SLACK` (20) entries more while the
   switch is on. It runs on CPUs with AVX2 and POPCNT, on wasm32 (since perf/spd-tbn-kwasm, 2026-12-31) and on
   little-endian aarch64 (since 2027-01-02; `x_scan_bf::x_tbx_scan_byte`); elsewhere the scan before. Until 2027-01-02 a table with presence bits in
   fewer than half of its cells was compacted and scanned by the branch-free loop (`LOSAT_X_TBXSCANBF`) on every CPU,
@@ -7625,14 +7630,20 @@ Scheduling (each value computed by one thread with the original function; order 
   0.99, AP027131 x EDL933 x0.96 to 0.97. Max RSS x0.995 to 1.005 on arm64 and
   x0.995 to 1.012 on x86-64.
   Those times are from before the kept block and the eight hits a step of a long chain (`LOSAT_X_COPYTWO`). With both
-  (same day, base and way; arm64: Neoverse N2, x86-64: AMD EPYC 7763, 9V45 and 9V74, Intel
-  Xeon 6975P-C; medians over two runners, a second dev arm x0.994 to 1.004), genome-long queries: AP027131 x AP027133 x0.96 on arm64 and x0.99 on x86-64, with gencode 4 x0.99 and x0.99,
+  (same day and base, subjects by `-subject`; arm64: Neoverse N2; x86-64: AMD EPYC 7763, 9V45 and 9V74, Intel Xeon
+  6975P-C; medians over two runners, a second dev arm x0.994 to 1.004), genome-long queries: AP027131 x AP027133 x0.96 on
+  arm64 and x0.99 on x86-64, with gencode 4 x0.99 and x0.99,
   900,000 and 2,000,000 bases of EDL933 x 500,000 of Sakai x0.98 and x0.97 on arm64 and x0.99 and x0.98 on x86-64; with
   four threads 4,800,000 bases of EDL933 x 500,000 of Sakai x0.98 and x0.99, Sakai x 1,000,000 of EDL933 x0.99 and x0.99.
   Without them arm64 took x1.00 to 1.02 of dev's time with four threads and 5 % more instructions, now 1.0 to 1.5 %.
   Max RSS of these x1.001 to 1.005 on arm64 (the bytes of the query's tables, 32 KB each) and x0.999 to 1.003 on x86-64.
-  Shorter ones keep the times above (300 bases, 5 x 1,500 and 50 x 1,000 against EDL933: x0.90, x0.93 and x0.90 on arm64,
-  x0.85, x0.89 and x0.98 on x86-64); max RSS of the 50 is 390 KB (x1.011) higher on arm64.
+  Shorter ones take the same with and without the two, within x0.02 (here also Neoverse V3 and Intel Xeon Platinum 8573C;
+  against EDL933 by `-subject`, where the search takes longer in all arms than with the `-db` above): 300 bases x0.90 on
+  arm64 and x0.85 on x86-64, 5 x 1,500 x0.90 to 0.95 and x0.89 to 0.91, 50 x 1,000 x0.90 and x0.97 to 0.98; max RSS of the
+  50 is 390 KB (x1.011) higher on arm64.
+  On WebAssembly (`wasm32-wasip1-threads` under Node.js 24, one thread, AMD EPYC 9V74, 18 paired rounds against the same
+  dev, same output, a second dev arm x0.996 to 1.004), against EDL933: 300 bases x0.98, 1,500 x0.97, 5 x 1,500 x0.96;
+  200,000 bases x 500,000 of EDL933 x1.00.
   The arm64 measurement that had kept NCBI's loop (Neoverse-N2, 2026-12-31: x1.02-1.03 of its time on AP027131 x
   AP027133, x1.02 with gencode 4, x1.01-1.02 on AP027131 x EDL933) is from before the two-step copy
   (`LOSAT_X_COPYTWO`). On WebAssembly

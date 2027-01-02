@@ -138,8 +138,6 @@ pub(crate) use delta_hooks::{section_in_archive, DeltaRun, DomainFormatter, Doma
 // psiblast's rounds of FASTA queries (series PS, item PS5a): the round driver, reached from
 // `search_after_formatter`, and the round's outcome hook of `run_call`.
 mod psi_round;
-#[cfg(test)]
-pub(crate) use psi_round::run_delta_subjects;
 // The reads of the PSSMs at the boundaries between rounds, which decide whether psiblast's archive
 // goes on sharing another format's search (`LOSAT_X_PSIARCH`).
 pub(crate) mod archive_reads;
@@ -7935,9 +7933,9 @@ fn blastp_query_scopes(
             .with_held_by_match(made_after_drop)
             // A held XML2 or JSON report made after NCBI drops its query asks its maker's batch
             // scope alone (`held_report_maker`), also where BLAST XML gives the call the run's
-            // scope (a psiblast library call), and so do the description lines beside outfmt 5 of
-            // a database search (`common::database::DisplayIdScope`): the batches keep their keys
-            // only in such calls.
+            // scope (a library call of psiblast or deltablast), and so do the description lines
+            // beside outfmt 5 of a database search (`common::database::DisplayIdScope`): the
+            // batches keep their keys only in such calls.
             .with_batch_keys(
                 made_after_drop
                     || (database.is_some()
@@ -8244,6 +8242,7 @@ fn search_after_formatter(
                 &searched_queries,
                 &query_input,
                 reading,
+                batch_size,
                 query_scopes,
                 // PHI-BLAST's one round (`phi_hooks::PhiBatch`), or its rounds against `-subject`.
                 args.psiblast_phi(database.is_some()),
@@ -10102,7 +10101,7 @@ fn x_has_repeat_counts(
     has_views
         || matches!(
             batch_scope,
-            Some(crate::blastinput::query_batch::BatchScope::Repeats(_))
+            Some(crate::blastinput::query_batch::BatchScope::Repeats { .. })
         )
 }
 
@@ -13333,13 +13332,12 @@ fn seen_queries<'a: 'r, 'r>(
 /// of a call that keeps the run's scope apart reads a set of its own,
 /// `report_prep::format_record_sets`), and BLAST XML (outfmt 5) writes the found query's: LOSAT
 /// makes no set of the database's letters for XML2 and JSON beside them, and refuses such a call
-/// with another live format. BLAST XML is the one other format that shares such a call, a
-/// psiblast library call's (`api::run::search_groups` gives psiblast's outfmt 5 and 13 to 16 one
+/// with another live format. BLAST XML is the one other format that shares such a call, a psiblast
+/// or deltablast library call's (`api::run::search_groups` gives their outfmt 5 and 13 to 16 one
 /// search apart from the others, `BlastpApp::list_cut`); the command line writes one format per
-/// call, and deltablast has no library call (review 30 of line RG item X7-2c, E3). A format that
-/// failed alone before reads no rows, so both must still be live (line RG item X7-2h, review
-/// RV2H-1 A3). The finds of a `-subject` search (`CallFinds::listed` is `None`) stay as they are.
-/// `app`: the program's name in the refusal.
+/// call. A format that failed alone before reads no rows, so both must still be live (line RG item
+/// X7-2h, review RV2H-1 A3). The finds of a `-subject` search (`CallFinds::listed` is `None`) stay
+/// as they are. `app`: the program's name in the refusal.
 fn finding_after_drop<'f, 't>(
     finds: Option<report_prep::CallFinds<'f, 't>>,
     dropped: bool,

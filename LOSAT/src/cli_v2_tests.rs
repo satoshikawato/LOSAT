@@ -2483,7 +2483,11 @@ fn toolkit_file_options_need_an_application_start() {
     };
     // The search programs of the library API that LOSAT Web does not run: the library's calls make
     // the start, and give reports, no version.
-    for (program, upper) in [("rpsblast", "RPSBLAST"), ("rpstblastn", "RPSTBLASTN")] {
+    for (program, upper) in [
+        ("rpsblast", "RPSBLAST"),
+        ("rpstblastn", "RPSTBLASTN"),
+        ("deltablast", "DELTABLAST"),
+    ] {
         let error = refused(program, "-dryrun");
         assert!(
             error.contains(&format!("the option -dryrun runs on the command line and in the library API of LOSAT's {upper} only: the Web engine's ABI v1 runs no NCBI application start, which reads it")),
@@ -2495,18 +2499,6 @@ fn toolkit_file_options_need_an_application_start() {
             "{program}: {error}"
         );
     }
-    // A program that the library API does not run (`LibraryPart::Absent`): the refusals name the
-    // command line alone.
-    let error = refused("deltablast", "-dryrun");
-    assert!(
-        error.contains("the option -dryrun runs on the command line of LOSAT's DELTABLAST only: the Web engine's ABI v1 runs no NCBI application start, which reads it"),
-        "{error}"
-    );
-    let error = refused("deltablast", "-version");
-    assert!(
-        error.contains("the option -version runs on the command line of LOSAT's DELTABLAST only: the Web engine does not write NCBI's version text"),
-        "{error}"
-    );
 }
 
 #[test]

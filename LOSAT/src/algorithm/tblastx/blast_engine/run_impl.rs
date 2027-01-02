@@ -1963,13 +1963,14 @@ fn make_formatter(
     // running a TBLASTX strategy, reads its sizes after the prolog, before the queries (`None`:
     // `search_after_formatter`, `blastn_app_batch_sizes`). The library's batch is one batch
     // (`one_query_batch`), sized by the library as the application's loop sizes it.
-    let batch_size = if args.one_query_batch {
-        Some(i32::MAX as u32)
-    } else {
-        args.app()
-            .fixed_query_batch_size()
-            .map(crate::blastinput::app::query_batch_size)
-            .transpose()?
+    let batch_size = args
+        .app()
+        .fixed_query_batch_size()
+        .map(crate::blastinput::app::query_batch_size)
+        .transpose()?;
+    let batch_size = match args.one_query_batch {
+        true => Some(crate::blastinput::app::ONE_QUERY_BATCH),
+        false => batch_size,
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:129-136
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:773-789

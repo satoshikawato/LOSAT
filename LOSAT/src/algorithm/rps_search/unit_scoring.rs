@@ -100,7 +100,7 @@ impl QueryBlocks {
                 || None,
                 || {
                     #[cfg(test)]
-                    stop.note("query statistics");
+                    stop.note("rps volume statistics");
                     block(letters)
                 },
             )

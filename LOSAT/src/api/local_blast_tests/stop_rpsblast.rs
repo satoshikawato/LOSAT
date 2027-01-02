@@ -10,10 +10,10 @@ use std::path::Path;
 use super::several_formats::codon;
 use super::stop_support::{
     search, stop_everywhere, stop_in_the_second_batch, stop_while_written, times_from_a_stop_at,
-    watched, Case,
+    watched, Case, FORMATS,
 };
 use super::support::{read_records, temp_path};
-use crate::api::session::profile_files_tests::profile_database;
+use crate::api::session::profile_files_tests::{profile_database, with_other_scoring};
 use crate::api::Program;
 use crate::lib_child_support;
 
@@ -156,6 +156,34 @@ fn a_stopped_rpsblast_leaves_the_rest_of_its_units() {
 fn a_stopped_rpstblastn_leaves_the_rest_of_its_units() {
     let test = "a_stopped_rpstblastn_leaves_the_rest_of_its_units";
     a_stopped_search_leaves_the_rest_of_its_units(Program::Rpstblastn, test);
+}
+
+/// A volume of another matrix than the one before gets the queries' score blocks anew: a stop there
+/// leaves the rest of them, and the search of the volume.
+#[test]
+fn a_stop_at_a_volume_of_another_matrix_leaves_the_rest_of_its_statistics() {
+    let test = "a_stop_at_a_volume_of_another_matrix_leaves_the_rest_of_its_statistics";
+    watched(test, || {
+        let volumes = profile_database("rps_mini3v");
+        let scoring = volumes.join("rps_mini3v.01.aux");
+        let text = std::fs::read_to_string(&scoring).unwrap();
+        std::fs::write(&scoring, with_other_scoring(&text)).unwrap();
+        let mut case = case(Program::Rpsblast, 3, &volumes.join("rps_mini3v"));
+        for threads in [1, 2] {
+            let search = search(Program::Rpsblast, &MANY_HITS, threads);
+            // (One format: format 6 beside the others takes a search of its own.)
+            case.formats = &["6"];
+            let path = "rps volume statistics";
+            let [statistics, units, opened] =
+                times_from_a_stop_at(&search, &case, path, [path, "rps units", "rps volumes"]);
+            // (The second volume's and, back at the first matrix, the third one's; 3 queries.)
+            assert_eq!(statistics, [6, 1], "{threads} threads");
+            assert_eq!(opened, [3, 2], "{threads} threads");
+            assert_eq!(units, [9, 3], "{threads} threads");
+            case.formats = &FORMATS;
+            stop_everywhere("a volume of another matrix", &search, &case);
+        }
+    });
 }
 
 fn a_stopped_batch_gives_no_part_of_its_result(program: Program, test: &'static str) {

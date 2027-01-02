@@ -1609,11 +1609,13 @@ fn check_found_records(
 
 /// Line RG-XT item X7-6, fix round F2 of #1991 (review R-c, FINDING 1): a call of several formats
 /// checks a `-subject` find with the reports of every format of the call, as the command line
-/// checks it with its one format's. TBLASTN's `lcl|kcd8` (`qnp_disp_1.faa`), which
-/// its table writes and its pairwise report refuses (the command line's `-outfmt 0`), is refused
+/// checks it with its one format's. BLASTP's `gi|91008|lcl|kcd8` (row
+/// `db.x76.blastp.disp_several.f0.reject`), which its table writes and its pairwise report refuses
+/// (the command line's `-outfmt 0`), is refused
 /// in a call of the formats 6 and 0 in either order, in the words of that refusal: the table
-/// first never lets the pairwise report write the subject's own record. (BLASTX, whose hits are
-/// their own records, writes both: `a_subject_found_as_a_query_is_resolved_as_the_command_line`.)
+/// first never lets the pairwise report write the subject's own record. (BLASTN, BLASTX, TBLASTN
+/// and TBLASTX, whose hits are their own records, write both:
+/// `a_subject_found_as_a_query_is_resolved_as_the_command_line`.)
 #[test]
 fn a_call_of_several_formats_checks_a_subject_find_with_every_format() {
     let fixture = |name: &str| {
@@ -1622,10 +1624,10 @@ fn a_call_of_several_formats_checks_a_subject_find_with_every_format() {
             .join(name)
     };
     let options: &'static [&'static str] = &["-evalue", "1e-10", "-parse_deflines"];
-    let (query_path, subject_path) = (fixture("qnp_disp_1.faa"), fixture("kcn.fa"));
+    let (query_path, subject_path) = (fixture("qpp_disp_several.faa"), fixture("kcp.fa"));
     let names = (query_path.to_str().unwrap(), subject_path.to_str().unwrap());
     let cli = cli_output(
-        "tblastn",
+        "blastp",
         &[
             &["-query", names.0, "-subject", names.1],
             options,
@@ -1635,10 +1637,10 @@ fn a_call_of_several_formats_checks_a_subject_find_with_every_format() {
     );
     assert!(
         !cli.status.success(),
-        "tblastn -outfmt 0: {}",
+        "blastp -outfmt 0: {}",
         String::from_utf8_lossy(&cli.stderr)
     );
-    let search = validate(Program::Tblastn, options).unwrap();
+    let search = validate(Program::Blastp, options).unwrap();
     let records = read_input_records(
         &search,
         &std::fs::read(&query_path).unwrap(),
@@ -1648,11 +1650,11 @@ fn a_call_of_several_formats_checks_a_subject_find_with_every_format() {
     for formats in [&["6", "0"][..], &["0", "6"][..]] {
         let error = run_collect(&search, records.inputs().named(names.0, names.1), formats)
             .err()
-            .unwrap_or_else(|| panic!("tblastn {formats:?}: written"));
+            .unwrap_or_else(|| panic!("blastp {formats:?}: written"));
         assert!(
             cli.stderr
                 .ends_with(&[b"Error: ", error.message(), b"\n"].concat()),
-            "tblastn {formats:?}\n--- api\n{error}\n--- cli\n{}",
+            "blastp {formats:?}\n--- api\n{error}\n--- cli\n{}",
             String::from_utf8_lossy(&cli.stderr)
         );
     }

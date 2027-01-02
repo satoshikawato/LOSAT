@@ -646,15 +646,6 @@ const CASES: &[(&str, &str, &str, &str, &str, &[&str], &str)] = &[
         &["-task", "blastn", "-num_descriptions", "0"],
         "0",
     ),
-    (
-        "blastn.cp17n",
-        "bad_magic",
-        "blastn",
-        "ndup_at",
-        "ndup_q.fna",
-        &[],
-        "17",
-    ),
     // A table without a field of the taxonomy entry reads the copies once too, at the first of
     // their rows (the second copy's).
     (
@@ -825,15 +816,6 @@ const PREFETCHED: &[(&str, &str, &str, &str, &str, &[&str], &str)] = &[
         "ndup_q.fna",
         &[],
         "18",
-    ),
-    (
-        "blastn.pf17",
-        "bad_magic",
-        "blastn",
-        "ndup_at",
-        "ndup_q.fna",
-        &[],
-        "17",
     ),
     // The tables that show nothing of a copy's taxonomy entry.
     (

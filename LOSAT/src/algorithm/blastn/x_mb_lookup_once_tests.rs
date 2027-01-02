@@ -1,7 +1,8 @@
 use super::super::x_disc_lookup_par::{nonzero_pages, PAGE_BYTES};
-use super::super::x_mb_lookup_par::tests::{random_case, repeat_case, Lcg};
+use super::super::x_mb_lookup_par::tests::{random_case, repeat_case};
 use super::super::{build_two_stage_lookup, MaskedInterval};
 use super::*;
+use crate::utils::random_tests::Random;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -26,7 +27,7 @@ struct Case {
 }
 
 impl Case {
-    fn random(rng: &mut Lcg, ascending: bool) -> Self {
+    fn random(rng: &mut Random, ascending: bool) -> Self {
         let (queries, offsets, masks, word_length, lut) = random_case(rng);
         Self {
             queries,
@@ -695,17 +696,17 @@ fn table_at(len: usize, page: usize, offset: usize) -> (Vec<u32>, Range<usize>) 
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 fn tandem_repeat(
-    rng: &mut Lcg,
+    rng: &mut Random,
     unit: usize,
-    changes: impl Fn(&mut Lcg) -> u64,
+    changes: impl Fn(&mut Random) -> u64,
     len: usize,
 ) -> Vec<u8> {
-    let first: Vec<u8> = (0..unit).map(|_| rng.below(4) as u8).collect();
+    let first: Vec<u8> = (0..unit).map(|_| rng.below(4)).collect();
     let mut q = Vec::with_capacity(len + unit);
     while q.len() < len {
         let mut copy = first.clone();
         for _ in 0..changes(rng) {
-            copy[rng.below(unit as u64) as usize] = rng.below(4) as u8;
+            copy[rng.below(unit)] = rng.below(4);
         }
         q.extend_from_slice(&copy);
     }
@@ -719,7 +720,7 @@ fn tandem_repeat(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-fn unit_repeat(rng: &mut Lcg, len: usize) -> Vec<u8> {
+fn unit_repeat(rng: &mut Random, len: usize) -> Vec<u8> {
     tandem_repeat(rng, 60, |rng| rng.below(3), len)
 }
 
@@ -748,7 +749,7 @@ fn chains(hashtable: &[u32], next_pos: &[u32]) -> (Vec<u32>, usize) {
 /// Random database word counts for a table of `cells` cells: two 4-bit counts to a byte (as
 /// `db_word_count_exceeds` reads them), for the first `cells / 2` cells only with `half` (the
 /// words of the other cells are past the counts and kept, as there).
-fn random_counts(rng: &mut Lcg, cells: usize, half: bool) -> Vec<u8> {
+fn random_counts(rng: &mut Random, cells: usize, half: bool) -> Vec<u8> {
     let len = if half { cells / 4 } else { cells.div_ceil(2) };
     (0..len).map(|_| rng.below(256) as u8).collect()
 }
@@ -775,7 +776,7 @@ fn assert_built(reference: &Built, chain: usize, b: &Built, what: &str) {
 // chunks are `ceil(positions / chunk)`.
 #[test]
 fn once_fill_builds_the_loops_tables() {
-    let mut rng = Lcg(0x0ECE_5EED);
+    let mut rng = Random::lcg(0x0ECE_5EED);
     let mut multi_chunk = 0;
     for case in 0..40 {
         let c = Case::random(&mut rng, case % 2 == 1);
@@ -817,7 +818,7 @@ fn once_fill_builds_the_loops_tables() {
 // reference's are too.
 #[test]
 fn once_fill_with_word_counts_builds_the_loops_tables() {
-    let mut rng = Lcg(0x0C0_17ED);
+    let mut rng = Random::lcg(0x0C0_17ED);
     let (mut left_out, mut kept) = (0usize, 0usize);
     for case in 0..24 {
         let c = Case::random(&mut rng, case % 2 == 1);
@@ -867,8 +868,8 @@ fn once_fill_with_word_counts_builds_the_loops_tables() {
 ))]
 #[test]
 fn once_fill_with_word_counts_on_pools_builds_the_loops_tables() {
-    let mut rng = Lcg(0x0C0_17EE);
-    let random = |rng: &mut Lcg, len: usize| (0..len).map(|_| rng.below(4) as u8).collect();
+    let mut rng = Random::lcg(0x0C0_17EE);
+    let random = |rng: &mut Random, len: usize| (0..len).map(|_| rng.below(4)).collect();
     let mut cases = Vec::new();
     for (lut, asc) in [(11usize, false), (11, true), (12, false)] {
         cases.push(Case::one(random(&mut rng, 150_000), lut + 4, lut, asc));
@@ -915,8 +916,8 @@ fn once_fill_with_word_counts_on_pools_builds_the_loops_tables() {
 fn short_ranges_short_queries_and_no_words() {
     let n = |len: usize| vec![14u8; len];
     let acgt = |len: usize, seed: u64| {
-        let mut rng = Lcg(seed);
-        (0..len).map(|_| rng.below(4) as u8).collect::<Vec<u8>>()
+        let mut rng = Random::lcg(seed);
+        (0..len).map(|_| rng.below(4)).collect::<Vec<u8>>()
     };
     let mut cases = vec![
         // all N
@@ -1023,7 +1024,7 @@ fn short_ranges_short_queries_and_no_words() {
 ))]
 #[test]
 fn once_fill_on_pools_builds_the_loops_tables() {
-    let mut rng = Lcg(0x00C0_FFEE_0001);
+    let mut rng = Random::lcg(0x00C0_FFEE_0001);
     let mut cases = Vec::new();
     for case in 0..6 {
         cases.push(Case::random(&mut rng, case % 2 == 0));
@@ -1063,7 +1064,7 @@ fn once_fill_on_pools_builds_the_loops_tables() {
 ))]
 #[test]
 fn once_fill_with_many_parts_builds_the_loops_tables() {
-    let mut rng = Lcg(0x0255_0255);
+    let mut rng = Random::lcg(0x0255_0255);
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(64)
         .build()
@@ -1097,7 +1098,7 @@ fn once_fill_with_many_parts_builds_the_loops_tables() {
 // fill in one part from the same start values).
 #[test]
 fn once_flush_matches_the_loop_from_any_start() {
-    let mut rng = Lcg(0x5A7_0F1D_0002);
+    let mut rng = Random::lcg(0x5A7_0F1D_0002);
     for (lut, asc) in [(8usize, false), (11, true), (12, false)] {
         let c = Case::one(repeat_case(&mut rng, 30_000), lut + 4, lut, asc);
         let (reference, bts, _) = c.reference(30_000);
@@ -1196,8 +1197,8 @@ fn chain_order_and_longest_chain() {
 ))]
 #[test]
 fn prefault_touches_the_written_pages_and_changes_no_table() {
-    let mut rng = Lcg(0x9F_A017_0003);
-    let random = |rng: &mut Lcg, len: usize| (0..len).map(|_| rng.below(4) as u8).collect();
+    let mut rng = Random::lcg(0x9F_A017_0003);
+    let random = |rng: &mut Random, len: usize| (0..len).map(|_| rng.below(4)).collect();
     let mut cases = Vec::new();
     for (lut, asc) in [(8usize, false), (11, true), (12, false), (12, true)] {
         cases.push((Case::one(random(&mut rng, 150_000), lut + 4, lut, asc), lut));
@@ -1270,7 +1271,7 @@ fn prefault_touches_the_written_pages_and_changes_no_table() {
 ))]
 #[test]
 fn once_fill_of_3_byte_cells_builds_the_loops_tables() {
-    let mut rng = Lcg(0x0003_B17E);
+    let mut rng = Random::lcg(0x0003_B17E);
     for case in 0..24 {
         let c = Case::random(&mut rng, false);
         let (reference, bts, chain) = c.reference(1_000_000);
@@ -1283,7 +1284,7 @@ fn once_fill_of_3_byte_cells_builds_the_loops_tables() {
             }
         }
     }
-    let random = |rng: &mut Lcg, len: usize| (0..len).map(|_| rng.below(4) as u8).collect();
+    let random = |rng: &mut Random, len: usize| (0..len).map(|_| rng.below(4)).collect();
     let mut cases = Vec::new();
     for lut in [11usize, 12] {
         cases.push(Case::one(random(&mut rng, 150_000), lut + 4, lut, false));
@@ -1341,7 +1342,7 @@ fn once_fill_of_3_byte_cells_builds_the_loops_tables() {
 ))]
 #[test]
 fn prefault_pages_do_not_depend_on_the_tables_offset() {
-    let mut rng = Lcg(0x9F_A017_0004);
+    let mut rng = Random::lcg(0x9F_A017_0004);
     let pools: Vec<_> = [2usize, 5, 16]
         .into_iter()
         .map(|threads| {
@@ -1354,7 +1355,7 @@ fn prefault_pages_do_not_depend_on_the_tables_offset() {
         .collect();
     let mut fills = 0usize;
     for lut in [11usize, 12] {
-        let q: Vec<u8> = (0..200_000).map(|_| rng.below(4) as u8).collect();
+        let q: Vec<u8> = (0..200_000).map(|_| rng.below(4)).collect();
         for (repeat, q) in [(false, q), (true, unit_repeat(&mut rng, 40_000))] {
             let c = Case::one(q, lut + 4, lut, false);
             let (reference, bts, chain) = c.reference(1_000_000);
@@ -1408,12 +1409,12 @@ fn prefault_pages_do_not_depend_on_the_tables_offset() {
 ))]
 #[test]
 fn prefault_marks_stop_once_every_whole_region_is_at_the_half() {
-    let mut rng = Lcg(0x9F_A017_0005);
+    let mut rng = Random::lcg(0x9F_A017_0005);
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(5)
         .build()
         .unwrap();
-    let random: Vec<u8> = (0..150_000).map(|_| rng.below(4) as u8).collect();
+    let random: Vec<u8> = (0..150_000).map(|_| rng.below(4)).collect();
     let repeat = tandem_repeat(&mut rng, 2_000, |_| 60, 200_000);
     let unit = unit_repeat(&mut rng, 40_000);
     // The cases that stop after the first chunk with pages left for the later ones, after some
@@ -1612,13 +1613,13 @@ fn a_table_for_a_later_build_is_touched_below_the_half_as_before() {
 ))]
 #[test]
 fn prefault_advises_the_regions_written_below_half() {
-    let mut rng = Lcg(0x9F_A017_0006);
+    let mut rng = Random::lcg(0x9F_A017_0006);
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(5)
         .build()
         .unwrap();
     for (len, below) in [(8_000usize, true), (24_000, false)] {
-        let q: Vec<u8> = (0..len).map(|_| rng.below(4) as u8).collect();
+        let q: Vec<u8> = (0..len).map(|_| rng.below(4)).collect();
         let c = Case::one(q, 16, 12, false);
         let (reference, bts, chain) = c.reference(1_000_000);
         let positions = c.positions();
@@ -1755,7 +1756,7 @@ fn later_pages_keeps_the_regions_at_the_half() {
         );
     }
 
-    let mut rng = Lcg(0x9F_A017_0007);
+    let mut rng = Random::lcg(0x9F_A017_0007);
     for (page, offset, len) in [
         (0usize, 0usize, 2_600usize << 10),
         (0, 4, 2_048 << 10),
@@ -1980,7 +1981,7 @@ fn arena_regions_and_rows_have_lines_of_their_own() {
 fn csr_on_a_pool_is_the_serial_build() {
     use super::super::x_bn_csr::tests::{chains, pv_params, random_case, x_with_repeats};
     use super::super::x_bn_csr::{serial, x_assert_runs_are_the_chains};
-    let mut rng = Lcg(0xB4C5_0003);
+    let mut rng = Random::lcg(0xB4C5_0003);
     for threads in [2usize, 3, 8, 40] {
         crate::utils::threading::with_search_pool(threads, "blastn", |_pool| {
             let rounds = if threads == 40 { 3 } else { 8 };
@@ -2012,7 +2013,7 @@ fn csr_on_a_pool_is_the_serial_build() {
                     x_with_repeats(&mut case, lut);
                 }
                 let refs = case.refs();
-                let words = case.words(&refs, lut + rng.below(4) as usize, lut, ascending);
+                let words = case.words(&refs, lut + rng.below(4), lut, ascending);
                 let cells = 1usize << (2 * lut);
                 let (pv_len, bts) = pv_params(&case, lut);
                 let what = format!("threads {threads} round {round} lut {lut} chunk {chunk}");
@@ -2096,7 +2097,7 @@ fn csr_on_a_pool_is_the_serial_build() {
 ))]
 #[test]
 fn broadcast_and_scopes_build_the_loops_tables() {
-    let mut rng = Lcg(0x0BCA_57BA);
+    let mut rng = Random::lcg(0x0BCA_57BA);
     let mut cases = Vec::new();
     for case in 0..8 {
         cases.push(Case::random(&mut rng, case % 2 == 1));
@@ -2165,8 +2166,8 @@ fn broadcast_and_scopes_build_the_loops_tables() {
 ))]
 #[test]
 fn broadcast_fill_of_3_byte_cells_builds_the_loops_tables() {
-    let mut rng = Lcg(0x0BCA_5724);
-    let random = |rng: &mut Lcg, len: usize| (0..len).map(|_| rng.below(4) as u8).collect();
+    let mut rng = Random::lcg(0x0BCA_5724);
+    let random = |rng: &mut Random, len: usize| (0..len).map(|_| rng.below(4)).collect();
     let cases = [
         Case::one(random(&mut rng, 150_000), 16, 12, false),
         Case::one(repeat_case(&mut rng, 40_000), 15, 11, false),
@@ -2208,7 +2209,7 @@ fn broadcast_fill_of_3_byte_cells_builds_the_loops_tables() {
 #[test]
 fn a_job_queued_on_the_pool_lets_the_broadcast_fill_end() {
     use std::sync::atomic::AtomicBool;
-    let mut rng = Lcg(0x0BCA_0B0B);
+    let mut rng = Random::lcg(0x0BCA_0B0B);
     let c = Case::one(repeat_case(&mut rng, 20_000), 16, 11, false);
     let (reference, bts, chain) = c.reference(1_000_000);
     let zeros = (

@@ -1,7 +1,8 @@
-use super::super::x_mb_lookup_par::tests::{fill_old, Lcg};
+use super::super::x_mb_lookup_par::tests::fill_old;
 use super::super::x_mb_lookup_par::Tables;
 use super::super::{build_two_stage_lookup, compute_mb_pv_params, MaskedInterval};
 use super::*;
+use crate::utils::random_tests::Random;
 
 /// Queries (BLASTNA), their offsets in the concatenation and their masks.
 pub(crate) struct Case {
@@ -63,7 +64,7 @@ pub(crate) fn x_push_query(case: &mut Case, seq: Vec<u8>) {
 /// `n` random queries of about `len` letters: few distinct letters in half of them (so cells
 /// get long chains), ambiguities (N), masked intervals, and an empty query, a query of N only
 /// and a query of 5 letters (shorter than every table's words) among them.
-pub(crate) fn random_case(rng: &mut Lcg, n: usize, len: usize) -> Case {
+pub(crate) fn random_case(rng: &mut Random, n: usize, len: usize) -> Case {
     let mut queries = Vec::new();
     let mut offsets = Vec::new();
     let mut masks = Vec::new();
@@ -74,14 +75,14 @@ pub(crate) fn random_case(rng: &mut Lcg, n: usize, len: usize) -> Case {
             1 => vec![14; 40],
             2 => vec![0, 1, 2, 3, 0],
             _ => {
-                let l = len / 2 + rng.below(len as u64 + 1) as usize;
+                let l = len / 2 + rng.below(len + 1);
                 let letters = if q % 2 == 0 { 2 } else { 4 };
                 (0..l)
                     .map(|_| {
                         if rng.below(150) == 0 {
                             14
                         } else {
-                            rng.below(letters) as u8
+                            rng.below(letters)
                         }
                     })
                     .collect()
@@ -89,10 +90,10 @@ pub(crate) fn random_case(rng: &mut Lcg, n: usize, len: usize) -> Case {
         };
         let mut m = Vec::new();
         if q % 3 == 1 && seq.len() > 60 {
-            let s = rng.below((seq.len() - 40) as u64) as usize;
+            let s = rng.below(seq.len() - 40);
             m.push(MaskedInterval {
                 start: s,
-                end: s + 1 + rng.below(30) as usize,
+                end: s + 1 + rng.below(30),
             });
         }
         offsets.push(at);
@@ -154,13 +155,13 @@ pub(crate) fn pv_params(case: &Case, lut_word_length: usize) -> (usize, usize) {
 // (`x_assert_runs_are_the_chains`: every cell's run, `contains` on each run).
 #[test]
 fn the_runs_are_the_chains_in_both_orders() {
-    let mut rng = Lcg(0xB4C5_0001);
+    let mut rng = Random::lcg(0xB4C5_0001);
     for lut in MIN_LUT..=MAX_LUT {
         for ascending in [false, true] {
             for (n, len) in [(1, 6), (3, 300), (5, 6000)] {
                 let case = random_case(&mut rng, n, len);
                 let refs = case.refs();
-                let word_length = lut + rng.below(6) as usize;
+                let word_length = lut + rng.below(6);
                 let words = case.words(&refs, word_length, lut, ascending);
                 let cells = 1usize << (2 * lut);
                 let (pv_len, bts) = pv_params(&case, lut);
@@ -189,7 +190,7 @@ fn the_runs_are_the_chains_in_both_orders() {
 // switch reads; many queries make tables with most cells non-empty.
 #[test]
 fn the_packed_head_lists_the_chains_too() {
-    let mut rng = Lcg(0xB4C5_0002);
+    let mut rng = Random::lcg(0xB4C5_0002);
     for lut in MIN_LUT..=12 {
         // LOSAT_X_MBCSR's 4^12 cells: words past a byte's count, and the batch of 800,000 table
         // entries or more whose presence vector has half the words.
@@ -210,7 +211,7 @@ fn the_packed_head_lists_the_chains_too() {
                 x_with_repeats(&mut case, lut);
             }
             let refs = case.refs();
-            let word_length = lut + rng.below(6) as usize;
+            let word_length = lut + rng.below(6);
             let words = case.words(&refs, word_length, lut, false);
             let cells = 1usize << (2 * lut);
             let (pv_len, bts) = pv_params(&case, lut);
@@ -374,7 +375,7 @@ fn the_rule_takes_a_quarter_of_the_cells_and_lut_8_to_11() {
 // `longest_chain` as the loop's chains, in both orders.
 #[test]
 fn a_table_above_the_rule_answers_from_its_csr() {
-    let mut rng = Lcg(0xB4C5_0002);
+    let mut rng = Random::lcg(0xB4C5_0002);
     // lut 8 in reading order (16,384 positions for 4^8 cells) and lut 9 newest first (65,536
     // for 4^9)
     for (lut, ascending, len) in [(8usize, true, 12_000usize), (9, false, 40_000)] {

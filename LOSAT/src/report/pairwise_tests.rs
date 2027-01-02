@@ -1,5 +1,6 @@
 use super::*;
 use crate::report::x_pairwise_par::{AlignmentDisplay, HeadingStarts, SortReread};
+use crate::utils::random_tests::Random;
 
 // No NCBI counterpart: the size of LOSAT's record of an outfmt 0 HSP, one per reported HSP
 // until the report is written: 352 bytes on 64-bit targets. The masks of the rows are not kept
@@ -208,21 +209,15 @@ fn every_prolog_flushes_after_its_two_newlines() {
 #[test]
 fn the_break_found_from_the_end_is_the_scans() {
     let alphabet = b"ab ,-\n\t\x0bxyz  \x08";
-    let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
-    let mut next = || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut random = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     for _ in 0..20_000 {
-        let len = (next() % 160) as usize;
-        let backspace = next() % 4 == 0;
+        let len = random.below(160);
+        let backspace = random.below(4) == 0;
         let text: Vec<u8> = (0..len)
-            .map(|_| alphabet[(next() % alphabet.len() as u64) as usize])
+            .map(|_| random.pick(alphabet))
             .map(|c| if c == 8 && !backspace { b'q' } else { c })
             .collect();
-        let width = 1 + (next() % 70) as usize;
+        let width = 1 + random.below(70);
         let mut found = Vec::new();
         write_flatfile_wrapped(&mut found, &text, width).unwrap();
         let mut scanned = Vec::new();
@@ -476,16 +471,10 @@ fn a_half_number_is_written_from_its_digits_as_the_stream_writes_its_double() {
         let halves = 2 * 10i64.pow(power);
         (halves - 1_000..=halves + 1_000).for_each(check);
     }
-    let mut state = 0x9e37_79b9_7f4a_7c15u64;
-    let mut next = || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     for _ in 0..50_000 {
-        let shift = 11 + next() % 53;
-        check((next() >> shift) as i64);
+        let shift = 11 + random.next() % 53;
+        check((random.next() >> shift) as i64);
     }
 }
 

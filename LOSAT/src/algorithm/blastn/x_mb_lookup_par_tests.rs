@@ -1,26 +1,13 @@
 use super::super::build_two_stage_lookup;
 use super::super::x_mb_lookup_once::Kept;
 use super::*;
+use crate::utils::random_tests::Random;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1081-1091
 // Random queries (with ambiguity codes and masks) through the original loop and through
 // the partitioned fill with 1..8 workers: every table element must be the same.
-pub(crate) struct Lcg(pub(crate) u64);
-impl Lcg {
-    pub(crate) fn next(&mut self) -> u64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        self.0 >> 33
-    }
-    pub(crate) fn below(&mut self, n: u64) -> u64 {
-        self.next() % n.max(1)
-    }
-}
-
 pub(crate) fn random_case(
-    rng: &mut Lcg,
+    rng: &mut Random,
 ) -> (
     Vec<Vec<u8>>,
     Vec<i32>,
@@ -28,17 +15,17 @@ pub(crate) fn random_case(
     usize,
     usize,
 ) {
-    let lut_word_length = [4usize, 8, 9, 11, 12][rng.below(5) as usize];
-    let word_length = lut_word_length + rng.below(17) as usize;
-    let n_queries = 1 + rng.below(3) as usize;
+    let lut_word_length = [4usize, 8, 9, 11, 12][rng.below(5)];
+    let word_length = lut_word_length + rng.below(17);
+    let n_queries = 1 + rng.below(3);
     let mut queries = Vec::new();
     let mut offsets = Vec::new();
     let mut masks = Vec::new();
     let mut offset = 0i32;
     for _ in 0..n_queries {
-        let len = 1 + rng.below(3000) as usize;
+        let len = 1 + rng.below(3000);
         // a small alphabet of repeats makes long chains
-        let motif: Vec<u8> = (0..1 + rng.below(40)).map(|_| rng.below(4) as u8).collect();
+        let motif: Vec<u8> = (0..1 + rng.below(40)).map(|_| rng.below(4)).collect();
         let seq: Vec<u8> = (0..len)
             .map(|i| {
                 let r = rng.below(100);
@@ -47,15 +34,15 @@ pub(crate) fn random_case(
                 } else if r < 50 {
                     motif[i % motif.len()]
                 } else {
-                    rng.below(4) as u8
+                    rng.below(4)
                 }
             })
             .collect();
         let mut m = Vec::new();
         let mut cursor = 0usize;
         while cursor < len && rng.below(3) != 0 {
-            let start = cursor + rng.below(400) as usize;
-            let end = start + 1 + rng.below(200) as usize;
+            let start = cursor + rng.below(400);
+            let end = start + 1 + rng.below(200);
             if start >= len {
                 break;
             }
@@ -122,7 +109,7 @@ fn pairpar_fill_takes_no_word_counts() {
 
 #[test]
 fn partitioned_fill_builds_the_same_tables() {
-    let mut rng = Lcg(0x5EED_1234);
+    let mut rng = Random::lcg(0x5EED_1234);
     for case in 0..60 {
         let (queries, offsets, masks, word_length, lut_word_length) = random_case(&mut rng);
         let query_refs: Vec<&[u8]> = queries.iter().map(Vec::as_slice).collect();
@@ -268,7 +255,7 @@ pub(crate) fn fill_h24(
 ))]
 #[test]
 fn partitioned_fill_on_a_pool_builds_the_same_tables() {
-    let mut rng = Lcg(0xFACE_0FF5);
+    let mut rng = Random::lcg(0xFACE_0FF5);
     for case in 0..12 {
         let (queries, offsets, masks, word_length, lut_word_length) = random_case(&mut rng);
         let query_refs: Vec<&[u8]> = queries.iter().map(Vec::as_slice).collect();
@@ -433,7 +420,7 @@ fn assert_same(a: &Built, b: &Built, what: &str) {
 }
 
 // A query with long unmasked repeats (many words per cell, so counters grow) and random bases.
-pub(crate) fn repeat_case(rng: &mut Lcg, len: usize) -> Vec<u8> {
+pub(crate) fn repeat_case(rng: &mut Random, len: usize) -> Vec<u8> {
     (0..len)
         .map(|i| {
             if (i / 700) % 3 == 0 {
@@ -441,7 +428,7 @@ pub(crate) fn repeat_case(rng: &mut Lcg, len: usize) -> Vec<u8> {
             } else if rng.below(200) == 0 {
                 14
             } else {
-                rng.below(4) as u8
+                rng.below(4)
             }
         })
         .collect()
@@ -458,7 +445,7 @@ pub(crate) fn repeat_case(rng: &mut Lcg, len: usize) -> Vec<u8> {
 ))]
 #[test]
 fn fill_gives_the_loops_tables_on_pools() {
-    let mut rng = Lcg(0x0B1D_5EED);
+    let mut rng = Random::lcg(0x0B1D_5EED);
     let mut cases = Vec::new();
     for case in 0..8 {
         let (queries, offsets, masks, word_length, lut_word_length) = random_case(&mut rng);
@@ -684,7 +671,7 @@ fn kept_buffers_are_taken_largest_first_never_grown_and_given_back() {
 ))]
 #[test]
 fn fill_with_many_parts_gives_the_loops_tables() {
-    let mut rng = Lcg(0x00C0_FFEE);
+    let mut rng = Random::lcg(0x00C0_FFEE);
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(64)
         .build()
@@ -842,8 +829,8 @@ fn three_byte_tables_at_block_edges_and_at_the_last_offset() {
             seq.push(14);
         }
     }
-    let mut rng = Lcg(0x0024_ED6E);
-    let tail: Vec<u8> = (0..200).map(|_| rng.below(4) as u8).collect();
+    let mut rng = Random::lcg(0x0024_ED6E);
+    let tail: Vec<u8> = (0..200).map(|_| rng.below(4)).collect();
     for (queries, offsets) in [
         (vec![seq.clone()], vec![0i32]),
         (vec![tail.clone()], vec![(1i32 << 24) - 201]),

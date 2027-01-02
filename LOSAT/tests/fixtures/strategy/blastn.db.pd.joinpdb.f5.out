@@ -7,7 +7,7 @@
   <BlastOutput_db>tests/db_search/arch_snucl</BlastOutput_db>
   <BlastOutput_query-ID>1ABC_A</BlastOutput_query-ID>
   <BlastOutput_query-def>first</BlastOutput_query-def>
-  <BlastOutput_query-len>150</BlastOutput_query-len>
+  <BlastOutput_query-len>180</BlastOutput_query-len>
   <BlastOutput_param>
     <Parameters>
       <Parameters_expect>10</Parameters_expect>
@@ -23,15 +23,15 @@
   <Iteration_iter-num>1</Iteration_iter-num>
   <Iteration_query-ID>1ABC_A</Iteration_query-ID>
   <Iteration_query-def>first</Iteration_query-def>
-  <Iteration_query-len>150</Iteration_query-len>
+  <Iteration_query-len>180</Iteration_query-len>
 <Iteration_hits>
 </Iteration_hits>
   <Iteration_stat>
     <Statistics>
       <Statistics_db-num>2</Statistics_db-num>
       <Statistics_db-len>965</Statistics_db-len>
-      <Statistics_hsp-len>10</Statistics_hsp-len>
-      <Statistics_eff-space>132300</Statistics_eff-space>
+      <Statistics_hsp-len>11</Statistics_hsp-len>
+      <Statistics_eff-space>159367</Statistics_eff-space>
       <Statistics_kappa>0.46</Statistics_kappa>
       <Statistics_lambda>1.28</Statistics_lambda>
       <Statistics_entropy>0.85</Statistics_entropy>
@@ -43,7 +43,7 @@
   <Iteration_iter-num>2</Iteration_iter-num>
   <Iteration_query-ID>1ABC_A</Iteration_query-ID>
   <Iteration_query-def>first</Iteration_query-def>
-  <Iteration_query-len>150</Iteration_query-len>
+  <Iteration_query-len>180</Iteration_query-len>
 <Iteration_hits>
 </Iteration_hits>
   <Iteration_stat>

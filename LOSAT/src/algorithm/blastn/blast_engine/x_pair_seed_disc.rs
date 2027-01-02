@@ -982,8 +982,7 @@ fn fold_two_hit_t<const PT: bool, const LEAN: bool, const TRACK: bool>(
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:841-851
         let s_end_pos_i32 = s_end_pos as i32;
-        let window_end = last_hit + window_size as i32;
-        if two_hits && (hit_saved || s_end_pos_i32 > window_end) {
+        if two_hits && (hit_saved || s_end_pos_i32 - window_size as i32 > last_hit) {
             let (word_type, extended, q_off_adj, s_off_adj) = if x_tow {
                 (1, 0, q_off, s_off)
             } else {
@@ -1339,8 +1338,7 @@ fn fold_two_hit_on<const PT: bool, const LEAN: bool, T: FoldTable>(
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:841-851
         let s_end_pos_i32 = s_end_pos as i32;
-        let window_end = last_hit + window_size as i32;
-        if two_hits && (hit_saved || s_end_pos_i32 > window_end) {
+        if two_hits && (hit_saved || s_end_pos_i32 - window_size as i32 > last_hit) {
             let (word_type, extended, q_off_adj, s_off_adj) = if x_tow {
                 (1, 0, q_off, s_off)
             } else {
@@ -2077,8 +2075,7 @@ fn fold_two_hit_array<const LEAN: bool>(
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:674-686
         let s_end_pos_i32 = s_end_pos as i32;
-        let window_end = last_hit + window_size as i32;
-        if two_hits && (hit_saved || s_end_pos_i32 > window_end) {
+        if two_hits && (hit_saved || s_end_pos_i32 - window_size as i32 > last_hit) {
             let (word_type, extended, q_off_adj, s_off_adj) = if x_tow {
                 (1, 0, q_off, s_off)
             } else {

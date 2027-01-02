@@ -18,7 +18,7 @@
 
 use super::batch_setup::BatchCutoffs;
 use super::prelim_subject::{self, drop_errors_from, PrelimBatch, ScanBatch};
-use super::traceback_hsp::x_trace_read_span;
+use super::traceback_subject::TracedLetters;
 use super::traceback_subject::{self, TraceBatch};
 #[cfg(all(
     feature = "parallel",
@@ -340,16 +340,27 @@ impl SubjectPasses<'_> {
         if let Some(kept) = prelim_source {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1521,1632-1633
             // The traceback of the HSPs that the preliminary stage kept
-            // (`traceback_subject::traceback_subject`).
-            let mut subject_hits: Option<SubjectHits> = None;
-            traceback_subject::traceback_subject::<UNGAPPED>(
-                trace_batch,
-                &subject_ctx,
+            // (`traceback_subject::traceback_subject`), on the subject's letters whole or in the
+            // ranges of the HSPs (`traceback_subject::trace_record`).
+            let trace = |subject: BlastnSubjectRef<'_>| {
+                let mut subject_hits: Option<SubjectHits> = None;
+                traceback_subject::traceback_subject::<UNGAPPED>(
+                    trace_batch,
+                    &subject_ctx,
+                    subject,
+                    kept,
+                    gap_scratch,
+                    subject_scratch,
+                    &mut subject_hits,
+                );
+                subject_hits
+            };
+            let subject_hits = traceback_subject::trace_record::<UNGAPPED, _>(
                 subject,
                 kept,
-                gap_scratch,
-                subject_scratch,
-                &mut subject_hits,
+                trace_batch.query_contexts,
+                trace_batch.parallel_pool,
+                trace,
             );
             (subject_hits, Vec::new())
         } else {
@@ -673,7 +684,7 @@ impl SubjectPasses<'_> {
                 .with_blastna(block, ordinal, self.db_hard_mask, masks, |s_blastna| {
                     ungapped_subject_stage(
                         hits,
-                        s_blastna,
+                        TracedLetters::whole(s_blastna),
                         encoded_query_concat_blastna,
                         encoded_query_concat_nomask,
                         score_matrix,
@@ -1151,12 +1162,7 @@ impl SubjectPasses<'_> {
                     // the second trace of one whose first trace met a fence.
                     &|kept: &Vec<PrelimHit>, length: usize| {
                         let contexts = self.trace_batch.query_contexts;
-                        kept.iter()
-                            .map(|hit| {
-                                let query_len = contexts[hit.context_idx as usize].len as i32;
-                                x_trace_read_span(hit, query_len, length)
-                            })
-                            .collect()
+                        traceback_subject::x_read_spans(kept, contexts, length).collect()
                     },
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
                     // NCBI's batch of a sequence: one list per query, traced from the last

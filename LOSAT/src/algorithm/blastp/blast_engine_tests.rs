@@ -4409,11 +4409,35 @@ fn a_repeats_held_report_is_made_by_the_next_query_of_another_seq_loc_id() {
     assert_eq!(held_report_maker(&batches, &searched, 1), Some(2));
     // The id the view shows (the earlier record's best) is the next query's: it would join.
     let shown = searched[1].believed().unwrap().best.clone();
-    assert!(same_held_id(&shown, &held_query_id(&searched[2])));
+    assert!(batches.held_ids_match(&shown, &held_query_id(&searched[2])));
 }
 
-/// The run's batches of `sizes` queries each of `fasta` under `-parse_deflines`, with deltablast's
-/// scopes of the run (each searched query its own input record), and their searched queries.
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
+/// The maker of a held report is the first later query that does not join it, by the one rule of the
+/// run's held reports (`QueryScopes::with_held_by_match`): a query of the report's accession and
+/// version under another name joins it, one of a type that `CSeq_id::Match` tells apart makes it.
+#[test]
+fn a_held_report_is_made_by_the_first_query_that_does_not_join_it() {
+    for (second, third, maker) in [
+        ("gb|X12345.1|B", "lcl|c", Some(2)),
+        ("gb|X12345.1|", "lcl|c", Some(2)),
+        ("gb|X12345.1|a", "lcl|c", Some(2)),
+        // The epilog makes the report.
+        ("gb|X12345.1|B", "gb|X12345.1|A", None),
+        ("ref|X12345.1|A", "lcl|c", Some(1)),
+    ] {
+        let fasta = format!(">gb|X12345.1|A a\nMKVLAW\n>{second} b\nMKVL\n>{third} c\nMKV\n");
+        let (batches, searched) = scoped_batches(fasta.as_bytes(), &[1, 1, 1]);
+        assert_eq!(held_report_maker(&batches, &searched, 0), maker, "{second}");
+        for query in 1..maker.unwrap_or(3) {
+            assert_eq!(batches.held_lead(query), 0, "{second} {third}");
+        }
+    }
+}
+
+/// The run's batches of `sizes` queries each of `fasta` under `-parse_deflines`, with the scopes of a
+/// deltablast run against a database in outfmt 13 to 16 (each searched query its own input record),
+/// and their searched queries.
 fn scoped_batches(
     fasta: &[u8],
     sizes: &[usize],
@@ -4429,7 +4453,7 @@ fn scoped_batches(
         &mut |_| Ok(()),
     )
     .unwrap();
-    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "DELTABLAST");
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "DELTABLAST").with_held_by_match(true);
     let mut starts = Vec::new();
     let mut start = 0;
     for &size in sizes {

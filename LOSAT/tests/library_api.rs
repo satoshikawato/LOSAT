@@ -105,7 +105,30 @@ const CASES: &[Case] = &[
         options: &["-evalue", "1e-5", "-num_iterations", "3"],
         formats: &["6", "0", "7"],
     },
+    // deltablast's one round of a query batch of three queries.
+    Case {
+        program: Program::Deltablast,
+        query: "../db_search/delta/q_three.faa",
+        subject: "../db_search/delta/subj_serpin.faa",
+        options: &["-rpsdb", DOMAINS],
+        formats: &["6", "0", "7"],
+    },
 ];
+
+/// A domain database of deltablast's `-rpsdb`; that of its default, `cdd_delta`, is not the tests'.
+const DOMAINS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/db_search/delta/deltatest"
+);
+
+/// `options` with those that every search of `program` here needs: deltablast's `-rpsdb`.
+fn search_options(program: Program, options: &[&'static str]) -> Vec<&'static str> {
+    let mut options = options.to_vec();
+    if program == Program::Deltablast {
+        options.extend(["-rpsdb", DOMAINS]);
+    }
+    options
+}
 
 /// The psiblast rounds case above.
 const ROUNDS_CASE: usize = 8;
@@ -655,11 +678,11 @@ fn check_ranges(
     assert_eq!(hsp.subject_frame.is_some(), translated_subject, "{context}");
     let protein_query = matches!(
         program,
-        Program::Blastp | Program::Psiblast | Program::Tblastn
+        Program::Blastp | Program::Psiblast | Program::Deltablast | Program::Tblastn
     );
     let protein_subject = matches!(
         program,
-        Program::Blastp | Program::Psiblast | Program::Blastx
+        Program::Blastp | Program::Psiblast | Program::Deltablast | Program::Blastx
     );
     assert_eq!(hsp.query_strand.is_none(), protein_query, "{context}");
     assert_eq!(hsp.subject_strand.is_none(), protein_subject, "{context}");
@@ -682,7 +705,7 @@ const NUCLEOTIDE: &str = "ATGAAAACCGCGTATATTGCGAAACAGCGCCAGATTAGCTTTGTGAAAAGCCAT
 /// The letters that `program` reads for the input of `role`.
 fn letters_of(program: Program, role: Role) -> &'static str {
     match (program, role) {
-        (Program::Blastp | Program::Psiblast, _)
+        (Program::Blastp | Program::Psiblast | Program::Deltablast, _)
         | (Program::Blastx, Role::Subject)
         | (Program::Tblastn, Role::Query) => PROTEIN,
         _ => NUCLEOTIDE,
@@ -810,7 +833,16 @@ fn the_statistics_are_those_of_the_xml_report() {
         let typed = search_case(case, &query_bytes, &subject_bytes, &["6"]);
         assert_eq!(typed.query_stats.len(), queries.len(), "{context}");
         let xml = xml_report(case, &fixture(case.query), &fixture(case.subject));
-        let searched: Vec<usize> = (0..queries.len()).collect();
+        // deltablast's round 1 has a result, an `Iteration`, for each subject record.
+        let results = match case.program {
+            Program::Deltablast => read_fasta(case.program, Role::Subject, &subject_bytes)
+                .unwrap()
+                .len(),
+            _ => 1,
+        };
+        let searched: Vec<usize> = (0..queries.len())
+            .flat_map(|query| vec![query; results])
+            .collect();
         check_statistics(&context, &typed, &xml, &searched);
         assert!(
             typed.query_stats.iter().any(Option::is_some),
@@ -906,7 +938,7 @@ fn the_records_and_the_statistics_change_nothing_at_the_edges_of_the_inputs() {
             .map(|fasta| read_fasta(program, role, fasta.as_bytes()).unwrap())
             .collect()
         };
-        let search = validate(program, &[]).unwrap();
+        let search = validate(program, &search_options(program, &[])).unwrap();
         let formats = ["6", "0"];
         for query in &inputs(Role::Query) {
             for subject in &inputs(Role::Subject) {
@@ -1087,7 +1119,7 @@ fn the_batches_at_two_threads_are_the_whole_search_and_the_command_lines() {
 fn the_messages_of_the_run_come_once_with_the_first_batch() {
     // `-max_target_seqs 1` has a warning of the run, a subject without residues another.
     for program in subject_programs() {
-        let options: &'static [&'static str] = &["-max_target_seqs", "1"];
+        let options = search_options(program, &["-max_target_seqs", "1"]).leak();
         let case = Case {
             program,
             query: "",
@@ -1096,10 +1128,11 @@ fn the_messages_of_the_run_come_once_with_the_first_batch() {
             formats: &[],
         };
         // A query longer than each program's batch size, twice, and one without residues
-        // (with psiblast, that one and the next are a batch that `CPsiBlast` does not take).
+        // (with psiblast and deltablast, that one and the next are a batch that `CPsiBlast` does
+        // not take).
         let letters = letters_of(program, Role::Query);
         let long = letters.repeat(25_000 / letters.len());
-        let empty = if program == Program::Psiblast {
+        let empty = if matches!(program, Program::Psiblast | Program::Deltablast) {
             ""
         } else {
             ">q3\n"
@@ -2532,7 +2565,13 @@ fn the_ids_are_the_bytes_of_the_tabular_report() {
     for program in subject_programs() {
         let query = records_of(program, Role::Query, &query_ids, b" a title");
         let subject = records_of(program, Role::Subject, &subject_ids, b" a title");
-        let pairs = ids_of_the_rows(program, &[], (&query, &subject), (&query_ids, &subject_ids));
+        let options = search_options(program, &[]).leak();
+        let pairs = ids_of_the_rows(
+            program,
+            options,
+            (&query, &subject),
+            (&query_ids, &subject_ids),
+        );
         assert_eq!(pairs.len(), 4, "{program}: every query hits every subject");
     }
 }
@@ -2551,7 +2590,7 @@ fn a_parsed_id_stops_before_a_byte_that_is_not_ascii() {
         let subject = records_of(program, Role::Subject, &[b"s1"], b" t");
         let pairs = ids_of_the_rows(
             program,
-            &["-parse_deflines"],
+            search_options(program, &["-parse_deflines"]).leak(),
             (&query, &subject),
             (&query_ids, &subject_ids),
         );
@@ -2631,7 +2670,7 @@ fn every_structured_format_is_the_command_lines() {
 }
 
 /// The file of `outfmt` and the side files next to it, by name, removed.
-fn take_files(directory: &Path) -> Vec<(String, Vec<u8>)> {
+pub(crate) fn take_files(directory: &Path) -> Vec<(String, Vec<u8>)> {
     let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(directory)
         .unwrap()
         .map(|entry| {
@@ -6042,7 +6081,9 @@ fn read_inputs_without_a_first_defline_end_with_the_command_line_message() {
 /// The small records of `tests/fasta/outfmt11` that a program searches in the tests of failures.
 fn small_inputs(program: Program) -> (PathBuf, PathBuf) {
     let (query, subject) = match program {
-        Program::Blastp | Program::Psiblast => ("arch_bp_q.faa", "arch_bp_s.faa"),
+        Program::Blastp | Program::Psiblast | Program::Deltablast => {
+            ("arch_bp_q.faa", "arch_bp_s.faa")
+        }
         Program::Blastx => ("arch_bx_q.fna", "arch_bx_s.faa"),
         Program::Tblastn => ("arch_tbn_q.faa", "arch_tbn_s.fna"),
         _ => ("arch_tbx_q.fna", "arch_tbx_s.fna"),
@@ -6151,7 +6192,8 @@ fn a_report_that_cannot_be_written_fails_as_the_command_lines_out() {
     for program in subject_programs() {
         let (query, subject) = small_inputs(program);
         let (query_name, subject_name) = (query.to_str().unwrap(), subject.to_str().unwrap());
-        let search = validate(program, &["-max_target_seqs", "1"]).unwrap();
+        let options = search_options(program, &["-max_target_seqs", "1"]);
+        let search = validate(program, &options).unwrap();
         let query_bytes = std::fs::read(&query).unwrap();
         let subject_bytes = std::fs::read(&subject).unwrap();
         let (queries, subjects) = read_inputs(&search, &query_bytes, &subject_bytes).unwrap();
@@ -6161,17 +6203,11 @@ fn a_report_that_cannot_be_written_fails_as_the_command_lines_out() {
             let cli = cli_output(
                 program.name(),
                 &[
-                    "-query",
-                    query_name,
-                    "-subject",
-                    subject_name,
-                    "-max_target_seqs",
-                    "1",
-                    "-outfmt",
-                    outfmt.as_str(),
-                    "-out",
-                    full_name,
-                ],
+                    &options[..],
+                    &["-query", query_name, "-subject", subject_name],
+                    &["-outfmt", outfmt.as_str(), "-out", full_name],
+                ]
+                .concat(),
             );
             let mut diagnostics = Vec::new();
             let inputs = Inputs::new(&queries, &subjects).named(query_name, subject_name);
@@ -6298,6 +6334,7 @@ fn a_directory_input_is_read_as_the_command_line_reads_it() {
     }
     for program in subject_programs() {
         let (query, subject) = small_inputs(program);
+        let options = search_options(program, &[]);
         for name in names {
             let named = directory.join(name);
             for (query, subject) in [(&named, &subject), (&query, &named)] {
@@ -6307,16 +6344,14 @@ fn a_directory_input_is_read_as_the_command_line_reads_it() {
                 let cli = cli_output(
                     program.name(),
                     &[
-                        "-query",
-                        query_name,
-                        "-subject",
-                        subject_name,
-                        "-outfmt",
-                        "6",
-                    ],
+                        &options[..],
+                        &["-query", query_name, "-subject", subject_name],
+                        &["-outfmt", "6"],
+                    ]
+                    .concat(),
                 );
                 let (result, report, diagnostics) =
-                    search_of_files(program, &[], query, subject, "6");
+                    search_of_files(program, &options, query, subject, "6");
                 let stderr = String::from_utf8_lossy(&cli.stderr);
                 match result {
                     Ok(()) => {
@@ -9942,3 +9977,6 @@ fn a_call_that_fails_keeps_the_messages_given_before_the_error() {
 
 #[path = "library_api/columns.rs"]
 mod columns;
+
+#[path = "library_api/batch_state.rs"]
+mod batch_state;

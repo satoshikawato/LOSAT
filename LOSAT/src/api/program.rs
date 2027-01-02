@@ -32,6 +32,12 @@ pub enum Program {
     /// the search of each query with blastp's engine before any PSSM exists, each later round
     /// the search of the PSSM made from the round before.
     Psiblast,
+    /// Protein query against protein subjects: psiblast's rounds, round 1 the search of the PSSM
+    /// made from the query's conserved domains in the database of `-rpsdb`.
+    ///
+    /// The domain hits of `-show_domain_hits` are in the reports only: neither the records
+    /// (`HspRecord`) nor the statistics (`Outcome::query_stats`) hold them.
+    Deltablast,
     /// Protein query against a database of profiles (`Inputs::database` only: the command line's
     /// `rpsblast` has no `-subject`).
     Rpsblast,
@@ -49,6 +55,7 @@ impl Program {
         Program::Tblastx,
         Program::Tblastn,
         Program::Psiblast,
+        Program::Deltablast,
         Program::Rpsblast,
         Program::Rpstblastn,
     ];
@@ -63,6 +70,7 @@ impl Program {
             Program::Tblastn => "tblastn",
             Program::Tblastx => "tblastx",
             Program::Psiblast => "psiblast",
+            Program::Deltablast => "deltablast",
             Program::Rpsblast => "rpsblast",
             Program::Rpstblastn => "rpstblastn",
         }
@@ -80,6 +88,7 @@ impl Program {
             "tblastn" => Ok(Program::Tblastn),
             "tblastx" => Ok(Program::Tblastx),
             "psiblast" => Ok(Program::Psiblast),
+            "deltablast" => Ok(Program::Deltablast),
             "rpsblast" => Ok(Program::Rpsblast),
             "rpstblastn" => Ok(Program::Rpstblastn),
             "makeblastdb" | "makedb" => Err(Error::Argv(
@@ -118,11 +127,6 @@ impl Program {
             "rpsbproc" => Err(Error::Argv(
                 "rpsbproc is not a search program: run_rpsbproc runs it".into(),
             )),
-            // deltablast (series PR, item PS13a) runs on the command line; the API has no program
-            // for it yet.
-            "deltablast" => Err(Error::Argv(
-                "deltablast is not available through the library API".into(),
-            )),
             other => Err(Error::Argv(format!("unknown program '{other}'").into())),
         }
     }
@@ -132,9 +136,11 @@ impl Program {
         use crate::blastinput::app::Program as Engine;
         match self {
             Program::Blastn => Engine::Blastn,
-            // psiblast's rounds and rpsblast's search run in blastp's driver
-            // (`algorithm::psiblast`, `algorithm::rpsblast`).
-            Program::Blastp | Program::Psiblast | Program::Rpsblast => Engine::Blastp,
+            // psiblast's and deltablast's rounds and rpsblast's search run in blastp's driver
+            // (`algorithm::psiblast`, `algorithm::deltablast`, `algorithm::rpsblast`).
+            Program::Blastp | Program::Psiblast | Program::Deltablast | Program::Rpsblast => {
+                Engine::Blastp
+            }
             // rpstblastn's search runs in blastx's driver (`algorithm::rpstblastn`).
             Program::Blastx | Program::Rpstblastn => Engine::Blastx,
             Program::Tblastn => Engine::Tblastn,
@@ -146,6 +152,7 @@ impl Program {
     pub(crate) fn reader_name(self) -> &'static str {
         match self {
             Program::Psiblast => "PSIBLAST",
+            Program::Deltablast => "DELTABLAST",
             Program::Rpsblast => "RPSBLAST",
             Program::Rpstblastn => "RPSTBLASTN",
             program => program.engine().name(),

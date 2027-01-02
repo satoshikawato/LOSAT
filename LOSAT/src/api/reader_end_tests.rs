@@ -431,6 +431,62 @@ fn ends_as_the_command_line(
     cli_error
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:147-165
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast.cpp:126-142
+// psiblast makes the PSSMs of a query that repeats an earlier record's ids of that record's whole
+// letters (`query_batch::repeat_first_letters`), which in `run_batches` are another batch's: here 1094
+// letters, of which the query has the first 364.
+#[test]
+fn psiblast_makes_a_later_batchs_pssms_of_the_earlier_records_letters() {
+    let read = |name: &str| {
+        let text = std::fs::read(format!("tests/db_search/delta/{name}")).expect(name);
+        let start = text
+            .iter()
+            .position(|&byte| byte == b'\n')
+            .expect("a title");
+        text[start..].to_vec()
+    };
+    let mut query = Vec::new();
+    for (title, file) in [
+        (">a", "q_tail.faa"),
+        (">b", "q_pk.faa"),
+        (">a", "q_serpin.faa"),
+    ] {
+        query.extend_from_slice(title.as_bytes());
+        query.extend_from_slice(&read(file));
+    }
+    let subject = std::fs::read("tests/db_search/delta/subj_serpin.faa").expect("the subjects");
+    let made = crate::utils::test_dir::TempDir::unique("psiblast-repeat");
+    let options = |name: &str| {
+        let path = made.join(name);
+        let path = path.to_str().expect("a path of text").to_string();
+        let options = ["-parse_deflines", "-num_iterations", "2", "-save_each_pssm"];
+        let mut options: Vec<String> = options.map(str::to_string).to_vec();
+        options.extend(["-out_ascii_pssm".to_string(), path]);
+        options
+    };
+    let program = Program::Psiblast;
+    let cli = options("cli");
+    let cli: Vec<&str> = cli.iter().map(String::as_str).collect();
+    let (report, error) = command_line_with(program, &query, &subject, &cli, "6");
+    assert_eq!(error, None);
+    let rows = report
+        .split(|&byte| byte == b'\n')
+        .filter(|row| row.contains(&b'\t'));
+    let batches = options("batches");
+    let batches: Vec<&str> = batches.iter().map(String::as_str).collect();
+    let (hsps, error) = batches_with(program, &query, &subject, &batches);
+    assert_eq!(error, None);
+    assert_eq!(hsps, rows.count());
+    let files = |name: &str| -> Vec<Vec<u8>> {
+        let file = |number: usize| std::fs::read(made.join(format!("{name}.{number}")));
+        (1..).map_while(|number| file(number).ok()).collect()
+    };
+    let (of_cli, of_batches) = (files("cli"), files("batches"));
+    assert!(!of_cli.is_empty(), "the PSSMs of the second rounds");
+    assert!(of_cli == of_batches, "the PSSMs");
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:632-652 (a batch whose
 // queries all have no data stops the run, cited at `query_batch::no_data_batch_error`)
 // A batch that NCBI fails is never searched and adds nothing to the scope of the run's queries,
@@ -931,6 +987,68 @@ fn run_batches_counts_a_repeated_id_by_its_first_records_letters() {
             "{name}: run_batches"
         );
     }
+}
+
+// A batch of `run_batches` is one batch in its call too (`one_query_batch`), in every program: the
+// call does not hold the first `q1`, whose letters the second one counts by (the test above), and
+// would end its batch at the second one's own. The last query of the batch has no letters in the
+// `-query_loc` interval: alone in a batch it ends the run (`Sequence contains no data`), beside the
+// second `q1` it does not.
+#[test]
+fn run_batches_cuts_a_batch_once() {
+    let protein = |length, seed| letters(b"ACDEFGHIKLMNPQRSTVWY", length, seed);
+    let named = |name: &str, sequence: &[u8]| fasta_named(&[name.to_string()], sequence);
+    let options = ["-parse_deflines", "-query_loc", "20-300"];
+    // The residues of the first `q1`, of the query that fills the first batch with it, and of the
+    // second `q1`, longer than a batch (10000 residues, 20000, and twice 10002 nucleotides).
+    for (program, [first, other, second]) in [
+        (Program::Blastp, [300, 9800, 10500]),
+        (Program::Tblastn, [300, 19800, 20500]),
+        (Program::Blastx, [300, 3100, 3600]),
+        (Program::Tblastx, [300, 3100, 3600]),
+    ] {
+        let name = program.name();
+        let residues = |sequence: Vec<u8>, nucleotide| match nucleotide {
+            true => coding(&sequence),
+            false => sequence,
+        };
+        let query = |sequence| residues(sequence, matches!(name, "blastx" | "tblastx"));
+        let subject = residues(protein(first, 31), matches!(name, "tblastn" | "tblastx"));
+        let subject = named("s1", &subject);
+        let mut text = named("q1", &query(protein(first, 31)));
+        text.extend_from_slice(&named("q2", &query(protein(other, 32))));
+        text.extend_from_slice(&named("q1", &query(protein(second, 33))));
+        text.extend_from_slice(&named("q3", &query(protein(300, 34))[..19]));
+        let (report, error) = command_line_with(program, &text, &subject, &options, "6");
+        assert_eq!(error, None, "{name}");
+        let of_first = |row: &&[u8]| row.starts_with(b"q1\t");
+        let rows = report
+            .split(|&byte| byte == b'\n')
+            .filter(|row| !row.is_empty());
+        assert!(
+            rows.clone().filter(of_first).count() > 1,
+            "{name}: both `q1`"
+        );
+        let whole = (rows.count(), None);
+        let batches = batches_with(program, &text, &subject, &options);
+        assert_eq!(batches, whole, "{name}: run_batches");
+    }
+    // psiblast's batch of one query with letters: the second `q1` counts by the first's none, so the
+    // run reads `q3` into its batch, which ends the run; alone the second `q1` is refused.
+    let mut text = b">q1\n".to_vec();
+    for (name, seed) in [("q2", 2), ("q1", 3), ("q3", 2)] {
+        text.extend_from_slice(&named(name, &protein(300, seed)));
+    }
+    let message = "PSI-BLAST only accepts one protein sequence as query";
+    let error = ends_as_the_command_line(
+        "psiblast",
+        Program::Psiblast,
+        &text,
+        &named("s1", &protein(300, 2)),
+        &options,
+        message,
+    );
+    assert!(error.ends_with(message), "{error}");
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:375-380

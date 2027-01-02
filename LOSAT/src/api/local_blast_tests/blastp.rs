@@ -2738,7 +2738,6 @@ fn a_formats_receiver_holds_the_read_warnings_of_its_own_pssm() {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:319-321
 // The PSSM of the last round that psiblast saves: the lines of its reads are each format's own too.
-// (deltablast's run has one format and no receiver: `api::Program::parse` does not admit it.)
 // `lcl|Query_1` is in lda and ldq: after outfmt 8's and 9's reports, whose batch does not
 // prefetch, each round's PSSM reads the shorter of the two and warns, after outfmt 6's not (NCBI
 // BLAST+ 2.17.0, two runs: 1, 1 and 0 lines after one round, 2, 2 and 0 after two).

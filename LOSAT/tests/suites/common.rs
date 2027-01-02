@@ -97,6 +97,8 @@ mod index_count_2p31;
 mod index_count_2p31_mixed;
 #[path = "../library_api.rs"]
 mod library_api;
+#[path = "../library_delta.rs"]
+mod library_delta;
 #[path = "../library_examples.rs"]
 mod library_examples;
 #[path = "../library_html_posts.rs"]

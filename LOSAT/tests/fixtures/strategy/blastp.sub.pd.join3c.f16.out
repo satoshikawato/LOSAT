@@ -30,7 +30,7 @@
         <Results>
           <bl2seq>
             <Search>
-              <query-id>NP_000001.1</query-id>
+              <query-id>NP_000001.2</query-id>
               <query-title>first</query-title>
               <query-len>50</query-len>
               <hits>
@@ -74,10 +74,42 @@
                 </Statistics>
               </stat>
             </Search>
+          </bl2seq>
+        </Results>
+      </results>
+    </Report>
+  </report>
+</BlastOutput2>
+
+<BlastOutput2>
+  <report>
+    <Report>
+      <program>blastp</program>
+      <version>BLASTP 2.17.0+</version>
+      <reference>Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&amp;auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), &quot;Gapped BLAST and PSI-BLAST: a new generation of protein database search programs&quot;, Nucleic Acids Res. 25:3389-3402.</reference>
+      <search-target>
+        <Target>
+          <subjects>s1</subjects>
+          <subjects>s2</subjects>
+        </Target>
+      </search-target>
+      <params>
+        <Parameters>
+          <matrix>BLOSUM62</matrix>
+          <expect>10</expect>
+          <gap-open>11</gap-open>
+          <gap-extend>1</gap-extend>
+          <filter>F</filter>
+          <cbs>2</cbs>
+        </Parameters>
+      </params>
+      <results>
+        <Results>
+          <bl2seq>
             <Search>
               <query-id>NP_000001.1</query-id>
-              <query-title>first</query-title>
-              <query-len>50</query-len>
+              <query-title>second</query-title>
+              <query-len>60</query-len>
               <hits>
                 <Hit>
                   <num>1</num>
@@ -119,43 +151,41 @@
                 </Statistics>
               </stat>
             </Search>
-          </bl2seq>
-        </Results>
-      </results>
-    </Report>
-  </report>
-</BlastOutput2>
-
-<BlastOutput2>
-  <report>
-    <Report>
-      <program>blastp</program>
-      <version>BLASTP 2.17.0+</version>
-      <reference>Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&amp;auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), &quot;Gapped BLAST and PSI-BLAST: a new generation of protein database search programs&quot;, Nucleic Acids Res. 25:3389-3402.</reference>
-      <search-target>
-        <Target>
-          <subjects>s1</subjects>
-          <subjects>s2</subjects>
-        </Target>
-      </search-target>
-      <params>
-        <Parameters>
-          <matrix>BLOSUM62</matrix>
-          <expect>10</expect>
-          <gap-open>11</gap-open>
-          <gap-extend>1</gap-extend>
-          <filter>F</filter>
-          <cbs>2</cbs>
-        </Parameters>
-      </params>
-      <results>
-        <Results>
-          <bl2seq>
             <Search>
-              <query-id>NP_000001</query-id>
+              <query-id>NP_000001.1</query-id>
               <query-title>second</query-title>
               <query-len>60</query-len>
-              <hits></hits>
+              <hits>
+                <Hit>
+                  <num>1</num>
+                  <description>
+                    <HitDescr>
+                      <id>s1</id>
+                      <title>subject</title>
+                    </HitDescr>
+                  </description>
+                  <len>60</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>108.612</bit-score>
+                      <score>270</score>
+                      <evalue>8.77859e-39</evalue>
+                      <identity>50</identity>
+                      <positive>50</positive>
+                      <query-from>1</query-from>
+                      <query-to>50</query-to>
+                      <hit-from>1</hit-from>
+                      <hit-to>50</hit-to>
+                      <align-len>50</align-len>
+                      <gaps>0</gaps>
+                      <qseq>MDIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGM</qseq>
+                      <hseq>MDIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGM</hseq>
+                      <midline>MDIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGM</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+              </hits>
               <stat>
                 <Statistics>
                   <hsp-len>6</hsp-len>
@@ -165,7 +195,6 @@
                   <entropy>0.14</entropy>
                 </Statistics>
               </stat>
-              <message>No hits found</message>
             </Search>
           </bl2seq>
         </Results>

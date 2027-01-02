@@ -94,6 +94,8 @@ pub mod native;
 // The earlier query record of a repeat, held in the fewest bytes that the repeat reads
 // (`native::batch_views`; line RG-KB item 7d).
 mod held_record;
+// What the later formats of such a call read of the subjects in runs of their own.
+mod format_reads;
 // LOSAT Web's entry (web ABI v2): one search, every requested output format.
 mod local;
 pub(crate) use local::run_local_database;

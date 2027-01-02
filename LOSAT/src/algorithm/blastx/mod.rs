@@ -92,8 +92,6 @@ pub mod native;
 // The earlier query record of a repeat, held in the fewest bytes that the repeat reads
 // (`native::batch_views`; line RG-KB item 7d).
 mod held_record;
-// The starts of the XML2 and JSON documents of a library call, as NCBI's buffer holds them.
-mod document_starts;
 // LOSAT Web's entry (web ABI v2): one search, every requested output format.
 mod local;
 pub(crate) use local::run_local_database;

@@ -2175,7 +2175,7 @@ pub(crate) fn report_sum_refusal(
 // D1a-3) never reaches the documents' sums. The documents' refusals are LOSAT's report writers'
 // (`StructuredXml::start` of `report::blast_xml::writer` and `report::blast_xml2::writer`), made
 // before the document's first report. The start of an XML2 or JSON document, which NCBI writes into
-// its stream's buffer before the search, is not written then (`report::blast_xml::StartFirst`),
+// its stream's buffer before the search, is not written then (`blastn::blast_xml::StartFirst`),
 // but where a warning before flushed it, and in BLASTX on standard output also a read of the query
 // from standard input or a terminal (`blastx::blast_xml::refuses_report`).
 /// LOSAT's refusal of the database counts of the report of `outfmt` that NCBI's sums overflow

@@ -889,7 +889,7 @@ fn parse_digits(digits: &[u8]) -> i64 {
 /// signed char) when one of them is set (`chain` only for a 1-character `chain_id`). The tree
 /// compares the results with `Equals` (values and set flags; 3502-3523).
 pub(crate) fn pdb_normalized(pdb: &PdbSeqId) -> Option<PdbSeqId> {
-    let date_packs = match &pdb.rel {
+    let date_packs = match pdb.rel.as_deref() {
         None => true,
         Some(Date::Std(date)) => pdb_date_normalizes(date),
         Some(Date::Str(_)) => false,

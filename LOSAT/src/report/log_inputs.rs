@@ -722,9 +722,10 @@ fn collect_makeblastdb_inputs<S: AsRef<OsStr>>(words: &[S], inputs: &mut RunInpu
             "out" => out_val = Some(value.to_os_string()),
             "taxid_map" => push_non_stdin_file(&mut inputs.files, value),
             "mask_data" => {
-                for part in split_os_byte(value, b',') {
-                    let trimmed = trim_ascii_spaces(&part);
-                    push_non_empty_file(&mut inputs.files, &trimmed);
+                // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:891
+                // The value is trimmed, not the names in it: a space beside a comma is part of a name.
+                for name in split_os_byte(&trim_ascii_spaces(value), b',') {
+                    push_non_empty_file(&mut inputs.files, &name);
                 }
             }
             _ => {}
@@ -735,9 +736,15 @@ fn collect_makeblastdb_inputs<S: AsRef<OsStr>>(words: &[S], inputs: &mut RunInpu
         if input_type_blastdb {
             inputs.add_db(&val);
         } else {
-            // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1019-1020,1032-1034
-            for name in split_quoted(&os_str_bytes(&val), false) {
-                inputs.add_non_stdin(path_of_bytes(name).as_os_str());
+            // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1019-1034
+            // `-` as the first name is the standard input, and the names after it are not read; `-`
+            // after another name is a file.
+            let value = os_str_bytes(&val);
+            let names = split_quoted(&value, false);
+            if names.first() != Some(&b"-".as_slice()) {
+                for name in names {
+                    inputs.add_file(path_of_bytes(name).as_os_str());
+                }
             }
         }
     }

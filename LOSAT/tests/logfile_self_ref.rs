@@ -1918,7 +1918,7 @@ fn a_logfile_that_is_an_input_is_refused_below_a_folder_that_the_user_may_not_se
     let _ = fs::remove_dir_all(&dir);
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1019-1020,1032-1034
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1019-1034
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1803
 // The names of `-in` end at a space and at a double quote, not at a tab, and no name joins a quoted
 // part with the text beside it: `a"b c"` is the files `a` and `b c`.
@@ -1963,6 +1963,27 @@ fn a_logfile_that_is_one_of_the_split_input_names_is_refused() {
         }
         fs::remove_file(dir.join(beside)).unwrap();
     }
+    // `-` is the standard input as the first name only, and then no other name is read.
+    for name in ["a", "-"] {
+        fs::write(dir.join(name), fasta("file")).unwrap();
+    }
+    let dash = (dir.join("-"), snapshot(&dir.join("-")));
+    let words = |input, log| {
+        let words = ["makeblastdb", "-in", input, "-dbtype", "prot", "-out", "o"];
+        [&words[..], &["-title", "t", "-logfile", log]].concat()
+    };
+    let out = run_in(&dir, &words("a -", "./-"), &[]);
+    assert_refused_and_unchanged(&out, &[(&dash.0, &dash.1)], "-in 'a -' -logfile ./-");
+    let mut command = Command::new(BIN);
+    let out = in_dir(&mut command, &dir)
+        .args(words("- a", "a"))
+        .stdin(fs::File::open(&dash.0).unwrap())
+        .output()
+        .expect("failed to execute losat");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "-in '- a' -logfile a: {stderr}");
+    let log = String::from_utf8_lossy(&fs::read(dir.join("a")).unwrap()).into_owned();
+    assert_eq!(log.matches("added 1 sequences").count(), 1, "{log}");
     let _ = fs::remove_dir_all(&dir);
 }
 

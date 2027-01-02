@@ -219,8 +219,8 @@ impl<'b> AsnTextEncoder<'b> {
 
     // NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:868-895
     // NCBI reference (598d8ae6): c++/include/util/strbuffer.inl:381-393
-    /// The digits of the next bytes of an OCTET STRING, on a new line if this one is full, up to the
-    /// end of the line: the first bytes of `block`, at most `left` of them (what `block` holds
+    /// The digits of the next bytes of an OCTET STRING, on a new line if this one is full, up to
+    /// the end of the line: the first bytes of `block`, at most `left` of them (what `block` holds
     /// behind those is not written). Returns how many bytes they are.
     ///
     /// Each byte's wrap test comes before its two digits: after a test the line holds

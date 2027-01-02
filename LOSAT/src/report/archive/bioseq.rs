@@ -331,7 +331,7 @@ pub fn write_bioseq<E: Encoder>(
     // The default mode `fNewLine_Quote` of `NStr::PrintableString` writes a line feed as `\n`
     // (ncbistr.hpp:2730).
     let defline = crate::ncbi_str::printable_string(&bioseq.defline);
-    // An array, not a `Vec`: this runs once for every subject.
+    // An array, not a `Vec`: this runs for every query and every subject of each archive.
     let descr = [
         Seqdesc::User(UserObject {
             type_str: b"CFastaReader",

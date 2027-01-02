@@ -86,6 +86,7 @@ use super::super::x_subject_store::{
     x_blastna_into_pool, x_bnstore, x_pack_records, x_read_subject_stores, PackedRecords,
     SubjectLetters,
 };
+use super::super::x_ungap_count::SeedExtension;
 use crate::blastinput::earlier_records::{EarlierRecords, Keep};
 use crate::blastinput::fasta_reader::{
     read_queries, read_subjects, FastaInputSource, FastaRecord, QueryEnd, QueryRecords,
@@ -13115,6 +13116,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         x_dropoff_init: &x_dropoff_init,
         min_raw_gapped_score: config.min_raw_gapped_score,
         matrix_only: config.matrix_only,
+        seed_extension: SeedExtension::of(config.matrix_only, effective_word_size, score_matrix[0]),
         evalue_threshold,
         subject_length: None,
         program: args.app().name(),

@@ -30,6 +30,7 @@ use crate::algorithm::blastn::ncbi_cutoffs::{
     GAP_TRIGGER_BIT_SCORE_NUCL,
 };
 use crate::algorithm::blastn::x_subject_store::PackedRecords;
+use crate::algorithm::blastn::x_ungap_count::SeedExtension;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::utils::dust::MaskedInterval;
 use anyhow::Result;
@@ -422,6 +423,8 @@ pub(super) struct CutoffInputs<'a> {
     /// is the ungapped search's formula with the gapped blocks, `-min_raw_gapped_score` caps it at
     /// half its value, and the X-dropoffs keep their initial values.
     pub(super) matrix_only: bool,
+    /// The ungapped extension of the batch's seeds.
+    pub(super) seed_extension: SeedExtension,
     pub(super) evalue_threshold: f64,
     /// The subject length of the word cutoffs of an ungapped search: the subject's own where NCBI
     /// computes the statistics of each subject (`BlastInitialWordParametersUpdate`'s `subj_length`,
@@ -455,6 +458,7 @@ pub(super) fn batch_cutoffs<const UNGAPPED: bool>(
         x_dropoff_init: x_dropoff_init_ref,
         min_raw_gapped_score,
         matrix_only,
+        seed_extension,
         evalue_threshold,
         subject_length,
         program,
@@ -571,9 +575,11 @@ pub(super) fn batch_cutoffs<const UNGAPPED: bool>(
         x_dropoff_scores.push(x_dropoff);
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:408-412
+    // (0 where every seed takes the exact pass, `SeedExtension::ExactPass`)
+    let every_exact = seed_extension == SeedExtension::ExactPass;
     let mut reduced_cutoff_scores: Vec<i32> = Vec::with_capacity(cutoff_scores.len());
     for (cutoff, &valid) in cutoff_scores.iter().zip(context_valid_ref) {
-        reduced_cutoff_scores.push(if valid {
+        reduced_cutoff_scores.push(if valid && !every_exact {
             (0.8 * (*cutoff as f64)) as i32
         } else {
             0

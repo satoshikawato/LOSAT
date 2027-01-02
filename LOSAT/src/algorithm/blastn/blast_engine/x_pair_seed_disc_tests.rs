@@ -292,7 +292,6 @@ fn inputs<'a>(
         score_matrix: &c.score_matrix,
         nucl_score_table: &c.nucl_score_table,
         exact_ungapped: lookup.word_length() < 11,
-        int4_seeds: lookup.word_length() < 11,
         diag_offset,
         diag_hash_window: diag_hash_insert_window(window_size, 0, lookup.word_length()),
         use_array_indexing: false,

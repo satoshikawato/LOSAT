@@ -44,8 +44,9 @@
 
 use super::DiagStruct;
 use super::{
-    extend_hit_ungapped_approx_ncbi, first_scan_range, mask_lookup_index, packed_kmer_at_seed_mask,
-    scan_subject_kmers_range, scan_subject_kmers_range_mb_10_1, scan_subject_kmers_range_mb_10_2,
+    extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, first_scan_range,
+    mask_lookup_index, packed_kmer_at_seed_mask, scan_subject_kmers_range,
+    scan_subject_kmers_range_mb_10_1, scan_subject_kmers_range_mb_10_2,
     scan_subject_kmers_range_mb_10_3, scan_subject_kmers_range_mb_11_1mod4,
     scan_subject_kmers_range_mb_11_2mod4, scan_subject_kmers_range_mb_11_3mod4,
     scan_subject_kmers_range_mb_9_1, scan_subject_kmers_range_mb_9_2,
@@ -54,7 +55,6 @@ use super::{
     UngappedHit, COMPRESSION_RATIO, OFFSET_ARRAY_SIZE,
 };
 use crate::algorithm::blastn::lookup::TwoStageLookup;
-use crate::algorithm::blastn::x_ungap_count::exact_extension;
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -115,8 +115,6 @@ pub(super) struct Inputs<'a> {
     pub(super) nucl_score_table: &'a [i32; 256],
     /// `ScanBatch::exact_ungapped` (matrix-only scoring or a word shorter than 11 letters).
     pub(super) exact_ungapped: bool,
-    /// `ScanBatch::int4_seeds` (no hit's score can pass `Int4`).
-    pub(super) int4_seeds: bool,
     pub(super) diag_offset: isize,
     pub(super) diag_hash_window: i32,
     pub(super) use_array_indexing: bool,
@@ -1071,7 +1069,6 @@ fn fold_t<const PT: bool, const TRACK: bool>(
     let lut_word_length = two_stage.lut_word_length();
     let word_length = two_stage.word_length();
     let exact_ungapped = x.exact_ungapped;
-    let extend_exact = exact_extension(x.int4_seeds);
     let s_len = x.s_len;
     let search_seq_packed = x.search_seq_packed;
     let diag_offset = x.diag_offset;
@@ -1194,7 +1191,7 @@ fn fold_t<const PT: bool, const TRACK: bool>(
             None
         };
         let ungapped = if exact_ungapped {
-            extend_exact(
+            extend_hit_ungapped_exact_ncbi(
                 x.encoded_query_concat_blastna,
                 search_seq_packed,
                 q_off,

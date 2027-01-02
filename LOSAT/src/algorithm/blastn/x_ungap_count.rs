@@ -8,14 +8,13 @@
 //! pass that follows `extend_hit_ungapped_approx_ncbi` when its score reaches the reduced cutoff)
 //! runs `walk` from two kinds of callers. The word finders of a table that is not two-stage
 //! (`na_scan::scan_na_lookup` and the PAIRPARNA fold `x_pair_seed_na::fold_na_t`) call
-//! `extend_counted_seed` (from their `extend_seed`; `extend_checked_seed` under a reward so large
-//! that a score can pass `Int4`), with the seeds' bound (LOSAT_X_BNSEEDBOUND,
-//! below; none with the switch off), which gives the walk the seed's word. Every other caller takes
-//! `extend_hit_ungapped_exact_counted`, the walk without a word: `pair_extend`, `x_pair_seed` and
-//! `neg_window`, the word finder of a window below 0, call it where no score can pass `Int4`
-//! (`exact_extension` of `ScanBatch::int4_seeds`); they otherwise, and the finders of discontiguous words
-//! (`x_pair_seed_disc`, `x_dc_fold_reg`) and the exact pass of `extend_hit_ungapped_approx_ncbi`
-//! always, go through `extension::extend_hit_ungapped_exact_ncbi`. The loop-for-loop port
+//! `extend_counted_seed` (from their `extend_seed`), with the seeds' bound (LOSAT_X_BNSEEDBOUND,
+//! below; none with the switch off), which gives the walk the seed's word. Every other caller
+//! (`pair_extend`, `x_pair_seed`, `x_pair_seed_disc`, `x_dc_fold_reg`, the word finder of a window
+//! below 0 (`neg_window`) and the exact pass of `extend_hit_ungapped_approx_ncbi`) goes through
+//! `extension::extend_hit_ungapped_exact_ncbi`, which calls `extend_hit_ungapped_exact_counted`, the
+//! walk without a word. Under a reward so large that a score can pass `Int4` the exact pass is the only
+//! caller of both (`SeedExtension::ExactPass`). The loop-for-loop port
 //! (`extend_hit_ungapped_exact_ported`, `cfg(test)`) is the reference of the unit test below.
 //!
 //! Why the result is the same. The pair `(s, base)` is subject position `p = 4 * s + 3 - base`
@@ -61,6 +60,7 @@
 
 use super::extension::UngappedData;
 use crate::core::score_limit::{alignment_score, int4_holds, past_limit, INT4_LETTERS};
+use crate::core::subject_split::MAX_DBSEQ_LEN;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// BLASTNA alphabet size (`blast_encoding.h:91-92`).
@@ -80,8 +80,9 @@ fn cell(matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE], code: u8, base: usize) -> i
 /// sentinels (BLASTNA, one byte a letter), the packed subject (ncbi2na, four bases a byte, at least
 /// `subject_len.div_ceil(4)` bytes), the offsets of the hit, the subject length, the X-drop as a
 /// positive number and the BLASTNA matrix. `walk` without a word (its word step compiles away). Its
-/// score is NCBI's `Int4`, which a long hit's can leave: the caller passes the hit to
-/// `with_exact_score`, unless no score of the search can pass `Int4` (`ScanBatch::int4_seeds`).
+/// score is NCBI's `Int4`, which a long hit's can leave under a large reward: then only the exact pass
+/// of `extend_hit_ungapped_approx_ncbi` calls it (`SeedExtension::ExactPass`), which passes the hit
+/// to `with_exact_score`.
 #[inline(never)]
 pub(crate) fn extend_hit_ungapped_exact_counted(
     q_seq: &[u8],
@@ -111,8 +112,7 @@ pub(crate) fn extend_hit_ungapped_exact_counted(
 /// word for `None` (as `extend_hit_ungapped_exact_counted`). The word comes from the bound here,
 /// not from the word finders. Inlined into their own extension calls (`na_scan::extend_seed`,
 /// `x_pair_seed_na`'s `NaInputs::extend_seed`), which read the bound where they are called, so that
-/// the finders' loops keep no value for it. For a search whose scores `Int4` holds
-/// (`ScanBatch::int4_seeds`); `extend_checked_seed` is the one for the others.
+/// the finders' loops keep no value for it.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 pub(crate) fn extend_counted_seed(
@@ -135,34 +135,6 @@ pub(crate) fn extend_counted_seed(
         matrix,
         seed.map_or(DirectWord::default(), SeedBound::word),
     )
-}
-
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:148-241
-/// `extend_counted_seed` of a search with a reward so large that a hit's score can pass `Int4`:
-/// the hit has the score of `with_exact_score`.
-#[allow(clippy::too_many_arguments)]
-#[inline(never)]
-pub(crate) fn extend_checked_seed(
-    q_seq: &[u8],
-    s_seq_packed: &[u8],
-    q_off: usize,
-    s_off: usize,
-    subject_len: usize,
-    x_dropoff: i32,
-    matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE],
-    seed: Option<&SeedBound>,
-) -> UngappedData {
-    let hit = extend_counted_seed(
-        q_seq,
-        s_seq_packed,
-        q_off,
-        s_off,
-        subject_len,
-        x_dropoff,
-        matrix,
-        seed,
-    );
-    with_exact_score(hit, move || (q_seq, s_seq_packed, matrix))
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:148-241
@@ -278,19 +250,33 @@ fn walk(
     }
 }
 
-/// The form of the exact extension without a word (`extend_hit_ungapped_exact_counted`).
-pub(crate) type ExactExtension =
-    fn(&[u8], &[u8], usize, usize, usize, i32, &[i32; BLASTNA_SIZE * BLASTNA_SIZE]) -> UngappedData;
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:740-749 (the same at 907-921)
+/// The ungapped extension of a search's seeds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SeedExtension {
+    /// The exact one (matrix-only scoring or a word shorter than 11 letters), in the word finders.
+    Exact,
+    /// The exact one under a reward so large that a hit in a chunk can have a score past `Int4`:
+    /// the exact pass of the approximate extension, which scores a long hit again
+    /// (`with_exact_score`), for every seed. The word finders call the approximate extension, with
+    /// a reduced cutoff of 0, which every sum of its blocks reaches, so that they ask nothing
+    /// that an ordinary search does not.
+    ExactPass,
+    /// The approximate one, with the exact pass where its score reaches the reduced cutoff.
+    Approximate,
+}
 
-/// The exact extension of a search: the walk alone where `Int4` holds every score (`int4`), else
-/// the walk whose long hits are scored again. `pair_extend` and `x_pair_seed` choose it before their
-/// loops, `neg_window` at a seed of the exact extension, so that a seed of the approximate one asks
-/// only which of the two it has, as in NCBI.
-pub(crate) fn exact_extension(int4: bool) -> ExactExtension {
-    if int4 {
-        extend_hit_ungapped_exact_counted
-    } else {
-        super::extension::extend_hit_ungapped_exact_ncbi
+impl SeedExtension {
+    /// The extension of a search with words of `word_length` letters and the largest letter score
+    /// `reward` (`matrix[0]`).
+    pub(crate) fn of(matrix_only: bool, word_length: usize, reward: i32) -> Self {
+        if !matrix_only && word_length >= 11 {
+            Self::Approximate
+        } else if int4_holds(MAX_DBSEQ_LEN, reward) {
+            Self::Exact
+        } else {
+            Self::ExactPass
+        }
     }
 }
 

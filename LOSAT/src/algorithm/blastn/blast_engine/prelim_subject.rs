@@ -52,7 +52,7 @@ use super::{
     diag_spec::{self, HandOver, OrdinalCheck},
     x_few_subj, MAX_DBSEQ_LEN,
 };
-use crate::algorithm::blastn::x_ungap_count::{self, SeedBound, SeedThresholds};
+use crate::algorithm::blastn::x_ungap_count::{self, SeedBound, SeedExtension, SeedThresholds};
 
 use super::database::{StageBlock, StageLetters, StageWindow};
 use super::traceback_subject::{x_hsp_spans, x_record_in_ranges, RecordLetters, TracedLetters};
@@ -251,17 +251,12 @@ pub(super) struct ScanBatch<'a> {
     pub(super) nucl_score_table: &'a [i32; 256],
     /// Whether the ungapped extension is the exact one (`s_NuclUngappedExtendExact`) rather than
     /// the approximate one with its exact recomputation: under matrix-only scoring or for a word
-    /// shorter than 11 letters. One value of the batch, read by every word finder.
+    /// shorter than 11 letters, but for a reward so large that a score can pass `Int4`
+    /// (`x_ungap_count::SeedExtension`). One value of the batch, read by every word finder.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:740-742 (the same at
     /// 910-912)
     pub(super) exact_ungapped: bool,
-    /// Whether the extension is the exact one and no hit in a chunk can have a score past `Int4`
-    /// (`score_limit::int4_holds`; a reward of up to 429): the word finders then take the walk
-    /// alone, as NCBI does. With a larger reward they take the form that scores a long hit again
-    /// (`x_ungap_count::with_exact_score`); so does the exact pass after the approximate extension,
-    /// and the finders of discontiguous words, for every reward.
-    pub(super) int4_seeds: bool,
     /// LOSAT_X_BNSEEDBOUND (`x_ungap_count::SeedBound`): the bound of the seeds of a table that is
     /// not two-stage (the key is the whole word, `safe_k` letters) under the exact extension,
     /// built once from the matrix (`ScanBatch::seed_bound_of`) and read through a reference, so that
@@ -414,7 +409,8 @@ impl<'a> ScanBatch<'a> {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:740-742
     /// `ScanBatch::exact_ungapped` of `batch` with a word of `word_length` letters.
     fn exact_ungapped_of(batch: &PrelimBatch<'_>, word_length: usize) -> bool {
-        batch.matrix_only || word_length < 11
+        SeedExtension::of(batch.matrix_only, word_length, batch.score_matrix[0])
+            == SeedExtension::Exact
     }
 
     /// No NCBI counterpart: `ScanBatch::seed_bound` of `batch` with its lookup tables `tables`, for
@@ -487,11 +483,6 @@ impl<'a> ScanBatch<'a> {
             score_matrix: batch.score_matrix,
             nucl_score_table: batch.nucl_score_table,
             exact_ungapped,
-            int4_seeds: exact_ungapped
-                && int4_holds(
-                    crate::core::subject_split::MAX_DBSEQ_LEN,
-                    batch.score_matrix[0],
-                ),
             seed_bound,
             seed_batch: Self::seed_batch_of(
                 seed_bound,
@@ -876,7 +867,6 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     score_matrix: scan.score_matrix,
                     nucl_score_table: scan.nucl_score_table,
                     exact_ungapped: scan.exact_ungapped,
-                    int4_seeds: scan.int4_seeds,
                     diag_offset,
                     diag_hash_window: diag_hash_insert_window(
                         scan.window_size,
@@ -975,7 +965,6 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     score_matrix: scan.score_matrix,
                     nucl_score_table: scan.nucl_score_table,
                     exact_ungapped: scan.exact_ungapped,
-                    int4_seeds: scan.int4_seeds,
                     seed_bound: scan.seed_bound,
                     seed_batch: scan.seed_batch,
                     diag_offset,

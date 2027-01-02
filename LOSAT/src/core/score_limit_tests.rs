@@ -31,8 +31,7 @@ fn a_sum_of_two_parts_past_int4_is_the_mark() {
     }
 }
 
-/// The largest reward of a search that asks nothing for a hit (`ScanBatch::int4_seeds`) is 429, and no
-/// reward passes `Int4` in `INT4_LETTERS` letters.
+/// 429 is the largest reward whose sum over a chunk's letters `Int4` holds, and no reward passes `Int4` in `INT4_LETTERS` letters.
 #[test]
 fn int4_holds_every_score_up_to_its_last_letter() {
     assert!(int4_holds(MAX_DBSEQ_LEN, 429) && !int4_holds(MAX_DBSEQ_LEN, 430));

@@ -1,4 +1,4 @@
-use super::x_ungap_count::{extend_hit_ungapped_exact_counted, with_exact_score};
+use super::x_ungap_count::with_exact_score;
 use crate::core::blast_encoding::COMPRESSION_RATIO;
 
 /// BLASTNA alphabet size.
@@ -70,7 +70,7 @@ pub(crate) fn extend_hit_ungapped_exact_ncbi(
     x_dropoff: i32,
     matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE],
 ) -> UngappedData {
-    let hit = extend_hit_ungapped_exact_counted(
+    super::x_ungap_count::extend_hit_ungapped_exact_counted(
         q_seq,
         s_seq_packed,
         q_off,
@@ -78,8 +78,7 @@ pub(crate) fn extend_hit_ungapped_exact_ncbi(
         subject_len,
         x_dropoff,
         matrix,
-    );
-    with_exact_score(hit, move || (q_seq, s_seq_packed, matrix))
+    )
 }
 
 /// The port of `s_NuclUngappedExtendExact` above, loop for loop: the reference of the unit test of
@@ -499,7 +498,7 @@ pub(crate) fn extend_hit_ungapped_approx_ncbi(
     }
 
     if score as i64 >= i64::from(reduced_cutoff) {
-        return extend_hit_ungapped_exact_ncbi(
+        let hit = extend_hit_ungapped_exact_ncbi(
             q_seq,
             s_seq_packed,
             q_off,
@@ -508,6 +507,7 @@ pub(crate) fn extend_hit_ungapped_approx_ncbi(
             x_dropoff,
             matrix,
         );
+        return with_exact_score(hit, move || (q_seq, s_seq_packed, matrix));
     }
 
     let s_match_len = s_match_end.saturating_sub(s_start);

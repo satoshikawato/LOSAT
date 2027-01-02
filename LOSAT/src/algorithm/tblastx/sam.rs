@@ -28,8 +28,7 @@ use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::record::{HspRecord, QueryRecord, RunRecord, SubjectRecord};
 use crate::report::sam::{
-    database_reference, fasta_sam_id, record_reference, SamDocument, SamId, SamKey, SamLetters,
-    SamRow, SamSequence, SamSpec,
+    database_sam_id, fasta_sam_id, SamDocument, SamId, SamLetters, SamRow, SamSequence, SamSpec,
 };
 
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:815-830
@@ -196,7 +195,7 @@ pub(crate) fn write_tblastx_sam(
                     placements,
                     ..
                 } => (
-                    record_reference(&records[s_idx], None, s_idx),
+                    (fasta_sam_id(&records[s_idx]), s_idx as u64),
                     placements.length(s_idx, record.searched_length as usize) as SubjectPos,
                 ),
                 SeqalignSubjects::Database {
@@ -205,11 +204,13 @@ pub(crate) fn write_tblastx_sam(
                     parsed,
                     ..
                 } => (
-                    database_reference(
-                        parsed.get(s_idx).and_then(Option::as_deref),
-                        None,
-                        *oids,
-                        ordinals[s_idx],
+                    (
+                        database_sam_id(
+                            parsed.get(s_idx).and_then(Option::as_deref),
+                            *oids,
+                            ordinals[s_idx],
+                        ),
+                        u64::from(ordinals[s_idx]),
                     ),
                     SubjectPos::try_from(subject_letters.length(s_idx))?,
                 ),
@@ -228,7 +229,7 @@ pub(crate) fn write_tblastx_sam(
         };
         let query_sequence = SamSequence {
             record: SamId::Query(query_record),
-            key: SamKey::Own((queries_before + q_idx) as u64),
+            key: (queries_before + q_idx) as u64,
             index: q_idx,
             length: query_placements.length(q_idx, query.seq().len()) as SubjectPos,
         };

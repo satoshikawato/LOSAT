@@ -26,11 +26,11 @@ use super::traceback_subject::{self, TraceBatch};
 ))]
 use super::X_BNSTREAM_SUBJECTS_PER_THREAD;
 use super::{
-    besthit, culling, database, diag_spec, listed_prelim_hits, prelim_hits_by_subject,
-    ungapped_reap_query_coverage, ungapped_subject_stage, update_hitlists_with_subject_hits,
-    x_bnstream, x_in_order, BlastnArgs, BlastnHitList, BlastnSubjectRef, FastaRecord,
-    GapAlignScratch, LookupTables, PrelimHit, PrelimHitCollector, PrelimHitLists, SubjectCtx,
-    SubjectHits, SubjectScratch, SubjectSource, XQuerySlots,
+    besthit, culling, database, diag_spec, listed_prelim_hits, ungapped_reap_query_coverage,
+    ungapped_subject_stage, update_hitlists_with_subject_hits, x_bnstream, x_in_order, BlastnArgs,
+    BlastnHitList, BlastnSubjectRef, FastaRecord, GapAlignScratch, LookupTables, PrelimHit,
+    PrelimHitCollector, PrelimHitLists, SubjectCtx, SubjectHits, SubjectScratch, SubjectSource,
+    XQuerySlots,
 };
 use crate::algorithm::blastn::coordination::subject_trace_id;
 use anyhow::Result;
@@ -415,9 +415,8 @@ pub(super) struct SubjectPasses<'a> {
 
 impl SubjectPasses<'_> {
     /// The records of a subject set (none for a database). Their count is the number of subjects that
-    /// `search_subjects` searches in the preliminary pass, and its traceback pass groups the kept HSPs by
-    /// them (`prelim_hits_by_subject`); their titles name the subjects in LOSAT's debug
-    /// and trace lines (a database's sequences are "unknown" there).
+    /// `search_subjects` searches in the preliminary pass (the traceback pass takes those with a kept HSP,
+    /// `listed_prelim_hits`); their titles name the subjects in LOSAT's debug and trace lines (a database's sequences are "unknown" there).
     ///
     /// No NCBI counterpart: an accessor of LOSAT's subject set; NCBI reads each subject through a
     /// `BlastSeqSrc` (the loop of `BLAST_PreliminarySearchEngine` cited at the head of this module).
@@ -1051,17 +1050,16 @@ impl SubjectPasses<'_> {
                 if !self.any_valid_context {
                     return Ok(());
                 }
-                let (parallel_pool, use_parallel) = (
-                    self.prelim_batch.parallel_pool,
-                    self.prelim_batch.use_parallel,
-                );
+                let parallel_pool = self.prelim_batch.parallel_pool;
+                // (the sequences one after another on this thread's table: `ScanBatch::one_table`)
+                let use_parallel = self.prelim_batch.use_parallel && !scan.one_table;
                 // A worker of the parallel stage searches its sequences on a one-hit diagonal
                 // hash without the history of the one-thread table, and the hand-over in ordinal
                 // order makes each sequence's decisions that table's (`OrdinalOwner::hand_over`,
                 // `diag_spec.rs`); the one-thread loop keeps its table from one sequence to the
                 // next, as NCBI's does. The diagonal array (queries of at most 8,000 letters) and
-                // two-hit tables give the same hits whatever came before, two-hit tables except
-                // where stored soft masks are out of order (`diag_spec.rs`).
+                // two-hit tables give the same hits whatever came before (`diag_spec.rs`); the
+                // two-hit searches where they would not have no workers (`ScanBatch::one_table`).
                 let unordered_hash = scan.window_size == 0 && !scan.use_array_indexing;
                 let mut owner = OrdinalOwner::new(self.prelim_batch.window_size as i32);
                 // The first sequence that the hand-over or a finish could not read again.
@@ -1325,7 +1323,7 @@ impl SubjectPasses<'_> {
         let (queries_ref, hitlist_size) = (self.prelim_batch.queries, self.hitlist_size);
         match self.subjects {
             SubjectSource::Prepared(_) => {
-                let kept = prelim_hits_by_subject(prelim_lists, self.subject_records().len());
+                let kept = listed_prelim_hits(prelim_lists);
                 let mut hit_lists: Vec<Option<BlastnHitList>> =
                     Vec::with_capacity(queries_ref.len());
                 hit_lists.resize_with(queries_ref.len(), || None);
@@ -1376,7 +1374,7 @@ impl SubjectPasses<'_> {
                     self.db_hard_mask,
                     parallel_pool,
                     use_parallel,
-                    &listed,
+                    listed,
                     &new_scratch,
                     &|state: &mut SubjectState,
                       ordinal: u32,

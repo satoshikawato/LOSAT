@@ -19,10 +19,11 @@ Length=390
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
+AB222222.1 b                                                          665     0.0  
 AB111111.1 a                                                          665     0.0  
 
 
->AB111111.1 a
+>AB222222.1 b
 Length=830
 
  Score = 665 bits (360),  Expect = 0.0
@@ -35,11 +36,11 @@ Sbjct  1    TTTGATTCAAACTAGGCCAAGATCTACCGATTACTTGTTAGAGGTCGTGTTTTAGTCCCA  60
 
 Query  91   TAGACCCTGTGGTGCAGTGTCCGAAGGGGATAATCTCAAGaaaaaaaaaaaaaaaaaaaa  150
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  61   TAGACCCTGTGGTGCAGTGTCCGAAGGGGATAATCTCAAGaaaaaaaaaaaaaaaaaaaa  120
+Sbjct  61   TAGACCCTGTGGTGCAGTGTCCGAAGGGGATAATCTCAAGAAAAAAAAAAAAAAAAAAAA  120
 
 Query  151  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaGATCCTCGCCGAAGTTAGGA  210
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  121  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaGATCCTCGCCGAAGTTAGGA  180
+Sbjct  121  AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGATCCTCGCCGAAGTTAGGA  180
 
 Query  211  GGCCCTGCGGTGGGCATTCTAATTTTATTTAAAAGAGTCAATTTGAATACTGCGCACTTA  270
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
@@ -53,6 +54,9 @@ Query  331  GACGTCTCTCATTTTTGTGCCCGGGGCTGACTCGCAAGGTCTAACGACAACACCGTTAAC  390
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 Sbjct  301  GACGTCTCTCATTTTTGTGCCCGGGGCTGACTCGCAAGGTCTAACGACAACACCGTTAAC  360
 
+
+>AB111111.1 a
+Length=830
 
  Score = 665 bits (360),  Expect = 0.0
  Identities = 360/360 (100%), Gaps = 0/360 (0%)

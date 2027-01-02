@@ -25,7 +25,7 @@ impl FormatObserver for Told {
 
     fn hsp_end(&mut self, _format: usize, _hsp: HspIndex) {}
 
-    fn round_begin(&mut self, query: usize, round: u32) {
+    fn round_begin(&mut self, query: usize, round: u32, _subject: usize) {
         self.round = (query, round);
     }
 

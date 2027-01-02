@@ -22,7 +22,9 @@
 //! its opening's values before the next search (`seqdb::held`, `held_database`'s reuse proof), so
 //! each search reads it as a fresh opening, except a later query batch of `api::run_batches`,
 //! which keeps what the batches before it posted and read, as NCBI's one `CSeqDB` does
-//! (`SeqDb::begin_search`).
+//! (`SeqDb::begin_search`). deltablast's domain database (`-rpsdb`) has a slot too, which its
+//! searches take with their arguments (`blastp::blast_engine::DomainRun`), a `-subject` search's
+//! too; the files `.wcounts` and `.obsr` of its profiles are opened by each search.
 //!
 //! The calls of a session (`api::open_session`) share them as the searches of one run do: the
 //! session's opening fills the slot of its program ([`HeldDatabases::set_only_opens`]), and a call
@@ -48,6 +50,9 @@ pub struct HeldDatabases {
     /// TBLASTX's, and that of a TBLASTX strategy run by another application, with the total that
     /// BLASTN's mixer reads there (`tblastx::blast_engine::HeldTblastx`).
     pub(crate) tblastx: crate::algorithm::tblastx::blast_engine::HeldTblastx,
+    /// deltablast's domain database (`-rpsdb`), beside its `-db` in `blastp`, which its searches
+    /// take with their arguments (`start::give_domain_run`).
+    pub(crate) domain: crate::algorithm::blastp::blast_engine::DomainRun,
 }
 
 impl HeldDatabases {
@@ -62,6 +67,8 @@ impl HeldDatabases {
             blastx,
             tblastn,
             tblastx,
+            // The opening search ends before the domain search, which opens it.
+            domain: _,
         } = self;
         blastp.set_only_opens(only);
         blastn.set_only_opens(only);
@@ -70,21 +77,24 @@ impl HeldDatabases {
         tblastx.set_only_opens(only);
     }
 
-    /// Drops the error of an opening that no search of the call before took
-    /// (`common::held_database::HeldDatabase::drop_failed_opening`): a session's call starts
-    /// without it.
-    pub(super) fn drop_failed_openings(&mut self) {
+    /// Starts a session's call, a run of its own on the databases of the calls before: without the
+    /// error of an opening that no search of the call before took
+    /// (`common::held_database::HeldDatabase::drop_failed_opening`), and with a domain database
+    /// that no search of the run has opened yet (`DomainRun::begin_run`).
+    pub(super) fn begin_run(&mut self) {
         let HeldDatabases {
             blastp,
             blastn,
             blastx,
             tblastn,
             tblastx,
+            domain,
         } = self;
         blastp.drop_failed_opening();
         blastn.drop_failed_opening();
         blastx.drop_failed_opening();
         tblastn.drop_failed_opening();
         tblastx.drop_failed_opening();
+        domain.begin_run();
     }
 }

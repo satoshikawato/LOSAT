@@ -2,34 +2,28 @@ use super::*;
 use crate::algorithm::tblastn::search_gapped::{
     preliminary_stages, preliminary_stages_of, word_finder_profile,
 };
+use crate::algorithm::tblastn::trace_tests::{
+    assert_same_list, atg_around, frame_call, long_chunk_call, long_subject, slices, Folder, Trace,
+};
 use crate::sequence::packed_subject::SubjectNt;
 use crate::utils::random_tests::Random;
-use std::fs;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:259-310,478-487:
 // subject->seq_ranges and subject->length are filled before WordFinder.
 // The comparison-only probe records those exact input rows at the call.
-fn ncbi_chunk_range_rows(path: &str) -> Vec<(i8, usize, Vec<(i32, i32)>)> {
-    let trace = fs::read_to_string(path).unwrap();
+fn ncbi_chunk_range_rows(trace: &Trace) -> Vec<(i8, usize, Vec<(i32, i32)>)> {
     let mut calls: Vec<(i8, usize, Vec<(i32, i32)>)> = Vec::new();
-    for line in trace.lines() {
-        let fields: Vec<_> = line.split('\t').collect();
-        match fields[0] {
+    for row in trace.lines() {
+        match row.name() {
             "RANGE_CALL" => {
-                assert_eq!(fields[1].parse::<usize>().unwrap(), calls.len());
-                calls.push((
-                    fields[2].parse().unwrap(),
-                    fields[3].parse().unwrap(),
-                    Vec::new(),
-                ));
+                assert_eq!(row.call(), calls.len());
+                calls.push((row.get(2), row.get(3), Vec::new()));
             }
             "RANGE" => {
-                let call = fields[1].parse::<usize>().unwrap();
+                let call = row.call();
                 assert_eq!(call, calls.len() - 1);
-                assert_eq!(fields[2].parse::<usize>().unwrap(), calls[call].2.len());
-                calls[call]
-                    .2
-                    .push((fields[3].parse().unwrap(), fields[4].parse().unwrap()));
+                assert_eq!(row.get::<usize>(2), calls[call].2.len());
+                calls[call].2.push((row.get(3), row.get(4)));
             }
             "SET_RANGES" | "SET_RANGE" => {}
             _ => panic!("unexpected NCBI range trace row"),
@@ -38,67 +32,31 @@ fn ncbi_chunk_range_rows(path: &str) -> Vec<(i8, usize, Vec<(i32, i32)>)> {
     calls
 }
 
-fn read_fasta(path: &str) -> Vec<(String, Vec<u8>)> {
-    let text = fs::read_to_string(path).unwrap();
-    let mut records: Vec<(String, Vec<u8>)> = Vec::new();
-    for line in text.lines() {
-        if let Some(id) = line.strip_prefix('>') {
-            records.push((id.to_string(), Vec::new()));
-        } else {
-            records.last_mut().unwrap().1.extend(line.as_bytes());
-        }
-    }
-    records
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516-614:
 // the selected matrix, wordsize, x-dropoff, and per-context cutoff
 // determine two-hit extension before frame-local score sorting.
 #[test]
 fn alternate_matrix_word2_wordfinder_hsps_match_ncbi() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/alternate_matrix_word2_20260924/"
-    );
-    let queries = read_fasta(&format!("{root}query.faa"));
-    let refs: Vec<&[u8]> = queries.iter().map(|(_, seq)| seq.as_slice()).collect();
-    let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
-    let trace = fs::read_to_string(format!("{root}candidate.stderr")).unwrap();
-    let observed_cutoffs: Vec<_> = trace
-        .lines()
-        .filter(|line| line.starts_with("PARAM\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            (
-                f[2].parse::<i32>().unwrap(),
-                f[3].parse::<i32>().unwrap(),
-                f[4].parse::<i32>().unwrap(),
-            )
-        })
+    let folder = Folder::stage_c("alternate_matrix_word2_20260924");
+    let queries = folder.queries();
+    let refs = slices(&queries);
+    let subject = folder.subject();
+    let observed_cutoffs: Vec<_> = folder
+        .trace("candidate.stderr")
+        .rows("PARAM")
+        .iter()
+        .map(|row| (row.get::<i32>(2), row.get::<i32>(3), row.get::<i32>(4)))
         .collect();
     assert_eq!(observed_cutoffs, [(21, 21, 0); 6]);
-    let trace = fs::read_to_string(format!("{root}wordfinder.stderr")).unwrap();
-    let frame_order = [1, 2, 3, -1, -2, -3];
+    let trace = folder.trace("wordfinder.stderr");
     let expected: Vec<_> = trace
-        .lines()
-        .filter(|line| line.starts_with("INIT\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            InitHsp {
-                frame: frame_order[f[1].parse::<usize>().unwrap()],
-                chunk_offset: 0,
-                q_seed: f[3].parse().unwrap(),
-                s_seed: f[4].parse().unwrap(),
-                q_start: f[5].parse().unwrap(),
-                s_start: f[6].parse().unwrap(),
-                length: f[7].parse().unwrap(),
-                score: f[8].parse().unwrap(),
-            }
-        })
+        .rows("INIT")
+        .iter()
+        .map(|row| row.init_hsp(3, frame_call(row.call())))
         .collect();
     let actual = preliminary_stages(
         &refs,
-        subject,
+        &subject,
         1,
         word_finder_profile(
             None,
@@ -113,15 +71,7 @@ fn alternate_matrix_word2_wordfinder_hsps_match_ncbi() {
     )
     .unwrap()
     .initial;
-    if actual != expected {
-        let first = actual
-            .iter()
-            .zip(&expected)
-            .position(|(left, right)| left != right)
-            .unwrap_or(actual.len().min(expected.len()));
-        panic!("first BLOSUM45/word-2 WordFinder difference at {first}: Rust={:?}, NCBI={:?}; counts Rust={} NCBI={}",
-        actual.get(first), expected.get(first), actual.len(), expected.len());
-    }
+    assert_same_list("BLOSUM45/word-2 WordFinder", &actual, &expected);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:562-583:
@@ -131,38 +81,19 @@ fn alternate_matrix_word2_wordfinder_hsps_match_ncbi() {
 // `Blast_InitHitListSortByScore` fixes frame-local HSP order.
 #[test]
 fn multi_query_wordfinder_hsps_match_ncbi_in_order() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/multi_query_20260924/"
-    );
-    let queries = read_fasta(&format!("{root}query.faa"));
-    let refs: Vec<&[u8]> = queries
-        .iter()
-        .map(|(_, sequence)| sequence.as_slice())
-        .collect();
-    let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
-    let trace = fs::read_to_string(format!("{root}wordfinder.stderr")).unwrap();
-    let frame_order = [1, 2, 3, -1, -2, -3];
+    let folder = Folder::stage_c("multi_query_20260924");
+    let queries = folder.queries();
+    let refs = slices(&queries);
+    let subject = folder.subject();
+    let trace = folder.trace("wordfinder.stderr");
     let expected: Vec<_> = trace
-        .lines()
-        .filter(|line| line.starts_with("INIT\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            InitHsp {
-                frame: frame_order[f[1].parse::<usize>().unwrap()],
-                chunk_offset: 0,
-                q_seed: f[3].parse().unwrap(),
-                s_seed: f[4].parse().unwrap(),
-                q_start: f[5].parse().unwrap(),
-                s_start: f[6].parse().unwrap(),
-                length: f[7].parse().unwrap(),
-                score: f[8].parse().unwrap(),
-            }
-        })
+        .rows("INIT")
+        .iter()
+        .map(|row| row.init_hsp(3, frame_call(row.call())))
         .collect();
     let actual = preliminary_stages(
         &refs,
-        subject,
+        &subject,
         1,
         word_finder_profile(
             None,
@@ -177,20 +108,7 @@ fn multi_query_wordfinder_hsps_match_ncbi_in_order() {
     )
     .unwrap()
     .initial;
-    if actual != expected {
-        let first = actual
-            .iter()
-            .zip(&expected)
-            .position(|(left, right)| left != right)
-            .unwrap_or(actual.len().min(expected.len()));
-        panic!(
-            "first multi-query WordFinder difference at {first}: Rust={:?}, NCBI={:?}; counts Rust={} NCBI={}",
-            actual.get(first),
-            expected.get(first),
-            actual.len(),
-            expected.len()
-        );
-    }
+    assert_same_list("multi-query WordFinder", &actual, &expected);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:570-590:
@@ -198,16 +116,13 @@ fn multi_query_wordfinder_hsps_match_ncbi_in_order() {
 // score 393 in context 1, so equality and just-above cutoffs are distinct.
 #[test]
 fn wordfinder_cutoff_is_selected_per_query_context_at_score_boundary() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/multi_query_20260924/"
-    );
-    let queries = read_fasta(&format!("{root}query.faa"));
-    let refs: Vec<&[u8]> = queries.iter().map(|(_, seq)| seq.as_slice()).collect();
-    let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
+    let folder = Folder::stage_c("multi_query_20260924");
+    let queries = folder.queries();
+    let refs = slices(&queries);
+    let subject = folder.subject();
     let equal = preliminary_stages(
         &refs,
-        subject,
+        &subject,
         1,
         word_finder_profile(
             None,
@@ -228,7 +143,7 @@ fn wordfinder_cutoff_is_selected_per_query_context_at_score_boundary() {
         .any(|h| h.score == 393 && (121..192).contains(&h.q_seed)));
     let above = preliminary_stages(
         &refs,
-        subject,
+        &subject,
         1,
         word_finder_profile(
             None,
@@ -253,45 +168,28 @@ fn wordfinder_cutoff_is_selected_per_query_context_at_score_boundary() {
 // The comparison-only real call changes context 1 x-drop from 16 to 1.
 #[test]
 fn real_wordfinder_distinct_context_xdrop_matches_ncbi() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/"
-    );
-    let queries = read_fasta(&format!("{root}multi_query_20260924/query.faa"));
-    let refs: Vec<&[u8]> = queries.iter().map(|(_, seq)| seq.as_slice()).collect();
-    let subject = &read_fasta(&format!("{root}multi_query_20260924/subjects.fna"))[0].1;
-    let trace =
-        fs::read_to_string(format!("{root}word_xdrop_real_path_20260924/trace.tsv")).unwrap();
-    let injections: Vec<_> = trace
-        .lines()
-        .filter(|line| line.starts_with("WORD_XDROP_INJECT\t"))
-        .collect();
+    let folder = Folder::stage_c("multi_query_20260924");
+    let queries = folder.queries();
+    let refs = slices(&queries);
+    let subject = folder.subject();
+    let trace = Folder::stage_c("word_xdrop_real_path_20260924").trace("trace.tsv");
+    let injections = trace.rows("WORD_XDROP_INJECT");
     assert_eq!(injections.len(), 6);
-    for (call, line) in injections.iter().enumerate() {
-        assert_eq!(*line, format!("WORD_XDROP_INJECT\t{call}\t16\t1"));
+    for (call, row) in injections.iter().enumerate() {
+        assert_eq!(
+            row.fields().join("\t"),
+            format!("WORD_XDROP_INJECT\t{call}\t16\t1")
+        );
     }
     let expected: Vec<_> = trace
-        .lines()
-        .filter(|line| line.starts_with("INIT\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            let call: usize = f[1].parse().unwrap();
-            InitHsp {
-                frame: [1, 2, 3, -1, -2, -3][call],
-                chunk_offset: 0,
-                q_seed: f[3].parse().unwrap(),
-                s_seed: f[4].parse().unwrap(),
-                q_start: f[5].parse().unwrap(),
-                s_start: f[6].parse().unwrap(),
-                length: f[7].parse().unwrap(),
-                score: f[8].parse().unwrap(),
-            }
-        })
+        .rows("INIT")
+        .iter()
+        .map(|row| row.init_hsp(3, frame_call(row.call())))
         .collect();
     assert_eq!(expected.len(), 32);
     let actual = preliminary_stages(
         &refs,
-        subject,
+        &subject,
         1,
         word_finder_profile(
             None,
@@ -306,15 +204,7 @@ fn real_wordfinder_distinct_context_xdrop_matches_ncbi() {
     )
     .unwrap()
     .initial;
-    if actual != expected {
-        let first = actual
-            .iter()
-            .zip(&expected)
-            .position(|(left, right)| left != right)
-            .unwrap_or(actual.len().min(expected.len()));
-        panic!("first distinct-context x-drop HSP difference at {first}: Rust={:?}, NCBI={:?}; counts Rust={} NCBI={}",
-               actual.get(first), expected.get(first), actual.len(), expected.len());
-    }
+    assert_same_list("distinct-context x-drop HSP", &actual, &expected);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:816-831
@@ -322,37 +212,19 @@ fn real_wordfinder_distinct_context_xdrop_matches_ncbi() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:575-614
 #[test]
 fn lowercase_mask_init_hsps_match_ncbi_scores_and_internal_offsets() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/lowercase_20260923/"
-    );
-    let query = &read_fasta(&format!("{root}query.faa"))[0].1;
-    let subjects = read_fasta(&format!("{root}subjects.fna"));
-    let trace = fs::read_to_string(format!("{root}ncbi_init_trace.tsv")).unwrap();
+    let folder = Folder::stage_c("lowercase_20260923");
+    let query = folder.query();
+    let subjects = folder.fasta("subjects.fna");
+    let trace = folder.trace("ncbi_init_trace.tsv");
     let expected: Vec<_> = trace
-        .lines()
-        .skip(1)
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            (
-                f[1].to_string(),
-                InitHsp {
-                    frame: f[2].parse().unwrap(),
-                    chunk_offset: 0,
-                    q_seed: f[4].parse().unwrap(),
-                    s_seed: f[5].parse().unwrap(),
-                    q_start: f[6].parse().unwrap(),
-                    s_start: f[7].parse().unwrap(),
-                    length: f[8].parse().unwrap(),
-                    score: f[9].parse().unwrap(),
-                },
-            )
-        })
+        .table()
+        .iter()
+        .map(|row| (row.str(1).to_string(), row.init_hsp(4, (row.get(2), 0))))
         .collect();
     let mut actual = Vec::new();
     for (id, subject) in &subjects {
         for hit in preliminary_stages(
-            &[query],
+            &[&query],
             subject,
             1,
             word_finder_profile(None, 13, 40, &[16], &[0], true, ScoringMatrix::Blosum62, 3),
@@ -370,33 +242,18 @@ fn lowercase_mask_init_hsps_match_ncbi_scores_and_internal_offsets() {
 // Extends two-hit seeds via `s_BlastAaExtendTwoHit`.
 #[test]
 fn ambiguity_spectrum_init_hsp_matches_ncbi() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/ambiguity_20260923/"
-    );
-    let query = &read_fasta(&format!("{root}query.faa"))[0].1;
-    let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
-    let trace = fs::read_to_string(format!("{root}ncbi_init_trace.tsv")).unwrap();
+    let folder = Folder::stage_c("ambiguity_20260923");
+    let query = folder.query();
+    let subject = folder.subject();
+    let trace = folder.trace("ncbi_init_trace.tsv");
     let expected: Vec<_> = trace
-        .lines()
-        .skip(1)
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            InitHsp {
-                frame: f[2].parse().unwrap(),
-                chunk_offset: 0,
-                q_seed: f[4].parse().unwrap(),
-                s_seed: f[5].parse().unwrap(),
-                q_start: f[6].parse().unwrap(),
-                s_start: f[7].parse().unwrap(),
-                length: f[8].parse().unwrap(),
-                score: f[9].parse().unwrap(),
-            }
-        })
+        .table()
+        .iter()
+        .map(|row| row.init_hsp(4, (row.get(2), 0)))
         .collect();
     let actual = preliminary_stages(
-        &[query],
-        subject,
+        &[&query],
+        &subject,
         1,
         word_finder_profile(None, 13, 40, &[16], &[0], false, ScoringMatrix::Blosum62, 3),
     )
@@ -410,37 +267,18 @@ fn ambiguity_spectrum_init_hsp_matches_ncbi() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:747-775
 #[test]
 fn code32_api_oracle_init_hsps_match_scores_internal_offsets_and_order() {
-    let fixture = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_a/fixtures/"
-    );
-    let trace_root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/code32_20260923/"
-    );
-    let query = &read_fasta(&format!("{fixture}query.faa"))[0].1;
-    let subject = &read_fasta(&format!("{fixture}subject_code32.fna"))[0].1;
-    let trace = fs::read_to_string(format!("{trace_root}ncbi_init_trace.tsv")).unwrap();
+    let fixture = Folder::new("tlosan_stage_a/fixtures");
+    let query = fixture.query();
+    let subject = fixture.fasta("subject_code32.fna").remove(0).1;
+    let trace = Folder::stage_c("code32_20260923").trace("ncbi_init_trace.tsv");
     let expected: Vec<_> = trace
-        .lines()
-        .skip(1)
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            InitHsp {
-                frame: f[0].parse().unwrap(),
-                chunk_offset: 0,
-                q_seed: f[2].parse().unwrap(),
-                s_seed: f[3].parse().unwrap(),
-                q_start: f[4].parse().unwrap(),
-                s_start: f[5].parse().unwrap(),
-                length: f[6].parse().unwrap(),
-                score: f[7].parse().unwrap(),
-            }
-        })
+        .table()
+        .iter()
+        .map(|row| row.init_hsp(2, (row.get(0), 0)))
         .collect();
     let actual = preliminary_stages(
-        &[query],
-        subject,
+        &[&query],
+        &subject,
         32,
         word_finder_profile(
             None,
@@ -462,47 +300,26 @@ fn code32_api_oracle_init_hsps_match_scores_internal_offsets_and_order() {
 // Extends two-hit seeds via `s_BlastAaExtendTwoHit` using the context ungapped x-dropoff.
 #[test]
 fn saved_init_hsps_match_ncbi_fixture_scores_and_internal_offsets() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/run_20260923/"
-    );
-    let query = &read_fasta(&format!("{root}query.faa"))[0].1;
-    let subjects = read_fasta(&format!("{root}subjects.fna"));
-    let trace = fs::read_to_string(format!("{root}ncbi_init_trace.tsv")).unwrap();
+    let folder = Folder::stage_c("run_20260923");
+    let query = folder.query();
+    let subjects = folder.fasta("subjects.fna");
+    let trace = folder.trace("ncbi_init_trace.tsv");
     let expected: Vec<_> = trace
-        .lines()
-        .skip(1)
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            (
-                f[1].to_string(),
-                InitHsp {
-                    frame: f[2].parse().unwrap(),
-                    chunk_offset: 0,
-                    q_seed: f[4].parse().unwrap(),
-                    s_seed: f[5].parse().unwrap(),
-                    q_start: f[6].parse().unwrap(),
-                    s_start: f[7].parse().unwrap(),
-                    length: f[8].parse().unwrap(),
-                    score: f[9].parse().unwrap(),
-                },
-            )
-        })
+        .table()
+        .iter()
+        .map(|row| (row.str(1).to_string(), row.init_hsp(4, (row.get(2), 0))))
         .collect();
-    let params = fs::read_to_string(format!("{root}ncbi_word_params.tsv")).unwrap();
+    let params = folder.trace("ncbi_word_params.tsv");
     let observed: Vec<_> = params
-        .lines()
-        .skip(1)
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            (f[2].parse::<i32>().unwrap(), f[3].parse::<i32>().unwrap())
-        })
+        .table()
+        .iter()
+        .map(|row| (row.get::<i32>(2), row.get::<i32>(3)))
         .collect();
     assert!(observed.iter().all(|pair| *pair == (16, 0)));
     let mut actual = Vec::new();
     for (id, subject) in &subjects {
         for hit in preliminary_stages(
-            &[query],
+            &[&query],
             subject,
             1,
             word_finder_profile(None, 13, 40, &[16], &[0], false, ScoringMatrix::Blosum62, 3),
@@ -519,45 +336,14 @@ fn saved_init_hsps_match_ncbi_fixture_scores_and_internal_offsets() {
 // (docs/evidence/tlosan_stage_c/long_chunk_20260924): a 15,000,962-base subject whose frames
 // have two chunks each.
 fn long_chunk_case() -> (Vec<u8>, Vec<u8>, Vec<InitHsp>) {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/"
-    );
-    let query = read_fasta(&format!("{root}long_chunk_20260924/query.faa"))[0]
-        .1
-        .clone();
-    let inserts = read_fasta(&format!("{root}run_20260923/subjects.fna"));
-    let plus1 = &inserts.iter().find(|(id, _)| id == "plus1").unwrap().1;
-    assert_eq!(plus1.len(), 362);
-    let mut subject = Vec::with_capacity(15_000_962);
-    for _ in 0..4_999_950 {
-        subject.extend_from_slice(b"ATG");
-    }
-    subject.extend_from_slice(plus1);
-    for _ in 0..250 {
-        subject.extend_from_slice(b"ATG");
-    }
-    assert_eq!(subject.len(), 15_000_962);
-    let trace = fs::read_to_string(format!("{root}long_chunk_20260924/frame_chunks.tsv")).unwrap();
+    let folder = Folder::stage_c("long_chunk_20260924");
+    let trace = folder.trace("frame_chunks.tsv");
     let expected: Vec<_> = trace
-        .lines()
-        .filter(|line| line.starts_with("INIT\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            let call: usize = f[1].parse().unwrap();
-            InitHsp {
-                frame: [1, 2, 3, -1, -2, -3][call / 2],
-                chunk_offset: if call.is_multiple_of(2) { 0 } else { 4_999_900 },
-                q_seed: f[3].parse().unwrap(),
-                s_seed: f[4].parse().unwrap(),
-                q_start: f[5].parse().unwrap(),
-                s_start: f[6].parse().unwrap(),
-                length: f[7].parse().unwrap(),
-                score: f[8].parse().unwrap(),
-            }
-        })
+        .rows("INIT")
+        .iter()
+        .map(|row| row.init_hsp(3, long_chunk_call(row.call())))
         .collect();
-    (query, subject, expected)
+    (folder.query(), long_subject(), expected)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-552:
@@ -644,25 +430,13 @@ fn long_packed_subject_chunk_wordfinder_hsps_match_ncbi() {
 // clipped to zero width before aa_ungapped.c:495-500 scans range zero.
 #[test]
 fn masked_chunk_boundary_wordfinder_hsp_matches_ncbi() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/"
-    );
-    let query = &read_fasta(&format!("{root}masked_chunk_boundary_20260924/query.faa"))[0].1;
-    let inserts = read_fasta(&format!("{root}run_20260923/subjects.fna"));
-    let plus1 = &inserts.iter().find(|(id, _)| id == "plus1").unwrap().1;
-    let mut subject = Vec::with_capacity(15_000_962);
-    for _ in 0..4_999_950 {
-        subject.extend_from_slice(b"ATG");
-    }
-    subject.extend_from_slice(plus1);
-    for _ in 0..250 {
-        subject.extend_from_slice(b"ATG");
-    }
+    let folder = Folder::stage_c("masked_chunk_boundary_20260924");
+    let query = folder.query();
+    let mut subject = long_subject();
     subject[14_999_700..15_000_000].make_ascii_lowercase();
     // The (frame, chunk, scan ranges) units the search runs: the unit path's plan.
     let plan = super::super::search_seed::x_scan_plan(
-        &[query],
+        &[&query],
         SubjectNt::Letters(&subject).into(),
         1,
         None,
@@ -691,37 +465,19 @@ fn masked_chunk_boundary_wordfinder_hsp_matches_ncbi() {
         .collect();
     assert_eq!(
         actual_ranges,
-        ncbi_chunk_range_rows(&format!(
-            "{root}masked_chunk_boundary_20260924/chunk_ranges.tsv"
-        ))
+        ncbi_chunk_range_rows(&folder.trace("chunk_ranges.tsv"))
     );
     drop(plan);
-    let trace = fs::read_to_string(format!(
-        "{root}masked_chunk_boundary_20260924/frame_chunks.tsv"
-    ))
-    .unwrap();
+    let trace = folder.trace("frame_chunks.tsv");
     let expected: Vec<_> = trace
-        .lines()
-        .filter(|line| line.starts_with("INIT\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            let call: usize = f[1].parse().unwrap();
-            InitHsp {
-                frame: [1, 2, 3, -1, -2, -3][call / 2],
-                chunk_offset: if call.is_multiple_of(2) { 0 } else { 4_999_900 },
-                q_seed: f[3].parse().unwrap(),
-                s_seed: f[4].parse().unwrap(),
-                q_start: f[5].parse().unwrap(),
-                s_start: f[6].parse().unwrap(),
-                length: f[7].parse().unwrap(),
-                score: f[8].parse().unwrap(),
-            }
-        })
+        .rows("INIT")
+        .iter()
+        .map(|row| row.init_hsp(3, long_chunk_call(row.call())))
         .collect();
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:570-590:
     // Retained long-fixture PARAM rows give cutoff 28.
     let actual = preliminary_stages(
-        &[query],
+        &[&query],
         &subject,
         1,
         word_finder_profile(None, 13, 40, &[16], &[28], true, ScoringMatrix::Blosum62, 3),
@@ -735,36 +491,21 @@ fn masked_chunk_boundary_wordfinder_hsp_matches_ncbi() {
 // later chunk still runs WordFinder with its chunk-local offsets.
 #[test]
 fn masked_no_range_middle_chunk_skips_and_later_hsp_matches_ncbi() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/"
-    );
-    let query = &read_fasta(&format!("{root}no_range_middle_20260924/query.faa"))[0].1;
-    let inserts = read_fasta(&format!("{root}run_20260923/subjects.fna"));
-    let plus1 = &inserts.iter().find(|(id, _)| id == "plus1").unwrap().1;
-    let mut subject = Vec::with_capacity(30_001_262);
-    for _ in 0..10_000_050 {
-        subject.extend_from_slice(b"ATG");
-    }
-    subject.extend_from_slice(plus1);
-    for _ in 0..250 {
-        subject.extend_from_slice(b"ATG");
-    }
+    let folder = Folder::stage_c("no_range_middle_20260924");
+    let query = folder.query();
+    let plus1 = Folder::stage_c("run_20260923").subject_named("plus1");
+    let mut subject = atg_around(&plus1, 10_000_050, 250);
     assert_eq!(subject.len(), 30_001_262);
     subject[14_997_000..30_000_000].make_ascii_lowercase();
-    let trace =
-        fs::read_to_string(format!("{root}no_range_middle_20260924/frame_chunks.tsv")).unwrap();
+    let trace = folder.trace("frame_chunks.tsv");
     let observed_calls: Vec<(i8, usize)> = trace
-        .lines()
-        .filter(|line| line.starts_with("FRAME_CHUNK\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            (f[2].parse().unwrap(), f[3].parse().unwrap())
-        })
+        .rows("FRAME_CHUNK")
+        .iter()
+        .map(|row| (row.get(2), row.get(3)))
         .collect();
     // The (frame, chunk, scan ranges) units the search runs: the unit path's plan.
     let plan = super::super::search_seed::x_scan_plan(
-        &[query],
+        &[&query],
         SubjectNt::Letters(&subject).into(),
         1,
         None,
@@ -800,31 +541,21 @@ fn masked_no_range_middle_chunk_skips_and_later_hsp_matches_ncbi() {
     );
     assert_eq!(
         actual_ranges,
-        ncbi_chunk_range_rows(&format!("{root}no_range_middle_20260924/chunk_ranges.tsv"))
+        ncbi_chunk_range_rows(&folder.trace("chunk_ranges.tsv"))
     );
     drop(plan);
     let expected: Vec<_> = trace
-        .lines()
-        .filter(|line| line.starts_with("INIT\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            assert_eq!(f[1], "1");
-            InitHsp {
-                frame: 1,
-                chunk_offset: 9_999_800,
-                q_seed: f[3].parse().unwrap(),
-                s_seed: f[4].parse().unwrap(),
-                q_start: f[5].parse().unwrap(),
-                s_start: f[6].parse().unwrap(),
-                length: f[7].parse().unwrap(),
-                score: f[8].parse().unwrap(),
-            }
+        .rows("INIT")
+        .iter()
+        .map(|row| {
+            assert_eq!(row.str(1), "1");
+            row.init_hsp(3, (1, 9_999_800))
         })
         .collect();
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:570-590:
     // Retained long-fixture PARAM rows give cutoff 30.
     let actual = preliminary_stages(
-        &[query],
+        &[&query],
         &subject,
         1,
         word_finder_profile(None, 13, 40, &[16], &[30], true, ScoringMatrix::Blosum62, 3),
@@ -1019,7 +750,7 @@ fn x_two_hit_table_kept_across_units_gives_the_hits_of_a_cleared_table() {
         (short_query.len() - 1 + window as usize).next_power_of_two()
     );
 
-    // LOSAT_X_TBNDIAGPACK: a table of the other layout is not taken over either.
+    // A table of the other layout is not taken over either.
     for packed in [false, true] {
         let mut kept = XTwoHit::x_with_layout(
             packed,
@@ -1054,11 +785,10 @@ fn x_two_hit_table_kept_across_units_gives_the_hits_of_a_cleared_table() {
     }
 }
 
-// LOSAT_X_TBNDIAGPACK: the tables of TBLASTN's windows (40 with word size 3, 60 with 2) are
-// packed when the switch is on, up to a window of 2^28 above the word size; others keep pairs.
+// The tables of TBLASTN's windows (40 with word size 3, 60 with 2) are packed, as is
+// every window above the word size up to 2^28; others keep pairs.
 #[test]
 fn x_packs_takes_the_windows_whose_values_fit() {
-    let on = x_tbn_diag_pack();
     for (window, word_size, fit) in [
         (40, 3, true),
         (60, 2, true),
@@ -1071,7 +801,7 @@ fn x_packs_takes_the_windows_whose_values_fit() {
     ] {
         assert_eq!(
             x_packs(window, word_size),
-            on && fit,
+            fit,
             "window {window} word size {word_size}"
         );
     }
@@ -1080,7 +810,7 @@ fn x_packs_takes_the_windows_whose_values_fit() {
 // `x_pairs_bf` against `pairs` on units made as in the test above (fragments
 // of the queries with substitutions, so that extensions and flag-1 cells occur), on cleared
 // tables, on a kept table and across the clear near INT4_MAX / 4, for windows 40 and
-// wordsize + 1, with the branch-free loop on either layout of the table (LOSAT_X_TBNDIAGPACK)
+// wordsize + 1, with the branch-free loop on either layout of the table
 // and `pairs` on `(last_hit, flag)` cells; each unit's offset pairs come in arrays of random
 // lengths, as the scan fills them. The init HSPs and every cell must be equal after every unit.
 // With another matrix, `x_pairs_bf_of` with the matrix's byte-table walks against `pairs` with
@@ -1136,8 +866,7 @@ fn x_pairs_bf_gives_the_hits_and_table_of_pairs() {
             ("kept", None),
             ("near the clear", Some(i32::MAX / 4 - 5_000)),
         ] {
-            // The reference on `(last_hit, flag)` cells; the branch-free loop on either layout
-            // (LOSAT_X_TBNDIAGPACK).
+            // The reference on `(last_hit, flag)` cells; the branch-free loop on either layout.
             let new_in = |packed| {
                 XTwoHit::x_with_layout(
                     packed,
@@ -1594,16 +1323,13 @@ fn a_negative_windows_table_shorter_than_the_query_shares_cells_between_diagonal
 // frames are units of one table) without a panic: no word reaches the cutoff, so no HSP is saved.
 #[test]
 fn a_negative_window_runs_the_preliminary_stage_of_a_subject() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/ambiguity_20260923/"
-    );
-    let query = &read_fasta(&format!("{root}query.faa"))[0].1;
-    let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
+    let folder = Folder::stage_c("ambiguity_20260923");
+    let query = folder.query();
+    let subject = folder.subject();
     for window in [-1, -40, -5000, i32::MIN] {
         let stages = preliminary_stages(
-            &[query],
-            subject,
+            &[&query],
+            &subject,
             1,
             word_finder_profile(
                 None,

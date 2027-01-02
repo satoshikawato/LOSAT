@@ -1655,8 +1655,20 @@ pub trait FormatObserver {
     /// the next hit list (`ReportOutputs::hits`), its HSP events, `query_stats` and
     /// `search_messages` (whose `q_idx` is 0, the round's only query) and `database_subjects`
     /// belong to that round, and its HSP numbers start again at 0. A search without rounds never
-    /// calls it.
-    fn round_begin(&mut self, _query: usize, _round: u32) {}
+    /// calls it. deltablast calls it for its one round too, and in a round 1 against several
+    /// `-subject` records once for each record, whose result has a hit list of its own: `subject`
+    /// is the index of the record that the hit list numbers 0 (0 in every other call). In
+    /// deltablast's round 1 the HSP events, `query_stats` and `search_messages` of a result come
+    /// after its `round_result`.
+    fn round_begin(&mut self, _query: usize, _round: u32, _subject: usize) {}
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-378
+    // NCBI prefetches the results of all of a batch's queries before it formats the first.
+    /// The events after it belong to the result of round `round` of the searched query `query`
+    /// against the `-subject` record `subject`, which began before (`round_begin` with the same
+    /// values): deltablast's round 1 begins every result of a query batch before it reports the
+    /// first.
+    fn round_result(&mut self, _query: usize, _round: u32, _subject: usize) {}
 
     /// The search's `nth` round (from 0: the `nth` call of `round_begin`) begins again: the run
     /// alone of a format of a call, after the call's shared search, gives the events of the
@@ -1847,10 +1859,16 @@ pub struct ReportOutputs<'a> {
     /// the two searches those that repeat each other are in the call's diagnostics, once, and the
     /// others in the receivers of the formats of the search that made them (`search_apart`).
     pub later_warnings: Option<&'a mut [LaterPosts]>,
-    /// Receives the final, sorted hit list with rendered alignments, once per call. It may come
+    /// Receives the final, sorted hit list with rendered alignments, once per call, or in
+    /// a search with rounds once per `FormatObserver::round_begin` (the domain sections of
+    /// deltablast's `-show_domain_hits` are in the reports only and hand over no list). It may come
     /// before or after the reports are written (blastp's query blocks hand it over after the
     /// last block, `LOSAT_X_BPQBLOCK`). The list is shared, not copied: it holds an alignment's
-    /// rows for every HSP, which the reports read while the caller keeps it for its records.
+    /// rows for every HSP, which the reports read while the caller keeps it for its records. Only
+    /// in blastp, psiblast and rpsblast is it a copy of its own where a query of the call has a
+    /// mask (in psiblast only in its PHI-BLAST round) or a subject's mask meets one of its HSPs
+    /// (not in that round).
+    /// The masked letters of its rows are in lower case as outfmt 0 shows them.
     /// A pair whose reported database sequence NCBI's scope finds as a query of the call (line
     /// RG item X7-3: a `-parse_deflines` query whose Seq-id a database sequence holds) has the
     /// rows and identities of that query's letters, as outfmt 0 to 4 show them, where the program
@@ -1861,7 +1879,8 @@ pub struct ReportOutputs<'a> {
     /// (`search_spans_apart`), it is the list of the search of the formats of one batch's scope,
     /// whose rows the observer marks.
     pub hits: Option<&'a mut HitsSink<'a>>,
-    /// Receives the row and section boundaries of each HSP in each format. The events of one
+    /// Receives the row and section boundaries of each HSP in each format, but none of
+    /// deltablast's domain sections (`hits`). The events of one
     /// format come in that format's write order; those of different formats may interleave in
     /// any order (blastp's query blocks write every format block by block). Where a call
     /// searches the formats of outfmt 5's scope apart from those of one batch's

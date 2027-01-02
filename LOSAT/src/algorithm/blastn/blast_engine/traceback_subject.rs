@@ -108,7 +108,7 @@ pub(super) struct TraceBatch<'a> {
 /// The traceback of one subject, `search_subject`'s traceback stage: the early return of a subject
 /// shorter than a word and the debug line of its cutoffs (each stage has its own: the preliminary
 /// stage reads a database sequence's masks before them); the HSPs that the preliminary stage kept
-/// (`kept`, copied into the list this function owns); if there are any, the subject's letters in
+/// (`kept`, read in place); if there are any, the subject's letters in
 /// blastna (`traceback_subject_blastna`) and the values the traceback reads (`TracebackCtx`); then
 /// an ungapped search's hits (`ungapped_traceback_hits`), or the interval tree set to the
 /// subject's bounds and the traceback of the kept HSPs with the purges and the final list
@@ -124,7 +124,7 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
     batch: &TraceBatch<'_>,
     subject_ctx: &SubjectCtx<'_>,
     subject: BlastnSubjectRef<'_>,
-    kept: &Vec<PrelimHit>,
+    kept: &[PrelimHit],
     gap_scratch: &mut GapAlignScratch,
     subject_scratch: &mut SubjectScratch,
     subject_hits: &mut Option<SubjectHits>,
@@ -189,10 +189,8 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
         subject_ctx.debug_cutoffs(cutoff_scores);
     }
 
-    let mut combined_prelim_hits: Vec<PrelimHit> = Vec::new();
     // The traceback of the HSPs that the preliminary stage kept (`search_subjects`).
-    combined_prelim_hits.clone_from(kept);
-    if combined_prelim_hits.is_empty() {
+    if kept.is_empty() {
         return;
     }
 
@@ -251,7 +249,7 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
     // The traceback of an ungapped (`-ungapped`) search aligns nothing and purges nothing
     // (`ungapped_traceback_hits`); a subject with hits gives them to the results.
     if UNGAPPED {
-        let final_hits = ungapped_traceback_hits(&traceback_ctx, &combined_prelim_hits);
+        let final_hits = ungapped_traceback_hits(&traceback_ctx, kept);
         if !final_hits.is_empty() {
             *subject_hits = Some(SubjectHits::Mixed(final_hits));
         }
@@ -296,7 +294,6 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
     // The traceback of the subject's kept HSPs (`traceback_list::traceback_subject_hits`): the
     // traceback loop, the purges and the final list, per query on the pool (LOSAT_X_QGROUPPAR)
     // or over the subject's list on this thread with the subject's scratch.
-    let prelim_hits = &mut combined_prelim_hits;
     let (final_hits, [hits_step1, hits_step2, hits_step3, hits_step4, final_tree_hit_count]) =
         traceback_list::traceback_subject_hits(
             &traceback_ctx,
@@ -306,7 +303,7 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
                 query_concat_length,
                 s_len_full,
             },
-            prelim_hits,
+            kept,
             traceback_list::TraceListState {
                 interval_tree,
                 gap_scratch,
@@ -317,7 +314,6 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
                 traceback_alignment_lengths: &mut traceback_alignment_lengths,
             },
         );
-    prelim_hits.clear();
 
     // Phase 2 debug output
     if debug_mode || blastn_debug {
@@ -485,7 +481,7 @@ pub(super) fn traceback_subject_blastna<'v>(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1526,1691-1696
 pub(super) fn ungapped_traceback_hits(
     traceback_ctx: &TracebackCtx<'_>,
-    combined_prelim_hits: &[PrelimHit],
+    kept: &[PrelimHit],
 ) -> Vec<BlastnHsp> {
     let &TracebackCtx {
         s_idx,
@@ -499,8 +495,8 @@ pub(super) fn ungapped_traceback_hits(
         ..
     } = traceback_ctx;
 
-    let mut final_hits: Vec<BlastnHsp> = Vec::with_capacity(combined_prelim_hits.len());
-    for prelim in combined_prelim_hits.iter() {
+    let mut final_hits: Vec<BlastnHsp> = Vec::with_capacity(kept.len());
+    for prelim in kept {
         let context_idx = prelim.context_idx as usize;
         let length = (prelim.prelim_qe - prelim.prelim_qs) as usize;
         // In the concatenated letters from NCBI's start, which an HSP that NCBI keeps outside its

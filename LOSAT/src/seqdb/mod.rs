@@ -3009,6 +3009,15 @@ impl SeqDb {
         }
     }
 
+    /// The end of a search of a held database that took another database's state
+    /// ([`SeqDb::share_utf8_post_of`], [`SeqDb::share_taxdb_of`]): this database has its own again,
+    /// as its opening made it, so that starting its next search (`SeqDb::begin_search`) leaves the
+    /// other's, whose search may have begun, as it is.
+    pub(crate) fn end_sharing(&mut self) {
+        self.utf8_post = Default::default();
+        self.taxdb.take();
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:566-572
     /// What `blastdbcmd -info` lists under "Volumes:" for the database that
     /// [`SeqDb::open_in`] opens with the same arguments: the volumes of the first two levels

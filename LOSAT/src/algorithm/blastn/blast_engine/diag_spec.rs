@@ -215,9 +215,19 @@
 //! The exception is a database whose soft masks (`-db_soft_mask`) are stored out of order: a
 //! chunk's scan ranges are the complement of its masks in their stored order and can step back
 //! (`PrelimBatch::ranges_can_step_back`). After such a step a cell that was stale can
-//! reject a word, and which cells are left depends on the chains' lengths, as with one hit. A
-//! two-hit search of such a chunk by a pool's worker can therefore still differ from the
-//! one-thread one; nothing here checks it. (With one hit no step above needs ascending ranges.)
+//! reject a word, and which cells are left depends on the chains' lengths, as with one hit.
+//! Nothing here checks a two-hit table, so such a search has no workers: its preliminary stage
+//! searches the sequences and their chunks in order on the one-thread table
+//! (`ScanBatch::one_table`). Where the pool's threads run the seed stage of a chunk (idle
+//! ones, LOSAT_X_BNUNITS), its partitions start from that table's chains and give them back
+//! (`x_pair_seed_part.rs`). (With one hit no step above needs ascending ranges.)
+//!
+//! The diagonal array (queries of at most 8,000 letters) needs no order, also when the scan steps
+//! back. It has one cell for a diagonal, which every insert of the diagonal writes, so no insert
+//! depends on what another diagonal's cell holds. And a cell of an earlier chunk decides as no cell
+//! at every position of this one, not only at the first: its level is at most the offset less the
+//! window, plus fewer letters than a word and at most the window (above), and no position of this
+//! chunk is below the offset. What the chunk's own inserts left is the same on every thread.
 
 use super::database::XWaitingBytes;
 use super::{DiagHashCell, DiagHashTable, OffsetPair, PrelimHit, DIAGHASH_NUM_BUCKETS};

@@ -22,8 +22,8 @@ Length=577
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-NM_000001.1 Unknown                                                   1066    0.0  
-NM_000002.1 Unknown                                                   1066    0.0  
+NM_000001.1 loadord an accession of packed number 1, before ldp's     1066    0.0  
+NM_000002.1 loadord packed number 2                                   1066    0.0  
 
 
 

@@ -56,7 +56,8 @@ struct Setting<'a> {
 }
 
 /// What one format gets: its messages, the error that ends it among them, and its report, `None`
-/// where it failed.
+/// where it failed. Not among them: the line about an option that the format ignores, which the call
+/// makes for the argv's format and its caller for each other one (LOSAT Web's adapter, `run.rs`).
 #[derive(PartialEq)]
 struct Given {
     messages: String,
@@ -115,7 +116,7 @@ impl Setting<'_> {
         let run = command.args(["-outfmt", format]).run();
         let report = std::fs::read(out.join("o"));
         Given {
-            messages: run.stderr,
+            messages: of_reads(&run.stderr),
             report: (run.code == Some(0)).then(|| report.expect("the report")),
         }
     }
@@ -162,6 +163,7 @@ impl Setting<'_> {
                     }
                     None => shared.clone() + &own,
                 };
+                messages = of_reads(&messages);
                 let refusal = match &ended {
                     Some(error) => Some(error.clone()),
                     None => file(&format!("o.{place}.refused")),
@@ -239,6 +241,13 @@ fn difference(alone: &Given, given: &Given) -> Option<String> {
         alone.len(),
         given.len()
     ))
+}
+
+/// The lines of `messages` but that about an ignored option ([`Given`]).
+fn of_reads(messages: &str) -> String {
+    (messages.split_inclusive('\n'))
+        .filter(|line| !line.contains("The parameter -sorthits is ignored"))
+        .collect()
 }
 
 /// The lines of `text` without those of `lines`, each taken out as many times as it is there.

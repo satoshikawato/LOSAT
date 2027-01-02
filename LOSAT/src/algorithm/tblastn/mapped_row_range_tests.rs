@@ -195,7 +195,7 @@ pub(super) fn run_report(
                 pssm: false,
                 messages: None,
             },
-            Default::default(),
+            &[Default::default()],
             None,
             None,
             &Default::default(),

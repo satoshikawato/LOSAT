@@ -240,7 +240,7 @@ fn initial_tabular_oracle_bytes() {
                 pssm: false,
                 messages: None,
             },
-            Default::default(),
+            &FORMATS.map(|_| Default::default()),
             None,
             None,
             &Default::default(),

@@ -41,11 +41,11 @@ const MAX_ROWS = 10;
 const subjects = computed(() => props.occurrence?.subjects ?? props.state.subjects);
 const selectedPosition = computed(() => subjects.value.findIndex((subject) => subject.sIdx === props.state.sIdx));
 const unit = computed(() => props.state.loaded?.units.subject ?? '');
-const scroller = ref<HTMLElement>();
+const scroller = ref<HTMLElement | null>(null);
 /** The band of the heading, which useColumnWidths watches: shown and hidden with the table, beside the scroller. */
-const band = ref<HTMLElement>();
+const band = ref<HTMLElement | null>(null);
 /** The hidden texts in the cells' and the labels' type that useColumnWidths watches (the last child of the scroller). */
-const samples = ref<HTMLElement>();
+const samples = ref<HTMLElement | null>(null);
 const gutter = ref(0);
 // The rows keep their place while the reader is at the table, as the notice above the results changes: a click chooses the
 // row that the pointer rests on.
@@ -85,7 +85,7 @@ async function markAll(on: boolean): Promise<void> {
 
 const markedSIdxs = computed(() => marked.value.map((subject) => subject.sIdx));
 /** NCBI's "Download" of the marked subjects' sequences: its button gets the focus back from the file's Cancel. */
-const download = ref<{ focus(): void }>();
+const download = ref<{ focus(): void } | null>(null);
 
 // The descriptions are read from outfmt 0 for the subjects in view (and a screenful more): the run's stored outfmt 0,
 // else the text that blast_formatter makes from the run's archive (line WPUB's DECISIONS 66, Owner 2026-12-22).

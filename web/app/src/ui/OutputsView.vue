@@ -148,8 +148,8 @@ const job = computed(() =>
   app.value.formats?.find((format) => format.alignments !== true && format.runId === props.run.snapshot.runId && format.value === value.value),
 );
 const refused = computed(() => known.value?.kind === 'refused');
-const formatSelect = ref<HTMLSelectElement>();
-const exportButton = ref<HTMLButtonElement>();
+const formatSelect = ref<HTMLSelectElement | null>(null);
+const exportButton = ref<HTMLButtonElement | null>(null);
 /**
  * The line of the output being made leaves with its Cancel (`FormatProgress`): the focus goes to Download, which made it,
  * or to the format's select where Download cannot be pressed (the archive lost or unreadable, or the output refused as it was made).

@@ -126,8 +126,8 @@ const withheldBy = computed(() => negativeList(props.state.loaded?.run.snapshot.
  * while it holds it (holdFocus). A notice that leaves with its button ("Clear the filters") hands the focus to the panel,
  * which moves it to the next control (`focus-lost`).
  */
-const root = ref<HTMLElement>();
-const madeNotice = ref<HTMLElement>();
+const root = ref<HTMLElement | null>(null);
+const madeNotice = ref<HTMLElement | null>(null);
 useKeepFocus(
   (focus) => (madeNotice.value?.contains(focus) === true ? 'made' : root.value?.contains(focus) === true ? 'other' : undefined),
   (was) => {

@@ -25,11 +25,11 @@ const framed = computed(() => props.state.hsps.some((hsp) => hsp.queryFrame !== 
 /** "Subject frame" (TBLASTN), "Query frame" (BLASTX) or "Frames (q/s)" (TBLASTX): the HSPs of a run have the same frames. */
 const framesHead = computed(() => (props.state.hsps[0] === undefined ? '' : (framesLabel(props.state.hsps[0]) ?? '')));
 const subject = computed(() => props.state.subjects.find((s) => s.sIdx === props.state.sIdx));
-const scroller = ref<HTMLElement>();
+const scroller = ref<HTMLElement | null>(null);
 /** The heading, which useColumnWidths watches: shown and hidden with the table, beside the scroller. */
-const band = ref<HTMLElement>();
+const band = ref<HTMLElement | null>(null);
 /** The hidden texts in the cells' and the labels' type that useColumnWidths watches (the last child of the scroller). */
-const samples = ref<HTMLElement>();
+const samples = ref<HTMLElement | null>(null);
 const gutter = ref(0);
 // The rows keep their place while the reader is at the table, as the notice above the results changes and the subject's
 // heading comes above the table: a click chooses the row that the pointer rests on.

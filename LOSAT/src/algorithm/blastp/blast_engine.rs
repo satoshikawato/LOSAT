@@ -2382,7 +2382,7 @@ impl BlastpReport {
     /// FASTA query; deltablast, which always reads FASTA queries into its scope,
     /// deltablast_app.cpp:293; and rpsblast, whose scope finds a query by a profile's Seq-id as
     /// blastp's finds it by a subject's, line RG item X7-3 slice b-4; a `-query_loc` range's own
-    /// ids are the caller's refusal, `resolve_seen_queries`' `can_show`).
+    /// ids are the caller's refusal, `SeenRun::can_show`).
     fn written_finds(args: &ResolvedBlastpArgs) -> crate::report::query_bioseq::WrittenFinds {
         use crate::algorithm::pssm_search::BioseqLetters;
         use crate::report::query_bioseq::WrittenFinds;
@@ -11232,7 +11232,7 @@ struct DeltaResult<'a> {
 /// the run's `query_scopes` number them. The run reads every query before its first block, so a
 /// block's walks of NCBI's scope read them as the search of all queries' walks do: in outfmt 5,
 /// whose scope the formatter keeps for the run, a block's reported sequence finds a query of an
-/// earlier block (`resolve_seen_queries`, `check_subject_finds`: the queries the call has,
+/// earlier block (`check_subject_finds`: the queries the call has,
 /// `SeenRun::known`, are the run's); the scopes of the call's own batches are of the run's records
 /// too, at the block's place (`input_base`, `report_prep::BatchScopes::batch_input`). A later
 /// block's query stays out of a batch's scope as in the search of all queries: each batch's walk
@@ -11455,7 +11455,7 @@ struct RunRecords {
     refusable: bool,
     /// The run's first reports of the sequences that its scope finds as queries
     /// (`query_bioseq::FirstReports`), which each call's walk reads and adds to
-    /// (`resolve_seen_queries`): psiblast's and deltablast's rounds search one query a call, and
+    /// (`check_subject_finds`): psiblast's and deltablast's rounds search one query a call, and
     /// deltablast's `-show_domain_hits` sections, of the same scope, add their domain database's
     /// sequences (by Seq-align id, apart from the `-db` sequences of the same ordinals).
     first_reports: std::sync::Mutex<crate::report::query_bioseq::FirstReports>,
@@ -12754,8 +12754,7 @@ fn seen_queries<'a: 'r, 'r>(
 /// `-subject` records that NCBI's scope finds as a query with other contents (`finds`,
 /// `ResolvedBlastpArgs::subject_finds`, line RG-XT item X7-6), at each pair of the final hit
 /// lists `hit_lists` of the call's queries `query_records` whose subject (by subject index, its
-/// ordinal) is one of them, with its record `records_parsed`: as `resolve_seen_queries` checks a
-/// database's subjects (the scope of the run, `QueryScopeSpan::Run`; the holders of a batch's
+/// ordinal) is one of them, with its record `records_parsed` (the scope of the run, `QueryScopeSpan::Run`; the holders of a batch's
 /// pairs are the records read up to the batch's last, those that `-query_loc` skips too,
 /// `batch_scopes`), with nothing loaded
 /// (`SeenRun::loads_found`, `load_texts`). The finds, numbered by the run's searched queries, with the run's searched
@@ -12790,13 +12789,12 @@ fn check_subject_finds(
         .and_then(|psi| psi.query_source.as_deref());
     let (record, known) =
         seen_queries(reports, query_records, (scopes.first(), usize::MAX), source);
-    // As `resolve_seen_queries`'s: the call's writers, which `found_writers` gives the `-subject`
+    // The call's writers, which `found_writers` gives the `-subject`
     // archive (`FoundWriter::SubjectArchive`).
     let writers = BlastpReport::found_writers(args, requested_formats, reports.psi_round);
     let mut seen = crate::report::query_bioseq::FoundShown::default();
     // What the run's scope found for a record's display id in the calls before
-    // (`FirstReports`), as `resolve_seen_queries` carries it (psiblast's and deltablast's rounds
-    // search one query a call).
+    // (`FirstReports`; psiblast's and deltablast's rounds search one query a call).
     if let Some(run) = reports.record_hits {
         seen.with_first_reports(
             run.first_reports
@@ -12863,8 +12861,7 @@ fn check_subject_finds(
             Ok(())
         };
         // The holders of a batch's pairs are the records that NCBI's reader has added to the run's
-        // scope by the batch's end: the queries up to the batch's last, as `resolve_seen_queries`
-        // gives them, and the records that the `-query_loc` range skips among them.
+        // scope by the batch's end: the queries up to the batch's last, and the records that the `-query_loc` range skips among them.
         let mut check_batch = |queries: std::ops::Range<usize>, end: usize, batch| -> Result<()> {
             let skipped = |_: usize| batch_scopes.run_skipped_records(batch);
             let end = end.min(skipped(0).covers);
@@ -14573,14 +14570,8 @@ fn search_call<'a>(
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-788
 /// What a later call of a deltablast batch whose one prefetch LOSAT holds as a call for each query
 /// (`psi_round`'s `batch_pass` of the round-1 calls, and its domain sections of one round) gives
-/// that prefetch, asked with the finds of that prefetch (`resolve_seen_queries`,
-/// `report_prep::note_generated_ids`, on the values that `prefetch_call` gives them; `xml`: whether
-/// a format of the run is XML). NCBI prefetches the batch's results before any report of the batch
-/// (deltablast_app.cpp:364-368), while its scope holds every query of the batch: so these finds
-/// are made also for a `-show_domain_hits` domain section whose every live report is an XML2 or
-/// JSON report, which its own `prefetch_call` writes after NCBI's scope dropped the queries and
-/// makes without them. The query Bioseqs they note are given back after
-/// (`ListedTitles::restore_seen`), so that the call's own steps run as before. Returns:
+/// that prefetch (`xml`: whether a format of the run is XML). NCBI prefetches the batch's results
+/// before any report of the batch (deltablast_app.cpp:364-368). Returns:
 /// - whether the call's subjects fail the batch's prefetch, so that the batch's writer writes the
 ///   warning (`ListedTitles::prefetch_warns`, `shared::BatchPrefetch::warns_among`): of the
 ///   subjects that the call's own prefetch reaches, not one that a query of the batch's scope
@@ -14604,12 +14595,7 @@ fn search_call<'a>(
 ///
 /// Where the call's reported subjects cannot fail the prefetch (no lookup throws on an id and no
 /// load throws: `ListedTitles::prefetch_may_warn`), its warning and failure are false without being
-/// asked, and a call without `pass` makes no finds.
-/// The finds read the run's formats (`formats`) as the call's own steps do: a format that fails
-/// alone is left out of the walks that note the finds (`query_bioseq::HeldRefusals`, whose held
-/// errors the call's own step makes again); where a format fails the call, the call's own step
-/// refuses the same before any report: no subject of the call is taken, and its warning is asked
-/// with no find noted. LOSAT's refusal where an earlier ask of a subject's handle shows another
+/// asked. LOSAT's refusal where an earlier ask of a subject's handle shows another
 /// sequence (`ListedTitles::joined_ask`) is the call's report's alone.
 fn call_share(
     searched: &mut SearchedCall<'_>,
@@ -14627,7 +14613,7 @@ fn call_share(
     // Whether the call's reported subjects can fail the batch's prefetch at all
     // (`ListedTitles::prefetch_may_warn`, before the finds: the selection only leaves some out).
     // Where they cannot, the warning is not asked, and a call that takes no subject (`pass` is
-    // `None`) gives nothing: its finds decide nothing and are not made.
+    // `None`) gives nothing.
     let may_warn = titles.prefetch_may_warn(database, &searched.hit_lists, &searched.query_batches);
     if pass.is_none() && !may_warn {
         searched.titles = Some(Box::new(titles.held()));

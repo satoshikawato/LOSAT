@@ -255,8 +255,7 @@ impl ReportPrep<'_, '_> {
 
 /// What NCBI's scopes of queries of a call's batches are made of: `run_call`'s values of the same
 /// names, and whether a format is BLAST XML (`xml`, outfmt 5, whose scope the formatter keeps).
-/// The one producer of a batch's scope before the call's prefetch (`note_generated_ids`) and
-/// after it (`ReportPrep`).
+/// The one producer of a batch's scope before the call's prefetch and after it (`ReportPrep`).
 #[derive(Clone, Copy)]
 pub(super) struct BatchScopes<'a> {
     pub(super) args: &'a ResolvedBlastpArgs,
@@ -371,8 +370,7 @@ impl<'a> BatchScopes<'a> {
 
     /// NCBI's scope of queries of the batch of the searched queries `span`, the one producer for
     /// the prefetch (`shared::PrefetchQueries`), the check of line RG item X7 (`to_end` as
-    /// `scope_records`; review 1 of X7-1, S1) and its notes before the holders are decided
-    /// (`note_generated_ids`): the PSSM's query of `-in_pssm` (`PsiSearch::query_scope`), else
+    /// `scope_records`; review 1 of X7-1, S1): the PSSM's query of `-in_pssm` (`PsiSearch::query_scope`), else
     /// the ids of `scope_records`.
     pub(super) fn batch_scope(
         self,
@@ -4572,7 +4570,7 @@ pub(super) fn refuse_prefetch_environment(
     // The call's limit is read here once (review 3 of line RG-KB item 9b-2, R3-L2): its
     // `BatchPrefetch::limit`, the loaded-before record, the reads of the titles (`report_values`),
     // the batches' loop of the prefetch and the scope's posts (`prefetch_reported_subjects`,
-    // `batch_scope_posts`) and the check of the scope's finds (`resolve_seen_queries`) take it;
+    // `batch_scope_posts`) take it;
     // a domain section with rounds, which NCBI formats with no prefetch, takes the limit 0 at
     // every one of them alike (`BlastpReports::prefetch_limit`), and reads no variable: NCBI's
     // first read is round 1's prefetch, which fails after the batch's sections
@@ -5441,8 +5439,7 @@ pub(super) fn report_values<'a>(
         })
     };
     // The prefetch reads the subjects of the batch's results before the cut, as the count, but
-    // not one that the batch's scope finds as a query (`ListedTitles::prefetch_fails`, after the
-    // finds of `resolve_seen_queries`); deltablast's one prefetch of a batch fails at another
+    // not one that the batch's scope finds as a query (`ListedTitles::prefetch_fails`); deltablast's one prefetch of a batch fails at another
     // call's too (`BlastpReports::batch_others`).
     let fails = |span: Range<usize>| {
         setup.reports.batch_others.prefetch_fails

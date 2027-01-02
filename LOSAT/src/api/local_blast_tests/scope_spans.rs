@@ -762,7 +762,7 @@ fn a_call_searched_apart_posts_a_strategys_warnings_once_and_its_archive_holds_t
 // after the call.
 #[test]
 fn a_call_searched_apart_fails_with_the_error_of_its_lowest_failing_place() {
-    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink, ReportOutputs};
+    use crate::api::local_blast::{FormatRefusal, ReportOutputs};
     // (refusing places, the first search's context, the call's error, whether the later search
     // runs)
     let cases: [(&[usize], bool, Option<&str>, bool); 6] = [
@@ -776,23 +776,7 @@ fn a_call_searched_apart_fails_with_the_error_of_its_lowest_failing_place() {
     for (refusing, context, expected, later_runs) in cases {
         let mut sinks = vec![Vec::new(); 3];
         let mut diagnostics = Vec::new();
-        let mut outputs = ReportOutputs {
-            other_outfmts: &[],
-            html_posts: None,
-            formats: ["6", "5", "7"]
-                .iter()
-                .zip(sinks.iter_mut())
-                .map(|(outfmt, sink)| FormatOutput {
-                    outfmt: outfmt.as_bytes(),
-                    sink: OutputSink::Writer(sink),
-                    refusal: FormatRefusal::FailsCall,
-                })
-                .collect(),
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
-            hits: None,
-            observer: None,
-        };
+        let mut outputs = ReportOutputs::several(&["6", "5", "7"], &mut sinks, &mut diagnostics);
         let mut searches = Vec::new();
         let result = outputs.search_apart(&mut |search, view| {
             searches.push(search);
@@ -840,7 +824,7 @@ fn a_call_searched_apart_fails_with_the_error_of_its_lowest_failing_place() {
 // `FailsCallAt` was not taken (review RVF1 NEW-1 of PR 2105), and unnoted it failed the call first.
 #[test]
 fn an_error_that_replaces_a_formats_error_fails_the_call_at_its_place() {
-    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink, ReportOutputs};
+    use crate::api::local_blast::{FormatRefusal, ReportOutputs};
     // (refusing places, the call's error, whether the later search runs)
     let cases: [(&[usize], &str, bool); 4] = [
         (&[1, 2], "place 1", true),
@@ -851,23 +835,7 @@ fn an_error_that_replaces_a_formats_error_fails_the_call_at_its_place() {
     for (refusing, expected, later_runs) in cases {
         let mut sinks = vec![Vec::new(); 3];
         let mut diagnostics = Vec::new();
-        let mut outputs = ReportOutputs {
-            other_outfmts: &[],
-            html_posts: None,
-            formats: ["6", "5", "7"]
-                .iter()
-                .zip(sinks.iter_mut())
-                .map(|(outfmt, sink)| FormatOutput {
-                    outfmt: outfmt.as_bytes(),
-                    sink: OutputSink::Writer(sink),
-                    refusal: FormatRefusal::FailsCall,
-                })
-                .collect(),
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
-            hits: None,
-            observer: None,
-        };
+        let mut outputs = ReportOutputs::several(&["6", "5", "7"], &mut sinks, &mut diagnostics);
         let mut searches = Vec::new();
         let result = outputs.search_apart(&mut |search, view| {
             searches.push(search);

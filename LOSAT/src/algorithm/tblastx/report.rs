@@ -893,16 +893,15 @@ pub(crate) fn query_row_masks(
 ///
 /// With `-query_loc` and `-subject_loc` the rows are read from the searched letters, and
 /// the hits move into the records (`shift_to_records`) with the records' frames and
-/// lengths. The subjects' titles come from `subjects`, their letters and lengths from
-/// `subject_letters`. `seqalign_identities` holds the Seq-align's `num_ident` of each HSP of
-/// `hits` when the report reads them (`seqalign_identities`). Under `-html` (`html_masks`) each
-/// row's masks are added to `html_masks` in the order of `hits` (`report::pairwise::HtmlRowMasks`).
+/// lengths. The subjects' letters and lengths come from `subject_letters`.
+/// `seqalign_identities` holds the Seq-align's `num_ident` of each HSP of `hits` when the report
+/// reads them (`seqalign_identities`). Under `-html` (`html_masks`) each row's masks are added to
+/// `html_masks` in the order of `hits` (`report::pairwise::HtmlRowMasks`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn pairwise_hits(
     hits: &[TblastxHsp],
     seqalign_identities: Option<&[u32]>,
     queries: &[FastaRecord],
-    subjects: &[FastaRecord],
     subject_letters: SubjectLetters<'_>,
     query_stats: &[TblastxQueryStats],
     query_code: &GeneticCode,
@@ -914,7 +913,6 @@ pub(crate) fn pairwise_hits(
 ) -> Vec<PairwiseHit> {
     let rows = PairwiseRows::new(
         queries,
-        subjects,
         subject_letters,
         query_stats,
         query_code,
@@ -1091,7 +1089,6 @@ pub(crate) fn lower_row_masks(
 /// `pairwise_hits`, with the queries' shown masks made once.
 pub(crate) struct PairwiseRows<'a> {
     queries: &'a [FastaRecord],
-    subjects: &'a [FastaRecord],
     subject_letters: SubjectLetters<'a>,
     query_masks: Vec<Vec<FrameMasks>>,
     query_code: &'a GeneticCode,
@@ -1107,7 +1104,6 @@ impl<'a> PairwiseRows<'a> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         queries: &'a [FastaRecord],
-        subjects: &'a [FastaRecord],
         subject_letters: SubjectLetters<'a>,
         query_stats: &[TblastxQueryStats],
         query_code: &'a GeneticCode,
@@ -1133,7 +1129,6 @@ impl<'a> PairwiseRows<'a> {
             .collect();
         Self {
             queries,
-            subjects,
             subject_letters,
             query_masks,
             query_code,
@@ -1164,11 +1159,9 @@ impl<'a> PairwiseRows<'a> {
         window: &mut Vec<u8>,
         row_masks: &mut crate::report::query_anchored::HspMasks,
     ) -> PairwiseHit {
-        let (queries, subjects, subject_letters) =
-            (self.queries, self.subjects, self.subject_letters);
+        let (queries, subject_letters) = (self.queries, self.subject_letters);
         let (query_code, db_code) = (self.query_code, self.db_code);
         let query = &queries[hsp.hit.q_idx as usize];
-        let subject = &subjects[hsp.hit.s_idx as usize];
         let (mut query_row, subject_row) =
             subject_letters.rows(hsp, query.seq(), query_code, db_code, window);
         let (identities, positives) = row_counts(Blosum62Score, &query_row, &subject_row);
@@ -1197,7 +1190,6 @@ impl<'a> PairwiseRows<'a> {
             positives: Some(positives),
             gaps: Some(0),
             subject_length: Some(subject_length),
-            subject_title: crate::blastinput::fasta_reader::hit_subject_title(&subject.title),
             comp_adjust_method: None,
             sum_n: Some(SumN::Linked(hsp.num)),
             subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),

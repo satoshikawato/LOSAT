@@ -881,7 +881,7 @@ fn two_sequences_whose_ids_match_are_themselves_in_every_batch() {
         let reported = ["gi|5201|ref|NM_100001.1|", "ref|NM_100001|"];
         assert_rows_show_their_records(&argv, &own, &reported);
     }
-    // The library's records: each HSP has the id and the length of its row, each hit the title.
+    // The library's records: each HSP has the id and the length of its row.
     let query_name = "tests/db_search/multidb/pq_12.faa";
     let outfmt = "6 qseqid saccver slen stitle";
     let search = crate::api::validate(crate::api::Program::Tblastn, &[]).unwrap();
@@ -915,19 +915,6 @@ fn two_sequences_whose_ids_match_are_themselves_in_every_batch() {
     written.sort();
     recorded.sort();
     assert_eq!(recorded, written, "the HSP records: {table}");
-    let argv = ["losat", "tblastn", "-query", query_name, "-db", database];
-    let called = super::support::search_called(&argv, &[(outfmt, false)], true, None, None);
-    called.result.unwrap();
-    // `stitle` after its first word, which a database made without `-parse_seqids` keeps in it.
-    let mut titles: Vec<Option<String>> = (called.hit_records.iter())
-        .map(|hit| hit.subject_title.clone())
-        .collect();
-    let mut stitles: Vec<Option<String>> = (rows.iter())
-        .map(|row| row[3].split_once(' ').map(|(_, rest)| rest.to_owned()))
-        .collect();
-    titles.sort();
-    stitles.sort();
-    assert_eq!(titles, stitles, "the hits' titles: {table}");
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1452

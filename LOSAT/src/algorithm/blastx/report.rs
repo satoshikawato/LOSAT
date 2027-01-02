@@ -1128,24 +1128,6 @@ pub(super) fn pairwise_hits(
                         positives: Some(counts.positive),
                         gaps: Some(a.gaps),
                         subject_length: Some(subject.placement().length),
-                        // A database sequence's description line is made from its stored
-                        // title alone (`ReportedSubjects::descriptions`).
-                        subject_title: match shown {
-                            ShownSubjects::Fasta { parsed, .. }
-                                if parsed.shown(list.oid).is_some() =>
-                            {
-                                None
-                            }
-                            // The library's `Hit::subject_title` (no report reads it),
-                            // `protein product` of an empty title.
-                            ShownSubjects::Fasta { .. } if subject.title.is_empty() => {
-                                Some("protein product".to_owned())
-                            }
-                            ShownSubjects::Fasta { .. } => {
-                                crate::blastinput::fasta_reader::hit_subject_title(&subject.title)
-                            }
-                            ShownSubjects::Database { .. } => None,
-                        },
                         comp_adjust_method: Some(u8::try_from(hsp.composition_method)?),
                         sum_n: Some(SumN::Linked(hsp.num)),
                         subject_stored_gaps: a.subject_stored_gaps,

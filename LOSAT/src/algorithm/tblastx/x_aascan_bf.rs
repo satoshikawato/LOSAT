@@ -18,13 +18,12 @@
 //! there. The words after it in the block were looked at but not used; the next call looks at
 //! them again. The offset pairs and the `s_range` values of every call are NCBI's.
 //!
-//! The hits of the listed words are copied a block at a time in two steps, from the block's first
-//! run of the overflow array on without a branch on whether a cell's hits are its own entries or
-//! such a run (LOSAT_X_TBXCELLCOPY, `tblastx/x_scan_bf.rs` `x_copy_block`). It writes up to three
-//! pairs after a cell's hits, so the offset array must have `X_SCAN_BF_SLACK` entries after
-//! `array_size`; the entries past the returned count are not part of the result. With
-//! `LOSAT_X_TBXCELLCOPY=0` a cell's own entries are copied as `AA_HITS_PER_CELL` pairs, a run by a
-//! loop over its length.
+//! The hits of the listed words are copied a block at a time in two steps, without a branch on
+//! whether a cell's hits are its own entries or a run of the overflow array (LOSAT_X_TBXCELLCOPY,
+//! `tblastx/x_scan_bf.rs` `x_copy_block`). It writes up to three pairs after a cell's hits, so the
+//! offset array must have `X_SCAN_BF_SLACK` entries after `array_size`; the entries past the
+//! returned count are not part of the result. With `LOSAT_X_TBXCELLCOPY=0` a cell's own entries are
+//! copied as `AA_HITS_PER_CELL` pairs, a run by a loop over its length.
 //!
 //! The unit path of every search scans with this loop where `tblastx/x_scan_byte.rs` does not (the former
 //! switch `LOSAT_X_TBNSCANBF` graduated on 2026-10-26). With `LOSAT_X_STATS` set,

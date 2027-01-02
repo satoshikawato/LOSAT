@@ -7682,14 +7682,12 @@ Scheduling (each value computed by one thread with the original function; order 
   sparse on CPUs without its vector forms (for BLASTX on x86-64 and wasm32 only the tables `LOSAT_X_BXDIAG`'s fused loop
   does not take, those of short queries); TBLASTX's reference frame loop), on every target. The scans branched, for
   every candidate word, on whether the cell's hits are its own entries or a run of the overflow array, a branch that is
-  hard to predict. Now
-  the hits of a block of 256 words are copied in two steps: the four integers of every candidate's cell (its entries
+  hard to predict. Now the hits of a block of 256 words are copied in two steps: the four integers of every
+  candidate's cell (its entries
   and its count) are written as four pairs, and the place of the pairs of a cell of more than three hits is listed;
   then the runs of the listed cells are written in those places, four pairs at a time, with the cursor and the count
-  read back from the pairs of the first step. Since 2027-01-02 the cells before a block's first run are copied one after
-  the other, so a table whose cells nearly all hold their hits pays for no second step, and the first 16 hits of a run
-  (until then 8) are written without a branch on their number. The candidates and the rank that finds a
-  word's cell are as before, no table is added, and nothing is written past the three entries the offset arrays have after their end. Every call
+  read back from the pairs of the first step. The candidates and the rank that finds a word's cell are as before, no
+  table is added, and nothing is written past the three entries the offset arrays have after their end. Every call
   returns NCBI's pairs and scan range (tests `x_scan_compact_equals_ncbi_scan_on_made_tables`, words of 1 to 4
   letters, and `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects`, against `s_blast_aa_scan_subject`;
   `tests/tblastx_cell_copy.rs` for whole searches). `LOSAT_X_STATS` prints `[X_STATS] TBXCELLCOPY calls=`. The same

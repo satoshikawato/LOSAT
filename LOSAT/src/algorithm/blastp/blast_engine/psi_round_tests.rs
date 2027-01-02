@@ -452,11 +452,7 @@ fn the_pssm_borrows_a_stored_subjects_residues() {
         aa_seq: vec![0, 1, 2, 3, 0],
         aa_len: 3,
     }];
-    let titles: [Arc<[u8]>; 1] = [Arc::from(&b"stored"[..])];
-    let listed = ShownSubjects::Listed {
-        subjects: &subjects,
-        titles: &crate::report::subject_titles::SubjectTitle::texts(&titles),
-    };
+    let listed = ShownSubjects::Listed(&subjects);
     let letters = keys.letters(listed, 0, 0).unwrap().unwrap();
     assert!(matches!(letters, Cow::Borrowed(_)));
     assert_eq!(&*letters, &[1, 2, 3]);

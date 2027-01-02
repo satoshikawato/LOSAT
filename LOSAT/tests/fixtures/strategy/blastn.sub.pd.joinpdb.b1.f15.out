@@ -24,22 +24,51 @@
           {
             "query_id": "1ABC_A",
             "query_title": "first",
-            "query_len": 150,
+            "query_len": 180,
             "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "s1",
+                    "title": "subject"
+                  }
+                ],
+                "len": 180,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 316.897,
+                    "score": 171,
+                    "evalue": 2.14552e-91,
+                    "identity": 177,
+                    "query_from": 1,
+                    "query_to": 180,
+                    "query_strand": "Plus",
+                    "hit_from": 1,
+                    "hit_to": 180,
+                    "hit_strand": "Plus",
+                    "align_len": 180,
+                    "gaps": 0,
+                    "qseq": "ATGGATATTGTTTGGTCTACCTTTTCTGCTCGTATTCAATTTGCTCAATATGTTCCGCCGAAAATTATTCGTTTTACCTGGCATAATCATCCGTCTCTGGAAGGTTGGAATGGTCGTCAATTTTATGATATTGGTGAAAATACCGGTATGTTTCGTCTGGGTTTTCCGAAATTTATTGGT",
+                    "hseq": "ATGGATATTGTTTGGTCTACCTTTTCTGCTCGTATTCAGTTTGCTCAGTATGTTCCGCCGAAAATTATTCGTTTTACCTGGCATAATCATCCGTCTCTGGAAGGTTGGAATGGTCGTCAGTTTTATGATATTGGTGAAAATACCGGTATGTTTCGTCTGGGTTTTCCGAAATTTATTGGT",
+                    "midline": "|||||||||||||||||||||||||||||||||||||| |||||||| ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||| ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
+                  }
+                ]
+              }
             ],
             "stat": {
               "hsp_len": 9,
-              "eff_space": 43992,
+              "eff_space": 53352,
               "kappa": 0.46,
               "lambda": 1.28,
               "entropy": 0.85
-            },
-            "message": "No hits found"
+            }
           },
           {
             "query_id": "1ABC_A",
             "query_title": "first",
-            "query_len": 150,
+            "query_len": 180,
             "hits": [
               {
                 "num": 1,

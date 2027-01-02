@@ -21,19 +21,49 @@
         "search": {
           "query_id": "NP_000001.1",
           "query_title": "first",
-          "query_len": 50,
+          "query_len": 60,
           "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|1",
+                  "accession": "1",
+                  "title": "sn2 subject nucleotide beta reverse"
+                }
+              ],
+              "len": 477,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 13.0826,
+                  "score": 22,
+                  "evalue": 1.97413,
+                  "identity": 5,
+                  "positive": 7,
+                  "query_from": 31,
+                  "query_to": 43,
+                  "hit_from": 358,
+                  "hit_to": 396,
+                  "hit_frame": 1,
+                  "align_len": 13,
+                  "gaps": 0,
+                  "qseq": "PSLEGWNGRQFYD",
+                  "hseq": "PSLQPLAHTVFWD",
+                  "midline": "PSL+      F+D"
+                }
+              ]
+            }
           ],
           "stat": {
             "db_num": 2,
             "db_len": 965,
-            "hsp_len": 13,
-            "eff_space": 10915,
+            "hsp_len": 14,
+            "eff_space": 13478,
             "kappa": 0.041,
             "lambda": 0.267,
             "entropy": 0.14
-          },
-          "message": "No hits found"
+          }
         }
       }
     }
@@ -60,7 +90,7 @@
         "search": {
           "query_id": "NP_000001.1",
           "query_title": "first",
-          "query_len": 50,
+          "query_len": 60,
           "hits": [
             {
               "num": 1,

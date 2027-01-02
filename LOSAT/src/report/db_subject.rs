@@ -8992,18 +8992,18 @@ pub fn joined_in_tax_report(a: &ParsedSubject, b: &ParsedSubject) -> bool {
 /// subject where another sequence holding its Seq-align id is not shown as it (`fetched`: other
 /// letters, other taxids where they are written), so the copies' names and letters are the same.
 pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
+    joined_in_reports(&earlier.alignment_id, &later.alignment_id)
+        && same_lines(&earlier.set, &later.set)
+}
+
+/// Whether two sequences have the same definition lines but for their taxids.
+pub(crate) fn same_lines(a: &DeflineSet, b: &DeflineSet) -> bool {
     let without_taxid = |defline: &BlastDefline| BlastDefline {
         taxid: None,
         ..defline.clone()
     };
-    joined_in_reports(&earlier.alignment_id, &later.alignment_id)
-        && earlier.set.deflines.len() == later.set.deflines.len()
-        && earlier
-            .set
-            .deflines
-            .iter()
-            .zip(&later.set.deflines)
-            .all(|(a, b)| without_taxid(a) == without_taxid(b))
+    a.deflines.len() == b.deflines.len()
+        && (a.deflines.iter().zip(&b.deflines)).all(|(a, b)| without_taxid(a) == without_taxid(b))
 }
 
 /// Whether two subjects of blast_formatter's hits ([`ParsedSubject::in_hit`]) are of one hit;

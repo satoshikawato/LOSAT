@@ -5631,6 +5631,30 @@ fn into_own<'s>(
     )))
 }
 
+/// The record of the sequence `ordinal` of `db` with the definition lines `set`, by the rule of
+/// [`read_own_header`]: for a search that makes no report of it (deltablast's domains).
+pub(crate) fn own_record_of_lines<'s>(
+    db: &SeqDb,
+    (read, records): (
+        &dyn Fn(u32) -> Option<&'s crate::seqid::DeflineSet>,
+        &mut OwnRecords,
+    ),
+    ordinal: u32,
+    set: &crate::seqid::DeflineSet,
+    program: &str,
+) -> Result<u32> {
+    use std::hash::BuildHasher;
+    let length = sequence_length(db, ordinal, program)?;
+    let title = set.deflines.first().and_then(|line| line.title.as_deref());
+    let key = rustc_hash::FxBuildHasher.hash_one((set.alignment_id(), title, length));
+    records.record_of(key, ordinal, |first| {
+        Ok(
+            read(first).is_some_and(|first| crate::report::db_subject::same_lines(first, set))
+                && same_sequence_letters(db, first, ordinal, program)?,
+        )
+    })
+}
+
 /// The letters of the sequence `ordinal` of `db`.
 fn sequence_length(db: &SeqDb, ordinal: u32, program: &str) -> Result<usize> {
     match db.seqtype() {

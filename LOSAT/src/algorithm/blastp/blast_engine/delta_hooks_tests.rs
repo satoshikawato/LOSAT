@@ -149,102 +149,107 @@ fn the_pssm_bioseq_query_has_the_query_blocks_letters() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:417-423
-/// `fill_oids` (`CHit::FillData`'s `SeqidToOid`) of the kept hits, in their order, in the domain
-/// databases `tests/db_search/dlz/dpig` (version 4) and `dpig5` (version 5), whose profiles'
-/// Seq-align ids are `gnl|PIG|abc`, `gnl|PIG|xyz` and `gnl|PIG|loc`: the lookup of a `PIG` or
-/// `BL_ORD_ID` id with a string tag throws `CObject_id::GetId`'s exception, which ends the run as
-/// NCBI's `CATCH_ALL` does (exit status 255; rows `db.dlz.pig.*`); an id that finds another profile
-/// is LOSAT's refusal; the first hit whose lookup fails decides, and no hit looks nothing up.
+/// The PSSM reads the columns of the hit's own profile (`DomainSide::fill_hits_data`): no id is
+/// looked up, where NCBI's `SeqidToOid` throws on `gnl|PIG|abc`, the id of the first profile of
+/// `tests/db_search/dlz/dpig`, and ends the run (rows `db.dlz.pig.*`). NCBI writes the report with
+/// a tag that its lookup takes.
 #[test]
-fn fill_oids_throws_ncbis_exception_of_the_id_in_the_hits_order() {
-    use crate::algorithm::rps_search::cdd_input::Hit;
-    use crate::cli::NativeError;
-    use crate::seqid::model::{Dbtag, ObjectId, ParsedSeqId};
-    let general = |db: &str, tag: ObjectId| {
-        ParsedSeqId::General(Dbtag {
-            db: db.as_bytes().to_vec(),
-            tag,
-        })
+fn a_domain_whose_id_the_lookup_throws_on_gives_its_columns() {
+    let rpsdb = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dlz/dpig");
+    let argv = [
+        "losat",
+        "deltablast",
+        "-query",
+        "q.faa",
+        "-db",
+        "d",
+        "-rpsdb",
+        rpsdb.to_str().unwrap(),
+    ];
+    let args = match crate::cli::try_parse_from(argv) {
+        Ok(crate::cli::Cli {
+            command: crate::cli::Commands::Deltablast(args),
+        }) => args.into_blastp_args().unwrap(),
+        Ok(other) => panic!("not deltablast: {other:?}"),
+        Err(error) => panic!("{error}"),
     };
-    let hit = |id: ParsedSeqId, oid: u32| Hit {
-        id,
-        oid,
-        e_value: 1e-5,
-        segments: Vec::new(),
-    };
-    let pig = |tag: &str| general("PIG", ObjectId::Str(tag.as_bytes().to_vec()));
-    let ordinal = |oid: i32| general("BL_ORD_ID", ObjectId::Id(oid));
-    let get_id = NativeError::exception(&crate::ncbi_exception::NcbiException::new(
-        crate::seqdb::isam::OBJECT_ID_GET_ID,
-        "CObject_id::GetId(): Invalid choice selection: NCBI-General::Object-id.str",
-    ));
-    let refusal = "a domain database in which the Seq-align id of a profile finds another profile \
-                   or none is not supported by LOSAT's DELTABLAST";
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dlz");
-    for name in ["dpig", "dpig5"] {
-        let seqdb = crate::seqdb::SeqDb::open(
-            dir.join(name).to_str().unwrap(),
-            crate::seqdb::SeqType::Protein,
-        )
+    let resolved = args.resolve().unwrap();
+    let delta = resolved.delta.as_deref().expect("deltablast's run");
+    delta.set_settings(Default::default(), false);
+    delta
+        .open_domain_side(&mut std::io::sink(), None, None)
         .unwrap();
-        let fill = |hits: Vec<Hit>| super::fill_oids(&seqdb, &hits);
-        let thrown = |hits: Vec<Hit>| {
-            let error = fill(hits).unwrap_err();
-            let native = NativeError::caught(&error)
-                .unwrap_or_else(|| panic!("{name}: {error:#}"))
-                .into_owned();
-            (native.exit, native.message)
-        };
-        let ncbi = (255, get_id.message.clone());
-        assert_eq!(thrown(vec![hit(pig("abc"), 0)]), ncbi, "{name}");
-        let bl_ord_id = general("BL_ORD_ID", ObjectId::Str(b"abc".to_vec()));
-        assert_eq!(thrown(vec![hit(bl_ord_id, 0)]), ncbi, "{name}");
-        // A hit whose id finds its own profile, then one whose lookup throws.
-        assert_eq!(
-            thrown(vec![hit(ordinal(0), 0), hit(pig("xyz"), 1)]),
-            ncbi,
-            "{name}"
-        );
-        // The first failing hit decides: a refusal before a throw, a throw before a refusal.
-        let error = fill(vec![hit(ordinal(2), 0), hit(pig("xyz"), 1)]).unwrap_err();
-        assert!(NativeError::caught(&error).is_none(), "{name}: {error:#}");
-        assert_eq!(error.to_string(), refusal, "{name}");
-        assert_eq!(
-            thrown(vec![hit(pig("loc"), 2), hit(ordinal(2), 0)]),
-            ncbi,
-            "{name}"
-        );
-        // Ids that find their own profiles, one of them for two adjacent hits (one lookup) and a
-        // third hit after another profile's (looked up again); no hit at all.
-        fill(vec![
-            hit(ordinal(1), 1),
-            hit(ordinal(1), 1),
-            hit(ordinal(0), 0),
-            hit(ordinal(1), 1),
-        ])
+    let side = delta.opened_side().expect("the domain database");
+    let domain = super::Domain::read(
+        side.database().seqdb(),
+        0,
+        (&Default::default(), &mut Default::default()),
+    )
+    .unwrap();
+    let hit = crate::algorithm::rps_search::cdd_input::hit_of_segments(
+        domain.id,
+        (domain.oid, domain.record),
+        1e-5,
+        [(0, 0, 5)],
+    );
+    side.fill_hits_data(&[hit], &mut std::io::sink(), None)
         .unwrap();
-        fill(Vec::new()).unwrap();
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:168-219
+/// A domain is a profile with its copies (`Domain::record`), not a Seq-id: over
+/// `tests/db_search/ids/pweak_v5` (7 `gb|FFF00043|`, 8 `gb|FFF00043.1|`, other letters) and a second
+/// database of the same records after it, a copy has the record of the one read before it, and a
+/// sequence whose id matches has its own.
+#[test]
+fn a_domain_is_a_profile_with_its_copies() {
+    use crate::seqdb::{SeqDb, SeqType};
+    let ids = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids");
+    let copy = std::env::temp_dir().join(format!("losat_domain_copies_{}", std::process::id()));
+    std::fs::create_dir_all(&copy).unwrap();
+    for file in std::fs::read_dir(&ids).unwrap() {
+        let file = file.unwrap();
+        if file.file_name().to_string_lossy().starts_with("pweak_v5.") {
+            std::fs::copy(file.path(), copy.join(file.file_name())).unwrap();
+        }
     }
+    let base = ids.join("pweak_v5");
+    let one = SeqDb::open(base.to_str().unwrap(), SeqType::Protein).unwrap();
+    let names = format!("{} {}", base.display(), copy.join("pweak_v5").display());
+    let db = SeqDb::open(&names, SeqType::Protein).unwrap();
+    let second = one.num_oids();
+    let mut domains = std::collections::BTreeMap::new();
+    let mut records = Default::default();
+    for (ordinal, record) in [
+        (second + 7, second + 7),
+        (7, second + 7),
+        (8, 8),
+        (second + 8, 8),
+        (4, 4),
+    ] {
+        let domain = super::Domain::read(&db, ordinal, (&domains, &mut records)).unwrap();
+        assert_eq!((domain.oid, domain.record), (ordinal, record));
+        domains.insert(ordinal, domain);
+    }
+    std::fs::remove_dir_all(&copy).unwrap();
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqinfosrc_aux.cpp:51-69
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:417-423
-/// `domain_profile` maps the ordinal id that names a domain search's hit list
+/// `Domain::read` maps the ordinal id that names a domain search's hit list
 /// (`rps_search::volumes::report_ordinal_ids`) back to its OID, whose header gives the Seq-align id
-/// and whose lookup and columns the PSSM input reads, over aliases of `tests/db_search/dlz/dmx2`
+/// and whose columns the PSSM input reads, over aliases of `tests/db_search/dlz/dmx2`
 /// (`lcl|one`, `gnl|PIG|abc`, `lcl|two`) and `dtie` (`gnl|PIG|abc`, `lcl|tin`, `gnl|PIG|xyz`) whose
 /// ranges leave profiles out (rows `db.dlz.dlr.*`): an included profile's ordinal id is its rank,
 /// a left-out one's is past the included ones (`SeqDb::outside_ordinal`); read as an OID, either
-/// names another profile. The left-out `gnl|PIG|abc`'s lookup then throws NCBI's exception (exit
-/// status 255), and an included profile's id finds its own OID.
+/// names another profile.
 #[test]
-fn domain_profile_maps_the_lists_ordinal_ids_to_their_oids() {
-    use crate::algorithm::rps_search::cdd_input::Hit;
-    use crate::cli::NativeError;
+fn a_domain_maps_the_lists_ordinal_ids_to_their_oids() {
     use crate::seqdb::{SeqDb, SeqType};
     use crate::seqid::model::{Dbtag, ObjectId, ParsedSeqId};
     fn profile(seqdb: &SeqDb, ordinal: u32) -> (u32, ParsedSeqId) {
-        super::domain_profile(seqdb, ordinal).unwrap()
+        let read = (&Default::default(), &mut Default::default());
+        let domain = super::Domain::read(seqdb, ordinal, read).unwrap();
+        (domain.oid, domain.id)
     }
     let local = |tag: &str| ParsedSeqId::Local(ObjectId::Str(tag.as_bytes().to_vec()));
     let pig = |tag: &str| {
@@ -252,12 +257,6 @@ fn domain_profile_maps_the_lists_ordinal_ids_to_their_oids() {
             db: b"PIG".to_vec(),
             tag: ObjectId::Str(tag.as_bytes().to_vec()),
         })
-    };
-    let hit = |id: ParsedSeqId, oid: u32| Hit {
-        id,
-        oid,
-        e_value: 1e-5,
-        segments: Vec::new(),
     };
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dlz");
     let open =
@@ -267,13 +266,6 @@ fn domain_profile_maps_the_lists_ordinal_ids_to_their_oids() {
     assert_eq!(seqdb.outside_ordinal(1), Some(2));
     assert_eq!(profile(&seqdb, 0), (2, local("two")));
     assert_eq!(profile(&seqdb, 2), (1, pig("abc")));
-    let error = super::fill_oids(&seqdb, &[hit(pig("abc"), 1)]).unwrap_err();
-    assert_eq!(
-        NativeError::caught(&error).map(|native| native.exit),
-        Some(255),
-        "{error:#}"
-    );
-    super::fill_oids(&seqdb, &[hit(local("two"), 2)]).unwrap();
     // dtie_r (FIRST_OID 2, LAST_OID 2): OID 1 is included, the one OID of NCBI's list, whose bits
     // the range clears outside it (seqdboidlist.cpp: the volume's filter is ANDed with the
     // range); OIDs 0 and 2 are named past it, 1 + 0 and 1 + 2.

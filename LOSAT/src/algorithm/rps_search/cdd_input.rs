@@ -15,11 +15,10 @@
 //! NCBI reference (598d8ae6): c++/include/util/range.hpp:105-381
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
 
 use crate::core::psi::{CdCell, CdColumn, PsiCdMsa};
 use crate::seqdb::rps::{CdProfileFiles, RpsOpenError};
-use crate::seqid::defline_set::{compare, compare_ordered, match_keys, Sic};
+use crate::seqid::defline_set::compare_ordered;
 use crate::seqid::model::ParsedSeqId;
 
 /// A `CRange<int>` as `CCddInputData` uses it: `from` and the closed end `to` (`GetTo`).
@@ -73,6 +72,9 @@ pub(crate) struct Hit {
     pub(crate) id: ParsedSeqId,
     /// The domain's OID in the domain database, whose files hold its columns.
     pub(crate) oid: u32,
+    /// The domain: the same number for the copies of one profile alone
+    /// (`common::database::OwnRecords`).
+    pub(crate) record: u32,
     pub(crate) e_value: f64,
     pub(crate) segments: Vec<Segment>,
 }
@@ -80,14 +82,6 @@ pub(crate) struct Hit {
 /// What LOSAT does not run as NCBI does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CddRefusal {
-    /// Two domain hits whose ids are patent ids with one sequence number of two patents:
-    /// `CSeq_id::CompareOrdered`, and so NCBI's sort of the hits, orders them by their addresses
-    /// in memory (`compare_ordered`'s `None`).
-    PatentOrder(String, String),
-    /// Two domain hits whose ids `CSeq_id::Match` finds to be one domain while `CompareOrdered`
-    /// sorts them apart, or the reverse: NCBI's sort of the hits is then not by a strict order,
-    /// and its result is its C++ library's.
-    IdOrder(String, String),
     /// A hit segment of negative length or start: NCBI writes outside its alignment.
     Range(String),
 }
@@ -96,12 +90,6 @@ impl CddRefusal {
     /// The text after `... is not supported by LOSAT's DELTABLAST`'s subject.
     pub(crate) fn message(&self) -> String {
         match self {
-            CddRefusal::PatentOrder(a, b) => format!(
-                "a query whose domain hits {a} and {b} have patent ids with one sequence number of two patents (NCBI BLAST+ orders such ids by their addresses in memory) is not supported by LOSAT's DELTABLAST"
-            ),
-            CddRefusal::IdOrder(a, b) => format!(
-                "a query whose domain hits {a} and {b} have ids that NCBI BLAST+ finds to be one domain but sorts as two, or sorts as one but finds to be two, is not supported by LOSAT's DELTABLAST"
-            ),
             CddRefusal::Range(id) => format!(
                 "a query whose domain hit {id} has a segment of negative length or start (NCBI BLAST+ writes outside its alignment) is not supported by LOSAT's DELTABLAST"
             ),
@@ -114,13 +102,14 @@ impl CddRefusal {
 /// are dropped), each `len` columns from `query_start` and `subject_start` (0-based).
 pub(crate) fn hit_of_segments(
     id: ParsedSeqId,
-    oid: u32,
+    (oid, record): (u32, u32),
     e_value: f64,
     aligned: impl IntoIterator<Item = (i32, i32, i32)>,
 ) -> Hit {
     Hit {
         id,
         oid,
+        record,
         e_value,
         segments: aligned
             .into_iter()
@@ -315,97 +304,24 @@ fn id_label(id: &ParsedSeqId) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-// NCBI reference (598d8ae6): c++/include/algo/blast/api/cdd_pssm_input.hpp:393-404
-// NCBI reference (598d8ae6): c++/include/objects/seqloc/Seq_id.hpp:1067-1070
-// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:392-482
-// NCBI reference (598d8ae6): c++/src/objects/seqloc/Patent_seq_id.cpp:60-67
-/// Refuses the hits, sorted by `compare_ordered` and E-value, whose order NCBI's sort leaves to
-/// its C++ library. `compare_hits_by_seqid_eval` orders two hits by their E-values where their
-/// ids match (`CSeq_id::Match`: `compare`'s `Yes`) and by `CSeq_id::CompareOrdered` where they do
-/// not: that is LOSAT's order only when the ids of each run of hits that `compare_ordered` finds
-/// equal match one another and no id matches one of another run. Otherwise the comparison is not
-/// a strict order and NCBI's result is its sort's; for two patent ids with one sequence number of
-/// two patents (`compare_ordered`'s `None`, which the sort takes as equal, so that they fall in
-/// one run) it is the order of the hits' ids in memory. A run's pairs are each compared; the
-/// pairs of two runs only where their ids share a key (`match_keys`, a necessary condition of a
-/// match).
-fn refuse_mixed_ids(hits: &[Hit]) -> Result<(), CddRefusal> {
-    let mut run_of = Vec::with_capacity(hits.len());
-    let mut start = 0;
-    for (at, hit) in hits.iter().enumerate() {
-        if at > 0
-            && compare_ordered(&hits[at - 1].id, &hit.id).is_some_and(|o| o != Ordering::Equal)
-        {
-            start = at;
-        }
-        for earlier in &hits[start..at] {
-            let labels = || (id_label(&earlier.id), id_label(&hit.id));
-            match compare_ordered(&earlier.id, &hit.id) {
-                None => {
-                    let (a, b) = labels();
-                    return Err(CddRefusal::PatentOrder(a, b));
-                }
-                Some(_) if compare(&earlier.id, &hit.id) != Sic::Yes => {
-                    let (a, b) = labels();
-                    return Err(CddRefusal::IdOrder(a, b));
-                }
-                Some(_) => {}
-            }
-        }
-        run_of.push(start);
-    }
-    let mut buckets: HashMap<u64, Vec<usize>> = HashMap::new();
-    let mut keys = Vec::new();
-    for (at, hit) in hits.iter().enumerate() {
-        keys.clear();
-        match_keys(&hit.id, &mut keys);
-        keys.sort_unstable();
-        keys.dedup();
-        for &key in &keys {
-            buckets.entry(key).or_default().push(at);
-        }
-    }
-    // The first such pair in the hits' order, whatever the order of the buckets.
-    let mut first: Option<(usize, usize)> = None;
-    for members in buckets.values() {
-        for (i, &a) in members.iter().enumerate() {
-            for &b in &members[i + 1..] {
-                if run_of[a] != run_of[b] && compare(&hits[a].id, &hits[b].id) == Sic::Yes {
-                    first = Some(first.map_or((a, b), |pair| pair.min((a, b))));
-                }
-            }
-        }
-    }
-    match first {
-        Some((a, b)) => Err(CddRefusal::IdOrder(
-            id_label(&hits[a].id),
-            id_label(&hits[b].id),
-        )),
-        None => Ok(()),
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:168-219
-/// `x_RemoveMultipleCdHits`: the hits sorted by domain (`CSeq_id::CompareOrdered`) and E-value,
-/// and each trimmed by the kept hits of its domain (`CSeq_id::Match`) so that no query range of a
-/// domain is counted twice; a hit left empty is dropped. Hits whose order NCBI leaves to its C++
-/// library are refused (`refuse_mixed_ids`).
-pub(crate) fn remove_multiple_cd_hits(mut hits: Vec<Hit>) -> Result<Vec<Hit>, CddRefusal> {
-    if hits.len() < 2 {
-        return Ok(hits);
-    }
-    // `compare_hits_by_seqid_eval`: the domain's id, then the E-value. Rust's stable sort keeps hits
+/// `x_RemoveMultipleCdHits`: the hits sorted by domain and E-value, and each trimmed by the kept
+/// hits of its domain so that no query range of a domain is counted twice; a hit left empty is
+/// dropped. A domain is a profile, with its copies (`Hit::record`); NCBI's is a Seq-id
+/// (`CSeq_id::Match`), so that it trims two profiles of one id as one domain.
+pub(crate) fn remove_multiple_cd_hits(mut hits: Vec<Hit>) -> Vec<Hit> {
+    // `compare_hits_by_seqid_eval`: the domain's id (`CSeq_id::CompareOrdered`), then the E-value;
+    // two domains of one id, or of patent ids that NCBI orders by their addresses in memory
+    // (`compare_ordered`'s `None`), by their records. Rust's stable sort keeps hits
     // of one domain with one E-value in the order of the domain search's results; NCBI's sort
     // leaves them in the order its C++ library's sort gives, which can trim a hit of the domain
     // differently (PD-LOSAT-NCBI-DEFECTS, approved difference of version 1.128; Owner, 2026-11-24).
-    // Two ids that `compare_ordered` leaves to addresses (`None`) sort as equal, so that the order
-    // stays total, and `refuse_mixed_ids` refuses them.
     hits.sort_by(|a, b| {
         compare_ordered(&a.id, &b.id)
             .unwrap_or(Ordering::Equal)
+            .then(a.record.cmp(&b.record))
             .then_with(|| a.e_value.partial_cmp(&b.e_value).unwrap_or(Ordering::Equal))
     });
-    refuse_mixed_ids(&hits)?;
     let mut kept: Vec<Hit> = Vec::with_capacity(hits.len());
     let mut hits = hits.into_iter();
     kept.extend(hits.next());
@@ -413,7 +329,7 @@ pub(crate) fn remove_multiple_cd_hits(mut hits: Vec<Hit>) -> Result<Vec<Hit>, Cd
         // Each kept hit of the same domain, the last first.
         let mut emptied = false;
         for earlier in kept.iter().rev() {
-            if compare(&hit.id, &earlier.id) != Sic::Yes {
+            if hit.record != earlier.record {
                 break;
             }
             // The kept hit cut to this hit's subject ranges, with its own query ranges.
@@ -429,7 +345,7 @@ pub(crate) fn remove_multiple_cd_hits(mut hits: Vec<Hit>) -> Result<Vec<Hit>, Cd
             kept.push(hit);
         }
     }
-    Ok(kept)
+    kept
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:222-272

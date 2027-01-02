@@ -89,7 +89,8 @@ tried. A run needs memory beside the letters, and the module has 4 GiB for both.
 of 600 nucleotides (for TBLASTN their translation, 200 amino acids), a run of BLASTN and its archive completes for a
 subject of up to 1.9 billion letters, TBLASTX for 1.4 billion and TBLASTN for 1.3 billion (Node, 2027-01-02), in the
 serial module and in the threaded one on 4 threads. In the serial module 1.91, 1.5 and 1.4 billion letters stop them. In
-the threaded one the three runs take 4,038 to 4,086 of the 4,096 MiB: a longer query or more threads leave less room. A
+the threaded one the three runs take 4,038 to 4,086 of the 4,096 MiB: a longer query or more threads leave less room. On 8
+threads the three complete too; on 16 and on 32 BLASTN stops at 1.9 billion letters, and TBLASTX and TBLASTN complete. A
 run that gets no more memory ends in a trap (§4), and the instance is lost.
 
 The bytes of an input must be the same at every read of a call: the module may read parts of the text more than once. A

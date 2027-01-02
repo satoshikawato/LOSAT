@@ -28,11 +28,11 @@
 // saved the read, if the store had room for all that went since (as Linux decides from its refault distance,
 // mm/workingset.c). The store takes that memory, up to STORE_BYTES, where such reads take a larger share of the threads'
 // time than it is of WORTH_BYTES. All such reads count together, also those that would have needed more memory than the one
-// that asks for it. So a search that reads a database for each batch of its queries keeps it all where it fits and the
-// batches are short, and one that computes for long between its reads, or reads the database once, keeps what it kept at
-// its start. A frame's memory is taken when it is first written, and goes when the workers of the ended run next collect
-// their garbage. The array of a Blob's read is given back as soon as its bytes are copied (input-source.ts `giveBack`):
-// left to the collector, the arrays of 16 threads took 5 GB in Firefox.
+// that asks for it. So a search that reads a database for each batch of its queries keeps most or all of it where it fits
+// and the batches are short, and one that computes for long between its reads, or reads the database once, keeps what it
+// kept at its start. A frame's memory is taken when it is first written, and goes when the workers of the ended run next
+// collect their garbage. The array of a Blob's read is given back as soon as its bytes are copied (input-source.ts
+// `giveBack`): left to the collector, the arrays of 16 threads took 5 GB in Firefox.
 //
 // The module uses only syntax that Node can run by stripping its types (tests/support/kept-store-worker.ts).
 
@@ -49,10 +49,11 @@ export const STORE_BYTES = 1024 * 1024 * 1024;
  */
 export const AHEAD_BYTES = 2 * 1024 * 1024;
 /**
- * What all of the threads' time is worth in memory (`grow`): a database of 250 MiB is kept where reading it again takes 3 %
- * of the time. It is more than a browser takes, as the reads that are saved take memory too: one thread that searches
- * Swiss-Prot with 250 proteins takes 2.2 GiB in Chromium when it reads the database again for each batch, and 1.7 GiB when it
- * keeps it.
+ * What all of the threads' time is worth in memory (`grow`), a choice: with one thread, which begins with 8 MiB, a database
+ * of 250 MiB is kept where reading it again takes 3 % of the time. It is more than a browser takes, as each read of a Blob
+ * takes about 6 KiB of Chromium's own process, which it does not give back during the search: one thread that searches
+ * Swiss-Prot with 250 proteins takes 2.2 GiB there with 76,000 reads, and 1.7 GiB with the 15,000 that are left when it
+ * keeps what it read.
  */
 const WORTH_BYTES = 8 * 1024 * 1024 * 1024;
 /** The longest wait before a thread looks again (thread-host.ts). */

@@ -307,8 +307,9 @@ pub(super) struct RpsSearched {
     pub(super) volumes: usize,
     /// The HSPs of each query's profiles that left the hit lists past the formatter's cut
     /// (`report_ordinal_ids`: RPSBLAST's whose definition lines the alias files all remove, over
-    /// several volumes, and in DELTABLAST's domain search those out of the OID range too): outfmt 7's count and the
-    /// prefetch's limit count them (`report_prep::report_values`). Empty where none left.
+    /// several volumes, and in DELTABLAST's domain search those out of the OID range too): outfmt
+    /// 7's count and the prefetch's limit count them (`report_prep::report_values`). Empty where
+    /// none left.
     pub(super) unlisted: Vec<usize>,
 }
 

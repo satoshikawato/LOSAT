@@ -817,8 +817,8 @@ fn a_profile_of_the_reported_seq_id_past_the_cut_is_reported() {
         None
     );
     assert_eq!(oids(&joined), [1, 1, 0]);
-    // A program that shows every hit as its own sequence counts the copy so too, and keeps it
-    // as itself.
+    // A program that shows every hit as its own sequence keeps the copy out of the range as
+    // itself, on either side of the cut.
     let mut joined = vec![Some(hit_list(&[twin, copy, other]))];
     assert_eq!(
         report_ordinal_ids(db, &mut joined, 1, PROGRAM, true, true).unwrap(),
@@ -872,8 +872,8 @@ fn a_profile_of_the_reported_seq_id_past_the_cut_is_reported() {
             )),
             "{copy_dir}: {error}"
         );
-        // A program that shows every hit as its own sequence counts the two as two subjects. The
-        // second, past the cut, keeps its list for the archive.
+        // A program that shows every hit as its own sequence keeps the second as itself: its
+        // list is there for the archive (how the cut counts the two: the test below).
         let mut two = vec![Some(hit_list(&[twin, copy, other]))];
         assert_eq!(
             report_ordinal_ids(db, &mut two, 1, PROGRAM, true, true).unwrap(),
@@ -883,6 +883,82 @@ fn a_profile_of_the_reported_seq_id_past_the_cut_is_reported() {
         let outside = db.outside_ordinal(copy).unwrap();
         assert_eq!(oids(&two), [1, outside, 0], "{copy_dir}");
     }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// PD-LOSAT-NCBI-DEFECTS #2709, section 11, and #2788: in a program that shows every hit as its
+// own sequence, following profiles of one Seq-id count as one subject for the cut only where they
+// are copies of one record (`formatter_kept`, `are_copies`). The cut decides there about a profile
+// of bare volumes whose definition lines the alias files remove: `-db "rps_mini3v.00
+// rps_mini3v.01 mb"`, where `mb` is a second rps_mini3v.01 (gnl|CDD|102) under `MEMB_BIT 1`, which
+// no line of it has. With the cut at 1, after the first gnl|CDD|102, it is past the cut with other
+// letters (its list leaves, its HSP counted) and reported as a copy (LOSAT's refusal).
+#[test]
+fn the_cut_counts_following_profiles_of_one_seq_id_as_one_where_they_are_copies() {
+    let (dir, _) = rps_database("rps_mini3v", &[], "cutcopies");
+    std::fs::create_dir_all(dir.join("dup")).unwrap();
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        if name.starts_with("rps_mini3v.01.") {
+            std::fs::copy(dir.join(&name), dir.join("dup").join(&name)).unwrap();
+        }
+    }
+    std::fs::write(
+        dir.join("dup/mb.pal"),
+        "TITLE t\nDBLIST rps_mini3v.01\nMEMB_BIT 1\n",
+    )
+    .unwrap();
+    let list_of = |oid: u32| BlastpHspList {
+        oid,
+        query_index: 0,
+        hsps: vec![hsp(1, 10, (1, 9), (1, 9))],
+        best_evalue: 0.0,
+    };
+    // The OIDs: rps_mini3v.00, rps_mini3v.01 and the profile of `mb`.
+    let (other, twin, bare) = (0, 1, 2);
+    let report = || {
+        let names = ["rps_mini3v.00", "rps_mini3v.01", "dup/mb"];
+        let database = BlastxDatabase::open(
+            &names
+                .map(|name| dir.join(name).display().to_string())
+                .join(" "),
+            &crate::blastinput::ncbi_environment::ApplicationSettings::default(),
+        )
+        .unwrap();
+        let db = database.x_seqdb();
+        assert_eq!(
+            [other, twin, bare].map(|oid| db.erases_a_line_of_oid(oid).unwrap()),
+            [false, false, true]
+        );
+        let mut lists = vec![Some(BlastpHitList {
+            hsplist_count: 3,
+            hsplist_max: 3,
+            worst_evalue: 0.0,
+            low_score: 0,
+            heapified: false,
+            hsplist_array: vec![list_of(twin), list_of(bare), list_of(other)],
+            hsplist_current: 0,
+            num_hits: 0,
+        })];
+        report_ordinal_ids(db, &mut lists, 1, PROGRAM, true, true).map(|unlisted| {
+            let list = lists[0].as_ref().unwrap();
+            let oids = list.hsplist_array.iter().map(|list| db.oid(list.oid).get());
+            (unlisted.map(|left| left.hsps), oids.collect::<Vec<_>>())
+        })
+    };
+    let error = report().unwrap_err().to_string();
+    assert!(
+        error.contains(&format!(
+            "a hit of the profile of OID {bare} whose definition lines"
+        )),
+        "{error}"
+    );
+    let letters = dir.join("dup/rps_mini3v.01.psq");
+    let mut bytes = std::fs::read(&letters).unwrap();
+    assert_ne!(bytes[1], 0x0a);
+    bytes[1] = 0x0a;
+    std::fs::write(&letters, bytes).unwrap();
+    assert_eq!(report().unwrap(), (Some(vec![1]), vec![twin, other]));
     let _ = std::fs::remove_dir_all(dir);
 }
 

@@ -642,8 +642,8 @@ impl DbUse {
 
     /// The use of a search whose reports write each hit with the record of its own sequence, read
     /// by ordinal id (`algorithm::common::database::read_own_header`: `blastn`, `blastp`, `blastx`,
-    /// `rpsblast`, `rpstblastn` and `tblastx`, PD-LOSAT-NCBI-DEFECTS fragments 2579, 2700, 2707 and
-    /// 2709): [`DbUse::SEQUENCES`], with a report that reaches the subjects until its options say
+    /// `rpsblast`, `rpstblastn` and `tblastx`, PD-LOSAT-NCBI-DEFECTS fragments 2579, 2700, 2707,
+    /// 2709 and 2788): [`DbUse::SEQUENCES`], with a report that reaches the subjects until its options say
     /// otherwise. It looks up the ids of its id lists alone, noted with the list
     /// ([`DbUse::note_list`]).
     const OWN_RECORDS: Self = Self {

@@ -1471,9 +1471,9 @@ fn blocks_after_a_failed_write_end_the_run_as_that_write() {
 
 /// A run that both searches refuse, after a failed write of its blocks: the search of all queries
 /// refuses a title of punctuation before its first request; the blocks have written the request of
-/// the query before by then. What they wrote stays before the error (decision X-98-1), here the
-/// strategy file up to its limit and the posts of its failed `Close`, each once, or without the limit
-/// the one request and no post; the error and the exit status are those of the search of all queries.
+/// each batch by then. What they wrote stays before the error (decision X-98-1), here the strategy
+/// file up to its limit and the posts of its failed `Close`, each once, or without the limit the two
+/// requests and no post; the error and the exit status are those of the search of all queries.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_run_that_both_searches_refuse_keeps_the_posts_of_its_failed_write() {

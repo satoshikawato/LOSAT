@@ -20,8 +20,8 @@ use crate::algorithm::rps_search::engine::{
 use crate::algorithm::rps_search::scoring::RpsScoring;
 use crate::algorithm::rps_search::unit_scoring::{QueryBlocks, UnitScoring};
 use crate::algorithm::rps_search::volumes::{
-    mask_unsupported_letters, merge_volume, report_ordinal_ids, shift_ordinal_ids, ProfileLetters,
-    RpsUnits, RpsVolumeError, RpsVolumeSet, RpsVolumeSetup,
+    are_copies_by_oid, mask_unsupported_letters, merge_volume, report_ordinal_ids,
+    shift_ordinal_ids, ProfileLetters, RpsUnits, RpsVolumeError, RpsVolumeSet, RpsVolumeSetup,
 };
 use crate::algorithm::tblastx::lookup::{
     prepare_blosum62_lookup_query_for_word_size, prepare_matrix_lookup_query_for_word_size,
@@ -731,7 +731,9 @@ pub(super) fn rps_search(
             }
         } else {
             // Merged into the running lists at once: no later volume's lists are held.
-            if let Some(query) = merge_volume(hit_lists, lists) {
+            let bare = units.searches_volumes_bare();
+            let copies = |a, b| are_copies_by_oid(db, bare, a, b);
+            if let Some(query) = merge_volume(hit_lists, lists, &copies) {
                 let batch = run
                     .batches
                     .iter()

@@ -2232,7 +2232,8 @@ most 9 in BLOSUM62).
   `db.rpstbn.rej.mat.*`). The rows `db.vmat.rps.*` and `db.vmat.rpstbn.*` (line RL4 item
   rps-volumes-of-different-matrices, frozen 2027-01-01 and 02) put these files in place of one or two of `rps_mini3v`'s `.aux`
   files (cell `rps-gz:rps_mini3v!NN.aux=FILE`), so that its volumes have different matrices or gap costs; with `@mat2v`
-  they search its first two volumes (`mat2v.pal`, below). `rps_mini_cols.wcounts.gz` is `rps_mini.freq` with each column of zeros filled
+  they search its first two volumes (`mat2v.pal`, below), and the rows `*.copies.*` (item rps-merge-same-id-volumes, frozen
+  2027-01-02) add a copy of its first volume that keeps BLOSUM62 (`+dup/rps_mini3v.00`). `rps_mini_cols.wcounts.gz` is `rps_mini.freq` with each column of zeros filled
   with the counts of the nearest later column that has some, or of the last one before it (deltablast refuses a column
   of zeros; each profile's end row stays) (rows `db.dl.mat.*.sh.*`). `empty.aux` is an empty
   file (0 bytes), put in place of `rps_mini.aux` for NCBI's engine error of a `.aux` without a matrix name (row

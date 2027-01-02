@@ -863,11 +863,9 @@ fn a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_
             "-parse_deflines",
         ];
         assert_formats_as_alone_with(&argv, &web, true);
-        if shows_own_records(program) {
-            let own = fasta_own_records(&[&query]);
-            let argv = [&argv[..], &["-evalue", "1e-10"]].concat();
-            assert_rows_show_their_records(&argv, &own, &[]);
-        }
+        let own = fasta_own_records(&[&query]);
+        let argv = [&argv[..], &["-evalue", "1e-10"]].concat();
+        assert_rows_show_their_records(&argv, &own, &[]);
     }
     let query = format!("{FIXTURES}/self_p_title.faa");
     let database = format!("{FIXTURES}/self_p");

@@ -8431,7 +8431,6 @@ impl<'a> NcbiTable<'a> {
     /// The names (`sseqid`) of the database sequences whose HSPs are in the table's row `shown`:
     /// the bit scores of NCBI's `-outfmt 6` for them add up to the row's Total Score.
     fn sequences(&self, shown: &str) -> &'static [&'static str] {
-        let (kind, _) = self.name.split_once('.').unwrap();
         if self.own_records() {
             return match shown {
                 "DDD00004" => &["gb|DDD00004|"],
@@ -8447,46 +8446,14 @@ impl<'a> NcbiTable<'a> {
                 _ => panic!("{}: {shown}", self.name),
             };
         }
-        match (kind, shown) {
-            ("joined", "AF000040.1") => &["gb|AF000040.1|", "gb|AF000040|"],
-            ("joined", "DDD00004") => &["gb|DDD00004|", "gb|DDD00004.1|"],
-            ("m2", "JHT00001") => &["gb|JHT00001.1|", "gb|JHT00001|"],
-            ("m2" | "kb12i", "JHT00002.1") => &["gb|JHT00002.1|"],
-            ("kb12i", "1ABC" | "1ABC_A") => &["Unknown", "pdb|1ABC|A"],
-            // The second record's Seq-align id is gb|JHT00001|, which matches the ids of both
-            // others, whose versions differ; NCBI's lookup of it finds the first record.
-            ("so", "JHT00001.1") => &["gb|JHT00001.1|"; 2],
-            ("hs" | "hs3", "JHT00001.1") => &["gb|JHT00001.1|", "gb|JHT00001.1|", "gb|JHT00001.2|"],
+        match (self.name, shown) {
+            ("joined.psiblast", "DDD00004") => &["gb|DDD00004|", "gb|DDD00004.1|"],
             _ => panic!("{}: {shown}", self.name),
         }
     }
 
-    /// For three hits whose ids match in a chain, searched with `-sorthsps 3` or `4` (`hs3-3`,
-    /// `hs3-4`): the first row, from 0, that holds an HSP of each, in the search's order gb|JHT00001.1|,
-    /// gb|JHT00001| (which NCBI's lookup names as the first) and gb|JHT00001.2|. The scores and
-    /// ranges of the HSPs in NCBI's report, whose alignments are in the table's order, say which
-    /// HSP is in which row.
-    fn first_rows(&self) -> Option<[usize; 3]> {
-        if self.own_records() {
-            return None;
-        }
-        match self.name.split_once('.').unwrap() {
-            ("hs3-3", _) => Some([1, 1, 0]),
-            ("hs3-4", _) => Some([0, 1, 1]),
-            _ => None,
-        }
-    }
-
-    /// The names of the sequences of each query's rows, each with its row's cells: in the order of
-    /// the hits for those of `first_rows`, else by the rows.
+    /// The names of the sequences of each query's rows, each with its row's cells.
     fn expected(&self) -> Vec<(usize, &'static str, Vec<String>)> {
-        if let Some(rows) = self.first_rows() {
-            assert_eq!(self.queries.len(), 1, "{}", self.name);
-            let names = ["gb|JHT00001.1|", "gb|JHT00001.1|", "gb|JHT00001.2|"];
-            return (names.into_iter().zip(rows))
-                .map(|(name, row)| (0, name, self.queries[0][row].1.clone()))
-                .collect();
-        }
         let mut expected = Vec::new();
         for (q_idx, rows) in self.queries.iter().enumerate() {
             for (shown, cells) in rows {
@@ -8496,39 +8463,22 @@ impl<'a> NcbiTable<'a> {
         }
         expected
     }
-
-    /// Words of the refusal of the search's own `-outfmt 0`, if LOSAT refuses it.
-    fn refusal(&self) -> Option<&'static str> {
-        if self.own_records() {
-            return None;
-        }
-        match self.name.split_once('.').unwrap().0 {
-            // Copies of one record, or neighbours that the sort makes: one hit, as NCBI shows it.
-            "so" | "m2" | "hs" => None,
-            "kb12i" => Some("puts it next to database sequence"),
-            _ => Some("have Seq-align ids that NCBI BLAST+ takes for one sequence"),
-        }
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1096-1104
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1546
 /// The rows of the description table (`Inputs::subject_rows`) of database sequences whose
-/// Seq-align ids NCBI BLAST+ takes for one sequence and that follow each other in the table's
-/// order, which are one row of NCBI's table: each has that row's cells, those of NCBI BLAST+
-/// 2.17.0, whether or not the sequences are copies of one record. The pairs, by the search's
-/// order (`joined`, `so`), by `-sorthits 2` (`m2`), and with an id that NCBI finds no Bioseq for
-/// (`kb12i`); three ids of which the first and the third do not match (`hs3`), also joined by
-/// `-sorthsps 2` (`hs`), and with their HSPs in two rows by `-sorthsps 3` and `4` (`hs3-3`,
-/// `hs3-4`), where a sequence that has HSPs in both has the values
-/// of the first. The call is not refused, whatever tables it writes, and writes what a call that
-/// does not ask writes; the
-/// batches, which write outfmt 6, have the same rows (those of `kb12i` are refused by that format,
-/// asked or not). A call whose own format is 0, which writes the names and the letters of the
-/// sequences, writes NCBI's table where they are copies or the sort makes them neighbours; it is
-/// refused as without the rows where they follow each other in the search's order and are not
-/// copies, and where the sort joins an id that NCBI finds no Bioseq for. BLASTN, BLASTP, BLASTX,
-/// TBLASTN and TBLASTX have a row for each of the sequences, its own, and refuse none of these calls.
+/// Seq-align ids NCBI BLAST+ takes for one sequence. The pairs, by the search's order (`joined`,
+/// `so`), by `-sorthits 2` (`m2`), and with an id that NCBI finds no Bioseq for (`kb12i`); three
+/// ids of which the first and the third do not match (`hs3`), also joined by `-sorthsps 2` (`hs`),
+/// and with their HSPs in two rows by `-sorthsps 3` and `4` (`hs3-3`, `hs3-4`). BLASTN, BLASTP,
+/// BLASTX, TBLASTN and TBLASTX have a row for each of the sequences, its own. In PSIBLAST
+/// (`joined`) the two are one row of NCBI's table: each has that row's cells, those of NCBI BLAST+
+/// 2.17.0. A call that asks for the rows is not refused and writes what a call that does not ask
+/// writes; the batches, which write outfmt 6, have the same rows. A call whose own format is 0,
+/// which writes the names and the letters of the sequences, writes NCBI's table; PSIBLAST's is
+/// refused, as without the rows, where the two follow each other in the search's order and are not
+/// copies of one record.
 #[test]
 fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
     let tables = engine_tests("fixtures/db_search/joined_rows.ncbi.txt");
@@ -8573,10 +8523,8 @@ fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
             found.push((*q_idx, names[first], table.cells(row)));
             first += subject.hsps.len();
         }
-        if table.first_rows().is_none() {
-            found.sort();
-            expected.sort();
-        }
+        found.sort();
+        expected.sort();
         if found != expected {
             differences.push(format!(
                 "{context}\n  LOSAT {found:?}\n  NCBI  {expected:?}"
@@ -8604,9 +8552,9 @@ fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
             );
         }
         let batches =
-            |asked: bool| {
+            || {
                 let mut found = Vec::new();
-                let inputs = Inputs::database(&records, &table.db).subject_rows(asked);
+                let inputs = Inputs::database(&records, &table.db).subject_rows(true);
                 for batch in run_batches(&search, inputs)? {
                     let batch = batch?;
                     found.extend(batch.queries().flat_map(|query| query.subjects()).map(
@@ -8618,22 +8566,9 @@ fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
                 }
                 Ok::<_, Error>(found)
             };
-        if context.starts_with("kb12i.") && !table.own_records() {
-            // The batches write outfmt 6, whose `saccver` NCBI stops at for the id that it finds
-            // no Bioseq for: refused, whether or not the call asks for the rows.
-            let refusal = batches(false).expect_err(context);
-            let message = String::from_utf8_lossy(refusal.message());
-            assert!(
-                message.contains("at the sacc or saccver of its row"),
-                "{context}: {message}"
-            );
-            let asked = batches(true).expect_err(context);
-            assert_eq!(asked.message(), refusal.message(), "{context}");
-        } else {
-            let batched = batches(true).unwrap_or_else(|error| panic!("{context}: {error}"));
-            let rows: Vec<_> = rows.iter().map(|&(q, s, row)| (q, s, Some(row))).collect();
-            assert_eq!(batched, rows, "{context}: run_batches");
-        }
+        let batched = batches().unwrap_or_else(|error| panic!("{context}: {error}"));
+        let rows: Vec<_> = rows.iter().map(|&(q, s, row)| (q, s, Some(row))).collect();
+        assert_eq!(batched, rows, "{context}: run_batches");
 
         // Outfmt 0 has NCBI's table, or is refused, in any place among the formats, and asking
         // changes nothing.
@@ -8643,7 +8578,7 @@ fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
             call(&["6 qseqid evalue", "0"], false),
             call(&["6 qseqid evalue", "0"], true),
         ];
-        let Some(words) = table.refusal() else {
+        if table.own_records() {
             for outcome in calls {
                 let outcome = outcome.unwrap_or_else(|error| panic!("{context}: {error}"));
                 let report = &outcome.reports.last().unwrap().bytes;
@@ -8659,7 +8594,8 @@ fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
             }
             compared += 1;
             continue;
-        };
+        }
+        let words = "have Seq-align ids that NCBI BLAST+ takes for one sequence";
         let errors = calls.map(|outcome| outcome.expect_err(context));
         for error in &errors {
             assert!(matches!(error, Error::Search(_)), "{context}: {error:?}");

@@ -957,15 +957,6 @@ fn a_query_of_comment_lines_only_is_a_batch_without_a_query() {
     }
 }
 
-/// The programs whose hits are their own records (`input::hits_are_own_records`) among `cases`.
-const OWN_RECORDS: [Program; 5] = [
-    Program::Blastn,
-    Program::Blastp,
-    Program::Blastx,
-    Program::Tblastn,
-    Program::Tblastx,
-];
-
 // Line RG-XT item lib-refusal-order-fmt: under `-parse_deflines`, a query of records of two
 // readings (one `read_inputs` of the queries, one of the subjects) that a subject record finds as
 // a record with other contents, which LOSAT refuses as `read_inputs` refuses it in one reading of
@@ -1048,7 +1039,7 @@ fn a_query_that_two_readings_refuse_ends_the_search_in_its_batch() {
 fn a_query_whose_id_a_subject_has_is_searched_where_hits_are_their_own_records() {
     let options = ["-parse_deflines"];
     let found = ["lcl|kfound".to_string()];
-    for case in (cases().into_iter()).filter(|case| OWN_RECORDS.contains(&case.program)) {
+    for case in cases() {
         let name = case.program.name();
         let mut query = fasta(case.records, &case.query);
         query.extend_from_slice(&fasta_named(&found, &other_letters(&case.query)));

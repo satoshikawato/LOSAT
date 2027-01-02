@@ -858,7 +858,7 @@ enum ThrowQueries {
     /// The same query twice.
     Two,
     /// (BLASTP) Three queries, of which the first aligns x257 before the globin, so that its report
-    /// loads x257, and x1 after it; the second aligns nothing; the third is that of `One`.
+    /// loads x257, and x1 after it; the second aligns nothing; the third is that of `Two`.
     LoadedBefore,
 }
 

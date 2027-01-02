@@ -7385,7 +7385,7 @@ fn seq_align_subjects(hit_list: &Option<BlastpHitList>) -> Vec<usize> {
 /// those of its description lines, then of its alignments (`pairwise_read_order`, the database's
 /// order too: line DBID-HLB item hlb-b3, review rvb3 B1, S1: PHI-BLAST's report looks up every
 /// pattern occurrence's description lines before the alignments, and nothing where occurrence 1
-/// has no hits; with `-sorthits`, in the sorted order: line DBID item s7sort), every other format
+/// has no hits), every other format
 /// by the rows that read the subject, in the Seq-aligns' order of the results that it looks up in
 /// turn (`ListedTitles::fetched_ranks` of `PhiCall::lookup_results`). The reads are a function of
 /// it alone, so the formats of a library call that read alike share one list, and those that read

@@ -1373,6 +1373,26 @@ fn assert_archive_without_prefetch_lines(argv: &[&str]) {
     }
 }
 
+/// [`assert_archive_without_prefetch_lines`] of PSIBLAST, which looks its subjects up by their ids:
+/// hd1 of `make_t5.py` against `gnl|PIG|x001`, whose lookup throws.
+#[test]
+fn an_archive_after_refused_formats_has_no_line_of_their_prefetch_psiblast() {
+    let test = "an_archive_after_refused_formats_has_no_line_of_their_prefetch_psiblast";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    assert_archive_without_prefetch_lines(&[
+        "losat",
+        "psiblast",
+        "-db",
+        "tests/db_search/t5/ppig1",
+        "-query",
+        "tests/db_search/t5/hd_q1.faa",
+        "-evalue",
+        "1e-5",
+    ]);
+}
+
 /// [`assert_archive_without_prefetch_lines`] of TBLASTN (the query and database of row
 /// `db.x73.tbn.thr.b1.f0`: the prefetch of NCBI's throws at a subject's id).
 #[test]
@@ -1770,10 +1790,10 @@ fn a_later_format_has_the_title_warning_of_the_first_search_once_after_reads_one
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-/// Where outfmt 6, the first written format of its search, stops at the second query's batch, the
-/// formats served after it have the reader's warnings of the later queries, which the other search
-/// holds: in the later search, and in the first one (finding L1 of round 9 of PR #2426's review:
-/// outfmt 8 had none).
+/// Where NCBI's outfmt 6 stops at the second query's batch, these programs write it, and in a call
+/// that searches outfmt 5 apart each format has the reader's warnings of all four queries, also of
+/// those that the other search holds (finding L1 of round 9 of PR #2426's review: outfmt 8 had
+/// none).
 #[test]
 fn a_search_apart_has_the_reader_s_warnings_after_its_first_format_s_stop() {
     let test = "a_search_apart_has_the_reader_s_warnings_after_its_first_format_s_stop";
@@ -1798,11 +1818,10 @@ fn a_search_apart_has_the_reader_s_warnings_after_its_first_format_s_stop() {
         let mut argv = vec!["losat", program, "-db", db, "-query", query.as_str()];
         argv.extend(["-evalue", "1e-5", "-max_target_seqs", "1"]);
         argv.push("-parse_deflines");
-        // The counts of NCBI BLAST+ 2.17.0: its outfmt 6 ends in the second query's batch, the
-        // others read the four queries, as the outfmt 6 of BLASTN, BLASTP, BLASTX, TBLASTN and
-        // TBLASTX does, which look no sequence up.
-        let read = if shows_own_records(program) { 4 } else { 2 };
-        for (outfmt, count) in [("5", 4), ("6", read), ("8", 4)] {
+        // NCBI BLAST+ 2.17.0's outfmt 6 ends in the second query's batch, with two warnings; its
+        // others read the four queries, as every format of these programs does, which look no
+        // sequence up.
+        for (outfmt, count) in [("5", 4), ("6", 4), ("8", 4)] {
             let posts = alone(&argv, &[outfmt]).remove(0).1;
             assert_eq!(
                 String::from_utf8_lossy(&posts)
@@ -1819,9 +1838,7 @@ fn a_search_apart_has_the_reader_s_warnings_after_its_first_format_s_stop() {
         ] {
             ended_alone(&argv, &formats, web);
         }
-        if shows_own_records(program) {
-            assert_dup5_rows(&argv);
-        }
+        assert_dup5_rows(&argv);
     }
 }
 

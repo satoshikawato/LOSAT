@@ -9243,8 +9243,7 @@ pub enum RecordLookups {
     Archive,
     /// The reports of a query batch whose prefetch `PRE_FETCH_SEQS_LIMIT` turns off, or whose
     /// prefetch fails, read the batch's records with hits one by one: a family of records shows
-    /// the one that the scope finds first. A pairwise report (outfmt 0 to 4) that sorts its hits
-    /// reads them in the sorted order.
+    /// the one that the scope finds first.
     PrefetchOff,
 }
 
@@ -9296,9 +9295,7 @@ impl RecordLookups {
 /// The `-subject` records that the reports of one query batch read (or its prefetch loads), in
 /// NCBI's read order: the subjects of the batch's Seq-aligns in the order of its reports (queries
 /// in order, each query's final hit list in the order that its writers write it), each record once
-/// where it follows itself (a subject's HSPs follow each other in its list); where the batch reads
-/// one by one and its pairwise report sorts its hits, the order of the sorted reports'
-/// reads. The one form in which the refusals take a batch's reads
+/// where it follows itself (a subject's HSPs follow each other in its list). The one form in which the refusals take a batch's reads
 /// (`refuse_weak_reads`), whose rule is in order (`refuse_batch_reads`: a
 /// read finds the records held before it, never one read after it). psiblast and deltablast make
 /// it from the hit lists that their writers write, after the last step that orders or cuts them
@@ -9745,9 +9742,8 @@ fn weak_key_records(
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:420-450 (cited at
 // `refuse_weak_reads`)
 /// LOSAT's refusal of the reads of one query batch that reads its records one by one, in NCBI's
-/// order: its reports' (`reports.0`, in the order of the reports' reads, `SeqAlignReads`: the
-/// Seq-aligns' or, for a pairwise report that sorts its hits, the sorted one; refused where
-/// `reports.1`, the format's lookups, says that its reports show them), then its PSSM's (`pssm`, in
+/// order: its reports' (`reports.0`, in the order of the reports' reads, `SeqAlignReads`; refused
+/// where `reports.1`, the format's lookups, says that its reports show them), then its PSSM's (`pssm`, in
 /// their order), each against the records that NCBI's scope holds before it (`held`, those of the
 /// earlier calls and batches, and the batch's reads before it that found none): a read of a record
 /// that the scope does not hold that finds a held record weakly (`seqid::relation::weak_keys` of

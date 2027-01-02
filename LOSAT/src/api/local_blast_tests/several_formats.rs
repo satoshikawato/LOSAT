@@ -6,8 +6,7 @@
 
 use super::support::{
     assert_formats_as_alone, assert_owned_formats_as_alone, assert_rows_show_their_records,
-    database_own_records, fasta_own_records, read_records, search_refusing, shows_own_records,
-    TempFasta,
+    database_own_records, fasta_own_records, read_records, TempFasta,
 };
 use crate::lib_child_support::in_child;
 
@@ -138,33 +137,24 @@ fn assert_split_outfmt_5_beside_a_table_as_alone(program: &str) {
         for formats in [["5", "6"], ["6", "5"], ["5", "7"]] {
             let formats = formats.map(|outfmt| (outfmt, false));
             assert_owned_formats_as_alone(&argv, &formats);
-            if shows_own_records(program) {
-                assert_formats_as_alone(&argv, &formats);
-            } else {
-                assert!(
-                    search_refusing(&argv, &formats).0.is_err(),
-                    "{program} {queries} {formats:?}"
-                );
-            }
+            assert_formats_as_alone(&argv, &formats);
         }
-        if shows_own_records(program) {
-            let (files, reported) = match program {
-                "blastx" => (
-                    ["xpP", "vpP"],
-                    ["gi|5201|ref|NP_100001.1|", "ref|NP_100001|"],
-                ),
-                _ => (
-                    ["xnN", "vnN"],
-                    ["gi|5201|ref|NM_100001.1|", "ref|NM_100001|"],
-                ),
-            };
-            let files = files.map(|name| format!("tests/db_search/multidb/{name}.fa"));
-            assert_rows_show_their_records(
-                &[&argv[..], &["-evalue", "1e-10"]].concat(),
-                &fasta_own_records(&files.each_ref().map(String::as_str)),
-                &reported,
-            );
-        }
+        let (files, reported) = match program {
+            "blastx" => (
+                ["xpP", "vpP"],
+                ["gi|5201|ref|NP_100001.1|", "ref|NP_100001|"],
+            ),
+            _ => (
+                ["xnN", "vnN"],
+                ["gi|5201|ref|NM_100001.1|", "ref|NM_100001|"],
+            ),
+        };
+        let files = files.map(|name| format!("tests/db_search/multidb/{name}.fa"));
+        assert_rows_show_their_records(
+            &[&argv[..], &["-evalue", "1e-10"]].concat(),
+            &fasta_own_records(&files.each_ref().map(String::as_str)),
+            &reported,
+        );
     }
 }
 
@@ -224,11 +214,8 @@ fn a_later_table_ends_at_the_stop_of_its_own_prefetch() {
         let argv = [
             "losat", program, "-query", &query, "-db", database, "-evalue", "1e-10",
         ];
-        let own = shows_own_records(program);
-        assert_owned_formats_as_alone(&argv, &[("8", false), ("6", !own)]);
-        if own {
-            assert_mix2_rows(&argv);
-        }
+        assert_owned_formats_as_alone(&argv, &[("8", false), ("6", false)]);
+        assert_mix2_rows(&argv);
     }
 }
 
@@ -279,11 +266,8 @@ fn outfmt_8_after_an_archive_ends_at_its_prefetch_without_a_limit() {
         let argv = [
             "losat", program, "-query", &query, "-db", database, "-evalue", "1e-10",
         ];
-        let own = shows_own_records(program);
-        assert_owned_formats_as_alone(&argv, &[("11", false), ("8", !own)]);
-        if own {
-            assert_mix2_rows(&argv);
-        }
+        assert_owned_formats_as_alone(&argv, &[("11", false), ("8", false)]);
+        assert_mix2_rows(&argv);
     }
 }
 

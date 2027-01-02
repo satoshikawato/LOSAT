@@ -16393,8 +16393,8 @@ fn prefetch_call<'a>(
             );
             // A batch's reads in its reports' order (`SeqAlignReads`), each format's as its reports
             // read them (`RecordReads::format_loads`): a pairwise report's in the order of the
-            // model of the `-db` reports' loads (`report_prep::pairwise_read_order`), sorted where
-            // it sorts its hits, the others' in the Seq-aligns'.
+            // model of the `-db` reports' loads (`report_prep::pairwise_read_order`), the others'
+            // in the Seq-aligns'.
             let archive = lookups == Some(crate::report::db_subject::RecordLookups::Archive);
             // A PSSM search's archive with `-subject` is NCBI's engine error, which lists no
             // record and ends the run: nothing of the call is checked.

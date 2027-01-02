@@ -1685,6 +1685,24 @@ fn windowmasker_fa_list_entries_are_refused() {
     assert_eq!(snapshot(&entry), entry_snap, "m.fa changed");
     assert!(dir.join("c.out").exists(), "c.out not written");
 
+    // `-`, also as the default of `-in`, is the file of that name: the counts do not read the
+    // standard input.
+    let dash = dir.join("-");
+    fs::write(&dash, NUCL_FASTA).unwrap();
+    let before = snapshot(&dash);
+    for more in [vec![], vec!["-in", "m.fa,-"], vec!["-fa_list", "true"]] {
+        let words = [
+            "windowmasker",
+            "-mk_counts",
+            "-out",
+            "d.out",
+            "-logfile",
+            "./-",
+        ];
+        let out = run_in(&dir, &[&words[..], &more].concat(), &[]);
+        assert_refused_and_unchanged(&out, &[(&dash, &before)], &format!("-mk_counts {more:?}"));
+    }
+
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -1914,6 +1932,115 @@ fn a_logfile_that_is_an_input_is_refused_below_a_folder_that_the_user_may_not_se
             .unwrap()
             .success());
         assert_refused_and_unchanged(&out, &[(&input, &before)], words);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1019-1034
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1803
+// The names of `-in` end at a space and at a double quote, not at a tab, and no name joins a quoted
+// part with the text beside it: `a"b c"` is the files `a` and `b c`.
+#[test]
+fn a_logfile_that_is_one_of_the_split_input_names_is_refused() {
+    let dir = fresh_dir("split-names");
+    let fasta = |name: &str| format!(">from_{name}\n{}", "MKTLLLTLVVVTIVCLDLGYTLKGSQ\n");
+    // `-in`, the files that the build reads, and a file beside them that is no input.
+    let mut rows = vec![
+        ("a b", vec!["a", "b"], "a b"),
+        ("\"a b\" c", vec!["a b", "c"], "a"),
+        ("a\"b c\"", vec!["a", "b c"], "ab c"),
+        ("\"b c\"a", vec!["b c", "a"], "b ca"),
+    ];
+    // Windows allows no tab in a file's name.
+    if cfg!(unix) {
+        rows.push(("a\tb", vec!["a\tb"], "a"));
+    }
+    for (input, read, beside) in rows {
+        for name in read.iter().chain([&beside]) {
+            fs::write(dir.join(name), fasta(name)).unwrap();
+        }
+        let before: Vec<_> = read.iter().map(|name| snapshot(&dir.join(name))).collect();
+        let run = |log: &str| {
+            let words = ["makeblastdb", "-in", input, "-dbtype", "prot", "-out", "o"];
+            run_in(&dir, &[&words[..], &["-logfile", log]].concat(), &[])
+        };
+        for (name, before) in read.iter().zip(&before) {
+            let label = format!("-in {input:?} -logfile {name:?}");
+            assert_refused_and_unchanged(&run(name), &[(&dir.join(name), before)], &label);
+        }
+        let label = format!("-in {input:?} -logfile {beside:?}");
+        let out = run(beside);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{label}: {stderr}");
+        let log = String::from_utf8_lossy(&fs::read(dir.join(beside)).unwrap()).into_owned();
+        let added = log.matches("added 1 sequences").count();
+        assert_eq!(added, read.len(), "{label}: {log}");
+        for (name, before) in read.iter().zip(&before) {
+            assert_eq!(&snapshot(&dir.join(name)), before, "{label}: {name:?}");
+            fs::remove_file(dir.join(name)).unwrap();
+        }
+        fs::remove_file(dir.join(beside)).unwrap();
+    }
+    // `-` is the standard input as the first name only, and then no other name is read.
+    for name in ["a", "-"] {
+        fs::write(dir.join(name), fasta("file")).unwrap();
+    }
+    let dash = (dir.join("-"), snapshot(&dir.join("-")));
+    let words = |input, log| {
+        let words = ["makeblastdb", "-in", input, "-dbtype", "prot", "-out", "o"];
+        [&words[..], &["-title", "t", "-logfile", log]].concat()
+    };
+    let out = run_in(&dir, &words("a -", "./-"), &[]);
+    assert_refused_and_unchanged(&out, &[(&dash.0, &dash.1)], "-in 'a -' -logfile ./-");
+    let mut command = Command::new(BIN);
+    let out = in_dir(&mut command, &dir)
+        .args(words("- a", "a"))
+        .stdin(fs::File::open(&dash.0).unwrap())
+        .output()
+        .expect("failed to execute losat");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "-in '- a' -logfile a: {stderr}");
+    let log = String::from_utf8_lossy(&fs::read(dir.join("a")).unwrap()).into_owned();
+    assert_eq!(log.matches("added 1 sequences").count(), 1, "{log}");
+    // Where the name is a database's, `-` is not the standard input: the look-up finds `./-.pin`
+    // or `./-.nin`, also for the default of `-in`.
+    for (dbtype, index) in [("prot", "-.pin"), ("nucl", "-.nin")] {
+        let build = [
+            "makeblastdb",
+            "-in",
+            "./-",
+            "-dbtype",
+            dbtype,
+            "-out",
+            "./-",
+        ];
+        let letters = if dbtype == "prot" {
+            "MKTLLLTLVV"
+        } else {
+            "ACGTTGCATA"
+        };
+        fs::write(dir.join("-"), format!(">s\n{}\n", letters.repeat(6))).unwrap();
+        assert_eq!(run_in(&dir, &build, &[]).status.code(), Some(0));
+        let (path, log) = (dir.join(index), format!("./{index}"));
+        let before = snapshot(&path);
+        let mut lines = vec![
+            format!("makeblastdb -in - -input_type blastdb -dbtype {dbtype} -out o -title t"),
+            format!("makeblastdb -input_type blastdb -dbtype {dbtype} -out o -title t"),
+            format!("blastdb_aliastool -seqid_file_in a -seqid_db - -seqid_dbtype {dbtype}"),
+        ];
+        lines.extend(if dbtype == "prot" {
+            vec!["segmasker -infmt blastdb".to_string()]
+        } else {
+            vec![
+                "dustmasker -infmt blastdb".to_string(),
+                "windowmasker -mk_counts -infmt blastdb".to_string(),
+                "blastn -query a -subject a -filtering_db -".to_string(),
+            ]
+        });
+        for line in &lines {
+            let words: Vec<_> = line.split(' ').chain(["-logfile", &log]).collect();
+            assert_refused_and_unchanged(&run_in(&dir, &words, &[]), &[(&path, &before)], line);
+        }
     }
     let _ = fs::remove_dir_all(&dir);
 }

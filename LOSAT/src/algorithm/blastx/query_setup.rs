@@ -66,12 +66,9 @@ impl PreparedQueryBatch {
             .range(context.offset..context.offset + context.length + 2)
     }
 
-    /// EXPERIMENT (LOSAT_X_BXENDMEM): what the results of a searched batch keep: the batch without
-    /// its residues and lookup segments, which the report does not read.
+    /// What the results of a searched batch keep: the batch without its residues and lookup
+    /// segments, which the report does not read.
     pub(crate) fn x_for_results(&self) -> Self {
-        if !super::kappa::x_end_mem() {
-            return self.clone();
-        }
         Self {
             original_lengths: self.original_lengths.clone(),
             contexts: self.contexts.clone(),

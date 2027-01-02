@@ -380,7 +380,6 @@ count of the set anywhere, so that two pull requests that each add a switch do n
 
 ```bash
 export LOSAT_X_ARCHDUST=1
-export LOSAT_X_ARCHPACK=1
 export LOSAT_X_BNCSR=1
 export LOSAT_X_BNCSRPACK=1
 export LOSAT_X_BNDBCUT=1
@@ -439,14 +438,12 @@ export LOSAT_X_BPUNGAPSENT=1
 export LOSAT_X_BXBUILDPAR=1
 export LOSAT_X_BXCAPFILL=4
 export LOSAT_X_BXCHUNKFLOW=1
-export LOSAT_X_BXCLUTPOOL=1
 export LOSAT_X_BXCROSS=1
 export LOSAT_X_BXCROSS128=1
 export LOSAT_X_BXCROSSDEFER=1
 export LOSAT_X_BXCTXONCE=1
 export LOSAT_X_BXDIAG=1
 export LOSAT_X_BXDIAGKEEP=1
-export LOSAT_X_BXENDMEM=1
 export LOSAT_X_BXFLOW=1
 export LOSAT_X_BXGAPKEEP=1
 export LOSAT_X_BXHITBF=1
@@ -3734,50 +3731,10 @@ Rebuilding less:
   v4ds13-w1 (the first version, one buffer per query, 10f8aa9e vs dev 7a731a15, 370 runs): the same AB / C5 loop
   ratios (x0.932 / 0.892 / 0.869, x0.917 / 0.892 / 0.877), A1 by default x0.933 / 0.904 / 0.862, M1 / D1 by default
   0.96-1.01, `-db` loop n16 x0.904, and the defaults with slots (G2, MB, C5, AD, AB at 8 / 16 / 32 threads) 0.96-1.01.
-- `LOSAT_X_ARCHPACK=1` (the nucleotide Bioseqs of the BLAST archive, the search strategy file and blast_formatter's
-  located queries: the queries and the `-subject` subjects of the BLAST archive, outfmt 11, of BLASTN, BLASTX,
-  TBLASTN, TBLASTX and RPSTBLASTN; the same Bioseqs of the search strategy file, `-export_search_strategy`, at any
-  outfmt; and blast_formatter's outfmt 11 Bioseqs of the query locations that a database holds,
-  `blast_formatter/loader_bioseq.rs`; not blastdbcmd's Bioseqs, which copy the database's stored bytes, nor the
-  Bioseqs of an archive that blast_formatter writes again as it read them; speed; in the strict set from the pull
-  request that added it, 2026-12-05; `=0` runs the previous path: one letter at a time, as on dev before it; always
-  on, no rule on sizes, threads or options; `report/archive/bioseq.rs` `pack_nucleotides_by_four`,
-  `pack_ncbi4na_by_table`): the `Seq-data` of a nucleotide Bioseq tested every letter for A, C, G or T through a
-  `match` on its upper case and then packed it with a division and a shift per letter into a zeroed vector (`ncbi4na`
-  likewise), about 57 instructions a letter. Now one pass tests the letters without a branch (bit 5 cleared, four
-  compares), and a sequence of A, C, G and T only (`ncbi2na`) is packed four letters a byte from the little-endian
-  word of the four (bits 1-2 XOR bits 2-3 of each letter are its code, one multiply gathers the four codes); a
-  sequence with any other letter (`ncbi4na`: N, the other IUPAC codes, `-`) is packed two letters a byte through a
-  256-entry table. The test pass reads every letter where the old one stopped at the first letter that is not A, C, G
-  or T, so a long sequence whose first letters hold an N reads its letters once more than before; even then the whole
-  is faster (the 2 Mbp ncbi4na record below, x0.670). The same bytes for every input (unit test
-  `the_packing_by_four_gives_the_packing_by_letter`: every byte at every place of lengths 1 to 9, random sequences;
-  `tests/archive_seq_data.rs` compares the archives and the strategy files of BLASTN and TBLASTX with `=0`'s, and with
-  the `xstats` feature the `[X_STATS] ARCHPACK ncbi2na=N ncbi4na=M` line, the letters packed four a byte and those
-  packed through the table, shows both above 0 by default and is absent with `=0`; blast_formatter's run ends before
-  the exit reports and prints no such line, so the unit test `the_default_packs_by_four_and_through_the_table` shows
-  its loader's `pack_ncbi4na` going through the table). Gain: searches that write long nucleotide sequences into the
-  archive or the strategy file take less time, up to about half with a multi-Mbp `-subject`; small searches take the
-  same time, and those that write no nucleotide Bioseq the same instructions; memory does not change. Evidence, line
-  WUX-3a, release builds of dev d0499698ea with and without the change, 1 thread (the archive and the strategy file
-  are written by one thread). ws wall time, medians of 11 interleaved runs, pinned (node 0), dev / head / head with
-  `=0`, outfmt 11 unless named: BLASTN with a 5 Mbp random A/C/G/T `-subject` (5,000,001 letters) 0.101 / 0.052 /
-  0.101 s (x0.515), the same at outfmt 6 with `-export_search_strategy` 0.121 / 0.063 / 0.120 s (x0.519), TBLASTN
-  with that sequence 0.125 / 0.074 / 0.125 s (x0.589), TBLASTX with it 0.417 / 0.364 / 0.419 s (x0.873), BLASTN with a
-  2,000,003-letter ncbi4na subject (an N at letter 5, N runs, an IUPAC code every ~1 kbp) 0.070 / 0.047 / 0.070 s
-  (x0.670), the 10,000 queries x 100 letters vs 203 subjects 0.309 / 0.286 / 0.305 s (x0.926), and at outfmt 6 with
-  `-export_search_strategy` 0.330 / 0.307 / 0.330 s (x0.931); small BLASTN `-subject` runs, BLASTX `-subject`,
-  RPSTBLASTN and `-db` BLASTN with `-lcase_masking` 0.97-1.02 within dev's own spread. `perf stat` instructions of the
-  same runs: head below dev in all 13 cases (x0.528-x0.9998), `=0` x0.9999-1.0019 of dev (the three 25 ms BLASTN runs
-  about 6,000-7,000 instructions more). Max RSS (GNU time) head = dev in 10 of 13; the 10,000 queries at outfmt 6 with
-  the strategy file 0.2 % lower (88,084 -> 87,880 KiB); BLASTN genome +4 KiB and its outfmt 6 strategy run 22,640 ->
-  23,236 KiB are levels that all three arms take from run to run; RssAnon and RssFile of `-db` BLASTN `-lcase_masking`
-  (/proc peaks) equal in all three arms. callgrind Ir, the 10,000 queries, outfmt 11 1,984,371,431 -> 1,901,207,980
-  (x0.958; the archive's part, outfmt 11 minus outfmt 6, 478.5 M -> 395.3 M, x0.826); outfmt 6 unchanged (+4,472);
-  `=0` 1,984,490,714. The searches that write no nucleotide Bioseq (BLASTP, PSI-BLAST, `-db` TBLASTN) 1.000 in
-  instructions within the spread between runs of one binary. Measured again against the dev merged into the branch
-  (ws, dev 9db9c19a3e vs eb6a835a21, 8 of these cases, medians of 11 runs): instructions x0.528-1.000, wall time
-  x0.47-1.002, the archive and strategy file bytes the same.
+- ARCHPACK (graduated 2027-01-02; no variable, no previous path): the letters of a nucleotide Bioseq of the BLAST
+  archive (outfmt 11) and of the search strategy file are packed four a byte (`ncbi2na`) or, through a table, two
+  (`ncbi4na`) (`report/archive/bioseq.rs` `pack_nucleotides`, `pack_ncbi4na`); those of `blast_formatter`'s query
+  locations in a database always two.
 - `LOSAT_X_PSIARCH=1` (psiblast's BLAST archive, outfmt 11, beside its other formats in one call of the library's
   `api::run` (`run_collect`), which asks several formats of a search at once; speed; in the strict set from the pull
   request that added it, 2026-12-07; `=0` runs the previous path: the archive has a search of its own, so the call
@@ -8764,57 +8721,25 @@ Scheduling (each value computed by one thread with the original function; order 
   `tblastx/lookup/x_pair_lut_wide_tests.rs`, `a_dropped_table_s_blocks_go_to_the_next_build` among them); reports:
   `tests/blastx_unit_cap.rs` (`four_letter_tables_give_the_report_without_their_cap`), `tests/blastp_redo_memory.rs`
   (`word_size_4_tables_give_their_blocks_to_the_next_block_s_build`).
-- `LOSAT_X_BXCLUTPOOL=1` (BLASTX `-task blastx-fast` and `-word_size 5`, memory; in the strict set from the pull
-  request that added it, 2026-11-01: on unless `=0`): the flat compressed lookup tables are built on vectors kept
-  between builds: a table's starts, hits and pv when the table is dropped
-  (`blastx::seed::Lookup`'s drop): the pv cleared and zero-filled as calloc gives it, the starts and hits only sized,
-  since the bucket fill writes each of their entries before any is read (zero-filling them again cost the small
-  searches 1-5 % of their user cycles); the hits grow to n + n/4 where short (`tblastx/lookup/x_clut_direct.rs`).
-  A split query builds a table per chunk on whichever thread needs it, and each of those threads kept a table's worth
-  and the build's record of the appends in its glibc arena after they were freed, about 20 MiB per thread
-  (`MALLOC_ARENA_MAX=1` removed it). A set comes back only against one lent to a pooled build, so a table built
-  without the pool (`LOSAT_X_BPFFILL=0`, a fill declined before it took a set) adds nothing, and the pool holds at
-  most as many sets as pooled tables were alive at once (unit test `the_flat_pool_keeps_only_sets_it_lent`). The
-  record of the appends is not kept (three builds side by side would hold three records through the search): on
-  Linux with glibc its capacity is above glibc's largest mmap threshold, so it is always mapped and unmapped when
-  dropped, and only the pages written are resident. Those pages are faulted in again on each build: EDL933 x AMRProt
-  at one thread 873k minor faults against dev's 57k, sys +1.4 s, time x1.024 (user x0.988); keeping one record
-  between builds removed the faults but raised ABRicate's call x AMRProt at 8 and 16 threads above dev (43.4 and
-  45.6 against 40.0 and 39.5 MiB), so it was not taken. The table equals the unpooled one in every field (unit test
-  `pooled_flat_tables_equal_the_unpooled_ones_on_kept_vectors`); reports: `tests/blastx_fast_flat.rs`.
-  Since 2026-11-02 BLASTX's tables hold `u16` query offsets (`XBxCompressedLookup::Flat`; a query batch of more than
-  65,536 letters in its contexts, which happens only when several queries share a batch whose last query is long,
-  keeps `i32` ones and their own pool, `Wide`), and its bucket fill keeps no record: each append goes as it is made to
-  64-entry chunks of its bucket, cut from one arena that is mapped as the record was, so a build's page faults are
-  the record's (`x_bx_buckets_on`, `XBucketChunks`). A build holds the arena and the `u16` hits (6 bytes an append;
-  the record and the `i32` hits held 8) and a table half its hits. Peak `RssAnon` at 16 threads, dev d955d8dfe ->
-  5e0915ae9 (NCBI): Trinity x four_human_proteins 61.3 -> 51.3 (37.0), dmel200 cDNAs x Swiss-Prot 91.9 -> 74.7
-  (56.6), Trinity x Swiss-Prot 71.9 -> 63.3 (57.2), ABRicate's call x AMRProt 40.9 -> 30.6 (33.9), EDL933 x AMRProt
-  101.7 -> 97.6 MiB (124.4); time x0.96-0.99, at 1 thread x0.96-0.98 with 2.6-3.9 MiB less (ws, 3 rounds; the
-  default path and blastp-fast / tblastn-fast at 1 and 8 threads: instructions x1.0000-1.0005, cycles within the
-  null arm). The table equals `x_buckets_on`'s with its offsets narrowed (unit tests
-  `pooled_flat_tables_equal_the_unpooled_ones_on_kept_vectors`, `blastx_tables_take_u16_offsets_up_to_their_letters`).
-  Since #2310, on 64-bit Linux with glibc, a part's chunks are cut separately for 16 groups of consecutive buckets
-  (`X_BX_GROUPS`), from slabs of 32 MiB, kept between builds within `LOSAT_X_POOLIDLE`; where the hits are made anew,
-  an arena past that bound goes back to the system group by group while the hits fill (`x_bx_pay`), and the build then
-  holds less than both.
-  Since line NP SC9d / SC9e (2026-11-14) the tables built in parts (`LOSAT_X_BXBUILDPAR`) take their vectors
-  from the same pool, and the pool keeps only vectors that a pool thread's arena would keep: on Linux with
-  glibc a vector of more than its largest mmap threshold (32 MiB) is left to its table and returned to the system
-  when the table is dropped (word size 7's tables, 40 MB of starts each, had stayed resident between builds: 800
-  cDNAs x scer_pep at 8 threads 1.41-1.46 GB of maximum RSS with them in the pool, 1.06-1.15 GB without the pool).
-- `LOSAT_X_BXENDMEM=1` (BLASTX, memory; in the strict set from the pull request that added it, 2026-11-01: on unless
-  `=0`): at the end of a query batch, no table of word hashes per context for the near-identical test of
-  composition-based statistics (8 bytes per letter of six frames: 84 MiB for a 5.6 Mb query)
-  and no copy of the batch's residues in its results, which the report does not read (21 MiB). The test reads the
-  same words from the context's residues: a hash is its word's letters in 5 bits each and residues are below 32, so
-  two hashes are equal exactly where the 8 letters are; the table's last entry stays 0 as NCBI's loop leaves it
-  (`redo_alignment::x_test_near_identical_on_residues`; unit test
-  `near_identical_on_residues_equals_the_table`, also at ranges not starting at 0, where NCBI reads the table at the
-  range's offsets). Other programs keep the table: their queries are proteins of a few thousand letters. With
-  `LOSAT_X_BXCLUTPOOL`, EDL933 (5.6 Mb) x AMRProt, ABRicate's call, peak `RssAnon` at 1 / 4 / 8 / 16 threads
-  151 / 224 / 312 / 466 -> 71 / 102 / 127 / 168 MiB (NCBI 111 / 124 / 124 / 124), time x1.024 / 0.976 / 0.991 / 0.995
-  (ws node 1, 3 rounds, binary c31d3d586 against dev 88bd1240d).
+- BXCLUTPOOL (graduated 2027-01-02; no variable, no previous path): BLASTX's flat compressed lookup tables
+  (`-task blastx-fast`, `-word_size` 5 to 7, BLOSUM62) are built on vectors that `blastx::seed::Lookup`'s drop gives back
+  (`tblastx/lookup/x_clut_direct.rs` `XFlatPool`, one pool for `u16` and one for `i32` offsets): the pv is cleared, the
+  starts and hits only sized, since the build writes each of their entries before any is read. Freed, they stayed in
+  the glibc arena of every thread that built a table, about 20 MiB per thread. A set comes back only against one lent
+  (unit test `the_flat_pool_keeps_only_sets_it_lent`), and a vector above glibc's largest mmap threshold (32 MiB) is not
+  kept but returned to the system. The tables equal those built on fresh vectors (unit tests
+  `pooled_flat_tables_equal_the_unpooled_ones_on_kept_vectors`, `blastx_tables_built_in_parts_are_the_one_part_tables`).
+  The bucket fill of the `u16` tables keeps no record: each append goes to a 64-entry chunk of its bucket
+  (`x_bx_buckets_on`, `XBucketChunks`; 6 bytes an append with the hits). On 64-bit Linux with glibc a part's chunks are
+  cut separately for 16 groups of consecutive buckets (`X_BX_GROUPS`), from slabs of 32 MiB, kept between builds within
+  `LOSAT_X_POOLIDLE`; where the hits are made anew, an arena past that bound goes back to the system group by group
+  while the hits fill (`x_bx_pay`), and the build then holds less than both.
+- BXENDMEM (graduated 2027-01-02; no variable, no previous path): the end of a BLASTX query batch makes no table of word
+  hashes per context for the near-identical test of composition-based statistics (8 bytes per letter of six frames): the
+  test reads the same words from the context's residues (`redo_alignment::x_test_near_identical_on_residues`; unit test
+  `near_identical_on_residues_equals_the_table`), and the batch's results keep no copy of its residues
+  (`blastx/query_setup.rs` `x_for_results`). Other programs keep the table: their queries are proteins of a few thousand
+  letters.
 - BXCHUNKSLICE (graduated 2027-01-01; no variable, no previous path): a chunk of a split BLASTX query is prepared from a
   record of the chunk's letters alone, not from a copy of the whole record (`blastx/split.rs` `x_chunk_record`).
 - `LOSAT_X_BXCAPFILL=1` or `=f` (BLASTX, memory with few subjects; in the strict set from the pull request that
@@ -8889,7 +8814,7 @@ Scheduling (each value computed by one thread with the original function; order 
   thread-seconds of 800 cDNAs x scer_pep at word size 6 and 8 threads. Workstation node 1 against dev 51f974c26:
   word size 6 at 8 / 16 / 32 threads x0.41 / x0.29 / x0.21 of the time with 78 / 82 / 74 % of the memory, word
   size 7 x0.36 / x0.25 / x0.18, BLOSUM45 word size 6 at 8 threads x0.34. Since line NP SC9d (2026-11-14) the
-  stripes write the table's `u16` offsets into a set of vectors that `LOSAT_X_BXCLUTPOOL`'s pool lends, and the pool
+  stripes write the table's `u16` offsets into a set of vectors that the pool of BLASTX's tables lends, and the pool
   keeps only vectors an arena would keep (a vector above glibc's largest mmap threshold is returned to the system
   when its table is dropped: kept, word size 7's 40 MB of starts per table stayed resident between builds). Word
   size 5's table (and BLASTX's other matrices' at word size 5) is built in parts by the bucket fill itself since

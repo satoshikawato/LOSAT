@@ -25,7 +25,7 @@ use crate::blastinput::ncbi_environment::{ApplicationSettings, DiagTarget, PathR
 use crate::ncbi_str::string_to_uint8_data_size_bytes;
 use crate::report::ostream::{ends_like_sigpipe, StreamEnd};
 use crate::report::run_files::{LogOutput, OpenFiles, OpenedFile, ToolLog, Unopened};
-use crate::seqdb::alias::is_split_name;
+use crate::seqdb::alias::{is_split_name, split_quoted};
 use crate::seqdb::date::iso8601_date_time_exception;
 use crate::seqdb::{SearchPath, SeqDb, SeqDbError, SeqType};
 use std::cell::RefCell;
@@ -340,37 +340,6 @@ fn is_losat_error(error: &MakedbError) -> bool {
 /// `open_new_database`), as NCBI's process leaves them where its reader crashes.
 fn erases_build(error: &MakedbError) -> bool {
     is_losat_error(error) && !matches!(error, MakedbError::Database(_))
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1807
-// makeblastdb splits `-in` without keeping the quotes (`keep_quote` false).
-/// `SeqDB_SplitQuoted`: the input names of `-in` (spaces separate names,
-/// double quotes keep a name with spaces together).
-fn split_quoted(names: &[u8]) -> Vec<&[u8]> {
-    let mut out = Vec::new();
-    let mut quoted = false;
-    let mut begin = 0;
-    for (i, &ch) in names.iter().enumerate() {
-        if quoted {
-            if ch == b'"' {
-                if begin < i {
-                    out.push(&names[begin..i]);
-                }
-                begin = i + 1;
-                quoted = false;
-            }
-        } else if ch == b' ' || ch == b'"' {
-            if begin < i {
-                out.push(&names[begin..i]);
-            }
-            begin = i + 1;
-            quoted = ch == b'"';
-        }
-    }
-    if begin < names.len() {
-        out.push(&names[begin..]);
-    }
-    out
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1717-1741
@@ -971,7 +940,7 @@ fn build_database_with_log(
     // all (`-in ""`) NCBI reads `names[0]` of an empty vector (makeblastdb 2.17.0: a
     // segmentation fault after the log line "Maximum file size"); LOSAT refuses that where
     // NCBI reads it, after `-max_file_sz` and `-taxid_map`, whose errors come first.
-    let names = split_quoted(&input_bytes);
+    let names = split_quoted(&input_bytes, false);
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1037-1050
     // A name ending in `.gz`, `.bz2` or `.zst` is read through its decoder (`CompressedInput`).
 
@@ -1155,7 +1124,7 @@ fn input_database_title(
     cerr: &mut Option<&mut dyn Write>,
     err: &mut dyn Write,
 ) -> Result<Vec<u8>, MakedbError> {
-    let names = split_quoted(input);
+    let names = split_quoted(input, false);
     if names.len() > 1 {
         return Err(options_error("Please provide a title using -title"));
     }

@@ -239,7 +239,7 @@ FASTA files:
   file with `BATCH_SIZE=1`, where each query's table fits and NCBI exits 0: LOSAT writes the bytes NCBI writes with
   enough banks. A control (the first query 60 letters shorter, so that the batch fits) was byte-identical to
   `BATCH_SIZE=1` in NCBI's outfmt 0, 6 and 7 in all three programs. Only BLASTX has `C` rows: BLASTX builds a
-  table per query batch on the vectors of the batch before (`LOSAT_X_BXCLUTPOOL`), which `C.b1` runs after a table
+  table per query batch on the vectors of the batch before, which `C.b1` runs after a table
   near 1025 banks; BLASTP's one table of a call's batches and TBLASTN's table per batch are built by the builders that
   `S` runs past 1024 banks, which take no count per batch. Each row takes up to about 7 GB (`mem: 7 GiB` in its covers
   cell: the runners run these rows after the others, one at a time, `../db_search_fixtures.py`).

@@ -107,11 +107,10 @@ pub struct HspRecord {
     pub index: usize,
     /// 0-based index of the query record in the inputs (records without residues count; with
     /// `-query_loc`, a query record that NCBI skips because it ends two letters or more before the
-    /// interval starts keeps its place). In psiblast's PHI-BLAST round (`occurrence`), the query
-    /// whose result holds the HSP, as NCBI's reports name it: the first record of the query's
-    /// batch, where records without residues before the query join its batch (NCBI's `Query=` of a
-    /// record without residues, `Length=0`, heads the results of the next query's search);
-    /// `query_id` and `query_length` are that record's, and `rank` counts its HSPs.
+    /// interval starts keeps its place). In psiblast's PHI-BLAST round (`occurrence`) too it is
+    /// the query that was searched, also after records without residues, which have no HSPs (NCBI
+    /// names the HSPs by the first of those records: `PD-LOSAT-NCBI-DEFECTS` #2790); `query_id`
+    /// and `query_length` are that query's, and `rank` counts its HSPs.
     pub q_idx: usize,
     /// 0-based index of the subject record in the inputs; for a database
     /// (`Inputs::database`), the sequence's OID (the `n` of `gnl|BL_ORD_ID|n`).
@@ -245,9 +244,8 @@ impl HspRecord {
 /// follow from them and the raw scores, so they say what an E-value of this search means. Where
 /// `run_collect`'s outfmt 5 and formats of one query batch's scope read the queries apart, they
 /// are the statistics of the latter formats' search, whose HSP records they come with, and
-/// outfmt 5 may show others. In psiblast's PHI-BLAST round, the HSPs of a query that is searched
-/// with records without residues before it are under the first of these (`HspRecord::q_idx`),
-/// which has no statistics: those of their search are the searched query's, which has no HSPs.
+/// outfmt 5 may show others. In psiblast's PHI-BLAST round, a record without residues has no
+/// statistics and no HSPs, and the query after it has those of its own search.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct QueryStats {

@@ -228,10 +228,8 @@ impl Outcome {
     /// `HspRecord::query_length` do: a 100-letter HSP of `-query_loc 1-100` on a 200-letter record
     /// covers 50 here and 100 in `qcovs`. It is rounded to a whole percent, where `qcovs` adds 0.5
     /// below 99 only, so a cover from 99.5 % to below 100 % is 100 here and 99 there. A query
-    /// record without letters has no cover to divide: its `query_cover` is `None` and the text
-    /// `N/A`, as outfmt 6's `qcovs` has it there without `-query_loc` (NCBI's table divides by the
-    /// length 0, which gives no defined value). Only the PHI-BLAST round has hits under such a
-    /// record, where it comes before the query searched (`HspRecord::q_idx`).
+    /// record without letters would have no cover to divide (`query_cover` is `None` and the text
+    /// `N/A`), but no search gives it a hit.
     ///
     /// `None`: where the call does not ask for them; where NCBI's table has no row for the subject,
     /// as its read of the subject's HSPs throws (BLASTX's and TBLASTN's HSP whose row is empty or

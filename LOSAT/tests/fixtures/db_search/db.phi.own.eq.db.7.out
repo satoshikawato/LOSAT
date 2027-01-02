@@ -1,0 +1,34 @@
+
+AAA00001 x: Sequence contains no data 
+# PHIBLASTP 2.17.0+
+# Iteration: 1
+# Query: AAA00001.1 x
+# Database: tests/db_search/taxfilter/tfp
+# 0 hits found
+# PHIBLASTP 2.17.0+
+# Iteration: 1
+# Query: AAA00001.1 y
+# Database: tests/db_search/taxfilter/tfp
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 7 hits found
+AAA00001.1	P69905.2	100.000	142	0	0	1	142	1	142	2.19e-81	270
+AAA00001.1	P01923.1	99.291	141	1	0	2	142	1	141	1.88e-80	267
+AAA00001.1	Q9TS35.2	98.592	142	2	0	1	142	1	142	3.22e-80	266
+AAA00001.1	P63107.2	97.183	142	4	0	1	142	1	142	6.18e-79	262
+AAA00001.1	P67818.1	96.454	141	5	0	2	142	1	141	2.37e-78	260
+AAA00001.1	P01935.1	88.652	141	16	0	2	142	1	141	7.46e-75	249
+AAA00001.1	P01966.2	88.028	142	17	0	1	142	1	142	5.25e-71	236
+# PHIBLASTP 2.17.0+
+# Iteration: 1
+# Query: hB z
+# Database: tests/db_search/taxfilter/tfp
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 7 hits found
+hB	P01966.2	100.000	142	0	0	1	142	1	142	1.44e-80	268
+hB	P63107.2	88.732	142	16	0	1	142	1	142	1.37e-71	238
+hB	P69905.2	88.028	142	17	0	1	142	1	142	5.25e-71	236
+hB	P67818.1	87.943	141	17	0	2	142	1	141	1.17e-70	235
+hB	P01923.1	87.234	141	18	0	2	142	1	141	4.49e-70	233
+hB	Q9TS35.2	86.620	142	19	0	1	142	1	142	7.68e-70	232
+hB	P01935.1	82.270	141	25	0	2	142	1	141	3.29e-68	226
+# BLAST processed 0 queries

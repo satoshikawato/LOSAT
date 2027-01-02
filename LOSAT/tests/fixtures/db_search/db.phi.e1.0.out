@@ -19,9 +19,6 @@ Results from round 1
 Query= e1 empty
 
 Length=0
-1 occurrence(s) of pattern: 
-C-X(2)-C at position(s) 47 of query sequence
-pattern probability=0.000370563
 
 
 ***** No hits found *****
@@ -31,6 +28,29 @@ pattern probability=0.000370563
 
 
 Effective search space used: 0
+Results from round 1
+
+
+Query= YP_009220477.1 hypothetical protein [White spot syndrome virus]
+
+Length=104
+1 occurrence(s) of pattern: 
+C-X(2)-C at position(s) 47 of query sequence
+pattern probability=0.000370563
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H        a         alpha
+   0.270   0.0470     1.00     0.00     0.00 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.270   0.0470     1.00     0.00     0.00     0.00 
+
+Effective search space used: 66394
 Results from round 1
 
 

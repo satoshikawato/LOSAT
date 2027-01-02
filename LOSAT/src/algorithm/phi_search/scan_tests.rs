@@ -83,7 +83,7 @@ fn very_long_hits_extend_right_and_left() {
 fn query_occurrences_by_segment() {
     let ll = pattern("L-L");
     assert_eq!(
-        query_occurrences(&ll, &encode("LLL"), &[(0, 2)], 3).unwrap(),
+        query_occurrences(&ll, &encode("LLL"), &[(0, 2)]).unwrap(),
         Occurrences::Found(vec![
             Occurrence {
                 offset: 0,
@@ -97,27 +97,19 @@ fn query_occurrences_by_segment() {
     );
     let gk = pattern("G-K");
     assert_eq!(
-        query_occurrences(&gk, &encode("GK"), &[(0, 1)], 2).unwrap(),
+        query_occurrences(&gk, &encode("GK"), &[(0, 1)]).unwrap(),
         Occurrences::WholeQuery
-    );
-    // After a record without letters (a first query of length 0) the same hit is an occurrence.
-    assert_eq!(
-        query_occurrences(&gk, &encode("GK"), &[(0, 1)], 0).unwrap(),
-        Occurrences::Found(vec![Occurrence {
-            offset: 0,
-            length: 2
-        }])
     );
     // A hit across two segments is not found; each segment's hits are offset by its start.
     assert_eq!(
-        query_occurrences(&gk, &encode("GKAGKG"), &[(0, 3), (4, 5)], 6).unwrap(),
+        query_occurrences(&gk, &encode("GKAGKG"), &[(0, 3), (4, 5)]).unwrap(),
         Occurrences::Found(vec![Occurrence {
             offset: 0,
             length: 2
         }])
     );
     assert_eq!(
-        query_occurrences(&gk, &encode("AGKAGK"), &[(0, 5)], 6).unwrap(),
+        query_occurrences(&gk, &encode("AGKAGK"), &[(0, 5)]).unwrap(),
         Occurrences::Found(vec![
             Occurrence {
                 offset: 1,

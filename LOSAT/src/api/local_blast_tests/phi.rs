@@ -118,10 +118,10 @@ impl FormatObserver for ListEvents {
 // No NCBI counterpart: a `-phi_pattern` search with `-subject` over queries that make several
 // blocks (`x_query_blocks.rs`) tells the observer what the search of all queries tells it: the
 // result of each hit record once, before the records, and the pattern's positions in each query
-// batch. The queries are copies of `ps8_e1_q3.faa`, whose record without letters names the hits of
-// the query after it, so that a record's query and its result's differ. The reference is the same
-// search with outfmt 10 too, which the block search declines (`x_query_block_plan`; not the BLAST
-// archive: with a pattern it is a search of its own, `BlastpArgs::archive_joins`).
+// batch. The queries are copies of `ps8_e1_q3.faa`, whose record without letters joins the batch of
+// the query after it and has no hits. The reference is the same search with outfmt 10 too, which
+// the block search declines (`x_query_block_plan`; not the BLAST archive: with a pattern it is a
+// search of its own, `BlastpArgs::archive_joins`).
 #[test]
 fn a_phi_search_in_blocks_gives_each_hsp_its_pattern_occurrence() {
     let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
@@ -196,8 +196,9 @@ fn a_phi_search_in_blocks_gives_each_hsp_its_pattern_occurrence() {
     assert!(!hits.is_empty(), "the fixture must produce hits");
     assert_eq!(occurrences.len(), hits.len(), "a result for each record");
     assert!(
-        (hits.iter().zip(occurrences)).any(|(hit, result)| hit.hit.q_idx != result.query),
-        "hits that the reports name by the record without letters"
+        (hits.iter().zip(occurrences)).all(|(hit, result)| hit.hit.q_idx == result.query
+            && !queries[result.query as usize].seq().is_empty()),
+        "each hit has the query that was searched"
     );
     let (all_events, all_hits, all_rows) = call(&["6", "10"]);
     assert_eq!(events, all_events);

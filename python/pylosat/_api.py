@@ -392,8 +392,8 @@ class SubjectHits:
     Query Cover is the table's: in percent of the query record's length (the report's `Length=`
     line; for a query id repeated under `parse_deflines`, its first record's), not of the
     `query_loc` range that `qcovs` and `Hsp.query_length` take; rounded to a whole percent, 99
-    where that is above 100. It is `None` (its text `N/A`) for a query record without letters,
-    which the PHI-BLAST round names where such records come before the query it searched. The
+    where that is above 100. It would be `None` (its text `N/A`) for a query record without
+    letters, but no search gives such a record a hit. The
     `qcovs` column adds 0.5 below 99 only, so a cover from 99.5 % to below 100 % is 100 here and 99
     there.
 

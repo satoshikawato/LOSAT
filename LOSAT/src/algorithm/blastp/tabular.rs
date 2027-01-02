@@ -1102,10 +1102,10 @@ fn tax_subjects<'t>(
     (parsed, plain, loads)
 }
 
-/// One batch of PHI-BLAST's organism report (`write_phi_tax_report`): its queries (the call's),
-/// its query with letters (`searched`), its messages, each result's query (whose title and record
-/// length head its report) and final hit list (one for each occurrence), and whether NCBI
-/// searched it.
+/// One query of PHI-BLAST's organism report (`write_phi_tax_report`; `phi_hooks::PhiBatch`): the
+/// query (the call's) as a range and by its index (`searched`), its messages, each result's query
+/// (whose title and record length head its report) and final hit list (one for each occurrence, or
+/// one without hits), and whether nothing is searched.
 pub(super) struct PhiTaxBatch {
     pub(super) queries: std::ops::Range<usize>,
     pub(super) searched: usize,
@@ -1117,10 +1117,10 @@ pub(super) struct PhiTaxBatch {
 /// psiblast `-phi_pattern`: the organism report (outfmt 18) of PHI-BLAST's batches `batches`
 /// (`PrintPhiResult`): for each, the warnings of its queries (`QueryWarnings::phi_batch`), its
 /// messages, the caption once, then the report of each occurrence in turn
-/// (`TaxReport::write_result`) under the title and length of its first query; a sequence that
-/// the scope finds as the query shows it in each (`seen_at` of the batch's query with letters).
+/// (`TaxReport::write_result`) under the query's title and length; a sequence that the scope
+/// finds as the query shows it in each (`seen_at`).
 /// The reports are made before the first byte (`tax_report::report_batch`). Each occurrence's
-/// report reads the subjects of the batch's query with letters (`QueryWarnings::phi_batch`).
+/// report reads the query's subjects (`QueryWarnings::phi_batch`).
 /// Without NCBI's Karlin block for the matrix and gap costs (`no_statistics`, the message) no
 /// batch is searched, and LOSAT refuses the report there, where NCBI's throws.
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2058-2065
@@ -1177,7 +1177,7 @@ pub(super) fn write_phi_tax_report(
     };
     let mut result = 0;
     for batch in batches {
-        // The batch's posts here; its results read the subjects of its query with letters.
+        // The query's posts here, before its results.
         let mut batch_warnings = QueryWarnings::phi_batch(
             warnings.as_deref_mut(),
             batch.queries.clone(),

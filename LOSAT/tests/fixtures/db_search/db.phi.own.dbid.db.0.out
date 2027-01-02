@@ -1,0 +1,457 @@
+PHIBLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: tfp
+           23 sequences; 3,263 total letters
+
+
+P69905 none: Sequence contains no data 
+Results from round 1
+
+
+Query= P69905.2 none
+
+Length=0
+
+
+***** No hits found *****
+
+
+
+
+
+Effective search space used: 0
+Results from round 1
+
+
+Query= hC y
+
+Length=142
+1 occurrence(s) of pattern: 
+G-K-V-G at position(s) 16 of query sequence
+pattern probability=2.01339e-05
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+P63107.2 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Al...  271     2e-81
+P69905.2 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Al...  262     6e-79
+P01923.1 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Al...  259     5e-78
+P67818.1 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Al...  259     7e-78
+Q9TS35.2 RecName: Full=Hemoglobin subunit alpha-1; AltName: Full=...  258     9e-78
+P01935.1 RecName: Full=Hemoglobin subunit alpha-3; AltName: Full=...  242     7e-73
+P01966.2 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Al...  238     1e-71
+
+
+
+Significant alignments for pattern occurrence 1 at position 16
+
+>P63107.2 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; 
+AltName: Full=Hemoglobin alpha chain; Contains: RecName: 
+Full=Hemopressin [Macaca fuscata fuscata] >sp|P63108.2| 
+RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; 
+AltName: Full=Hemoglobin alpha chain; Contains: RecName: 
+Full=Hemopressin [Macaca mulatta]
+ P01986.2 RecName: Full=Hemoglobin subunit alpha-A; AltName: Full=Alpha-A-globin; 
+AltName: Full=Hemoglobin alpha-A chain [Anas platyrhynchos]
+Length=142
+
+ Score = 271 bits (713),  Expect = 2e-81
+ Identities = 142/142 (100%), Positives = 142/142 (100%), Gaps = 0/142 (0%)
+
+pattern                      ****                                         
+Query    1    MVLSPADKSNVKAAWGKVGGHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  60
+              MVLSPADKSNVKAAWGKVGGHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG
+Sbjct    1    MVLSPADKSNVKAAWGKVGGHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  60
+
+Query    61   KKVADALTLAVGHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP  120
+              KKVADALTLAVGHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP
+Sbjct    61   KKVADALTLAVGHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP  120
+
+Query    121  AVHASLDKFLASVSTVLTSKYR  142
+              AVHASLDKFLASVSTVLTSKYR
+Sbjct    121  AVHASLDKFLASVSTVLTSKYR  142
+
+
+>P69905.2 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; 
+AltName: Full=Hemoglobin alpha chain; Contains: RecName: 
+Full=Hemopressin [Homo sapiens] >sp|P69906.2| RecName: Full=Hemoglobin 
+subunit alpha; AltName: Full=Alpha-globin; AltName: 
+Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin 
+[Pan paniscus] >sp|P69907.2| RecName: Full=Hemoglobin 
+subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin 
+alpha chain; Contains: RecName: Full=Hemopressin 
+[Pan troglodytes]
+ P01972.1 RecName: Full=Hemoglobin subunit alpha-1/2; AltName: Full=Alpha-1/2-globin; 
+AltName: Full=Hemoglobin alpha-1/2 chain [Odocoileus 
+virginianus virginianus]
+Length=142
+
+ Score = 262 bits (691),  Expect = 6e-79
+ Identities = 138/142 (97%), Positives = 139/142 (98%), Gaps = 0/142 (0%)
+
+pattern                      ****                                         
+Query    1    MVLSPADKSNVKAAWGKVGGHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  60
+              MVLSPADK+NVKAAWGKVG HAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG
+Sbjct    1    MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  60
+
+Query    61   KKVADALTLAVGHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP  120
+              KKVADALT AV HVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP
+Sbjct    61   KKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP  120
+
+Query    121  AVHASLDKFLASVSTVLTSKYR  142
+              AVHASLDKFLASVSTVLTSKYR
+Sbjct    121  AVHASLDKFLASVSTVLTSKYR  142
+
+
+>P01923.1 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; 
+AltName: Full=Hemoglobin alpha chain; Contains: RecName: 
+Full=Hemopressin [Gorilla gorilla gorilla]
+ P01979.1 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; 
+AltName: Full=Hemoglobin alpha chain; Contains: RecName: 
+Full=Hemopressin [Ornithorhynchus anatinus]
+Length=141
+
+ Score = 259 bits (683),  Expect = 5e-78
+ Identities = 136/141 (96%), Positives = 138/141 (98%), Gaps = 0/141 (0%)
+
+pattern                     ****                                          
+Query    2    VLSPADKSNVKAAWGKVGGHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGK  61
+              VLSPADK+NVKAAWGKVG HAG+YGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGK
+Sbjct    1    VLSPADKTNVKAAWGKVGAHAGDYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGK  60
+
+Query    62   KVADALTLAVGHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPA  121
+              KVADALT AV HVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPA
+Sbjct    61   KVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPA  120
+
+Query    122  VHASLDKFLASVSTVLTSKYR  142
+              VHASLDKFLASVSTVLTSKYR
+Sbjct    121  VHASLDKFLASVSTVLTSKYR  141
+
+
+>P67818.1 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; 
+AltName: Full=Hemoglobin alpha chain; Contains: RecName: 
+Full=Hemopressin [Saguinus oedipus]
+Length=141
+
+ Score = 259 bits (682),  Expect = 7e-78
+ Identities = 136/141 (96%), Positives = 138/141 (98%), Gaps = 0/141 (0%)
+
+pattern                     ****                                          
+Query    2    VLSPADKSNVKAAWGKVGGHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGK  61
+              VLSPADKSNVKAAWGKVGGHAG+YGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGK
+Sbjct    1    VLSPADKSNVKAAWGKVGGHAGDYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGK  60
+
+Query    62   KVADALTLAVGHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPA  121
+              KVADALT AV HVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAH PA+FTPA
+Sbjct    61   KVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHHPADFTPA  120
+
+Query    122  VHASLDKFLASVSTVLTSKYR  142
+              VHASLDKFLASVSTVLTSKYR
+Sbjct    121  VHASLDKFLASVSTVLTSKYR  141
+
+
+>Q9TS35.2 RecName: Full=Hemoglobin subunit alpha-1; AltName: Full=Alpha-1-globin; 
+AltName: Full=Hemoglobin alpha-1 chain; Contains: 
+RecName: Full=Hemopressin [Hylobates lar]
+ Q7LZC3.1 RecName: Full=Hemoglobin subunit alpha-A; AltName: Full=Alpha-A-globin; 
+AltName: Full=Hemoglobin alpha-A chain [Streptopelia 
+orientalis]
+Length=142
+
+ Score = 258 bits (681),  Expect = 9e-78
+ Identities = 136/142 (96%), Positives = 138/142 (97%), Gaps = 0/142 (0%)
+
+pattern                      ****                                         
+Query    1    MVLSPADKSNVKAAWGKVGGHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  60
+              MVLSPADK+NVKAAWGKVG HAG+YGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG
+Sbjct    1    MVLSPADKTNVKAAWGKVGAHAGDYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  60
+
+Query    61   KKVADALTLAVGHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP  120
+              KKVADALT AV HVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAH PAEFTP
+Sbjct    61   KKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHHPAEFTP  120
+
+Query    121  AVHASLDKFLASVSTVLTSKYR  142
+              AVHASLDKFLASVSTVLTSKYR
+Sbjct    121  AVHASLDKFLASVSTVLTSKYR  142
+
+
+>P01935.1 RecName: Full=Hemoglobin subunit alpha-3; AltName: Full=Alpha-3-globin; 
+AltName: Full=Hemoglobin alpha-2 chain [Pan troglodytes]
+Length=141
+
+ Score = 242 bits (639),  Expect = 7e-73
+ Identities = 123/141 (87%), Positives = 135/141 (96%), Gaps = 0/141 (0%)
+
+pattern                     ****                                          
+Query    2    VLSPADKSNVKAAWGKVGGHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGK  61
+              VLSPADK+NVKAAWGKVG HAG+YGAEALERMFLSFPTTKTYFPHFDLSHGSA+VKGHGK
+Sbjct    1    VLSPADKTNVKAAWGKVGAHAGZYGAEALERMFLSFPTTKTYFPHFDLSHGSAZVKGHGK  60
+
+Query    62   KVADALTLAVGHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPA  121
+              KVA AL+ AV H+DDMPNALSALS+LHAHKLRV+PV+FKLL+HCLLVTLAA  P++FTPA
+Sbjct    61   KVAKALSBAVZHLDDMPNALSALSBLHAHKLRVBPVBFKLLNHCLLVTLAABFPSZFTPA  120
+
+Query    122  VHASLDKFLASVSTVLTSKYR  142
+              VHAS+DKFLASVSTVLTSKYR
+Sbjct    121  VHASVDKFLASVSTVLTSKYR  141
+
+
+>P01966.2 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; 
+AltName: Full=Hemoglobin alpha chain; Contains: RecName: 
+Full=Hemopressin [Bos taurus]
+Length=142
+
+ Score = 238 bits (628),  Expect = 1e-71
+ Identities = 126/142 (89%), Positives = 132/142 (93%), Gaps = 0/142 (0%)
+
+pattern                      ****                                         
+Query    1    MVLSPADKSNVKAAWGKVGGHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  60
+              MVLS ADK NVKAAWGKVGGHA EYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG
+Sbjct    1    MVLSAADKGNVKAAWGKVGGHAAEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  60
+
+Query    61   KKVADALTLAVGHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP  120
+               KVA ALT AV H+DD+P ALS LSDLHAHKLRVDPVNFKLLSH LLVTLA+HLP++FTP
+Sbjct    61   AKVAAALTKAVEHLDDLPGALSELSDLHAHKLRVDPVNFKLLSHSLLVTLASHLPSDFTP  120
+
+Query    121  AVHASLDKFLASVSTVLTSKYR  142
+              AVHASLDKFLA+VSTVLTSKYR
+Sbjct    121  AVHASLDKFLANVSTVLTSKYR  142
+
+
+
+
+Lambda      K        H        a         alpha
+   0.270   0.0470     1.00     0.00     0.00 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.270   0.0470     1.00     0.00     0.00     0.00 
+
+Effective search space used: 3171
+Results from round 1
+
+
+Query= hB z
+
+Length=142
+1 occurrence(s) of pattern: 
+G-K-V-G at position(s) 16 of query sequence
+pattern probability=2.01339e-05
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+P01966.2 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Al...  268     1e-80
+P63107.2 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Al...  238     1e-71
+P69905.2 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Al...  236     5e-71
+P67818.1 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Al...  235     1e-70
+P01923.1 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Al...  233     4e-70
+Q9TS35.2 RecName: Full=Hemoglobin subunit alpha-1; AltName: Full=...  232     8e-70
+P01935.1 RecName: Full=Hemoglobin subunit alpha-3; AltName: Full=...  226     3e-68
+
+
+
+Significant alignments for pattern occurrence 1 at position 16
+
+>P01966.2 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; 
+AltName: Full=Hemoglobin alpha chain; Contains: RecName: 
+Full=Hemopressin [Bos taurus]
+Length=142
+
+ Score = 268 bits (705),  Expect = 1e-80
+ Identities = 142/142 (100%), Positives = 142/142 (100%), Gaps = 0/142 (0%)
+
+pattern                      ****                                         
+Query    1    MVLSAADKGNVKAAWGKVGGHAAEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  60
+              MVLSAADKGNVKAAWGKVGGHAAEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG
+Sbjct    1    MVLSAADKGNVKAAWGKVGGHAAEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  60
+
+Query    61   AKVAAALTKAVEHLDDLPGALSELSDLHAHKLRVDPVNFKLLSHSLLVTLASHLPSDFTP  120
+              AKVAAALTKAVEHLDDLPGALSELSDLHAHKLRVDPVNFKLLSHSLLVTLASHLPSDFTP
+Sbjct    61   AKVAAALTKAVEHLDDLPGALSELSDLHAHKLRVDPVNFKLLSHSLLVTLASHLPSDFTP  120
+
+Query    121  AVHASLDKFLANVSTVLTSKYR  142
+              AVHASLDKFLANVSTVLTSKYR
+Sbjct    121  AVHASLDKFLANVSTVLTSKYR  142
+
+
+>P63107.2 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; 
+AltName: Full=Hemoglobin alpha chain; Contains: RecName: 
+Full=Hemopressin [Macaca fuscata fuscata] >sp|P63108.2| 
+RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; 
+AltName: Full=Hemoglobin alpha chain; Contains: RecName: 
+Full=Hemopressin [Macaca mulatta]
+ P01986.2 RecName: Full=Hemoglobin subunit alpha-A; AltName: Full=Alpha-A-globin; 
+AltName: Full=Hemoglobin alpha-A chain [Anas platyrhynchos]
+Length=142
+
+ Score = 238 bits (628),  Expect = 1e-71
+ Identities = 126/142 (89%), Positives = 132/142 (93%), Gaps = 0/142 (0%)
+
+pattern                      ****                                         
+Query    1    MVLSAADKGNVKAAWGKVGGHAAEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  60
+              MVLS ADK NVKAAWGKVGGHA EYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG
+Sbjct    1    MVLSPADKSNVKAAWGKVGGHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  60
+
+Query    61   AKVAAALTKAVEHLDDLPGALSELSDLHAHKLRVDPVNFKLLSHSLLVTLASHLPSDFTP  120
+               KVA ALT AV H+DD+P ALS LSDLHAHKLRVDPVNFKLLSH LLVTLA+HLP++FTP
+Sbjct    61   KKVADALTLAVGHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP  120
+
+Query    121  AVHASLDKFLANVSTVLTSKYR  142
+              AVHASLDKFLA+VSTVLTSKYR
+Sbjct    121  AVHASLDKFLASVSTVLTSKYR  142
+
+
+>P69905.2 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; 
+AltName: Full=Hemoglobin alpha chain; Contains: RecName: 
+Full=Hemopressin [Homo sapiens] >sp|P69906.2| RecName: Full=Hemoglobin 
+subunit alpha; AltName: Full=Alpha-globin; AltName: 
+Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin 
+[Pan paniscus] >sp|P69907.2| RecName: Full=Hemoglobin 
+subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin 
+alpha chain; Contains: RecName: Full=Hemopressin 
+[Pan troglodytes]
+ P01972.1 RecName: Full=Hemoglobin subunit alpha-1/2; AltName: Full=Alpha-1/2-globin; 
+AltName: Full=Hemoglobin alpha-1/2 chain [Odocoileus 
+virginianus virginianus]
+Length=142
+
+ Score = 236 bits (623),  Expect = 5e-71
+ Identities = 125/142 (88%), Positives = 131/142 (92%), Gaps = 0/142 (0%)
+
+pattern                      ****                                         
+Query    1    MVLSAADKGNVKAAWGKVGGHAAEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  60
+              MVLS ADK NVKAAWGKVG HA EYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG
+Sbjct    1    MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  60
+
+Query    61   AKVAAALTKAVEHLDDLPGALSELSDLHAHKLRVDPVNFKLLSHSLLVTLASHLPSDFTP  120
+               KVA ALT AV H+DD+P ALS LSDLHAHKLRVDPVNFKLLSH LLVTLA+HLP++FTP
+Sbjct    61   KKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP  120
+
+Query    121  AVHASLDKFLANVSTVLTSKYR  142
+              AVHASLDKFLA+VSTVLTSKYR
+Sbjct    121  AVHASLDKFLASVSTVLTSKYR  142
+
+
+>P67818.1 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; 
+AltName: Full=Hemoglobin alpha chain; Contains: RecName: 
+Full=Hemopressin [Saguinus oedipus]
+Length=141
+
+ Score = 235 bits (620),  Expect = 1e-70
+ Identities = 124/141 (88%), Positives = 130/141 (92%), Gaps = 0/141 (0%)
+
+pattern                     ****                                          
+Query    2    VLSAADKGNVKAAWGKVGGHAAEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGA  61
+              VLS ADK NVKAAWGKVGGHA +YGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG 
+Sbjct    1    VLSPADKSNVKAAWGKVGGHAGDYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGK  60
+
+Query    62   KVAAALTKAVEHLDDLPGALSELSDLHAHKLRVDPVNFKLLSHSLLVTLASHLPSDFTPA  121
+              KVA ALT AV H+DD+P ALS LSDLHAHKLRVDPVNFKLLSH LLVTLA+H P+DFTPA
+Sbjct    61   KVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHHPADFTPA  120
+
+Query    122  VHASLDKFLANVSTVLTSKYR  142
+              VHASLDKFLA+VSTVLTSKYR
+Sbjct    121  VHASLDKFLASVSTVLTSKYR  141
+
+
+>P01923.1 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; 
+AltName: Full=Hemoglobin alpha chain; Contains: RecName: 
+Full=Hemopressin [Gorilla gorilla gorilla]
+ P01979.1 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; 
+AltName: Full=Hemoglobin alpha chain; Contains: RecName: 
+Full=Hemopressin [Ornithorhynchus anatinus]
+Length=141
+
+ Score = 233 bits (615),  Expect = 4e-70
+ Identities = 123/141 (87%), Positives = 130/141 (92%), Gaps = 0/141 (0%)
+
+pattern                     ****                                          
+Query    2    VLSAADKGNVKAAWGKVGGHAAEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGA  61
+              VLS ADK NVKAAWGKVG HA +YGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG 
+Sbjct    1    VLSPADKTNVKAAWGKVGAHAGDYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGK  60
+
+Query    62   KVAAALTKAVEHLDDLPGALSELSDLHAHKLRVDPVNFKLLSHSLLVTLASHLPSDFTPA  121
+              KVA ALT AV H+DD+P ALS LSDLHAHKLRVDPVNFKLLSH LLVTLA+HLP++FTPA
+Sbjct    61   KVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPA  120
+
+Query    122  VHASLDKFLANVSTVLTSKYR  142
+              VHASLDKFLA+VSTVLTSKYR
+Sbjct    121  VHASLDKFLASVSTVLTSKYR  141
+
+
+>Q9TS35.2 RecName: Full=Hemoglobin subunit alpha-1; AltName: Full=Alpha-1-globin; 
+AltName: Full=Hemoglobin alpha-1 chain; Contains: 
+RecName: Full=Hemopressin [Hylobates lar]
+ Q7LZC3.1 RecName: Full=Hemoglobin subunit alpha-A; AltName: Full=Alpha-A-globin; 
+AltName: Full=Hemoglobin alpha-A chain [Streptopelia 
+orientalis]
+Length=142
+
+ Score = 232 bits (613),  Expect = 8e-70
+ Identities = 123/142 (87%), Positives = 130/142 (92%), Gaps = 0/142 (0%)
+
+pattern                      ****                                         
+Query    1    MVLSAADKGNVKAAWGKVGGHAAEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  60
+              MVLS ADK NVKAAWGKVG HA +YGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG
+Sbjct    1    MVLSPADKTNVKAAWGKVGAHAGDYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  60
+
+Query    61   AKVAAALTKAVEHLDDLPGALSELSDLHAHKLRVDPVNFKLLSHSLLVTLASHLPSDFTP  120
+               KVA ALT AV H+DD+P ALS LSDLHAHKLRVDPVNFKLLSH LLVTLA+H P++FTP
+Sbjct    61   KKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHHPAEFTP  120
+
+Query    121  AVHASLDKFLANVSTVLTSKYR  142
+              AVHASLDKFLA+VSTVLTSKYR
+Sbjct    121  AVHASLDKFLASVSTVLTSKYR  142
+
+
+>P01935.1 RecName: Full=Hemoglobin subunit alpha-3; AltName: Full=Alpha-3-globin; 
+AltName: Full=Hemoglobin alpha-2 chain [Pan troglodytes]
+Length=141
+
+ Score = 226 bits (599),  Expect = 3e-68
+ Identities = 116/141 (82%), Positives = 129/141 (91%), Gaps = 0/141 (0%)
+
+pattern                     ****                                          
+Query    2    VLSAADKGNVKAAWGKVGGHAAEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGA  61
+              VLS ADK NVKAAWGKVG HA +YGAEALERMFLSFPTTKTYFPHFDLSHGSA+VKGHG 
+Sbjct    1    VLSPADKTNVKAAWGKVGAHAGZYGAEALERMFLSFPTTKTYFPHFDLSHGSAZVKGHGK  60
+
+Query    62   KVAAALTKAVEHLDDLPGALSELSDLHAHKLRVDPVNFKLLSHSLLVTLASHLPSDFTPA  121
+              KVA AL+ AV+HLDD+P ALS LS+LHAHKLRV+PV+FKLL+H LLVTLA+  PS+FTPA
+Sbjct    61   KVAKALSBAVZHLDDMPNALSALSBLHAHKLRVBPVBFKLLNHCLLVTLAABFPSZFTPA  120
+
+Query    122  VHASLDKFLANVSTVLTSKYR  142
+              VHAS+DKFLA+VSTVLTSKYR
+Sbjct    121  VHASVDKFLASVSTVLTSKYR  141
+
+
+
+
+Lambda      K        H        a         alpha
+   0.270   0.0470     1.00     0.00     0.00 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.270   0.0470     1.00     0.00     0.00     0.00 
+
+Effective search space used: 3171
+
+
+  Database: tfp
+    Posted date:  Oct 30, 2026  12:55 PM
+  Number of letters in database: 3,263
+  Number of sequences in database:  23
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

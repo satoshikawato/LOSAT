@@ -46,7 +46,7 @@ Shared rules across this page unless an item states otherwise:
 
 ### Shared query and subject IDs (`-parse_deflines`)
 
-For hits, `blastn`, `blastp`, `blastx`, `rpsblast`, `rpstblastn`, `tblastn` and `tblastx` are not part of this section: they show the sequence that was hit ([Differences](differences.md#each-hit-shows-the-sequence-that-was-hit)).
+For hits, `blastn`, `blastp`, `blastx`, `rpsblast`, `rpstblastn`, `tblastn` and `tblastx` are not part of this section: they show the sequence that was hit ([Differences](differences.md#each-hit-shows-the-sequence-that-was-hit)). In `psiblast -phi_pattern` with one round, a query without letters is not part of this section either: LOSAT searches the queries with letters and shows each hit as its own sequence ([Differences](differences.md#psiblast--phi_pattern-a-query-after-a-query-without-letters)).
 
 - **Repeated query Seq-ids**:
   - A query repeats an earlier one where that one has its whole Seq-id: accession, version, name and type (`gb|`, `emb|` and `dbj|` of an accession of the usual form are one type where there is no name). `gb|X.1|A`, `gb|X.1|B` and `ref|X.1|` are three queries, each searched with its own letters. Of a query with several Seq-ids, the one that NCBI BLAST+ reads it by counts (`gi|1|gb|Y.1|` repeats `gi|1|gb|X.1|`, not `gi|2|gb|Y.1|`).

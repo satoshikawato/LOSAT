@@ -111,6 +111,11 @@ The oracle is NCBI BLAST+ 2.17.0 `psiblast ... -num_threads 1`.
   `db.phi.varlen.*` rows (PR #1654 R3): `ps8_varlen_q1.faa` / `ps8_varlen_s1.faa` and `ps8_varlen_q2.faa` /
   `ps8_varlen_s2.faa` with `tests/fixtures/phi/cx12c.pat` (`C-x(1,2)-C`), exercising variable-length pattern
   hits starting at the same offset (`CACC`) under `-culling_limit` and `-best_hit_*`.
+- `phi_empty_*.faa` (line RG-ID, phi-empty-query-report; rows `db.phi.own.*` of `psiblast.phi.tsv`): PHI-BLAST queries
+  beside records without letters. `phi_empty_two.faa`: two such records after the first of three queries. With `-parse_deflines`:
+  `phi_empty_ids.faa`: `q1` without letters, then `Q1` and `q2`; `phi_empty_ids_mid.faa`: `q1`, `Q1` without letters, `q2`;
+  `phi_empty_equal.faa`: `gb|AAA00001.1|` without letters, the same id with letters, then `hB`; `phi_empty_dbid.faa`: a
+  record without letters with the id of a sequence of `tests/db_search/taxfilter/tfp`, then `hC` and `hB`.
 - `ps8a2_set_q.faa` and `ps8a2_set_s.faa` (line PS, PS8a-2; rows `db.phi.set.0` and `db.phi.ss.set.*` of
   `psiblast.phi.tsv`, pattern `tests/fixtures/phi/wcx2hw.pat` `W-C-x(2)-H-W`): a random 300-letter query (Python's
   `random.Random(7)`, letters without `W`) with the pattern at 51 (`WCAAHW`) and 251 (`WCKLHW`), and a subject of
@@ -132,8 +137,8 @@ The oracle is NCBI BLAST+ 2.17.0 `psiblast ... -num_threads 1`.
   the second query of three).
 - `ps8b_o2.faa` and `ps8b_e_o2.faa` (line PS, PS8b fix round 1): RAS2 of *S. cerevisiae* with an `O` as its 201st
   letter and a second place of `tests/fixtures/phi/ploop.pat` (two results of one PHI query, the first with the query's
-  message), and the same after a record without letters (`empty first`: each result carries the message of the
-  batch's record of its index), rows `db.phi.b.o2.5` and `db.phi.b.eo2.5`.
+  message), and the same after a record without letters (`empty first`: each query has its own
+  report and message), rows `db.phi.b.o2.5` and `db.phi.b.eo2.5`.
 - `ps8b_w1.faa` and `ps8b_w2.faa` (line PS, PS8b fix round 2): the first lines of `tk.faa` with a hyphen on line 3 (`w1`), and
   two records, a hyphen on line 3 and a digit on line 7 (`w2`), so that the FASTA reader warns once for each query: the rows
   `db.phi.b.w1.{5,0,it2.5}` and `db.phi.b.w2.{5,6}` pin the warnings' number and order in BLAST XML (outfmt 5) of one PHI round.
@@ -159,7 +164,7 @@ The oracle is NCBI BLAST+ 2.17.0 `psiblast ... -num_threads 1`.
   (`tk.faa`, a query without hits, `rnd.faa`), `ps15b4_esc.faa` (`tk.faa`'s letters with the title
   `a "quoted" \back & <lt> title`, the escapes of XML2 and JSON), `ps15b4_phi_two.faa` (`tk.faa` and BDT63550.1 of
   `tests/fasta/PajaWSV.faa`, two queries with the pattern of `tests/fixtures/phi/ploop.pat`), `ps15b4_phi_gap.faa`
-  (a record without letters, then `tk.faa`: PHI-BLAST reports the batch under the first), `ps15b4_phi_lc.faa`
+  (a record without letters, then `tk.faa`: each has its own report, where NCBI writes the hits under the first), `ps15b4_phi_lc.faa`
   (`tk.faa` with its first 9 letters in lower case: with `-lcase_masking` PHI-BLAST's results carry that mask) and
   `ps15b4_nzp_self.faa`
   (`sM_nz_p` of `tests/db_search/nz_p.faa`: with `-parse_deflines` the database holds the query's Seq-id, which

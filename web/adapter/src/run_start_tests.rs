@@ -4172,15 +4172,14 @@ fn psiblast_phi_pattern_runs_as_the_cli_does() {
     }
 }
 
-// Line WUX's WUX-PHI-QIDX (decisions D-78-Q1 and D-78-Q2): a record without letters before a
-// query joins its PHI-BLAST batch, whose results NCBI's reports name by that record (rows
-// `db.phi.e1.*`: `Query= e1 empty`, `Length=0`, outfmt 6's `qseqid` e1). The HSP records (stream
-// 1) are under it as the library's records are (`HspRecord::q_idx`), with its length (0: null),
-// and so are the values of their subjects (stream 15), whose Query Cover has no value there: null,
-// with the text `N/A`, as NCBI's tabular writes `qcovs` of these subjects. At the default E value
-// the batch has HSPs (`db.phi.e1.10f`: 27 rows of e1; with `-evalue 1e-3`, `db.phi.e1.0`, none).
+// A record without letters before a query joins its PHI-BLAST batch. NCBI names the batch's hits by
+// that record (`PD-LOSAT-NCBI-DEFECTS`, #2790); LOSAT's reports name the query that was searched
+// (rows `db.phi.e1.*`). The HSP records (stream 1) are under that query as the library's records
+// are (`HspRecord::q_idx`), with its length, and so are the values of their subjects (stream 15),
+// each with a Query Cover. At the default E value the query has HSPs (`db.phi.e1.10f`; with
+// `-evalue 1e-3`, `db.phi.e1.0`, none).
 #[test]
-fn a_phi_batch_s_records_and_values_are_under_its_first_query() {
+fn a_phi_hit_s_record_and_values_are_under_its_own_query_after_a_record_without_letters() {
     use losat::api::{read_fasta, validate, Inputs, Program, Role};
     let query = "tests/fasta/psiblast/ps8_e1_q3.faa";
     let database = "tests/db_search/paja";
@@ -4204,19 +4203,14 @@ fn a_phi_batch_s_records_and_values_are_under_its_first_query() {
         .hsps
         .iter()
         .map(|hsp| {
-            let length = (hsp.query_length > 0).then(|| hsp.query_length.to_string());
-            format!(
-                "{} {} {}",
-                hsp.index,
-                hsp.q_idx,
-                length.as_deref().unwrap_or("null")
-            )
+            assert_eq!(hsp.query_length, queries[hsp.q_idx].seq().len());
+            format!("{} {} {}", hsp.index, hsp.q_idx, hsp.query_length)
         })
         .collect();
     assert!(
-        outcome.hsps.iter().any(|hsp| hsp.q_idx == 0)
-            && outcome.hsps.iter().all(|hsp| hsp.q_idx != 1),
-        "the batch of the record without letters has HSPs, under it"
+        outcome.hsps.iter().any(|hsp| hsp.q_idx == 1)
+            && outcome.hsps.iter().all(|hsp| hsp.q_idx != 0),
+        "the query after the record without letters has HSPs, and that record has none"
     );
     let field = |record: &str, name: &str| {
         let key = format!("\"{name}\":");
@@ -4254,11 +4248,8 @@ fn a_phi_batch_s_records_and_values_are_under_its_first_query() {
     for line in values.lines() {
         let texts = &line[line.find("\"text\":").unwrap() + 7..];
         let (cover, cover_text) = (field(line, "query_cover"), field(texts, "query_cover"));
-        if field(line, "q_idx") == "0" {
-            assert_eq!((&*cover, &*cover_text), ("null", "\"N/A\""), "{line}");
-        } else {
-            assert_eq!(cover_text, format!("\"{cover}%\""), "{line}");
-        }
+        assert!(cover.parse::<u32>().is_ok(), "{line}");
+        assert_eq!(cover_text, format!("\"{cover}%\""), "{line}");
     }
 }
 

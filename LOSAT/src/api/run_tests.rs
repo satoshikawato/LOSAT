@@ -1182,15 +1182,11 @@ fn psiblast_archive_beside_other_formats_of_several_queries_and_of_a_pattern() {
     each_report_is_its_formats_alone(&search, inputs, &[&["6", "11"]], "-phi_pattern");
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1652-1712
-// Line WUX's WUX-PHI-QIDX (decision D-78-Q1): a record without letters before a query joins its
-// PHI-BLAST batch, whose results NCBI's reports name by that record (rows `db.phi.e1.*`: `Query=
-// e1 empty`, `Length=0`, outfmt 6's `qseqid` e1). Each record names the query of its outfmt 6 row,
-// with that query's length, and counts its rank among that query's records. At the default E value
-// the batch has HSPs (`db.phi.e1.10f`: 27 rows of e1); with `-evalue 1e-3` (`db.phi.e1.0`) it has
-// none.
+// A record without letters before a query joins its PHI-BLAST batch. NCBI names the batch's hits by
+// that record (`PD-LOSAT-NCBI-DEFECTS`); here each record names the query that was searched, with
+// that query's length, and the record without letters has none.
 #[test]
-fn a_phi_batch_has_its_records_under_its_first_query() {
+fn a_phi_hit_has_its_own_query_after_a_record_without_letters() {
     let search = validate(Program::Psiblast, &["-num_iterations", "1"]).unwrap();
     let query_name = "tests/fasta/psiblast/ps8_e1_q3.faa";
     let (queries, _) =
@@ -1220,10 +1216,8 @@ fn a_phi_batch_has_its_records_under_its_first_query() {
         assert_eq!(record.query_length, queries[record.q_idx].seq().len());
         assert!(record.occurrence.is_some(), "record {}", record.index);
     }
-    let first = outcome.hsps.iter().filter(|record| record.q_idx == 0);
-    assert!(first.clone().count() > 0, "e1's batch has HSPs");
-    assert!(first.clone().all(|record| record.query_length == 0));
-    assert!(outcome.hsps.iter().all(|record| record.q_idx != 1));
+    assert!(outcome.hsps.iter().any(|record| record.q_idx == 1));
+    assert!(outcome.hsps.iter().all(|record| record.q_idx != 0));
     for q_idx in 0..queries.len() {
         let ranks: Vec<usize> = outcome
             .hsps
@@ -1233,9 +1227,9 @@ fn a_phi_batch_has_its_records_under_its_first_query() {
             .collect();
         assert_eq!(ranks, (0..ranks.len()).collect::<Vec<_>>(), "query {q_idx}");
     }
-    // With `-query_loc` the length of each record is the interval's as given, as its `qlen`: 100
-    // for e1 too, which has no letters (NCBI BLAST+ 2.17.0 writes 100). The first two records alone:
-    // letters 1 to 100 of the third do not hold the pattern, which ends the run with an error.
+    // With `-query_loc` the length of each record is the interval's as given, as its `qlen`. The first
+    // two records alone: letters 1 to 100 of the third do not hold the pattern, which ends the run
+    // with an error.
     let search = validate(
         Program::Psiblast,
         &["-num_iterations", "1", "-query_loc", "1-100"],
@@ -1256,7 +1250,7 @@ fn a_phi_batch_has_its_records_under_its_first_query() {
         })
         .collect();
     assert_eq!(rows, records);
-    assert!(outcome.hsps.iter().any(|record| record.q_idx == 0));
+    assert!(outcome.hsps.iter().all(|record| record.q_idx == 1));
     assert!(outcome.hsps.iter().all(|record| record.query_length == 100));
 }
 

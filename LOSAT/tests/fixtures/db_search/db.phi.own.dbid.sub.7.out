@@ -1,0 +1,34 @@
+
+P69905 none: Sequence contains no data 
+# PHIBLASTP 2.17.0+
+# Iteration: 1
+# Query: P69905.2 none
+# Database: User specified sequence set (Input: )
+# 0 hits found
+# PHIBLASTP 2.17.0+
+# Iteration: 1
+# Query: hC y
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 7 hits found
+hC	P63107.2	100.000	142	0	0	1	142	1	142	1.68e-81	271
+hC	P69905.2	97.183	142	4	0	1	142	1	142	6.18e-79	262
+hC	P01923.1	96.454	141	5	0	2	142	1	141	5.30e-78	259
+hC	P67818.1	96.454	141	5	0	2	142	1	141	6.93e-78	259
+hC	Q9TS35.2	95.775	142	6	0	1	142	1	142	9.06e-78	258
+hC	P01935.1	87.234	141	18	0	2	142	1	141	7.16e-73	242
+hC	P01966.2	88.732	142	16	0	1	142	1	142	1.37e-71	238
+# PHIBLASTP 2.17.0+
+# Iteration: 1
+# Query: hB z
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 7 hits found
+hB	P01966.2	100.000	142	0	0	1	142	1	142	1.44e-80	268
+hB	P63107.2	88.732	142	16	0	1	142	1	142	1.37e-71	238
+hB	P69905.2	88.028	142	17	0	1	142	1	142	5.25e-71	236
+hB	P67818.1	87.943	141	17	0	2	142	1	141	1.17e-70	235
+hB	P01923.1	87.234	141	18	0	2	142	1	141	4.49e-70	233
+hB	Q9TS35.2	86.620	142	19	0	1	142	1	142	7.68e-70	232
+hB	P01935.1	82.270	141	25	0	2	142	1	141	3.29e-68	226
+# BLAST processed 0 queries

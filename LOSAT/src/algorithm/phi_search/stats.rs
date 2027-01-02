@@ -124,7 +124,7 @@ pub(crate) fn search_space(db_length: i64, db_num_seqs: i64, min_match_length: i
 /// The context of a PHI search as psiblast's `-sum_stats true` links its preliminary HSPs
 /// (`BLAST_LinkHsps` with the score block of `s_PHIScoreBlkFill`, whose gapped block is the table's
 /// `karlin`): its Lambda and a `logK` of 0 (the block's `logK` is never set), the length of the
-/// batch's first query (`contexts[0]`, the context of every PHI HSP), the minimum pattern length as
+/// query (NCBI's is that of the batch's first query, `contexts[0]`), the minimum pattern length as
 /// the length adjustment (`Blast_SetPHIPatternInfo`) and the pattern's search space
 /// (`search_space`).
 pub(crate) fn link_context(

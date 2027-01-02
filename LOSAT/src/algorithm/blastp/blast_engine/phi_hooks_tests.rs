@@ -1,28 +1,10 @@
 use super::*;
 use crate::blastinput::seq_range::RangedBatch;
 
-fn frames(lengths: &[usize]) -> Vec<Vec<QueryFrame>> {
-    lengths
-        .iter()
-        .map(|&aa_len| {
-            vec![QueryFrame {
-                frame: 1,
-                aa_seq: vec![0; aa_len + 2].into(),
-                aa_seq_nomask: None,
-                aa_len,
-                orig_len: aa_len,
-                seg_masks: Vec::new(),
-            }]
-        })
-        .collect()
-}
-
-// psiblast `-phi_pattern` with one round (PS8a fix round 1): a batch of queries without letters
-// and the next query is searched as that query, under the first query's Seq-id (NCBI BLAST+
-// 2.17.0 `PS/tmp/rev8a/ncbi3/er.first.0`, `er.mid.0`); a batch's report shows the searched
-// query's rows with gaps only where its first query has no letters.
+// psiblast `-phi_pattern` with one round: each query of a reader's batch, those without letters
+// and the next query, has a report of its own; the setup's errors count the batch's queries.
 #[test]
-fn a_phi_batch_is_searched_as_its_query_with_letters() {
+fn each_query_of_a_phi_batch_has_its_own_report() {
     let batches = [
         RangedBatch {
             input: 0..1,
@@ -37,22 +19,13 @@ fn a_phi_batch_is_searched_as_its_query_with_letters() {
             searched: 3..3,
         },
     ];
-    let phi = phi_batches(&batches, &frames(&[7, 0, 5]));
-    assert_eq!(
-        phi,
-        [
-            PhiBatch {
-                queries: 0..1,
-                searched: 0,
-            },
-            PhiBatch {
-                queries: 1..3,
-                searched: 2,
-            },
-        ]
-    );
-    assert_eq!((phi[0].first(), phi[0].shows_gaps()), (0, false));
-    assert_eq!((phi[1].first(), phi[1].shows_gaps()), (1, true));
+    let phi = phi_batches(&batches);
+    assert_eq!(phi, [batch(0, 0..1), batch(1, 1..3), batch(2, 1..3)]);
+    assert_eq!(phi[2].queries(), 2..3);
+}
+
+fn batch(query: usize, set_up_with: std::ops::Range<usize>) -> PhiBatch {
+    PhiBatch { query, set_up_with }
 }
 
 fn encode(text: &str) -> Vec<u8> {
@@ -79,7 +52,6 @@ fn the_traceback_reads_the_kept_hsps_from_their_preliminary_tags() {
         pattern,
         query: &query,
         segments: &segments,
-        first_length: query.len(),
         score: &score,
         karlin: stats::phi_karlin("BLOSUM62", 11, 1).unwrap(),
         db_length: 1000,
@@ -235,7 +207,6 @@ fn phi_call(
                     pattern: std::sync::Arc::clone(pattern),
                     query: &query,
                     segments: &[(0, query.len() - 1)],
-                    first_length: query.len(),
                     score: &score,
                     karlin: stats::phi_karlin("BLOSUM62", 11, 1).unwrap(),
                     db_length: 100,
@@ -252,7 +223,6 @@ fn phi_call(
         .collect();
     PhiCall {
         searches,
-        shown_gaps: vec![None; queries.len()],
         batches,
         lookup_hits: AtomicI64::new(0),
         refusal: Mutex::new(None),
@@ -263,55 +233,56 @@ fn phi_call(
     }
 }
 
-// psiblast `-phi_pattern` in BLAST XML and the reports' warnings (PS8b fix round 1): result `i`
-// of a batch carries the messages of the batch's query `i` and none past its last query (NCBI
-// BLAST+ 2.17.0 `PS/ps8b/fix1/ncbi/o2.5`, `e_o2.5`); where nothing is searched each query of the
-// batch is a result of its own (`n.b90.two.5`).
+// psiblast `-phi_pattern` in BLAST XML and the reports' warnings: the first result of a query
+// carries its messages and the later ones none (NCBI BLAST+ 2.17.0 `PS/ps8b/fix1/ncbi/o2.5`); a
+// query without letters has one result without hits, and so has each query where nothing is
+// searched (`n.b90.two.5`).
 #[test]
-fn each_phi_result_carries_the_messages_of_the_batch_query_of_its_index() {
+fn the_first_result_of_a_phi_query_carries_its_messages() {
+    use crate::report::pairwise::psiblast_round::phi_round::PhiFooter;
     let pattern = std::sync::Arc::new(
         crate::algorithm::phi_search::pattern::PhiPattern::compile(b"G-K-S").unwrap(),
     );
-    let batches = vec![
-        PhiBatch {
-            queries: 0..1,
-            searched: 0,
-        },
-        PhiBatch {
-            queries: 1..3,
-            searched: 2,
-        },
-    ];
+    let batches = vec![batch(0, 0..1), batch(1, 1..3), batch(2, 1..3)];
     let queries = ["MKAGKSTLLWGKSAA", "", "MGKSWGKSLGKSAAA"];
     let searched = phi_call(&pattern, &queries, batches.clone(), None);
     assert_eq!(searched.message_queries(&batches[0]), [Some(0), None]);
-    assert_eq!(
-        searched.message_queries(&batches[1]),
-        [Some(1), Some(2), None]
-    );
-    assert_eq!(searched.results(), 5);
+    assert_eq!(searched.message_queries(&batches[1]), [Some(1)]);
+    assert_eq!(searched.message_queries(&batches[2]), [Some(2), None, None]);
+    assert_eq!(searched.result_queries(&batches[1]), [1]);
+    assert_eq!(searched.result_queries(&batches[2]), [2, 2, 2]);
+    assert_eq!(searched.footer(&batches[1]), PhiFooter::NoLetters);
+    assert_eq!(searched.footer(&batches[2]), PhiFooter::Searched);
+    assert!(!searched.has_no_set());
+    assert_eq!(searched.results(), 6);
     let per_query = [b"a".to_vec(), b"b".to_vec(), b"c".to_vec()];
-    assert_eq!(searched.result_warnings(&batches[1], &per_query), b"bc");
+    assert_eq!(searched.result_warnings(&batches[1], &per_query), b"b");
+    assert_eq!(searched.result_warnings(&batches[2], &per_query), b"c");
     let unsearched = phi_call(
         &pattern,
         &queries,
         batches.clone(),
         Some("Matrix BLOSUM90 not allowed in PHI-BLAST\n".to_string()),
     );
-    assert_eq!(unsearched.message_queries(&batches[1]), [Some(1), Some(2)]);
+    assert_eq!(unsearched.message_queries(&batches[2]), [Some(2)]);
+    // Without pattern statistics the messages of the reader's batch come together, as in NCBI.
+    let warnings = batches
+        .iter()
+        .map(|batch| unsearched.result_warnings(batch, &per_query));
+    assert!(warnings.eq([&b"a"[..], b"bc", b""]));
+    assert!(unsearched.has_no_set());
     assert_eq!(unsearched.results(), 3);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1652-1712
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2068-2084
-// Line WUX's WUX-PHI-QIDX (decision D-78-Q1): each row of the library's hit list is reported in a
-// result of its batch's first query, as NCBI's reports name it (`PhiBlastResults2SeqAlign_OMF`;
-// rows `db.phi.e1.*`: `Query= e1 empty`, `Length=0`), with the length that the tables' `qlen`
-// writes for it (with `-query_loc` that of the interval as given: NCBI writes 99900 for
-// `-query_loc 100-99999` and 100 for e1 under `1-100`), and the positions of the batch's
-// occurrences come under that query.
+// Each row of the library's hit list is reported in a
+// result of the query that was searched, also after a query without letters (NCBI names the
+// batch's first query, `PD-LOSAT-NCBI-DEFECTS`), with the length that the tables' `qlen` writes for
+// it (with `-query_loc` that of the interval as given: NCBI writes 99900 for `-query_loc
+// 100-99999`), and the positions of the occurrences come under that query.
 #[test]
-fn each_library_row_is_reported_under_its_batch_s_first_query() {
+fn each_library_row_is_reported_under_its_own_query() {
     #[derive(Default)]
     struct Seen {
         positions: Vec<(usize, Vec<u64>)>,
@@ -359,16 +330,7 @@ fn each_library_row_is_reported_under_its_batch_s_first_query() {
         crate::algorithm::phi_search::pattern::PhiPattern::compile(b"G-K-S").unwrap(),
     );
     // Query 0 has no letters and joins query 1's batch; query 2 is a batch of its own.
-    let batches = vec![
-        PhiBatch {
-            queries: 0..2,
-            searched: 1,
-        },
-        PhiBatch {
-            queries: 2..3,
-            searched: 2,
-        },
-    ];
+    let batches = vec![batch(0, 0..2), batch(1, 0..2), batch(2, 2..3)];
     let mut call = phi_call(
         &pattern,
         &["", "MGKSWGKSLGKSAAA", "MKAGKSTLL"],
@@ -417,8 +379,7 @@ fn each_library_row_is_reported_under_its_batch_s_first_query() {
             Some((&[0, 15, 9], &ranges, Some(&mut seen))),
         )
         .unwrap();
-    // The rows keep their searched query, whose letters they read; their results name the batch's
-    // first.
+    // The rows and their results name the searched query.
     let row_queries: Vec<u32> = rows.iter().map(|row| row.hit.q_idx).collect();
     assert_eq!(row_queries, [1, 1, 1, 2]);
     let result = |query, query_length, number| PhiOccurrence {
@@ -429,14 +390,14 @@ fn each_library_row_is_reported_under_its_batch_s_first_query() {
     assert_eq!(
         results,
         [
-            result(0, 0, 1),
-            result(0, 0, 1),
-            result(0, 0, 3),
+            result(1, 15, 1),
+            result(1, 15, 1),
+            result(1, 15, 3),
             result(2, 9, 1)
         ]
     );
     assert_eq!(seen.occurrences, results);
-    assert_eq!(seen.positions, [(0, vec![2, 6, 10]), (2, vec![4])]);
+    assert_eq!(seen.positions, [(1, vec![2, 6, 10]), (2, vec![4])]);
     for range_length in [100, 99_900] {
         let ranged = seq_range::QueryInput {
             range_length: Some(range_length),
@@ -450,7 +411,7 @@ fn each_library_row_is_reported_under_its_batch_s_first_query() {
             .iter()
             .map(|result| (result.query, result.query_length))
             .collect();
-        assert_eq!(given, [0, 0, 0, 2].map(|query| (query, range_length)));
+        assert_eq!(given, [1, 1, 1, 2].map(|query| (query, range_length)));
     }
 }
 
@@ -572,7 +533,6 @@ fn remap_hsp_subject_past_end_truncates_and_invalidates_scores() {
     let queries = super::super::ShownQueries {
         records: &query_records,
         bioseq: None,
-        phi_shown: &[],
     };
     let subjects = super::super::ShownSubjects::Records(&subject_records);
 
@@ -825,10 +785,7 @@ fn a_phi_pssm_reads_the_first_occurrences_subjects_alone() {
     let pattern = std::sync::Arc::new(
         crate::algorithm::phi_search::pattern::PhiPattern::compile(b"G-K-S").unwrap(),
     );
-    let batches = vec![PhiBatch {
-        queries: 0..1,
-        searched: 0,
-    }];
+    let batches = vec![batch(0, 0..1)];
     let phi = phi_call(&pattern, &["MKAGKSTLLWGKSAA"], batches, None);
     assert_eq!(phi.occurrences(0), 2);
     // Subject 0 (E 1e-30, below the threshold) found by occurrence `of_0`, subject 1 (E 1.0) by
@@ -880,10 +837,7 @@ fn a_phi_pssm_loads_the_first_occurrences_reads_in_their_order() {
     let pattern = std::sync::Arc::new(
         crate::algorithm::phi_search::pattern::PhiPattern::compile(b"G-K-S").unwrap(),
     );
-    let batches = vec![PhiBatch {
-        queries: 0..1,
-        searched: 0,
-    }];
+    let batches = vec![batch(0, 0..1)];
     let phi = phi_call(&pattern, &["MKAGKSTLLWGKSAA"], batches, None);
     assert_eq!(phi.occurrences(0), 2);
     // Subject 0 (E 1e-30) found by occurrence 2 alone, subject 1 (E 1e-20) by occurrence 1: both
@@ -993,10 +947,7 @@ fn a_phi_reports_record_reads_follow_the_pattern_occurrences() {
     let pattern = std::sync::Arc::new(
         crate::algorithm::phi_search::pattern::PhiPattern::compile(b"G-K-S").unwrap(),
     );
-    let batches = vec![PhiBatch {
-        queries: 0..1,
-        searched: 0,
-    }];
+    let batches = vec![batch(0, 0..1)];
     let mut phi = phi_call(&pattern, &["MKAGKSTLLWGKSAA"], batches, None);
     assert_eq!(phi.occurrences(0), 2);
     phi.occurrence_lists = vec![vec![
@@ -1045,10 +996,7 @@ fn a_phi_pairwise_reports_read_every_occurrences_lines_before_the_alignments() {
         crate::algorithm::phi_search::pattern::PhiPattern::compile(b"G-K-S").unwrap(),
     );
     let phi_of = |occurrence_lists: Vec<Option<BlastpHitList>>| {
-        let batches = vec![PhiBatch {
-            queries: 0..1,
-            searched: 0,
-        }];
+        let batches = vec![batch(0, 0..1)];
         let mut phi = phi_call(&pattern, &["MKAGKSTLLWGKSAA"], batches, None);
         assert_eq!(phi.occurrences(0), 2);
         phi.occurrence_lists = vec![occurrence_lists];

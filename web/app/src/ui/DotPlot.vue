@@ -104,7 +104,7 @@ const subjectLength = computed(() => subject.value?.length ?? 1);
 const queryId = computed(() => query.value?.id ?? '');
 const subjectId = computed(() => subject.value?.first.sseqid ?? '');
 const units = computed(() => loaded.value?.units ?? { query: '', subject: '' });
-/** The query axis is as long as the Graphic Summary's bar (`querySpan`: a query without letters has its HSPs' positions). */
+/** The query axis is as long as the Graphic Summary's bar (`querySpan`: the query's length). */
 const querySpanned = computed(() => querySpan(loaded.value?.index, props.state.qIdx, props.state.round, queryLength.value));
 const extent = computed(() => ({ x: querySpanned.value, y: Math.max(1, subjectLength.value) }));
 

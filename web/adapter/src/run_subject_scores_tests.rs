@@ -582,8 +582,8 @@ fn psiblast_gives_the_values_of_each_round() {
 }
 
 /// A subject for which NCBI's table has no row (its reads throw) has its pair with every value
-/// null, and a number that is not finite is null as in the HSP records, with NCBI's text; a cover
-/// of a query without letters is null, with the text `N/A`.
+/// null, and a number that is not finite is null as in the HSP records, with NCBI's text; a row
+/// without a cover has null, with the text `N/A`.
 #[test]
 fn a_subject_without_a_row_has_nulls() {
     use losat::web_adapter::{SubjectScores, TableRow};
@@ -608,8 +608,8 @@ fn a_subject_without_a_row_has_nulls() {
                 99.895,
             )),
         },
-        // A PHI-BLAST table under a query without letters (decision D-78-Q2): no cover, whose
-        // text is NCBI's tabular `qcovs` there.
+        // A PHI-BLAST occurrence's row without a cover (`TableRow::query_cover`: a query without
+        // letters, to which no search gives a hit), whose text is `N/A`.
         SubjectScores {
             q_idx: 1,
             s_idx: 5,

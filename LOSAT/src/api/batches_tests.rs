@@ -276,6 +276,42 @@ fn check_batches_end_as_the_run(programs: &[Program], searching: &[Program]) {
     }
 }
 
+/// With `-parse_deflines`, a PHI-BLAST query without letters has no id that another query meets
+/// (`query_batch::scope_ids`; `PD-LOSAT-NCBI-DEFECTS`), in the batches as in the whole run: of `q1`
+/// without letters, `Q1` and `q2`, the first two are one batch of one letter at least, and the run's
+/// scope of `-subject` takes `Q1` for no repeat of `q1`.
+#[test]
+fn a_phi_query_without_letters_lends_no_id_to_the_batches() {
+    let options = ["-num_iterations", "1", "-evalue", "1", "-parse_deflines"];
+    let search = validate(Program::Psiblast, &options).unwrap();
+    let read = |path: &str| std::fs::read(path).unwrap();
+    let (queries, subjects) = crate::api::read_inputs(
+        &search,
+        &read("tests/fasta/psiblast/phi_empty_ids.faa"),
+        &read("tests/fasta/PajaWSV.faa"),
+    )
+    .unwrap();
+    let lengths: Vec<usize> = queries.iter().map(|query| query.seq().len()).collect();
+    assert_eq!(lengths, [0, 104, 624]);
+    let pattern = read("tests/fixtures/phi/c2c.pat");
+    for inputs in [
+        Inputs::new(&queries, &subjects),
+        Inputs::database(&queries, "tests/db_search/paja"),
+    ] {
+        let inputs = inputs.phi_pattern(&pattern);
+        let whole = run_collect(&search, inputs, &["6"]).unwrap();
+        let batches: Result<Vec<Batch>, Error> = run_batches(&search, inputs).unwrap().collect();
+        let batches = batches.unwrap();
+        let ranges: Vec<Range<usize>> = batches.iter().map(|b| b.query_indices.clone()).collect();
+        assert_eq!(ranges, [0..2, 2..3]);
+        let hsps: Vec<_> = batches.into_iter().flat_map(|batch| batch.hsps).collect();
+        assert_eq!(hsps, whole.hsps);
+        for (query, hits) in [(0, false), (1, true), (2, true)] {
+            assert_eq!(hsps.iter().any(|hsp| hsp.q_idx == query), hits, "{query}");
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:136-137
 /// A `BATCH_SIZE` of 0 reads no query: the batches end with the run's error, but BLASTN's, whose
 /// application takes 0 as no size.

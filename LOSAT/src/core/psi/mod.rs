@@ -251,9 +251,9 @@ pub(crate) fn x_psi_rows_print_summary() {
 
 /// `PSICreatePssmWithDiagnostics` with the options `options`; `sbp` is `None` for a matrix
 /// without frequency data (the engine then stops at the stage of the frequency ratios with
-/// [`PsiError::NoMatrixFrequencyData`], where NCBI crashes). The rows of `msa`
-/// move into the packed alignment and, those still in use after the purge, into the alignment of the
-/// stages that follow: the engine makes no copy of them.
+/// [`PsiError::NoMatrixFrequencyData`], where NCBI crashes). The rows of `msa` move into
+/// the packed alignment and, those still in use after the purge, into the alignment of the stages
+/// that follow: the engine makes no copy of them.
 /// `LOSAT_X_PSIROWS` (on unless `=0`): the purge compares 64 positions of two rows at a time
 /// (`x_purge_planes.rs`) and the sequence weights keep the columns' letter counts from one position
 /// to the next (`x_weight_terms.rs`).

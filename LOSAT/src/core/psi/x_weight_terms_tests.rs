@@ -25,13 +25,19 @@ fn random_rows(
     }
     let query = msa.rows[0].clone();
     for row in &mut msa.rows[1..] {
-        let mut position = if random.below(3) == 0 {
+        let mut position = if length > 90 {
+            random.below(4usize)
+        } else if random.below(3) == 0 {
             0
         } else {
             random.below(length)
         };
         for _ in 0..1 + random.below(3) {
-            let stop = (position + 1 + random.below(length)).min(length);
+            let stop = if length > 90 {
+                length - random.below(4usize)
+            } else {
+                (position + 1 + random.below(length)).min(length)
+            };
             for p in position..stop {
                 let inside = p > position && p + 1 < stop;
                 let kind = if any_letter { 1 } else { random.below(10) };
@@ -95,10 +101,14 @@ fn the_tables_give_the_weights_of_the_loops() {
     let mut random = Random::splitmix(4);
     let (mut before_start, mut most_letters) = (0, 0);
     for case in 0..1500 {
-        let length = 1 + random.below(90usize);
-        let rows = 1 + random.below(40usize);
+        let length = if case % 12 == 1 {
+            91 + random.below(110usize)
+        } else {
+            1 + random.below(90usize)
+        };
         let structure_group = case % 5 == 0;
         let any_letter = case % 7 == 0;
+        let rows = 1 + random.below(if any_letter { 120usize } else { 40 });
         let input = random_rows(&mut random, (length, rows), any_letter, structure_group);
         let mut msa = Msa::new(PackedMsa::new(input.clone()));
         if structure_group {

@@ -2335,8 +2335,8 @@ fn x_mb_queue() -> XMbQueue {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_lookup.c:74-76
 /// The chains of `words` (cell, query offset + 1; in the order of indexing) made again from the last
 /// word to the first, so that each lists its words in the order of indexing. A function of its own:
-/// inside `build_mb_lookup` the loop reads the tables' addresses from the stack for every word when
-/// that function has a variable or two more.
+/// inside `build_mb_lookup` the second loop read the address and the length of `next_pos` from the
+/// stack for every word when that function had a variable or two more.
 #[inline(never)]
 fn x_link_ascending(words: &[(u32, u32)], hashtable: &mut [u32], next_pos: &mut [u32]) {
     for &(bucket, _) in words {

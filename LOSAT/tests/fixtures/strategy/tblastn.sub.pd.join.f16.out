@@ -50,47 +50,17 @@
               <query-id>NP_000001.1</query-id>
               <query-title>first</query-title>
               <query-len>50</query-len>
-              <hits>
-                <Hit>
-                  <num>1</num>
-                  <description>
-                    <HitDescr>
-                      <id>s1</id>
-                      <title>subject</title>
-                    </HitDescr>
-                  </description>
-                  <len>180</len>
-                  <hsps>
-                    <Hsp>
-                      <num>1</num>
-                      <bit-score>127.872</bit-score>
-                      <score>320</score>
-                      <evalue>3.2928e-46</evalue>
-                      <identity>60</identity>
-                      <positive>60</positive>
-                      <query-from>1</query-from>
-                      <query-to>60</query-to>
-                      <hit-from>1</hit-from>
-                      <hit-to>180</hit-to>
-                      <hit-frame>1</hit-frame>
-                      <align-len>60</align-len>
-                      <gaps>0</gaps>
-                      <qseq>MDIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIG</qseq>
-                      <hseq>MDIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIG</hseq>
-                      <midline>MDIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIG</midline>
-                    </Hsp>
-                  </hsps>
-                </Hit>
-              </hits>
+              <hits></hits>
               <stat>
                 <Statistics>
-                  <hsp-len>7</hsp-len>
-                  <eff-space>5088</eff-space>
+                  <hsp-len>6</hsp-len>
+                  <eff-space>4312</eff-space>
                   <kappa>0.041</kappa>
                   <lambda>0.267</lambda>
                   <entropy>0.14</entropy>
                 </Statistics>
               </stat>
+              <message>No hits found</message>
             </Search>
           </bl2seq>
         </Results>

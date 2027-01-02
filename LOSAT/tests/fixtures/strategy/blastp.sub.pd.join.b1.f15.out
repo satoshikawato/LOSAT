@@ -73,35 +73,35 @@
                 "num": 1,
                 "description": [
                   {
-                    "id": "s1",
-                    "title": "subject"
+                    "id": "s2",
+                    "title": "other"
                   }
                 ],
-                "len": 60,
+                "len": 50,
                 "hsps": [
                   {
                     "num": 1,
-                    "bit_score": 127.872,
-                    "score": 320,
-                    "evalue": 2.96352e-46,
-                    "identity": 60,
-                    "positive": 60,
+                    "bit_score": 107.457,
+                    "score": 267,
+                    "evalue": 2.01392e-38,
+                    "identity": 50,
+                    "positive": 50,
                     "query_from": 1,
-                    "query_to": 60,
+                    "query_to": 50,
                     "hit_from": 1,
-                    "hit_to": 60,
-                    "align_len": 60,
+                    "hit_to": 50,
+                    "align_len": 50,
                     "gaps": 0,
-                    "qseq": "MDIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIG",
-                    "hseq": "MDIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIG",
-                    "midline": "MDIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIG"
+                    "qseq": "MGPDESREAQKMDRNPLYSVRFGKAIEDDKDTPFDHQMDVYQTTPLECIL",
+                    "hseq": "MGPDESREAQKMDRNPLYSVRFGKAIEDDKDTPFDHQMDVYQTTPLECIL",
+                    "midline": "MGPDESREAQKMDRNPLYSVRFGKAIEDDKDTPFDHQMDVYQTTPLECIL"
                   }
                 ]
               }
             ],
             "stat": {
-              "hsp_len": 7,
-              "eff_space": 5088,
+              "hsp_len": 6,
+              "eff_space": 4312,
               "kappa": 0.041,
               "lambda": 0.267,
               "entropy": 0.14

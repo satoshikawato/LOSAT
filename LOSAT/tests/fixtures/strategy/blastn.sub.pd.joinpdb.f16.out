@@ -49,47 +49,17 @@
               <query-id>1ABC_A</query-id>
               <query-title>first</query-title>
               <query-len>150</query-len>
-              <hits>
-                <Hit>
-                  <num>1</num>
-                  <description>
-                    <HitDescr>
-                      <id>s1</id>
-                      <title>subject</title>
-                    </HitDescr>
-                  </description>
-                  <len>180</len>
-                  <hsps>
-                    <Hsp>
-                      <num>1</num>
-                      <bit-score>316.897</bit-score>
-                      <score>171</score>
-                      <evalue>2.14552e-91</evalue>
-                      <identity>177</identity>
-                      <query-from>1</query-from>
-                      <query-to>180</query-to>
-                      <query-strand>Plus</query-strand>
-                      <hit-from>1</hit-from>
-                      <hit-to>180</hit-to>
-                      <hit-strand>Plus</hit-strand>
-                      <align-len>180</align-len>
-                      <gaps>0</gaps>
-                      <qseq>ATGGATATTGTTTGGTCTACCTTTTCTGCTCGTATTCAATTTGCTCAATATGTTCCGCCGAAAATTATTCGTTTTACCTGGCATAATCATCCGTCTCTGGAAGGTTGGAATGGTCGTCAATTTTATGATATTGGTGAAAATACCGGTATGTTTCGTCTGGGTTTTCCGAAATTTATTGGT</qseq>
-                      <hseq>ATGGATATTGTTTGGTCTACCTTTTCTGCTCGTATTCAGTTTGCTCAGTATGTTCCGCCGAAAATTATTCGTTTTACCTGGCATAATCATCCGTCTCTGGAAGGTTGGAATGGTCGTCAGTTTTATGATATTGGTGAAAATACCGGTATGTTTCGTCTGGGTTTTCCGAAATTTATTGGT</hseq>
-                      <midline>|||||||||||||||||||||||||||||||||||||| |||||||| ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||| ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||</midline>
-                    </Hsp>
-                  </hsps>
-                </Hit>
-              </hits>
+              <hits></hits>
               <stat>
                 <Statistics>
                   <hsp-len>9</hsp-len>
-                  <eff-space>53352</eff-space>
+                  <eff-space>43992</eff-space>
                   <kappa>0.46</kappa>
                   <lambda>1.28</lambda>
                   <entropy>0.85</entropy>
                 </Statistics>
               </stat>
+              <message>No hits found</message>
             </Search>
           </bl2seq>
         </Results>

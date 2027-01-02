@@ -334,7 +334,11 @@ fn a_query_batch_goes_on_with_what_the_batches_before_left() {
         assert_eq!(ascii_ends(&whole), expected, "{case}: one search");
         assert_eq!(ascii_ends(&apart), expected, "{case}: the batches");
         // Without the files, the records and the posts.
-        let batches = batches_of_the_whole(&search(options), inputs, &case);
+        let options = options.iter().copied();
+        let options: Vec<&str> = options
+            .filter(|option| *option != "-save_each_pssm")
+            .collect();
+        let batches = batches_of_the_whole(&search(&options), inputs, &case);
         let warned = |batch: &Batch| {
             let posts = String::from_utf8_lossy(&batch.diagnostics);
             posts
@@ -396,13 +400,33 @@ fn a_later_batch_knows_the_ids_of_the_queries_before_it() {
         return;
     }
     let search = search(&["-parse_deflines"]);
-    let read = |name: &str| std::fs::read(file(name)).expect(name);
-    // `qserp`, `dupA` with a kinase, `dupA` with a serpin, `qtail`.
-    let records = read_input_records(&search, &read("q_dup.faa"), &read("subj_serpin.faa"));
-    let records = records.expect("the records");
-    let whole = run_collect(&search, records.inputs(), &["6"]).map(|outcome| outcome.hsps);
-    let batches = run_batches(&search, records.inputs()).expect("the batches");
-    let batches: Result<Vec<Batch>, Error> = batches.collect();
-    let batches = batches.map(|batches| batches.into_iter().flat_map(|batch| batch.hsps));
-    assert_eq!(batches.map(|hsps| hsps.collect::<Vec<_>>()), whole);
+    let read = |name: &str| std::fs::read_to_string(file(name)).expect(name);
+    let subject = read("subj_serpin.faa");
+    let named = |title: &str, name: &str| {
+        let text = read(name);
+        let (_, letters) = text.split_once('\n').expect("a title");
+        format!(">{title}\n{letters}")
+    };
+    let [serpin, kinase, tail] = ["q_serpin.faa", "q_pk.faa", "q_tail.faa"];
+    // The second `dup` is searched in the letters of the first: of 1094 letters the first 364, a
+    // serpin too. Of 364 letters the second one's 1094 are not had, which ends the run.
+    for (first, second, ends) in [(tail, serpin, false), (serpin, tail, true)] {
+        let query = [
+            named("dup", first),
+            named("b", kinase),
+            named("dup", second),
+        ]
+        .concat();
+        let records = read_input_records(&search, query.as_bytes(), subject.as_bytes());
+        let records = records.expect("the records");
+        let whole = run_collect(&search, records.inputs(), &["6"]).map(|outcome| outcome.hsps);
+        let batches = run_batches(&search, records.inputs()).expect("the batches");
+        let batches: Result<Vec<Batch>, Error> = batches.collect();
+        let batches = batches.map(|batches| batches.into_iter().flat_map(|batch| batch.hsps));
+        let batches = batches.map(|hsps| hsps.collect::<Vec<_>>());
+        assert_eq!(batches, whole, "{first}, {second}");
+        assert_eq!(whole.is_err(), ends, "{first}, {second}");
+        let of_last = |hsps: Vec<HspRecord>| hsps.iter().any(|hsp| hsp.q_idx == 2);
+        assert!(ends || whole.is_ok_and(of_last), "{first}, {second}");
+    }
 }

@@ -114,11 +114,9 @@ impl ListedSubjects {
             parsed: parsed.by_rank,
             title_refusal: parsed.refused,
             program: database.program,
-            own: database.own_records,
             utf8: headers.first_utf8(),
             seen: Default::default(),
             seen_first: 0,
-            ordinal_taxonomy: Vec::new(),
             prefetch_warning: Default::default(),
             seq_aligns: reads.seq_aligns(),
         })

@@ -1761,7 +1761,7 @@ fn report_sections_first(
                     run.batches,
                     run.searched_queries,
                     scope_records,
-                    (&[], None),
+                    &[],
                 ),
             )
         });
@@ -2456,10 +2456,9 @@ fn search_delta_batch(
                                     batches,
                                     searched_queries,
                                     scope_records,
-                                    (&[], None),
+                                    &[],
                                 ),
                             ),
-                            &outputs.formats,
                             (None, at > 0),
                         )?;
                     }

@@ -29,9 +29,6 @@ use crate::report::record::SubjectNames;
 
 /// What the sections of a BLASTP report read (module doc).
 pub(super) struct AnchoredSequences<'a> {
-    /// Whether every hit is shown as its own sequence (`ResolvedBlastpArgs::shows_own_records`):
-    /// no subject is the query's record, and the query's masks lie on the query's rows alone.
-    pub(super) own_records: bool,
     pub(super) contexts: &'a [QueryContext],
     /// The query records (their letters, with a PSSM query's Bioseq letters, and their labels).
     pub(super) queries: ShownQueries<'a>,
@@ -68,31 +65,15 @@ fn push_masks(masks: &[(i32, i32)], out: &mut Vec<Mask>) {
 
 impl ReportSequences for AnchoredSequences<'_> {
     fn rows_match_by_id(&self) -> bool {
-        !self.own_records
+        false
     }
 
     /// A `-subject` record read with `-parse_deflines` that is the query's record, or for which
     /// the scope of the query finds the query's own Bioseq (`subject_is_query_record`, line RG-XT
     /// item X7-6), or a database sequence for which it finds the query's own Bioseq
     /// (`report_prep::HeldLetters::found_is_query`, line RG item X7-3).
-    fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool {
-        if self.own_records {
-            return false;
-        }
-        match self.names {
-            SubjectNames::Records(_) | SubjectNames::Coded(_) => {
-                let records = self.names.records();
-                match (self.queries.records.get(q_idx), records.get(s_idx as usize)) {
-                    (Some(query), Some(subject)) => subject_is_query_record(
-                        query,
-                        subject,
-                        self.subject_seen.of_with_own(q_idx, s_idx),
-                    ),
-                    _ => false,
-                }
-            }
-            SubjectNames::Database { .. } => self.held.found_is_query(q_idx, s_idx as usize),
-        }
+    fn subject_is_query(&self, _: usize, _: u32) -> bool {
+        false
     }
 
     fn query_letters(&self, q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>) {

@@ -923,13 +923,6 @@ pub struct ResolvedBlastpArgs {
 }
 
 impl ResolvedBlastpArgs {
-    /// Whether the call writes every hit with the record of the sequence that it is aligned to
-    /// (`report::db_subject::ParsedSubject::into_own`; `PD-LOSAT-NCBI-DEFECTS`), and two sequences
-    /// as two hits: every program does.
-    pub(crate) fn shows_own_records(&self) -> bool {
-        true
-    }
-
     /// Program name for LOSAT's refusal messages, the program the user ran: `"DELTABLAST"` in
     /// `deltablast`'s domain search (`RpsSearch::domain_search`, an rpsblast call) and in the
     /// domain sections of `-show_domain_hits`, which report its arguments

@@ -1941,7 +1941,6 @@ pub(super) fn write_pairwise(
         let anchored_sequences =
             (view != crate::report::pairwise::PairwiseView::Pairwise).then(|| {
                 anchored::AnchoredSequences {
-                    own_records: args.shows_own_records(),
                     contexts: report_contexts,
                     queries: ShownQueries::of(query_records, args, None),
                     query_placements: &ranges.query_input.placements,
@@ -2105,7 +2104,6 @@ fn write_phi_window(
     let phi_query_masks = row_masks.of_queries(true);
     // The report's sequences: the query-anchored sections' (outfmt 1 to 4).
     let report_sequences = anchored::AnchoredSequences {
-        own_records: args.shows_own_records(),
         contexts: report_contexts,
         queries: ShownQueries::of(query_records, args, None),
         query_placements: &ranges.query_input.placements,

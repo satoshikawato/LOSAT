@@ -6,9 +6,9 @@
 //! (`multidb/lda`). NCBI posts the batch's Seq-align title first, then stops with "DB contains no
 //! accession info." (exit status 2), in every format that prefetches (0, 3, 5, 6, 7, 10, 15, 18;
 //! frozen on ws in `rgxt76dev_lr/s1/*.nerr`); outfmt 8 does not prefetch and posts the title
-//! alone (exit status 0). LOSAT dropped the post in BLASTP and TBLASTN. BLASTN and
-//! TBLASTX show each hit as the record that it is aligned to, look no id up and have
-//! no such stop: they refuse the title, which their reports read. PSIBLAST,
+//! alone (exit status 0). LOSAT dropped the post in TBLASTN. BLASTN, BLASTP, BLASTX and
+//! TBLASTX show each hit as the record that it is aligned to, look no id up and have no such
+//! stop: they refuse the title, which their reports read. PSIBLAST,
 //! which prunes its batch after the traceback, refuses the batch: LOSAT does not know which of
 //! its traceback's titles NCBI's Seq-aligns read before the stop. With a taxonomy database that
 //! writes a text at a load that looks a taxid up (`tests/seqdb/taxdb/bad_magic`, `-outfmt` 0 and 6;
@@ -139,11 +139,39 @@ fn check(program: &str, query: (&Path, &[&str]), db: &str, dir: &Path) {
     }
 }
 
+/// BLASTP, as TBLASTX below, looks no id up and has no such stop: it refuses the title in the
+/// formats that read it (0, 5, 6 and 18), and outfmt 8 posts it alone, as NCBI does (NCBI
+/// BLAST+ 2.17.0 on this laptop, 2027-01-01: the post of outfmt 8, exit status 0; its stop in the
+/// other formats comes from the lookup of the hit's id, #2709 class 5, which LOSAT does not copy).
 #[test]
-fn blastp_posts_the_stopping_batch_seq_align_title_before_the_stop() {
+fn blastp_has_no_stop_and_refuses_the_title_that_posts() {
     let dir = temp_dir("blastp");
     let query = query(&dir, "q.faa", &["multidb/mix2_q.faa", "tchar/tc_qv5.faa"]);
-    check("blastp", (&query, &[]), &list(""), &dir);
+    let bad_magic = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/bad_magic");
+    let db = list("");
+    let refusal = "Error: database sequence 3 has a stored title with a byte outside ' ' to '~' \
+                   (NCBI BLAST+ shows it as '#' and writes an error message each time it reads the \
+                   definition line)";
+    let program = "; this is not supported by LOSAT's BLASTP\n";
+    for (outfmt, taxdb) in [
+        ("0", None),
+        ("5", None),
+        ("6", None),
+        ("18", None),
+        ("0", Some(bad_magic.as_path())),
+        ("6", Some(bad_magic.as_path())),
+    ] {
+        let output = run(&dir, "blastp", (&query, &[]), (&db, taxdb), outfmt);
+        let cell = format!("-outfmt {outfmt} BLASTDB {taxdb:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.starts_with(refusal), "{cell}: {stderr}");
+        assert!(stderr.ends_with(program), "{cell}: {stderr}");
+        assert_eq!(stderr.lines().count(), 1, "{cell}: {stderr}");
+        assert_eq!(output.status.code(), Some(1), "{cell}");
+    }
+    let output = run(&dir, "blastp", (&query, &[]), (&db, None), "8");
+    assert_eq!(output.stderr, post("blastp"));
+    assert_eq!(output.status.code(), Some(0));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -277,7 +305,9 @@ fn psiblast_refuses_a_stopping_batch_whose_traceback_reports_a_posting_title() {
 /// traceback, PR #2201, review 24 N7) is read where NCBI makes the batch's Seq-aligns, before the
 /// stop: one post, then the stop, also in the programs that cut the lists after the traceback
 /// (NCBI 2.17.0, frozen on 2026-12-26). A query of `head`, then of `ldp`'s letters, on
-/// `multidb/lda multidb/ldp` and a database whose x1 has the title and the letters `x1`.
+/// `multidb/lda multidb/ldp` and a database whose x1 has the title and the letters `x1`. BLASTP is
+/// not here since #2709: it looks no id up, has no stop, and posts the title and writes its rows
+/// (`score0_title_posts.rs` has its case).
 #[test]
 fn the_title_of_a_subject_with_score_0_alone_posts_before_the_stop() {
     const G: (&str, &str) = ("GGGSSSAGGSGAAG", "AGAGAGAGGGAGGAAGGGGGGGGGTCNVQVHV");
@@ -287,8 +317,7 @@ fn the_title_of_a_subject_with_score_0_alone_posts_before_the_stop() {
     let rounds = ["-num_iterations", "2"];
     let domains = ["-rpsdb", rpsdb.to_str().unwrap()];
     for (program, (head, x1), extra) in [
-        ("blastp", G, &[][..]),
-        ("psiblast", G, &[]),
+        ("psiblast", G, &[][..]),
         ("psiblast", G, &rounds),
         ("deltablast", K, &domains),
     ] {
@@ -316,12 +345,7 @@ fn the_title_of_a_subject_with_score_0_alone_posts_before_the_stop() {
         let multidb = fixtures().join("multidb");
         let list = format!("{0}/lda {0}/ldp {1}", multidb.display(), db.display());
         // The formats 6 and 0 cut the lists after the traceback, 18 does not.
-        let formats = if program == "blastp" {
-            &["6", "0"][..]
-        } else {
-            &["6", "0", "18"]
-        };
-        for outfmt in formats {
+        for outfmt in ["6", "0", "18"] {
             let options = [&["-evalue", "1e6", "-seg", "no"], extra].concat();
             let output = losat()
                 .args([program, "-query"])

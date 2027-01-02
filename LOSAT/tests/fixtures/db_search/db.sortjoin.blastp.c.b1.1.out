@@ -54,9 +54,18 @@ Length=187
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-1ABC Unknown                                                          209     9e-75
+1ABC title 0 line 0                                                   209     9e-75
 
 
+
+Query_2  11   IYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTTLGTSYREDCTASARRPFDPYRP  70
+1ABC     23   ............................................................  82
+
+Query_2  71   DHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKDQRMQINFKDDMDQCDWFHVRIGHMTHV  130
+1ABC     83   ......................................G-------.V..YPT.DWCLK.  135
+
+Query_2  131  WFWN  134
+1ABC     136  G.C.  139
 
 
 Lambda      K        H        a         alpha

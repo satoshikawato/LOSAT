@@ -19,6 +19,69 @@ Length=24
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-PIG:abc Unknown                                                       44.5    1e-14
+PIG:abc dpig A                                                        44.5    1e-14
 
 
+>PIG:abc dpig A
+Length=22
+
+ Score = 44.5 bits (106),  Expect = 1e-14, Method: Composition-based stats.
+ Identities = 22/22 (100%), Positives = 22/22 (100%), Gaps = 0/22 (0%)
+
+Query  1   IVLARIDDRLIHGQVATTWTKE  22
+           IVLARIDDRLIHGQVATTWTKE
+Sbjct  1   IVLARIDDRLIHGQVATTWTKE  22
+
+
+
+Lambda      K        H        a         alpha
+   0.322    0.139    0.432    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0863    0.140     1.90     42.6     43.6 
+
+Effective search space used: 1440
+
+
+Query= lcl|zzq other query
+
+Length=24
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+PIG:xyz dpig B                                                        37.0    1e-11
+
+
+>PIG:xyz dpig B
+Length=18
+
+ Score = 37.0 bits (87),  Expect = 1e-11, Method: Composition-based stats.
+ Identities = 18/18 (100%), Positives = 18/18 (100%), Gaps = 0/18 (0%)
+
+Query  1   KTPAIRLLDKAKIPYELH  18
+           KTPAIRLLDKAKIPYELH
+Sbjct  1   KTPAIRLLDKAKIPYELH  18
+
+
+
+Lambda      K        H        a         alpha
+   0.321    0.140    0.491    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 1440
+
+
+  Database: r23
+    Posted date:  Dec 22, 2026  3:55 PM
+  Number of letters in database: 60
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Window for multiple hits: 40

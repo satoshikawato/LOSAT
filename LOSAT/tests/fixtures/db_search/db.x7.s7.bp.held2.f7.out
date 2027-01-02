@@ -15,6 +15,6 @@ qx	gb||LOCUSZ	200	100	N/A
 # Database: User specified sequence set (Input: tests/db_search/x7s7/s_ur.fa)
 # Fields: query id, subject id, subject length, % query coverage per subject, % query coverage per uniq subject
 # 2 hits found
-qf	gb||LOCUSZ	200	100	N/A
-qf	emb||LOCUSZ	140	N/A	N/A
+qf	gb||LOCUSZ	200	59	N/A
+qf	emb||LOCUSZ	140	41	N/A
 # BLAST processed 3 queries

@@ -28,7 +28,7 @@ Length=320
 Sequences producing significant alignments:                          (Bits)  Value
 
 kcb3 kc12c weak_unver better                                          427     1e-156
-KCW91004.1 q weak_unver pos2                                          259     1e-91 
+KCW91004 kc12c weak_unver subject                                     259     1e-91 
 
 
 

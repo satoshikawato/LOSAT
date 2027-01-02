@@ -27,12 +27,13 @@ Length=56
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-JHT00001.1 record one                                                 68.6    2e-21
+JHT00001 record one again                                             68.6    2e-21
+JHT00001.1 record one                                                 60.5    3e-18
 
 
 
 Query_1     1   ACATEWEDVTSQIPHQWVCDCGACTTLGTSYREDCTASARRPFDPYRPDHAQDGPH  56
-JHT00001.1  46                       EGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTT  80
+JHT00001    46                       .LDAL..............................  80
 JHT00001.1  55  ..........................IM.                             83
 
 

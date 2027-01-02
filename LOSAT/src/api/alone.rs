@@ -471,9 +471,8 @@ struct SharedPosts {
 /// passed on, the events of each format's rows and headings counted by its place (`counts`), which
 /// a diverged format's run alone skips (`AloneObserver`), and the search's own events (its
 /// queries' statistics and messages, subjects, rounds: no format's) counted (`shared`), which the
-/// runs alone give the observer after those (`Given`). A count, not the bytes written: a held run
-/// (BLASTX's `blast_xml::HeldFormats`) gives its events before its bytes reach their sinks, and
-/// drops a diverged format's bytes with the hold.
+/// runs alone give the observer after those (`Given`). A count, not the bytes written: a report's
+/// events may come before its bytes reach their sink.
 struct CountedObserver<'o> {
     observer: &'o mut (dyn FormatObserver + Send),
     counts: Vec<usize>,

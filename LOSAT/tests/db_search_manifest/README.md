@@ -13,8 +13,10 @@ several programs is repeated in each of their files); `read_manifest` refuses a 
 where a freeze would move it.
 `LOSAT/tests/check_manifest_sizes.py` fails CI when a file passes 512 KiB: move a row family of it, its rows and their
 `# Rows` comment lines, to its own file (the loader needs no change).
-A `# Rows` line of `blastn` or `tblastx` says what NCBI's own run writes; rows that it names may be gone or hold NCBI's
-run with other ids (`../db_search/README.md`, last section).
+A `# Rows` line of `blastn`, `blastp`, `rpsblast` or `tblastx` says what NCBI's own run writes. A row of these programs that such a
+line, a covers cell or an older decision entry names may hold NCBI's run with other ids (`../db_search/README.md`, last two
+sections), may have lost its `.reject` ending, or may be gone: #2579, #2700 and #2709 took out the rows that tested the same thing
+as another one.
 
 Columns: row_id, program, kind, db, query, extra_args, outfmt, rc, stdout_sha256, stdout_bytes, stderr_sha256, covers,
 and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files and side_sha256 (a row without them has
@@ -98,10 +100,11 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   lookup of a hit by id fails or finds another record, and the judge above refuses the row. The expectation is NCBI's
   run after the change that TEXT names, undone in its output: every database built in version 4 (each volume then
   has its own id index, so no volume without an accession table stops the lookup), with or without new ids; a
-  database without an accession table built again with one; one id written in a form that NCBI finds; or new ids for a
+  database without an accession table built again with one; an alias file without its range or list; one id written in a form that NCBI finds; or new ids for a
   search that the judge does not take (outfmt 11 and 20, a strategy file, an id that `-show_gis` writes against the title). `NCBI's bytes without ...` as TEXT: only the
-  line of standard error that it names is left out (LOSAT has read the sequence that NCBI's prefetch could not find). `freeze`
-  keeps such a row's files and cells, `own-proof` and `freeze --threads N` leave it out, and `check` compares as for any
+  line of standard error that it names is left out (LOSAT has read the sequence that NCBI's prefetch could not find). A
+  `losat-rejection` row can have the part too, beside `ncbi-first: N bytes`: its standard output is then the first N bytes of
+  that run. `freeze` keeps such a row's files and cells, `own-proof` and `freeze --threads N` leave it out, and `check` compares as for any
   `ncbi` row, at every thread count with the 1-thread bytes.
 - `kind ncbi` with a part ` | ncbi-valgrind` of covers: the frozen bytes are NCBI's run under valgrind memcheck, where
   NCBI's native run reads past its buffers or uses uninitialised memory. Where those bytes reach the run, NCBI may crash

@@ -67,7 +67,7 @@ fn picks_follow_the_scope_match_loop() {
         ParsedSeqId::Pdb(PdbSeqId {
             mol: b"1ABC".to_vec(),
             chain: Some(i32::from(b'A')),
-            rel,
+            rel: rel.map(Box::new),
             chain_id: None,
         })
     };

@@ -24,7 +24,8 @@
 //!
 //! Why the reports do not change: the blocks, their reads and checks are those of
 //! `search_blocks_of`, searched in ordinal order by the loop of `search_blocks_made`, which differs
-//! only in the buffer; the window's argument is in its header. No floating-point operation changes
+//! only in the buffer and in how it reads the index entries that cut the blocks (`BlockLister`);
+//! the window's argument is in its header. No floating-point operation changes
 //! order.
 //!
 //! `LOSAT_X_BPDBKEEP` is a switch of the strict set: on unless it is `0`, with no rule of its own:
@@ -36,7 +37,7 @@
 use anyhow::Result;
 
 use crate::algorithm::common::database::ScanEnd;
-use crate::seqdb::{BlockRange, SeqDb, SequenceBlock};
+use crate::seqdb::{BlockLister, BlockRange, SeqDb, SequenceBlock};
 use crate::utils::threading::SearchPool;
 
 use super::{
@@ -145,7 +146,8 @@ where
     let mut bytes = Vec::new();
     let mut end = ScanEnd::default();
     let mut next_ordinal = 0u32;
-    while let Some(range) = db.next_block(next_ordinal, block_bytes) {
+    let mut blocks = BlockLister::new();
+    while let Some(range) = blocks.next(db, next_ordinal, block_bytes) {
         let block = x_read_search_block_into(db, range, &mut bytes, database.program)?;
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
         let (read, stopped) = (block.len(), block.stopped_at_negative());

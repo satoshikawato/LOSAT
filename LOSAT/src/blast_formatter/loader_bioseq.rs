@@ -137,8 +137,8 @@ impl LoaderBioseq {
         }))
     }
 
-    /// Writes the Bioseq (`report::serial::bioseq::write_bioseq`).
-    pub(super) fn write<E: Encoder>(&self, enc: &mut E) {
+    /// Writes the Bioseq (`report::serial::bioseq::write_bioseq`, with its `hand_on`).
+    pub(super) fn write<E: Encoder>(&self, enc: &mut E, hand_on: &mut dyn FnMut(&mut E)) {
         let ids: Vec<SeqId<'_>> = self.ids.iter().map(SeqId::Db).collect();
         let descr = database_descr(
             &self.title,
@@ -163,6 +163,6 @@ impl LoaderBioseq {
             repr,
             hist: None,
         };
-        write_bioseq(enc, &ids, &descr, &inst);
+        write_bioseq(enc, &ids, &descr, &inst, hand_on);
     }
 }

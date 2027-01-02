@@ -74,12 +74,25 @@ fn blastp(
     vars: &[(&str, &str)],
     extra: &[&OsStr],
 ) -> Run {
+    search("blastp", query, subject, threads, vars, extra)
+}
+
+/// [`blastp`] with `program`, which is `blastp` or `psiblast` (whose one round takes the block
+/// search too).
+fn search(
+    program: &str,
+    query: &Path,
+    subject: &[&OsStr],
+    threads: u32,
+    vars: &[(&str, &str)],
+    extra: &[&OsStr],
+) -> Run {
     let mut command = losat();
     // No `~/.ncbirc` names a taxonomy database or a BLASTDB (outfmt 15 and 16 look for one).
     let _home = run_home(&mut command);
     let run = command
         .current_dir(crate_dir())
-        .arg("blastp")
+        .arg(program)
         .query(query)
         .args(subject)
         .args(if extra.contains(&OsStr::new("-evalue")) {
@@ -2354,12 +2367,15 @@ fn a_subject_released_before_the_first_title_that_posts_is_known_to_the_blocks()
 }
 
 // Audit B of PR #2201 (2026-12-23; a warning from a query never reached): with three databases
-// (`multidb/pa`, `ids/noacc_v5`, `t5/pdo5_same`) the prefetch of a batch fails (exit 2), and a
-// batch after it in the same block reads a UTF8String title. The failure names its batch and the
+// (`multidb/pa`, `ids/noacc_v5`, `t5/pdo5_same`) psiblast's prefetch of a batch fails (exit 2), and
+// a batch after it in the same block reads a UTF8String title. The failure names its batch and the
 // batch of a UTF8String read in the run's numbering (`ErrorAfterBatchReports::in_run_from`), so
 // the blocks write NCBI's messages of the queries before the failure only, as the search of all
 // queries: the status, stdout and stderr of `=0`. Queries `in/b_small.faa` of the audit, a batch
-// each, in blocks of 200 letters (two queries each), outfmt 6 and 5.
+// each, in blocks of 200 letters (two queries each), outfmt 6 and 5. blastp, whose case this was,
+// writes each hit as its own record (#2709) and looks no id up, so nothing fails: its blocks go on
+// to the last query and write its title's message, as NCBI BLAST+ 2.17.0 does where `noacc_v5` has
+// an accession table (2027-01-01: the same rows and message, exit 0).
 #[test]
 fn a_failed_block_batch_writes_no_message_of_a_later_query() {
     let dir = scratch("losat-bpqblockfmt-aud-b");
@@ -2384,34 +2400,58 @@ fn a_failed_block_batch_writes_no_message_of_a_later_query() {
         ),
     ];
     const ONE_EACH: (&str, &str) = ("BATCH_SIZE", "1");
-    for spec in ["6", "5"] {
-        let mut args = outfmt(spec).to_vec();
-        args.extend(["-evalue", "1e-10"].map(OsString::from));
-        let what = format!("audit B outfmt {spec}");
-        let reference = blastp(&query, &db, 1, &[ONE_EACH, SWITCH_OFF], &os(&args));
-        assert_eq!(
-            reference.code,
-            Some(2),
-            "{what}: the prefetch fails: {}",
-            reference.stderr
-        );
-        let run = blastp(
-            &query,
-            &db,
-            1,
-            &[ONE_EACH, ("LOSAT_X_BPQBLOCK", "200")],
-            &os(&args),
-        );
-        assert_eq!(
-            run.code, reference.code,
-            "{what}: the status differs: {}",
-            run.stderr
-        );
-        assert!(run.stdout == reference.stdout, "{what}: the output differs");
-        assert_eq!(
-            run.stderr, reference.stderr,
-            "{what}: standard error differs"
-        );
+    for (program, code) in [("psiblast", 2), ("blastp", 0)] {
+        for spec in ["6", "5"] {
+            let mut args = outfmt(spec).to_vec();
+            args.extend(["-evalue", "1e-10"].map(OsString::from));
+            let what = format!("audit B {program} outfmt {spec}");
+            let run = |letters| {
+                let vars = [ONE_EACH, ("LOSAT_X_BPQBLOCK", letters)];
+                search(program, &query, &db, 1, &vars, &os(&args))
+            };
+            let reference = run("0");
+            assert_eq!(
+                reference.code,
+                Some(code),
+                "{what}: psiblast's prefetch fails, blastp has none that can: {}",
+                reference.stderr
+            );
+            let (posts, last) = if code == 2 { (0, false) } else { (1, true) };
+            assert_eq!(
+                reference.stderr.matches("UTF8String data").count(),
+                posts,
+                "{what}: {}",
+                reference.stderr
+            );
+            if spec == "6" {
+                let rows = String::from_utf8_lossy(&reference.stdout);
+                assert_eq!(
+                    rows.ends_with(
+                        "u4\tDUP00005.1\t100.000\t120\t0\t0\t1\t120\t1\t120\t6.91e-95\t258\n"
+                    ),
+                    last,
+                    "{what}: {rows}"
+                );
+            }
+            let blocks = run("200");
+            if code == 0 {
+                assert_same(&blocks, &reference, true, &what);
+                continue;
+            }
+            assert_eq!(
+                blocks.code, reference.code,
+                "{what}: the status differs: {}",
+                blocks.stderr
+            );
+            assert!(
+                blocks.stdout == reference.stdout,
+                "{what}: the output differs"
+            );
+            assert_eq!(
+                blocks.stderr, reference.stderr,
+                "{what}: standard error differs"
+            );
+        }
     }
 }
 
@@ -2484,7 +2524,7 @@ fn a_block_searched_again_writes_the_text_of_opening_the_taxonomy_database_once(
 /// them; it runs on ws through `db_search_fixtures.check_row`, its debug runs being too long for CI.
 /// The last row is not of that probe: its second batch loads, after the title that posts, a subject
 /// that NCBI's data source may still hold from the first batch (`seqdb::BlobCache`).
-const PROBE_ROWS: [(&str, &str); 24] = [
+const PROBE_ROWS: [(&str, &str); 29] = [
     ("blastp.hlb.tsv", "db.hlb.bp.o3.b1.0"),
     ("blastp.hr2.tsv", "db.hr2.bp.f1.0"),
     ("blastp.ldo.tsv", "db.ldo.bp.query2.5"),
@@ -2511,6 +2551,14 @@ const PROBE_ROWS: [(&str, &str); 24] = [
     ("blastp.tsv", "db.tm.bp.gi21.q2b1.6"),
     ("blastp.o4b2_10.tsv", "db.o4b2_10.bp.pslotscope.b1.5"),
     ("blastp.tchar.tsv", "db.tchar.blastp.h1.vol.r6t"),
+    // Rows that LOSAT refused in a later block until blastp wrote each hit as its own record
+    // (#2709: it looks no id up, so these runs reach the batch whose read was refused, and NCBI's
+    // frozen bytes are those of its run with ids apart), `X_98_1_ROWS` before.
+    ("blastp.hr2.tsv", "db.hr2.bp.gmi3.b1.6.reject"),
+    ("blastp.ldo.tsv", "db.ldo.bp.loaded.6"),
+    ("blastp.ldo.tsv", "db.ldo.bp.offread.6"),
+    ("blastp.pfo.tsv", "db.pfo.bp.xml.held.weak.b1.5"),
+    ("blastp.pfo.tsv", "db.pfo.bp.xml.held.type.b1.5"),
 ];
 
 /// The rejection rows of the same probe whose blocks of one batch write, by decision X-98-1, the
@@ -2523,13 +2571,7 @@ const PROBE_ROWS: [(&str, &str); 24] = [
 /// `seqdb::BlobCache`), with the number of the row's query records before the refusing batch: the
 /// search of all queries of those records alone writes the blocks' reports and messages (the
 /// probe of review 2 of PR #2201, `x981.py`).
-const X_98_1_ROWS: [(&str, &str, usize); 8] = [
-    ("blastp.hr2.tsv", "db.hr2.bp.gmi3.b1.6.reject", 2),
-    ("blastp.ldo.tsv", "db.ldo.bp.loaded.6", 1),
-    ("blastp.ldo.tsv", "db.ldo.bp.offread.6", 1),
-    ("blastp.pfo.tsv", "db.pfo.bp.xml.scope.21.5", 1),
-    ("blastp.pfo.tsv", "db.pfo.bp.xml.held.weak.b1.5", 1),
-    ("blastp.pfo.tsv", "db.pfo.bp.xml.held.type.b1.5", 1),
+const X_98_1_ROWS: [(&str, &str, usize); 2] = [
     ("blastp.tchar.tsv", "db.tchar.blastp.fam.aba.r6t", 2),
     ("blastp.tchar.tsv", "db.tchar.blastp.slot.r6t", 2),
 ];
@@ -2635,8 +2677,11 @@ fn blocks_of_one_batch_write_the_multi_batch_rows_as_the_search_of_all_queries()
 
 /// Rows of `blastp.sortjoin.tsv` (`tests/db_search/README.md`) in which following hits have ids that
 /// NCBI BLAST+ takes for one sequence, and another query's batch loads the sequence that decides
-/// whether LOSAT writes the report: the call of a block of one batch cannot tell, and the run is
-/// handed to the search of all queries (decision X-166-1).
+/// what NCBI writes for them. blastp writes each hit as its own record (#2709), whatever another
+/// batch loaded: a block of one batch and the search of all queries write the same, and the rows'
+/// frozen bytes are NCBI's run with ids that do not match, the ids put back. (Before #2709 a block
+/// could not tell what the other batch loaded, and the run was handed to the search of all
+/// queries, decision X-166-1.)
 const HANDED_OVER_ROWS: [&str; 9] = [
     "db.sortjoin.blastp.found.b1.sp2.0",
     "db.sortjoin.blastp.found.first.b1.0",
@@ -2653,14 +2698,15 @@ const HANDED_OVER_ROWS: [&str; 9] = [
 // one batch and in the default blocks, at one and four threads: each run writes the frozen stdout
 // and stderr of NCBI BLAST+ 2.17.0 and exits with its status.
 #[test]
-fn a_hit_that_another_batch_of_the_run_decides_is_written_by_the_blocks() {
+fn the_blocks_write_a_hit_as_its_own_record_whatever_another_batch_loaded() {
     assert_sortjoin_rows_in_blocks(&HANDED_OVER_ROWS);
 }
 
 /// Rows of `blastp.sortjoin.tsv` (`tests/db_search/README.md`) in which a batch's loads change what
-/// the lookup of a subject's id gives in the next batch (review 14b of PR #2201, H1): a query four
-/// times, whose first block loads no blob by the first subject's id though it reports the subject,
-/// alone and with a query without hits between.
+/// NCBI's lookup of a subject's id gives in the next batch (review 14b of PR #2201, H1): a query
+/// four times, whose first block loads no blob by the first subject's id though it reports the
+/// subject, alone and with a query without hits between. blastp writes the record that was hit in
+/// each (#2709).
 const LOADS_BEFORE_ROWS: [&str; 4] = [
     "db.sortjoin.blastp.w.b1.5",
     "db.sortjoin.blastp.w.b1.6",
@@ -2668,18 +2714,19 @@ const LOADS_BEFORE_ROWS: [&str; 4] = [
     "db.sortjoin.blastp.w.gap.b1.6",
 ];
 
-// The rows of `LOADS_BEFORE_ROWS` as those of `HANDED_OVER_ROWS`: a block of one batch starts from
-// the state that the walk of the block before ended with, not from the subjects that it reported.
+// The rows of `LOADS_BEFORE_ROWS` as those of `HANDED_OVER_ROWS`: a block of one batch writes the
+// record that was hit, whatever the block before loaded.
 #[test]
-fn a_block_starts_from_the_loads_that_the_block_before_made() {
+fn a_block_writes_the_records_that_were_hit_whatever_the_block_before_loaded() {
     assert_sortjoin_rows_in_blocks(&LOADS_BEFORE_ROWS);
 }
 
-/// Rows of `blastp.sortjoin.tsv` (`tests/db_search/README.md`) in which the lookup of a subject's id
-/// gives another record of the databases: one that has a line of the id is shown by its first line
-/// that matches it (`v`, `y`), one whose first line that matches it is another id gives an empty
-/// handle, which NCBI writes as `Unknown` and whose hit has no row in the query-anchored formats
-/// (`z`, `e`, `c`).
+/// Rows of `blastp.sortjoin.tsv` (`tests/db_search/README.md`) in which NCBI's lookup of a subject's
+/// id gives another record of the databases: one that has a line of the id is shown by its first
+/// line that matches it (`v`, `y`), one whose first line that matches it is another id gives an
+/// empty handle, which NCBI writes as `Unknown` and whose hit has no row in the query-anchored
+/// formats (`z`, `e`, `c`). blastp shows the record that was hit in each (#2709): the frozen bytes
+/// are NCBI's run with ids that do not match, the ids put back.
 const OTHER_RECORD_ROWS: [&str; 11] = [
     "db.sortjoin.blastp.v.b1.6",
     "db.sortjoin.blastp.y.b300.6",
@@ -2696,17 +2743,17 @@ const OTHER_RECORD_ROWS: [&str; 11] = [
 
 // The rows of `OTHER_RECORD_ROWS` as those of `HANDED_OVER_ROWS`.
 #[test]
-fn a_hit_whose_id_finds_another_record_has_its_line_or_no_row() {
+fn a_hit_whose_id_finds_another_record_is_written_as_itself() {
     assert_sortjoin_rows_in_blocks(&OTHER_RECORD_ROWS);
 }
 
 // The databases of `db.sortjoin.blastp.e.b1.15` with `psort_qk.faa`: the first query reports
-// gb|JHT00001.2| with its own record, the third, after the second loaded the other database's
-// record, with an empty handle. The search of all queries refuses that (outfmt 15 reads one place
-// of a sequence for all its batches), so no manifest row holds it; blocks of one batch write the
-// bytes of NCBI BLAST+ 2.17.0 (run 2026-12-29 with the row's arguments and `-num_threads 1`).
+// gb|JHT00001.2| with its own record, the third after the second loaded the other database's record
+// (NCBI BLAST+ 2.17.0 then writes the id alone). Blocks of one batch and the search of all queries
+// write its own record there too: the bytes of NCBI's run with ids that do not match in the two
+// databases, the ids put back (2027-01-01, the row's arguments and `-num_threads 1`).
 #[test]
-fn a_block_writes_an_empty_handle_of_a_sequence_that_another_block_wrote_with_its_record() {
+fn a_block_writes_the_record_of_a_sequence_that_another_block_wrote() {
     let mut row = manifest_row("blastp.sortjoin.tsv", "db.sortjoin.blastp.e.b1.15");
     row.query = "tests/db_search/ids/psort_qk.faa".to_owned();
     let ncbi = std::fs::read(test_file(
@@ -2714,14 +2761,17 @@ fn a_block_writes_an_empty_handle_of_a_sequence_that_another_block_wrote_with_it
     ))
     .expect("read NCBI's stdout");
     for threads in THREADS {
-        let (rc, stdout, stderr) = row_run(&row, threads as usize, &[("LOSAT_X_BPQBLOCK", "1")]);
-        assert_eq!(rc, Some(0), "threads {threads}");
-        assert_eq!(String::from_utf8_lossy(&stderr), "", "threads {threads}");
-        assert!(
-            stdout == losat::wording::losat_output_bytes(&ncbi).as_ref(),
-            "threads {threads}: {} bytes of stdout are not NCBI's",
-            stdout.len()
-        );
+        for switch in [("LOSAT_X_BPQBLOCK", "1"), SWITCH_OFF] {
+            let (rc, stdout, stderr) = row_run(&row, threads as usize, &[switch]);
+            let what = format!("threads {threads} {switch:?}");
+            assert_eq!(rc, Some(0), "{what}");
+            assert_eq!(String::from_utf8_lossy(&stderr), "", "{what}");
+            assert!(
+                stdout == losat::wording::losat_output_bytes(&ncbi).as_ref(),
+                "{what}: {} bytes of stdout are not NCBI's",
+                stdout.len()
+            );
+        }
     }
 }
 
@@ -2764,10 +2814,12 @@ fn assert_sortjoin_rows_in_blocks(row_ids: &[&str]) {
 // default `BATCH_SIZE` and query block size, which search `qbig.faa` (63,160 letters) in two blocks
 // of 50,000 letters: qX's batch in the second block reports X, whose Seq-align id NCBI's places
 // give to H through the data loader's `m_Ids`, where qH's batch in the first block registered it.
-// At one and four threads each run searches two query sets (`[TIMING] blastp_total` lines) and
-// writes NCBI's frozen stdout and stderr (without the `[TIMING]` lines).
+// blastp writes X as its own record (#2709), so the frozen bytes are NCBI's run with ids that do
+// not match, the ids put back, and the second block needs nothing that the first loaded. At one and
+// four threads each run searches two query sets (`[TIMING] blastp_total` lines) and writes the
+// frozen stdout and stderr (without the `[TIMING]` lines).
 #[test]
-fn the_second_default_block_holds_the_loaders_ids_of_the_first() {
+fn the_second_default_block_writes_the_records_that_were_hit() {
     for format in ["0", "5", "6"] {
         let row = manifest_row("blastp.hr2.tsv", &format!("db.hr2.bp.f1.big.{format}"));
         let row_id = &row.row_id;
@@ -2798,12 +2850,11 @@ fn the_second_default_block_holds_the_loaders_ids_of_the_first() {
     }
 }
 
-// Review 3 of PR #2201, G3 (exit 0 -> 1 at the defaults): a sequence whose Seq-align id gives
-// another sequence of an earlier volume (`Q1` in both), reported under `-parse_deflines` by the
-// query Q1x, whose scope finds no query for the id, so that the other sequence is loaded, and by
-// the query Q1, whose scope finds Q1 itself, so that nothing is loaded. In two blocks, in either
-// order, each block asks its own queries' scopes (`BlastpDatabase::finds_after_calls`) and writes
-// the rows of NCBI BLAST+ 2.17.0 (run 2026-12-27), as the search of all queries does.
+// Review 3 of PR #2201, G3: a sequence whose Seq-align id gives another sequence of an earlier
+// volume (`Q1` in both), reported under `-parse_deflines` by the query Q1x and by the query Q1,
+// whose id it has. In two blocks, in either order, and in the search of all queries both rows show
+// the sequence that was hit: the rows of NCBI BLAST+ 2.17.0 where the sequence has another id,
+// `Q1` put back (2027-01-01).
 #[test]
 fn a_subject_that_a_later_block_finds_as_its_own_query_is_written() {
     let dir = test_dir("g3");
@@ -2836,12 +2887,12 @@ fn a_subject_that_a_later_block_finds_as_its_own_query_is_written() {
     let rows = [
         (
             titles,
-            "Q1x\tQ1\t6.33e-09\tcleanC\n",
-            "Q1\tQ1\t6.33e-09\tN/A\n",
+            "Q1x\tQ1\t6.33e-09\tcleanD\n",
+            "Q1\tQ1\t6.33e-09\tcleanD\n",
         ),
         (
             "6",
-            "Q1x\tQ1\t0.000\t12\t12\t0\t1\t12\t1\t12\t6.33e-09\t29.3\n",
+            "Q1x\tQ1\t100.000\t12\t0\t0\t1\t12\t1\t12\t6.33e-09\t29.3\n",
             "Q1\tQ1\t100.000\t12\t0\t0\t1\t12\t1\t12\t6.33e-09\t29.3\n",
         ),
     ];

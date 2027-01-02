@@ -871,11 +871,12 @@ fn a_taxonomy_name_outside_us_ascii_in_a_later_batch_is_written_as_ncbi_writes_i
 }
 
 /// The title that NCBI BLAST+ 2.17.0 cannot make (punctuation alone) for 13 and 14 (as `a_title_of_punctuation_is_refused_in_15_and_16`):
-/// in a query title (also in a later batch, which the pre-scan finds) or a `-subject` title it is refused before
-/// anything is written: the master is empty and there is no side file. (The titles NCBI does write are the rows
+/// in a query title (also in a later batch) or a `-subject` title it is refused where NCBI makes the report: the
+/// side files of the reports before are written, the refused report's is empty (NCBI opens it before it makes the
+/// report), and the master is empty. (The titles NCBI does write are the rows
 /// `db.xb.*`, and the `-db` name `tests/xml_dbname.rs`.)
 #[test]
-fn a_title_of_punctuation_is_refused_in_13_and_14_with_nothing_written() {
+fn a_title_of_punctuation_is_refused_in_13_and_14_after_the_files_of_the_reports_before() {
     let nucleotide = back_translate(PROTEIN);
     let padded = batch_of_its_own();
     let (nucleotide, padded) = (nucleotide.as_bytes(), padded.as_bytes());
@@ -903,22 +904,34 @@ fn a_title_of_punctuation_is_refused_in_13_and_14_with_nothing_written() {
                     &[],
                 )
             };
-            let check = |output: &Output, what: &str, label: &str| {
+            let extension = if format == "13" { "json" } else { "xml" };
+            let side = |n: usize| format!("o.out_{n}.{extension}");
+            // `before`: the reports before the refused one.
+            let check = |output: &Output, what: &str, before: usize, label: &str| {
                 refused_for_punctuation(output, "BLASTX", what, b"", label);
-                assert_eq!(names_with(&work, ""), ["o.out", "q.fa", "s.fa"], "{label}");
+                let mut expected = vec!["o.out".to_string()];
+                expected.extend((1..=before + 1).map(side));
+                expected.extend(["q.fa".to_string(), "s.fa".to_string()]);
+                assert_eq!(names_with(&work, ""), expected, "{label}");
+                for n in 1..=before + 1 {
+                    let written = fs::read(work.join(side(n))).unwrap();
+                    assert_eq!(written.is_empty(), n > before, "{label}: side file {n}");
+                    fs::remove_file(work.join(side(n))).unwrap();
+                }
                 assert_eq!(fs::read(&out).unwrap(), b"", "{label}: the master is empty");
             };
             fasta_bytes(&subject, &[(b"s1 subject", PROTEIN.as_bytes())]);
             // a query title: the first query's, or the second's in the next batch
-            let titles: [(&[u8], &[u8], &str); 2] = [
-                (PUNCTUATION, b"q2 ok", "first"),
-                (b"q1 ok", PUNCTUATION, "second, same batch"),
+            let titles: [(&[u8], &[u8], usize, &str); 2] = [
+                (PUNCTUATION, b"q2 ok", 0, "first"),
+                (b"q1 ok", PUNCTUATION, 1, "second, same batch"),
             ];
-            for (first, second, label) in titles {
+            for (first, second, before, label) in titles {
                 fasta_bytes(&query, &[(first, nucleotide), (second, nucleotide)]);
                 check(
                     &run(),
                     "a query title",
+                    before,
                     &format!("{format} {threads} {label}"),
                 );
             }
@@ -926,6 +939,7 @@ fn a_title_of_punctuation_is_refused_in_13_and_14_with_nothing_written() {
             check(
                 &run(),
                 "a query title",
+                1,
                 &format!("{format} {threads} later batch"),
             );
             // a subject title with a hit, in a batch after one without hits
@@ -940,6 +954,7 @@ fn a_title_of_punctuation_is_refused_in_13_and_14_with_nothing_written() {
             check(
                 &run(),
                 "a subject title",
+                1,
                 &format!("{format} {threads} subject"),
             );
         }
@@ -947,7 +962,7 @@ fn a_title_of_punctuation_is_refused_in_13_and_14_with_nothing_written() {
 }
 
 /// DECISIONS 22 (superseded 2026-12-01) for 13 and 14: BLASTX copies a query that is not a regular file
-/// into an unnamed temporary file before the search (the read of the titles, DECISIONS 21) and writes
+/// into an unnamed temporary file before the search (the read before the search) and writes
 /// the files of the same query as a regular file, as NCBI does: the master and the side files, by
 /// `-query -` and by `-query /dev/stdin` on a pipe.
 #[cfg(unix)]
@@ -1163,9 +1178,8 @@ fn run_local_writes_outfmt_13_and_14_to_a_receiver_as_the_command_line_writes_fi
 // ---- OF5c review fixes (DECISIONS 35) ----
 
 /// The inputs of the probes `W1` of the OF5c review: three query batches (BLASTX reads batches of 10,002 bases) of
-/// which the third carries an invalid residue (a reader warning), and a `-subject` file with a title of
-/// punctuation alone (`, ,`) on a sequence without a hit, which makes BLASTX hold its output.
-fn write_hold_inputs(work: &Path, third_query: &str) -> (PathBuf, PathBuf) {
+/// which the third is `third_query`, and a `-subject` file whose second sequence has no hit.
+fn write_three_batches(work: &Path, third_query: &str) -> (PathBuf, PathBuf) {
     let padded = batch_of_its_own();
     let hit = format!("{}{padded}", back_translate(PROTEIN));
     let (query, subject) = (work.join("q.fa"), work.join("s.fa"));
@@ -1181,24 +1195,24 @@ fn write_hold_inputs(work: &Path, third_query: &str) -> (PathBuf, PathBuf) {
         &subject,
         &[
             (b"s1 subject", PROTEIN.as_bytes()),
-            (PUNCTUATION, &OTHER_PROTEIN.as_bytes()[..40]),
+            (b"s2 no hit", &OTHER_PROTEIN.as_bytes()[..40]),
         ],
     );
     (query, subject)
 }
 
-/// DECISIONS 35 S1 (OF5c review, probe `W1` and its later-batch-failure variant): a run that holds its side files
-/// opens each one when NCBI does, so a directory in the place of side file 1 stops the run when the first report
+/// DECISIONS 35 S1 (OF5c review, probe `W1` and its later-batch-failure variant): a run opens each side file
+/// when NCBI does, so a directory in the place of side file 1 stops the run when the first report
 /// is written (a `-subject` run writes it when the second arrives), with NCBI's message alone: the third batch is
 /// not read, so neither its reader warning nor its failure comes first. The directory stays and the master is empty.
 #[test]
-fn blastx_hold_stops_at_an_unopenable_side_file_before_it_reads_the_later_batches() {
+fn blastx_stops_at_an_unopenable_side_file_before_it_reads_the_later_batches() {
     let warned = format!("{}ACGTJJACGT{}", "ACGT".repeat(2400), "ACGT".repeat(100));
     for (format, extension) in [("13", "json"), ("14", "xml")] {
         for (label, third) in [("warning", warned.as_str()), ("bad batch", "ACGT%%%%")] {
             for threads in THREADS {
-                let work = scratch("outfmt1314_holdearly");
-                let (query, subject) = write_hold_inputs(&work, third);
+                let work = scratch("outfmt1314_early");
+                let (query, subject) = write_three_batches(&work, third);
                 let out = work.join("o.out");
                 let side = work.join(format!("o.out_1.{extension}"));
                 fs::create_dir(&side).unwrap();
@@ -1246,14 +1260,14 @@ fn blastx_hold_stops_at_an_unopenable_side_file_before_it_reads_the_later_batche
     }
 }
 
-/// The same run with nothing in the way writes the two files and the master, the third query's warning
-/// included: the early check leaves no file of its own and changes no byte.
+/// The same run with nothing in the way writes the files and the master, and no other file, the third
+/// query's warning included.
 #[test]
-fn blastx_hold_with_free_side_files_writes_them_all_and_the_check_leaves_nothing_else() {
+fn blastx_with_free_side_files_writes_them_all_and_nothing_else() {
     let warned = format!("{}ACGTJJACGT{}", "ACGT".repeat(2400), "ACGT".repeat(100));
     for (format, extension) in [("13", "json"), ("14", "xml")] {
-        let work = scratch("outfmt1314_holdfree");
-        let (query, subject) = write_hold_inputs(&work, &warned);
+        let work = scratch("outfmt1314_free");
+        let (query, subject) = write_three_batches(&work, &warned);
         let out = work.join("o.out");
         // an existing side file is replaced; a higher number stays
         fs::write(
@@ -1309,8 +1323,70 @@ fn blastx_hold_with_free_side_files_writes_them_all_and_the_check_leaves_nothing
     }
 }
 
+/// `-export_search_strategy /dev/stderr`: the third query's warning comes before the request of its own batch and
+/// after those of the batches before, as in NCBI BLAST+ 2.17.0 (probe of line OWN-BX, 2027-01-01, standard error as a
+/// pipe), also with a `-subject` title that LOSAT refuses where it has a hit (until then such a run held its files,
+/// and the warning came after every request).
+/// Linux only: the path of standard error.
+#[cfg(target_os = "linux")]
+#[test]
+fn blastx_warns_between_the_strategy_requests_as_ncbi() {
+    let warned = format!("{}ACGTJJACGT{}", "ACGT".repeat(2400), "ACGT".repeat(100));
+    for format in ["13", "14"] {
+        let work = scratch("outfmt1314_requests");
+        let (query, subject) = write_three_batches(&work, &warned);
+        let records = fs::read_to_string(&subject).unwrap();
+        fs::write(
+            &subject,
+            format!("{records}>, ,\nWWWWCCCCHHHHWWWWCCCCHHHH\n"),
+        )
+        .unwrap();
+        let output = run_in(
+            &work,
+            &[
+                "blastx",
+                "-query",
+                query.to_str().unwrap(),
+                "-subject",
+                subject.to_str().unwrap(),
+                "-evalue",
+                "1e-5",
+                "-num_threads",
+                "1",
+                "-outfmt",
+                format,
+                "-out",
+                work.join("o.out").to_str().unwrap(),
+                "-export_search_strategy",
+                "/dev/stderr",
+            ],
+            &[],
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{format}: {stderr}");
+        let order: Vec<&str> = stderr
+            .lines()
+            .filter_map(|line| {
+                ["Blast4-request", "Ignoring invalid residues"]
+                    .into_iter()
+                    .find(|text| line.contains(text))
+            })
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "Blast4-request",
+                "Blast4-request",
+                "Ignoring invalid residues",
+                "Blast4-request"
+            ],
+            "{format}"
+        );
+    }
+}
+
 /// A write to a side file that fails after it was opened (the file is a link to `/dev/full`) posts NCBI 2.17.0's
-/// errors in all five programs and in BLASTX with and without a hold (line RG item T6a, survey T6 D8; PD exception 7
+/// errors in all five programs (line RG item T6a, survey T6 D8; PD exception 7
 /// withdrawn): a document that NCBI's file buffer writes before its end fails there, the buffer's write fault
 /// (`Error: (802.5) [<program>] CObjectOStream: error at byte <N>: stack is empty: write fault`), and the run stops
 /// with an empty master and no side file after the failed one; a document that the file's buffer holds to its end
@@ -1337,51 +1413,43 @@ fn a_side_file_write_error_gives_one_answer_in_every_program() {
         db_sprot.to_str().unwrap().to_string(),
     );
     let strs = |args: &[&str]| args.iter().map(|a| a.to_string()).collect::<Vec<_>>();
-    // (label, arguments before -outfmt, whether the run holds)
-    let cases: Vec<(&str, Vec<String>, bool)> = vec![
+    // (label, arguments before -outfmt)
+    let cases: Vec<(&str, Vec<String>)> = vec![
         (
             "blastp -subject",
             strs(&["blastp", "-query", &query, "-subject", &sprot]),
-            false,
         ),
         (
             "blastp -db",
             strs(&["blastp", "-query", &query, "-db", &db_sprot]),
-            false,
         ),
         (
             "blastn -subject",
             strs(&["blastn", "-query", &qnucl, "-subject", &snucl]),
-            false,
         ),
         (
             "blastn -db",
             strs(&["blastn", "-query", &qnucl, "-db", &db_snucl]),
-            false,
         ),
         (
             "tblastn -subject",
             strs(&["tblastn", "-query", &query, "-subject", &snucl]),
-            false,
         ),
         (
             "tblastn -db",
             strs(&["tblastn", "-query", &query, "-db", &db_snucl]),
-            false,
         ),
         (
             "tblastx -subject",
             strs(&[
                 "tblastx", "-query", &qnucl, "-subject", &snucl, "-evalue", "1e-20",
             ]),
-            false,
         ),
         (
             "tblastx -db",
             strs(&[
                 "tblastx", "-query", &qnucl, "-db", &db_snucl, "-evalue", "1e-20",
             ]),
-            false,
         ),
         (
             "blastx -subject",
@@ -1394,7 +1462,6 @@ fn a_side_file_write_error_gives_one_answer_in_every_program() {
                 "-evalue",
                 "1e-5",
             ]),
-            false,
         ),
         (
             "blastx -db",
@@ -1405,27 +1472,12 @@ fn a_side_file_write_error_gives_one_answer_in_every_program() {
                 "-db",
                 &db_sprot,
             ]),
-            false,
         ),
-        // the hold: the subject file has a title of punctuation alone on a sequence without a hit
-        ("blastx -subject, hold", Vec::new(), true),
     ];
     for (format, extension) in [("13", "json"), ("14", "xml")] {
-        for (label, args, hold) in &cases {
+        for (label, args) in &cases {
             let work = scratch("outfmt1314_devfull");
             let mut args = args.clone();
-            if *hold {
-                let (query, subject) = write_hold_inputs(&work, &"ACGT".repeat(2600));
-                args = strs(&[
-                    "blastx",
-                    "-query",
-                    query.to_str().unwrap(),
-                    "-subject",
-                    subject.to_str().unwrap(),
-                    "-evalue",
-                    "1e-5",
-                ]);
-            }
             let out = work.join("o.out");
             std::os::unix::fs::symlink("/dev/full", work.join(format!("o.out_1.{extension}")))
                 .unwrap();

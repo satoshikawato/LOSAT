@@ -3134,7 +3134,7 @@ fn a_repeats_view_takes_the_seq_hist_mark_of_its_earlier_record() {
         assert_eq!(view.archive_defline(), Some(&b">rq:10-40 t"[..]));
         let mut buf = Vec::new();
         let mut enc = crate::report::serial::asn_text::AsnTextEncoder::new(&mut buf);
-        crate::report::archive::bioseq::write_bioseq(&mut enc, &view.bioseq(false));
+        crate::report::archive::bioseq::write_bioseq(&mut enc, &view.bioseq(false), &mut |_| {});
         assert_eq!(enc.error(), None);
         let written: String = String::from_utf8(buf).unwrap().split_whitespace().collect();
         assert!(

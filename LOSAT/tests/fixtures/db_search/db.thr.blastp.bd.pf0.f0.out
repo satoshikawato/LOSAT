@@ -27,10 +27,10 @@ Length=120
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-DUP00005.1 dup query                                                  258     8e-96
+DUP00005.1 subject record                                             258     8e-96
 
 
->DUP00005.1 dup query
+>DUP00005.1 subject record
 Length=120
 
  Score = 258 bits (659),  Expect = 8e-96, Method: Compositional matrix adjust.

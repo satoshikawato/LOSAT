@@ -27,11 +27,11 @@ Length=160
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-kco1q own_lcl pos1                                                    256     4e-93
+kco1kc12c own_lcl subject                                             256     4e-93
 
 
->kco1 q own_lcl pos1
-Length=160
+>kco1 kc12c own_lcl subject
+Length=120
 
  Score = 256 bits (654),  Expect = 4e-93, Method: Compositional matrix adjust.
  Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)

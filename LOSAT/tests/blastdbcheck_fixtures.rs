@@ -511,11 +511,9 @@ fn rows_that_differ(binary: &Path, library: bool) -> Vec<String> {
         } else {
             expected(&name)
         };
-        if library {
-            if words(&row.args).iter().any(|word| word == "-xmlhelp") {
-                // The library API writes no XML of the arguments: it refuses the option.
-                want = (Vec::new(), XMLHELP_REFUSAL.to_vec(), 1, String::new());
-            }
+        if library && words(&row.args).iter().any(|word| word == "-xmlhelp") {
+            // The library API writes no XML of the arguments: it refuses the option.
+            want = (Vec::new(), XMLHELP_REFUSAL.to_vec(), 1, String::new());
         }
         if got != want {
             eprintln!(
